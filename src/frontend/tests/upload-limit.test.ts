@@ -1,11 +1,10 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
-import {MAX_LOG_BYTES, MAX_UPLOAD_BYTES, mineActiveDataset, uploadTooLargeMessage} from "../src/api";
+import {MAX_LOG_BYTES, mineActiveDataset, uploadTooLargeMessage} from "../src/api";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("upload size limit", () => {
   it("matches the server's limits and suggests gzip", () => {
-    expect(MAX_UPLOAD_BYTES).toBe(128 * 1024 * 1024);
     expect(MAX_LOG_BYTES).toBe(1024 * 1024 * 1024);
     expect(uploadTooLargeMessage()).toContain("1 GiB");
     expect(uploadTooLargeMessage()).toContain(".xes.gz");

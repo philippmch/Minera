@@ -239,6 +239,8 @@ class XmlPullParser {
     pos_ = static_cast<std::size_t>(leaf.data() - xml_.data()) + leaf.size();
     validated_ = std::max(validated_, pos_);
   }
+  // Where the next token begins.
+  [[nodiscard]] std::size_t position() const { return pos_; }
   // Whether everything up to the end of `leaf` has been read, and no more.
   [[nodiscard]] bool read_just(std::string_view leaf) const {
     return pos_ == static_cast<std::size_t>(leaf.data() - xml_.data()) + leaf.size();

@@ -123,8 +123,7 @@ import { hl7Note, hl7NoteText } from "./hl7-log";
 import { programLogBy, programLogNote, programLogNoteText, caseWord } from "./program-log";
 import { isObjectCentricFile, jsonPickFile, jsonTableNote, jsonTableNoteText } from "./json-table";
 import { mendedNote, mendedTable, MendedTable, mendedText, orMended, tableFaults, TOO_MANY_VALUES, tooManyValuesMessage } from "./csv-mended";
-import { uploadableOcel } from "./upload-compression";
-import { filePick, fileWithPick, type FilePick, keepLeftOutColumns, keepOrigin, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
+import { filePick, fileWithPick, type FilePick, keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
 import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
@@ -286,7 +285,6 @@ import {
   type MinerOptions,
   type MineOptions,
   type OcelDiscoveryOptions,
-  MAX_UPLOAD_BYTES,
   dropMineAhead,
   startMineAhead,
 } from "./api";
@@ -815,7 +813,7 @@ export default function App() {
     let posted: {file: File; options: MineOptions} | null = null, sampled: File | null = null, narrowed: File | null = null;
     setInspectableFile(null);
     (async () => {
-      // pm4py's OCEL XML/SQLite files become OCEL JSON and gzip CSV is
+      // pm4py's OCEL XML/SQLite files are told apart and gzip CSV is
       // decompressed first, so neither reaches the CSV/XES path.
       // Round LM-C9: several files become one log first; from here on that log is the file picked.
       if (several) {
@@ -1043,10 +1041,6 @@ export default function App() {
           return;
         } else if (classified.kind === "ocel") {
           ocelRequest.current = controller;
-          const sent = await uploadableOcel(file, MAX_UPLOAD_BYTES - 2 ** 20, controller.signal);
-          if (!accepts()) return;
-          keepOrigin(sent, file);
-          file = sent;
           const result = await requestOcelDiscovery(file, { variant: "ocdfg", summary: true }, controller.signal);
           if (!accepts()) return;
           cacheGeneration.current += 1;

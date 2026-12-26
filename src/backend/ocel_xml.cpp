@@ -1,8 +1,10 @@
 #include "minera/ocel_xml.hpp"
 
 #include "ocel_frame_types.hpp"
+#include "ocel_ids.hpp"
 #include "ocel_reader_index.hpp"
 #include "ocel_xml_times.hpp"
+#include "parallel_parts.hpp"
 #include "python_float_text.hpp"
 #include "xml_pull_parser.hpp"
 
@@ -13,11 +15,14 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -70,9 +75,9 @@ struct Node {
   std::string text;
 };
 
-std::string local(std::string_view n) {
+std::string_view local(std::string_view n) {
   const auto p = n.find_last_of(':');
-  return std::string(p == std::string_view::npos ? n : n.substr(p + 1));
+  return p == std::string_view::npos ? n : n.substr(p + 1);
 }
 const std::string* attr(const Node& n, std::string_view key) {
   for (const auto& [k, v] : n.attrs) if (local(k) == key) return &v;
@@ -349,7 +354,7 @@ void append_reference_omap(const Node& event, std::string_view event_id,
 // round ED.
 enum class ReferenceValueKind { kText, kFloat, kDate };
 ReferenceValueKind reference_value_kind(const Node& n) {
-  std::string tag = local(n.name);
+  std::string tag(local(n.name));
   for (auto& ch : tag) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
   if (tag.find("float") != std::string::npos) return ReferenceValueKind::kFloat;
   if (tag.find("date") != std::string::npos) return ReferenceValueKind::kDate;
@@ -941,150 +946,178 @@ std::vector<OcelXmlTime> parse_classic(const Node& root, Ocel& log, bool reject_
 // file (round EB, observed black-box): objects and events in document order,
 // an event's time before its attributes, an object attribute's value before
 // its time, so the first unreadable text raises its dateutil error.
-void parse_standard(const Node& root, Ocel& log, bool reject_lists) {
-  std::unordered_map<std::string, std::string> types;
-  StandardXmlAttributeTypes object_attribute_types;
-  StandardXmlAttributeTypes event_attribute_types;
-  StandardXmlUntypedNames object_untyped;
-  StandardXmlUntypedNames event_untyped;
+
+// The type tables read so far.
+struct StandardTables {
+  StandardXmlAttributeTypes object_types, event_types;
+  StandardXmlUntypedNames object_untyped, event_untyped;
+};
+
+// What objects and events are read into: the whole log's, or those of a part
+// of a large file (round OH).
+struct StandardRows {
+  Ocel log;
   // Round EJ: the names whose values were read under a "date" declaration,
   // and those read without one (a value met before its type table stays a
   // text in read_ocel2_xml, observed black-box).
-  StandardXmlUntypedNames object_dates_read, object_texts_read;
-  StandardXmlUntypedNames event_dates_read, event_texts_read;
-  const auto note_read = [](StandardXmlUntypedNames& dates, StandardXmlUntypedNames& texts,
-                            const std::string& owner, const std::string& key, const std::string* declared) {
+  StandardXmlUntypedNames object_dates, object_texts, event_dates, event_texts;
+
+  static void note(StandardXmlUntypedNames& dates, StandardXmlUntypedNames& texts, const std::string& owner,
+                   const std::string& key, const std::string* declared) {
     if (declared != nullptr && declared->find("date") != std::string::npos) dates[owner].insert(key);
     else texts[owner].insert(key);
-  };
-  struct StandardAttribute {
-    std::string name;
-    OcelValue value;
-    bool has_time = false;
-    std::string time;
-  };
-  const auto declared_in = [](const StandardXmlAttributeTypes& table, const std::string& owner,
-                              const std::string& key) -> const std::string* {
-    const auto found_owner = table.find(owner);
-    if (found_owner == table.end()) return nullptr;
-    const auto found = found_owner->second.find(key);
-    return found == found_owner->second.end() ? nullptr : &found->second;
-  };
-  const auto untyped_in = [](const StandardXmlUntypedNames& table, const std::string& owner,
-                             const std::string& key) {
-    const auto found = table.find(owner);
-    return found != table.end() && found->second.count(key) != 0;
-  };
-  // Round EJ: read_ocel2_xml walks the root's sections in document order and
-  // reads each value where it meets it, so the first value it cannot read
-  // raises: an object attribute's value (by its declared type), then its
-  // time (none raises AttributeError, "0" and the 1970-01-01T00:00:00 base
-  // entries stay texts, any other is dateutil's), an event's time, then its
-  // attribute values (observed black-box).
-  for (const auto& section : root.children) {
-    const auto section_name = local(section.name);
-    if (section_name == "object-types") {
-      parse_standard_xml_type_table(section, "object-type", object_attribute_types, object_untyped);
-      continue;
+  }
+
+  // Adds the rows of the part that follows.
+  void append(StandardRows&& part) {
+    const auto move_rows = [](auto& rows, auto& more) {
+      rows.insert(rows.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+      std::remove_reference_t<decltype(more)>().swap(more);
+    };
+    move_rows(log.objects, part.log.objects);
+    move_rows(log.events, part.log.events);
+    move_rows(log.relations, part.log.relations);
+    move_rows(log.o2o, part.log.o2o);
+    move_rows(log.object_changes, part.log.object_changes);
+    for (const auto& [type, schema] : part.log.object_type_attributes) log.object_type_attributes.try_emplace(type);
+    for (const auto& [type, schema] : part.log.event_type_attributes) log.event_type_attributes.try_emplace(type);
+    const auto add_names = [](StandardXmlUntypedNames& names, StandardXmlUntypedNames& more) {
+      for (auto& [owner, keys] : more) names[owner].merge(keys);
+    };
+    add_names(object_dates, part.object_dates);
+    add_names(object_texts, part.object_texts);
+    add_names(event_dates, part.event_dates);
+    add_names(event_texts, part.event_texts);
+  }
+};
+
+const std::string* declared_as(const StandardXmlAttributeTypes& table, const std::string& owner,
+                               const std::string& key) {
+  const auto found_owner = table.find(owner);
+  if (found_owner == table.end()) return nullptr;
+  const auto found = found_owner->second.find(key);
+  return found == found_owner->second.end() ? nullptr : &found->second;
+}
+
+bool has_name(const StandardXmlUntypedNames& table, const std::string& owner, const std::string& key) {
+  const auto found = table.find(owner);
+  return found != table.end() && found->second.count(key) != 0;
+}
+
+struct StandardAttribute {
+  std::string name;
+  OcelValue value;
+  bool has_time = false;
+  std::string time;
+};
+
+void read_standard_object(const Node& on, const StandardTables& tables, StandardRows& rows, bool reject_lists) {
+  auto& log = rows.log;
+  const std::string id = attr_or(on, "id"), type = attr_or(on, "type");
+  OcelObject o{id, type, {}};
+  if (const auto* a = child(on, "attributes")) {
+    // Grouped by name in first-appearance order, like the reference's
+    // frame columns.
+    std::vector<std::pair<std::string, std::vector<StandardAttribute>>> grouped;
+    std::unordered_map<std::string, std::size_t> group_index;
+    for (const auto& av : a->children) if (local(av.name) == "attribute") {
+      // Round EJ: read_ocel2_xml takes the name attribute alone: an empty
+      // name is a column, none a NaN-named one (keyless, declared:
+      // skipped). Its value and time are still read.
+      const auto* named = attr(av, "name");
+      const std::string key = named != nullptr ? *named : std::string{};
+      const auto* declared = declared_as(tables.object_types, type, key);
+      StandardAttribute entry{key, named == nullptr
+                                       ? standard_xml_value(av, nullptr, reject_lists)
+                                       : standard_xml_value(av, declared, reject_lists,
+                                                            has_name(tables.object_untyped, type, key))};
+      if (named != nullptr) rows.note(rows.object_dates, rows.object_texts, type, key, declared);
+      const auto* when = attr(av, "time");
+      if (when == nullptr) throw std::invalid_argument("'NoneType' object has no attribute 'startswith'");
+      if (*when != "0" && !when->starts_with("1970-01-01T00:00:00")) check_ocel2_xml_date_text(*when);
+      entry.has_time = true;
+      entry.time = *when;
+      if (named == nullptr) continue;
+      const auto [slot, added] = group_index.try_emplace(key, grouped.size());
+      if (added) grouped.emplace_back(key, std::vector<StandardAttribute>{});
+      grouped[slot->second].second.push_back(std::move(entry));
     }
-    if (section_name == "event-types") {
-      parse_standard_xml_type_table(section, "event-type", event_attribute_types, event_untyped);
-      continue;
+    for (auto& [key, entries] : grouped) {
+      if (entries.empty()) continue;
+      o.attributes.push_back({key, entries.front().value});
+      for (std::size_t i = 1; i < entries.size(); ++i)
+        log.object_changes.push_back({id, type, entries[i].time, key,
+                                       entries[i].value});
     }
-    if (section_name == "objects") {
-    for (const auto* on : children(section, "object")) {
-      const std::string id = attr_or(*on, "id"), type = attr_or(*on, "type");
-      // An empty id or type is no error: drop_empty_ocel_names drops the
-      // object (observed black-box), so an empty id may repeat.
-      if (const auto [it, added] = types.emplace(id, type); !added && !id.empty())
-        throw_repeated_xml_object(id, it->second, type);
-      OcelObject o{id, type, {}};
-      if (const auto* a = child(*on, "attributes")) {
-        // Grouped by name in first-appearance order, like the reference's
-        // frame columns.
-        std::vector<std::pair<std::string, std::vector<StandardAttribute>>> grouped;
-        std::unordered_map<std::string, std::size_t> group_index;
-        for (const auto& av : a->children) if (local(av.name) == "attribute") {
-          // Round EJ: read_ocel2_xml takes the name attribute alone: an empty
-          // name is a column, none a NaN-named one (keyless, declared:
-          // skipped). Its value and time are still read.
-          const auto* named = attr(av, "name");
-          const std::string key = named != nullptr ? *named : std::string{};
-          const auto* declared = declared_in(object_attribute_types, type, key);
-          StandardAttribute entry{key, named == nullptr
-                                           ? standard_xml_value(av, nullptr, reject_lists)
-                                           : standard_xml_value(av, declared, reject_lists,
-                                                                untyped_in(object_untyped, type, key))};
-          if (named != nullptr) note_read(object_dates_read, object_texts_read, type, key, declared);
-          const auto* when = attr(av, "time");
-          if (when == nullptr) throw std::invalid_argument("'NoneType' object has no attribute 'startswith'");
-          if (*when != "0" && !when->starts_with("1970-01-01T00:00:00")) check_ocel2_xml_date_text(*when);
-          entry.has_time = true;
-          entry.time = *when;
-          if (named == nullptr) continue;
-          const auto [slot, added] = group_index.try_emplace(key, grouped.size());
-          if (added) grouped.emplace_back(key, std::vector<StandardAttribute>{});
-          grouped[slot->second].second.push_back(std::move(entry));
-        }
-        for (auto& [key, entries] : grouped) {
-          if (entries.empty()) continue;
-          o.attributes.push_back({key, entries.front().value});
-          for (std::size_t i = 1; i < entries.size(); ++i)
-            log.object_changes.push_back({id, type, entries[i].time, key,
-                                           entries[i].value});
-        }
-      } else append_values(*on, o.attributes, reject_lists);
-      log.objects.push_back(std::move(o));
-      log.object_type_attributes.try_emplace(type);
-      for (const auto* rs : children(*on, "relationships"))
-        for (const auto* r : children(*rs, "relationship"))
-          log.o2o.push_back({id, attr_or(*r, "object-id", attr_or(*r, "objectId")), attr_or(*r, "qualifier")});
-      for (const auto* rs : children(*on, "objects"))
-        for (const auto* r : children(*rs, "relationship"))
-          log.o2o.push_back({id, attr_or(*r, "object-id", attr_or(*r, "objectId")), attr_or(*r, "qualifier")});
-    }
-      continue;
-    }
-    if (section_name != "events") continue;
-    for (const auto* en : children(section, "event")) {
-      OcelEvent e{attr_or(*en, "id"), attr_or(*en, "type", attr_or(*en, "activity")), attr_or(*en, "time", attr_or(*en, "timestamp")), {}};
-      // An event without id or type is dropped later (drop_empty_ocel_names);
-      // one without time raises, as the reference's date reading does: its
-      // dateutil parser on None (round EI, observed black-box), an empty
-      // time as dateutil does on "".
-      const auto* when = attr(*en, "time") ? attr(*en, "time") : attr(*en, "timestamp");
-      if (when == nullptr)
-        throw std::invalid_argument("Parser must be a string or character stream, not NoneType");
-      check_ocel2_xml_date_text(*when);
-      if (const auto* a = child(*en, "attributes")) {
-        for (const auto& av : a->children) if (local(av.name) == "attribute") {
-          const auto* named = attr(av, "name");
-          if (named == nullptr) {
-            // A keyless value (declared: skipped) is still read, untyped.
-            (void)standard_xml_value(av, nullptr, reject_lists);
-            continue;
-          }
-          const auto& key = *named;
-          const auto* declared = declared_in(event_attribute_types, e.activity, key);
-          e.attributes.push_back({key, standard_xml_value(av, declared, reject_lists,
-                                                           untyped_in(event_untyped, e.activity, key))});
-          note_read(event_dates_read, event_texts_read, e.activity, key, declared);
-        }
+  } else append_values(on, o.attributes, reject_lists);
+  log.objects.push_back(std::move(o));
+  log.object_type_attributes.try_emplace(type);
+  for (const auto* rs : children(on, "relationships"))
+    for (const auto* r : children(*rs, "relationship"))
+      log.o2o.push_back({id, attr_or(*r, "object-id", attr_or(*r, "objectId")), attr_or(*r, "qualifier")});
+  for (const auto* rs : children(on, "objects"))
+    for (const auto* r : children(*rs, "relationship"))
+      log.o2o.push_back({id, attr_or(*r, "object-id", attr_or(*r, "objectId")), attr_or(*r, "qualifier")});
+}
+
+// `read` tells whether an object has been read before the event.
+template <class Read>
+void read_standard_event(const Node& en, const StandardTables& tables, const Read& read, StandardRows& rows,
+                         bool reject_lists) {
+  auto& log = rows.log;
+  OcelEvent e{attr_or(en, "id"), attr_or(en, "type", attr_or(en, "activity")), attr_or(en, "time", attr_or(en, "timestamp")), {}};
+  // An event without id or type is dropped later (drop_empty_ocel_names);
+  // one without time raises, as the reference's date reading does: its
+  // dateutil parser on None (round EI, observed black-box), an empty
+  // time as dateutil does on "".
+  const auto* when = attr(en, "time") ? attr(en, "time") : attr(en, "timestamp");
+  if (when == nullptr)
+    throw std::invalid_argument("Parser must be a string or character stream, not NoneType");
+  check_ocel2_xml_date_text(*when);
+  if (const auto* a = child(en, "attributes")) {
+    for (const auto& av : a->children) if (local(av.name) == "attribute") {
+      const auto* named = attr(av, "name");
+      if (named == nullptr) {
+        // A keyless value (declared: skipped) is still read, untyped.
+        (void)standard_xml_value(av, nullptr, reject_lists);
+        continue;
       }
-      log.events.push_back(std::move(e));
-      log.event_type_attributes.try_emplace(log.events.back().activity);
-      // read_ocel2_xml drops a relation to an object it has not read yet
-      // (and the event when it keeps none), observed black-box: an object
-      // listed after the event, also in a later <objects> section, is not
-      // related (round EJ).
-      for (const auto* rs : children(*en, "objects"))
-        for (const auto* r : children(*rs, "relationship")) {
-          auto object_id = attr_or(*r, "object-id", attr_or(*r, "objectId"));
-          if (!types.count(object_id)) continue;
-          log.relations.push_back({log.events.back().id, std::move(object_id), attr_or(*r, "qualifier")});
-        }
+      const auto& key = *named;
+      const auto* declared = declared_as(tables.event_types, e.activity, key);
+      e.attributes.push_back({key, standard_xml_value(av, declared, reject_lists,
+                                                       has_name(tables.event_untyped, e.activity, key))});
+      rows.note(rows.event_dates, rows.event_texts, e.activity, key, declared);
     }
   }
+  log.events.push_back(std::move(e));
+  log.event_type_attributes.try_emplace(log.events.back().activity);
+  // read_ocel2_xml drops a relation to an object it has not read yet
+  // (and the event when it keeps none), observed black-box: an object
+  // listed after the event, also in a later <objects> section, is not
+  // related (round EJ).
+  for (const auto* rs : children(en, "objects"))
+    for (const auto* r : children(*rs, "relationship")) {
+      auto object_id = attr_or(*r, "object-id", attr_or(*r, "objectId"));
+      if (!read(object_id)) continue;
+      log.relations.push_back({log.events.back().id, std::move(object_id), attr_or(*r, "qualifier")});
+    }
+}
+
+// The type tables among the root's sections.
+bool read_standard_table(const Node& section, StandardTables& tables) {
+  const auto name = local(section.name);
+  if (name == "object-types")
+    parse_standard_xml_type_table(section, "object-type", tables.object_types, tables.object_untyped);
+  else if (name == "event-types")
+    parse_standard_xml_type_table(section, "event-type", tables.event_types, tables.event_untyped);
+  else
+    return false;
+  return true;
+}
+
+// What is read once every section is.
+Ocel finish_standard(const Node& root, StandardTables& tables, StandardRows& rows, bool reject_lists) {
+  auto& log = rows.log;
   // Round EJ: read_ocel2_xml converts a type naming "date" (case-sensitive)
   // alone; "time", "Date", "timestamp", ... stay texts, which the catalog
   // records as "string" so later routes (writers, flattening) do not take
@@ -1092,11 +1125,11 @@ void parse_standard(const Node& root, Ocel& log, bool reject_lists) {
   // A "date" declared after all of its values were read (a type table that
   // follows the objects or events) left them texts: the catalog says
   // "string" too. Values read both ways are a mixed column (declared).
-  const auto as_read = [&untyped_in](std::map<std::string, std::string> attributes, const std::string& owner,
-                                     const StandardXmlUntypedNames& dates, const StandardXmlUntypedNames& texts) {
+  const auto as_read = [](std::map<std::string, std::string> attributes, const std::string& owner,
+                          const StandardXmlUntypedNames& dates, const StandardXmlUntypedNames& texts) {
     for (auto& [key, type] : attributes) {
       if (type.find("date") != std::string::npos) {
-        if (untyped_in(texts, owner, key) && !untyped_in(dates, owner, key)) type = "string";
+        if (has_name(texts, owner, key) && !has_name(dates, owner, key)) type = "string";
         continue;
       }
       std::string lowered = type;
@@ -1105,10 +1138,10 @@ void parse_standard(const Node& root, Ocel& log, bool reject_lists) {
     }
     return attributes;
   };
-  for (auto& [owner, attributes] : object_attribute_types)
-    log.object_type_attributes[owner] = as_read(attributes, owner, object_dates_read, object_texts_read);
-  for (auto& [owner, attributes] : event_attribute_types)
-    log.event_type_attributes[owner] = as_read(attributes, owner, event_dates_read, event_texts_read);
+  for (auto& [owner, attributes] : tables.object_types)
+    log.object_type_attributes[owner] = as_read(attributes, owner, rows.object_dates, rows.object_texts);
+  for (auto& [owner, attributes] : tables.event_types)
+    log.event_type_attributes[owner] = as_read(attributes, owner, rows.event_dates, rows.event_texts);
   if (const auto* globals = child(root, "globals")) { std::vector<OcelAttribute> vals; append_values(*globals, vals, reject_lists); for (auto& a : vals) log.globals[a.key] = std::move(a.value); }
   for (const auto* links : children(root, "e2e"))
     for (const auto* rel : children(*links, "relationship")) {
@@ -1116,33 +1149,207 @@ void parse_standard(const Node& root, Ocel& log, bool reject_lists) {
                         attr_or(*rel, "target-event-id", attr_or(*rel, "target-id")),
                         attr_or(*rel, "qualifier")});
     }
+  return std::move(rows.log);
+}
+
+Ocel parse_standard(const Node& root, bool reject_lists) {
+  std::unordered_map<std::string, std::string> types;
+  StandardTables tables;
+  StandardRows rows;
+  // Round EJ: read_ocel2_xml walks the root's sections in document order and
+  // reads each value where it meets it, so the first value it cannot read
+  // raises: an object attribute's value (by its declared type), then its
+  // time (none raises AttributeError, "0" and the 1970-01-01T00:00:00 base
+  // entries stay texts, any other is dateutil's), an event's time, then its
+  // attribute values (observed black-box).
+  for (const auto& section : root.children) {
+    if (read_standard_table(section, tables)) continue;
+    const auto section_name = local(section.name);
+    if (section_name == "objects") {
+      for (const auto* on : children(section, "object")) {
+        const std::string id = attr_or(*on, "id"), type = attr_or(*on, "type");
+        // An empty id or type is no error: drop_empty_ocel_names drops the
+        // object (observed black-box), so an empty id may repeat.
+        if (const auto [it, added] = types.emplace(id, type); !added && !id.empty())
+          throw_repeated_xml_object(id, it->second, type);
+        read_standard_object(*on, tables, rows, reject_lists);
+      }
+    } else if (section_name == "events") {
+      const auto read = [&](const std::string& id) { return types.count(id) != 0; };
+      for (const auto* en : children(section, "event")) read_standard_event(*en, tables, read, rows, reject_lists);
+    }
+  }
+  return finish_standard(root, tables, rows, reject_lists);
+}
+
+// Round OH: a large OCEL 2.0 file is read element by element, the objects
+// and events in parts of some megabytes on several threads, instead of as
+// one tree in memory. Whatever this way does not take (another dialect, a
+// part that does not end where the next one begins, any error) gives
+// nothing, and the file is read as every other.
+constexpr std::size_t kLargeXml = std::size_t{8} << 20;
+constexpr std::size_t kLargeXmlPart = std::size_t{2} << 20;
+
+struct NotReadInParts : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
+// The elements side by side in `xml`, each given to `take` once it ends.
+template <class Take>
+void each_element(std::string_view xml, const Take& take) {
+  detail::XmlPullParser parser(xml, true, true);
+  Node element;
+  std::vector<Node*> stack;
+  while (true) {
+    auto token = parser.next();
+    if (token.kind == detail::XmlPullParser::Kind::EndOfInput) break;
+    if (token.kind == detail::XmlPullParser::Kind::ProcessingInstruction) continue;
+    if (token.kind == detail::XmlPullParser::Kind::CharacterData) {
+      if (!stack.empty()) stack.back()->text += token.text;
+      continue;
+    }
+    if (token.kind == detail::XmlPullParser::Kind::StartElement) {
+      Node n{std::move(token.name), std::move(token.attributes), {}, {}};
+      Node* added = &element;
+      if (stack.empty()) {
+        element = std::move(n);
+      } else {
+        stack.back()->children.push_back(std::move(n));
+        added = &stack.back()->children.back();
+      }
+      if (!token.self_closing) stack.push_back(added);
+    } else {
+      if (stack.empty() || local(stack.back()->name) != local(token.name)) throw NotReadInParts("closing tag");
+      stack.pop_back();
+    }
+    if (stack.empty()) take(element);
+  }
+  if (!stack.empty()) throw NotReadInParts("end");
+}
+
+// Reads the objects or events in `xml`, what a section holds, into `rows`.
+void read_section_in_parts(std::string_view xml, bool events, const StandardTables& tables, StandardRows& rows,
+                           bool reject_lists) {
+  // An object is known once it has been read; the ids stay where they are
+  // while events are read.
+  ocel_ids::PlaceTable known(events ? rows.log.objects.size() : 0);
+  if (events)
+    for (const auto& object : rows.log.objects) known.add(object.id);
+  const auto read = [&](const std::string& id) { return known.contains(id); };
+  const std::string_view first = events ? "<event " : "<object ";
+  std::vector<std::size_t> starts{0};
+  for (auto at = kLargeXmlPart; at < xml.size(); at = starts.back() + kLargeXmlPart) {
+    const auto next = xml.find(first, at);
+    if (next == std::string_view::npos) break;
+    starts.push_back(next);
+  }
+  starts.push_back(xml.size());
+  std::vector<StandardRows> parts(starts.size() - 1);
+  detail::in_parallel_tasks(parts.size(), xml.size(), kLargeXmlPart, [&](std::size_t i) {
+    each_element(xml.substr(starts[i], starts[i + 1] - starts[i]), [&](const Node& element) {
+      const auto name = local(element.name);
+      if (events && name == "event") read_standard_event(element, tables, read, parts[i], reject_lists);
+      if (!events && name == "object") read_standard_object(element, tables, parts[i], reject_lists);
+    });
+  });
+  std::size_t objects = rows.log.objects.size(), listed = rows.log.events.size(), relations = rows.log.relations.size();
+  for (const auto& part : parts) {
+    objects += part.log.objects.size();
+    listed += part.log.events.size();
+    relations += part.log.relations.size();
+  }
+  rows.log.objects.reserve(objects);
+  rows.log.events.reserve(listed);
+  rows.log.relations.reserve(relations);
+  for (auto& part : parts) rows.append(std::move(part));
+  if (events) return;
+  ocel_ids::PlaceTable ids(rows.log.objects.size());
+  std::size_t named = 0;
+  for (const auto& object : rows.log.objects) {
+    if (object.id.empty()) continue;
+    ids.add(object.id);
+    if (ids.size() != ++named) throw NotReadInParts("an object listed twice");
+  }
+}
+
+std::optional<Ocel> parse_large_standard(std::string_view xml, bool reject_lists) {
+  StandardTables tables;
+  StandardRows rows;
+  Node root;  // without the objects and events
+  bool standard = false;
+  std::vector<Node*> stack;
+  std::size_t offset = 0;
+  try {
+    detail::XmlPullParser parser(xml, true, true);
+    while (true) {
+      auto token = parser.next();
+      if (token.kind == detail::XmlPullParser::Kind::EndOfInput) break;
+      if (token.kind == detail::XmlPullParser::Kind::ProcessingInstruction) continue;
+      if (token.kind == detail::XmlPullParser::Kind::CharacterData) {
+        if (!stack.empty()) stack.back()->text += token.text;
+        continue;
+      }
+      if (token.kind == detail::XmlPullParser::Kind::StartElement) {
+        Node n{std::move(token.name), std::move(token.attributes), {}, {}};
+        Node* added = &root;
+        if (stack.empty()) {
+          if (!root.name.empty()) return std::nullopt;
+          root = std::move(n);
+          standard = attr(root, "ocelVersion") != nullptr;
+        } else {
+          stack.back()->children.push_back(std::move(n));
+          added = &stack.back()->children.back();
+        }
+        if (!token.self_closing) stack.push_back(added);
+        const auto name = local(added->name);
+        const bool events = name == "events";
+        if (stack.size() != 2 || stack.back() != added || (!events && name != "objects")) {
+          if (stack.size() == 1 && added != &root && read_standard_table(*added, tables)) standard = true;
+          continue;
+        }
+        if (!standard) return std::nullopt;
+        // The section goes up to its closing tag: an object lists others in
+        // elements of the same name, so the last one before the events.
+        const auto begin = offset + parser.position();
+        const auto end_tag = "</" + added->name + ">";
+        const auto following = events ? std::string_view::npos : xml.find("<events", begin);
+        const auto end = xml.rfind(end_tag, following);
+        if (end == std::string_view::npos || end < begin) return std::nullopt;
+        read_section_in_parts(xml.substr(begin, end - begin), events, tables, rows, reject_lists);
+        offset = end;
+        parser = detail::XmlPullParser(xml.substr(end), true, true);
+        continue;
+      }
+      if (stack.empty() || local(stack.back()->name) != local(token.name)) return std::nullopt;
+      const auto* closed = stack.back();
+      stack.pop_back();
+      if (stack.size() == 1 && read_standard_table(*closed, tables)) standard = true;
+    }
+    if (root.name.empty() || !stack.empty() || !standard) return std::nullopt;
+    return finish_standard(root, tables, rows, reject_lists);
+  } catch (const std::exception&) {
+    return std::nullopt;  // the other way tells what is wrong
+  }
 }
 
 void validate_references(const Ocel& log) {
-  std::unordered_set<std::string> object_ids;
-  std::unordered_set<std::string> event_ids;
-  for (const auto& object : log.objects) object_ids.insert(object.id);
-  for (const auto& event : log.events) event_ids.insert(event.id);
-  for (const auto& relation : log.relations) {
-    if (!event_ids.count(relation.event_id) ||
-        !object_ids.count(relation.object_id)) {
-      throw std::invalid_argument("OCEL XML relation references unknown id");
-    }
-  }
+  const ocel_ids::Relations ids(log);
+  for (std::size_t i = 0; i < log.relations.size(); ++i)
+    if (!ids.listed(i)) throw std::invalid_argument("OCEL XML relation references unknown id");
   for (const auto& relation : log.o2o) {
-    if (!object_ids.count(relation.source_id) ||
-        !object_ids.count(relation.target_id)) {
+    if (!ids.objects.contains(relation.source_id) ||
+        !ids.objects.contains(relation.target_id)) {
       throw std::invalid_argument("OCEL XML O2O relation references unknown id");
     }
   }
   for (const auto& relation : log.e2e) {
-    if (!event_ids.count(relation.source_id) ||
-        !event_ids.count(relation.target_id)) {
+    if (!ids.events.contains(relation.source_id) ||
+        !ids.events.contains(relation.target_id)) {
       throw std::invalid_argument("OCEL XML E2E relation references unknown id");
     }
   }
   for (const auto& change : log.object_changes) {
-    if (!object_ids.count(change.object_id)) {
+    if (!ids.objects.contains(change.object_id)) {
       throw std::invalid_argument("OCEL XML object change references unknown id");
     }
   }
@@ -1285,12 +1492,15 @@ void write_classic_value(std::ostream& out, const OcelValue& v, std::string_view
 
 Ocel parse_ocel_xml(std::string_view xml, const OcelXmlImportOptions& options) {
   if (xml.size() > options.max_bytes) throw std::invalid_argument("OCEL XML file exceeds the " + ocel_limit_text(options.max_bytes) + " OCEL limit");
-  const Node root = parse_tree(xml); Ocel log;
-  const bool standard = child(root, "object-types") != nullptr || child(root, "event-types") != nullptr || attr(root, "ocelVersion") != nullptr;
+  Ocel log;
+  auto large = xml.size() >= kLargeXml ? parse_large_standard(xml, options.reject_unsupported) : std::nullopt;
+  const Node root = large ? Node{} : parse_tree(xml);
+  const bool standard = large || child(root, "object-types") != nullptr || child(root, "event-types") != nullptr || attr(root, "ocelVersion") != nullptr;
   std::vector<OcelXmlTime> classic_times;
   std::vector<HeldColumnChange> held_changes;
   std::vector<XmlFrameOverride> overrides;
-  if (standard) parse_standard(root, log, options.reject_unsupported);
+  if (large) log = std::move(*large);
+  else if (standard) log = parse_standard(root, options.reject_unsupported);
   else {
     std::vector<std::string> change_keys;
     classic_times = parse_classic(root, log, options.reject_unsupported, held_changes, overrides, change_keys);
@@ -1336,10 +1546,10 @@ Ocel parse_ocel_xml(std::string_view xml, const OcelXmlImportOptions& options) {
   // read_ocel2_xml also drops an object link to an unlisted object (the
   // classic reader raises on a relation to one).
   if (standard) {
-    std::unordered_set<std::string> object_ids;
-    for (const auto& object : log.objects) object_ids.insert(object.id);
+    ocel_ids::PlaceTable object_ids(log.objects.size());
+    for (const auto& object : log.objects) object_ids.add(object.id);
     std::erase_if(log.o2o, [&](const OcelO2oRelation& relation) {
-      return !object_ids.count(relation.source_id) || !object_ids.count(relation.target_id);
+      return !object_ids.contains(relation.source_id) || !object_ids.contains(relation.target_id);
     });
   }
   validate_references(log);

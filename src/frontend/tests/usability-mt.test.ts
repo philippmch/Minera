@@ -6,9 +6,8 @@ import { computeOcdfgLayout, type OcdfgInput } from "../src/ocdfg-layout";
 import { ocelNetModels } from "../src/ocel-net-model";
 import { ocelOverview } from "../src/ocel-overview";
 import { ocelPreparationSummary, preparedOcelFile, preparedOcelResultFile, preparedRowCount, requestOcelPreparation } from "../src/ocel-preparation";
-import { keepOrigin, openableLogFile, sourceDisplayName } from "../src/opened-log-file";
+import { openableLogFile, sourceDisplayName } from "../src/opened-log-file";
 import type { OcelDiscoveryResult } from "../src/types";
-import { uploadableOcel } from "../src/upload-compression";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -142,18 +141,6 @@ describe("the first rows of a large prepared log", () => {
 });
 
 describe("opening an object-centric log", () => {
-  it("compresses one over the upload limit and shows it as what it was", async () => {
-    const file = new File(['{"events":[],"objects":[]}'], "orders.json");
-    expect(await uploadableOcel(file, 1000)).toBe(file);
-    const sent = await uploadableOcel(file, 10);
-    expect(sent.name).toBe("orders.json.gz");
-    expect(await new Response(sent.stream().pipeThrough(new DecompressionStream("gzip"))).text()).toBe(await file.text());
-    expect(await uploadableOcel(file, 10)).toBe(sent);
-    expect(await uploadableOcel(sent, 10)).toBe(sent);
-    keepOrigin(sent, file);
-    expect(sourceDisplayName(sent)).toBe("orders.json");
-  });
-
   it("reads a JSON document once", async () => {
     const file = (value: unknown) => new File([JSON.stringify(value)], "log.json");
     const standard = file({ ocelVersion: "2.0", events: [], objects: [], objectTypes: [], eventTypes: [] }), classic = file({ "ocel:events": {}, "ocel:objects": {} });
@@ -168,16 +155,5 @@ describe("opening an object-centric log", () => {
       await jsonRecordsTable(other);
       expect(isObjectCentricFile(other)).toBe(false);
     }
-  });
-
-  it("takes just the log to open from an XML file", async () => {
-    const fetch = answering('{"ocelVersion":"2.0","events":[],"objects":[]}');
-    vi.stubGlobal("fetch", fetch);
-    const opened = await openableLogFile(new File(['<?xml version="1.0"?><log><object-types/><event-types/><objects/><events/></log>'], "orders.xmlocel"));
-    expect(fetch.mock.calls[0][0]).toMatch(/^\/api\/ocel\/io\?format=xml(_standard)?&mode=import&open_source_only=true$/);
-    expect(opened.name).toBe("orders.xmlocel.json");
-    expect(isObjectCentricFile(opened)).toBe(true);
-    vi.stubGlobal("fetch", answering("<html>", 200));
-    await expect(openableLogFile(new File(["<log/>"], "orders.xmlocel"))).rejects.toThrow("invalid imported OCEL");
   });
 });

@@ -55,6 +55,53 @@ void in_parallel_parts(std::size_t count, std::size_t per_thread, const Part& pa
     if (failure) std::rethrow_exception(failure);
 }
 
+// Calls task(i) for each i in [0, count), handed out one by one to up to four
+// threads when the whole is `work` items of which each thread shall have
+// `per_thread`: for tasks of unequal size, the largest best first. The error
+// of the lowest i is thrown once every task is done (round OH).
+template <typename Task>
+void in_parallel_tasks(std::size_t count, std::size_t work, std::size_t per_thread, const Task& task) {
+  const std::size_t threads = std::min(count, std::min<std::size_t>(4, work / std::max<std::size_t>(1, per_thread)));
+  if (threads <= 1) {
+    for (std::size_t i = 0; i < count; ++i) task(i);
+    return;
+  }
+  std::atomic<std::size_t> next{0};
+  std::vector<std::exception_ptr> failures(count);
+  in_parallel_parts(threads, 1, [&](std::size_t, std::size_t) {
+    for (std::size_t i = next++; i < count; i = next++) {
+      try {
+        task(i);
+      } catch (...) {
+        failures[i] = std::current_exception();
+      }
+    }
+  });
+  for (const auto& failure : failures)
+    if (failure) std::rethrow_exception(failure);
+}
+
+// std::sort, on up to four threads from 100,000 values on (round OH).
+// `before` must order any two different values.
+template <typename Value, typename Before>
+void sort_in_parallel(std::vector<Value>& values, const Before& before) {
+  constexpr std::size_t kEach = 50000;
+  const auto count = values.size();
+  if (count < 2 * kEach) {
+    std::sort(values.begin(), values.end(), before);
+    return;
+  }
+  const auto at = [&](std::size_t quarter) { return values.begin() + static_cast<std::ptrdiff_t>(count * quarter / 4); };
+  in_parallel_tasks(4, count, kEach, [&](std::size_t i) { std::sort(at(i), at(i + 1), before); });
+  std::vector<Value> halves(count);
+  const auto half = halves.begin() + static_cast<std::ptrdiff_t>(count / 2);
+  in_parallel_tasks(2, count, kEach, [&](std::size_t i) {
+    if (i == 0) std::merge(at(0), at(1), at(1), at(2), halves.begin(), before);
+    else std::merge(at(2), at(3), at(3), at(4), half, before);
+  });
+  std::merge(halves.begin(), half, half, halves.end(), values.begin(), before);
+}
+
 // in_parallel_parts for work that polls a cancel hook the caller may only
 // call on its own thread (the server's hook asks the connection): each part
 // gets part(begin, end, stopped), where `stopped` answers whether the

@@ -36,11 +36,6 @@ export async function uploadableFile(file: File, limit: number, signal?: AbortSi
   return compressesForUpload(file.name, file.size, limit) ? packed(file, signal) : file;
 }
 
-/** An object-centric JSON log over `limit`, gzip-compressed the same way (round MT): the OCEL routes inflate it. */
-export async function uploadableOcel(file: File, limit: number, signal?: AbortSignal): Promise<File> {
-  return file.size > limit && !/\.gz$/i.test(file.name) && typeof CompressionStream !== "undefined" ? packed(file, signal) : file;
-}
-
 async function packed(file: File, signal?: AbortSignal): Promise<File> {
   const known = compressed.get(file);
   if (known) return known;

@@ -1,18 +1,25 @@
 #include "minera/ocel_sqlite.hpp"
 
 #include "ocel_frame_types.hpp"
+#include "ocel_ids.hpp"
 #include "ocel_reader_index.hpp"
+#include "parallel_parts.hpp"
 #include "pandas_to_datetime.hpp"
 #include "sqlite_real_text.hpp"
 #include "minera/timestamp.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <limits>
+#include <memory>
 #include <numeric>
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <cmath>
 #include <cstdint>
+#include <deque>
+#include <exception>
 #include <map>
 #include <set>
 #include <sstream>
@@ -234,6 +241,48 @@ std::string column_string(sqlite3_stmt* statement, int column) {
              ? std::string{}
              : std::string(reinterpret_cast<const char*>(value));
 }
+
+// Numbers for ids this holds itself (round OH: maps and sets of the ids' texts took half of a big database's reading).
+class OwnedPlaces {
+ public:
+  std::uint32_t add(std::string_view id) {
+    const auto known = table_.find(id);
+    if (known != ocel_ids::kNoPlace) return known;
+    ids_.emplace_back(id);
+    return table_.add(ids_.back());
+  }
+  std::uint32_t find(std::string_view id) const { return table_.find(id); }
+  bool contains(std::string_view id) const { return table_.contains(id); }
+  std::size_t size() const { return ids_.size(); }
+
+ private:
+  std::deque<std::string> ids_;
+  ocel_ids::PlaceTable table_;
+};
+
+// The ids of the event or the object table, each with the type of its last listing.
+class ListedTypes {
+ public:
+  // False where the id was listed before.
+  bool list(std::string_view id, std::string_view type) {
+    const auto known = ids_.size();
+    const auto place = ids_.add(id);
+    const auto type_place = type_places_.add(type);
+    if (type_place == types_.size()) types_.emplace_back(type);
+    if (place == types_of_.size()) types_of_.push_back(type_place);
+    else types_of_[place] = type_place;
+    return ids_.size() != known;
+  }
+  std::uint32_t place(std::string_view id) const { return ids_.find(id); }
+  bool contains(std::string_view id) const { return ids_.contains(id); }
+  std::size_t size() const { return ids_.size(); }
+  const std::string& type(std::uint32_t place) const { return types_[types_of_[place]]; }
+
+ private:
+  OwnedPlaces ids_, type_places_;
+  std::deque<std::string> types_;
+  std::vector<std::uint32_t> types_of_;
+};
 
 // Round EW: read_sql types a relation table's qualifier column as pandas
 // types its cells: a column of ints is int64, ints next to floats or to
@@ -856,11 +905,11 @@ class TypeTableRows {
       // a repeated or id-less one) types the changes frame's columns too
       // (observed black-box, s53_0000: an int column another table lacks is
       // float64 there): its cells go to base_rows.
-      if (changed_index < 0 || sqlite3_column_type(row, changed_index) == SQLITE_NULL) {
+      if (!events && (changed_index < 0 || sqlite3_column_type(row, changed_index) == SQLITE_NULL)) {
         std::vector<OcelAttribute> cells;
         for (std::size_t index = 0; index < columns.size(); ++index) {
           const auto& column = columns[index];
-          if (reserved(column.name) || (events && column.name == "ocel:activity")) continue;
+          if (reserved(column.name)) continue;
           if (sqlite3_column_type(row, static_cast<int>(index)) == SQLITE_NULL) continue;
           cells.push_back({column.name, read_sqlite_cell(row, static_cast<int>(index), column.declared_type)});
         }
@@ -902,12 +951,13 @@ class TypeTableRows {
       // An id with two rows is one event or object here: the first row. (For
       // events and base rows the reference keeps a frame row for each,
       // declared; for kFirstRow the later rows are changes.)
-      auto [entry, inserted] = rows_.try_emplace(column_string(row, id_index));
-      if (!inserted) {
+      auto id = column_string(row, id_index);
+      if (places_.contains(id)) {
         extra(base == TypeTableBase::kFirstRow);
         continue;
       }
-      order_.push_back(entry->first);
+      auto* const entry = &rows_.emplace_back(std::move(id), TypeTableRow{});
+      places_.add(entry->first);
       entry->second.position = position;
       // No time column reads as no time (NaT), as the reference reads it.
       if (has_time_) {
@@ -977,18 +1027,14 @@ class TypeTableRows {
   std::size_t row_count() const { return row_count_; }
   // read_sql's dtype of the time column (with rows): int64, float64 or object.
   OcelSqliteTimeColumn time_column() const { return time_column_; }
-  const TypeTableRow* find(const std::string& id) const {
-    const auto found = rows_.find(id);
-    return found == rows_.end() ? nullptr : &found->second;
-  }
-  // The ids in table order.
-  const std::vector<std::string>& ids() const { return order_; }
+  // Each id's row in table order, for the caller to take.
+  std::deque<std::pair<std::string, TypeTableRow>>& rows() { return rows_; }
   // Round EM: the cells of the rows that are no event or object of their
   // own, and of change rows outside their field (see the constructor).
   const std::vector<std::vector<OcelAttribute>>& extra_rows() const { return extra_rows_; }
   const std::vector<std::vector<OcelAttribute>>& extra_change_values() const { return extra_change_values_; }
-  // Round EO: the cells of the rows without a changed field (see the
-  // constructor).
+  // Round EO: the cells of an object table's rows without a changed field
+  // (see the constructor).
   const std::vector<std::vector<OcelAttribute>>& base_rows() const { return base_rows_; }
   // Whether each of base_rows has an id.
   const std::vector<bool>& base_row_ids() const { return base_row_ids_; }
@@ -1010,9 +1056,97 @@ class TypeTableRows {
   bool nanosecond_times_ = false;
   std::size_t row_count_ = 0;
   OcelSqliteTimeColumn time_column_ = OcelSqliteTimeColumn::kObject;
-  std::unordered_map<std::string, TypeTableRow> rows_;
-  std::vector<std::string> order_;
+  std::deque<std::pair<std::string, TypeTableRow>> rows_;  // stays where it is: places_ holds views of its ids
+  ocel_ids::PlaceTable places_;
 };
+
+// A database read from its file, on several threads where it is large: each thread has a connection of its own.
+struct SqliteSource {
+  const std::filesystem::path& path;
+  sqlite3* db;
+  bool large;
+
+  SqliteSource(const std::filesystem::path& file, sqlite3* connection) : path(file), db(connection), large(false) {
+    std::error_code unknown;
+    const auto bytes = std::filesystem::file_size(path, unknown);
+    large = !unknown && bytes >= std::uintmax_t{8} << 20 && sqlite3_threadsafe() != 0;
+  }
+};
+
+// Type tables, read together; take(i) gives them back one by one, or raises what reading the i-th one raised.
+class TypeTables {
+ public:
+  TypeTables(const SqliteSource& source, const std::vector<std::string>& tables, TypeTableBase base,
+             bool field_alias = false)
+      : tables_(tables.size()), failures_(tables.size()) {
+    std::atomic<std::size_t> next{0};
+    const auto read = [&](sqlite3* db) {
+      for (auto i = next++; i < tables.size(); i = next++) {
+        try {
+          tables_[i] = std::make_unique<TypeTableRows>(db, tables[i], base, field_alias);
+        } catch (...) {
+          failures_[i] = std::current_exception();
+        }
+      }
+    };
+    if (!source.large) {
+      read(source.db);
+      return;
+    }
+    detail::in_parallel_parts(std::min<std::size_t>(4, tables.size()), 1, [&](std::size_t begin, std::size_t end) {
+      if (begin == end) return;
+      if (begin == 0) return read(source.db);
+      std::optional<Database> own;
+      try {
+        own.emplace(source.path, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX);
+      } catch (const std::exception&) {
+        return;  // the other threads read its tables
+      }
+      read(own->get());
+    });
+  }
+  std::unique_ptr<TypeTableRows> take(std::size_t i) {
+    if (failures_[i]) std::rethrow_exception(failures_[i]);
+    return std::move(tables_[i]);
+  }
+
+ private:
+  std::vector<std::unique_ptr<TypeTableRows>> tables_;
+  std::vector<std::exception_ptr> failures_;
+};
+
+// Rowids from the first to the last of a big table in up to four parts, where reading it whole goes through them in
+// that order; otherwise none.
+std::vector<std::pair<std::int64_t, std::int64_t>> rowid_parts(const SqliteSource& source, std::string_view table) {
+  if (!source.large) return {};
+  const auto from = " FROM " + quote_identifier(table);
+  try {
+    for (const auto& column : table_columns(source.db, table)) {
+      std::string name = column.file_name;
+      std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+      if (name == "_rowid_") return {};
+    }
+    Statement plan(source.db, "EXPLAIN QUERY PLAN SELECT *" + from);
+    if (sqlite3_step(plan.get()) != SQLITE_ROW) return {};
+    const auto detail = column_string(plan.get(), 3);
+    if (!detail.starts_with("SCAN") || detail.find(" USING ") != std::string::npos ||
+        sqlite3_step(plan.get()) != SQLITE_DONE)
+      return {};  // a view, or an index that holds every column
+    Statement range(source.db, "SELECT (SELECT min(_rowid_)" + from + "), (SELECT max(_rowid_)" + from + ")");
+    if (sqlite3_step(range.get()) != SQLITE_ROW || sqlite3_column_type(range.get(), 0) != SQLITE_INTEGER ||
+        sqlite3_column_type(range.get(), 1) != SQLITE_INTEGER)
+      return {};
+    const auto first = sqlite3_column_int64(range.get(), 0), last = sqlite3_column_int64(range.get(), 1);
+    if (first < 0 || last - first < 100'000 || last == std::numeric_limits<std::int64_t>::max()) return {};
+    std::vector<std::pair<std::int64_t, std::int64_t>> parts;
+    const auto size = (last - first) / 4 + 1;
+    for (auto at = first; at <= last; at = last - at < size ? last + 1 : at + size)
+      parts.emplace_back(at, last - at < size ? last : at + size - 1);
+    return parts;
+  } catch (const std::exception&) {
+    return {};  // no rowids: read from one end to the other
+  }
+}
 
 // True when some object type table has a row without a changed field (a
 // table without that column counts: every row of it lacks one).
@@ -1039,6 +1173,17 @@ bool object_tables_have_base_rows(sqlite3* db, const std::vector<std::string>& t
   return false;
 }
 
+// How often each id was met.
+struct IdCounts {
+  OwnedPlaces ids;
+  std::vector<std::int64_t> counts;
+  std::int64_t& operator[](std::string_view id) {
+    const auto place = ids.add(id);
+    if (place == counts.size()) counts.push_back(0);
+    return counts[place];
+  }
+};
+
 // The change rows of one object type table. With base rows somewhere
 // (has_base_rows), every row with a changed field is a change. Without, a row
 // is a change when its id already had a row earlier in the object tables
@@ -1046,14 +1191,14 @@ bool object_tables_have_base_rows(sqlite3* db, const std::vector<std::string>& t
 // objects are read); the first row is the object's own.
 void read_type_table_changes(sqlite3* db, std::string_view table,
                              std::string_view object_type, Ocel& log,
-                             const std::set<std::string>& object_ids,
+                             const ListedTypes& object_ids,
                              bool validate_references, bool has_base_rows,
-                             std::unordered_set<std::string>& first_rows,
+                             OwnedPlaces& first_rows,
                              std::size_t type_rank,
                              std::vector<std::pair<std::size_t, std::size_t>>& places,
                              std::vector<OcelSqliteTime>& times,
                              std::vector<OcelSqliteTimeColumn>& table_columns_read,
-                             std::unordered_map<std::string, std::int64_t>& id_rows,
+                             IdCounts& id_rows,
                              bool& timed, bool& untimed_changes, bool field_alias) {
   const auto columns = table_columns(db, table, field_alias);
   const auto changed = std::find_if(
@@ -1124,7 +1269,9 @@ void read_type_table_changes(sqlite3* db, std::string_view table,
       // No base row anywhere: an id's first row is the object, a row without
       // an id is neither.
       if (sqlite3_column_type(statement.get(), id_index) == SQLITE_NULL) continue;
-      if (first_rows.insert(column_string(statement.get(), id_index)).second) continue;
+      const auto known = first_rows.size();
+      first_rows.add(column_string(statement.get(), id_index));
+      if (first_rows.size() != known) continue;
     }
     // An empty changed field is a change too (its value then NaN).
     const auto field = column_string(statement.get(), changed_index);
@@ -1597,52 +1744,105 @@ void read_declared_type_catalog(sqlite3* db, std::string_view table,
 
 // Returns the O2O table's missing qualifier column (KeyError
 // 'ocel:qualifier'), which the caller raises after the change rows.
-bool read_relations(sqlite3* db, Ocel& log, bool validate_references, bool native_tables,
-                    const std::map<std::string, std::string>& listed_events,
-                    const std::map<std::string, std::string>& listed_objects) {
-  const std::set<std::string> event_ids = [&] {
-    std::set<std::string> result;
-    for (const auto& event : log.events) result.insert(event.id);
-    return result;
-  }();
-  const std::set<std::string> object_ids = [&] {
-    std::set<std::string> result;
-    for (const auto& object : log.objects) result.insert(object.id);
-    return result;
-  }();
+bool read_relations(const SqliteSource& source, Ocel& log, bool validate_references, bool native_tables,
+                    const ListedTypes& listed_events, const ListedTypes& listed_objects) {
+  sqlite3* const db = source.db;
+  ocel_ids::PlaceTable event_ids, object_ids;
+  if (validate_references) {
+    for (const auto& event : log.events) event_ids.add(event.id);
+    for (const auto& object : log.objects) object_ids.add(object.id);
+  }
   // Round ER: each relation table is read whole and its columns looked up
   // (renamed) before the next one is read; a relation table without
   // qualifiers reads them as empty texts, the O2O table raises (observed
   // black-box, probe er hb4.py).
   require_table(db, "event_object");
   {
-    Statement statement(db, "SELECT * FROM event_object");
+    const std::string all = "SELECT * FROM event_object";
+    const std::string part_of = " WHERE _rowid_ BETWEEN ?1 AND ?2";
+    Statement statement(db, all);
     const int event_column = required_column(statement.get(), "ocel_event_id", "ocel:eid");
     const int object_column = required_column(statement.get(), "ocel_object_id", "ocel:oid");
     int qualifier_column = result_column(statement.get(), "ocel_qualifier");
     if (qualifier_column < 0) qualifier_column = result_column(statement.get(), "ocel:qualifier");
-    const auto first_relation = log.relations.size();
+    // One part's rows. Its qualifiers' cells are held from the first one on that is no text.
+    struct Part {
+      std::vector<OcelRelation> relations;
+      std::vector<QualifierCell> cells;
+      std::vector<bool> listed;
+    };
+    const auto read = [&](sqlite3_stmt* rows, Part& part) {
+      const auto text = [] {
+        QualifierCell cell;
+        cell.type = SQLITE_TEXT;
+        return cell;
+      }();
+      while (true) {
+        const auto status = sqlite3_step(rows);
+        if (status == SQLITE_DONE) break;
+        if (status != SQLITE_ROW)
+          throw std::runtime_error("SQLite event-object query failed");
+        const auto cell = qualifier_cell(rows, qualifier_column);
+        OcelRelation relation{column_string(rows, event_column), column_string(rows, object_column),
+                              qualifier_column < 0 ? std::string() : column_string(rows, qualifier_column)};
+        if (validate_references && (!event_ids.contains(relation.event_id) || !object_ids.contains(relation.object_id)))
+          throw std::invalid_argument("OCEL SQLite event-object relation references an unknown id");
+        const bool plain = cell.type == SQLITE_TEXT || cell.type == SQLITE_BLOB;
+        if (!plain || !part.cells.empty()) {
+          if (part.cells.empty()) {
+            part.cells.resize(part.relations.size(), text);
+            part.listed.resize(part.relations.size());
+          }
+          part.cells.push_back(cell);
+          part.listed.push_back(cell.type == SQLITE_NULL && listed_events.contains(relation.event_id) &&
+                                listed_objects.contains(relation.object_id));
+        }
+        part.relations.push_back(std::move(relation));
+      }
+    };
+    const auto ranges = rowid_parts(source, "event_object");
+    std::vector<Part> parts(std::max<std::size_t>(1, ranges.size()));
+    if (ranges.empty()) {
+      read(statement.get(), parts.front());
+    } else {
+      detail::in_parallel_parts(ranges.size(), 1, [&](std::size_t begin, std::size_t end) {
+        if (begin == end) return;
+        const Database own(source.path, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX);
+        for (auto i = begin; i < end; ++i) {
+          Statement rows(own.get(), all + part_of);
+          bind_integer(rows.get(), 1, ranges[i].first);
+          bind_integer(rows.get(), 2, ranges[i].second);
+          parts[i].relations.reserve(static_cast<std::size_t>(ranges[i].second - ranges[i].first + 1));
+          read(rows.get(), parts[i]);
+        }
+      });
+    }
     std::vector<QualifierCell> qualifier_cells;
     std::vector<bool> listed;
-    while (true) {
-      const auto status = sqlite3_step(statement.get());
-      if (status == SQLITE_DONE) break;
-      if (status != SQLITE_ROW)
-        throw std::runtime_error("SQLite event-object query failed");
-      qualifier_cells.push_back(qualifier_cell(statement.get(), qualifier_column));
-      OcelRelation relation{column_string(statement.get(), event_column),
-                            column_string(statement.get(), object_column),
-                            qualifier_column < 0 ? std::string() : column_string(statement.get(), qualifier_column)};
-      if (validate_references &&
-          (!event_ids.contains(relation.event_id) ||
-           !object_ids.contains(relation.object_id)))
-        throw std::invalid_argument("OCEL SQLite event-object relation references an unknown id");
-      listed.push_back(listed_events.contains(relation.event_id) && listed_objects.contains(relation.object_id));
-      log.relations.push_back(std::move(relation));
+    if (std::any_of(parts.begin(), parts.end(), [](const Part& part) { return !part.cells.empty(); }))
+      for (auto& part : parts) {
+        QualifierCell text;
+        text.type = SQLITE_TEXT;
+        part.cells.resize(part.relations.size(), text);
+        part.listed.resize(part.relations.size());
+        qualifier_cells.insert(qualifier_cells.end(), part.cells.begin(), part.cells.end());
+        listed.insert(listed.end(), part.listed.begin(), part.listed.end());
+      }
+    if (parts.size() == 1) {
+      log.relations = std::move(parts.front().relations);
+    } else {
+      std::size_t total = 0;
+      for (const auto& part : parts) total += part.relations.size();
+      log.relations.reserve(total);
+      for (auto& part : parts) {
+        log.relations.insert(log.relations.end(), std::make_move_iterator(part.relations.begin()),
+                             std::make_move_iterator(part.relations.end()));
+        part = Part{};
+      }
     }
     // Round EY: the column's dtype stays when its rows go (Ocel::relation_qualifier_dtype).
     if (qualifier_column >= 0)
-      log.relation_qualifier_dtype = type_sqlite_qualifiers(log.relations, first_relation, qualifier_cells, &listed);
+      log.relation_qualifier_dtype = type_sqlite_qualifiers(log.relations, 0, qualifier_cells, &listed);
   }
   require_table(db, "object_object");
   // Round ES: its qualifier column is looked up after the change rows
@@ -1716,8 +1916,9 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
   (void)options;
   throw std::runtime_error("SQLite support is not available in this build");
 #else
-  Database database(path, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX);
+  Database database(path, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX);  // one thread at a time uses it
   sqlite3* db = database.get();
+  const SqliteSource source(path, db);
   // The reference reads the event table, then the object table (round EK).
   require_table(db, "event");
   require_table(db, "object");
@@ -1725,9 +1926,9 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
   Ocel log;
   // Each id's type is its last listing; the type tables read are those of
   // every listed type (observed black-box).
-  std::map<std::string, std::string> event_types;
+  ListedTypes event_types;
   std::set<std::string> activities;
-  std::map<std::string, std::string> object_types;
+  ListedTypes object_types;
   std::set<std::string> object_type_names;
   SqliteTypeColumn event_type_column;
   SqliteTypeColumn object_type_column;
@@ -1774,7 +1975,7 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
       }
       // The reference reader types an id listed twice by its last listing
       // and reads it from the type tables (observed black-box).
-      const auto [listed, added] = event_types.insert_or_assign(id, activity);
+      const bool added = event_types.list(id, activity);
       if (!added && options.validate_references.value_or(false))
         throw std::invalid_argument("OCEL SQLite event table contains duplicate or empty ids");
       activities.insert(activity);
@@ -1811,7 +2012,7 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
       // reference keeps one object per type-table row, so an id with rows in
       // two type tables is two objects there, which a native OCEL cannot hold
       // (declared): the first table by type name is read.
-      if (const auto [it, added] = object_types.insert_or_assign(id, type);
+      if (const bool added = object_types.list(id, type);
           !added && options.validate_references.value_or(false))
         throw std::invalid_argument(
             "OCEL SQLite object table contains duplicate or empty ids: " + id +
@@ -1924,12 +2125,16 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
   bool events_untimed = false;
   bool nanosecond_times = false;  // round FK: Ocel::nanosecond_event_times
   {
-    std::unordered_set<std::string> read;
+    std::vector<bool> read(event_types.size());
     std::size_t type_rank = 0;
     bool timed = false;
+    std::vector<std::string> tables;
+    for (const auto& type : activities) tables.push_back(event_table(type));
+    TypeTables loaded(source, tables, TypeTableBase::kEvents);
     for (const auto& type : activities) {
-      const auto table = event_table(type);
-      const TypeTableRows rows(db, table, TypeTableBase::kEvents);
+      const auto& table = tables[type_rank];
+      const auto taken = loaded.take(type_rank);
+      auto& rows = *taken;
       if (!rows.exists())
         throw std::invalid_argument("OCEL SQLite event type table is missing: " + table);
       for (const auto& cells : rows.extra_rows()) extra_event_rows.push_back({type, cells});
@@ -1964,14 +2169,14 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
         time_column = std::max(*time_column, rows.has_time() ? OcelSqliteTimeColumn::kObject
                                                              : OcelSqliteTimeColumn::kReal);
       }
-      for (const auto& id : rows.ids()) {
-        const auto listed = event_types.find(id);
-        if (listed == event_types.end() || !read.insert(id).second) continue;
-        const auto& row = *rows.find(id);
+      for (auto& [id, row] : rows.rows()) {
+        const auto listed = event_types.place(id);
+        if (listed == ocel_ids::kNoPlace || read[listed]) continue;
+        read[listed] = true;
         OcelEvent event;
         event.id = id;
-        event.activity = listed->second;
-        event.timestamp = row.timestamp;
+        event.activity = event_types.type(listed);
+        event.timestamp = std::move(row.timestamp);
         if (const auto attributes = event_attributes.find(id);
             attributes != event_attributes.end()) {
           event.attributes = attributes->second;
@@ -1980,8 +2185,8 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
           // each event type table; pm4py.read_ocel2_sqlite ignores it (the
           // event table's type is the activity, whatever the column holds),
           // so it is no attribute (observed black-box).
-          for (const auto& attribute : row.attributes)
-            if (attribute.key != "ocel:activity") event.attributes.push_back(attribute);
+          std::erase_if(row.attributes, [](const OcelAttribute& attribute) { return attribute.key == "ocel:activity"; });
+          event.attributes = std::move(row.attributes);
         }
         auto time = row.time;
         // A float64 table holds its integers as floats.
@@ -1995,17 +2200,22 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
     }
     events_untimed = !activities.empty() && !timed;
   }
-  std::stable_sort(pending_events.begin(), pending_events.end(),
-                   [](const PendingEvent& left, const PendingEvent& right) {
-                     return std::tie(left.position, left.type_rank) <
-                            std::tie(right.position, right.type_rank);
-                   });
+  std::vector<std::size_t> placed(pending_events.size());
+  std::iota(placed.begin(), placed.end(), std::size_t{0});
+  std::stable_sort(placed.begin(), placed.end(), [&](std::size_t a, std::size_t b) {
+    const auto &left = pending_events[a], &right = pending_events[b];
+    return std::tie(left.position, left.type_rank) < std::tie(right.position, right.type_rank);
+  });
   std::vector<OcelSqliteTime> event_times;
-  for (auto& pending : pending_events) {
+  event_times.reserve(placed.size());
+  log.events.reserve(placed.size());
+  for (const auto index : placed) {
+    auto& pending = pending_events[index];
     log.event_type_attributes.try_emplace(pending.event.activity);
     log.events.push_back(std::move(pending.event));
     event_times.push_back(pending.time);
   }
+  pending_events = {};
   if (!any_rows) time_column = OcelSqliteTimeColumn::kObject;
   object_tables_by_type = resolve_type_tables(db, object_type_column, object_type_map, "object_");
   // Objects likewise: one type table per object type in name order, rows in
@@ -2030,13 +2240,14 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
   }
   const bool has_base_rows = object_tables_have_base_rows(db, object_tables, field_alias);
   {
-    std::unordered_set<std::string> read;
+    std::vector<bool> read(object_types.size());
+    TypeTables loaded(source, object_tables,
+                      has_base_rows ? TypeTableBase::kNullChangedField : TypeTableBase::kFirstRow, field_alias);
+    std::size_t type_rank = 0;
     for (const auto& type : object_type_names) {
-      const auto table = object_table(type);
-      const TypeTableRows rows(db, table,
-                               has_base_rows ? TypeTableBase::kNullChangedField
-                                             : TypeTableBase::kFirstRow,
-                               field_alias);
+      const auto& table = object_tables[type_rank];
+      const auto taken = loaded.take(type_rank++);
+      auto& rows = *taken;
       if (!rows.exists())
         throw std::invalid_argument("OCEL SQLite object type table is missing: " + table);
       for (const auto& cells : rows.extra_rows()) extra_object_rows.push_back({type, cells});
@@ -2067,17 +2278,18 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
       }
       // Round EN: a change row's other cells stay with its change
       // (OcelObjectChange::cells), so the change hint no longer holds them.
-      for (const auto& id : rows.ids()) {
-        const auto listed = object_types.find(id);
-        if (listed == object_types.end() || !read.insert(id).second) continue;
+      for (auto& [id, row] : rows.rows()) {
+        const auto listed = object_types.place(id);
+        if (listed == ocel_ids::kNoPlace || read[listed]) continue;
+        read[listed] = true;
         OcelObject object;
         object.id = id;
-        object.type = listed->second;
+        object.type = object_types.type(listed);
         if (const auto attributes = object_attributes.find(id);
             attributes != object_attributes.end()) {
           object.attributes = attributes->second;
         } else {
-          object.attributes = rows.find(id)->attributes;
+          object.attributes = std::move(row.attributes);
         }
         log.object_type_attributes.try_emplace(object.type);
         log.objects.push_back(std::move(object));
@@ -2144,7 +2356,7 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
   }
   if (events_untimed) throw key_error("['ocel:timestamp'] not in index");
   const bool o2o_qualifier_missing =
-      read_relations(db, log, options.validate_references.value_or(false), native_tables, event_types, object_types);
+      read_relations(source, log, options.validate_references.value_or(false), native_tables, event_types, object_types);
 
   if (native_tables && table_exists(db, "object_changes")) {
     Statement statement(db, "SELECT object_id, object_type, ocel_time, "
@@ -2167,23 +2379,21 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
     }
   } else {
     std::set<std::string> visited_tables;
-    std::set<std::string> object_ids;
-    std::unordered_set<std::string> first_rows;
+    OwnedPlaces first_rows;
     std::vector<std::pair<std::size_t, std::size_t>> places;
     std::vector<OcelSqliteTime> change_times;
     std::vector<OcelSqliteTimeColumn> change_columns;
-    std::unordered_map<std::string, std::int64_t> id_rows;
+    IdCounts id_rows;
     std::size_t type_rank = 0;
     // Round ER: change rows while no object table has a time column raise
     // the changes frame's KeyError, after the relation tables (observed
     // black-box, probe er h6: a table without one beside a timed table
     // gives NaT changes).
     bool timed = false, untimed_changes = false;
-    for (const auto& [id, type] : object_types) object_ids.insert(id);
     for (const auto& type : object_type_names) {
       const auto table = object_table(type);
       if (visited_tables.insert(table).second && table_exists(db, table)) {
-        read_type_table_changes(db, table, type, log, object_ids,
+        read_type_table_changes(db, table, type, log, object_types,
                                 options.validate_references.value_or(false), has_base_rows,
                                 first_rows, type_rank, places, change_times, change_columns, id_rows,
                                 timed, untimed_changes, field_alias);
@@ -2219,8 +2429,8 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
     // table), not its table's: pm4py types the change rows by the object
     // table (observed black-box).
     for (auto& change : log.object_changes)
-      if (const auto listed = object_types.find(change.object_id); listed != object_types.end())
-        change.object_type = listed->second;
+      if (const auto listed = object_types.place(change.object_id); listed != ocel_ids::kNoPlace)
+        change.object_type = object_types.type(listed);
   }
   if (o2o_qualifier_missing) throw key_error("ocel:qualifier");
   if (native_tables && table_exists(db, "ocel_globals")) {
@@ -2291,47 +2501,64 @@ Ocel import_ocel_sqlite(const std::filesystem::path& path,
   // object has no row in its type table stays, without that relation, and
   // likewise an object (observed black-box).
   drop_empty_ocel_names(log);
-  std::unordered_set<std::string> related_events;
-  std::unordered_set<std::string> related_objects;
-  for (const auto& relation : log.relations) {
-    if (!event_types.contains(relation.event_id) || !object_types.contains(relation.object_id))
-      continue;
-    related_events.insert(relation.event_id);
-    related_objects.insert(relation.object_id);
+  // Each relation's event and object among the listed ones.
+  const auto relation_count = log.relations.size();
+  std::vector<std::uint32_t> relation_event(relation_count), relation_object(relation_count);
+  detail::in_parallel_parts(relation_count, 50'000, [&](std::size_t begin, std::size_t end) {
+    for (auto i = begin; i < end; ++i) {
+      relation_event[i] = event_types.place(log.relations[i].event_id);
+      relation_object[i] = object_types.place(log.relations[i].object_id);
+    }
+  });
+  std::vector<char> related_events(event_types.size()), related_objects(object_types.size());
+  for (std::size_t i = 0; i < relation_count; ++i) {
+    if (relation_event[i] == ocel_ids::kNoPlace || relation_object[i] == ocel_ids::kNoPlace) continue;
+    related_events[relation_event[i]] = related_objects[relation_object[i]] = 1;
   }
+  // Every event and object kept is a listed one.
+  const auto event_related = [&](const OcelEvent& event) { return related_events[event_types.place(event.id)] != 0; };
+  const auto object_related = [&](const OcelObject& object) {
+    return related_objects[object_types.place(object.id)] != 0;
+  };
   // With no event or no object left, the reference reader keeps neither
   // (observed black-box).
-  const bool keep_none =
-      std::none_of(log.events.begin(), log.events.end(),
-                   [&](const OcelEvent& event) { return related_events.contains(event.id); }) ||
-      std::none_of(log.objects.begin(), log.objects.end(),
-                   [&](const OcelObject& object) { return related_objects.contains(object.id); });
+  const bool keep_none = std::none_of(log.events.begin(), log.events.end(), event_related) ||
+                         std::none_of(log.objects.begin(), log.objects.end(), object_related);
   // Round EM: the frames keep what the dropped rows add (OcelFrameHint).
   ocel_frame::hint_dropped_rows(
-      log, [&](const OcelEvent& event) { return keep_none || !related_events.contains(event.id); },
-      [&](const OcelObject& object) { return keep_none || !related_objects.contains(object.id); },
-      [&](const OcelObjectChange& change) { return keep_none || !related_objects.contains(change.object_id); });
-  std::erase_if(log.events, [&](const OcelEvent& event) { return !related_events.contains(event.id); });
-  std::erase_if(log.objects, [&](const OcelObject& object) { return !related_objects.contains(object.id); });
+      log, [&](const OcelEvent& event) { return keep_none || !event_related(event); },
+      [&](const OcelObject& object) { return keep_none || !object_related(object); },
+      [&](const OcelObjectChange& change) {
+        const auto place = object_types.place(change.object_id);
+        return keep_none || place == ocel_ids::kNoPlace || !related_objects[place];
+      });
+  std::erase_if(log.events, [&](const OcelEvent& event) { return !event_related(event); });
+  std::erase_if(log.objects, [&](const OcelObject& object) { return !object_related(object); });
   if (log.events.empty() || log.objects.empty()) {
     log.events.clear();
     log.objects.clear();
   }
-  std::unordered_set<std::string> kept_events;
-  std::unordered_set<std::string> kept_objects;
-  for (const auto& event : log.events) kept_events.insert(event.id);
-  for (const auto& object : log.objects) kept_objects.insert(object.id);
-  std::erase_if(log.relations, [&](const OcelRelation& relation) {
-    return !kept_events.contains(relation.event_id) || !kept_objects.contains(relation.object_id);
-  });
+  // One more place, for ids not listed.
+  std::vector<char> kept_events(event_types.size() + 1), kept_objects(object_types.size() + 1);
+  for (const auto& event : log.events) kept_events[event_types.place(event.id)] = 1;
+  for (const auto& object : log.objects) kept_objects[object_types.place(object.id)] = 1;
+  const auto kept_event = [&](std::uint32_t place) { return kept_events[std::min<std::size_t>(place, event_types.size())] != 0; };
+  const auto kept_object = [&](std::uint32_t place) { return kept_objects[std::min<std::size_t>(place, object_types.size())] != 0; };
+  {
+    std::size_t row = 0;
+    std::erase_if(log.relations, [&](const OcelRelation&) {
+      const auto i = row++;
+      return !kept_event(relation_event[i]) || !kept_object(relation_object[i]);
+    });
+  }
   std::erase_if(log.o2o, [&](const OcelO2oRelation& relation) {
-    return !kept_objects.contains(relation.source_id) || !kept_objects.contains(relation.target_id);
+    return !kept_object(object_types.place(relation.source_id)) || !kept_object(object_types.place(relation.target_id));
   });
   std::erase_if(log.e2e, [&](const OcelE2eRelation& relation) {
-    return !kept_events.contains(relation.source_id) || !kept_events.contains(relation.target_id);
+    return !kept_event(event_types.place(relation.source_id)) || !kept_event(event_types.place(relation.target_id));
   });
   std::erase_if(log.object_changes, [&](const OcelObjectChange& change) {
-    return !kept_objects.contains(change.object_id);
+    return !kept_object(object_types.place(change.object_id));
   });
   // Round EN: no hint where the kept rows give the same frame.
   {

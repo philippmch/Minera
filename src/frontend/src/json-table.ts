@@ -665,6 +665,14 @@ function isObjectCentric(value: Json): boolean {
   return pair("ocel:events", "ocel:objects") || pair("events", "objects");
 }
 
+/** Round OH: from this size on an object-centric log is told by how it begins; parsing one of 400 MB held the page for 1.6 s. */
+const TOLD_BY_HEAD = 8 << 20;
+/** Whether a JSON document begins as an object-centric log does: with its types, its version, its "ocel:" keys, or an event or object with its relationships. */
+export function isObjectCentricHead(head: string): boolean {
+  return /^\{\s*"(?:(?:objectTypes|eventTypes)"\s*:\s*\[|ocelVersion"\s*:|ocel:(?:global-[a-z]+|events|objects)"\s*:\s*\{)/.test(head) ||
+    /^\{\s*"(?:events|objects)"\s*:\s*\[\s*\{\s*"id"\s*:[^{}]*"type"\s*:[^]*?"relationships"\s*:\s*\[\s*(?:\{\s*"objectId"|\])/.test(head);
+}
+
 /**
  * A JSON or JSON Lines file of event records as the CSV it would be saved as,
  * or null when the file is another kind of JSON (a Minera analysis, an OCEL
@@ -687,6 +695,10 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
   }
   if (file.size > JSON_DOCUMENT_LIMIT)
     throw new Error(`${file.name} is ${Math.round(file.size / (1 << 20)).toLocaleString("en-US")} MB of JSON, more than the browser reads as one document, and its records are under a key rather than a list of their own. Save the events as JSON Lines (one record a line, e.g. with jq -c '.events[]') or as CSV and open that file.`);
+  if (file.size >= TOLD_BY_HEAD && isObjectCentricHead(start) && /\}\s*$/.test(await file.slice(-(1 << 10)).text())) {
+    objectCentricFiles.add(file);
+    return null;
+  }
   let value: Json, ocel: boolean;
   try {
     const text = await file.text();

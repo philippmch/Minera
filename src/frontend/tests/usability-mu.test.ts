@@ -6,7 +6,6 @@ import { llmLogContext } from "../src/llm";
 import type { MineraExport } from "../src/types";
 import { ANALYSIS_ROWS_SHOWN, analysisTables, ocelAnalysisReport, requestOcelAnalysis, wholeAnalysisTable, wholeOcelAnalysis } from "../src/ocel-analysis";
 import { COUNTED_MODEL_FROM_BYTES, defaultOcelPlayout, playoutCanSearchFurther, requestExecutionPlayout } from "../src/ocel-execution";
-import { requestOpenableOcel } from "../src/ocel-io";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -150,9 +149,4 @@ describe("large object-centric logs", () => {
     expect(playoutCanSearchFurther(stopped.query)).toBe(true);
   });
 
-  it("open from a small XML file as they are", async () => {
-    const fetch = answering('{"ocelVersion":"2.0","events":[],"objects":[]}');
-    await requestOpenableOcel("xml_standard", new File(["<log/>"], "orders.xml"));
-    expect(((fetch.mock.calls[0][1].body as FormData).get("log") as File).name).toBe("orders.xml");
-  });
 });

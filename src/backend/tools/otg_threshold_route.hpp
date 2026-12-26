@@ -23,10 +23,10 @@ void handle_exact_otg_conformance(const httplib::Request& request,
   if(real_body.empty()||normative_body.empty())throw std::invalid_argument("OCEL conformance requires nonempty log or real_graph and normative");
   const auto number=[&](std::string_view name,double fallback){if(!present(name))return fallback;const auto value=lookup(name);char* end=nullptr;const double parsed=std::strtod(value.c_str(),&end);if(end==value.c_str()||end!=value.c_str()+value.size())throw std::invalid_argument(std::string(name)+" expects a number");return parsed;};
   minera::OtgConformanceOptions options;options.alpha=number("alpha",options.alpha);options.beta=number("beta",options.beta);options.gamma=number("gamma",options.gamma);options.theta=number("otg_theta",options.theta);options.theta_by_relation=minera::parse_otg_theta_by_relation_json(threshold_json);
-  const auto real=real_mode=="graph"?minera::parse_exact_otg_graph_json(real_body):minera::discover_otg_classic(minera::parse_ocel_json(real_body));
+  const auto real=real_mode=="graph"?minera::parse_exact_otg_graph_json(real_body):minera::discover_otg_classic(read_ocel_file(real_body));
   std::optional<minera::OtgGraph> normative_graph;
   try{normative_graph=minera::parse_exact_otg_graph_json(normative_body);}catch(const std::exception&){/* Existing OCEL normative fallback. */}
-  const auto normative=normative_graph?*normative_graph:minera::discover_otg_classic(minera::parse_ocel_json(normative_body));
+  const auto normative=normative_graph?*normative_graph:minera::discover_otg_classic(read_ocel_file(normative_body));
   const auto result=minera::compare_otg(real,normative,options);
   response.set_content(minera::serialize_exact_otg_conformance_json(result,real,normative,options,real_body,normative_body,threshold_json),"application/json");
  }catch(const std::exception& e){response.status=400;response.set_content(error_json(e.what()),"application/json");}

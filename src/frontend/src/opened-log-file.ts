@@ -2,10 +2,11 @@
 // content: JSON is classified (Minera export, OCEL, EventTable), anything else
 // is mined as CSV or XES (gzip bytes are read as gzip XES). pm4py's own OCEL
 // extensions and gzip CSV need a step first, so they do not end up on the CSV
-// path: OCEL XML and SQLite are imported into standard OCEL JSON, and a gzip
-// CSV/TSV is decompressed in the browser. An OCEL CSV (pm4py's ocel:eid,
-// ocel:activity, ocel:timestamp header) is imported like OCEL XML.
-import { CUT_OFF, onlyNames, onlyNamesMessage, pictureEnding, zipCutOff } from "./broken-files";
+// path: a gzip CSV/TSV is decompressed in the browser, OCEL XML and SQLite are
+// marked as object-centric and sent as they are (round OH), and an OCEL CSV
+// (pm4py's ocel:eid, ocel:activity, ocel:timestamp header) is imported into
+// standard OCEL JSON.
+import { CUT_OFF, onlyNames, onlyNamesMessage, pictureEnding, xmlCutOff, zipCutOff } from "./broken-files";
 import { closingOf, markClosing } from "./csv-closing";
 import { keepEveryEvent, keepsEveryEvent } from "./csv-step-marks";
 import { archiveLogFiles, isBlankFile, isOpenMarker, isZipName } from "./zip-archive";
@@ -82,11 +83,6 @@ export function openedFileRoute(name: string): OpenedFileRoute {
   if (/\.mxml$/i.test(name)) return "mxml";
   if (/\.xml\.gz$/i.test(name)) return "gzip_xml";
   return "as_is";
-}
-
-/** OCEL 2.0 XML declares its object and event types; OCEL 1.0 XML does not. */
-export function ocelXmlFormat(head: string): "xml_standard" | "xml" {
-  return /<(object-types|event-types)\b/.test(head) ? "xml_standard" : "xml";
 }
 
 /**
@@ -590,10 +586,15 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
   // Round LM-C63: MXML, the log format before XES, under its own name or as ".xml".
   if (route === "gzip_mxml") return mxmlLogFile(await gunzipFile(file, file.name.replace(/\.gz$/i, ""), "application/xml", signal));
   if (route === "mxml" || route === "as_is" && /\.xml$/i.test(file.name) && isMxmlHead(await file.slice(0, 1 << 16).text())) return mxmlLogFile(file);
-  if (route === "ocel_xml" || route === "ocel_sqlite" || route === "ocel_csv") {
-    const format = route === "ocel_sqlite" ? "sqlite" : route === "ocel_csv" ? "csv" : ocelXmlFormat(await file.slice(0, 1 << 16).text());
+  if (route === "ocel_xml" || route === "ocel_sqlite") {
+    if (route === "ocel_xml" && await xmlCutOff(file)) throw new Error(CUT_OFF);
+    // Round OH: the backend reads the file itself; turned into JSON first, 665,000 events took 46 s to open instead of 20.
+    markObjectCentricFile(file);
+    return file;
+  }
+  if (route === "ocel_csv") {
     // The OCEL views post their source as JSON; the name keeps the original, and the views show where it came from.
-    const log = await requestOpenableOcel(format, file, signal);
+    const log = await requestOpenableOcel(file, signal);
     const converted = new File([log], `${file.name}.json${log.type === "application/gzip" ? ".gz" : ""}`, { type: log.type });
     markObjectCentricFile(converted);
     convertedOrigins.set(converted, { name: file.name, size: file.size });
@@ -803,12 +804,10 @@ export function leftOutColumns(file: File | null | undefined): string[] {
  */
 export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|xml|parquet|xlsx|xlsm|xlsb|xls|xlt|ods|docx|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|prn|lst|asc|rpt|tab|md|markdown|msg|er7|ics|ical|vcs|mbox|eml)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1").replace(/\.(prn|lst|asc|rpt|tab|psv|dsv|dat|text|md|markdown)\.txt$/i, ".$1");
 
-/** The upload a converted source was made from (OCEL XML or SQLite turned into OCEL JSON). */
+/** The upload a converted source was made from (an OCEL CSV turned into OCEL JSON). */
 export interface ConvertedOrigin { name: string; size: number; }
 const convertedOrigins = new WeakMap<File, ConvertedOrigin>();
-/** Has `file`, made from `source` for the upload, shown as what `source` was. */
-export function keepOrigin(file: File, source: File): void { if (file !== source) convertedOrigins.set(file, convertedOrigins.get(source) ?? { name: source.name, size: source.size }); }
-/** Where `file` came from when it was converted on opening (OCEL XML, SQLite or CSV); undefined for a file opened as uploaded. */
+/** Where `file` came from when it was converted on opening (OCEL CSV); undefined for a file opened as uploaded. */
 export const convertedOrigin = (file: File): ConvertedOrigin | undefined => convertedOrigins.get(file);
 /** The name to show for an opened source: the uploaded file's own name, also for a converted one. */
 export const sourceDisplayName = (file: File): string => convertedOrigins.get(file)?.name ?? (isObjectCentricFile(file) ? file.name.replace(/\.gz$/i, "") : file.name);

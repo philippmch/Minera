@@ -1,6 +1,8 @@
 import { csvBlob } from "./download";
 import { ocelEnrichmentQuery,ocelFlattenQuery,type OcelFilterSelector,type OcelEnrichmentOptions } from "./api";
 import { backendFetch } from "./backend-fetch";
+import { fileSha256 } from "./file-digest";
+import { appendOcelLog } from "./ocel-log-upload";
 import { isOcelFilterResult,isOcelSplitResult,isOcelEnrichmentResult,type OcelFilterResult,type OcelSplitResult,type OcelEnrichmentResult } from "./types";
 import { parseNativeJson,nativeJson,nativeCell } from "./native-json";
 import { cellText } from "./transformation-workspace";
@@ -110,7 +112,7 @@ function preparationPreview(value:unknown,outputs:number):OcelPreparationPreview
 export function preparedRowCount(output:OcelPreparedOutput,name:string):number {const counts=output.counts;const known:Record<string,number|undefined>=counts?{events:counts.events,objects:counts.objects,relations:counts.relations,object_links:counts.object_links,changes:counts.object_changes}:{};return known[name]??output.tables[name]?.count??0;}
 export async function requestOcelPreparation(method:OcelPreparationMethod,file:File,query:string,signal?:AbortSignal,previewRows?:number):Promise<OcelPreparationRun> {
  if(method!=='flatten'){const parameters=new URLSearchParams(query);parameters.set('include_open_source','true');if(previewRows)parameters.set('preview_rows',String(previewRows));query=parameters.toString();}
- const hash=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());if(signal?.aborted)throw new DOMException('Preparation cancelled','AbortError');const source={name:file.name,size:file.size,sha256:Array.from(new Uint8Array(hash)).map(v=>v.toString(16).padStart(2,'0')).join('')};const form=new FormData();form.append('log',file,file.name);const response=await backendFetch('/api/ocel/'+method+(query?'?'+query:''),{method:'POST',body:form,...(signal?{signal}:{})});const raw=await response.text();
+ const sha256=await fileSha256(file);if(signal?.aborted)throw new DOMException('Preparation cancelled','AbortError');const source={name:file.name,size:file.size,sha256};const form=new FormData();appendOcelLog(form,file,file.name);const response=await backendFetch('/api/ocel/'+method+(query?'?'+query:''),{method:'POST',body:form,...(signal?{signal}:{})});const raw=await response.text();
  if(!response.ok)throw new Error(preparationError(raw,response.status));
  let result:OcelPreparationRun['result'];const outputs:OcelPreparedOutput[]=[];let flattened:OcelPreparationRun['flattened'];let variant='XES';
  if(method==='flatten')flattened=flattenedXesTables(raw);else {let value:unknown;try{value=parseNativeJson(raw);}catch{throw new Error('The backend returned invalid OCEL preparation JSON.');}const valid=method==='filter'?isOcelFilterResult(value):method==='split'?isOcelSplitResult(value):isOcelEnrichmentResult(value);if(!valid)throw new Error('The backend returned an invalid OCEL preparation result.');result=value as NonNullable<OcelPreparationRun['result']>;variant=result.variant;const requested=new URLSearchParams(query).get('variant');if(requested&&requested.toLowerCase()!==variant.toLowerCase())throw new Error('The backend returned a different preparation variant.');
@@ -147,7 +149,7 @@ function preparedOcelName(run:OcelPreparationRun,output:OcelPreparedOutput):stri
 export async function preparedOcelResultFile(run:OcelPreparationRun,position:number,source:File|null,signal?:AbortSignal):Promise<File> {
  const output=run.outputs[position];if(run.method==='flatten'||!output||output.open_log)return preparedOcelFile(run,position);
  if(!source)throw new Error('Open the object-centric log again to get the whole result.');
- const parameters=new URLSearchParams(run.query);parameters.delete('include_open_source');parameters.delete('preview_rows');parameters.set('output',String(output.position));const form=new FormData();form.append('log',source,source.name);
+ const parameters=new URLSearchParams(run.query);parameters.delete('include_open_source');parameters.delete('preview_rows');parameters.set('output',String(output.position));const form=new FormData();appendOcelLog(form,source,source.name);
  const response=await backendFetch(`/api/ocel/${run.method}?${parameters}`,{method:'POST',body:form,...(signal?{signal}:{})});if(!response.ok)throw new Error(await preparationFailure(response));
  const log=await ocelFileOf(response);signal?.throwIfAborted();if(!log)throw new Error('The backend returned an invalid prepared OCEL 2.0 source.');const file=new File([log],preparedOcelName(run,output)+(log.type==='application/gzip'?'.gz':''),{type:log.type});markObjectCentricFile(file);return file;
 }

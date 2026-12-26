@@ -7,6 +7,7 @@
 // body, a malformed URL); those keep their own message, so a mistyped token
 // is not reported as a stopped server.
 
+import { sendNamingOcelLog } from "./ocel-log-upload";
 import { heardOfPageLog, withPageLog } from "./page-log";
 
 export const BACKEND_UNREACHABLE = "could not reach the Minera backend — is minera_server running?";
@@ -65,7 +66,8 @@ export async function backendFetch(...args: Parameters<typeof fetch>): Promise<R
   if (problem) throw new TypeError(problem);
   const { init, named } = withPageLog(...args);
   try {
-    const response = await (named === undefined ? fetch(...args) : fetch(args[0], init));
+    const response = await sendNamingOcelLog(args[1]?.body, (body) =>
+      body ? fetch(args[0], { ...(named === undefined ? args[1] : init), body }) : named === undefined ? fetch(...args) : fetch(args[0], init));
     heardOfPageLog(response, named);
     return response;
   } catch (cause) {

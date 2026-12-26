@@ -271,6 +271,7 @@ import {markLiveTraces} from "./mine-traces";
 import {expandCompactAnalysis} from "./compact-analysis";
 import {waitForCanceledMine, waitForOtherMine} from "./mine-progress";
 import {rewriteXesBlob, type XesStartRewrite} from "./xes-starts";
+import {appendOcelLog} from "./ocel-log-upload";
 
 export interface CsvOptions {
   caseColumn?: string;
@@ -1909,9 +1910,7 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
   return [...entries.filter(([key]) => !overridden.has(key)), ...sourceFields];
 }
 
-/** The backend's request limit (minera_server kMaxRequestPayloadBytes). */
-export const MAX_UPLOAD_BYTES = 128 * 1024 * 1024;
-/** Its limit for a log to open (kMaxLogUploadBytes, round ND). */
+/** The backend's limit for a log to open (minera_server kMaxLogUploadBytes, round ND). */
 export const MAX_LOG_BYTES = 1024 * 1024 * 1024;
 /** The message for a log over MAX_LOG_BYTES, naming the limit. */
 export function uploadTooLargeMessage(size?: number, compressed = false): string {
@@ -6875,7 +6874,7 @@ export async function requestOcelDiscovery(
 ): Promise<OcelDiscoveryResult> {
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
-  form.append("log", log, logName);
+  appendOcelLog(form, log, logName);
   const query = ocelDiscoveryQuery(options);
   const response = await importedModelFetch(`/api/ocel/discover${query ? `?${query}` : ""}`, {
     method: "POST",
@@ -7096,7 +7095,7 @@ export async function requestOcelFlatten(
 ): Promise<Blob> {
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
-  form.append("log", log, logName);
+  appendOcelLog(form, log, logName);
   const response = await importedModelFetch(`/api/ocel/flatten?${ocelFlattenQuery(options)}`, {
     method: "POST",
     body: form,
@@ -7215,7 +7214,7 @@ export async function requestOcelFilter(
 ): Promise<OcelFilterResult> {
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
-  form.append("log", log, logName);
+  appendOcelLog(form, log, logName);
   const query = ocelFilterQuery(options);
   const response = await importedModelFetch(`/api/ocel/filter${query ? `?${query}` : ""}`, {
     method: "POST",
@@ -7252,7 +7251,7 @@ export async function requestOcelSplit(
 ): Promise<OcelSplitResult> {
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
-  form.append("log", log, logName);
+  appendOcelLog(form, log, logName);
   const query = ocelSplitQuery(options);
   const response = await importedModelFetch(`/api/ocel/split${query ? `?${query}` : ""}`, {
     method: "POST",
@@ -7291,7 +7290,7 @@ export async function requestOcelEnrichment(
 ): Promise<OcelEnrichmentResult> {
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
-  form.append("log", log, logName);
+  appendOcelLog(form, log, logName);
   const query = ocelEnrichmentQuery(options);
   const response = await importedModelFetch(`/api/ocel/enrich${query ? `?${query}` : ""}`, {
     method: "POST",
@@ -7327,7 +7326,7 @@ export async function requestOcelObjectGraph(
 ): Promise<OcelObjectGraphResult> {
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
-  form.append("log", log, logName);
+  appendOcelLog(form, log, logName);
   const query = ocelObjectGraphQuery(options);
   const response = await importedModelFetch(`/api/ocel/graph${query ? `?${query}` : ""}`, {
     method: "POST",
@@ -7369,7 +7368,7 @@ export async function requestOcelEventObjectGraph(
 ): Promise<OcelHeterogeneousGraphResult> {
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
-  form.append("log", log, logName);
+  appendOcelLog(form, log, logName);
   const query = ocelEventObjectGraphQuery(options);
   const response = await importedModelFetch(`/api/ocel/event-object-graph?${query}`, {
     method: "POST",
@@ -7516,7 +7515,7 @@ export async function requestOcelPlayout(
 ): Promise<OcelPlayoutResult> {
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
-  form.append("log", log, logName);
+  appendOcelLog(form, log, logName);
   const query = ocelPlayoutQuery(options);
   const response = await importedModelFetch(`/api/ocel/playout${query ? `?${query}` : ""}`, {
     method: "POST",
@@ -7726,7 +7725,7 @@ export async function requestOcelFeatures(
 ): Promise<OcelFeatureResult> {
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
-  form.append("log", log, logName);
+  appendOcelLog(form, log, logName);
   const query = ocelFeaturesQuery(options);
   const response = await importedModelFetch(`/api/ocel/features${query ? `?${query}` : ""}`, {
     method: "POST",
@@ -7778,7 +7777,7 @@ export async function requestOcelStatistics(
 ): Promise<OcelStatisticsResult> {
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
-  form.append("log", log, logName);
+  appendOcelLog(form, log, logName);
   const query = ocelStatisticsQuery(options);
   const response = await importedModelFetch(`/api/ocel/statistics${query ? `?${query}` : ""}`, {
     method: "POST",
@@ -7809,7 +7808,7 @@ export async function requestOcelDescription(
 ): Promise<OcelDescriptionResult> {
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
-  form.append("log", log, logName);
+  appendOcelLog(form, log, logName);
   const query = ocelDescriptionQuery(options);
   const response = await importedModelFetch(`/api/ocel/description${query ? `?${query}` : ""}`, {
     method: "POST",
@@ -7910,10 +7909,10 @@ export async function requestOcelConformance(
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
   const normativeName = typeof File !== "undefined" && normative instanceof File ? normative.name : "normative.json";
   const realField = options.real === "graph" ? "real_graph" : "log";
-  form.append(realField, log, logName);
+  const exactThresholds = validateOtgThresholdOptions(options);
+  if (realField === "log" && exactThresholds === undefined) appendOcelLog(form, log, logName); else form.append(realField, log, logName);
   form.append("normative", normative, normativeName);
   const parameters = new URLSearchParams(ocelConformanceQuery(options));
-  const exactThresholds = validateOtgThresholdOptions(options);
   if (exactThresholds !== undefined) {parameters.delete(OTG_THRESHOLD_FIELD);appendOtgThresholds(form, exactThresholds);}
   const query = parameters.toString();
   const response = await importedModelFetch(`/api/ocel/conformance${query ? `?${query}` : ""}`, {

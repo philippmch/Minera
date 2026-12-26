@@ -94,6 +94,7 @@
 #include "../root_cause_trace_key.hpp"
 #include "../temporal_conformance_detail.hpp"
 #include "../ocel_analysis_preview.hpp"
+#include "../ocel_settled.hpp"
 #include "../parallel_parts.hpp"
 #include "../polars_sort.hpp"
 #include "../pandas_diagnostics_frame.hpp"
@@ -335,7 +336,10 @@ constexpr std::size_t kMaxRequestPayloadBytes = 128u * 1024u * 1024u;
 // and the server another to undo, for the same bytes in memory. The mining budget decides what fits, as it did then.
 constexpr std::size_t kMaxLogUploadBytes = 1024u * 1024u * 1024u;
 std::size_t request_payload_limit(const httplib::Request& request) {
-  return request.path == "/api/mine" ? kMaxLogUploadBytes : kMaxRequestPayloadBytes;
+  // Round OH: so may an object-centric log, which the app sends as it is.
+  return request.path == "/api/mine" || request.path.starts_with("/api/ocel/") || request.path == "/api/llm-context"
+             ? kMaxLogUploadBytes
+             : kMaxRequestPayloadBytes;
 }
 constexpr std::size_t kMaxResponseBytes = 128u * 1024u * 1024u;
 
@@ -8053,6 +8057,10 @@ ParsedOcelCsvOptions parse_ocel_csv_options(const httplib::Request& request) {
   return result;
 }
 
+// Set where a request leaves freed memory behind (see DeferredMemoryRelease).
+thread_local bool g_trim_after_send = false;
+#include "kept_ocel.hpp"
+
 // A route that takes its controls in the query string reads only its upload
 // parts from a multipart body, so any other part (a control sent as a form
 // field, or a misspelled upload) was dropped silently: round BR found a check
@@ -8064,7 +8072,7 @@ void reject_unread_multipart_parts(const httplib::Request& request, std::string_
   if (!request.is_multipart_form_data()) return;
   for (const auto& [name, file] : request.files) {
     (void)file;
-    if (name != upload &&
+    if (name != upload && !names_ocel_log(name) &&
         std::find(other_uploads.begin(), other_uploads.end(), name) == other_uploads.end())
       throw std::invalid_argument("multipart field " + name + " is not read by " + request.path +
                                   "; send controls in the query string");
@@ -8092,85 +8100,18 @@ httplib::Request with_multipart_controls(const httplib::Request& request,
   return copy;
 }
 
-std::string ocel_request_body(const httplib::Request& request,
-                              std::string_view field,
-                              std::initializer_list<std::string_view> other_uploads = {}) {
+// The upload itself, not a copy: an object-centric log may have hundreds of megabytes.
+const std::string& ocel_request_body(const httplib::Request& request,
+                                     std::string_view field,
+                                     std::initializer_list<std::string_view> other_uploads = {}) {
   if (request.is_multipart_form_data()) {
     reject_unread_multipart_parts(request, field, other_uploads);
-    return form_field(request, std::string(field));
+    audit_form_field(std::string(field));
+    static const std::string missing;
+    const auto part = request.files.find(std::string(field));
+    return part == request.files.end() ? missing : part->second.content;
   }
   return request.body;
-}
-
-// The object-centric log read last. The app sends the whole file with every
-// click (another model, a tool, an export), and reading 111,000 events takes
-// longer than most of them: the same bytes are read once (round MT). Small
-// files are read again, which costs less than keeping them.
-constexpr std::size_t kKeptOcelBodyBytes = std::size_t{1} << 20;
-// Object-centric JSON above the upload limit travels gzip-compressed (order
-// logs shrink to a tenth), up to this size once inflated.
-constexpr std::size_t kMaxInflatedOcelBytes = std::size_t{512} << 20;
-
-// An object-centric upload as the reader takes it, inflated when it came compressed.
-std::string inflated_ocel(std::string body, const char* what) {
-  if (!minera::detail::is_gzip_data(body)) return body;
-  try {
-    return minera::detail::gzip_decompress(body, kMaxInflatedOcelBytes);
-  } catch (const minera::detail::GzipOutputLimitError&) {
-    throw std::invalid_argument(std::string("the compressed ") + what + " is larger than " +
-                                minera::ocel_limit_text(kMaxInflatedOcelBytes) + " once inflated");
-  }
-}
-
-struct KeptOcel {
-  std::string body;
-  bool literal_names = false;
-  std::shared_ptr<const minera::Ocel> log;
-};
-std::mutex g_kept_ocel_mutex;
-std::shared_ptr<const KeptOcel> g_kept_ocel;
-
-std::shared_ptr<const minera::Ocel> read_ocel_json(const std::string& body, bool literal_names = false) {
-  const auto parse = [&](const std::string& json, const minera::OcelJsonLimits& limits) {
-    return std::make_shared<const minera::Ocel>(literal_names ? minera::parse_ocel_json_literal_names(json, limits)
-                                                              : minera::parse_ocel_json(json, limits));
-  };
-  const auto read = [&] {
-    if (!minera::detail::is_gzip_data(body)) return parse(body, {});
-    minera::OcelJsonLimits limits;
-    limits.max_bytes = kMaxInflatedOcelBytes;
-    limits.max_nodes *= 4;
-    return parse(inflated_ocel(body, "OCEL JSON"), limits);
-  };
-  if (body.size() < kKeptOcelBodyBytes) return read();
-  {
-    std::shared_ptr<const KeptOcel> kept;
-    {
-      std::lock_guard<std::mutex> lock(g_kept_ocel_mutex);
-      kept = g_kept_ocel;
-    }
-    if (kept && kept->literal_names == literal_names && kept->body == body) return kept->log;
-  }
-  release_kept_ocel();  // not both the old and the new one while this is read
-  auto log = read();
-  try {
-    auto kept = std::make_shared<KeptOcel>();
-    kept->body = body;
-    kept->literal_names = literal_names;
-    kept->log = log;
-    std::lock_guard<std::mutex> lock(g_kept_ocel_mutex);
-    g_kept_ocel = std::move(kept);
-  } catch (const std::bad_alloc&) {
-    // Answered without keeping it.
-  }
-  return log;
-}
-
-// Lets the kept log go: another kind of log opens, or memory ran out.
-void release_kept_ocel() {
-  std::shared_ptr<const KeptOcel> kept;
-  std::lock_guard<std::mutex> lock(g_kept_ocel_mutex);
-  kept.swap(g_kept_ocel);
 }
 
 std::vector<std::string> split_ocel_playout_value(std::string_view value,
@@ -8494,7 +8435,7 @@ void answer_ocel_file(httplib::Response& response, std::string json) {
     return;
   }
   auto packed = minera::detail::gzip_compress_parallel(json, 4);
-  if (packed.size() > kMaxRequestPayloadBytes - kFramingBytes || json.size() > kMaxInflatedOcelBytes)
+  if (packed.size() > kMaxRequestPayloadBytes - kFramingBytes || json.size() > kMaxOcelBytes)
     throw std::invalid_argument("the log is " + std::to_string((json.size() + (1u << 20) - 1) >> 20) +
                                 " MiB as OCEL JSON, larger than what Minera can open again");
   response.set_content(std::move(packed), "application/gzip");
@@ -8547,7 +8488,7 @@ void handle_ocel_filter(const httplib::Request& request,
     const auto variant = lower_ascii(
         request.has_param("variant") ? request.get_param_value("variant")
                                       : std::string("object_count"));
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const bool exact_names=variant=="event_attribute_exact" || variant=="object_attribute_exact" ||
         variant=="timestamp_exact" || variant=="object_count_exact" || variant=="activity_type_matching_exact";
@@ -8692,12 +8633,13 @@ std::string importable_ocel_json(
   auto json = minera::serialize_ocel_json(log, format);
   constexpr std::size_t kFramingBytes = 1u << 20;
   minera::OcelJsonLimits limits;
-  limits.max_bytes = std::min(limits.max_bytes, kMaxRequestPayloadBytes - kFramingBytes);
+  limits.max_bytes = kMaxOcelBytes - kFramingBytes;
+  limits.max_nodes *= 8;
   if (json.size() > limits.max_bytes)
     throw std::invalid_argument(
         "the imported OCEL is " + std::to_string((json.size() + (1u << 20) - 1) >> 20) +
         " MiB as OCEL JSON, larger than the " + minera::ocel_limit_text(limits.max_bytes) +
-        " the other OCEL routes accept (the " + minera::ocel_limit_text(kMaxRequestPayloadBytes) +
+        " the other OCEL routes accept (the " + minera::ocel_limit_text(kMaxOcelBytes) +
         " upload limit less multipart framing)");
   if (const auto violation = minera::ocel_json_limit_violation(json, limits))
     throw std::invalid_argument("the imported OCEL does not fit the other OCEL routes: " + *violation);
@@ -8731,28 +8673,13 @@ void handle_ocel_sqlite(const httplib::Request& request,
     // Round MT: the app opens a database (or an XML file) as the log it holds and
     // needs no rows of it beside that.
     const bool open_source_only = ocel_query_bool(request, "open_source_only", false);
-    std::string body;
+    if (mode == "import" && (!request.is_multipart_form_data() || !request.has_file("log")))
+      throw std::invalid_argument("OCEL SQLite import requires multipart field log");
+    const auto& body = ocel_request_body(request, "log");
+    if (body.empty()) throw std::invalid_argument(mode == "export" ? "missing OCEL JSON body" : "empty SQLite upload");
     if (mode == "export") {
-      body = ocel_request_body(request, "log");
-      if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
-    } else {
-      if (!request.is_multipart_form_data() || !request.has_file("log"))
-        throw std::invalid_argument(
-            "OCEL SQLite import requires multipart field log");
-      reject_unread_multipart_parts(request, "log");
-      body = inflated_ocel(request.files.find("log")->second.content, "OCEL SQLite database");
-      if (body.empty()) throw std::invalid_argument("empty SQLite upload");
-    }
-    temporary_directory.emplace("minera_ocel_");
-    temporary = temporary_directory->file("ocel.sqlite");
-    if (mode == "import") {
-      std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-      if (!output) throw std::runtime_error("cannot create temporary SQLite upload");
-      output.write(body.data(),
-                   static_cast<std::streamsize>(body.size()));
-      if (!output) throw std::runtime_error("cannot write temporary SQLite upload");
-    }
-    if (mode == "export") {
+      temporary_directory.emplace("minera_ocel_");
+      temporary = temporary_directory->file("ocel.sqlite");
       const auto kept_log = read_ocel_json(body);
       const auto& exported = *kept_log;
       // Round FD: a relations frame without its qualifier (dropped by a
@@ -8777,10 +8704,9 @@ void handle_ocel_sqlite(const httplib::Request& request,
       response.set_content(std::move(sqlite), "application/vnd.sqlite3");
       return;
     }
-    const auto log = minera::import_ocel_sqlite(temporary, options);
-    std::error_code ignored;
-    std::filesystem::remove(temporary, ignored);
-    temporary.clear();
+    const auto log = minera::detail::is_gzip_data(body)
+                         ? read_ocel_database(inflated_ocel(body, "OCEL SQLite database"), options)
+                         : read_ocel_database(body, options);
     if (open_source_only) {
       answer_ocel_file(response, minera::serialize_ocel_json(log, minera::OcelJsonFormat::kStandard));
       return;
@@ -8893,7 +8819,7 @@ void handle_ocel_exchange(const httplib::Request& request,
     if (include_objects && (mode != "export" || format != "csv"))
       throw std::invalid_argument("include_objects requires CSV event export");
 
-    const auto body = ocel_request_body(request, "log", {"objects"});
+    const auto& body = ocel_request_body(request, "log", {"objects"});
     if (body.empty()) throw std::invalid_argument("missing OCEL exchange body");
 
     if (mode == "export") {
@@ -8984,7 +8910,9 @@ void handle_ocel_exchange(const httplib::Request& request,
 
     minera::Ocel log;
     if (format == "json" || format == "json_standard") {
-      log = *read_ocel_json(body);
+      const auto first = body.find_first_not_of(" \t\r\n");
+      const bool other_format = body.starts_with("SQLite format 3") || (first != std::string::npos && body[first] == '<');
+      log = other_format ? minera::parse_ocel_json(body) : *read_ocel_json(body);  // says why it is no JSON
     } else if (format == "xml" || format == "xml_standard") {
       minera::OcelXmlImportOptions options;
       if (request.has_param("reject_unsupported")) {
@@ -8993,7 +8921,7 @@ void handle_ocel_exchange(const httplib::Request& request,
       }
       // Round MU: XML above the upload limit comes compressed, as JSON does.
       const bool compressed = minera::detail::is_gzip_data(body);
-      options.max_bytes = ocel_query_size(request, "max_bytes", compressed ? kMaxInflatedOcelBytes : options.max_bytes);
+      options.max_bytes = ocel_query_size(request, "max_bytes", compressed ? kMaxOcelBytes : options.max_bytes);
       log = compressed ? minera::parse_ocel_xml(inflated_ocel(body, "OCEL XML"), options) : minera::parse_ocel_xml(body, options);
     } else if (format == "csv") {
       const auto object_body = request.is_multipart_form_data()
@@ -9068,7 +8996,7 @@ void handle_ocel_discovery(const httplib::Request& request,
     const auto summary = ocel_query_bool(request, "summary", false);
     if (summary && variant != "ocdfg" && variant != "ocpn")
       throw std::invalid_argument("summary requires the ocdfg or ocpn variant");
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto kept_log = read_ocel_json(body, include_edge_metrics);
     const auto& log = *kept_log;
@@ -9226,7 +9154,7 @@ void handle_ocel_split(const httplib::Request& request,
       options.max_degree_centrality =
           ocel_query_number(request, "max_degree_centrality", 1.0);
     }
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto kept_log = read_ocel_json(body);
     const auto answer = ocel_preparation_answer(request);
@@ -9326,7 +9254,7 @@ void handle_ocel_enrichment(const httplib::Request& request,
     }
     options.include_lifecycle_qualifiers = ocel_query_bool(
         request, "lifecycle_qualifiers", options.include_lifecycle_qualifiers);
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     // Round FD: so does an enrichment (see restore_ocel_relation_qualifier).
     minera::Ocel enrich_source = *read_ocel_json(body);
@@ -9390,7 +9318,7 @@ void handle_ocel_graph(const httplib::Request& request,
       throw std::invalid_argument(
           "variant expects interaction, descendants, inheritance, cobirth, or codeath");
     }
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto preview_rows = ocel_preview_rows(request);
     auto result = minera::discover_ocel_object_graph(*read_ocel_json(body), graph);
@@ -9427,7 +9355,7 @@ void handle_ocel_event_object_graph(const httplib::Request& request,
     options.include_df = ocel_query_bool(request, "include_df", true);
     options.include_object_changes =
         ocel_query_bool(request, "include_object_changes", true);
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto preview_rows = ocel_preview_rows(request);
     auto result = minera::discover_ocel_heterogeneous_graph(*read_ocel_json(body), options);
@@ -9484,7 +9412,7 @@ void handle_ocel_flatten(const httplib::Request& request,
         throw std::invalid_argument(
             "event_timestamp_attribute must be a non-blank value");
     }
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto kept_log = read_ocel_json(body);
     const auto& log = *kept_log;
@@ -9638,7 +9566,7 @@ void handle_ocel_playout(const httplib::Request& request,
       throw std::invalid_argument(
           "OCEL playout event budget exceeds the server safety limit");
     }
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     minera::OcpnDiscoveryOptions discovery;
     discovery.disable_strict_sequence_cut = ocel_query_bool(
@@ -10041,7 +9969,7 @@ void handle_ocel_features(const httplib::Request& request,
       options.filter_per_type =
           request.get_param_value("ocel_features_filter_per_type");
     }
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto preview_rows = ocel_preview_rows(request);
     const auto log = read_ocel_json(body);
@@ -10094,7 +10022,7 @@ void handle_ocel_statistics(const httplib::Request& request,
         value != "edge_associations" && value != "EDGE_ASSOCIATIONS")
       throw std::invalid_argument(
           "business-hour options apply only to edge_associations");
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto preview_rows = ocel_preview_rows(request);
     const auto kept_log = read_ocel_json(body);
@@ -10186,7 +10114,7 @@ void handle_ocel_description(const httplib::Request& request,
                                      ? ocel_query_bool(request,
                                                        "include_timestamps", true)
                                      : true;
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto preview_rows = ocel_preview_rows(request);
     const auto kept_log = read_ocel_json(body);
@@ -10260,8 +10188,7 @@ void handle_ocel_conformance(const httplib::Request& request,
           "OCEL conformance requires multipart fields log or real_graph and normative");
     }
     reject_unread_multipart_parts(request, real_mode == "graph" ? "real_graph" : "log", {"normative"});
-    const auto real_body = form_field(
-        request, real_mode == "graph" ? "real_graph" : "log");
+    const auto& real_body = ocel_request_body(request, real_mode == "graph" ? "real_graph" : "log", {"normative"});
     const auto normative_body = form_field(request, "normative");
     if (real_body.empty() || normative_body.empty()) {
       throw std::invalid_argument(
@@ -10271,7 +10198,7 @@ void handle_ocel_conformance(const httplib::Request& request,
     if (real_mode == "ocel") real_ocel = *read_ocel_json(real_body);
     std::optional<minera::Ocel> normative_ocel;
     const auto normative_log = [&]() -> const minera::Ocel& {
-      if (!normative_ocel) normative_ocel = minera::parse_ocel_json(normative_body);
+      if (!normative_ocel) normative_ocel = read_ocel_file(normative_body);
       return *normative_ocel;
     };
     const auto alpha = ocel_conformance_query_number(request, "alpha", 1.0);
@@ -13019,7 +12946,8 @@ void forward_runtime_response(httplib::Response& response, const httplib::Result
 // outside the CORS-safelisted ones unless the server exposes it): the
 // process-tree playout truncation flag and the filtered-log counts.
 constexpr const char* kExposedResponseHeaders =
-    "X-Minera-Truncated, X-Minera-Case-Count, X-Minera-Event-Count, X-Minera-Kept-Upload";
+    "X-Minera-Truncated, X-Minera-Case-Count, X-Minera-Event-Count, X-Minera-Kept-Upload, "
+    "X-Minera-Kept-Log";
 
 bool llm_origin_allowed(const httplib::Request& request, httplib::Response& response) {
   if (!request.has_header("Origin")) return true;
@@ -13211,7 +13139,7 @@ void handle_log_cluster(const httplib::Request& request,httplib::Response& respo
 void handle_llm_context(const httplib::Request& request,httplib::Response& response){
  try{
   for(const auto& [key,value]:request.params){(void)value;if(!minera::context_tools::fields.contains(key)||request.params.count(key)!=1)throw std::invalid_argument("unknown or duplicate context parameter: "+key);}
-  for(const auto& [key,file]:request.files){(void)file;if(key!="ocel"&&!minera::context_tools::fields.contains(key))throw std::invalid_argument("unknown context field: "+key);if(request.files.count(key)!=1||request.has_param(key))throw std::invalid_argument("duplicate context field: "+key);}
+  for(const auto& [key,file]:request.files){(void)file;if(key!="ocel"&&!names_ocel_log(key)&&!minera::context_tools::fields.contains(key))throw std::invalid_argument("unknown context field: "+key);if(request.files.count(key)!=1||request.has_param(key))throw std::invalid_argument("duplicate context field: "+key);}
   const auto get=[&](std::string_view name){const auto key=std::string(name);return request.has_param(key)?request.get_param_value(key):request.get_file_value(key).content;};
   const auto has=[&](std::string_view name){return request.has_param(std::string(name))||request.has_file(std::string(name));};const auto options=minera::context_tools::options(get,has);minera::LlmContextResult result;std::string source;
   if(minera::llm_context_is_ocel(options.variant)){
@@ -21145,7 +21073,7 @@ void handle_streaming_dfg(const httplib::Request& request,
       throw std::invalid_argument(
           "streaming DFG column names must not be empty");
     }
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing CSV log body");
     std::istringstream input(body);
     const auto log = minera::import_csv_event_log(input, import_options);
@@ -21248,7 +21176,7 @@ void handle_streaming_footprints(const httplib::Request& sent,
                request.get_param_value("streaming_footprints_parallel")))
         model.parallel.emplace(pair.predecessor, pair.successor);
     }
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing CSV log body");
     std::istringstream input(body);
     const auto log = minera::import_csv_event_log(input, import_options);
@@ -21475,7 +21403,7 @@ void handle_streaming_temporal(const httplib::Request& sent,
           "streaming_temporal_start_timestamp_column");
     options.zeta = ocel_query_number(request, "streaming_temporal_zeta",
                                      options.zeta);
-    const auto body = ocel_request_body(request, "log");
+    const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing CSV log body");
     std::istringstream input(body);
     const auto log = minera::import_csv_event_log(input, import_options);
@@ -21899,8 +21827,6 @@ void encode_large_api_body(const httplib::Request& request, httplib::Response& r
 // worker thread; the server's logger, which httplib calls once the body is
 // written, wakes the trimming thread. Trims asked for while one runs fold
 // into one more.
-thread_local bool g_trim_after_send = false;
-
 class DeferredMemoryRelease {
  public:
   void request() {
@@ -22557,23 +22483,23 @@ int main(int argc, char** argv) {
   api_get(server, "/api/active-source", handle_active_source);
   api_get(server, "/api/active-source-file", handle_active_source_file);
   api_get(server, "/api/traces", handle_traces);
-  api_post(server, "/api/ocel/discover", handle_ocel_discovery);
-  api_post(server, "/api/ocel/split", handle_ocel_split);
-  api_post(server, "/api/ocel/enrich", handle_ocel_enrichment);
-  api_post(server, "/api/ocel/graph", handle_ocel_graph);
-  api_post(server, "/api/ocel/event-object-graph", handle_ocel_event_object_graph);
-  api_post(server, "/api/ocel/flatten", handle_ocel_flatten);
-  api_post(server, "/api/ocel/playout", handle_ocel_playout);
-  api_post(server, "/api/ocel/features", handle_ocel_features);
-  api_post(server, "/api/ocel/statistics", handle_ocel_statistics);
-  api_post(server, "/api/ocel/description", handle_ocel_description);
-  api_post(server, "/api/ocel/filter", handle_ocel_filter);
-  api_post(server, "/api/ocel/sqlite", handle_ocel_sqlite);
+  api_post(server, "/api/ocel/discover", ocel_log_route(handle_ocel_discovery));
+  api_post(server, "/api/ocel/split", ocel_log_route(handle_ocel_split));
+  api_post(server, "/api/ocel/enrich", ocel_log_route(handle_ocel_enrichment));
+  api_post(server, "/api/ocel/graph", ocel_log_route(handle_ocel_graph));
+  api_post(server, "/api/ocel/event-object-graph", ocel_log_route(handle_ocel_event_object_graph));
+  api_post(server, "/api/ocel/flatten", ocel_log_route(handle_ocel_flatten));
+  api_post(server, "/api/ocel/playout", ocel_log_route(handle_ocel_playout));
+  api_post(server, "/api/ocel/features", ocel_log_route(handle_ocel_features));
+  api_post(server, "/api/ocel/statistics", ocel_log_route(handle_ocel_statistics));
+  api_post(server, "/api/ocel/description", ocel_log_route(handle_ocel_description));
+  api_post(server, "/api/ocel/filter", ocel_log_route(handle_ocel_filter));
+  api_post(server, "/api/ocel/sqlite", ocel_log_route(handle_ocel_sqlite));
   api_post(server, "/api/sqlite-views", handle_sqlite_views);
-  api_post(server, "/api/ocel/io", handle_ocel_exchange);
+  api_post(server, "/api/ocel/io", ocel_log_route(handle_ocel_exchange));
   api_post(server, "/api/ocel/conformance", [](const httplib::Request& request, httplib::Response& response) {
     if(request.has_param("otg_theta_by_relation_json")||request.has_file("otg_theta_by_relation_json"))handle_exact_otg_conformance(request,response);
-    else handle_ocel_conformance(request,response);
+    else ocel_log_route(handle_ocel_conformance)(request,response);
   });
   api_post(server, "/api/ilp-mine", handle_ilp_mine);
   api_post(server, "/api/mine-ilp", handle_ilp_mine);
@@ -22601,7 +22527,7 @@ int main(int argc, char** argv) {
   api_post(server, "/api/llm-context",[](const httplib::Request& request,httplib::Response& response){
     if(request_uses_supplied_case_context(request))handle_supplied_case_context(request,response);
     else if(request_uses_original_model_context(request))handle_original_model_context(request,response);
-    else handle_llm_context(request,response);
+    else ocel_log_route(handle_llm_context,"ocel")(request,response);
   });
   api_post(server, "/api/local-diagnostics", handle_local_diagnostics);
   api_post(server, "/api/clustering", handle_clustering);

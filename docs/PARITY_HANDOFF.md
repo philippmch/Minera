@@ -17502,6 +17502,41 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OH, the hundred-sixth usability round: large object-centric logs open in a sixth to a half of the time, go to the server once, and their models are found on all cores
+(big logs/speed/memory line, on LM-C213). C++ and frontend.
+
+An object-centric log of 665,000 events (335,000 objects, 4.5 million relations; 278 MB of SQLite, 440 MB of XML, 403 MB of JSON) opened, but took most of a minute: the server turned an XML or SQLite file into JSON, the page fetched that and sent it back, and sent it again with every click. Every reader and every discovery ran on one core.
+
+OG's app and the new one in Chrome, four cores, the graph on the screen after, the longest time the page stood still, and the highest memory of page and server:
+
+| 665,000 events | before | now |
+|---|---|---|
+| SQLite | 46.4 s; 603 and 4,770 MB | 7.4 s; 445 and 1,601 MB |
+| XML | 36.2 s; 290 and 3,918 MB | 6.0 s; 194 and 1,542 MB |
+| JSON | 19.5 s, stood still for 1.7 s; 1,460 and 3,780 MB | 8.5 to 9 s, stood still for 0.08 s; 373 and 3,114 MB |
+| Petri nets, a click later | 6.7 to 7.2 s | 2.7 to 3.0 s |
+| relations between types | 3.2 to 3.5 s | 1.3 to 1.7 s |
+| sent with each click | the whole log as JSON | its name |
+
+The library alone: SQLite read in 3.7 instead of 12.5 s, XML in 2.6 instead of 9.7, JSON in 4.8 instead of 6.8; graph 1.6 instead of 3.8 s, Petri nets 3.4 instead of 6.9, relations between types 1.7 instead of 2.8.
+
+**How.**
+- *The file goes up as it is, once* (`tools/kept_ocel.hpp`). `keep_log=true` asks the server to keep the log it read; `X-Minera-Kept-Log` names it, and `kept_log=<name>` stands for the file on every `/api/ocel/` route, conformance and the assistant. When the server no longer has it the answer is 410 and the page sends the file again (`ocel-log-upload.ts`, in `backend-fetch.ts` for all requests). Every one of those routes reads JSON, XML, SQLite and gzip by the first bytes. Files under 1 MB are sent each time as before.
+- *Up to 1 GiB*, as tables, instead of 128 MB. What reading needs (10 times a JSON or XML file, 6 times a database) is held against `--mine-memory-budget` first and refused in words.
+- *Readers.* SQLite from 8 MB on: type tables and parts of `event_object` on connections of their own. JSON: big arrays right in the document are parsed in parts of 4 MB, each from an element's first key; a part counts only where the one before it ends right there, otherwise the array is read from its start as before. OCEL 2.0 XML from 8 MB on: sections are read element by element in parts of 2 MB without a tree of the document; whatever is unusual (another dialect, any fault) is read the old way, which names the fault.
+- *Discoveries* (`ocel_ids.hpp`, `ocdfg_index.hpp`, `in_parallel_tasks` and `sort_in_parallel` in `parallel_parts.hpp`): ids are numbered, sorted and looked up on all cores, the flows' lists too; the Petri nets of the object types are mined beside each other.
+- *Memory afterwards.* What a log keeps of JSON lay scattered in what the document took, one or two texts to a page: 1.65 GB stayed for 0.75 of log. Its texts are written anew, close together (`settle_ocel`, 0.4 s): 0.9 GB.
+- *The page* tells an object-centric JSON file from 8 MB on by how it begins instead of parsing it. An object-centric XML file that breaks off says so ("ends in the middle") instead of "XML attribute 'object-' is missing a value".
+
+**Answers that differ.** None for JSON. For an XML or SQLite file the classic (OCEL 1.0) JSON and XML downloads now carry pm4py's default "__INVALID__" entries, CSV has the activity before the time, and the parts of a split name their columns' types as the file does: the detour over JSON had lost these. Two readings of pm4py are not passed on to the app, as before: the counter "@@cumcount" as an attribute, and a change's time kept as a text (`as_opened`); an event listed twice is one event, as JSON has it.
+
+Checked: 14,400 small random JSON, XML and SQLite logs, a quarter of them with letters lost or doubled, read by the new library with the sizes of all parts lowered so that the parallel ways are taken, against the old one: same log, same error, same five graphs; the same on 200 of them under the thread and address sanitizers, without a finding. 6,700 answers of the OCEL routes against OG's server, given what each page sends: every analysis equal, the exports differ as said above. The replay of 2,673 responses unchanged. ctest 915 of 915, vitest 14,504 of 14,504.
+
+Tests: `test_review_oh.cpp` (large files against the same read in one go, faults, known counts), `test_server_review_oh.cpp` (names, 410, 400, XML as JSON, the budget), `usability-oh.test.ts`.
+Harness: `round-oh.tgz` (README.oh).
+
+Leads for OI, biggest first: reading JSON is still the slowest (4.8 s, 3.2 GB: the document's tree; reading events right into the log, as XML now, would save most of both); the graph of relations between types writes its numbers over each other and over the lines (`Object-type graph`, seen on order logs); OCEL 1.0 XML is still read as a tree on one core; an object-centric CSV still goes to JSON and back; "Analyze one kind of object" on 232,677 items (flatten and mine) was not measured. OG's and OF's leads stand.
+
 Round OG, the hundred-fifth usability round: logs of hundreds of different steps, or of a column of remarks taken for the step, have their models or say why not
 (big logs/speed/memory line, on LM-C207). C++ and frontend.
 

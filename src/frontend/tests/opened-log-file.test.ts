@@ -2,19 +2,20 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-const ocelIo = vi.hoisted(() => ({ requested: [] as Array<{ format: string; name: string }> }));
+const ocelIo = vi.hoisted(() => ({ requested: [] as string[] }));
 vi.mock("../src/ocel-io", async (original) => {
   const actual = await original<typeof import("../src/ocel-io")>();
   return {
     ...actual,
-    requestOpenableOcel: vi.fn(async (format: string, file: File) => {
-      ocelIo.requested.push({ format, name: file.name });
+    requestOpenableOcel: vi.fn(async (file: File) => {
+      ocelIo.requested.push(file.name);
       return new Blob(['{"objectTypes":[],"eventTypes":[],"objects":[],"events":[]}'], { type: "application/json" });
     }),
   };
 });
 
-import { convertedOrigin, gunzipFile, isOcelCsvHeader, ocelXmlFormat, openableLogFile, openedFileRoute, sourceBytesLabel, sourceDisplayName, unsupportedLogFileMessage, utf8TableFile } from "../src/opened-log-file";
+import { convertedOrigin, gunzipFile, isOcelCsvHeader, openableLogFile, openedFileRoute, sourceBytesLabel, sourceDisplayName, unsupportedLogFileMessage, utf8TableFile } from "../src/opened-log-file";
+import { isObjectCentricFile } from "../src/json-table";
 import { LOG_FILE_ACCEPT } from "../src/components/ui";
 import { OcelIoWorkspace } from "../src/components/OcelIoWorkspace";
 import databases from "./fixtures/sqlite-databases.json";
@@ -37,12 +38,6 @@ describe("opened log files with pm4py extensions", () => {
     expect(openedFileRoute("log.csv.gz")).toBe("gzip_table");
     expect(openedFileRoute("log.tsv.GZ")).toBe("gzip_table");
     for (const name of ["log.csv", "log.xes", "log.xes.gz", "export.json", "log.gz"]) expect(openedFileRoute(name)).toBe("as_is");
-  });
-
-  it("tells OCEL 2.0 XML from OCEL 1.0 XML", () => {
-    expect(ocelXmlFormat('<?xml version="1.0"?><log><object-types><object-type name="o"/></object-types>')).toBe("xml_standard");
-    expect(ocelXmlFormat("<log><event-types/></log>")).toBe("xml_standard");
-    expect(ocelXmlFormat('<log><global scope="event"><string key="ocel:activity" value="__INVALID__"/></global><events>')).toBe("xml");
   });
 
   it("decompresses a gzip CSV and keeps its name without .gz", async () => {
@@ -86,22 +81,16 @@ describe("opened log files with pm4py extensions", () => {
     }
   });
 
-  it("imports OCEL XML and SQLite into OCEL JSON and leaves other files alone", async () => {
-    const xml = await openableLogFile(new File(["<log><object-types/></log>"], "orders.xmlocel"));
-    expect(xml.name).toBe("orders.xmlocel.json");
-    expect(xml.type).toBe("application/json");
-    await openableLogFile(new File(["<log><global/></log>"], "classic.xmlocel"));
-    const sqlite = await openableLogFile(new File([await ocelDatabase()], "orders.sqlite"));
-    expect(sqlite.name).toBe("orders.sqlite.json");
-    expect(ocelIo.requested).toEqual([
-      { format: "xml_standard", name: "orders.xmlocel" },
-      { format: "xml", name: "classic.xmlocel" },
-      { format: "sqlite", name: "orders.sqlite" },
-    ]);
+  it("opens OCEL XML and SQLite as they are, as object-centric logs, and leaves other files alone", async () => {
+    for (const file of [new File(["<log><object-types/></log>"], "orders.xmlocel"), new File(["<log><global/></log>"], "classic.xmlocel"), new File([await ocelDatabase()], "orders.sqlite")]) {
+      expect(await openableLogFile(file)).toBe(file);
+      expect(isObjectCentricFile(file)).toBe(true);
+    }
     const json = new File(["{}"], "orders.jsonocel"), csv = new File(["a"], "log.csv");
     expect(await openableLogFile(json)).toBe(json);
     expect(await openableLogFile(csv)).toBe(csv);
-    expect(ocelIo.requested).toHaveLength(3);
+    expect(isObjectCentricFile(csv)).toBe(false);
+    expect(ocelIo.requested).toHaveLength(0);
   });
 
   it("opens pm4py's OCEL CSV export as an object-centric log", async () => {
@@ -110,7 +99,7 @@ describe("opened log files with pm4py extensions", () => {
     const ocel = await openableLogFile(new File(["ocel:eid,ocel:timestamp,ocel:activity,ocel:type:order\ne1,1980-01-01 00:00:00,Create,['o1']\n"], "example_log.csv"));
     expect(ocel.name).toBe("example_log.csv.json");
     expect(sourceDisplayName(ocel)).toBe("example_log.csv");
-    expect(ocelIo.requested).toEqual([{ format: "csv", name: "example_log.csv" }]);
+    expect(ocelIo.requested).toEqual(["example_log.csv"]);
   });
 
   it("explains spreadsheets, models and documents instead of mining them as CSV", async () => {
@@ -143,12 +132,14 @@ describe("opened log files with pm4py extensions", () => {
   });
 
   it("shows a converted OCEL source under its uploaded name with the original byte size", async () => {
-    const database = await ocelDatabase(), upload = new File([database], "orders.sqlite");
+    const upload = new File(["ocel:eid,ocel:timestamp,ocel:activity,ocel:type:order\ne1,1980-01-01 00:00:00,Create,['o1']\n"], "orders.csv");
     const opened = await openableLogFile(upload);
-    expect(opened.name).toBe("orders.sqlite.json");
-    expect(convertedOrigin(opened)).toEqual({ name: "orders.sqlite", size: database.byteLength });
-    expect(sourceDisplayName(opened)).toBe("orders.sqlite");
-    expect(sourceBytesLabel(opened)).toBe(`OCEL JSON converted from orders.sqlite (${database.byteLength.toLocaleString("en-US")} bytes) · ${opened.size.toLocaleString("en-US")} bytes`);
+    expect(opened.name).toBe("orders.csv.json");
+    expect(convertedOrigin(opened)).toEqual({ name: "orders.csv", size: upload.size });
+    expect(sourceDisplayName(opened)).toBe("orders.csv");
+    expect(sourceBytesLabel(opened)).toBe(`OCEL JSON converted from orders.csv (${upload.size} bytes) · ${opened.size} bytes`);
+    const database = new File([await ocelDatabase()], "orders.sqlite");
+    expect(sourceBytesLabel(await openableLogFile(database))).toBe(`orders.sqlite · ${database.size.toLocaleString("en-US")} bytes`);
     const plain = new File(["{}"], "orders.jsonocel");
     expect(sourceDisplayName(plain)).toBe("orders.jsonocel");
     expect(sourceBytesLabel(plain)).toBe("orders.jsonocel · 2 bytes");

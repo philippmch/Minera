@@ -9,7 +9,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
+#include <functional>
 #include <map>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -18,6 +21,7 @@
 
 #include "minera/ocel.hpp"
 #include "ocel_ids.hpp"
+#include "parallel_parts.hpp"
 
 namespace minera::ocdfg_index {
 
@@ -31,6 +35,41 @@ void sort_unique(std::vector<T>& values) {
   if (!std::is_sorted(values.begin(), values.end())) std::sort(values.begin(), values.end());
   values.erase(std::unique(values.begin(), values.end()), values.end());
 }
+
+// Work of unequal size, done on several threads when it is much: each piece
+// touches what no other one does. The error of the piece added first is the
+// one thrown (round OH).
+class Tasks {
+ public:
+  void add(std::size_t size, std::function<void()> run) {
+    work_ += size;
+    tasks_.emplace_back(size, std::move(run));
+  }
+  void run() {
+    if (work_ < 40000) {
+      for (const auto& task : tasks_) task.second();
+      return;
+    }
+    std::vector<std::size_t> order(tasks_.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::size_t a, std::size_t b) { return tasks_[a].first > tasks_[b].first; });
+    std::vector<std::exception_ptr> failures(tasks_.size());
+    detail::in_parallel_tasks(tasks_.size(), work_, 20000, [&](std::size_t i) {
+      try {
+        tasks_[order[i]].second();
+      } catch (...) {
+        failures[order[i]] = std::current_exception();
+      }
+    });
+    for (const auto& failure : failures)
+      if (failure) std::rethrow_exception(failure);
+  }
+
+ private:
+  std::size_t work_ = 0;
+  std::vector<std::pair<std::size_t, std::function<void()>>> tasks_;
+};
 
 struct ActivityMetric {
   std::vector<Id> events, objects;  // distinct, in the order of their ids
@@ -71,8 +110,13 @@ inline Graph build(const Ocel& log, std::vector<Id>& event_rows) {
     }
     return number;
   };
-  const auto event_number = numbered(ids.events, graph.events);
-  const auto object_number = numbered(ids.objects, graph.objects);
+  std::vector<Id> event_number, object_number;
+  {
+    Tasks tasks;
+    tasks.add(ids.events.size(), [&] { event_number = numbered(ids.events, graph.events); });
+    tasks.add(ids.objects.size(), [&] { object_number = numbered(ids.objects, graph.objects); });
+    tasks.run();
+  }
   event_rows.resize(event_number.size());
   for (std::size_t place = 0; place < event_number.size(); ++place)
     event_rows[event_number[place]] = ids.event_row[place];
@@ -117,13 +161,15 @@ inline Graph build(const Ocel& log, std::vector<Id>& event_rows) {
     add(metric_of(by_type, graph.activities_ot, type_of[ids.object_of[i]], activity), event, object);
   }
   // Association lists retain the relation-row multiplicity and order.
-  const auto normalize = [](ActivityMetric& metric) {
-    sort_unique(metric.events);
-    sort_unique(metric.objects);
+  Tasks sorting;
+  const auto normalize = [&sorting](auto& metrics) {
+    for (auto& [activity, metric] : metrics) {
+      sorting.add(metric.events.size(), [&events = metric.events] { sort_unique(events); });
+      sorting.add(metric.objects.size(), [&objects = metric.objects] { sort_unique(objects); });
+    }
   };
-  for (auto& [activity, metric] : graph.activities_indep) normalize(metric);
-  for (auto& [type, metrics] : graph.activities_ot)
-    for (auto& [activity, metric] : metrics) normalize(metric);
+  normalize(graph.activities_indep);
+  for (auto& [type, metrics] : graph.activities_ot) normalize(metrics);
 
   std::vector<std::map<Pair, EdgeMetric*>> edge_of(type_names.size());
   for (const auto place : ocel_ids::by_id(ids.objects)) {
@@ -156,14 +202,14 @@ inline Graph build(const Ocel& log, std::vector<Id>& event_rows) {
     }
   }
   for (auto* maps : {&graph.start_activities, &graph.end_activities})
-    for (auto& [type, metrics] : *maps)
-      for (auto& [activity, metric] : metrics) normalize(metric);
+    for (auto& [type, metrics] : *maps) normalize(metrics);
   for (auto& [type, metrics] : graph.edges)
     for (auto& [pair, edge] : metrics) {
-      sort_unique(edge.couples);
-      sort_unique(edge.objects);
-      sort_unique(edge.triples);
+      sorting.add(edge.couples.size(), [&couples = edge.couples] { sort_unique(couples); });
+      sorting.add(edge.objects.size(), [&objects = edge.objects] { sort_unique(objects); });
+      sorting.add(edge.triples.size(), [&triples = edge.triples] { sort_unique(triples); });
     }
+  sorting.run();
   return graph;
 }
 

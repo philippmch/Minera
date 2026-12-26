@@ -1,6 +1,8 @@
 import { csvBlob } from "./download";
 import { ocelFeaturesQuery,ocelStatisticsQuery,ocelDescriptionQuery,ocelObjectGraphQuery,ocelEventObjectGraphQuery,type OcelFeatureOptions,type OcelStatisticsOptions,type OcelDescriptionOptions,type OcelObjectGraphOptions,type OcelEventObjectGraphOptions } from "./api";
 import { backendFetch } from "./backend-fetch";
+import { fileSha256 } from "./file-digest";
+import { appendOcelLog } from "./ocel-log-upload";
 import { isOcelFeatureResult,isOcelStatisticsResult,isOcelDescriptionResult,isOcelObjectGraphResult,isOcelHeterogeneousGraphResult,type OcelFeatureResult,type OcelStatisticsResult,type OcelDescriptionResult,type OcelObjectGraphResult,type OcelHeterogeneousGraphResult } from "./types";
 import { type ExactList,exactList,cellText } from "./transformation-workspace";
 import { parseNativeJson,nativeJson,nativeCell } from "./native-json";
@@ -49,7 +51,7 @@ const reportHead=(run:Pick<OcelAnalysisRun,"method"|"source"|"options"|"query">)
 /** The answer in full, for a run that came back with its first rows only. */
 export async function wholeOcelAnalysis(run:OcelAnalysisRun,file:File,signal?:AbortSignal):Promise<Blob> {
   if(!run.preview)return new Blob([run.data_json],{type:"application/json"});
-  const form=new FormData();form.append("log",file,file.name);const response=await backendFetch(run.path+(run.query?"?"+run.query:""),{method:"POST",body:form,...(signal?{signal}:{})});
+  const form=new FormData();appendOcelLog(form,file,file.name);const response=await backendFetch(run.path+(run.query?"?"+run.query:""),{method:"POST",body:form,...(signal?{signal}:{})});
   if(!response.ok){let reason:unknown;try{reason=JSON.parse(await response.text());}catch{/* not JSON: the status says it */}throw new Error(isRecord(reason)&&reason.error?String(reason.error):`OCEL analysis returned ${response.status}.`);}
   return response.blob();
 }
@@ -80,7 +82,7 @@ async function featureCsv(raw:string,values:number):Promise<Blob> {
 }
 export async function requestOcelAnalysis(method:OcelAnalysisMethod,file:File,options:OcelAnalysisOptions,signal?:AbortSignal):Promise<OcelAnalysisRun> {
   const routes={features:'features',statistics:'statistics',description:'description',object_graph:'graph',event_object_graph:'event-object-graph'};const query=method==="features"?ocelFeaturesQuery(options as OcelFeatureOptions):method==="statistics"?ocelStatisticsQuery(options as OcelStatisticsOptions):method==="description"?ocelDescriptionQuery(options as OcelDescriptionOptions):method==="object_graph"?ocelObjectGraphQuery(options as OcelObjectGraphOptions):ocelEventObjectGraphQuery(options as OcelEventObjectGraphOptions);
-  const hash=await crypto.subtle.digest("SHA-256",await file.arrayBuffer());if(signal?.aborted)throw new DOMException("Analysis cancelled","AbortError");const source={name:file.name,size:file.size,sha256:Array.from(new Uint8Array(hash)).map(v=>v.toString(16).padStart(2,"0")).join("")};const form=new FormData();form.append("log",file,file.name);const path=`/api/ocel/${routes[method]}`;const response=await backendFetch(`${path}?${query?query+"&":""}preview_rows=${ANALYSIS_ROWS_SHOWN}`,{method:"POST",body:form,...(signal?{signal}:{})});const raw=await response.text();let result:unknown;try{result=parseNativeJson(raw);}catch{throw new Error("The backend returned invalid OCEL analysis JSON.");}if(result&&typeof result==="object"&&"error"in result)throw new Error(String((result as {error:unknown}).error));if(!response.ok)throw new Error(`OCEL analysis returned ${response.status}.`);
+  const sha256=await fileSha256(file);if(signal?.aborted)throw new DOMException("Analysis cancelled","AbortError");const source={name:file.name,size:file.size,sha256};const form=new FormData();appendOcelLog(form,file,file.name);const path=`/api/ocel/${routes[method]}`;const response=await backendFetch(`${path}?${query?query+"&":""}preview_rows=${ANALYSIS_ROWS_SHOWN}`,{method:"POST",body:form,...(signal?{signal}:{})});const raw=await response.text();let result:unknown;try{result=parseNativeJson(raw);}catch{throw new Error("The backend returned invalid OCEL analysis JSON.");}if(result&&typeof result==="object"&&"error"in result)throw new Error(String((result as {error:unknown}).error));if(!response.ok)throw new Error(`OCEL analysis returned ${response.status}.`);
   const valid=method==="features"?isOcelFeatureResult(result):method==="statistics"?isOcelStatisticsResult(result):method==="description"?isOcelDescriptionResult(result):method==="object_graph"?isOcelObjectGraphResult(result):isOcelHeterogeneousGraphResult(result);if(!valid)throw new Error("The backend returned an invalid OCEL analysis result.");const r=result as OcelAnalysisResult;if(r.family==="OCEL_OBJECT_GRAPH"||r.family==="OCEL_GRAPH")analysisGraph(r);const variant=(options as {variant?:string}).variant;if(variant&&r.variant.toLowerCase()!==variant.toLowerCase())throw new Error("The backend returned a different OCEL analysis variant.");const preview=analysisPreview((result as {preview?:unknown}).preview);return {method,source,path,options,query,result:r,...(preview?{preview}:{}),data_json:raw};
 }
 export interface OcelAnalysisTable {columns:string[];count:number;rowAt:(index:number)=>unknown[];}
