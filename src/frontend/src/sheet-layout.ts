@@ -307,7 +307,7 @@ export function tablesOfSheet(rows: Rows): string[][][] | null {
 /** A sheet of nothing but a number, as programs call it ("Sheet1", "Tabelle 2"). */
 const NO_NAME = /^(sheet|tabelle|tabellenblatt|blatt|blad|feuil|feuille|hoja|foglio|planilha|table|ark|arkusz|list|лист)?[\s_(-]*\d*\)?$/i;
 /** A sheet a month, a week, a quarter or a year: its rows say when themselves. */
-const periodName = (name: string) => /(?<!\d)(19|20)\d\d(?!\d)|^(kw|cw|w|wk|week|woche|semaine|q|quarter|quartal)[\s._-]*\d{1,2}\b|^\d{1,2}[-./]\d{1,2}/i.test(name.trim()) || name.trim().split(/[\s._-]+/).some((word) => monthOf(word) > 0);
+export const periodName = (name: string) => /(?<!\d)(19|20)\d\d(?!\d)|^(kw|cw|w|wk|week|woche|semaine|q|quarter|quartal)[\s._-]*\d{1,2}\b|^\d{1,2}[-./]\d{1,2}/i.test(name.trim()) || name.trim().split(/[\s._-]+/).some((word) => monthOf(word) > 0);
 
 const STEP_TABS = ["Step", "Stage"];
 /** The column of the names of tables that each hold a step of the cases, or null for any others. */

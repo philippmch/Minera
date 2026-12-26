@@ -456,6 +456,8 @@ function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefi
     ...(byFile !== undefined ? { byFile } : {}),
   };
 }
+/** Different steps of a process at most, and the part of a sheet's that must be done on another one too for them to be one process. */
+const MOST_STEPS = 100, SAME_STEPS = 0.75;
 /**
  * Round LM-C87: a sheet a month where some months have a column more, or two in another order: their rows under one
  * header. A sheet that mostly repeats another's rows (the raw export beside its worked-over copy) is no part of it.
@@ -465,10 +467,13 @@ function sheetsUnderOneHeader(sheets: readonly WorkbookSheet[]): { sheets: Workb
   const plan = unionPlan(read, sheets.map((sheet) => `“${sheet.name}”`));
   if (!plan) return null;
   // Round LM-C121: two people's lists of the same orders, each with its own words for the columns ("Order", "Order no.").
+  // Round LM-C220: or a sheet for each building, "Ticket" on one and "Ticket no." on the next: no ticket is on two of them, but the same is done.
   if (plan.note.renamed.length) {
-    const at = plan.names.indexOf(guessCsvRoles(plan.names, read[plan.members.find(({ from }) => from[0] >= 0)!.index].rows.slice(0, 200)).caseColumn ?? "");
-    const ids = plan.members.map(({ index, from }) => new Set(read[index].body.map((row) => (row[from[at]] ?? "").trim()).filter(Boolean)));
-    if (at < 0 || ids.some((own, index) => own.size === 0 || [...own].filter((id) => ids.some((other, place) => place !== index && other.has(id))).length < own.size * 0.5)) return null;
+    const { caseColumn, activityColumn } = guessCsvRoles(plan.names, read[plan.members.find(({ from }) => from[0] >= 0)!.index].rows.slice(0, 200));
+    const held = (column: string | undefined) => { const at = plan.names.indexOf(column ?? ""); return at < 0 ? null : plan.members.map(({ index, from }) => new Set(read[index].body.map((row) => (row[from[at]] ?? "").trim()).filter(Boolean))); };
+    const inOthers = (sets: Set<string>[] | null, share: number) => sets !== null && !sets.some((own, index) => own.size === 0 || [...own].filter((one) => sets.some((other, place) => place !== index && other.has(one))).length < own.size * share);
+    const steps = held(activityColumn);
+    if (!inOthers(held(caseColumn), 0.5) && !(steps && steps[0].size > 1 && steps[0].size <= MOST_STEPS && inOthers(steps, SAME_STEPS))) return null;
   }
   const held = new Map<string, number>(), written = [...sheets];
   for (const { index, from } of plan.members) {

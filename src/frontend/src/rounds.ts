@@ -8,9 +8,10 @@
 import { RUNNING } from "./case-target";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
+import { itemStepSlices } from "./step-items";
 
 /** A step and how many times each case does it: NaN for those still running, and those that never come to it. */
-export interface StepTimes { step: number; times: Float64Array; /** The steps of the round, this one among them. */ round: readonly number[]; }
+export interface StepTimes { step: number; times: Float64Array; /** The steps of the round, this one among them. */ round: readonly number[]; /** Round LM-C220: where a case does it once for each of its parts (step-items.ts), all steps done so: which part is the first to come to one depends on how many there are. */ parts?: readonly number[]; }
 
 /** The part of the finished cases from which on doing a step again is how the process goes (done-again.ts has those below), those that must do it another number of times than most, steps told of, and the part of two steps' cases that do both as often, or one once more, for them to be one round. */
 const USUAL = 1 / 3, OTHERWISE = 0.2, MOST_STEPS = 2, ONE_ROUND = 0.9;
@@ -62,5 +63,7 @@ export function* stepTimesSlices({ table: { names, offsets, steps }, running }: 
   };
   const rounds: StepTimes[][] = [];
   for (const item of varied) { const round = rounds.find(([first]) => oneRound(first, item)); if (round) round.push(item); else rounds.push([item]); }
-  return rounds.slice(0, MOST_STEPS).map((round) => ({ ...round.reduce((first, item) => early(item) < early(first) ? item : first), round: round.map(({ step }) => step) }));
+  if (!rounds.length) return [];
+  const items = yield* itemStepSlices({ names, offsets, steps }), parts = names.map((_, step) => step).filter((step) => items[step]);
+  return rounds.slice(0, MOST_STEPS).map((round) => ({ ...round.reduce((first, item) => early(item) < early(first) ? item : first), round: round.map(({ step }) => step), ...(round.some(({ step }) => items[step]) ? { parts } : {}) }));
 }

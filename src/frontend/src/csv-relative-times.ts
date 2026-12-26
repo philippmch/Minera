@@ -6,7 +6,7 @@
 // cases took 93 years. They are put on made-up days here, as times without a day are (csv-clock-times.ts).
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { guessCsvRoles, looksLikeDate, plannedColumnName } from "./csv-column-guess";
-import { fileRewrittenInPieces, forEachPieceOf, looksLikeTimeOfDay, unixTimeUnit } from "./csv-date-time";
+import { fileRewrittenInPieces, forEachPieceOf, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit } from "./csv-date-time";
 import { MADE_UP_DAY } from "./made-up-day";
 
 type Unit = "day" | "hour" | "minute" | "second" | "millisecond";
@@ -40,7 +40,8 @@ export function relativeTimes(names: readonly string[], rows: readonly (readonly
     if (numbers.some((value) => Number.isNaN(value) || Math.abs(value) >= 1e7) || unit === "day" && (numbers.every((value) => value >= 1900 && value <= 2100) || numbers.every((value) => value >= 36_000 && value <= 60_000))) continue;
     columns.push({ index, name, unit, supposed: !UNITS.some(([, pattern]) => pattern.test(name.trim())), whole: values.every((value) => WHOLE.test(value)) });
   }
-  if (!columns.length) return null;
+  // Round LM-C220: "Event Date 20260901, Event Time 000003", as laboratory and SAP exports write them, are a day and a clock.
+  if (!columns.length || splitDateTimeColumns(names, rows as string[][])) return null;
   const caseColumn = guessCsvRoles(names.map((name, at) => columns.some((column) => column.index === at) ? `${name} time` : name), rows as string[][]).caseColumn, caseAt = names.indexOf(caseColumn ?? "");
   if (caseAt < 0) return null;
   // Times go on within the cases, first to last or last to first, and not only from one case to the next.

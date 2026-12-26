@@ -29,6 +29,7 @@ import { middleOf } from "./timing-overview";
 import type { FlatCases } from "./flat-cases";
 import type { Trace } from "./types";
 import { namedWithUnit } from "./unit-words";
+import { casePartSlices } from "./case-parts";
 import type { StepTimes } from "./rounds";
 import { stepsAddSlices } from "./what-steps-add";
 import { givenNumber, withoutUnset } from "./zero-unset";
@@ -83,7 +84,7 @@ const spacedName = (key: string) => key.replace(/^\w+:/u, "").replace(/(\p{Ll})(
 export const comesOfWork = (key: string): boolean => saysBilled(key) || RESULT.test(spacedName(key)) && !/(?:^|[^\p{L}])(?:codes?|types?|reasons?|ids?|no|class|category|art|grund)\s*$/iu.test(spacedName(key));
 
 /** One number of the log: what each case, or each step of it, carries (NaN: nothing). */
-interface Measured { id: string; label: string; result: boolean; score: boolean; values: Float64Array; /** Round LM-C202: `values` are by the quantity: the scrap of each part made, not of the order. */ by?: ByQuantity; /** Round LM-C207: what the steps came to: a repair is not made because the cost is high. */ paid?: boolean; /** Round LM-C214: the step whose times the values are, and those it goes round with. */ rounds?: string; round?: readonly number[]; }
+interface Measured { id: string; label: string; result: boolean; score: boolean; values: Float64Array; /** Round LM-C202: `values` are by the quantity: the scrap of each part made, not of the order. */ by?: ByQuantity; /** Round LM-C207: what the steps came to: a repair is not made because the cost is high. */ paid?: boolean; /** Round LM-C214: the step whose times the values are, and those it goes round with. */ rounds?: string; round?: readonly number[]; /** Round LM-C220: the steps done once for each part of a case, where it is one of them. */ parts?: readonly number[]; }
 /** Those of single steps: whose each is, at which place among the case's events, and of which step. */
 interface OfSteps extends Measured { cases: Int32Array; events: Int32Array; steps: Int32Array; }
 
@@ -143,6 +144,8 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
   ofCases.sort(first); ofSteps.sort(first);
   // Round LM-C214: how often a case goes round is a number that comes of the work too.
   const rounds = roundsOf(timesSlices ? yield* timesSlices() : [], activities);
+  // Round LM-C220: nor does an order do its steps more often because its fourth item was changed: it has four.
+  const partsOf = rounds.length ? (yield* casePartSlices(traces))?.column : undefined;
   const looked = [...ofCases.slice(0, NUMBERS), ...ofSteps.slice(0, NUMBERS), ...rounds];
   if (!looked.length) return [];
 
@@ -170,7 +173,7 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
   for (const item of looked) {
     yield;
     const own = "steps" in item ? item as OfSteps : null, places = placesOf(item.values, own?.steps ?? null);
-    const groups = own ? yield* groupsOfSteps(traces, varying, own) : [...whole.filter(({ column, late }) => column !== item.id && !late), ...item.result && !ofSteps.some(({ id }) => id === item.id) ? item.rounds === undefined ? onSteps : onSteps.filter((group) => besideRound(group, item)) : []];
+    const groups = own ? yield* groupsOfSteps(traces, varying, own) : [...whole.filter(({ column, late }) => column !== item.id && !late), ...item.result && !ofSteps.some(({ id }) => id === item.id) ? item.rounds === undefined ? onSteps : onSteps.filter((group) => besideRound(group, item) && group.column.split("\u0000")[0] !== partsOf) : []];
     for (const group of groups) asked += compared(group, places, fewest);
     tests.push({ item, groups, caseOf: own?.cases ?? null, places });
   }
@@ -233,9 +236,9 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
 export interface NumberBeside { id: string; name: string; result: boolean; mean: boolean; per?: PerQuantity; cases: readonly [number, number]; figures: readonly [number, number]; /** The two differ beyond chance, and by enough to be told. */ notable: boolean; /** Round LM-C214: the number is how many times a case does this step, one of those of the round. */ rounds?: string; round?: readonly number[]; }
 
 /** Round LM-C214: how often a case goes round goes with who began it, and with what other steps are done with; that the first of six was of another kind than the later ones says nothing of the six. */
-const besideRound = ({ column, kind }: Group, { round = [] }: Measured): boolean => { const [key, step] = column.split("\u0000"); return kind === "value" && (key === "org:resource" || !round.includes(Number(step))); };
+const besideRound = ({ column, kind }: Group, { round = [], parts = [] }: Measured): boolean => { const [key, step] = column.split("\u0000"); return kind === "value" && !parts.includes(Number(step)) && (key === "org:resource" || !round.includes(Number(step))); };
 /** Round LM-C214: how often cases go round, as a number that comes of the work. */
-const roundsOf = (times: readonly StepTimes[], activities: readonly string[]): Measured[] => times.map(({ step, times: values, round }) => ({ id: `rounds:${step}`, label: `Times “${activities[step]}”`, result: true, score: false, values, rounds: activities[step], round }));
+const roundsOf = (times: readonly StepTimes[], activities: readonly string[]): Measured[] => times.map(({ step, times: values, round, parts }) => ({ id: `rounds:${step}`, label: `Times “${activities[step]}”`, result: true, score: false, values, rounds: activities[step], round, parts }));
 
 /**
  * Round LM-C201: whoever kept the batches of Line 3 read that they take as long as the others, and not that they lose two

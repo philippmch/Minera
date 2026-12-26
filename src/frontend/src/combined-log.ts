@@ -20,8 +20,8 @@ import { isHl7Name } from "./hl7-log";
 import { isMailName, joinedMails } from "./message-lines";
 import { isJsonPartName, joinedJsonParts, pathOf } from "./json-parts";
 import { nameJsonSource } from "./json-table";
-import { fileCasesText, markFileCases, ownParts, tablesByFile } from "./csv-file-cases";
-import { markSheetLayout, stepTab } from "./sheet-layout";
+import { fileCasesText, fileColumnName, markFileCases, ownParts, tablesByFile } from "./csv-file-cases";
+import { markSheetLayout, periodName, stepTab, tabColumn } from "./sheet-layout";
 import { rowHash } from "./row-hash";
 import { isProgramLogName, joinedProgramLogs } from "./program-log";
 import { inSlices } from "./slices";
@@ -240,8 +240,29 @@ async function headsOf(tables: readonly File[]): Promise<Array<{header: string; 
   return heads;
 }
 
-/** `whole`: each file holds cases of the process, not a case, or a step, of its own. */
-async function combinedTables(given: readonly File[], opened: readonly File[], name: string, signal?: AbortSignal, whole = true): Promise<File> {
+/** What files of one export are told apart by where their names say nothing of their rows: a part, a copy, a version. */
+const PART_WORDS = /(?:^|[^\p{L}])(?:part|parts|teil|chunk|split|page|seite|file|datei|export|copy|kopie|download|batch|version|final|new|old|neu|alt|v|and|more)(?=$|[^\p{L}])/giu;
+
+/**
+ * Round LM-C220: a file for each site, shop or team ("repairs_north.csv", "repairs_south.csv") says on none of its rows
+ * where they are from. The column to say it in, as for the sheets of a workbook, and what each file is called there; null
+ * for the parts of one export, a file a month, and files that hold rows of each other.
+ */
+function filesColumn(given: readonly File[], read: readonly ExportPart[]): { column: string; names: string[] } | null {
+  if (given.length < 2) return null;
+  const names = ownParts(given.map(({ name }) => name)), words = names.map((name) => name.replace(PART_WORDS, " ").replace(/[^\p{L}]+/gu, " ").trim().toLowerCase());
+  // "events" and "events extra": the second is more of the first.
+  if (names.some(periodName) || words.some((word, at) => word.length < 2 || words.some((other, index) => index !== at && `${other} `.startsWith(`${word} `)))) return null;
+  const seen = new Set<number>();
+  let again = 0, all = 0;
+  for (const { rows } of read) { const own = rows.map((row) => rowHash(row.join("\u0001"))); for (const hash of own) { all++; if (seen.has(hash)) again++; } for (const hash of own) seen.add(hash); }
+  if (again > all * 0.02) return null;
+  const column = tabColumn(read[0].names, read.map(({ rows }, index) => ({ name: names[index], rows: rows.map((row) => [...row]) })));
+  return column === null ? null : { column: column.startsWith("Sheet") ? fileColumnName(read[0].names) : column, names };
+}
+
+/** `whole`: each file holds cases of the process, not a case, or a step, of its own; `named`: its name may say more of them. */
+async function combinedTables(given: readonly File[], opened: readonly File[], name: string, signal?: AbortSignal, whole = true, named = whole): Promise<File> {
   const parts: string[] = [], seen = new Set<number>(), info: CombinedLog = {files: [], duplicates: 0, joinedCases: 0, kind: "table"};
   // Round LM-C87: a row of a file with more or fewer columns is the same row where the columns both have say so.
   const shared = new Map<number, number>();
@@ -264,11 +285,19 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
   signal?.throwIfAborted();
   if (versions) info.versions = versions.cases;
   if (versions?.fill.some(rows => rows.size)) info.filled = true;
+  const from = named && !versions ? filesColumn(given, read) : null, width = read[0].names.length;
+  if (from) parts[0] = `${read[0].names.map(name => cell(name, read[0].delimiter)).join(read[0].delimiter)}${read[0].delimiter}${cell(from.column, read[0].delimiter)}`;
   for (let index = 0; index < opened.length; index += 1) {
     const {file, delimiter} = read[index], drop = versions?.drop[index], fill = versions?.fill[index];
     // Only rows an earlier file held are left out: a file's own repeated rows are its data.
     let rows = 0, skippedHeader = false, carry = "";
     const own: number[] = [], columns = partColumns(opened[index]), ownShared: number[] = [];
+    // A row that ends early, or has separators to spare, still has its file under the file's name.
+    const wide = (record: string) => {
+      if (!record.includes('"')) { const cells = record.split(delimiter).length; if (cells === width) return record.replace(/\r$/, ""); }
+      const values = csvHeaderNames(record, delimiter);
+      return Array.from({length: Math.max(width, 1)}, (_, at) => cell(values[at] ?? "", delimiter)).join(delimiter);
+    };
     const take = (text: string) => {
       const kept: string[] = [];
       for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY)) {
@@ -284,6 +313,7 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
         }
         own.push(hash);
         const cells = fill?.get(rows - 1);
+        if (from) { kept.push(`${wide(record)}${delimiter}${cell(from.names[index], delimiter)}`); continue; }
         if (!cells) { kept.push(record); continue; }
         // Round LM-C154: what only an earlier export says of the case, in a column this one no longer has.
         const values = csvHeaderNames(record, delimiter);
@@ -311,6 +341,7 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
   }
   const result = new File(parts, name, {type: name.endsWith(".tsv") ? "text/tab-separated-values" : "text/csv"});
   combined.set(result, info);
+  if (from) markSheetLayout(result, {beside: [], tabs: {column: from.column, names: from.names, files: true}});
   markClosing(result, opened.flatMap(closingOf));
   return result;
 }
@@ -426,7 +457,7 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
   }
   if (mode && !plan.steps.length) return fallbackLog(mode, signal);
   const name = group.length > 1 ? eventsName(group) : opened[group[0]].name;
-  const events = group.length > 1 ? await combinedTables(group.map(index => given[index]), group.map(index => opened[index]), name, signal) : await headedTable(opened[group[0]]);
+  const events = group.length > 1 ? await combinedTables(group.map(index => given[index]), group.map(index => opened[index]), name, signal, true, false) : await headedTable(opened[group[0]]);
   const joined = await joinedTableFile(events, delimiter, plan, name, signal);
   const info: CombinedLog = combined.get(events) ?? {files: [{name: given[group[0]].name, rows: joined.rows}], duplicates: 0, joinedCases: 0, kind: "table"};
   info.lookups = lookupInfo(plan, eventsName(group), joined.rows, joined.matched);

@@ -48,6 +48,19 @@ const rolesOf = ({ names, rows }: Sample): Roles | null => {
   return caseColumn && activityColumn && timestampColumn ? [caseColumn, activityColumn, timestampColumn] : null;
 };
 
+const whoColumn = ({ names, rows }: { names: readonly string[]; rows: readonly string[][] }): string | undefined => guessCsvRoles(names, rows.slice(0, 200)).resourceColumn;
+
+/**
+ * Round LM-C220: whether a table that no heading tells to be one of events ("What happened", "Ablauf") is one by its values:
+ * cases that come back, and a few things that happen again and again. Its parts must be headed alike in nearly all columns.
+ */
+function eventsByValue({ names, rows }: Sample, roles: Roles | null): boolean {
+  if (!roles || rows.length < 20) return false;
+  const [cases, steps] = roles.map((role) => { const at = names.indexOf(role); return rows.map((row) => (row[at] ?? "").trim()).filter(Boolean); });
+  return new Set(cases).size <= 0.6 * cases.length && new Set(steps).size <= Math.min(60, steps.length / 5) && new Set(steps).size > 1;
+}
+const NEARLY_ALL = 0.75;
+
 /**
  * Round LM-C121: "What" for "Step": the column that holds what the base's does, whatever it is called: the same steps, orders
  * most of which are the base's too, or the one date. -1 where none or several do.
@@ -67,20 +80,23 @@ function sameValues(base: { names: string[]; roles: Roles; rows: readonly string
  * What a table's columns are called in `base`: its own names, but for a case, step or time column `base` has under
  * another name. Null where the two are not parts of one export: a table that describes the cases, or other steps.
  */
-function namesIn(base: { keys: string[]; names: string[]; roles: Roles; rows: readonly string[][] }, table: Sample): { keys: string[]; renamed: Array<[string, string]> } | null {
+function namesIn(base: { keys: string[]; names: string[]; roles: Roles; rows: readonly string[][]; byValue: boolean }, table: Sample): { keys: string[]; renamed: Array<[string, string]> } | null {
   const keys = keysOf(table.names), renamed: Array<[string, string]> = [];
   let own: Roles | null | undefined;
   for (const [at, role] of base.roles.entries()) {
     const key = base.keys[base.names.indexOf(role)];
     if (keys.includes(key)) continue;
-    own = own === undefined ? isEventTable(table.names, table.rows) ? rolesOf(table) : null : own;
+    own = own === undefined ? isEventTable(table.names, table.rows) || base.byValue && eventsByValue(table, rolesOf(table)) ? rolesOf(table) : null : own;
     const index = own ? table.names.indexOf(own[at]) : sameValues(base, table, at);
     if (index < 0 || base.keys.includes(keys[index])) return null;
     renamed.push([table.names[index], role]);
     keys[index] = key;
   }
   const shared = keys.filter((key) => base.keys.includes(key)).length;
-  return shared >= Math.min(base.keys.length, keys.length) / 2 ? { keys, renamed } : null;
+  // Round LM-C220: "Wer" on two sheets and "Bearbeiter" on the third: who did it, in one column.
+  const doer = whoColumn(base), theirs = doer && !keys.includes(base.keys[base.names.indexOf(doer)]) ? whoColumn(table) : undefined, who = theirs === undefined ? -1 : table.names.indexOf(theirs);
+  if (who >= 0 && !base.keys.includes(keys[who])) { renamed.push([theirs!, doer!]); keys[who] = base.keys[base.names.indexOf(doer!)]; }
+  return shared >= Math.min(base.keys.length, keys.length) * (base.byValue ? NEARLY_ALL : 0.5) ? { keys, renamed } : null;
 }
 
 export const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -137,9 +153,10 @@ export function unionPlan(samples: readonly Sample[], titles: readonly string[])
   const headers = samples.map(({ names, delimiter }) => names.join("\n") + delimiter);
   // The part the others are read by: an event table, the one whose header most files share.
   const candidates = samples.flatMap((sample, index) => {
-    const roles = headers.indexOf(headers[index]) === index && isEventTable(sample.names, sample.rows) ? rolesOf(sample) : null;
-    return roles ? [{ index, roles, names: sample.names, rows: sample.rows, keys: keysOf(sample.names), alike: headers.filter((header) => header === headers[index]).length }] : [];
-  }).sort((a, b) => b.alike - a.alike);
+    if (headers.indexOf(headers[index]) !== index) return [];
+    const roles = rolesOf(sample), byValue = !isEventTable(sample.names, sample.rows);
+    return roles && (!byValue || eventsByValue(sample, roles)) ? [{ index, roles, byValue, names: sample.names, rows: sample.rows, keys: keysOf(sample.names), alike: headers.filter((header) => header === headers[index]).length }] : [];
+  }).sort((a, b) => b.alike - a.alike || Number(a.byValue) - Number(b.byValue));
   for (const base of candidates) {
     const parts = samples.flatMap((sample, index) => { const read = headers[index] === headers[base.index] ? { keys: base.keys, renamed: [] } : namesIn(base, sample); return read ? [{ index, ...read }] : []; });
     if (new Set(parts.map(({ index }) => headers[index])).size < 2) continue;

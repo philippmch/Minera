@@ -240,8 +240,10 @@ import { fileWithStepLinesTogether } from "./csv-step-lines";
 import { xesWithCaseNames } from "./xes-text";
 import { xesWithStatusSteps } from "./xes-status-steps";
 import { xesStepWordsText, xesInUsualOrder, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
+import { CasePartsNotice } from "./components/CasePartsNotice";
 import { IdsAgainNotice } from "./components/IdsAgainNotice";
 import { BurstsNotice, PauseSelect } from "./components/PauseNotice";
+import { fileWithPartsApart, xesWithPartsApart } from "./case-parts";
 import { fileWithIdsApart, xesWithIdsApart } from "./ids-again";
 import { xesWithPauses } from "./log-pauses";
 import { WHOLE_TABLE } from "./csv-visits";
@@ -2540,6 +2542,12 @@ export default function App() {
         <IdsAgainNotice key={`again${cacheGeneration.current}`} data={data} log={shownLogName(source.file.name)} onApply={({ rule }) => {
           if (canReadXesTogether) void readXesRewritten((file, apart) => xesWithIdsApart(file, rule, loadedTraces(traceLoad(data)).map(({case_id}) => case_id), apart));
           else void readRewritten((file, delimiter, id, apart, {activityColumn: step, timestampColumn: time}) => step && time ? fileWithIdsApart(file, delimiter, {id, step, time}, rule, apart) : Promise.resolve(file));
+        }} />
+      )}
+      {source && !mining && !columnChoice && !filtersActive && (canReadTogether && !joinedFileChoice(source.picked)?.steps && !joinedFileChoice(source.picked)?.visits || canReadXesTogether) && ["log", "dfg", "timing"].includes(shownTab) && (
+        <CasePartsNotice key={`parts${cacheGeneration.current}`} data={data} log={shownLogName(source.file.name)} onApply={({ column }) => {
+          if (canReadXesTogether) void readXesRewritten((file, apart) => xesWithPartsApart(file, column, apart));
+          else void readRewritten((file, delimiter, id, apart) => fileWithPartsApart(file, delimiter, id, column, apart));
         }} />
       )}
       {source && !mining && !columnChoice && !filtersActive && canReadTogether && !joinedFileChoice(source.picked) && ["log", "dfg"].includes(shownTab) && (

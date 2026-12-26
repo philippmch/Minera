@@ -871,12 +871,13 @@ export function slowHandsLines(slow: readonly SlowHands[], week: readonly WeekFi
 export const weekCasesWords = (item: WeekFinding, names: readonly string[]): string =>
   item.kind === "wait" ? `cases with “${names[item.from]}”${item.sent ? ` by ${item.sent.name}` : ""} ${windowWords(item.window)}, then “${names[item.to]}”${item.by ? ` by ${item.by.name}` : item.where ? ` with ${whoseWords(item)}` : ""}` : item.kind === "days" ? `cases with “${names[item.step]}”${item.by ? ` by ${item.by.name}` : item.where ? ` and ${whoseWords(item)}` : ""}` : item.kind === "work" ? `cases with “${names[item.step]}” ${item.by ? `by ${item.by.name} ` : item.where ? `with ${whoseWords(item)} ` : ""}${windowWords(item.window)}` : item.kind === "step" && item.at !== undefined ? `cases with “${names[item.at]}” ${windowWords(item.window)}` : `cases that start ${windowWords(item.window)}`;
 
-/** Round LM-C181: pairs of a weekday and one thing the cases have, without those whose wait is told by the day the step before was done on: operations in Theatre 2 wait on a Monday. */
+/** Round LM-C181: pairs of a weekday and one thing the cases have, without those whose wait is told by the day the step before was done on: operations in Theatre 2 wait on a Monday.
+ * Round LM-C220: nor by the day the cases started where that comes of it: parcels sent on a Friday reach Leipzig at the weekend, and it is then that they lie there. */
 export const withoutSaidOfDay = (combined: readonly CombinedCause[], week: readonly WeekFinding[]): CombinedCause[] => combined.filter(({ causes, waits }) => {
   const day = causes.find((cause) => cause.kind === "day"), other = causes.find((cause) => cause.kind !== "day");
   if (!waits || !day || !other) return true;
   const isIt = (item: WithWhom) => other.kind === "who" ? [item.by?.name, item.sent?.name].some((name) => name?.trim().toLowerCase() === other.name.trim().toLowerCase()) : (other.kind === "value" || other.kind === "on") && item.where?.label === other.key && `“${item.where.value}”` === other.words;
-  return !week.some((item) => item.kind === "wait" && item.window.unit === "day" && item.from === waits.from && item.to === waits.to && inside(item.window, (day.day + 6) % 7) && isIt(item));
+  return !week.some((item) => item.kind === "wait" && item.window.unit === "day" && item.from === waits.from && item.to === waits.to && isIt(item));
 });
 
 /** How often cases start (`step` null), or a step is done, in each hour of each day of the week: 7 rows of 24. */
