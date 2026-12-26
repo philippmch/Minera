@@ -68,5 +68,5 @@ export function gatheredLines(table: ParsedTable, key: number, same?: ReadonlySe
     return [once.length > MOST_LISTED ? `${once.slice(0, MOST_LISTED).join(", ")} …` : once.join(", ")];
   }), String(own.length)]);
   const names = [...table.names.flatMap((name, index) => kinds[index] === "none" ? [] : [kinds[index] === "sum" ? `${name} (total)` : name]), counts];
-  return { name: table.name, names, rows, lines: table.rows.length };
+  return { name: table.name, names, rows, lines: table.rows.length, ...(table.through ? { through: table.through } : {}) };
 }

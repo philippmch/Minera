@@ -66,9 +66,11 @@ describe("LM-C87: parts of one export whose columns differ", () => {
     expect(combinedNotice(combinedLogOf(log)!)).toContain("“Timestamp”, “Amount” are not written alike in all files, and were read as each writes them.");
   });
 
-  it("still refuses a table of something else", async () => {
+  it("leaves out a table of something else and says so (LM-C224; it refused the open before)", async () => {
     const other = new File(["Product,Price\nA,1\nB,2\nC,3\n"], "prices.csv");
-    await expect(combinedLogFile([january, other])).rejects.toThrow("could not be added");
+    const log = await combinedLogFile([january, other]);
+    expect(await log.text()).toBe(await january.text());
+    expect(combinedNotice(combinedLogOf(log)!)).toContain("prices.csv was left out: it ");
   });
 
   it("adds a table of the cases to parts whose columns differ", async () => {

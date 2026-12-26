@@ -6,10 +6,13 @@
 // Written as "14:55" and as a day, the columns are joined, or read as steps, as those of any other table.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { fileRewrittenInPieces, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
+import { personNamed } from "./csv-column-guess";
 import { spanName } from "./csv-durations";
 
 const TIME_NAME = /time|tim$|zeit|clock|hora|heure|tijd|(?:^|[^a-z])(?:tm|start|begin|end|ende|arrival|departure|arr|dep|in|out|on|off|von|bis|from|to)(?:[^a-z]|$)/i;
 const SPAN_NAME = /delay|elapsed|durat|dauer|spent|worked|minutes|mins?(?:[^a-z]|$)|hours|total|sum|air[ _]?time|taxi|wait|lead|cycle|setup|handl/i;
+/** Whom or what something was given to, or came from. */
+const HANDED_TO = /\p{L}{3}(?:ed|sold|sent|ship|bill|given|reports?)[ _-]?(?:to|from)(?:[^a-z]|$)|^(?:sold|sent|ship|bill|reports?)[ _-]?(?:to|from)(?:[^a-z]|$)/iu;
 /** Where a number with a point is a time of day: when somebody clocked in, when work began. */
 const HOUR_NAME = /clock|^\W*(?:(?:actual|act|labou?r|work|shift)[ _]?)?(?:start|begin|end|stop|finish|in|out|beginn|ende|von|bis|kommen|gehen)(?:[ _]?(?:time|zeit|hour|uhrzeit))?\W*$/i;
 /** "1455", "905", "5" (five past midnight), "2400"; pandas adds ".0" to a column with gaps. */
@@ -48,7 +51,8 @@ export function dayClocks(names: readonly string[], rows: readonly (readonly str
   const midnights = names.flatMap((_, at) => cells[at].length >= rows.length * 0.2 && most(cells[at], (value) => { const day = midnightDay(value); return day !== null && looksLikeDateOnly(day); }, 1) ? [at] : []);
   const plain = names.some((_, at) => most(cells[at], looksLikeDateOnly, 0.9));
   if (!midnights.length && !plain) return null;
-  const timed = (at: number) => TIME_NAME.test(names[at]) && !SPAN_NAME.test(names[at]) && !spanName(names[at]);
+  // Round LM-C224: "assigned_to" 109 is a colleague's number, not nine past one.
+  const timed = (at: number) => TIME_NAME.test(names[at]) && !HANDED_TO.test(names[at]) && !personNamed(names[at]) && !SPAN_NAME.test(names[at]) && !spanName(names[at]);
   // Most times of a day have an hour, and there are more than a few of them; a count of minutes or a room number passes 59 soon.
   const clocks = names.flatMap((_, at) => timed(at) && !midnights.includes(at) && cells[at].length >= rows.length * 0.2 && most(cells[at], (value) => digitClock(value) !== null)
     && cells[at].filter((value) => parseFloat(value) >= 100).length >= cells[at].length * 0.7 && new Set(cells[at]).size >= Math.min(8, rows.length * 0.5) ? [at] : []);

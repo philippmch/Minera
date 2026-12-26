@@ -9,9 +9,9 @@
 // "2025-03-07 08:15:00", "12,5" under "12.5"): read as one column they were text, and the log had no durations.
 import { csvHeaderNames, csvRecords } from "./app-logic";
 import { plainAmount } from "./csv-amounts";
-import { guessCsvRoles, looksLikeDate } from "./csv-column-guess";
+import { guessCsvRoles, looksLikeDate, personNamed } from "./csv-column-guess";
 import { keepMended, mendedNote, mendedTable } from "./csv-mended";
-import { headedTable, tableSample } from "./lookup-join";
+import { headedTable, namesTheKey, tableSample } from "./lookup-join";
 import { looseTimeText } from "./loose-times";
 import { nextTurn } from "./slices";
 import { isEventTable } from "./step-tables";
@@ -57,6 +57,8 @@ const whoColumn = ({ names, rows }: { names: readonly string[]; rows: readonly s
 function eventsByValue({ names, rows }: Sample, roles: Roles | null): boolean {
   if (!roles || rows.length < 20) return false;
   const [cases, steps] = roles.map((role) => { const at = names.indexOf(role); return rows.map((row) => (row[at] ?? "").trim()).filter(Boolean); });
+  // Round LM-C224: a helpdesk's comments are no log whose steps are the numbers of who wrote them.
+  if (personNamed(roles[1]) || steps.every((value) => /^\d+$/.test(value))) return false;
   // Round LM-C223: the customers beside a list of what they did are no events of their segment: a case has no hundred of them.
   return new Set(cases).size <= 0.6 * cases.length && new Set(cases).size * MOST_EVENTS >= cases.length && new Set(steps).size <= Math.min(60, steps.length / 5) && new Set(steps).size > 1;
 }
@@ -79,6 +81,17 @@ function describesTheOther(base: { keys: readonly string[]; rows: readonly strin
     return Math.max(once, again) === 1 && Math.min(once, again) <= 0.6;
   });
 }
+
+/** Round LM-C224: whether one of two tables names the rows of the other by number ("ticket_id" of the comments and the "id" of tickets.csv): two kinds of things, not parts of one export. */
+const namesRowsOf = (table: Sample, other: Sample, title: string): boolean => other.names.some((key, at) => {
+  const ids = other.rows.map((row) => (row[at] ?? "").trim()).filter(Boolean), held = new Set(ids);
+  if (ids.length < 5 || held.size < ids.length) return false;
+  return table.names.some((name, place) => {
+    if (plain(name) === plain(key) || !namesTheKey(name, key, title)) return false;
+    const values = table.rows.map((row) => (row[place] ?? "").trim()).filter(Boolean);
+    return values.length > 0 && values.filter((value) => held.has(value)).length >= values.length / 2;
+  });
+});
 
 /**
  * Round LM-C121: "What" for "Step": the column that holds what the base's does, whatever it is called: the same steps, orders
@@ -178,7 +191,7 @@ export function unionPlan(samples: readonly Sample[], titles: readonly string[])
     return roles && (!byValue || eventsByValue(sample, roles)) ? [{ index, roles, byValue, names: sample.names, rows: sample.rows, keys: keysOf(sample.names), alike: headers.filter((header) => header === headers[index]).length }] : [];
   }).sort((a, b) => b.alike - a.alike || Number(a.byValue) - Number(b.byValue));
   for (const base of candidates) {
-    const parts = samples.flatMap((sample, index) => { const read = headers[index] === headers[base.index] ? { keys: base.keys, renamed: [] } : namesIn(base, sample); return read ? [{ index, ...read }] : []; });
+    const parts = samples.flatMap((sample, index) => { const read = headers[index] === headers[base.index] ? { keys: base.keys, renamed: [] } : namesRowsOf(sample, samples[base.index], titles[base.index]) || namesRowsOf(samples[base.index], sample, titles[index]) ? null : namesIn(base, sample); return read ? [{ index, ...read }] : []; });
     if (new Set(parts.map(({ index }) => headers[index])).size < 2) continue;
     const names = [...base.names], keys = [...base.keys];
     for (const part of parts) part.keys.forEach((key, at) => { if (!keys.includes(key)) { keys.push(key); names.push(samples[part.index].names[at]); } });

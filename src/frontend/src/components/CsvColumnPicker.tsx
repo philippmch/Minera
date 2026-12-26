@@ -30,7 +30,8 @@ import { versionsText } from "../csv-versions";
 import { oldDatesText } from "../csv-old-dates";
 import { timeRangesText } from "../csv-time-ranges";
 import { rowZonesText } from "../csv-row-zones";
-import { FIRST_ROWS, rowsToGuessBy } from "../csv-guess-rows";
+import { whoseName } from "../people-tables";
+import { FIRST_ROWS, personFurtherOn, rowsToGuessBy } from "../csv-guess-rows";
 import {datePartsText} from "../csv-date-parts";
 import {relativeTimesText} from "../csv-relative-times";
 import {clockTimesText} from "../csv-clock-times";
@@ -216,6 +217,17 @@ export function ownColumnRoles(names: readonly string[], rows: readonly string[]
   const step = guessed.activityColumn === undefined ? -1 : names.indexOf(guessed.activityColumn);
   const meant = step < 0 ? undefined : names.slice(own).find((_, at) => codeNameColumn(["code", "code text"], rows.map(row => [row[step] ?? "", row[own + at] ?? ""]), "code") !== undefined);
   if (meant !== undefined) guessed.activityColumn = meant;
+  // Round LM-C224: numbers alone say nothing of a person ("author_id" 17); with the names the list of users gave them they do.
+  if (guessed.resourceColumn === undefined) {
+    const named = names.slice(0, own).map(name => { const who = whoseName(name); return names.findIndex((other, at) => at >= own && (other === who || other === `${who} name`)); });
+    // Who approved the last step did not do the others.
+    const filled = named.map(at => at < 0 ? 0 : rows.filter(row => (row[at] ?? "").trim()).length), least = Math.max(...filled) / 2;
+    named.forEach((_, at) => { if (filled[at] < least) named[at] = -1; });
+    if (named.some(at => at >= 0)) {
+      const who = rolesByFile(names.slice(0, own), rows.map(row => row.slice(0, own).map((cell, at) => named[at] >= 0 ? row[named[at]] ?? "" : filled[at] ? "" : cell)), byFile).resourceColumn, at = who === undefined ? -1 : named[names.indexOf(who)];
+      if (at >= 0) guessed.resourceColumn = names[at];
+    }
+  }
   if (guessed.resourceColumn !== undefined) guessed.resourceColumn = namesOfPeople(names, rows, own, names.indexOf(guessed.resourceColumn)) ?? guessed.resourceColumn;
   return Object.fromEntries(CSV_PICKER_ROLES.map(role => [role.key, guessed[role.key] ?? ""]));
 }
@@ -230,7 +242,7 @@ function namesOfPeople(names: readonly string[], rows: readonly string[][], own:
     for (const [index, row] of rows.entries()) {
       const id = ids[index], text = (row[own + at] ?? "").trim();
       if (!id) continue;
-      if (!text || /\d/.test(text) || (called.get(id) ?? text) !== text) return false;
+      if (!text || /\d/.test(text.replace(/(\p{L}) \([^()]*\)$/u, "$1")) || (called.get(id) ?? text) !== text) return false;
       called.set(id, text);
     }
     return called.size > 1 && new Set(called.values()).size === called.size;
@@ -450,6 +462,11 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
           if (beside !== null) {setCaseBeside([beside]); setBesideFound(beside); if (roles.resourceColumn === beside) delete roles.resourceColumn;}
         }
         if (visits?.pause === undefined && measuresOnly(result.names, rows, roles.caseColumn)) roles.caseColumn = EACH_ROW;
+        if (visits?.pause === undefined && roles.resourceColumn === undefined && roles.caseColumn !== EACH_ROW) {
+          const later = await personFurtherOn(readable, result.names, rows, delimiter, Object.values(roles)).catch(() => undefined);
+          if (!live) return;
+          if (later !== undefined) roles.resourceColumn = later;
+        }
       }
       setPicked(roles);
     })().catch(() => {if (live) setPreview(null);});

@@ -69,7 +69,7 @@ const fold = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g,
 // Round LM-C146: and "QDATU" beside "QZEIT", when a warehouse task of SAP was confirmed.
 const DATE_WORD = /(?<=^(?:[a-z]{2})?(?:rg|tr|lm|ch))dt$|datu?$|(?:^|[^a-z])data(?:[^a-z]|$)|i[se]dd|^wi_(?:cd|aed|led)$|datum|(?<!up)date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
 // Round LM-C65: and SAP's ERZET beside ERDAT, AEZET beside AEDAT, CPUTM beside CPUDT.
-const TIME_WORD = /(?<=^(?:[a-z]{2})?(?:rg|tr|lm|ch))tm$|tim$|i[se]dz|^wi_(?:ct|aet|let)$|uhrz(?:eit)?|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock(?![ _-]?(?:in|out)(?:[^a-z]|$))|godz(?:ina)?|(?:^|[^a-z])(?:tm|ora|cas|saat)(?:[^a-z]|$)/g;
+const TIME_WORD = /(?<=^(?:[a-z]{2})?(?:rg|tr|lm|ch))tm$|tim$|i[se]dz|^wi_(?:ct|aet|let)$|uhrz(?:eit)?|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock(?![ _-]?(?:in|out)(?:[^a-z]|$))|godz(?:ina)?|klockslag|klokkesl(?:æt|aet|ett)|kellonaika|(?:^|[^a-z])(?:tm|ora|cas|saat|klo?)(?:[^a-z]|$)/g;
 const stem = (name: string, words: RegExp) => fold(name).replace(words, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(of|der|des|am|um|on|at)\b/g, " ").trim();
 // Round LM-C100: and "Iststart Durchf.", "IstStart Uhrz." of SAP's order information system.
 // Round LM-C133: and "Clock In", "Clock Out" beside "Clock In Date".

@@ -373,8 +373,8 @@ async function steppedLists(lists: ReadonlyArray<{ path: string; items: readonly
   if (!made) return null;
   const root = lists.length === 1 && !lists[0].path ? tables[0].name : undefined;
   const shown = (name: string) => name === root ? source.name : `“${name}”`;
-  const steps: StepTablesInfo = { ...made.info, tables: made.info.tables.map((table) => ({ ...table, name: shown(table.name), ...(table.via ? { via: shown(table.via) } : {}) })), skipped: made.info.skipped.map((table) => ({ ...table, name: shown(table.name) })) };
-  const lookups = made.lookups && { ...made.lookups, added: made.lookups.added.map((added) => ({ ...added, name: shown(added.name), via: added.via && shown(added.via) })) };
+  const steps: StepTablesInfo = { ...made.info, ...(made.info.named ? { named: made.info.named.map((people) => ({ ...people, list: shown(people.list) })) } : {}), tables: made.info.tables.map((table) => ({ ...table, name: shown(table.name), ...(table.via ? { via: shown(table.via) } : {}) })), skipped: made.info.skipped.map((table) => ({ ...table, name: shown(table.name) })) };
+  const lookups = made.lookups && { ...made.lookups, added: made.lookups.added.map((added) => ({ ...added, name: shown(added.name), via: added.via && shown(added.via), ...(added.through ? { through: added.through.map(shown) } : {}) })) };
   const csv = markOwnColumns(new File(made.parts, `${source.name}.csv`, { type: "text/csv" }), made.own);
   notes.set(csv, { name: source.name, source, records: made.rows, others: lists.filter((list) => list.path).map((list) => ({ path: list.path, records: list.items.length })), steps, ...(lookups ? { lookups } : {}) });
   return csv;
@@ -439,6 +439,8 @@ export class GrowingCsvWriter {
   private readonly index = new Map<string, number>();
   /** The names records stand under ("courier" of "courier.company"): an order without one says null there, which is no column of its own. */
   private readonly nested = new Set<string>();
+  /** Round LM-C224: columns nothing was in so far; one that turns out to hold records ("voided": null, then "voided.reason") is left out at the end. */
+  private readonly hollow = new Set<string>();
   private readonly parts: Array<{ text: string; width: number }> = [];
   private pending: string[] = [];
   private pendingLength = 0;
@@ -446,9 +448,9 @@ export class GrowingCsvWriter {
   private pendingWidth = Number.POSITIVE_INFINITY;
   rows = 0;
   record(fields: Map<string, string>): void {
-    for (const [key, value] of fields) if (!this.index.has(key) && !(value === "" && this.nested.has(key))) { this.index.set(key, this.names.length); this.names.push(key); nests(key, this.nested); }
+    for (const [key, value] of fields) if (!this.index.has(key) && !(value === "" && this.nested.has(key))) { this.index.set(key, this.names.length); this.names.push(key); nests(key, this.nested); if (value === "") this.hollow.add(key); }
     const cells = new Array<string>(this.names.length).fill("");
-    for (const [key, value] of fields) { const at = this.index.get(key); if (at !== undefined) cells[at] = csvCell(value); }
+    for (const [key, value] of fields) { const at = this.index.get(key); if (at !== undefined) cells[at] = csvCell(value); if (value !== "" && this.hollow.size) this.hollow.delete(key); }
     const text = cells.join(",") + "\n";
     this.pending.push(text);
     this.pendingLength += text.length;
@@ -462,24 +464,33 @@ export class GrowingCsvWriter {
   }
   async file(name: string, signal?: AbortSignal): Promise<File> {
     this.fold();
-    const width = this.names.length, turn = turnTaker(signal), body = [this.names.map(csvCell).join(",") + "\n"];
-    for (const part of this.parts) { body.push(part.width >= width ? part.text : padded(part.text, width)); await turn(); }
+    const width = this.names.length, turn = turnTaker(signal), out = new Set([...this.hollow].filter((name) => this.nested.has(name)).map((name) => this.index.get(name)!));
+    const body = [this.names.filter((_, at) => !out.has(at)).map(csvCell).join(",") + "\n"];
+    for (const part of this.parts) { body.push(part.width >= width && !out.size ? part.text : padded(part.text, width, out)); await turn(); }
     return new File(await textParts(body, signal), name, { type: "text/csv" });
   }
 }
 
-/** Rows of a written CSV piece with empty cells added up to `width` columns. */
-function padded(text: string, width: number): string {
+/** Rows of a written CSV piece with empty cells added up to `width` columns, without the empty ones in `out`. */
+function padded(text: string, width: number, out: ReadonlySet<number>): string {
   const lines: string[] = [];
-  let start = 0, quoted = false, fields = 1;
+  let start = 0, quoted = false, fields = 1, line = "";
+  // Nothing stands in a column left out, so its cell is the comma before it (after it, for the first).
+  const missing = (from: number) => { let commas = 0; for (let at = from; at < width; at += 1) if (!out.has(at)) commas += 1; return ",".repeat(commas); };
   for (let i = 0; i < text.length; i += 1) {
     const c = text.charCodeAt(i);
     if (c === 34 /* " */) { quoted = !quoted; continue; }
     if (quoted) continue;
-    if (c === 44 /* , */) { fields += 1; continue; }
+    if (c === 44 /* , */) {
+      if (out.has(fields - 1)) { line += text.slice(start, i); start = i + 1; }
+      fields += 1;
+      continue;
+    }
     if (c === 10 /* \n */) {
-      lines.push(text.slice(start, i) + ",".repeat(Math.max(0, width - fields)) + "\n");
-      start = i + 1; fields = 1;
+      line += text.slice(start, i);
+      if (out.has(fields - 1) && line.endsWith(",")) line = line.slice(0, -1);
+      lines.push(line + missing(fields) + "\n");
+      start = i + 1; fields = 1; line = "";
     }
   }
   return lines.join("");
@@ -487,10 +498,19 @@ function padded(text: string, width: number): string {
 
 /** Collects column names in the order they first appear. */
 class Columns {
-  readonly names: string[] = [];
+  private readonly all: string[] = [];
   private readonly seen = new Set<string>();
   private readonly nested = new Set<string>();
-  add(fields: Map<string, string>): void { for (const [key, value] of fields) if (!this.seen.has(key) && !(value === "" && this.nested.has(key))) { this.seen.add(key); this.names.push(key); nests(key, this.nested); } }
+  private readonly hollow = new Set<string>();
+  add(fields: Map<string, string>): void {
+    for (const [key, value] of fields) {
+      if (value !== "") this.hollow.delete(key);
+      if (this.seen.has(key) || value === "" && this.nested.has(key)) continue;
+      this.seen.add(key); this.all.push(key); nests(key, this.nested);
+      if (value === "") this.hollow.add(key);
+    }
+  }
+  get names(): string[] { return this.all.filter((name) => !(this.hollow.has(name) && this.nested.has(name))); }
 }
 
 /** Round LM-C223: the names before each dot of a column ("a" and "a.b" of "a.b.c"). */
@@ -830,7 +850,8 @@ export async function recordsTable(file: File, value: Json, signal?: AbortSignal
     const tables: ParsedTable[] = lists.map(list => {
       const listColumns = new Columns(), fields = list.items.map(item => { const record = recordOf(item); return record ? flattenRecord(record) : new Map<string, string>(); });
       for (const field of fields) listColumns.add(field);
-      return { name: list.path, names: listColumns.names, rows: fields.map(field => listColumns.names.map(column => field.get(column) ?? "")) };
+      const names = listColumns.names;
+      return { name: list.path, names, rows: fields.map(field => names.map(column => field.get(column) ?? "")) };
     });
     const sample = await tableSample(csv.name, csv);
     const plan = planLookups(sample.names, sample.rows, tables, path ? `“${path}”` : file.name);
@@ -838,7 +859,7 @@ export async function recordsTable(file: File, value: Json, signal?: AbortSignal
       const joined = await joinedTableFile(csv, ",", plan, name, signal);
       csv = joined.file;
       lookups = lookupInfo(plan, path ?? file.name, joined.rows, joined.matched);
-      lookups.added = lookups.added.map(added => ({ ...added, name: `“${added.name}”`, via: added.via && `“${added.via}”` }));
+      lookups.added = lookups.added.map(added => ({ ...added, name: `“${added.name}”`, via: added.via && `“${added.via}”`, ...(added.through ? { through: added.through.map(name => `“${name}”`) } : {}) }));
       lookups.skipped = [];
       const used = new Set(plan.steps.map(step => step.table.name));
       others = others.filter(other => !used.has(other.path));

@@ -10,6 +10,7 @@ import { useSyncExternalStore } from "react";
 import { amountText } from "./amount-text";
 export { amountCell, amountShare, amountShort, amountText } from "./amount-text";
 import { restatesDuration } from "./attribute-breakdown";
+import { personNamed } from "./csv-column-guess";
 import { areYears } from "./number-bands";
 import { codedColumn, codedEvents, readColumns } from "./event-codes";
 import { cellAt } from "./lean-cases";
@@ -353,6 +354,8 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     if (kind === 0 && whole && values.size >= 0.9 * Math.min(cells, 5000) && cells > 12) continue;
     // Round LM-C107: nor are ids that come back ("MRN 101850", a patient's second visit): all of them as long as each other.
     if (kind === 0 && whole && (own.some((word) => ID_WORD.test(word)) || values.size >= 30 && sameLength(values))) continue;
+    // Round LM-C224: nor do the numbers of colleagues ("changed_by" 109).
+    if (kind === 0 && whole && /(?:^|[^a-z])(?:by|to)$/i.test(key.trim()) && personNamed(key)) continue;
     // Round LM-C183: nor do the years lifts were built in add up to anything.
     if (kind === 0 && whole && areYears([...values])) continue;
     if (kind < 2 && restatesDuration(traces, (trace) => trace.attributes?.[key] ?? lastOf(trace, key))) continue;

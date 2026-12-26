@@ -438,7 +438,7 @@ function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefi
       const used = new Set(plan.steps.map((step) => step.table.name));
       others = others.filter((other) => !used.has(other.name));
       const info = lookupInfo(plan, chosen.map((part) => part.name).join(", "), body.length, matched);
-      info.added = info.added.map((added) => ({ ...added, name: `the ${kind} “${added.name}”`, via: added.via && `the ${kind} “${added.via}”` }));
+      info.added = info.added.map((added) => ({ ...added, name: `the ${kind} “${added.name}”`, via: added.via && `the ${kind} “${added.via}”`, ...(added.through ? { through: added.through.map((name) => `the ${kind} “${name}”`) } : {}) }));
       info.skipped = [];
       return { parts: yield* rowsCsvSlices([[...names, ...lookupNames(plan)], ...rows]), opened: chosen.map((part) => part.name), rows: body.length, others: others.map(sheetRowsOf), lookups: info, own: names.length, ...told, ...(byFile !== undefined ? { byFile } : {}) };
     }
@@ -498,8 +498,8 @@ function* stepSheets(sheets: readonly WorkbookSheet[], kind: string, beside = fa
   if (!made) return null;
   const sheetName = (name: string) => `the ${kind} “${name}”`, unused = new Set(made.info.skipped.map((table) => table.name));
   const others = [...parts.values()].filter((_, at) => unused.has(tables[at].name)).flat(), left = new Set(others);
-  const steps = { ...made.info, skipped: [], tables: made.info.tables.map((table) => ({ ...table, name: sheetName(table.name), ...(table.via ? { via: sheetName(table.via) } : {}) })) };
-  const lookups = made.lookups && { ...made.lookups, added: made.lookups.added.map((added) => ({ ...added, name: sheetName(added.name), via: added.via && sheetName(added.via) })) };
+  const steps = { ...made.info, skipped: [], ...(made.info.named ? { named: made.info.named.map((people) => ({ ...people, list: sheetName(people.list) })) } : {}), tables: made.info.tables.map((table) => ({ ...table, name: sheetName(table.name), ...(table.via ? { via: sheetName(table.via) } : {}) })) };
+  const lookups = made.lookups && { ...made.lookups, added: made.lookups.added.map((added) => ({ ...added, name: sheetName(added.name), via: added.via && sheetName(added.via), ...(added.through ? { through: added.through.map(sheetName) } : {}) })) };
   return { parts: made.parts, opened: sheets.filter((sheet) => !left.has(sheet)).map((sheet) => sheet.name), rows: made.rows, others: others.map(sheetRowsOf), own: made.own, steps, ...(lookups ? { lookups } : {}) };
 }
 const sheetRowsOf = (sheet: WorkbookSheet) => ({ name: sheet.name, rows: filled(sheet.rows).length - 1 });

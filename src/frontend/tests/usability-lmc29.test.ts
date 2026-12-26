@@ -76,7 +76,8 @@ describe("round LM-C29: an event table opens with the tables that describe it", 
 
   it("says why a table picked with the events adds nothing", async () => {
     const other = csv("notes.csv", ["code,text", "1,a", "2,b"]);
-    await expect(combinedLogFile([EVENTS, other])).rejects.toThrow(/notes.csv could not be added to events.csv: it shares no ids/);
+    // Round LM-C224: the events open without it.
+    expect(combinedNotice(combinedLogOf(await combinedLogFile([EVENTS, other]))!)).toContain("notes.csv was left out: it shares no ids with events.csv");
     const part = csv("events_feb.csv", ["order_id,activity,timestamp,user,extra", "1,a,2024-01-01,x,y"]);
     // Round LM-C87: a part with one column more opens with the others.
     expect((await (await combinedLogFile([EVENTS, part])).text()).split("\n")[0]).toMatch(/,extra$/);
@@ -88,7 +89,7 @@ describe("round LM-C29: an event table opens with the tables that describe it", 
     await expect(combinedLogFile(standInFiles(stand)!)).rejects.toThrow("asked");
     const joined = combinedStandIn([EVENTS, ORDERS, other], { fallback: () => { throw new Error("asked"); } });
     const file = await combinedLogFile(standInFiles(joined)!);
-    expect(combinedNotice(combinedLogOf(file)!)).toContain("notes.csv was not added: it shares no ids with events.csv");
+    expect(combinedNotice(combinedLogOf(file)!)).toContain("notes.csv was left out: it shares no ids with events.csv");
   });
 
   it("does not join plain numbers by value alone", () => {

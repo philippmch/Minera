@@ -518,6 +518,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C93: a step that mostly rests is no work.
   if (inSteps) { /* told above */ }
   else if (work && work.held && work.held >= work.total / 2) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` is open longest: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take, but on hold for ${shareText(work.held, work.total)} of it.`]);
+  // Round LM-C224: of an aircraft's turnaround only boarding says when it began and ended: that is no "most work, 100% of all the time worked".
+  else if (work && f.stepDurations.length === 1 && Object.keys(data.activities).length > 1) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` takes ${typical(f, work)} each time. No other step says how long it takes.`]);
   else if (work) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
   // Round LM-C157: what holds the cases up there is the others in front of them. Where more come at some hours, those are named with it.
   const [when] = f.weekTimes ?? [], [queue] = f.queues ?? [], sameWait = queue && when?.kind === "wait" && !when.where && !when.sent && when.to === queue.step;

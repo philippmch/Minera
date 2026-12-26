@@ -52,7 +52,7 @@ export function dottedClock(value: string): string | null {
   const match = /^([01]?\d|2[0-3])\.([0-5]\d)(?:\s?(?:uhr|h|hrs?))?$/i.exec(value.trim());
   return match && `${two(Number(match[1]))}:${match[2]}`;
 }
-const CLOCK_NAME = /time|zeit|clock|hora|heure|tijd|(?:^|[^a-z])(?:start|begin|beginn|end|ende|von|bis|from|to|in|out|van|tot)(?:[^a-z]|$)/i;
+const CLOCK_NAME = /time|zeit|clock|hora|heure|tijd|klockslag|klokkesl|kellonaika|(?:^|[^a-z])(?:klo?|tid|start|begin|beginn|end|ende|von|bis|from|to|in|out|van|tot)(?:[^a-z]|$)/i;
 
 export interface HandTimes { /** Columns of days without a year. */ yearless: number[]; /** Of those with slashes, whether the day is first. */ dayFirst: boolean; clocks: number[]; /** Days with their weekday, beside a clock. */ weekdays: number[] }
 

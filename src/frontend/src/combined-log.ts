@@ -9,7 +9,7 @@ import { completeRecordsEnd } from "./csv-date-time";
 import { withNumberedColumns } from "./csv-headerless";
 import { withoutPreamble } from "./csv-preamble";
 import { closingOf, markClosing, withoutClosing } from "./csv-closing";
-import { guessCsvRoles } from "./csv-column-guess";
+import { guessCsvRoles, surelyStep } from "./csv-column-guess";
 import { sampledXesFile } from "./log-sample";
 import { LOOKUP_LIMIT, headedTable, joinedTableFile, markOwnColumns, namesTheKey, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
 import { fileWithNumberedSteps, keepNumberedSteps } from "./csv-numbered-steps";
@@ -21,7 +21,7 @@ import { isMailName, joinedMails } from "./message-lines";
 import { isJsonPartName, joinedJsonParts, pathOf } from "./json-parts";
 import { nameJsonSource } from "./json-table";
 import { fileCaseName, fileCasesText, fileColumnName, markFileCases, ownParts, tablesByFile } from "./csv-file-cases";
-import { markSheetLayout, periodName, stepTab, tabColumn } from "./sheet-layout";
+import { keepSheetLayout, markSheetLayout, periodName, sheetLayoutText, stepTab, tabColumn } from "./sheet-layout";
 import { rowHash } from "./row-hash";
 import { withElements } from "./xes-text";
 import { xmlEscape, xmlUnescape } from "./xes-starts";
@@ -439,7 +439,7 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
   const eventsName = (group: readonly number[]) => group.length > 1 ? combinedName(group.map(index => given[index])) : given[group[0]].name;
   const historic = ranked.some(group => isEventTable(samples.get(group)!.names, samples.get(group)!.rows));
   if (!historic) { const file = await stepped(); if (file) return file; }
-  let best: {group: number[]; plan: LookupPlan; delimiter: string} | null = null;
+  let best: {group: number[]; plan: LookupPlan; delimiter: string; tables: ParsedTable[]} | null = null;
   // The largest table first; the next when the largest is the one that describes the other (a wide case table).
   for (const [attempt, group] of ranked.slice(0, 2).entries()) {
     const sample = samples.get(group)!;
@@ -457,12 +457,20 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
     }
     const plan = planLookups(sample.names, sample.rows, tables, eventsName(group));
     plan.skipped.push(...unread);
-    if (!best || plan.steps.length > best.plan.steps.length) best = {group, plan, delimiter: sample.delimiter};
+    if (!best || plan.steps.length > best.plan.steps.length) best = {group, plan, delimiter: sample.delimiter, tables};
     if (!plan.skipped.length) break;
   }
-  const {group, plan, delimiter} = best!;
+  const {group, delimiter, tables: beside} = best!;
+  let {plan} = best!;
   if (historic && plan.skipped.length) { const file = await stepped(); if (file) return file; }
-  if (!mode && plan.skipped.length) {
+  // Round LM-C224: a table that has nothing to do with the events (public holidays, exchange rates) does not keep them from
+  // opening: it is left out and said so. Not a second event log: which of the two is meant only its reader knows.
+  const holdsLog = (members: number[]) => {
+    const {names, rows} = samples.get(members)!, roles = guessCsvRoles(names, rows.slice(0, 200));
+    return isEventTable(names, rows) || repeats(members) === 1 && !!roles.timestampColumn && !!roles.activityColumn && surelyStep(roles.activityColumn);
+  };
+  const besides = plan.skipped.every(({name, part}) => !part && ![...groups.values()].some(other => other !== group && other.some(index => given[index].name === name) && holdsLog(other)));
+  if (!mode && plan.skipped.length && !(besides && holdsLog(group))) {
     const skipped = plan.skipped[0], at = given.findIndex(file => file.name === skipped.name);
     if (skipped.part || at < 0) {
       // Parts of one export whose headers differ: named against the first file, as before.
@@ -473,8 +481,12 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
   }
   if (mode && !plan.steps.length) return fallbackLog(mode, signal);
   const name = group.length > 1 ? eventsName(group) : opened[group[0]].name;
-  const events = group.length > 1 ? await combinedTables(group.map(index => given[index]), group.map(index => opened[index]), name, signal, true, false) : await headedTable(opened[group[0]]);
+  const events = group.length > 1 ? await combinedTables(group.map(index => given[index]), group.map(index => opened[index]), name, signal) : await headedTable(opened[group[0]]);
+  // Round LM-C224: the repairs of two sites, opened with the list of their customers, say where each is from as they do without it.
+  const sites = sheetLayoutText(events) !== "";
+  if (sites) { const {names, rows} = await tableSample(name, events), {skipped} = plan; plan = {...planLookups(names, rows, beside, eventsName(group)), skipped}; }
   const joined = await joinedTableFile(events, delimiter, plan, name, signal);
+  keepSheetLayout(events, joined.file);
   const info: CombinedLog = combined.get(events) ?? {files: [{name: given[group[0]].name, rows: joined.rows}], duplicates: 0, joinedCases: 0, kind: "table"};
   info.lookups = lookupInfo(plan, eventsName(group), joined.rows, joined.matched);
   info.eventFiles = group.map(index => given[index]);

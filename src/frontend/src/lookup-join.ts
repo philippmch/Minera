@@ -14,6 +14,7 @@ import { guessCsvRoles, STEP_CODE } from "./csv-column-guess";
 import { completeRecordsEnd } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
 import { gatheredLines, holdsLines } from "./case-lines";
+import { columnsOfPeople, peopleList, ROW_STAMP, saidOfPeople, whoseName } from "./people-tables";
 
 /**
  * Files gathered from a folder or archive (not picked one by one): the
@@ -52,6 +53,8 @@ export interface ParsedTable {
   records?: { texts: string[]; delimiter: string; keys: KeyColumn[] };
   /** Round LM-C91: the rows it had before those of one case were gathered into one (case-lines.ts). */
   lines?: number;
+  /** Round LM-C224: the tables whose columns its rows were given before they were gathered (the articles' products). */
+  through?: string[];
 }
 
 /** A column with one row per id: its index and the row of each id. */
@@ -212,6 +215,33 @@ const saysWords = (table: ParsedTable, key: number): boolean => table.names.some
 });
 
 /**
+ * Round LM-C224: a table's rows with the columns of those `others` they name by an id (an order's articles and the
+ * products), and which these are. `key` is the column of the case.
+ */
+function withTheirOwn(table: ParsedTable, key: number, others: readonly ParsedTable[]): { table: ParsedTable; of: ParsedTable[] } {
+  const names = [...table.names], of: ParsedTable[] = [];
+  let rows = table.rows;
+  for (const other of others) {
+    if (other.records) continue;
+    let found: { column: number; key: KeyColumn } | undefined;
+    for (const own of keyColumns(other)) {
+      const column = names.findIndex((name, index) => index !== key && !ID_WORD.test(plain(name)) && namesTheKey(name, other.names[own.index], other.name));
+      if (column < 0) continue;
+      let filled = 0, held = 0;
+      for (const row of rows) { const id = idText(row[column]); if (!id) continue; filled += 1; if (own.ids.has(id)) held += 1; }
+      if (filled && held >= filled * 0.5) { found = { column, key: own }; break; }
+    }
+    if (!found) continue;
+    const { column, key: own } = found, taken = new Set(names.map(plain));
+    const added = other.names.flatMap((name, index) => index === own.index || !name.trim() || ROW_STAMP.test(name.trim().toLowerCase()) ? [] : [index]);
+    for (const index of added) { const name = other.names[index].trim(); names.push(taken.has(plain(name)) ? `${tableStem(other.name) || "table"}.${name}` : name); }
+    rows = rows.map((row) => { const at = own.ids.get(idText(row[column])), whole = at === undefined ? undefined : other.rows[at]; return [...row, ...added.map((index) => whole?.[index] ?? "")]; });
+    of.push(other);
+  }
+  return { table: of.length ? { ...table, names, rows, through: of.map(({ name }) => name) } : table, of };
+}
+
+/**
  * Which tables add columns to the events, and by which columns. `names` and
  * `rows` are the event table's header and its first rows. A table joins by a
  * key column (one row per id) when at least half the sampled events hold one
@@ -311,6 +341,7 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
   // Round LM-C91: a table with several rows a case (an order's articles, its payments) adds them gathered into one; what
   // it brings may lead to another table (the articles' seller).
   const caseValues = new Set(columns.find((column) => column.name === caseColumn)?.values.filter(Boolean));
+  const told = new Set<ParsedTable>();
   const gathered = caseColumn && caseValues.size ? pending.map((table) => {
     if (!holdsLines(table)) return table;
     const key = table.names.findIndex((name) => {
@@ -318,9 +349,39 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
       const at = table.names.indexOf(name), held = new Set(table.rows.map((row) => idText(row[at])));
       return [...caseValues].filter((id) => held.has(id)).length >= caseValues.size / 2;
     });
-    return key < 0 ? table : gatheredLines(table, key);
+    if (key < 0) return table;
+    // Round LM-C224: an order of three articles has three product ids, which name no product: each article is given
+    // what its product's table says of it first ("Shoes, Bags").
+    const lines = withTheirOwn(table, key, pending.filter((other) => other !== table && !told.has(other)));
+    for (const other of lines.of) told.add(other);
+    return gatheredLines(lines.table, key);
   }) : pending;
-  if (gathered.some((table, at) => table !== pending[at])) { pending = gathered; settle(); }
+  if (gathered.some((table, at) => table !== pending[at])) { pending = gathered.filter((_, at) => !told.has(pending[at])); settle(); }
+  // Round LM-C224: "author_id" and "assignee_id" are numbers of users.csv, although neither is called after it: each is
+  // given that person's name.
+  // Who did the most of the events is described, too: the department of an incident's agent, not of who opened it.
+  for (const table of tables) {
+    const people = plan.skipped.some(({ name }) => name === table.name) ? null : peopleList(table);
+    if (!people) continue;
+    const joined = plan.steps.some((step) => step.table === table);
+    const at = columnsOfPeople(columns.map(({ name }) => name), rows.map((_, row) => columns.map(({ values }) => values[row] ?? "")), table, people)
+      .filter((index) => !plan.steps.some((step) => step.table === table && step.column === columns[index].name));
+    const filled = (index: number) => columns[index].values.filter(Boolean).length, said = saidOfPeople(table);
+    const doer = joined ? undefined : at.filter((index) => index < own.length).sort((x, y) => filled(y) - filled(x) || x - y)[0];
+    for (const index of at) {
+      const { name: column, values } = columns[index], list = [...people.names];
+      const free = (wished: string, other: string) => { let name = taken.has(wished) ? other : wished; for (let n = 2, first = name; taken.has(name); n += 1) name = `${first} (${n})`; taken.add(name); return name; };
+      const named = whoseName(column), shown = free(named, `${named} name`), row = new Map(said.rows.map((cells) => [cells[0], cells]));
+      const more = index === doer ? said.names.slice(1).map((name, place) => ({ from: place + 1, name: free(name.trim(), `${named} ${name.trim()}`) })) : [];
+      const listed = { name: table.name, names: [people.keyName, shown, ...more.map(({ name }) => name)], rows: list.map(([id, name]) => [id, name, ...more.map(({ from }) => row.get(name)?.[from] ?? "")]) };
+      const byId = new Map(list.map(([id], place) => [id, place])), found = values.flatMap((id) => { const place = id ? byId.get(id) : undefined; return place === undefined ? [] : [listed.rows[place]]; });
+      plan.steps.push({
+        table: listed, column, key: people.keyName, byId, share: found.length / Math.max(1, filled(index)),
+        added: listed.names.slice(1).map((name, place) => ({ index: place + 1, name, chars: found.reduce((sum, cells) => sum + cells[place + 1].length, 0) / Math.max(1, found.length) })),
+      });
+    }
+    if (at.length) pending = pending.filter((other) => other !== table);
+  }
   for (const table of pending)
     plan.skipped.push({ name: table.name, reason: keyColumns(table).length ? `shares no ids with ${eventsName}` : "has no column with one row per id" });
   return plan;
@@ -353,6 +414,8 @@ export interface LookupInfo {
     choices?: Array<{ name: string; chars: number; single?: string }>;
     /** Round LM-C91: its rows, where those of one case were gathered into one. */
     lines?: number;
+    /** Round LM-C224: the tables its rows were given the columns of first. */
+    through?: string[];
   }>;
   skipped: Array<{ name: string; reason: string }>;
 }
@@ -366,6 +429,7 @@ export function lookupInfo(plan: LookupPlan, events: string, rows: number, match
       column: step.column,
       key: step.key,
       ...(step.table.lines ? { lines: step.table.lines } : {}),
+      ...(step.table.through ? { through: step.table.through } : {}),
       columns: step.added.filter((column) => !column.hidden).map((column) => column.name),
       choices: step.added.map(({ name, chars, single }) => ({ name, chars, ...(single !== undefined ? { single } : {}) })),
       matched: matched[at] ?? 0,
@@ -542,6 +606,7 @@ export function joinedRows(plan: LookupPlan, rows: readonly string[][], matched?
 }
 
 const count = (n: number) => n.toLocaleString("en-US");
+const quotedless = (names: readonly string[]) => names.join(", ").replace(/, ([^,]*)$/, " and $1");
 const quoted = (names: readonly string[]) => names.map((name) => `“${name}”`).join(", ");
 
 /**
@@ -550,7 +615,9 @@ const quoted = (names: readonly string[]) => names.map((name) => `“${name}”`
  * cases.csv). 12 of 1,200 events have a case_id cases.csv does not hold."
  */
 export function lookupNoticeText(info: LookupInfo, unit = "events"): string {
-  if (!info.added.length) return "";
+  // Round LM-C224: what is not in the log is said first, not at the end of a folded note.
+  const skipped = info.skipped.map((table) => `${table.name} was left out: it ${table.reason}.`);
+  if (!info.added.length) return skipped.join(" ");
   const listed = info.added.map((table) => {
     const shownColumns = table.columns.length > 6 ? `${quoted(table.columns.slice(0, 5))} and ${table.columns.length - 5} more` : quoted(table.columns);
     // Round LM-C30: columns chosen: how many were left out.
@@ -563,7 +630,6 @@ export function lookupNoticeText(info: LookupInfo, unit = "events"): string {
     const missing = info.rows - table.matched;
     return `${count(missing)} of ${count(info.rows)} ${unit} ${missing === 1 ? "has" : "have"} no row in ${table.name}, so its columns are empty there.`;
   });
-  const skipped = info.skipped.map((table) => `${table.name} was not added: it ${table.reason}.`);
-  const lines = info.added.filter((table) => table.lines).map((table) => `The rows of ${table.name} (${count(table.lines!)}) are put together for each “${table.column}”: amounts are added up, other values listed.`);
-  return [`Added to each event the columns of ${listed.join("; of ")}.`, ...lines, ...misses, ...skipped].join(" ");
+  const lines = info.added.filter((table) => table.lines).map((table) => `The rows of ${table.name} (${count(table.lines!)})${table.through ? `, each with what ${quotedless(table.through)} ${table.through.length > 1 ? "say" : "says"} of it,` : ""} are put together for each “${table.column}”: amounts are added up, other values listed.`);
+  return [...skipped, `Added to each event the columns of ${listed.join("; of ")}.`, ...lines, ...misses].join(" ");
 }

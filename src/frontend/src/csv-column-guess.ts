@@ -89,6 +89,7 @@ const TRADE = new RegExp(`(?:^|[^a-z])(?:${[
   "kierowca|magazynier|sprzedawca|doradca|specjalista|lekarz|kasjer|kontroler|handlowiec|konsultant|brygadzista|instruktor",
   "verkoper|inkoper|begeleider|saljare|chauffor|forare|tekniker|lakare|konsulent|sælger|chauffør|selger|sjafør|myyja|kuljettaja|asentaja|ridic|skladnik|prodejce|lekar|sofor|teknisyen|dan[iı][sş]man|doktor",
   "welder|rider|surveyor|auditor|broker|developer|tester|coach|radiographer|midwife|dentist|therapist|porter|barista|waiter|waitress|baker|proofreader|estimator|foreman|crew|(?:shift|team|crew|squad) lead(?:er)?|operative|associate|(?:sales |service )?representative|receptionist|stylist|locksmith|carpenter|painter|roofer|gardener|cleaner|installer|paramedic|phlebotomist|physiotherapist|counsell?or",
+  "timekeeper|investigator|detective|moderator|chemist|scientist|appraiser|actuary|merchandiser|notary",
 ].join("|")})(?:[ _-](?:name|id|nome|nombre|nom|navn|namn))?\\s*$`);
 /** Round LM-C207: an office, and what only has to do with a person: "Studio tecnico", "Driver type", "Manager approval required". */
 const NOT_THEM = /(^|[^a-z])(?:studio|servizio|ufficio|assistenza|area|reparto|settore|servicio|servico|departamento|service|bureau|supporto|soporte)[ _-](?:tecnic[oa]|technique)([^a-z]|$)|[a-z][ _-](?:types?|typ|tipo|version|visits?|required|richiest[oa]|requis[eo]?|led|ratings?)\s*$/;

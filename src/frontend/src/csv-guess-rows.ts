@@ -97,3 +97,21 @@ export async function rowsToGuessBy(file: File, names: readonly string[], rows: 
   const more = csvRecords(await file.slice(0, MORE).text(), file.size > MORE, Number.POSITIVE_INFINITY).slice(1).map((record) => csvHeaderNames(record, delimiter));
   return (lonely.length ? rowsOfCases(more, lonely) : rowsOfLongCases(more, long)) ?? rows;
 }
+
+/** How many rows must name somebody, of those read further on. */
+const NAMED_ROWS = 20;
+/**
+ * Round LM-C224: who did a step, where only some steps have a person at all (the calls and cancellations among a gym's sign-ups and
+ * charges) and none of the first rows is one of these: Resources had nobody. A column called for a person that is empty in the rows
+ * looked at is looked up in more of the file.
+ */
+export async function personFurtherOn(file: File, names: readonly string[], rows: readonly (readonly string[])[], delimiter: string, taken: readonly (string | undefined)[]): Promise<string | undefined> {
+  if (rows.length < FIRST_ROWS) return undefined;
+  const empty = names.flatMap((name, at) => personNamed(name) && !taken.includes(name) && !values(rows, at).some(Boolean) ? [{ name, at }] : []);
+  if (!empty.length) return undefined;
+  const more = csvRecords(await file.slice(0, MORE).text(), file.size > MORE, Number.POSITIVE_INFINITY).slice(1).map((record) => csvHeaderNames(record, delimiter));
+  return empty.find(({ at }) => {
+    const said = values(more, at).filter(Boolean), kinds = new Set(said).size;
+    return said.length >= NAMED_ROWS && kinds > 1 && kinds <= said.length / 2 && !said.some((value) => looksLikeDate(value) || looksLikeTimeOfDay(value));
+  })?.name;
+}

@@ -17,6 +17,7 @@ import { joinedDayClock, splitDateTimeColumns } from "./csv-date-time";
 import { dashedDate, isFillerDate, stepByColumns, stepNameOf, tableDates } from "./csv-milestones";
 import { DATE_WORD, nameWords, PREFIX_WORD } from "./csv-step-pairs";
 import { idText, joinedRows, keyColumns, lookupInfo, lookupNames, namesTheKey, planLookups, type KeyColumn, type LookupInfo, type ParsedTable } from "./lookup-join";
+import { saidOfPeople, withNamesOfPeople, type NamedPeople } from "./people-tables";
 import { inChunks, wholly, type Slices } from "./slices";
 import { sapDate, sapDateName, sapDocument, sapStepWords } from "./sap-codes";
 
@@ -68,6 +69,8 @@ export interface StepTablesInfo {
   dayPlaced: number;
   /** Dates that could not be read. */
   unread: number;
+  /** Round LM-C224: columns that hold names in place of numbers, and the lists of people these are from. */
+  named?: NamedPeople[];
 }
 
 export interface StepTablesLog {
@@ -182,6 +185,9 @@ function* sampleOf(rows: readonly string[][]): Iterable<string[]> {
   for (let at = 0; at < rows.length; at += step) yield rows[at];
 }
 
+/** What two times of one row must typically be apart to be two things that happened. */
+const SOME_TIME = 5 * 60_000;
+
 function sourceOf(table: ParsedTable): Source {
   const sample = [...sampleOf(table.rows)], noun = tableNoun(table.name);
   const { dates: found, dayFirst } = tableDates(table.names, sample);
@@ -199,10 +205,22 @@ function sourceOf(table: ParsedTable): Source {
   // The day a row was written down says again when the thing itself happened ("order_date" beside "created_at").
   if (dates.length > 1) {
     const day = (row: readonly string[], name: string) => (row[table.names.indexOf(name)] ?? "").trim().slice(0, 10);
+    // Round LM-C224: an order paid some two hours after it was created was paid the same day, too: with both times told, and
+    // the other date another thing than the row itself, they are two steps ("Order created" was missing).
+    const laterThatDay = (name: string, other: string): boolean => {
+      if (tableStepName(other, noun) === noun) return false;
+      const gaps = sample.flatMap((row) => {
+        const [from, to] = [name, other].map((column) => (row[table.names.indexOf(column)] ?? "").trim());
+        if (!/\d:\d\d/.test(from) || !/\d:\d\d/.test(to)) return [];
+        const gap = Math.abs(changeTime(dashedDate(to) ?? to, dayFirst) - changeTime(dashedDate(from) ?? from, dayFirst));
+        return Number.isFinite(gap) ? [gap] : [];
+      }).sort((a, b) => a - b);
+      return gaps.length >= 0.5 * sample.length && gaps[gaps.length >> 1] >= SOME_TIME;
+    };
     for (const name of [...dates]) {
       const word = nameWords(name).filter((part) => !DATE_WORD.test(part));
       if (dates.length < 2 || word.length !== 1 || !WRITTEN[word[0]]) continue;
-      if (dates.some((other) => other !== name && sample.filter((row) => day(row, name) && day(row, name) === day(row, other)).length >= 0.9 * sample.length)) dates = dates.filter((other) => other !== name);
+      if (dates.some((other) => other !== name && !laterThatDay(name, other) && sample.filter((row) => day(row, name) && day(row, name) === day(row, other)).length >= 0.9 * sample.length)) dates = dates.filter((other) => other !== name);
     }
   }
   const split = splitDateTimeColumns(table.names, sample.slice(0, 200)), clocks = new Map<string, string>();
@@ -583,6 +601,8 @@ const cell = (value: string) => /[",\r\n]/.test(value) || value !== value.trim()
 export const stepTablesCsv = (tables: readonly ParsedTable[]): StepTablesCsv | null => wholly(stepTablesCsvSlices(tables));
 export interface StepTablesCsv { parts: string[]; rows: number; own: number; info: StepTablesInfo; lookups?: LookupInfo }
 export function* stepTablesCsvSlices(tables: readonly ParsedTable[]): Slices<StepTablesCsv | null> {
+  const called = withNamesOfPeople(tables);
+  tables = called.tables;
   const log = yield* stepTablesSlices(tables);
   if (!log) return null;
   let { names, rows } = log;
@@ -591,6 +611,7 @@ export function* stepTablesCsvSlices(tables: readonly ParsedTable[]): Slices<Ste
   if (guessCsvRoles(names, rows.slice(0, 200)).caseColumn !== names[0] && !names.some((name) => plain(name) === "caseid")) { info.caseAs = "Case ID"; names = [info.caseAs, ...names.slice(1)]; }
   // A customer's "name" or "status" says whose it is.
   const rest = tables.filter((table) => info.skipped.some((other) => other.name === table.name))
+    .map((table) => called.named.some(({ list }) => list === table.name) ? saidOfPeople(table) : table)
     .map((table) => ({ ...table, names: table.names.map((name) => GENERIC.test(plain(name)) ? `${tableNoun(table.name)} ${name.trim().toLowerCase()}` : name) }));
   const plan = rest.length ? planLookups(names, rows.slice(0, 5000), rest, "the log") : null;
   let lookups: LookupInfo | undefined;
@@ -602,8 +623,9 @@ export function* stepTablesCsvSlices(tables: readonly ParsedTable[]): Slices<Ste
     lookups = lookupInfo(plan, "the log", rows.length, matched);
     lookups.skipped = [];
     names = [...names, ...lookupNames(plan)];
-    info.skipped = info.skipped.filter((other) => !plan.steps.some((step) => step.table.name === other.name));
+    info.skipped = info.skipped.filter((other) => !plan.steps.some((step) => step.table.name === other.name || step.table.through?.includes(other.name)));
   }
+  if (called.named.length) { info.named = called.named; info.skipped = info.skipped.filter((other) => !called.named.some(({ list }) => list === other.name)); }
   const parts = [names.map(cell).join(",") + "\n"];
   for (let from = 0; from < rows.length; from += 5_000) { parts.push(rows.slice(from, from + 5_000).map((row) => row.map(cell).join(",")).join("\n") + "\n"); yield; }
   return { parts, rows: rows.length, own, info, ...(lookups ? { lookups } : {}) };
@@ -620,5 +642,6 @@ export function stepTablesText(info: StepTablesInfo): string {
     + (unlinked.length ? ` Left out, for naming no known “${info.caseColumn}”: ${listed(unlinked)}.` : "")
     + (info.unread ? ` ${count(info.unread)} date${info.unread === 1 ? "" : "s"} could not be read and made no step.` : "")
     + (info.dayPlaced ? ` ${count(info.dayPlaced)} date${info.dayPlaced === 1 ? "" : "s"} without a time of day stand${info.dayPlaced === 1 ? "s" : ""} beside the other steps of that day.` : "")
+    + (info.named ?? []).map(({ list, columns }) => ` The numbers in ${listed(columns.map((name) => `“${name}”`))} are read as the names in ${list}.`).join("")
     + (info.skipped.length ? ` Not used: ${info.skipped.map((table) => `${table.name} (${table.reason})`).join(", ")}.` : "");
 }
