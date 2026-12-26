@@ -64,12 +64,13 @@ interface Told { key: string; level: "case" | "event"; median: number; othersMed
 /**
  * `found` without the amounts of money that only go with how much there is to do: "Fee (EUR) of 400 or more" where the
  * word count of the same cases says (nearly) as much at the same place (`placeOf`). A fee is no work. `breakdowns`: null where
- * the columns were not counted.
+ * the columns were not counted. Round LM-C206: `held`: the count the times are held to already. An amount that goes with
+ * it is left out whether or not the count is told: "PLN under 30,000: 28 minutes, at the same Liczba palet" was what is left of a line that is not quite one.
  */
-export function withoutPrices<T extends Told>(traces: readonly Trace[], found: readonly T[], breakdowns: readonly AttributeBreakdown[] | null, placeOf: (item: T) => string): T[] {
-  if (!found.some(({ key }) => amountKind(key) === 2) || !found.some(({ key }) => countsWork(key))) return [...found];
+export function withoutPrices<T extends Told>(traces: readonly Trace[], found: readonly T[], breakdowns: readonly AttributeBreakdown[] | null, placeOf: (item: T) => string, held: Pick<Told, "key" | "level"> | null = null): T[] {
+  if (!found.some(({ key }) => amountKind(key) === 2) || !held && !found.some(({ key }) => countsWork(key))) return [...found];
   const every = Math.max(1, Math.floor(traces.length / READ)), read = new Map<string, Float64Array | null>(), known = new Map<string, boolean>();
-  const numbersOf = ({ key, level }: Told): Float64Array | null => {
+  const numbersOf = ({ key, level }: Pick<Told, "key" | "level">): Float64Array | null => {
     const id = `${level}:${key}`;
     if (!read.has(id)) {
       const entry = breakdowns?.find((other) => other.key === key && other.level === level), valueOf = !breakdowns || entry?.numeric && (level === "case" || entry.perCase) ? caseValues(traces, { level, key }) : null;
@@ -77,7 +78,7 @@ export function withoutPrices<T extends Told>(traces: readonly Trace[], found: r
     }
     return read.get(id)!;
   };
-  const follows = (money: Told, count: Told) => {
+  const follows = (money: Told, count: Pick<Told, "key" | "level">) => {
     const id = `${money.level}:${money.key}\u0000${count.level}:${count.key}`;
     if (!known.has(id)) {
       const prices = numbersOf(money), sizes = numbersOf(count), both: number[] = [];
@@ -87,5 +88,5 @@ export function withoutPrices<T extends Told>(traces: readonly Trace[], found: r
     return known.get(id)!;
   };
   const gap = ({ median, othersMedian }: Told) => median - othersMedian;
-  return found.filter((item) => amountKind(item.key) !== 2 || !found.some((other) => other !== item && placeOf(other) === placeOf(item) && countsWork(other.key) && Math.sign(gap(other)) === Math.sign(gap(item)) && Math.abs(gap(other)) >= AS_FAR * Math.abs(gap(item)) && follows(item, other)));
+  return found.filter((item) => amountKind(item.key) !== 2 || !(held && follows(item, held)) && !found.some((other) => other !== item && placeOf(other) === placeOf(item) && countsWork(other.key) && Math.sign(gap(other)) === Math.sign(gap(item)) && Math.abs(gap(other)) >= AS_FAR * Math.abs(gap(item)) && follows(item, other)));
 }

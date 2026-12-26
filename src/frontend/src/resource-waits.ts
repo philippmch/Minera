@@ -17,6 +17,7 @@ import { shareText } from "./share-words";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { middleOf } from "./timing-overview";
 import { ascending, inOrder } from "./sorted";
+import { namedWithUnit } from "./unit-words";
 
 /**
  * Calls `visit` for every piece of a finished case's time, with the place of the event it ends with, and how much of it the
@@ -42,12 +43,16 @@ export function* caseWaitPieces({ offsets, ends, starts, ids }: FlatCases, runni
 export interface StepWait { step: number; times: number; /** Seconds in all, and of the middle one. */ sum: number; typical: number; }
 export interface ResourceWait { times: number; sum: number; typical: number; /** The steps waited for, the most time first. */ steps: readonly StepWait[]; /** Round LM-C174: the time of the cases that goes by while they work on them, where the log says when steps start. */ work?: { times: number; sum: number; typical: number }; }
 /** Who keeps a step waiting longer than the others who do it: the slowest first. */
-export interface SlowHands { step: number; people: readonly { name: string; typical: number; times: number }[]; others: number; /** Round LM-C136: the part of all the cases' time that goes by for that. */ lost?: number; /** Round LM-C139: it is the work itself that takes longer, not the wait for it: the times are those of the work. */ work?: true; /** Round LM-C183: it is the wait after the step they do, not the one before it (hands-over.ts). */ after?: true; }
+export interface SlowHands { step: number; people: readonly { name: string; typical: number; times: number }[]; others: number; /** Round LM-C136: the part of all the cases' time that goes by for that. */ lost?: number; /** Round LM-C139: it is the work itself that takes longer, not the wait for it: the times are those of the work. */ work?: true; /** Round LM-C206: found among the times of the work alone: with the waits before it nobody is behind. */ alone?: true; /** Round LM-C183: it is the wait after the step they do, not the one before it (hands-over.ts). */ after?: true; }
+/** Round LM-C206: who gets the larger jobs of a step: the typical times and sizes (by the column `of`) of theirs and of the others'. */
+export interface LargerJobs { step: number; name: string; typical: number; others: number; of: string; size: number; othersSize: number; work?: true; }
 export interface ResourceWaits {
   /** The time of all finished cases (seconds), what of it goes by waiting for steps that name nobody, what of it is work on them (0 where the log knows no starts), and by the resource's name in small letters. */
   total: number; nobody: number; worked: number;
   of: ReadonlyMap<string, ResourceWait>;
   slow: readonly SlowHands[];
+  /** Round LM-C206: whose work at a step takes longer (or is waited for longer) as they get the larger jobs. */
+  larger?: readonly LargerJobs[];
   /** Round LM-C117: after whose work the cases go on otherwise than after the others' (hands-next.ts). */
   next: readonly HandsNext[];
 }
@@ -56,13 +61,15 @@ export interface ResourceWaits {
 const STEPS_TOLD = 3, PEOPLE_TOLD = 3;
 /** The part of all the cases' time that goes by for their being slower, at least. */
 const LEAST_LOST = 0.003;
+/** Round LM-C206: the part of all the work that goes by for their being slower at it, and how much longer it takes them. */
+const LEAST_WORKED = 0.01, SLOWER = 1.2;
 /** Round LM-C139: the part of somebody's longer times that must be left beside others who come from the same step, and the times of others to hold them against. */
 const STAYS = 0.5, BESIDE = 5;
 
 function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: ReadonlySet<string>, systems: ReadonlySet<string>): Slices<ResourceWaits | null> {
   const { people, steps, names } = table;
   if (!people) return null;
-  const lists = new Map<number, number[]>(), waited = table.starts ? new Map<number, number[]>() : lists, working = new Map<number, number[]>(), width = names.length;
+  const lists = new Map<number, number[]>(), waited = table.starts ? new Map<number, number[]>() : lists, working = new Map<number, number[]>(), workOn = new Map<number, number[]>(), width = names.length;
   const put = (map: Map<number, number[]>, key: number, seconds: number) => { const list = map.get(key); if (list) list.push(seconds); else map.set(key, [seconds]); };
   let total = 0, nobody = 0, worked = 0;
   yield* caseWaitPieces(table, running, measure, (at, seconds, wait) => {
@@ -73,7 +80,7 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
     put(lists, key, seconds);
     if (waited === lists) return;
     if (!Number.isNaN(wait)) put(waited, key, wait);
-    if (work > 0) put(working, who, work);
+    if (work > 0) { put(working, who, work); put(workOn, key, work); }
   });
   if (!(total > 0)) return null;
   const own = new Map<number, { all: Float64Array[]; steps: StepWait[] }>(), waitFor = (who: number, step: number, sorted: Float64Array) => {
@@ -98,11 +105,17 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
       ...(work ? { work: { times: work.length, sum: work.reduce((sum, value) => sum + value, 0), typical: middleOf(ascending(work)) } } : {}) });
     yield;
   }
-  const slow: (SlowHands & { weight: number })[] = [], found: { step: number; others: number; weight: number; people: { who: number; typical: number; times: number }[] }[] = [];
-  for (const [step, doers] of byStep) {
+  const slow: (SlowHands & { weight: number })[] = [], larger: (LargerJobs & { weight: number })[] = [], found: { step: number; others: number; weight: number; people: { who: number; typical: number; times: number }[]; work?: true }[] = [];
+  // Round LM-C206: the solar panels one crew mounts take 8 hours, the others' 6, after a wait of a week for either: beside that
+  // week nobody was slow. The work by itself is held against the others' work, and must cost a part of all the work.
+  const workByStep = new Map<number, { who: number; sorted: Float64Array }[]>();
+  for (const [key, list] of workOn) { const who = Math.floor(key / width), step = key % width; if (!apart.has(people.names[who])) { workByStep.set(step, [...workByStep.get(step) ?? [], { who, sorted: ascending(list) }]); compared++; } }
+  for (const [step, doers, work] of [...[...byStep].map(([step, doers]) => [step, doers, false] as const), ...[...workByStep].map(([step, doers]) => [step, doers, true] as const)]) {
     if (doers.length < 2) continue;
-    const all = inOrder(joined(doers.map(({ sorted }) => sorted)));
-    const longer = doers.flatMap(({ who, sorted }) => { const found = compareMedians(all, sorted, true, compared); return found && found.median > found.othersMedian ? [{ who, sorted, typical: found.median }] : []; });
+    const longerOf = (among: typeof doers) => { const all = inOrder(joined(among.map(({ sorted }) => sorted))); return among.flatMap(({ who, sorted }) => { const found = compareMedians(all, sorted, true, compared); return found && found.median > found.othersMedian ? [{ who, sorted, typical: found.median }] : []; }); };
+    const longer = longerOf(doers);
+    // Whoever gets the large jobs hid the one who takes half as long again for each piece.
+    if (work && longer.length) longer.push(...longerOf(doers.filter(({ who }) => !longer.some((item) => item.who === who))));
     yield;
     const rest = doers.filter(({ who }) => !longer.some((item) => item.who === who)), others = middleOf(inOrder(joined(rest.map(({ sorted }) => sorted))));
     // Beside the ones who are quicker, all of the usual ones are slow: that is not told of them.
@@ -110,8 +123,8 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
     if (!told.length || !rest.length || told.length > rest.length + 1) continue;
     const weight = told.reduce((sum, { typical, sorted }) => sum + (typical - others) * sorted.length, 0);
     // Round LM-C115: two minutes more for a blood test, where visits take four hours, hold nothing up.
-    if (weight < LEAST_LOST * total) continue;
-    found.push({ step, others, weight, people: told.sort((a, b) => b.typical - a.typical).map(({ who, typical, sorted }) => ({ who, typical, times: sorted.length })) });
+    if (weight < (work ? LEAST_WORKED * worked : LEAST_LOST * total) || work && told.every(({ typical }) => typical < SLOWER * others)) continue;
+    found.push({ ...(work ? { work } as const : {}), step, others, weight, people: told.sort((a, b) => b.typical - a.typical).map(({ who, typical, sorted }) => ({ who, typical, times: sorted.length })) });
   }
   // Round LM-C139: whoever loses leads after the proposal, where the others lose them after the first call, is not slower
   // than they are: held against each other are the times from the same step. Where the work's own start is known, a wait
@@ -120,31 +133,43 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
   // column by column. Where nobody else has that kind it is the kind that takes longer, and Cases by attribute says so.
   // Round LM-C205: nor is a radiologist who is given the large scans: held against each other are the cases with as much to do.
   if (found.length) {
-    const { starts, offsets, columns } = table, kinds = [...kindColumns(columns, people.names), ...countsOfCases(table.amounts).flatMap(({ sizes }) => { const of = alikeInSize(sizes); return of ? [{ of }] : []; })];
-    interface Done { who: number[]; seconds: number[]; before: number[]; cases: number[]; work: Map<number, number[]>; waited: Map<number, number[]>; }
-    const asked = new Map(found.map(({ step }): [number, Done] => [step, { who: [], seconds: [], before: [], cases: [], work: new Map(), waited: new Map() }]));
+    const { starts, offsets, columns } = table, counts = countsOfCases(table.amounts).flatMap(({ label, sizes }) => { const of = alikeInSize(sizes); return of ? [{ label, sizes, of }] : []; }), kinds = kindColumns(columns, people.names);
+    interface Done { who: number[]; seconds: number[]; worked: number[]; before: number[]; cases: number[]; work: Map<number, number[]>; waited: Map<number, number[]>; }
+    const asked = new Map(found.map(({ step }): [number, Done] => [step, { who: [], seconds: [], worked: [], before: [], cases: [], work: new Map(), waited: new Map() }]));
     let index = 0;
     yield* caseWaitPieces(table, running, measure, (at, seconds, wait) => {
       const step = asked.get(steps[at]), who = people.of[at];
       if (!step || who < 0 || apart.has(people.names[who])) return;
       while (offsets[index + 1] <= at) index++;
-      step.who.push(who); step.seconds.push(seconds); step.cases.push(index); step.before.push(at > offsets[index] ? steps[at - 1] : -1);
+      step.who.push(who); step.seconds.push(seconds); step.worked.push(seconds - (Number.isNaN(wait) ? 0 : wait)); step.cases.push(index); step.before.push(at > offsets[index] ? steps[at - 1] : -1);
       if (starts && starts[at] < table.ends[at]) put(step.work, who, Math.max(0, measure(starts[at], table.ends[at])));
       if (starts && !Number.isNaN(wait)) put(step.waited, who, wait);
     });
     const typical = (lists: readonly number[][]) => middleOf(ascending(lists.flat()));
-    for (const { step, others, weight, people: told } of found) {
-      const { who, seconds, before, cases, work, waited } = asked.get(step)!, slower = new Set(told.map((person) => person.who));
+    for (const { step, others, weight, people: told, work: onlyWork } of found) {
+      if (onlyWork && slow.some((item) => item.step === step && item.work)) continue;
+      const done = asked.get(step)!, { who, before, cases, work, waited } = done, seconds = onlyWork ? done.worked : done.seconds, slower = new Set(told.map((person) => person.who));
       const rest = (of: ReadonlyMap<number, number[]>) => [...of].flatMap(([doer, list]) => slower.has(doer) ? [] : [list]);
+      const largerJobs = (person: (typeof told)[number], { label, sizes }: (typeof counts)[number]): (LargerJobs & { weight: number }) | null => {
+        const own: number[] = [], usual: number[] = [];
+        who.forEach((doer, at) => { const size = sizes[cases[at]]; if (size > 0) { if (doer === person.who) own.push(size); else if (!slower.has(doer)) usual.push(size); } });
+        if (own.length < BESIDE || usual.length < BESIDE) return null;
+        const size = typical([own]), othersSize = typical([usual]), done = work.get(person.who), theirs = rest(work), times = done && theirs.length ? { typical: typical([done]), others: typical(theirs) } : { typical: person.typical, others };
+        if (size < LARGER * othersSize || times.typical < LARGER * times.others) return null;
+        return { step, name: people.names[person.who], ...times, of: label, size, othersSize, ...(done && theirs.length ? { work: true } as const : {}), weight: (person.typical - others) * person.times };
+      };
       let stays = told;
-      const byKind: ((at: number) => number)[] = [(at) => before[at], ...kinds.map(({ of }) => (at: number) => of[cases[at]])];
-      for (const kindOf of byKind) {
+      // Round LM-C206: the counts first: whoever is no longer slow beside jobs of one size gets the larger ones, which Resources says.
+      const byKind: { kindOf: (at: number) => number; count?: (typeof counts)[number] }[] = [...counts.map((count) => ({ kindOf: (at: number) => count.of[cases[at]], count })), { kindOf: (at) => before[at] }, ...kinds.map(({ of }) => ({ kindOf: (at: number) => of[cases[at]] }))];
+      for (const { kindOf, count } of byKind) {
         if (!stays.length) break;
+        const held = stays;
         const strata = new Map<number, Map<number, number[]>>();
         yield* inChunks(who.length, (from, to) => { for (let at = from; at < to; at++) {
           let doers = strata.get(kindOf(at));
           if (!doers) strata.set(kindOf(at), doers = new Map());
-          put(doers, who[at], seconds[at]);
+          // A step without a start says nothing of the work.
+          if (!onlyWork || seconds[at] > 0) put(doers, who[at], seconds[at]);
         } });
         stays = stays.filter((person) => {
           let beside = 0;
@@ -154,6 +179,7 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
           }
           return beside >= STAYS * person.times * (person.typical - others);
         });
+        if (count) for (const person of held) if (!stays.includes(person) && !larger.some((other) => other.step === step && other.name === people.names[person.who])) { const found = largerJobs(person, count); if (found) larger.push(found); }
       }
       yield;
       if (!stays.length) continue;
@@ -164,12 +190,12 @@ function* waitsOf({ table, running }: Pick<LogCases, "table" | "running">, measu
       // Round LM-C174: a wait ends where the work starts, so its times are those until then.
       const waits = rest(waited), idle = waits.length ? typical(waits) : NaN, waiting = inWork || !waited.size ? stays : stays.flatMap((person) => { const own = waited.get(person.who), typically = own ? typical([own]) : NaN; return typically > idle ? [{ ...person, typical: typically }] : []; });
       if (!waiting.length) continue;
-      slow.push({ step, weight: lost, others: inWork ? usual : waited.size ? idle : others, people: (inWork ? working : waiting).map(({ who, ...person }) => ({ name: people.names[who], ...person })), ...(inWork ? { work: true } as const : {}) });
+      slow.push({ step, weight: lost, others: inWork ? usual : waited.size ? idle : others, people: (inWork ? working : waiting).map(({ who, ...person }) => ({ name: people.names[who], ...person })), ...(inWork ? { work: true } as const : {}), ...(onlyWork ? { alone: true } as const : {}) });
       yield;
     }
   }
   const later = yield* handsOverSlices({ table, running }, measure, apart, total);
-  return { total, nobody, worked, of, next: yield* handsNextSlices(table, running, apart, systems), slow: [...slow.map(({ weight, ...item }) => ({ ...item, lost: weight / total })), ...later].sort((a, b) => b.lost - a.lost).slice(0, STEPS_TOLD) };
+  return { total, nobody, worked, of, ...(larger.length ? { larger: larger.sort((a, b) => b.weight - a.weight).slice(0, LARGER_TOLD).map(({ weight: _, ...item }) => item) } : {}), next: yield* handsNextSlices(table, running, apart, systems), slow: [...slow.map(({ weight, ...item }) => ({ ...item, lost: weight / total })), ...later].sort((a, b) => b.lost - a.lost).slice(0, STEPS_TOLD) };
 }
 
 function joined(parts: readonly Float64Array[]): Float64Array {
@@ -187,6 +213,8 @@ export const resourceWaitSlices = (cases: Pick<LogCases, "table" | "running">, m
     return wanted && !apart.length && !systems.length ? helped("hands", wanted, own) : own();
   });
 
+/** How much larger somebody's jobs must be to be told of, and of how many people it is told. */
+const LARGER = 1.3, LARGER_TOLD = 3;
 /** Shares of the time a resource must have to be named, the first one and the next. */
 const FIRST = 0.15, NEXT = 0.1, NAMED = 3;
 /** Round LM-C150: four people with a quarter of the time each hold nothing up: the first must have this many times the share of the average one. */
@@ -241,4 +269,10 @@ export function slowHandsSentence({ step, people, others, work, after }: SlowHan
     ...shown.map(({ name, typical }, at): ComparisonText[] => [{ b: spelled(name) }, ` (${at ? "" : "typically "}${duration(typical)})`]),
     ...(more ? [[`${more} more`]] : []),
   ]), ` than ${work ? "with" : "for"} the others who do it (${duration(others)}).`];
+}
+
+/** Round LM-C206: "“Installatie” takes longer with Ploeg Kees (typically 12 hours, the others 6.2 hours), who gets the larger ones: Aantal panelen is typically 24, the others 12." */
+export function largerJobsSentence({ step, name, typical, others, of, size, othersSize, work }: LargerJobs, resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
+  const { name: column, say } = namedWithUnit(of), number = (value: number) => say(value.toLocaleString("en-US", { maximumFractionDigits: value < 100 ? 1 : 0 }));
+  return [`“${names[step]}” ${work ? "takes longer with" : "waits longer for"} `, { b: resources.find((resource) => resource.trim().toLowerCase() === name) ?? name }, ` (typically ${duration(typical)}, the others ${duration(others)}), who gets `, { b: "the larger ones" }, `: ${column} is typically ${number(size)}, with the others ${number(othersSize)}.`];
 }

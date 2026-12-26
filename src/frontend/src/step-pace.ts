@@ -93,7 +93,7 @@ const HOW_MANY = /(?:quantity|qty|size|volume|count|menge|anzahl|stückzahl|grö
 export const scaleOf = ({ each, usual }: Pick<Pace, "each" | "usual">) => each >= 60 ? 1 : [10_000, 1000, 100, 10].find((times) => times <= 0.7 * usual) ?? 1;
 /** What a column counts: "Teile" of "Anzahl Teile", "pages" of "Nombre de pages", "words" of "Word count"; for a name that says no more than how many, "pieces of the Quantity". */
 function countedWords(name: string, one: boolean): string {
-  const things = /^(?:anzahl(?: der)?|(?:number|no\.?|nr\.?|count|qty\.?|quantity) of|#(?: of)?|nombre (?:de |d['’])|nb\.? (?:de |d['’])?|n[uú]mero de|cantidad de|numero di|aantal|antal) ?(\p{L}.*)$/iu.exec(name)?.[1];
+  const things = /^(?:anzahl(?: der)?|(?:number|no\.?|nr\.?|count|qty\.?|quantity) of|#(?: of)?|nombre (?:de |d['’])|nb\.? (?:de |d['’])?|n[uú]mero de|n\.? ?[ºo°]\.? de|cantidad de|numero di|n\.? ?° di|quantità di|n[uú]mero d[eo]s?|quantidade de|aantal|antall?|liczba|ilość|počet|кол-во|количество|число) ?(\p{L}.*)$/iu.exec(name)?.[1];
   if (things) return `${one ? "of the " : ""}${things}`;
   const counted = /^(\p{L}+) counts?$/iu.exec(name)?.[1].toLowerCase();
   return counted ? `${one ? "of the " : ""}${counted}${counted.endsWith("s") ? "" : "s"}` : `${HOW_MANY.test(name) ? one ? "piece " : "pieces " : ""}of the ${name}`;

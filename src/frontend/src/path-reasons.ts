@@ -381,7 +381,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     // The weightiest few are told apart widest gap first: the cause has the widest (Risk approvals at 2.2d, not
     // Finance ones at 5.0h, which look quick only beside them), and its echoes are then left out.
     // Round LM-C205: nor is a fee the reason where the words it is paid for are.
-    const priced = found.map((item) => ({ item, key: item.name, level: item.level ?? "case" as const, median: item.median, othersMedian: item.othersMedian })), causes = withoutPrices(traces, priced, null, ({ item }) => item.kind).map(({ item }) => item);
+    const priced = found.map((item) => ({ item, key: item.name, level: item.level ?? "case" as const, median: item.median, othersMedian: item.othersMedian })), causes = withoutPrices(traces, priced, null, ({ item }) => item.kind, paced ? { key: paced.label, level: paced.level } : null).map(({ item }) => item);
     const heaviest = causes.sort(byWeight).slice(0, 2 * SHORTLIST), standing = yield* standInsOf(heaviest, waits);
     const shortlist = heaviest.filter((item) => !standing.has(item)).slice(0, SHORTLIST).sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)) || byWeight(a, b));
     const kept: Found[] = [];

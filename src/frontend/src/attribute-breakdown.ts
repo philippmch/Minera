@@ -11,7 +11,7 @@ import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, readsAsMeasure } from "./measures";
-import { saysOutcome } from "./case-columns";
+import { saysBilled, saysOutcome } from "./case-columns";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
 import { casesOfLogSlices } from "./flat-cases";
@@ -2574,7 +2574,8 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
 
 /** Round LM-C33: `durationStandOuts` in slices (see slices.ts). */
 export function* durationStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar, running?: () => Slices<ReadonlySet<string>>, leftOff?: () => Slices<ReadonlySet<string> | null>): Slices<DurationStandOut[]> {
-  const breakdowns = tellingColumns(columns).filter((entry) => !givenAtTheEnd(traces, entry));
+  // Round LM-C206: what a case was billed follows from what was done in it, which its steps tell. How long a high bill waits to be paid is told by the waits.
+  const breakdowns = tellingColumns(columns).filter((entry) => !givenAtTheEnd(traces, entry) && !saysBilled(entry.key));
   const durationsOf = yield* caseDurations(traces, measure);
   const all = ascending(durationsOf.filter((value): value is number => value !== null));
   if (all.length < 2 * DURATION_CASES) return [];

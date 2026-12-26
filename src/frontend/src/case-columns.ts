@@ -4,6 +4,7 @@
 // filter leaves out and for a log opened earlier, whose own rows are gone.
 
 import { onlyOffsets } from "./zoned-times";
+import { amountKind } from "./case-amounts";
 import { restatesDuration, saysNothing, saysStepBefore } from "./attribute-breakdown";
 import { columnsOf, leanLog, namedColumns, type LeanCases, type LeanColumn } from "./lean-cases";
 import { codedColumn } from "./event-codes";
@@ -38,17 +39,22 @@ const CAME_OF_IT = /^(case:)?(is[ _]?)?(accepted|approved|rejected|refused|decli
 const OPINION = /(^|[^\p{L}])(satisfaction|satisfied|csat|nps|net promoter|ces|feedback|\p{L}*zufriedenheit|kunden(bewertung|feedback)|satisfacción|tevredenheid|soddisfazione)([^\p{L}]|$)|(^|[^\p{L}])(customer|client|guest|patient|user|visitor|passenger|buyer|survey|service|agent|driver|delivery|overall)s?['’]?s?\s+(ratings?|stars|scores?)([^\p{L}]|$)/iu;
 /** A "Rating" by itself: a loan's is known before anything else, a customer's after the last step. */
 const RATING = /^(ratings?|rated|bewertung(en)?|valoración|note client|beoordeling|valutazione)(\s*\(.*\))?$/iu;
+/** Round LM-C206: what was charged once the work was done: "Bill", "Amount billed", "Final cost", "Actual costs". A "Cost" or an invoice's amount may be there from the start, and decide who approves it. */
+const BILLED = /(^|[^\p{L}])(bill|billed|charged|facturé|facturado|gefactureerd|fatturato|abgerechnet\p{L}*)([^\p{L}]|$)|(^|[^\p{L}])(final|actual) (costs?|charges?|price)([^\p{L}]|$)/iu;
 /** Not every customer says what they thought; a rating that decides what happens is given to (nearly) every case. */
 const GIVEN_TO_ALL = 0.9;
 const spaced = (label: string) => label.replace(/^\w+:/u, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/_+/gu, " ").trim();
 /** Whether a column holds what the customers thought of their cases ("csat", "Customer rating"). */
 export const saysOpinion = (label: string): boolean => OPINION.test(spaced(label));
+/** Round LM-C206: whether a column is an amount charged for what was done: it follows from the steps, and explains none of them. */
+export const saysBilled = (label: string): boolean => BILLED.test(spaced(label)) && amountKind(label) === 2;
 /**
  * Round LM-C117: what came of a case is no kind of it: among the rejected ones nobody rejects more than another.
  * Round LM-C201: nor is what the customer thought of it: "87% of the cases with Bewertung “2” go through “Nacharbeit”" has it the
  * wrong way round. That those with rework are rated lower is told by numbers-by-value.ts.
+ * Round LM-C206: nor what it was billed: "92% of the cases with Bill of 244 or more go through “Surgery”".
  */
-export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || CAME_OF_IT.test(label.trim()) || saysOpinion(label);
+export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label);
 /** Round LM-C201: the same of a column of a log of so many cases: a bare "Rating" or "Bewertung" is the customers' where many cases have none. */
 export const cameOfCases = ({ key, cases }: { key: string; cases: number }, size: number): boolean => saysOutcome(key) || RATING.test(spaced(key)) && cases < GIVEN_TO_ALL * size;
 

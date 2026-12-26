@@ -40,7 +40,7 @@ import { clockDay, sentenceTime, type LogClock } from "./log-clock";
 import type { FarCounts } from "./how-far";
 import { leaversNote, likelyEnd, mostStop, worstDropOff, type CaseEndings, type DropOff, type ReachedEnd, type StoppedCases } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
-import { longestWaitedSentence, slowHandsSentences, workedSentence, type ResourceWaits } from "./resource-waits";
+import { largerJobsSentence, longestWaitedSentence, slowHandsSentences, workedSentence, type ResourceWaits } from "./resource-waits";
 import { handsNextSentence, type HandsNext } from "./hands-next";
 import type { StepDuration, StepWait } from "./step-durations";
 import type { StepSpan } from "./step-spans";
@@ -462,7 +462,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const [when] = f.weekTimes ?? [], [queue] = f.queues ?? [], sameWait = queue && when?.kind === "wait" && !when.where && !when.sent && when.to === queue.step;
   if (queue) tell({ view: "timing", part: QUEUE_PART }, [...queueSentence(queue, activityNames, duration), ...(sameWait ? [` That is mostly ${windowWords(when.window)}.`] : [])]);
   // Round LM-C136: who keeps a step waiting longer than the others who do it.
-  const holding = (f.resourceWaits?.slow ?? []).filter(({ lost = 0, step, people, work, after }) => lost >= HOLDS_UP && !(work && people.length === 1 && partlyLonger(null, step, people[0])) && !(queue?.by && !after && queue.step === step && people.some(({ name }) => name === queue.by!.trim().toLowerCase()))), [slow] = holding.length ? slowHandsSentences(holding, (data.resources?.resources ?? []).map(({ name }) => name), activityNames, duration) : [];
+  const holding = (f.resourceWaits?.slow ?? []).filter(({ lost = 0, step, people, work, after, alone }) => !alone && lost >= HOLDS_UP && !(work && people.length === 1 && partlyLonger(null, step, people[0])) && !(queue?.by && !after && queue.step === step && people.some(({ name }) => name === queue.by!.trim().toLowerCase()))), [slow] = holding.length ? slowHandsSentences(holding, (data.resources?.resources ?? []).map(({ name }) => name), activityNames, duration) : [];
   // Round LM-C156: slow in the evenings only is said so.
   const then = slow && slowOnlyThen(holding[0], f.weekTimes ?? []);
   // Round LM-C173: that one recruiter's CVs wait three times as long was only "1 more in the report".
@@ -757,7 +757,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   add("rules", ruleBlocks(f));
 
   const compared = (label: string, median: number, cases: string, others: string, otherCount: number, within?: PlacedTimes, numbers?: Parameters<typeof otherNumbersWords>[0], ends?: EndedOtherwise): ReportText[] =>
-    [{ b: label }, `: typically ${duration(median)} (${cases}), the others ${others} (${count(otherCount)})${numbers ? `; ${otherNumbersWords(numbers, duration)}` : ""}${ends ? `, ${endedOtherwiseWords(ends)}` : ""}.${within ? ` ${whereLongerWords(within, duration)}.` : ""}`];
+    [{ b: label }, `: typically ${duration(median)} (${cases}), the others ${others} (${count(otherCount)})${ends ? `, ${endedOtherwiseWords(ends)}` : ""}${numbers ? `; ${otherNumbersWords(numbers, duration)}` : ""}.${within ? ` ${whereLongerWords(within, duration)}.` : ""}`];
   const differences: ReportBlock[] = [];
   const cases = [
     ...withoutLongerParts(f.longer, f.combined ?? []).map((item) => compared(item.reached ? `${item.label}, of those that get to the end` : item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within, item.numbers, item.ends)),
@@ -816,7 +816,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const people = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count);
   if (people.length) {
     const total = people.reduce((sum, person) => sum + person.event_count, 0), work = f.resourceWork, waits = f.resourceWaits ?? null, shown = people.slice(0, ROWS), all = people.map((person) => person.name), names = data.activities.map((activity) => activity.name);
-    const oneOwner = oneOwnerLog(data.resources), ends = f.ownerEnds ?? null, mostWaited = waits && !oneOwner && longestWaitedSentence(waits, all, names, f.duration), worked = waits && workedSentence(waits, all, f.duration), said = waits ? [...(worked ? [worked] : []), ...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration), ...waits.next.filter((next) => !toldOfThen(f.combined, next)).map((next) => handsNextSentence(next, all, names))] : [];
+    const oneOwner = oneOwnerLog(data.resources), ends = f.ownerEnds ?? null, mostWaited = waits && !oneOwner && longestWaitedSentence(waits, all, names, f.duration), worked = waits && workedSentence(waits, all, f.duration), said = waits ? [...(worked ? [worked] : []), ...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration), ...(waits.larger ?? []).map((item) => largerJobsSentence(item, all, names, f.duration)), ...waits.next.filter((next) => !toldOfThen(f.combined, next)).map((next) => handsNextSentence(next, all, names))] : [];
     add("resources", [
       // Round LM-C114: whom the cases wait for, and who takes longer at a step than the others who do it.
       ...(said.length ? [{ kind: "list" as const, items: said }] : []),

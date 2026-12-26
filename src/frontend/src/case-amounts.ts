@@ -78,7 +78,7 @@ const SAMPLED = 400, COLUMNS = 8;
 
 /** "paymentAmount", "NET_VALUE", "Order value (EUR)" as words. */
 const wordsOf = (label: string) => label.replace(/^\w+:/u, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().split(/[^\p{L}%]+/u).filter(Boolean);
-const MONEY = /^(?:money|mrr|acv|tcv|gmv|amounts?|amt|costs?|prices?|revenues?|sales|turnover|totals?|subtotal|sum|fees?|expenses?|payments?|paid|budget|worth|raised|funding|invested|investment|charges?|premium|salary|spend|cash|fines?|debits?|credits?|deposits?|withdrawals?|soll|haben|einnahmen?|ausgaben?|金額|金额|сумма|стоимость|tutar|částka|összeg|summa|suma|(?:\p{L}*(?:betrag|betrags|preis|preise|kosten|summe|umsatz|umsätze|erlös|erlöse|gebühr|gebühren|honorar|warenwert|auftragswert|bestellwert|nettowert|bruttowert|rechnungswert|gesamtwert|prämie|prämien|entschädigung|entschädigungen|erstattung|erstattungen|rückstellung|rückstellungen|bedrag|belopp|beløp|beløb|kostnad|kostnader))|(?:schadens?|kredit|darlehens|förder)höhe|(?:auftrags|bestell|kredit|darlehens|finanzierungs|förder)volumen|provision|reserves?|indemnity|indemnit[ée]s?|indemnización|incurred|payouts?|refunds?|settlements?|commissions?|montants?|co[uû]ts?|prix|importes?|precio|costes?|costos?|valor|bedrag|bedragen|kosten|prijs|importo|prezzo|costo|kwota|wartość|cena|belopp|beløb|beløp)$/u;
+const MONEY = /^(?:money|mrr|acv|tcv|gmv|amounts?|amt|costs?|prices?|revenues?|sales|turnover|totals?|subtotal|sum|fees?|expenses?|payments?|paid|budget|worth|raised|funding|invested|investment|charges?|premium|salary|spend|cash|fines?|debits?|credits?|deposits?|withdrawals?|soll|haben|einnahmen?|ausgaben?|金額|金额|сумма|стоимость|tutar|částka|összeg|summa|suma|(?:\p{L}*(?:betrag|betrags|preis|preise|kosten|summe|umsatz|umsätze|erlös|erlöse|gebühr|gebühren|honorar|warenwert|auftragswert|bestellwert|nettowert|bruttowert|rechnungswert|gesamtwert|prämie|prämien|entschädigung|entschädigungen|erstattung|erstattungen|rückstellung|rückstellungen|bedrag|belopp|beløp|beløb|kostnad|kostnader))|(?:schadens?|kredit|darlehens|förder)höhe|(?:auftrags|bestell|kredit|darlehens|finanzierungs|förder)volumen|provision|reserves?|indemnity|indemnit[ée]s?|indemnización|incurred|payouts?|refunds?|settlements?|commissions?|presupuestos?|presupuestado|preventivo|orçamento|honorarios|montants?|co[uû]ts?|prix|importes?|precio|costes?|costos?|valor|bedrag|bedragen|kosten|prijs|importo|prezzo|costo|kwota|wartość|cena|belopp|beløb|beløp)$/u;
 /** "Value" may be a sensor's: only beside a word that says of what ("Order value", "Net value"). */
 const VALUE = /^(?:value|wert)$/u, VALUE_OF = /^(?:net|gross|order|invoice|contract|purchase|deal|claim|case|item|total|po|document|transaction|asset|goods|estimated|expected|opportunity|project|insured|loan|policy|repair|quote|offer|shipment|customer|netto|brutto|eur|usd|gbp|chf)$/u;
 /** Round LM-C95: "Brutto", "Net" as a column of its own (PayPal, payroll); beside another word ("Gross weight") that one tells. */
@@ -174,6 +174,8 @@ export function amountKind(label: string): Kind | null {
   if (own.length === 1 && ALONE.test(end)) return 2;
   if (words.some((word) => MONEY.test(word)) || (words.some((word) => VALUE.test(word)) && words.some((word) => VALUE_OF.test(word)))) return 2;
   if (words.some((word) => QUANTITY.test(word))) return 1;
+  // Round LM-C206: a clinic's "Bill" and "Vet bill".
+  if (end === "bill" && own[own.length - 2] !== "way") return 2;
   return words.some((word) => NAMES.test(word)) ? null : 0;
 }
 

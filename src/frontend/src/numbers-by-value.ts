@@ -14,7 +14,7 @@ import { amountKind, amountsOfLogSlices, amountText, amountTextOf, amountValues,
 import { RUNNING } from "./case-target";
 import { errorsAmong, fewestOf } from "./chance";
 import { givenAtTheEnd } from "./given-late";
-import { NO_VALUE } from "./case-columns";
+import { NO_VALUE, saysBilled } from "./case-columns";
 import { cellAt } from "./lean-cases";
 import { numbersOf } from "./number-list";
 import { byQuantity, perFigure, perName, perWords, type ByQuantity, type PerQuantity } from "./per-quantity";
@@ -72,7 +72,7 @@ const SCORE = /(?:^|[^\p{L}])(?:satisfaction|csat|nps|ces|ratings?|rated|stars|q
 const ORDERED = /(?:^|[^\p{L}])(?:priority|priorität|prio|priorité|prioridad|severity|urgency|impact|grade|class|klasse|level|stufe|tier|stage)(?!\p{L})/iu;
 
 const spacedName = (key: string) => key.replace(/^\w+:/u, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/_+/gu, " ");
-export const comesOfWork = (key: string): boolean => RESULT.test(spacedName(key)) && !/(?:^|[^\p{L}])(?:codes?|types?|reasons?|ids?|no|class|category|art|grund)\s*$/iu.test(spacedName(key));
+export const comesOfWork = (key: string): boolean => saysBilled(key) || RESULT.test(spacedName(key)) && !/(?:^|[^\p{L}])(?:codes?|types?|reasons?|ids?|no|class|category|art|grund)\s*$/iu.test(spacedName(key));
 
 /** One number of the log: what each case, or each step of it, carries (NaN: nothing). */
 interface Measured { id: string; label: string; result: boolean; score: boolean; values: Float64Array; /** Round LM-C202: `values` are by the quantity: the scrap of each part made, not of the order. */ by?: ByQuantity; }
@@ -169,7 +169,8 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
     const found: { group: Group; value: number; gap: number }[] = [];
     for (const group of groups) {
       yield;
-      if (group.kind === "through" && setsApart(item.by?.parts ?? item.values, group.of)) continue;
+      // Round LM-C206: a surgery is not made because the bill is high: that is what it adds to it.
+      if (group.kind === "through" && !saysBilled(item.label) && setsApart(item.by?.parts ?? item.values, group.of)) continue;
       let left: Int32Array | null = null;
       // The value furthest from the others, and one more of the column that stands out without it as well.
       for (let turn = 0; turn < OF_COLUMN; turn++) {
