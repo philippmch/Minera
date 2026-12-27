@@ -42,7 +42,7 @@ describe("a column with a value for every step", () => {
   });
 
   it("is put together with the choices a step has, and changed again", () => {
-    expect(columnChoices(true).map(([choice]) => choice)).toEqual(["yes", "groups", "bands", "time", "number"]);
+    expect(columnChoices(true).map(([choice]) => choice)).toEqual(["yes", "groups", "bands", "time", "number", "taken"]);
     expect(columnChoices(false)).toHaveLength(6);
     for (const column of [TEAM, LEFT]) expect(draftColumn(columnDraft(column), HOURS)).toEqual({ column });
     expect(suggestedName(LEFT)).toBe("Step to Due (hours)");

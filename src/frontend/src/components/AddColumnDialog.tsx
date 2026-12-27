@@ -7,6 +7,7 @@ import { askAddedColumns, type AddedColumnStat } from "../added-column-stats";
 import { columnChoices, columnDraft, draftColumn, newColumnDraft, newTerm, suggestedName, type ColumnDraft, type RuleDraft, type TermDraft } from "../column-drafts";
 import { aboutColumn, columnOf, draftLines, newDraft, thanStep, type DraftSchedule } from "../condition-drafts";
 import { DURATION_UNITS, isWorkingUnit, type DurationUnit } from "../duration-units";
+import { BESIDE_MOMENTS } from "../case-conditions";
 import { countFiltered } from "../filter-count";
 import { withUnits } from "../unit-words";
 import { useWorkingHours, workingFilterSchedule } from "../working-hours";
@@ -17,6 +18,8 @@ import type { FilterColumn } from "./ColumnValueFilter";
 const PEOPLE = "org:resource";
 const SIGNS: readonly [TermSign, string][] = [["+", "plus"], ["-", "less"], ["*", "times"], ["/", "divided by"]];
 const WHICH: readonly [WhichValue, string][] = [["last", "the last one"], ["first", "the first one"], ["sum", "all added up"], ["mean", "their average"], ["least", "the lowest"], ["largest", "the highest"]];
+/** Round LM-C239: the same of a step, which can look at those beside it. */
+const WHOSE: readonly [WhichValue, string][] = [["last", "of the step"], ["before", "at the step before"], ["after", "at the step after"]];
 const PAUSE_MS = 300;
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -124,12 +127,13 @@ export function AddColumnDialog({ column, filters, columns, activities, held, nu
   const term = (at: number, change: Partial<TermDraft> | null) => set({ terms: draft.terms.flatMap((other, index) => index !== at ? [other] : change ? [{ ...other, ...change }] : []) });
   const moment = (label: string, value: string, change: (text: string) => void) => <select aria-label={label} value={value} onChange={(event) => change(event.target.value)}>
     <option value="">pick…</option>
-    {each ? <option value="start">the step</option> : <optgroup label="The case"><option value="start">its start</option><option value="end">its end</option></optgroup>}
+    {each ? <><option value="start">the step</option>{Object.entries(BESIDE_MOMENTS).map(([kind, text]) => <option key={kind} value={kind}>{text}</option>)}</> : <optgroup label="The case"><option value="start">its start</option><option value="end">its end</option></optgroup>}
     {!each && <optgroup label="When a step is done">{activities.map((step) => <option key={step} value={thanStep(step)}>{step}</option>)}{value.startsWith("step:") && !activities.includes(value.slice(5)) && <option value={value}>{value.slice(5)}</option>}</optgroup>}
     {(dates.length > 0 || columnOf(value) !== null) && <optgroup label={each ? "A date" : "A date of the case"}>{dates.map((other) => <option key={other.key} value={aboutColumn(other.key)}>{other.label}</option>)}{columnOf(value) !== null && !dates.some(({ key }) => aboutColumn(key) === value) && <option value={value}>{columnOf(value)!.replace(/^case:(?=.)/, "")}</option>}</optgroup>}
   </select>;
   const time = (own: TermDraft, at: number) => {
-    const day = each || columnOf(own.from) !== null || columnOf(own.to) !== null;
+    // Hours of work are counted between two steps: a date has no hour.
+    const day = columnOf(own.from) !== null || columnOf(own.to) !== null;
     return <>
       {draft.choice === "time" && <span className="case-condition-word">The</span>}
       <select aria-label="Counted in" value={own.unit} onChange={(event) => term(at, { unit: event.target.value as DurationUnit })}>{DURATION_UNITS.filter((unit) => !day || !isWorkingUnit(unit) || unit === own.unit).map((unit) => <option key={unit} value={unit}>{unit}</option>)}</select>
@@ -144,13 +148,13 @@ export function AddColumnDialog({ column, filters, columns, activities, held, nu
       <select aria-label="What to reckon with" value={own.what} onChange={(event) => term(at, { ...newTerm(own.sign, event.target.value) })}>
         <option value="">choose…</option>
         {(numbers.length > 0 || key !== null) && <optgroup label="Columns of numbers">{numbers.map((other) => <option key={other.key} value={aboutColumn(other.key)}>{other.label}</option>)}{key !== null && !numbers.some((other) => other.key === key) && <option value={own.what}>{key.replace(/^case:(?=.)/, "")}</option>}</optgroup>}
-        <optgroup label={each ? "Others" : "Counts and times"}><option value="time">a time from … to …</option>{!each && <><option value="times">how often a step is done</option><option value="events">the number of events</option></>}{!each && held.some((other) => other.key === PEOPLE) && <option value={`distinct:${PEOPLE}`}>the number of people</option>}<option value="constant">a number</option></optgroup>
+        <optgroup label={each ? "Others" : "Counts and times"}><option value="time">a time from … to …</option>{each ? <><option value="turn">how often the step was done so far</option><option value="place">its place among the steps of the case</option></> : <><option value="times">how often a step is done</option><option value="events">the number of events</option></>}{!each && held.some((other) => other.key === PEOPLE) && <option value={`distinct:${PEOPLE}`}>the number of people</option>}<option value="constant">a number</option></optgroup>
         {!each && stepwise.some((other) => other.key !== PEOPLE) && <optgroup label="How many different">{stepwise.filter((other) => other.key !== PEOPLE).map((other) => <option key={other.key} value={`distinct:${other.key}`}>different values of {other.label}</option>)}</optgroup>}
       </select>
       {own.what === "time" && time(own, at)}
       {own.what === "constant" && <input type="text" inputMode="decimal" className="add-column-number" aria-label="Number" value={own.number} onChange={(event) => term(at, { number: event.target.value })} />}
       {stepped && steps("On which step", own.step, (step) => term(at, { step }), own.what === "times" ? "pick a step…" : "on any step")}
-      {key !== null && !each && !key.startsWith("case:") && <select aria-label="Which of a case's numbers" value={own.which} onChange={(event) => term(at, { which: event.target.value as WhichValue })}>{WHICH.map(([which, text]) => <option key={which} value={which}>{text}</option>)}</select>}
+      {key !== null && !key.startsWith("case:") && <select aria-label={each ? "Of which step" : "Which of a case's numbers"} value={own.which} onChange={(event) => term(at, { which: event.target.value as WhichValue })}>{(each ? WHOSE : WHICH).map(([which, text]) => <option key={which} value={which}>{text}</option>)}</select>}
       {draft.terms.length > 1 && <button type="button" className="case-condition-off" aria-label="Remove this part" title="Remove this part" onClick={() => term(at, null)}>×</button>}
     </div>;
   };
@@ -161,7 +165,7 @@ export function AddColumnDialog({ column, filters, columns, activities, held, nu
     <div ref={box} className="confirm-dialog add-column" role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1} onKeyDown={onKeyDown}>
       <h2 id={title}>{column ? `Change the column “${column.name}”` : "Add a column"}</h2>
       {column ? <p className="filters-hint">Worked out for every {each ? "step" : "case"}.</p> : <fieldset className="add-column-level"><legend>Worked out for</legend>
-        {[false, true].map((level) => <label key={String(level)}><input type="radio" name={`${choices}-level`} checked={each === level} onChange={() => setDraft((current) => current.each === level ? current : newColumnDraft(level && current.choice === "taken" ? "groups" : current.choice, current.name, level))} />{level ? "every step (such as the team of whoever did it)" : "every case"}</label>)}</fieldset>}
+        {[false, true].map((level) => <label key={String(level)}><input type="radio" name={`${choices}-level`} checked={each === level} onChange={() => setDraft((current) => current.each === level ? current : newColumnDraft(current.choice, current.name, level))} />{level ? "every step (such as the team of whoever did it)" : "every case"}</label>)}</fieldset>}
       <p className="filters-hint">From then on it is a column like any other: to filter and compare by, in tables, the report and the downloads. The file itself is not changed.</p>
       <fieldset className="add-column-choices"><legend className="sr-only">What it holds</legend>
         {columnChoices(each).map(([choice, label, example]) => <label key={choice} className={draft.choice === choice ? "picked" : undefined}>
@@ -198,7 +202,12 @@ export function AddColumnDialog({ column, filters, columns, activities, held, nu
         {draft.terms.length > 2 && <small className="filters-hint">Reckoned from top to bottom, each with the result so far.</small>}
       </div>}
       {counting.some((own) => own.what === "time" && isWorkingUnit(own.unit)) && <label className="case-condition"><span className="case-condition-word">Working hours</span>{hours}</label>}
-      {draft.choice === "taken" && <div className="case-condition">
+      {draft.choice === "taken" && each && <div className="case-condition">
+        <select aria-label="Column" value={draft.key} onChange={(event) => set({ key: event.target.value })}><option value="">pick what…</option><option value="concept:name">Which step it is</option>{stepwise.map((other) => <option key={other.key} value={other.key}>{other.key === PEOPLE ? "Who did it" : other.label}</option>)}{missing(draft.key === "concept:name" ? "" : draft.key, stepwise)}</select>
+        <span className="case-condition-word">of</span>
+        <select aria-label="Of which step" value={draft.beside} onChange={(event) => set({ beside: event.target.value as ColumnDraft["beside"] })}><option value="before">the step before</option><option value="after">the step after</option></select>
+      </div>}
+      {draft.choice === "taken" && !each && <div className="case-condition">
         <select aria-label="Which one, where there are several" value={draft.first ? "first" : "last"} onChange={(event) => set({ first: event.target.value === "first" })}><option value="last">The last</option><option value="first">The first</option></select>
         <select aria-label="Column" value={draft.key} onChange={(event) => set({ key: event.target.value })}><option value="">pick a column…</option>{stepwise.map((other) => <option key={other.key} value={other.key}>{other.key === PEOPLE ? "Who did it" : other.label}</option>)}{missing(draft.key, stepwise)}</select>
         <span className="case-condition-word">at</span>{steps("On which step", draft.step, (step) => set({ step }), "any step")}

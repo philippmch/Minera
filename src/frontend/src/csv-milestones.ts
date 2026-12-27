@@ -82,6 +82,8 @@ const ID_NAME = /case|fall|vorgang|akte|order|auftrag|ticket|incident|issue|requ
 const KIND_NAME = /type|status|state|category|kind|class|priority|art$|typ$|kategorie|(^|[^a-z])(count|total|anzahl|amount|qty)([^a-z]|$)/;
 /** A date that says when anything about the row last changed, or was looked at: no step of the process. */
 /** Round LM-C120: "Reviewed", "Interviewed", "Credited", "Exchanged" and "Plastered" are steps, though the words are in them. */
+/** Numbers that are of something else than the row. */
+const SERIAL_NUMBER = /telefon|handy|mobil|haus|konto|steuer|serien|sendung|tracking|kunden|klant|kund(?:e)?n|zeilen|zeile|regel|laufende|lfd|post/;
 const LAST_NAME = /updated|modified|(?<![a-z])latest(?![a-z])|(?<![bpel])last(?!er| ?_?-?day)|(?<!(?:ex|inter)[_ -]?)changed|(?<![a-z])edited|(?<!(?:re|pre|inter)[_ -]?)viewed|(?<!re)touched|geandert|aktualisiert|letzte|gewijzigd|modifie|(state|status) (change|date)|current (state|status)/;
 /** Round LM-C62: a column named for a date alone ("cancelled_at", "Refund Date"), where no sampled row fills it. */
 const DATE_NAME = /[^a-z](at|date|datum|timestamp|dt)$/;
@@ -291,7 +293,9 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
     if (areDatedNotes(values)) { dates.push({ name, filled: values.length, step: false, why: "notes", notes: true, ...(areWorkNotes(values) ? { work: true } : {}), ...(notesNameSteps(values) ? { said: true } : {}) }); return; }
     // Round LM-C65: or a first column of codes that never repeat, whatever its name ("Contract": C-0001, C-0002, …).
     const codes = index === 0 && new Set(values).size === values.length && values.length === rows.length && !KIND_NAME.test(plain(name));
-    if ((ID_NAME.test(plain(name)) && !SIGNED_BY.test(name.trim()) || /[a-z\d](Id|ID)$/.test(name.trim())) && !KIND_NAME.test(plain(name)) && !perOne(name) || (codes || plain(name.trim()) === "name") && values.every((value) => CODE.test(value))) ids.push({ name, unique: new Set(values).size === values.length, distinct: new Set(values).size, filled: values.length });
+    // Round LM-C239: a number under a word written as one ("Belegnummer", "Factuurnummer") where every row has its own.
+    const compound = /\p{Ll}(?:nummer|nr)\.?$/u.test(name.trim()) && !SERIAL_NUMBER.test(plain(name.trim())) && values.length >= rows.length * 0.95 && new Set(values).size === values.length;
+    if ((compound || ID_NAME.test(plain(name)) && !SIGNED_BY.test(name.trim()) || /[a-z\d](Id|ID)$/.test(name.trim())) && !KIND_NAME.test(plain(name)) && !perOne(name) || (codes || plain(name.trim()) === "name") && values.every((value) => CODE.test(value))) ids.push({ name, unique: new Set(values).size === values.length, distinct: new Set(values).size, filled: values.length });
   });
   // Round LM-C70: HubSpot's "Create Date" and "Close Date" say again when a deal entered its first and its last stage:
   // each case began and ended with two steps at one moment.

@@ -23,7 +23,7 @@ import { cleanRenames, lookalikeSteps } from "./step-names";
 import { clockWall, eventInstants, logClock, roomForTimes, type LogClock } from "./log-clock";
 import type { FilterOptions } from "./api";
 import { APART, conditionColumns, holdsDates, type CaseCondition } from "./case-conditions";
-import { holdsTime, judgedByTime } from "./time-columns";
+import { holdsTime, judgedByTime, saysWay, timeBetweenSteps } from "./time-columns";
 import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
 import type { SheetTable } from "./sheet-export";
 import type { Trace, TraceEvent } from "./types";
@@ -157,7 +157,7 @@ const withoutInTime = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.
 const MOST_IN_TIME = 4;
 export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter((entry) => !entry.restates && !onlyOffsets(entry.values.map(({ value }) => value)));
 /** Round LM-C235: and the times the reader added, which are asked for though they say nothing of why a case took long. */
-export const comparedColumns = (breakdowns: readonly AttributeBreakdown[]) => { const telling = new Set(tellingColumns(breakdowns)); return breakdowns.filter((entry) => telling.has(entry) || entry.level === "case" && holdsTime(entry.key)); };
+export const comparedColumns = (breakdowns: readonly AttributeBreakdown[]) => { const telling = new Set(tellingColumns(breakdowns)); return breakdowns.filter((entry) => telling.has(entry) || holdsTime(entry.key)); };
 
 /**
  * Round LM-C74: what tools write where there is no value ("EMPTY", "n/a", "NULL", pandas' "nan" and Python's "None").
@@ -1141,7 +1141,9 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
     if (words) { entry.restates = "code"; entry.sameAs = words.key; }
   }
   // Round LM-C92: a step's time on hold is part of how long its case took.
-  for (const entry of result) if (!entry.restates && entry.level === "case" && holdsTime(entry.key)) entry.restates = "duration";
+  // Round LM-C239: and the waits between its steps are all of it; how often a step was done so far says which way it went.
+  for (const entry of result) if (!entry.restates && (entry.level === "case" ? holdsTime(entry.key) : timeBetweenSteps(entry.key))) entry.restates = "duration";
+  for (const entry of result) if (!entry.restates && entry.level === "event" && saysWay(entry.key)) entry.restates = "path";
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
     && restatesSpan(size, valueOf(columnOf.get(`${entry.level}:${entry.key}`)!), (index) => spans[index], 1000))) entry.restates = "duration";
   // Columns worth breaking down first: a value per case (a region, a channel), then

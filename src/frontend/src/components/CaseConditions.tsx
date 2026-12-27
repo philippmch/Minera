@@ -2,7 +2,8 @@
 // a line "or" adds another condition that is enough. Each says how many cases meet it by itself.
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { FilterOptions, MinerOptions } from "../api";
-import { aboutColumn, columnOf, draftAbout, draftCondition, isColumnRelation, isLong, isTimeRelation, newDraft, relationsFor, thanStep, type ColumnKind, type ConditionDraft, type ConditionRelation, type DraftSchedule } from "../condition-drafts";
+import { BESIDE_MOMENTS } from "../case-conditions";
+import { aboutColumn, columnOf, draftAbout, draftCondition, isBeside, isColumnRelation, isLong, isTimeRelation, newDraft, relationsFor, thanStep, type ColumnKind, type ConditionDraft, type ConditionRelation, type DraftSchedule } from "../condition-drafts";
 import { DURATION_UNITS, isWorkingUnit, type DurationUnit } from "../duration-units";
 import type { FilterCount } from "../filter-count";
 import { phaseSteps } from "../phase-conditions";
@@ -60,7 +61,7 @@ function Picks({ names, complete, picked, label, onChange }: { names: readonly s
 const GENERAL: readonly [string, string][] = [["step", "A step"], ["follows", "A step after another"], ["first", "The first step"], ["last", "The last step"], ["duration", "How long the case takes"], ["span", "Time from one step to another"], ["moment", "When a step is done"], ["start", "When the case starts"], ["end", "When the case ends"]];
 
 /** Round LM-C238: what can be asked of one step alone. */
-const OF_STEP: typeof GENERAL = [["first", "Which step it is"], ["start", "When it is done"]];
+const OF_STEP: typeof GENERAL = [["first", "Which step it is"], ["start", "When it is done"], ["before", "The step before it"], ["after", "The step after it"], ["repeated", "Whether it was done before in the case"]];
 
 const PEOPLE = "org:resource", NONE: ReadonlySet<string> = new Set();
 /** Units of the calendar: a date is no matter of working hours. */
@@ -149,6 +150,7 @@ export function CaseConditions({ lines, onChange, activities, columns, numeric, 
               {columns.some((other) => dated.has(other.key) && other.key !== key) && <optgroup label="A date of the case">{columns.filter((other) => dated.has(other.key) && other.key !== key).map((other) => <option key={other.key} value={aboutColumn(other.key)}>{other.label}</option>)}</optgroup>}
               {columnOf(draft.than) !== null && !columns.some((other) => dated.has(other.key) && aboutColumn(other.key) === draft.than) && <option value={draft.than}>{columnOf(draft.than)!.replace(/^case:(?=.)/, "")}</option>}
               {key !== null && each && <option value="start">when the step is done</option>}
+              {each && <optgroup label="The steps beside it">{Object.entries(BESIDE_MOMENTS).map(([kind, text]) => <option key={kind} value={kind}>{text}</option>)}</optgroup>}
               {key !== null && !each && <optgroup label="The case">{draft.about !== "start" && <option value="start">its start</option>}<option value="end">its end</option></optgroup>}
               {key !== null && !each && <optgroup label="When a step is done">{activities.map((name) => <option key={name} value={thanStep(name)}>{name}</option>)}</optgroup>}
               {draft.than.startsWith("step:") && (key === null || !activities.some((name) => thanStep(name) === draft.than)) && <option value={draft.than}>{draft.than.slice(5)}</option>}
@@ -166,7 +168,7 @@ export function CaseConditions({ lines, onChange, activities, columns, numeric, 
           {(draft.relation === "most" || draft.relation === "between") && number("max", draft.relation === "between" ? "Second number" : "Number")}
           {times && bounds && <span className="case-condition-word">times</span>}
           {long && <select aria-label="Counted in" value={draft.unit} onChange={(event) => set({ unit: event.target.value as DurationUnit })}>{DURATION_UNITS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}</select>}
-          {(draft.about === "first" || draft.about === "last") && <Picks names={activities} complete picked={draft.values} label="Step" onChange={(values) => set({ values })} />}
+          {(draft.about === "first" || draft.about === "last" || isBeside(draft.about) && (draft.relation === "is" || draft.relation === "not")) && <Picks names={activities} complete picked={draft.values} label="Step" onChange={(values) => set({ values })} />}
           {key !== null && (draft.relation === "is" || draft.relation === "not") && <Picks key={key} names={column?.values ?? []} complete={Boolean(column && column.distinct <= column.values.length)} picked={draft.values} label={`Value of ${column?.label ?? key}`} onChange={(values) => set({ values })} />}
           {key !== null && (draft.relation === "contains" || draft.relation === "not contains") && <input type="text" aria-label="Text" value={draft.text} onChange={(event) => set({ text: event.target.value })} />}
           {key !== null && !each && !key.startsWith("case:") && !timed && !compared && stepPick("On which step", draft.step, (step) => set({ step }), "on any step")}

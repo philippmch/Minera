@@ -5,7 +5,7 @@
 import { renamesPhrase, valueRenamesPhrase } from "./step-names";
 import { wallInputText } from "./log-clock";
 import { MADE_UP_DAY } from "./made-up-day";
-import { besideNumber, type CaseCondition, type CaseMoment } from "./case-conditions";
+import { besideMoment, besideNumber, type CaseCondition, type CaseMoment } from "./case-conditions";
 import { type AttributeCondition, type FilterOptions, type StepSpan } from "./api";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -281,7 +281,7 @@ const conditionColumn = (key: string | undefined) => {
 function gapWords({ moment, against, min, max, not }: CaseCondition): string {
   const size = (seconds: number) => plainDuration(Math.abs(seconds)), near = (value: number | undefined) => value !== undefined && Math.abs(value) <= 0.001;
   const named = (of: CaseMoment | undefined, first: boolean) => of?.kind === "step" ? first ? `“${of.name ?? ""}” is ${not ? "not " : ""}done` : `“${of.name ?? ""}”` : of?.kind === "column" ? `${conditionColumn(of.name)}${first ? not ? " is not" : " is" : ""}`
-    : of?.kind === "start" || of?.kind === "end" ? first ? `the case ${not ? `does not ${of.kind}` : `${of.kind}s`}` : `its ${of.kind}` : of?.name ?? "";
+    : of?.kind === "start" || of?.kind === "end" ? first ? `the case ${not ? `does not ${of.kind}` : `${of.kind}s`}` : `its ${of.kind}` : besideMoment(of?.kind) ?? of?.name ?? "";
   const apart = min !== undefined && max !== undefined ? near(min) && near(max) ? "at the same time as" : `${min < 0 ? `${size(min)} before` : size(min)} to ${size(max)} ${max < 0 ? "before" : "after"}`
     : min !== undefined ? min === 0 ? "on or after" : near(min) ? "after" : min > 0 ? `at least ${size(min)} after` : `at most ${size(min)} before` : (max ?? 0) === 0 ? "on or before" : near(max) ? "before" : max! < 0 ? `at least ${size(max!)} before` : `at most ${size(max!)} after`;
   return `${named(moment, true)} ${apart} ${named(against, false)}`;
@@ -330,8 +330,16 @@ export function caseConditionWords(condition: CaseCondition): string {
 
 /** Round LM-C238: the same of one step alone, for a column every step has a value of its own in (added-columns.ts). */
 export function stepConditionWords(condition: CaseCondition): string {
-  const { kind, not, key, values = [], moment } = condition, quoted = values.length <= 3 ? values.map((value) => `“${value}”`).join(" or ") : "";
+  const { kind, not, key, values = [], moment, after } = condition, quoted = values.length <= 3 ? values.map((value) => `“${value}”`).join(" or ") : "";
   if (kind === "first" || kind === "last") return `the step is ${not ? "not " : ""}${quoted || `one of ${count(values.length)} steps`}`;
+  // Round LM-C239: what is said of the steps beside it.
+  const beside = `the step ${after ? "after" : "before"}`;
+  if (kind === "beside") return values.length ? `${beside} it is ${not ? "not " : ""}${quoted || `one of ${count(values.length)} steps`}` : `the step is ${not ? "" : "not "}the ${after ? "last" : "first"} of the case`;
+  if (kind === "alike" || kind === "unlike") {
+    const other = Boolean(not) !== (kind === "unlike");
+    return key === "org:resource" ? `${other ? "someone else" : "the same person"} did ${beside}` : `${conditionColumn(key)} is ${other ? "not " : ""}the same as at ${beside}`;
+  }
+  if (kind === "repeated") return not ? "the step is done for the first time" : "the step was done before in the case";
   if (kind === "value" && key === "org:resource") return `${quoted || `one of ${count(values.length)} people`} ${not ? "did not do" : "did"} it`;
   if (kind === "gap" && moment?.kind === "start") return gapWords(condition).replace(/^the case (?:does not start|starts)/, `the step is ${not ? "not " : ""}done`);
   return caseConditionWords(condition);

@@ -1064,21 +1064,28 @@ CaseMoment read_case_moment(const std::string& what, const std::string& name, co
   else if (what == "start") read.kind = CaseMoment::Kind::start;
   else if (what == "end") read.kind = CaseMoment::Kind::end;
   else if (what == "date") read.kind = CaseMoment::Kind::date;
-  else throw std::invalid_argument(field + ": a moment is a column, step, start, end or date");
+  // Round LM-C239: of a column of steps.
+  else if (what == "before") read.kind = CaseMoment::Kind::before;
+  else if (what == "after") read.kind = CaseMoment::Kind::after;
+  else if (what == "opening") read.kind = CaseMoment::Kind::opening;
+  else if (what == "closing") read.kind = CaseMoment::Kind::closing;
+  else throw std::invalid_argument(field + ": a moment is a column, step, start, end or date, of a step also before, after, opening or closing");
   read.name = name;
   return read;
 }
 
 // The rows of case_conditions_json (see parse_mine_params), or those of one
-// value of own_columns_json.
+// value of own_columns_json (`of_steps`: of a column of steps, whose conditions
+// can be about the steps beside one).
 std::vector<std::vector<CaseCondition>> read_case_condition_rows(const std::vector<std::vector<std::string>>& rows,
-                                                                 const char* kName) {
+                                                                 const char* kName, bool of_steps = false) {
   const auto refuse = [&](const std::string& why) { return std::invalid_argument(std::string(kName) + ": " + why); };
   using Kind = CaseCondition::Kind;
   std::vector<std::vector<CaseCondition>> groups;
   std::string group;
   for (const auto& row : rows) {
-    if (row.size() < 4 || (row[1] != "is" && row[1] != "not"))
+    // Whether a step is "repeated" is all there is to ask.
+    if (row.size() < (row.size() > 2 && row[2] == "repeated" ? 3u : 4u) || (row[1] != "is" && row[1] != "not"))
       throw refuse("a condition is [group, \"is\" or \"not\", kind, ...]");
     const auto& kind = row[2];
     const auto at = [&](std::size_t index) { return index < row.size() ? row[index] : std::string(); };
@@ -1187,11 +1194,26 @@ std::vector<std::vector<CaseCondition>> read_case_condition_rows(const std::vect
       const auto rest = row.begin() + static_cast<std::ptrdiff_t>(kFirst) + static_cast<std::ptrdiff_t>(*own);
       condition.values.assign(row.begin() + static_cast<std::ptrdiff_t>(kFirst), rest);
       condition.elsewhere.assign(rest, row.end());
+    } else if (kind == "beside" || kind == "alike" || kind == "unlike") {
+      condition.kind = kind == "beside" ? Kind::beside : kind == "alike" ? Kind::alike : Kind::unlike;
+      const std::size_t side = kind == "beside" ? 3 : 4;
+      if (at(side) != "before" && at(side) != "after") throw refuse("\"" + kind + "\" takes before or after");
+      condition.after = at(side) == "after";
+      if (kind != "beside") {
+        most(5);
+        condition.key = at(3);
+      } else {
+        condition.values.assign(row.begin() + 4, row.end());
+      }
+    } else if (kind == "repeated") {
+      most(3);
+      condition.kind = Kind::repeated;
     } else {
       throw refuse("unknown kind of condition \"" + kind + "\"");
     }
     try {
-      (void)case_condition_test(condition);
+      // What is wrong with one about the steps beside is said with its column.
+      if (!of_steps || !looks_beside(condition)) (void)case_condition_test(condition);
     } catch (const std::invalid_argument& error) {
       throw refuse(error.what());
     }
@@ -1226,7 +1248,7 @@ std::vector<OwnColumn> parse_own_columns_json(std::string_view text) {
   std::vector<OwnColumn> columns;
   std::vector<std::vector<std::string>> conditions;
   const auto take_conditions = [&] {
-    if (!conditions.empty()) columns.back().rules.back().when = read_case_condition_rows(conditions, kName);
+    if (!conditions.empty()) columns.back().rules.back().when = read_case_condition_rows(conditions, kName, columns.back().each_step);
     conditions.clear();
   };
   for (const auto& row : rows) {
@@ -1247,8 +1269,12 @@ std::vector<OwnColumn> parse_own_columns_json(std::string_view text) {
         column.kind = OwnColumn::Kind::taken;
         column.key = at(3);
         column.step = at(4);
-        if (at(5) != "first" && at(5) != "last") throw refuse("\"taken\" takes first or last");
-        column.first = at(5) == "first";
+        const auto which = at(5);
+        if (which != "first" && which != "last" && which != "before" && which != "after")
+          throw refuse("\"taken\" takes first or last, of a step before or after");
+        column.first = which == "first";
+        if (which == "before") column.beside = OwnColumn::Beside::before;
+        if (which == "after") column.beside = OwnColumn::Beside::after;
       } else {
         throw refuse("a column is of rules, a number or taken from a step");
       }
@@ -1283,10 +1309,14 @@ std::vector<OwnColumn> parse_own_columns_json(std::string_view text) {
       else if (which == "mean") term.which = Term::Which::mean;
       else if (which == "least") term.which = Term::Which::least;
       else if (which == "largest") term.which = Term::Which::largest;
+      else if (which == "before") term.which = Term::Which::before;
+      else if (which == "after") term.which = Term::Which::after;
       else throw refuse("of a column the last, first, sum, mean, least or largest number is taken");
     } else if (kind == "times") {
       term.kind = Term::Kind::times;
       term.step = at(2);
+    } else if (kind == "turn" || kind == "place") {
+      term.kind = kind == "turn" ? Term::Kind::turn : Term::Kind::place;
     } else if (kind == "distinct") {
       term.kind = Term::Kind::distinct;
       term.key = at(2);

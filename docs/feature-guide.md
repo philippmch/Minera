@@ -889,6 +889,23 @@ as they are:
 into the log as the columns of its steps do, under its own name, and a column of
 the case can be worked out from it.
 
+A step column can also look at the steps beside each one, in the order they were
+done; a step's start and completion count as one:
+- as moments `before` and `after` (the step before or after this one) and
+  `opening` and `closing` (the first and the last step of its case)
+- `["1","is","beside","before","Check","Approve"]` (the step before is one of
+  these; with none named, whether there is one at all)
+- `["1","is","alike","org:resource","before"]` and `"unlike"` (a column says the
+  same as at the step before, or something else; false where either says nothing)
+- `["1","is","repeated"]` (this step was done before in the case)
+- as terms a number of the step before or after, `turn` (which time in the case
+  this step is done) and `place` (which step of the case it is)
+- `["step column","Done before by","taken","org:resource","","before"]` (what a
+  column says at the step before or after; `concept:name`: which step that is).
+
+These are refused in a column of the case and in a filter; a filter asks for the
+column instead.
+
 A column can be worked out from those before it. A name that the log has already
 is refused. `POST /api/own-columns` takes the same field and answers what each
 column comes to on the open log, without adding it:

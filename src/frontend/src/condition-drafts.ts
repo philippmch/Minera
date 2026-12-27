@@ -7,7 +7,7 @@ import { phaseCondition, type PhaseSteps } from "./phase-conditions";
 /** What a condition's bounds are typed as. */
 export type BoundRelation = "least" | "most" | "between" | "exactly";
 export type ConditionRelation = BoundRelation | "more" | "less" | "done" | "not done" | "is" | "not" | "contains" | "not contains" | "empty" | "filled" | "later" | "directly" | "not later" | "not directly"
-  | TimeRelation | ColumnRelation | PhaseRelation | "many" | "few";
+  | TimeRelation | ColumnRelation | PhaseRelation | BesideRelation | "many" | "few";
 /** Round LM-C234: a date or a step's time against another. */
 export type TimeRelation = "after" | "not after" | "before" | "not before" | "later by" | "earlier by";
 /** Round LM-C234: a column against another one of the case. */
@@ -15,6 +15,9 @@ export type ColumnRelation = "above column" | "below column" | "same column" | "
 
 /** Round LM-C237: a phase of the process that a case comes to, comes back to, or ends in. */
 export type PhaseRelation = "reached" | "not reached" | "again" | "not again" | "ends" | "not ends";
+
+/** Round LM-C239: what a step's column says against the step before or after it, and whether the step was done before. */
+export type BesideRelation = "as before" | "not as before" | "as after" | "not as after" | "repeated" | "not repeated";
 
 /** A condition as the panel holds it while it is being put together. */
 export interface ConditionDraft {
@@ -30,7 +33,7 @@ export interface ConditionDraft {
   min: string;
   max: string;
   unit: DurationUnit;
-  /** Round LM-C234: what it is held against: "column:" and a key, "step:" and a step, "start", "end", or "" for the date typed. */
+  /** Round LM-C234: what it is held against: "column:" and a key, "step:" and a step, "start", "end", of a step "before", "after", "opening" or "closing" (BESIDE_MOMENTS), or "" for the date typed. */
   than: string;
   date: string;
   /** Round LM-C237: the phase it is about, with its steps. */
@@ -51,6 +54,9 @@ export const isColumnRelation = (relation: ConditionRelation): relation is Colum
 const PEOPLE = "org:resource";
 const PHASES: readonly [ConditionRelation, string][] = [["least", "takes at least"], ["most", "takes at most"], ["between", "takes between"], ["reached", "is reached"], ["not reached", "is never reached"],
   ["again", "is returned to"], ["not again", "is never returned to"], ["ends", "is the last one"], ["not ends", "is not the last one"]];
+const BESIDE: readonly [BesideRelation, string][] = [["as before", "same as the step before"], ["not as before", "unlike the step before"], ["as after", "same as the step after"], ["not as after", "unlike the step after"]];
+/** Whether a condition is about which step lies right beside one. */
+export const isBeside = (about: string): boolean => about === "before" || about === "after";
 /** What is said of a step's time, and of the start and the end of a case. */
 const isMoment = (about: string) => about === "moment" || about === "start" || about === "end";
 
@@ -60,7 +66,11 @@ export interface ColumnKind { numeric?: boolean; dated?: boolean; others?: boole
 /** What can be said about a step, a time or a column, the first of them the one it begins with. */
 export function relationsFor(about: string, kind: ColumnKind = {}): readonly [ConditionRelation, string][] {
   // Round LM-C238: a step by itself has one value in a column.
-  return kind.each ? relationsOf(about, kind).filter(([relation]) => relation !== "many" && relation !== "few") : relationsOf(about, kind);
+  if (!kind.each) return relationsOf(about, kind);
+  if (isBeside(about)) return [["is", "is"], ["not", "is not"], ["filled", "is there"], ["empty", about === "before" ? "is missing (it is the first)" : "is missing (it is the last)"]];
+  if (about === "repeated") return [["repeated", "yes, it is done again"], ["not repeated", "no, it is the first time"]];
+  const own = columnOf(about);
+  return [...relationsOf(about, kind).filter(([relation]) => relation !== "many" && relation !== "few"), ...own !== null && !own.startsWith("case:") ? BESIDE : []];
 }
 
 function relationsOf(about: string, { numeric, dated, others }: ColumnKind): readonly [ConditionRelation, string][] {
@@ -95,7 +105,7 @@ export function draftAbout(draft: ConditionDraft, about: string, column: ColumnK
     relation: draft.about && relations.some(([relation]) => relation === draft.relation) ? draft.relation : relations[0][0],
     ...(stepped(draft.about) && stepped(about) ? { step: draft.step, other: draft.other } : {}),
     ...(timed ? { than: draft.than === about ? "" : draft.than, date: draft.date, min: draft.min } : {}),
-    ...(["first", "last"].includes(draft.about) && ["first", "last"].includes(about) ? { values: draft.values } : {}),
+    ...([draft.about, about].every((kind) => ["first", "last", "before", "after"].includes(kind)) ? { values: draft.values } : {}),
   };
 }
 
@@ -112,6 +122,13 @@ export function draftCondition(draft: ConditionDraft, schedule: DraftSchedule): 
     if (step === other) return { lacks: "pick two different steps" };
     return { condition: { kind: relation === "other column" ? "differ" : "same", key: PEOPLE, step, otherKey: PEOPLE, other } };
   }
+  if (about === "repeated") return { condition: { kind: "repeated", ...(relation === "not repeated" ? { not: true } : {}) } };
+  if (isBeside(about)) {
+    const after = about === "after" ? { after: true } : {};
+    if (relation === "empty" || relation === "filled") return { condition: { kind: "beside", ...(relation === "empty" ? { not: true } : {}), ...after } };
+    return values.length ? { condition: { kind: "beside", ...(relation === "not" ? { not: true } : {}), ...after, values } } : { lacks: "pick a step" };
+  }
+  if (BESIDE.some(([known]) => known === relation)) return { condition: { kind: relation.startsWith("not") ? "unlike" : "alike", key: key!, ...(relation.endsWith("after") ? { after: true } : {}) } };
   if (isTimeRelation(relation)) return timeCondition(draft, relation);
   if (isColumnRelation(relation)) {
     const than = columnOf(draft.than);
@@ -196,6 +213,9 @@ export function conditionDraft(condition: CaseCondition): ConditionDraft {
   const typed = (value: number | undefined) => value === undefined ? "" : String(value);
   if (kind === "step") return { ...base, about: kind, step, relation: min === undefined && max === undefined ? not ? "not done" : "done" : bounds, min: typed(min), max: typed(max) };
   if (kind === "first" || kind === "last") return { ...base, about: kind, values: [...values], relation: not ? "not" : "is" };
+  if (kind === "repeated") return { ...base, about: kind, relation: not ? "not repeated" : "repeated" };
+  if (kind === "beside") return { ...base, about: condition.after ? "after" : "before", values: [...values], relation: values.length ? not ? "not" : "is" : not ? "empty" : "filled" };
+  if (kind === "alike" || kind === "unlike") return { ...base, about: aboutColumn(key), relation: `${Boolean(not) !== (kind === "unlike") ? "not " : ""}as ${condition.after ? "after" : "before"}` as BesideRelation };
   if (kind === "follows") return { ...base, about: kind, step, other, relation: `${not ? "not " : ""}${condition.directly ? "directly" : "later"}` as ConditionRelation };
   const phase = kind === "phase" ? { name: condition.phase ?? "", steps: values, elsewhere: condition.elsewhere ?? [] } : undefined;
   if (phase && condition.measure !== "time") return { ...newDraft(), about: kind, phase, relation: `${not ? "not " : ""}${condition.measure === "last" ? "ends" : bounded ? "again" : "reached"}` as ConditionRelation };

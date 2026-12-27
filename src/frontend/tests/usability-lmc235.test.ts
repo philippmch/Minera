@@ -226,7 +226,7 @@ describe("in the views", () => {
   });
 
   it("a time that was added, and what follows from it, are no reason why cases take long", () => {
-    expect(timeColumnsOf(ALL)).toEqual({ times: ["Days"], judged: ["Late", "Slow"] });
+    expect(timeColumnsOf(ALL)).toEqual({ times: ["Days"], judged: ["Late", "Slow"], between: [], ways: [] });
     const traces: Trace[] = Array.from({ length: 200 }, (_, index) => {
       const days = index % 4 === 0 ? 20 : 2 + index % 3, region = index % 2 ? "Nord" : "West";
       const at = (day: number) => new Date(Date.UTC(2025, 0, 1 + day)).toISOString();
@@ -234,7 +234,7 @@ describe("in the views", () => {
     }) as unknown as Trace[];
     const told = () => { const columns = attributeBreakdowns([...traces]); return { keys: durationStandOuts(traces, columns, ["Order", "Deliver", "Bill"]).map(({ key }) => key), columns }; };
     expect(told().keys).toContain("Behind");
-    showTimeColumns({ times: ["Lead"], judged: ["Behind"] });
+    showTimeColumns({ times: ["Lead"], judged: ["Behind"], between: [], ways: [] });
     const { keys, columns } = told();
     expect(keys).not.toContain("Behind");
     expect(keys).not.toContain("Lead");

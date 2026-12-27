@@ -310,7 +310,8 @@ const END_HINT = /(^|[^a-z])closed([^a-z]|$)|(^|[^a-z])atd$|(^|[^a-z])(afgerond|
 // Round LM-C7: a plan beside the facts ("Planned End" before "Actual End", "Due date", "Soll-Ende"): the log is what
 // happened, so a planned, scheduled or due time is taken only when no other column reads as dates.
 // Round LM-C101: "CRS_DEP_TIME", the timetable's of US flights. Round LM-C235: "Basic fin. date" and "Eckendtermin" of an SAP order.
-const PLANNED_HINT = /(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|expected|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu|^sched[ .]|^bas(?:ic|\.)?[ _]?(?:start|fin)|^eck(?:start|end)|^g[ls]trp$|^req(?:uired|\.)?[ _](?:start|end)/;
+// Round LM-C239: when an invoice is to be paid or an order is wanted, as other languages say it ("Fälligkeitsdatum", "Gewenste leverdatum", "Förfallodatum", "Échéance").
+const PLANNED_HINT = /(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|expected|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu|^sched[ .]|^bas(?:ic|\.)?[ _]?(?:start|fin)|^eck(?:start|end)|^g[ls]trp$|^req(?:uired|\.)?[ _](?:start|end)|fallig|faellig|gewunscht|wunsch(?:datum|termin|liefer)|gewenste?[ _]|vervaldat|forfall|echeance|scadenza|vencim/;
 // Round LM-C68: names of a kind of happening ("history_type", "Segment Type", "ACTION_CODE"): surer than "name" alone.
 // Round LM-C145: a warehouse's "Work type" beside the "Location" it was done at (Dynamics 365).
 // Round LM-C132: "Encounter Type" beside the "Form" filled in (OpenMRS).
@@ -326,6 +327,8 @@ const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)|^to[ _-](state|status|st
 const TEAM_WORD = /(^|[^a-z])(teams?|crew|gang|squad|department|dept|division|abteilung|arbeitsgruppe|kolonne|schicht|afdeling|ploeg|equipe|service(?![ _-]?(?:desc|name|type|plan|id))|departamento|setor|reparto|ufficio|avdelning|afdeling|avdeling|dzial|отдел)([^a-z]|$)|^(assignment|assigned|support|work|working|user|resolver)?[ _-]?(group|queue)$|^gruppe$|отдел/;
 /** Round LM-C184: the companies that each do some of a case's steps ("provider" of an aircraft's turnaround). One that stays through each case is whose case it is. */
 const COMPANY_WORD = /(^|[^a-z])(?:service[ _-]?)?(?:provider|contractor|subcontractor|carrier|dienstleister|spediteur|prestataire|transporteur|proveedor|transportista|fornitore|leverancier|leverandor|firma|unternehmen|company|empresa|entreprise|societe|azienda|impresa|ditta|bedrijf|foretag|virksomhed|yritys|sirket|spolecnost|ceg)$/;
+/** Round LM-C239: the id of what an entry of an audit log is about. */
+const AUDITED = /^(?:resource|object|target|entity|record|document)[ _-]?(?:id|uuid|guid|key)$/;
 /** Round LM-C165: the hours a shift has ("Früh", "Nachtschicht", "Late shift"), rather than its people ("Schicht A"); and cases that are people themselves. */
 const SHIFT_TIME = /^(?:fruh|spat|nacht|tag|mittel|morning|early|day|late|evening|afternoon|night|matin|apres-midi|soir|nuit|manana|tarde|noche|mattina|pomeriggio|notte|vroeg|laat|dag|avond)(?:[ -]?(?:schicht|dienst|shift|turno|poste|equipe))?$/;
 const PERSON_CASE = /patient|applicant|candidate|bewerber|visitor|besucher|guest|(?:^|[^a-z])gast|customer|kunde|student|passenger|caller/;
@@ -636,7 +639,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C89: with nothing else to go by, an address under an id's name that comes back ("ObjectId" of an audit log: the document).
     // Round LM-C115: nor does a status or what it was before ("from_state" beside the "referenced_id" of Shopware's history, 32 hex digits).
     const likely = (column: ColumnProfile) => !personNamed(column.name) && !(KIND_OF_CASE.test(folded(column.name).trim()) && column.distinct <= 20) && !oldValueColumn(column.name);
-    const repeating = plainly.some(likely) ? plainly : [...plainly, ...texts().filter(column => comesBack(column) && !plainly.includes(column) && caseNamed(column.name))];
+    // Round LM-C239: and beside whoever did it, what an audit log's actions were done to ("resource_id" beside "actor_email" and "action_type" of Cloudflare's).
+    const audited = names.some(surelyStep) ? texts().filter(column => comesBack(column) && !plainly.includes(column) && AUDITED.test(folded(column.name).trim()) && column.filled >= rows.length * 0.8 && column.distinct >= 5 && column.distinct * 1.5 <= column.filled) : [];
+    const repeating = plainly.some(likely) ? [...plainly, ...audited] : [...plainly, ...texts().filter(column => comesBack(column) && !plainly.includes(column) && caseNamed(column.name))];
     // Round LM-C84: a row without a case is no event, so a column most rows leave empty is none unless it is named so.
     const most = Math.max(...repeating.map(column => column.filled));
     // Round LM-C88: under a subject's name or with numbered values, ahead of columns that say nothing, never of an id's.
@@ -813,7 +818,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   if (!guess.resourceColumn) {
     // Only a column named like a person or role: a department or a product column looks the same by its values.
     // Round LM-C197: "Con perito" with "sì" and "no" says whether there was one, not who.
-    const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && (personNamed(column.name) || dutchWho(names, column.name) || SERVANT.test(folded(column.name).trim()) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean))) && !rows.every(row => { const value = (row[column.index] ?? "").trim(); return !value || SAID_YES.test(value); }) && !kindsOfCustomers(column.name, rows.map(row => row[column.index] ?? "")));
+    // Round LM-C239: nor is the address they came from ("actor_ip").
+    const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && !rows.every(row => { const value = (row[column.index] ?? "").trim(); return !value || IP_ADDRESS.test(value); }) && (personNamed(column.name) || dutchWho(names, column.name) || SERVANT.test(folded(column.name).trim()) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean))) && !rows.every(row => { const value = (row[column.index] ?? "").trim(); return !value || SAID_YES.test(value); }) && !kindsOfCustomers(column.name, rows.map(row => row[column.index] ?? "")));
     // Round LM-C68: who did each step before who the case belongs to; else a number that stands for a person.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
     const doer = (column: ColumnProfile) => Number(hinted(column.name, DOER_HINT) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)));
@@ -1041,6 +1047,13 @@ function saysAll(rows: readonly string[][], index: number, other: number): boole
   for (const row of rows) { const value = (row[index] ?? "").trim(), beside = (row[other] ?? "").trim(), counts = pairs.get(value) ?? new Map<string, number>(); counts.set(beside, (counts.get(beside) ?? 0) + 1); pairs.set(value, counts); }
   return [...pairs.values()].every(counts => { const all = [...counts.values()]; return Math.max(...all) >= 0.9 * all.reduce((sum, count) => sum + count, 0); });
 }
+/** Whether three rows in four say the same in a column. */
+function mostlyOne(rows: readonly string[][], index: number): boolean {
+  const counts = new Map<string, number>();
+  for (const row of rows) { const value = (row[index] ?? "").trim(); counts.set(value, (counts.get(value) ?? 0) + 1); }
+  return Math.max(...counts.values()) >= 0.75 * rows.length;
+}
+
 /**
  * Round LM-C95: the column of kinds ("Payment", "Refund", "Withdrawal") beside a status that says the same on three rows
  * in four, where the kinds change within the cases more often than the status does. A ticket's "Type" stays the same
@@ -1048,15 +1061,17 @@ function saysAll(rows: readonly string[][], index: number, other: number): boole
  */
 export function kindBeside(names: readonly string[], rows: readonly string[][], status: number, caseIndex: number): string | undefined {
   if (rows.length < 10 || caseIndex < 0) return undefined;
+  // Round LM-C239: "Completed" at nearly every stop of a tour ("Stop Status") says less than which one it was ("Stop Name").
+  const of = /^(\S.*?)[ _-]?(?:status|state)$/.exec(folded(names[status] ?? "").trim())?.[1];
+  const itself = of === undefined || !mostlyOne(rows, status) ? -1 : names.findIndex((name) => [of, `${of}name`, `${of}title`].includes(folded(name).trim().replace(/[ _-](?=name$|title$)/, "")));
+  if (itself >= 0 && itself !== caseIndex && new Set(rows.map(row => row[itself] ?? "")).size <= rows.length * 0.5 && movesOf(rows, itself, caseIndex) > 2 * movesOf(rows, status, caseIndex)) return names[itself];
   if (!STATUS_NAME.test(folded(names[status] ?? ""))) {
     // Round LM-C219: what a service sends whenever something happens names it ("invoice.finalized", "invoice.payment_failed"); the status
     // within what it is about ("data.object.status") stays "open" through both. Unless the status says more: a dispute is closed "won" or "lost".
     const event = STATUS_NAME.test(folded(names[status] ?? "").replace(/^.*\./, "")) ? names.findIndex((name, index) => index !== status && index !== caseIndex && /^(?:(?:event|webhook)[ _.]?)?(?:type|name|topic|event)$/.test(folded(name).trim()) && namesEvents(rows, index)) : -1;
     return event >= 0 && movesOf(rows, event, caseIndex) > movesOf(rows, status, caseIndex) && saysAll(rows, event, status) ? names[event] : undefined;
   }
-  const counts = new Map<string, number>();
-  for (const row of rows) { const value = (row[status] ?? "").trim(); counts.set(value, (counts.get(value) ?? 0) + 1); }
-  if (Math.max(...counts.values()) < 0.75 * rows.length) return undefined;
+  if (!mostlyOne(rows, status)) return undefined;
   const moves = (index: number) => movesOf(rows, index, caseIndex);
   const own = moves(status);
   return names.find((name, index) => index !== status && index !== caseIndex && KIND_NAME.test(folded(name)) && new Set(rows.map(row => row[index] ?? "")).size <= rows.length * 0.5 && moves(index) > 2 * own);
@@ -1137,6 +1152,9 @@ export function doerBeside(names: readonly string[], rows: readonly string[][], 
   if (by >= 0 && by !== who && caseIndex >= 0 && !Object.values(roles).includes(names[by]) && (who < 0 || caseLevelDate(rows, caseIndex, who)) && !caseLevelDate(rows, caseIndex, by) && rows.filter(row => (row[by] ?? "").trim()).length >= rows.length * 0.5) return names[by];
   const done = who < 0 || !GIVEN_TO.test(folded(resourceColumn!).trim()) ? -1 : names.findIndex(name => DONE_BY.test(folded(name).trim()));
   if (done >= 0 && !Object.values(roles).includes(names[done]) && rows.filter(row => (row[done] ?? "").trim()).length >= rows.length * 0.5) return names[done];
+  // Round LM-C239: a result entered on "Tested On" is by whoever is named under "Tested By", not by whom the test was given to.
+  const when = /^(?!(?:sys[ _])?(?:updated|modified|changed|edited|created))(\w+ed)[ _-]?(?:on|at|date|time)$/.exec(folded(roles.timestampColumn ?? "").trim())?.[1], did = !when || who < 0 || !GIVEN_TO.test(folded(resourceColumn!).trim()) ? -1 : names.findIndex(name => new RegExp(`^${when}[ _-]?by$`).test(folded(name).trim()));
+  if (did >= 0 && !Object.values(roles).includes(names[did]) && rows.filter(row => (row[did] ?? "").trim()).length >= rows.length * 0.5) return names[did];
   // Round LM-C138: the "Resource" of a workshop's plan is a bench or a machine, and who works at it the "Operator" beside it.
   if (who >= 0 && /^resource$/.test(folded(resourceColumn!).trim())) {
     const texts = (index: number) => rows.map(row => (row[index] ?? "").trim()).filter(Boolean), hand = names.findIndex(name => /^(?:operator|worker|employee|technician)(?:[ _]?name)?$/.test(folded(name).trim()));

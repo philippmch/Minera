@@ -1,6 +1,6 @@
 // Round LM-C235: a column of added-columns.ts while it is put together.
 import { bareColumn, type AddedColumn, type ColumnTerm, type TermSign, type WhichValue } from "./added-columns";
-import type { CaseCondition, CaseMoment } from "./case-conditions";
+import { besideMoment, type CaseCondition, type CaseMoment } from "./case-conditions";
 import { aboutColumn, columnOf, conditionDraft, draftCondition, newDraft, thanStep, type ConditionDraft, type DraftSchedule } from "./condition-drafts";
 import { isWorkingUnit, type DurationUnit } from "./duration-units";
 
@@ -20,14 +20,15 @@ const STEP_EXAMPLES: Partial<Record<ColumnChoice, string>> = {
   yes: "whether something is true of a step, such as done by a robot",
   groups: "a name for each kind of step, such as the team of whoever did it",
   bands: "such as small, medium and large bookings",
-  time: "from a date to the step, such as due to done",
-  number: "such as price times quantity",
+  time: "such as since the step before, or from its due date",
+  number: "such as price times quantity, or how often it was done so far",
+  taken: "such as who did it, which step it was, or its status",
 };
-export const columnChoices = (each: boolean): readonly [ColumnChoice, string, string][] => each ? COLUMN_CHOICES.flatMap(([choice, label]) => STEP_EXAMPLES[choice] ? [[choice, label, STEP_EXAMPLES[choice]!]] : []) : COLUMN_CHOICES;
+export const columnChoices = (each: boolean): readonly [ColumnChoice, string, string][] => each ? COLUMN_CHOICES.flatMap(([choice, label]) => STEP_EXAMPLES[choice] ? [[choice, choice === "taken" ? "What the step before or after says" : label, STEP_EXAMPLES[choice]!]] : []) : COLUMN_CHOICES;
 
 export interface RuleDraft { value: string; lines: ConditionDraft[][] }
 
-/** `what`: "column:" and a key, "distinct:" and a key, "times", "events", "time" or "constant". */
+/** `what`: "column:" and a key, "distinct:" and a key, "times", "events", "time", "constant", "turn" or "place". */
 export interface TermDraft { sign: TermSign; what: string; step: string; which: WhichValue; from: string; to: string; unit: DurationUnit; number: string }
 
 export interface ColumnDraft {
@@ -43,15 +44,17 @@ export interface ColumnDraft {
   key: string;
   step: string;
   first: boolean;
+  /** Round LM-C239: the step beside each one that `key` is taken from. */
+  beside: "before" | "after";
 }
 
 export const newTerm = (sign: TermSign = "+", what = ""): TermDraft => ({ sign, what, step: "", which: "last", from: "", to: "", unit: "days", number: "" });
 
 export function newColumnDraft(choice: ColumnChoice = "yes", name = "", each = false): ColumnDraft {
   return {
-    name, each, choice, otherwise: choice === "yes" ? "No" : "", bandsOf: "", limits: "", key: "", step: "", first: false,
+    name, each, choice, otherwise: choice === "yes" ? "No" : "", bandsOf: "", limits: "", key: "", step: "", first: false, beside: "before",
     rules: [{ value: choice === "yes" ? "Yes" : "", lines: [[newDraft()]] }],
-    terms: choice === "time" ? [{ ...newTerm("+", "time"), ...(each ? { to: "start" } : {}) }] : [newTerm(), newTerm("-")],
+    terms: choice === "time" ? [{ ...newTerm("+", "time"), ...(each ? { from: "before", to: "start" } : {}) }] : [newTerm(), newTerm("-")],
   };
 }
 
@@ -72,7 +75,7 @@ const momentOf = (text: string): CaseMoment | null => {
   const column = columnOf(text);
   if (column !== null) return { kind: "column", name: column };
   if (text.startsWith("step:")) return { kind: "step", name: text.slice(5) };
-  return text === "start" || text === "end" ? { kind: text } : null;
+  return text === "start" || text === "end" || besideMoment(text) ? { kind: text as CaseMoment["kind"] } : null;
 };
 const momentText = (of: CaseMoment | undefined): string => of?.kind === "column" ? aboutColumn(of.name ?? "") : of?.kind === "step" ? thanStep(of.name ?? "") : of?.kind ?? "";
 
@@ -84,6 +87,7 @@ function termOf(draft: TermDraft, schedule: DraftSchedule): ColumnTerm | { lacks
   if (!what) return { lacks: "choose what to reckon with" };
   if (key !== null) return { sign, kind: "value", key, ...at, ...(draft.which !== "last" ? { which: draft.which } : {}) };
   if (what.startsWith("distinct:")) return { sign, kind: "distinct", key: what.slice(9), ...at };
+  if (what === "turn" || what === "place") return { sign, kind: what };
   if (what === "events") return { sign, kind: "times" };
   if (what === "times") return step ? { sign, kind: "times", step } : { lacks: "pick the step" };
   if (what === "constant") return NUMBER.test(draft.number.trim()) ? { sign, kind: "constant", number: Number(draft.number) } : { lacks: "type a number" };
@@ -104,6 +108,7 @@ export function draftColumn(draft: ColumnDraft, schedule: DraftSchedule): { colu
 
 function columnRead(draft: ColumnDraft, schedule: DraftSchedule): { column: AddedColumn } | { lacks: string } {
   const name = draft.name.trim(), { choice } = draft;
+  if (choice === "taken" && draft.each) return draft.key ? { column: { name, kind: "taken", key: draft.key, beside: draft.beside } } : { lacks: "pick what it says" };
   if (choice === "taken") return draft.key ? { column: { name, kind: "taken", key: draft.key, ...(draft.step ? { step: draft.step } : {}), ...(draft.first ? { first: true } : {}) } } : { lacks: "pick the column" };
   if (choice === "bands") {
     if (!draft.bandsOf) return { lacks: "pick the column" };
@@ -151,22 +156,37 @@ export function columnDraft(column: AddedColumn): ColumnDraft {
 
 function draftOf(column: AddedColumn): ColumnDraft {
   const { name, kind, rules = [], otherwise = "", terms = [] } = column;
-  if (kind === "taken") return { ...newColumnDraft("taken", name), key: column.key ?? "", step: column.step ?? "", first: Boolean(column.first) };
+  if (kind === "taken") return { ...newColumnDraft("taken", name), key: column.key ?? "", step: column.step ?? "", first: Boolean(column.first), beside: column.beside ?? "before" };
   if (kind === "number") return { ...newColumnDraft(terms.length === 1 && terms[0].kind === "time" && terms[0].sign === "+" ? "time" : "number", name), terms: terms.map(termDraft) };
   const key = rules[0]?.when[0]?.[0]?.key, limits = rules.flatMap(({ when }) => when.length === 1 && when[0].length === 1 && when[0][0].kind === "number" && when[0][0].min !== undefined ? [when[0][0].min] : []).sort((a, b) => a - b);
   if (key && !otherwise && limits.length && JSON.stringify(bandRules(key, limits)) === JSON.stringify(rules)) return { ...newColumnDraft("bands", name), bandsOf: key, limits: limits.join("; ") };
-  return { ...newColumnDraft(rules.length === 1 && otherwise ? "yes" : "groups", name), otherwise, rules: rules.map(({ value, when }) => ({ value, lines: when.map((line) => line.map(conditionDraft)) })) };
+  return { ...newColumnDraft(rules.length === 1 && (otherwise === "No" || rules[0].value === "Yes") ? "yes" : "groups", name), otherwise, rules: rules.map(({ value, when }) => ({ value, lines: when.map((line) => line.map(conditionDraft)) })) };
 }
+
+/** The times between a step and those beside it, by the moments they run from and to. */
+const BESIDE_TIMES: Record<string, string> = { "before start": "Since the step before", "start after": "Until the step after", "opening start": "Since the case began", "start closing": "Until the case ends" };
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** A name for a column nobody has named yet, from what it holds. */
 export function suggestedName(column: AddedColumn): string {
   const { kind, rules = [], terms = [], key = "", step } = column, bare = (own: string | undefined) => own === "org:resource" ? "Person" : bareColumn(own ?? "");
+  if (column.beside) return key === "concept:name" ? column.beside === "before" ? "Step before" : "Next step" : `${bare(key)} at the step ${column.beside}`;
   if (kind === "taken") return step ? `${bare(key)} at ${step}` : `Last ${bare(key)}`;
   if (kind === "number") {
-    const [first, second] = terms, words = (of: CaseMoment | undefined) => column.each && of?.kind === "start" ? "Step" : of?.kind === "start" ? "Start" : of?.kind === "end" ? "End" : bareColumn(of?.name ?? "");
+    const [first, second] = terms, words = (of: CaseMoment | undefined) => column.each && of?.kind === "start" ? "Step" : of?.kind === "start" ? "Start" : of?.kind === "end" ? "End" : besideMoment(of?.kind) ? sentence(besideMoment(of?.kind)!) : bareColumn(of?.name ?? "");
+    const span = terms.length === 1 && first.kind === "time" && BESIDE_TIMES[`${first.from?.kind} ${first.to?.kind}`];
+    if (span) return `${span} (${first.unitName ?? "days"})`;
+    if (terms.length === 1 && first.kind === "turn") return "Times done so far";
+    if (terms.length === 1 && first.kind === "place") return "Place in the case";
+    if (terms.length === 2 && first.kind === "value" && second.kind === "value" && second.sign === "-" && first.key === second.key && second.which === "before") return `Change of ${bare(first.key)}`;
     if (terms.length === 1 && first.kind === "time") return `${words(first.from)} to ${words(first.to)} (${first.unitName ?? "days"})`;
     if (terms.length === 2 && first.kind === "value" && second.kind === "value") return `${bare(first.key)} ${second.sign === "-" ? "less" : second.sign === "/" ? "per" : second.sign === "*" ? "times" : "and"} ${bare(second.key)}`;
     return "";
+  }
+  if (rules.length === 1 && rules[0].when.length === 1 && rules[0].when[0].length === 1) {
+    const { kind: asked, not, key: own } = rules[0].when[0][0];
+    if (asked === "repeated") return not ? "First time" : "Done again";
+    if ((asked === "alike" || asked === "unlike") && own === "org:resource" && !rules[0].when[0][0].after) return asked === "unlike" ? "Handed over" : "Same person as before";
   }
   const [only] = rules, condition = only?.when.length === 1 && only.when[0].length === 1 ? only.when[0][0] : null;
   if (column.otherwise === undefined && condition?.kind === "number") return `${bare(condition.key)} band`;

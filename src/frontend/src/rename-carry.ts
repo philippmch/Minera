@@ -82,7 +82,7 @@ export function filtersWithRenames<T extends FilterOptions>(filters: T, next: Re
     if (first === null || second === null) return null;
     const moment = momentFollows(condition.moment), against = momentFollows(condition.against);
     if (moment === null || against === null) return null;
-    const follower = condition.kind === "first" || condition.kind === "last" || condition.kind === "phase" ? step : condition.kind === "value" ? inColumn(condition.key) : null;
+    const follower = condition.kind === "first" || condition.kind === "last" || condition.kind === "phase" || condition.kind === "beside" ? step : condition.kind === "value" ? inColumn(condition.key) : null;
     return { ...condition, ...(first ? { step: first } : {}), ...(second ? { other: second } : {}), ...(moment ? { moment } : {}), ...(against ? { against } : {}), ...(follower && condition.values ? { values: list(condition.values, follower) } : {}), ...(condition.elsewhere ? { elsewhere: list(condition.elsewhere, step) } : {}) };
   };
   if (filters.addedColumns?.length) {

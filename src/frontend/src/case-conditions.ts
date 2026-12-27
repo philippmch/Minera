@@ -10,12 +10,16 @@
 //
 // Round LM-C237: and the phases of the process (phases.ts): how long a case is in one, whether it comes to it, comes
 // back to it, or ends in it.
+//
+// Round LM-C239: a column that has a value for every step (added-columns.ts) can ask about the steps beside one: which is
+// done right before or after it, whether the same person did it, whether the step was done before in the case.
 
-export type CaseConditionKind = "step" | "value" | "text" | "blank" | "number" | "duration" | "span" | "first" | "last" | "follows" | "gap" | "difference" | "same" | "differ" | "distinct" | "phase";
+export type CaseConditionKind = "step" | "value" | "text" | "blank" | "number" | "duration" | "span" | "first" | "last" | "follows" | "gap" | "difference" | "same" | "differ" | "distinct" | "phase" | "beside" | "alike" | "unlike" | "repeated";
 
-/** A moment of a case: the date in a column, when a step was done (the last time), its start or end, or a date of the calendar ("2025-03-01"). */
+/** A moment of a case: the date in a column, when a step was done (the last time), its start or end, or a date of the calendar ("2025-03-01").
+ * Of a step by itself "start" is when it is done; "before" and "after" are the steps right beside it, "opening" and "closing" the first and last of its case. */
 export interface CaseMoment {
-  kind: "column" | "step" | "start" | "end" | "date";
+  kind: "column" | "step" | "start" | "end" | "date" | "before" | "after" | "opening" | "closing";
   /** The column, the step or the date. */
   name?: string;
 }
@@ -54,7 +58,13 @@ export interface CaseCondition {
   elsewhere?: string[];
   /** "phase": how often the case comes to it (at all without bounds), how long it is in it, or whether it is in it at its last step. */
   measure?: "visits" | "time" | "last";
+  /** Of a step by itself, "beside" (the step beside it is one of `values`, or there is one), "alike" and "unlike" (`key` says the same there, or something else): the step after it, not the one before. */
+  after?: boolean;
 }
+
+/** The moments that only a step by itself has. */
+export const BESIDE_MOMENTS = { before: "the step before", after: "the step after", opening: "the start of the case", closing: "the end of the case" } as const;
+export const besideMoment = (kind: string | undefined): string | undefined => Object.hasOwn(BESIDE_MOMENTS, kind ?? "") ? BESIDE_MOMENTS[kind as keyof typeof BESIDE_MOMENTS] : undefined;
 
 const momentCells = (moment: CaseMoment | undefined): string[] => [moment?.kind ?? "", moment?.name ?? ""];
 
@@ -75,7 +85,9 @@ export function caseConditionRows(lines: readonly (readonly CaseCondition[])[]):
                       : kind === "same" || kind === "differ" ? [key, step, condition.otherKey ?? "", other]
                         : kind === "distinct" ? [key, step, ...bounds]
                           : kind === "phase" ? [condition.measure ?? "visits", ...bounds, condition.workingSlots ?? "", condition.startColumn ?? "", condition.startDayFirst ? "true" : "", String(values.length), ...values, ...condition.elsewhere ?? []]
-                            : values;
+                            : kind === "beside" ? [condition.after ? "after" : "before", ...values]
+                              : kind === "alike" || kind === "unlike" ? [key, condition.after ? "after" : "before"]
+                                : kind === "repeated" ? [] : values;
     return [String(at + 1), condition.not ? "not" : "is", kind, ...rest];
   }));
 }
@@ -85,7 +97,7 @@ export const countsFromStarts = ({ kind, measure }: CaseCondition): boolean => k
 
 /** The steps a condition names. A phase does without one of its steps: it is not about them. */
 export const conditionSteps = (condition: CaseCondition): string[] =>
-  [condition.step, condition.other, ...[condition.moment, condition.against].map((moment) => moment?.kind === "step" ? moment.name : undefined), ...(condition.kind === "first" || condition.kind === "last" ? condition.values ?? [] : [])].filter((name): name is string => Boolean(name));
+  [condition.step, condition.other, ...[condition.moment, condition.against].map((moment) => moment?.kind === "step" ? moment.name : undefined), ...(condition.kind === "first" || condition.kind === "last" || condition.kind === "beside" ? condition.values ?? [] : [])].filter((name): name is string => Boolean(name));
 
 /** The columns the lines are about. */
 export const conditionColumns = (lines: readonly (readonly CaseCondition[])[] | undefined): string[] =>

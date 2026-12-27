@@ -236,6 +236,13 @@ struct CaseMoment {
     end,
     // `name` itself, a written date.
     date,
+    // Round LM-C239, of a column of steps only (OwnColumn::each_step): the
+    // steps right before and right after the one looked at, and the first and
+    // the last of its case.
+    before,
+    after,
+    opening,
+    closing,
   };
   Kind kind = Kind::column;
   std::string name;
@@ -290,6 +297,16 @@ struct CaseCondition {
     // which a case is in from its first step there until one of `elsewhere`
     // (the steps of the other phases): see `phase_measure`.
     phase,
+    // Round LM-C239, of a column of steps only: the step right before the one
+    // looked at (`after`: right after) is one of `values`; without values there
+    // is one at all.
+    beside,
+    // `key` has the same value there as here, or another one; not met by a
+    // step that lacks either.
+    alike,
+    unlike,
+    // The step was done in the case before.
+    repeated,
   };
   enum class PhaseMeasure {
     // The case comes to it `min` to `max` times (at all without bounds).
@@ -322,6 +339,8 @@ struct CaseCondition {
   CaseMoment against;
   PhaseMeasure phase_measure = PhaseMeasure::visits;
   std::vector<std::string> elsewhere;
+  // `beside`, `alike` and `unlike`: the step after, not the one before.
+  bool after = false;
 };
 
 // Round LM-C235: a column the reader adds to the log, worked out for each case
@@ -347,8 +366,15 @@ struct OwnColumn {
       time,
       // `number` itself.
       constant,
+      // Round LM-C239, of a column of steps only: the how-manieth time the
+      // step is done in its case (1 the first), and the how-manieth of all the
+      // case's steps it is.
+      turn,
+      place,
     };
-    enum class Which { last, first, sum, mean, least, largest };
+    // `before` and `after`: the one of the step right before or after, of a
+    // column of steps only.
+    enum class Which { last, first, sum, mean, least, largest, before, after };
     char sign = '+';  // + - * /
     Kind kind = Kind::value;
     std::string key;
@@ -373,15 +399,21 @@ struct OwnColumn {
     rules,
     // The number the `terms` come to; none for a case that lacks one of them.
     number,
-    // The value of `key` on `step` (the case's when empty), the last or first.
+    // The value of `key` on `step` (the case's when empty), the last or first;
+    // of a column of steps the one of the step `beside` it.
     taken,
   };
+  enum class Beside { none, before, after };
   std::string name;
   Kind kind = Kind::rules;
   // Round LM-C238: worked out for every step by itself, as if it were the
   // only one of its case, and added to the step and not to the case (the team
   // of whoever did it, price times quantity). The case's own columns can be
   // asked about, a moment `start` or `end` is the step's time.
+  // Round LM-C239: it can look at the steps beside it in the case, in the
+  // log's order. Where steps are recorded with their start and their completion
+  // the two are one step: the one before is the last one completed before it
+  // began, the one after the next to begin once it was completed.
   bool each_step = false;
   std::vector<Rule> rules;
   std::string otherwise;
@@ -389,6 +421,7 @@ struct OwnColumn {
   std::string key;
   std::string step;
   bool first = false;
+  Beside beside = Beside::none;
 };
 
 struct LogFilterOptions {
@@ -759,14 +792,20 @@ struct LogFilterOptions {
 [[nodiscard]] std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& options);
 
 // Round LM-C233: a test of one case by one condition. Throws
-// std::invalid_argument for a condition that lacks what its kind needs.
+// std::invalid_argument for a condition that lacks what its kind needs, and
+// for one that only a step can be asked (looks_beside).
 [[nodiscard]] std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condition);
+
+// Round LM-C239: whether a condition, or a column, is about the steps beside
+// the one looked at.
+[[nodiscard]] bool looks_beside(const CaseCondition& condition);
+[[nodiscard]] bool looks_beside(const OwnColumn& column);
 
 // Round LM-C235: the value `column` has for a case, as the attribute it adds
 // (its key the column's name); nullopt where it has none. Throws
 // std::invalid_argument for a column that lacks what its kind needs. One of
 // `each_step` is asked with a case of that step alone (see
-// each_step_alone).
+// each_step_alone); what it asks of the steps beside it has no answer then.
 [[nodiscard]] std::function<std::optional<EventAttribute>(const Trace&)> own_column_value(const OwnColumn& column);
 
 // Round LM-C238: calls `each` for every event of `trace` with the case as if

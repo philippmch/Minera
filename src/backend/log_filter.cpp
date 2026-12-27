@@ -482,22 +482,29 @@ bool within_bounds(double value, const std::optional<double>& min, const std::op
   return (!min || value >= *min) && (!max || value <= *max);
 }
 
-std::vector<std::vector<std::function<bool(const Trace&)>>> case_condition_tests(
-    const std::vector<std::vector<CaseCondition>>& groups) {
-  std::vector<std::vector<std::function<bool(const Trace&)>>> tests;
+template <typename Test, typename Made>
+std::vector<std::vector<Test>> condition_tests(const std::vector<std::vector<CaseCondition>>& groups, const Made& made) {
+  std::vector<std::vector<Test>> tests;
   tests.reserve(groups.size());
   for (const auto& group : groups) {
     if (group.empty()) throw std::invalid_argument("case conditions: a group needs a condition");
     auto& row = tests.emplace_back();
-    for (const auto& condition : group) row.push_back(case_condition_test(condition));
+    for (const auto& condition : group) row.push_back(made(condition));
   }
   return tests;
 }
 
-bool meets_case_conditions(const Trace& trace,
-                           const std::vector<std::vector<std::function<bool(const Trace&)>>>& groups) {
+std::vector<std::vector<std::function<bool(const Trace&)>>> case_condition_tests(
+    const std::vector<std::vector<CaseCondition>>& groups) {
+  return condition_tests<std::function<bool(const Trace&)>>(groups, case_condition_test);
+}
+
+// Whether one test of each group holds for `about` (a case, or a step with
+// those beside it).
+template <typename Tests, typename... About>
+bool meets_case_conditions(const Tests& groups, const About&... about) {
   return std::all_of(groups.begin(), groups.end(), [&](const auto& group) {
-    return std::any_of(group.begin(), group.end(), [&](const auto& test) { return test(trace); });
+    return std::any_of(group.begin(), group.end(), [&](const auto& test) { return test(about...); });
   });
 }
 
@@ -2389,7 +2396,7 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
     }
     if (!meets_conditions(projected, conditions)) continue;
     if (!meets_step_span(projected, options.step_span)) continue;
-    if (!meets_case_conditions(projected, case_conditions)) continue;
+    if (!meets_case_conditions(case_conditions, projected)) continue;
 
     if (!options.rework_activity.empty()) {
       std::uint64_t occurrences = 0;
@@ -2618,8 +2625,29 @@ bool same_value(const std::string& a, const std::string& b) {
   return first && second && *first == *second;
 }
 
+// Round LM-C239: where a step stands among the steps of its case, for a column
+// of steps (see OwnColumn::each_step).
+struct StepsBeside {
+  const Event* before = nullptr;
+  const Event* after = nullptr;
+  const Event* opening = nullptr;
+  const Event* closing = nullptr;
+  std::size_t turn = 0;   // the how-manieth time it is done
+  std::size_t place = 0;  // the how-manieth step of the case it is
+};
+
+bool of_steps_beside(const CaseMoment& moment) {
+  using Kind = CaseMoment::Kind;
+  return moment.kind == Kind::before || moment.kind == Kind::after || moment.kind == Kind::opening ||
+         moment.kind == Kind::closing;
+}
+
 // The event a moment is the time of; none for a column's date or a given one.
-const Event* event_of_moment(const Trace& trace, const CaseMoment& moment) {
+const Event* event_of_moment(const Trace& trace, const CaseMoment& moment, const StepsBeside& beside = {}) {
+  if (moment.kind == CaseMoment::Kind::before) return beside.before;
+  if (moment.kind == CaseMoment::Kind::after) return beside.after;
+  if (moment.kind == CaseMoment::Kind::opening) return beside.opening;
+  if (moment.kind == CaseMoment::Kind::closing) return beside.closing;
   if (trace.events.empty()) return nullptr;
   if (moment.kind == CaseMoment::Kind::start) return &trace.events.front();
   if (moment.kind == CaseMoment::Kind::end) return &trace.events.back();
@@ -2657,6 +2685,97 @@ std::optional<WrittenMoment> moment_of(const Trace& trace, const CaseMoment& mom
   const auto point = clock_point(*at);
   return WrittenMoment{point.wall, point.wall, point.instant};
 }
+
+// The seconds from one moment to another, less than 0 where it comes first;
+// none for a case, or a step, that lacks either.
+std::optional<double> seconds_from(const Trace& trace, const CaseMoment& from, const CaseMoment& to,
+                                   const std::optional<WrittenMoment>& given, const StepsBeside& beside) {
+  const auto* at_from = event_of_moment(trace, from, beside);
+  const auto* at_to = event_of_moment(trace, to, beside);
+  // A column's date is read where the other moment is, but for a step beside
+  // the one looked at: the date is the step's own.
+  const auto first = moment_of(trace, from, at_from, of_steps_beside(to) ? nullptr : at_to, given);
+  if (!first) return std::nullopt;
+  const auto second = moment_of(trace, to, at_to, of_steps_beside(from) ? nullptr : at_from, given);
+  if (!second) return std::nullopt;
+  return seconds_after(*second, *first);
+}
+
+// What is asked of a step with those beside it; of a case without them.
+using StepTest = std::function<bool(const Trace&, const StepsBeside&)>;
+using StepNumber = std::function<std::optional<double>(const Trace&, const StepsBeside&)>;
+using StepCell = std::function<std::optional<EventAttribute>(const Trace&, const StepsBeside&)>;
+StepTest step_condition_test(const CaseCondition& condition);
+
+// Where every step of a case stands among the others, by their place in the
+// log. The start and the completion of a step are the same one.
+struct StepOrder {
+  static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+  struct Place {
+    std::size_t before = kNone, after = kNone, turn = 1, place = 1;
+  };
+  std::vector<Place> places;  // one per event
+
+  explicit StepOrder(const Trace& trace) : places(trace.events.size()) {
+    const auto count = trace.events.size();
+    enum class Mark { start, complete, other };
+    std::vector<Mark> marks(count, Mark::complete);
+    bool starts = false, completes = false;
+    for (std::size_t e = 0; e < count; ++e) {
+      if (trace.events[e].lifecycle.empty()) continue;
+      const auto lifecycle = lower_text(trace.events[e].lifecycle);
+      marks[e] = lifecycle == "start" ? Mark::start : lifecycle == "complete" ? Mark::complete : Mark::other;
+      starts = starts || marks[e] == Mark::start;
+      completes = completes || marks[e] == Mark::complete;
+    }
+    std::unordered_map<std::string_view, std::size_t> turns;
+    if (!starts || !completes) {
+      for (std::size_t e = 0; e < count; ++e)
+        places[e] = {e ? e - 1 : kNone, e + 1 < count ? e + 1 : kNone, ++turns[trace.events[e].activity], e + 1};
+      return;
+    }
+    // The event each step begins and ends with; where neither is told (it was
+    // assigned, or paused) the step is the one under way.
+    struct Span {
+      std::size_t begin, end, before, turn;
+      bool started;
+    };
+    std::vector<Span> steps;
+    std::vector<std::size_t> step_of(count);
+    std::unordered_map<std::string_view, std::deque<std::size_t>> open;
+    std::size_t completed = kNone;
+    for (std::size_t e = 0; e < count; ++e) {
+      const std::string_view activity = trace.events[e].activity;
+      auto& under_way = open[activity];
+      // One that was only assigned begins with its start.
+      const auto own = marks[e] != Mark::start ? under_way.begin() : std::find_if(under_way.begin(), under_way.end(), [&](std::size_t step) { return !steps[step].started; });
+      if (own == under_way.end()) {
+        steps.push_back({e, e, completed, ++turns[activity], marks[e] == Mark::start});
+        if (marks[e] != Mark::complete) under_way.push_back(steps.size() - 1);
+        step_of[e] = steps.size() - 1;
+      } else {
+        step_of[e] = *own;
+        steps[step_of[e]].end = e;
+        steps[step_of[e]].started = steps[step_of[e]].started || marks[e] == Mark::start;
+        if (marks[e] == Mark::complete) under_way.pop_front();
+      }
+      if (marks[e] == Mark::complete) completed = e;
+    }
+    std::vector<std::size_t> next(count + 1, kNone);  // the first event from here on that a step begins with
+    for (std::size_t e = count; e-- > 0;) next[e] = steps[step_of[e]].begin == e ? e : next[e + 1];
+    for (std::size_t e = 0; e < count; ++e) {
+      const auto& step = steps[step_of[e]];
+      places[e] = {step.before, next[step.end + 1], step.turn, step_of[e] + 1};
+    }
+  }
+
+  // Those beside the step at `at`, which stands in `alone` for now.
+  StepsBeside beside(const std::vector<Event>& events, const Event& alone, std::size_t at) const {
+    const auto event = [&](std::size_t e) { return e == kNone ? nullptr : e == at ? &alone : &events[e]; };
+    const auto& own = places[at];
+    return {event(own.before), event(own.after), event(0), event(events.size() - 1), own.turn, own.place};
+  }
+};
 
 // Whether the dates of a column are written day first ("31/12/2024"): some
 // first number is past 12. A column of other dates is not read to its end.
@@ -2851,7 +2970,22 @@ PhaseStay phase_stay(const Trace& trace, const CaseCondition& condition,
 
 }  // namespace
 
+bool looks_beside(const CaseCondition& condition) {
+  using Kind = CaseCondition::Kind;
+  return condition.kind == Kind::beside || condition.kind == Kind::alike || condition.kind == Kind::unlike ||
+         condition.kind == Kind::repeated ||
+         (condition.kind == Kind::gap && (of_steps_beside(condition.moment) || of_steps_beside(condition.against)));
+}
+
 std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condition) {
+  if (looks_beside(condition))
+    throw std::invalid_argument("case condition: only a step can be asked about the steps beside it");
+  return [test = step_condition_test(condition)](const Trace& trace) { return test(trace, {}); };
+}
+
+namespace {
+
+StepTest step_condition_test(const CaseCondition& condition) {
   using Kind = CaseCondition::Kind;
   const auto refuse = [](const std::string& why) -> std::invalid_argument {
     return std::invalid_argument("case condition: " + why);
@@ -2891,36 +3025,37 @@ std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condi
     }
     return false;
   };
-  std::function<bool(const Trace&)> test;
+  // Most ask the case, or the step by itself; those of LM-C239 the steps beside it too.
+  StepTest test;
   switch (condition.kind) {
     case Kind::step:
-      test = [step = condition.step, min = condition.min, max = condition.max](const Trace& trace) {
+      test = [step = condition.step, min = condition.min, max = condition.max](const Trace& trace, const StepsBeside&) {
         const auto times = static_cast<double>(times_done(trace, step));
         // "Is done" where no number is asked for.
         return min || max ? within_bounds(times, min, max) : times > 0;
       };
       break;
     case Kind::value:
-      test = [some_cell, values = to_set(condition.values)](const Trace& trace) {
+      test = [some_cell, values = to_set(condition.values)](const Trace& trace, const StepsBeside&) {
         return some_cell(trace, [&](const std::string& cell) { return values.find(cell) != values.end(); });
       };
       break;
     case Kind::text: {
       if (condition.values.size() != 1 || condition.values.front().empty()) throw refuse("a text is needed");
-      test = [some_cell, text = lower_text(condition.values.front())](const Trace& trace) {
+      test = [some_cell, text = lower_text(condition.values.front())](const Trace& trace, const StepsBeside&) {
         return some_cell(trace, [&](const std::string& cell) { return lower_text(cell).find(text) != std::string::npos; });
       };
       break;
     }
     case Kind::blank:
-      test = [some_cell](const Trace& trace) {
+      test = [some_cell](const Trace& trace, const StepsBeside&) {
         return !some_cell(trace, [](const std::string& cell) {
           return cell.find_first_not_of(" \t\r\n") != std::string::npos;
         });
       };
       break;
     case Kind::number:
-      test = [some_cell, min = condition.min, max = condition.max](const Trace& trace) {
+      test = [some_cell, min = condition.min, max = condition.max](const Trace& trace, const StepsBeside&) {
         return some_cell(trace, [&](const std::string& cell) {
           const auto value = number_of(&cell);
           return value && within_bounds(*value, min, max);
@@ -2931,7 +3066,7 @@ std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condi
       const CasePerformanceFilterOptions bounds{condition.min, condition.max, condition.working_slots,
                                                 condition.key, condition.start_day_first, condition.working_days_off};
       validate_case_performance_options(bounds);
-      test = [bounds](const Trace& trace) { return case_duration_matches(trace, bounds); };
+      test = [bounds](const Trace& trace, const StepsBeside&) { return case_duration_matches(trace, bounds); };
       break;
     }
     case Kind::span: {
@@ -2943,21 +3078,21 @@ std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condi
       span.working_slots = condition.working_slots;
       span.working_days_off = condition.working_days_off;
       validate_step_span(span);
-      test = [span = std::optional<StepSpanFilter>(std::move(span))](const Trace& trace) {
+      test = [span = std::optional<StepSpanFilter>(std::move(span))](const Trace& trace, const StepsBeside&) {
         return meets_step_span(trace, span);
       };
       break;
     }
     case Kind::first:
     case Kind::last:
-      test = [values = to_set(condition.values), first = condition.kind == Kind::first](const Trace& trace) {
+      test = [values = to_set(condition.values), first = condition.kind == Kind::first](const Trace& trace, const StepsBeside&) {
         if (trace.events.empty()) return false;
         return values.find((first ? trace.events.front() : trace.events.back()).activity) != values.end();
       };
       break;
     case Kind::follows:
       test = [pairs = std::vector<ActivityPair>{ActivityPair{condition.step, condition.other}},
-              directly = condition.directly](const Trace& trace) {
+              directly = condition.directly](const Trace& trace, const StepsBeside&) {
         return directly ? has_directly_follows(trace, pairs) : has_eventually_follows(trace, pairs);
       };
       break;
@@ -2975,19 +3110,15 @@ std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condi
       if (condition.moment.kind == CaseMoment::Kind::date && condition.against.kind == CaseMoment::Kind::date)
         throw refuse("a moment of the case is needed");
       test = [given, a = condition.moment, b = condition.against, min = condition.min,
-              max = condition.max](const Trace& trace) {
-        const auto* at_a = event_of_moment(trace, a);
-        const auto* at_b = event_of_moment(trace, b);
-        const auto first = moment_of(trace, a, at_a, at_b, given);
-        if (!first) return false;
-        const auto second = moment_of(trace, b, at_b, at_a, given);
-        return second && within_bounds(seconds_after(*first, *second), min, max);
+              max = condition.max](const Trace& trace, const StepsBeside& beside) {
+        const auto seconds = seconds_from(trace, b, a, given, beside);
+        return seconds && within_bounds(*seconds, min, max);
       };
       break;
     }
     case Kind::difference:
       test = [a = condition.key, on_a = condition.step, b = condition.other_key, on_b = condition.other,
-              min = condition.min, max = condition.max](const Trace& trace) {
+              min = condition.min, max = condition.max](const Trace& trace, const StepsBeside&) {
         const auto first = last_filled(trace, a, on_a), second = last_filled(trace, b, on_b);
         const auto less = first ? number_of(first) : std::nullopt, than = second ? number_of(second) : std::nullopt;
         // 100.3 less 100.1 is 0.2, not 0.20000000000000284.
@@ -2997,7 +3128,7 @@ std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condi
     case Kind::same:
     case Kind::differ:
       test = [a = condition.key, on_a = condition.step, b = condition.other_key, on_b = condition.other,
-              same = condition.kind == Kind::same](const Trace& trace) {
+              same = condition.kind == Kind::same](const Trace& trace, const StepsBeside&) {
         const auto first = values_on(trace, a, on_a), second = values_on(trace, b, on_b);
         if (first.empty() || second.empty()) return false;
         return same == std::any_of(first.begin(), first.end(), [&](const std::string* value) {
@@ -3007,7 +3138,7 @@ std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condi
       };
       break;
     case Kind::distinct:
-      test = [some_cell, min = condition.min, max = condition.max](const Trace& trace) {
+      test = [some_cell, min = condition.min, max = condition.max](const Trace& trace, const StepsBeside&) {
         std::vector<std::string_view> seen;
         some_cell(trace, [&](const std::string& cell) {
           const auto value = trimmed(cell);
@@ -3025,7 +3156,7 @@ std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condi
         validate_case_performance_options({condition.min, condition.max, condition.working_slots, condition.key,
                                            condition.start_day_first, condition.working_days_off});
       }
-      test = [condition, own = to_set(condition.values), elsewhere = to_set(condition.elsewhere)](const Trace& trace) {
+      test = [condition, own = to_set(condition.values), elsewhere = to_set(condition.elsewhere)](const Trace& trace, const StepsBeside&) {
         const auto stay = phase_stay(trace, condition, own, elsewhere);
         if (condition.phase_measure == Measure::last) return stay.last;
         if (condition.phase_measure == Measure::time)
@@ -3036,12 +3167,30 @@ std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condi
       };
       break;
     }
+    case Kind::beside:
+      test = [after = condition.after, values = to_set(condition.values)](const Trace&, const StepsBeside& beside) {
+        const auto* other = after ? beside.after : beside.before;
+        return other && (values.empty() || values.find(other->activity) != values.end());
+      };
+      break;
+    case Kind::alike:
+    case Kind::unlike:
+      if (condition.key.empty()) throw refuse("a column is needed");
+      test = [after = condition.after, key = condition.key, alike = condition.kind == Kind::alike](
+                 const Trace& trace, const StepsBeside& beside) {
+        const auto* other = after ? beside.after : beside.before;
+        const auto* here = last_filled(trace, key, {});
+        const auto* there = other ? dataframe_cell::row_value(trace, *other, key) : nullptr;
+        return here && there && !trimmed(*there).empty() && alike == same_value(*here, *there);
+      };
+      break;
+    case Kind::repeated:
+      test = [](const Trace&, const StepsBeside& beside) { return beside.turn > 1; };
+      break;
   }
   if (!condition.negated) return test;
-  return [test = std::move(test)](const Trace& trace) { return !test(trace); };
+  return [test = std::move(test)](const Trace& trace, const StepsBeside& beside) { return !test(trace, beside); };
 }
-
-namespace {
 
 // A number as a cell shows it: at most four decimals (six below 1), and two
 // of a time that is not reckoned with any further.
@@ -3064,24 +3213,33 @@ std::invalid_argument own_column_refused(const OwnColumn& column, const std::str
 }
 
 bool moment_named(const CaseMoment& moment) {
-  return !moment.name.empty() || moment.kind == CaseMoment::Kind::start || moment.kind == CaseMoment::Kind::end;
+  return !moment.name.empty() || moment.kind == CaseMoment::Kind::start || moment.kind == CaseMoment::Kind::end ||
+         of_steps_beside(moment);
 }
 
 // The number a term is of a case.
-std::function<std::optional<double>(const Trace&)> term_value(const OwnColumn& column, const OwnColumn::Term& term) {
+StepNumber term_value(const OwnColumn& column, const OwnColumn::Term& term) {
   using Kind = OwnColumn::Term::Kind;
   using Which = OwnColumn::Term::Which;
   switch (term.kind) {
     case Kind::constant:
       if (!std::isfinite(term.number)) throw own_column_refused(column, "a number must be finite");
-      return [number = term.number](const Trace&) { return std::optional<double>(number); };
+      return [number = term.number](const Trace&, const StepsBeside&) { return std::optional<double>(number); };
     case Kind::times:
-      return [step = term.step](const Trace& trace) {
+      return [step = term.step](const Trace& trace, const StepsBeside&) {
         return std::optional<double>(static_cast<double>(step.empty() ? trace.events.size() : times_done(trace, step)));
       };
     case Kind::value:
       if (term.key.empty()) throw own_column_refused(column, "a column is needed");
-      return [key = term.key, step = term.step, which = term.which](const Trace& trace) -> std::optional<double> {
+      if (term.which == Which::before || term.which == Which::after)
+        return [key = term.key, before = term.which == Which::before](
+                   const Trace& trace, const StepsBeside& beside) -> std::optional<double> {
+          const auto* other = before ? beside.before : beside.after;
+          const auto* cell = other ? dataframe_cell::row_value(trace, *other, key) : nullptr;
+          return cell ? number_of(cell) : std::nullopt;
+        };
+      return [key = term.key, step = term.step, which = term.which](
+                 const Trace& trace, const StepsBeside&) -> std::optional<double> {
         std::optional<double> result;
         std::size_t read = 0;
         for (const auto& event : trace.events) {
@@ -3100,7 +3258,7 @@ std::function<std::optional<double>(const Trace&)> term_value(const OwnColumn& c
       };
     case Kind::distinct:
       if (term.key.empty()) throw own_column_refused(column, "a column is needed");
-      return [key = term.key, step = term.step](const Trace& trace) {
+      return [key = term.key, step = term.step](const Trace& trace, const StepsBeside&) {
         std::vector<std::string_view> seen;
         for (const auto& event : trace.events) {
           if (!step.empty() && event.activity != step) continue;
@@ -3110,6 +3268,10 @@ std::function<std::optional<double>(const Trace&)> term_value(const OwnColumn& c
         }
         return std::optional<double>(static_cast<double>(seen.size()));
       };
+    case Kind::turn:
+      return [](const Trace&, const StepsBeside& beside) { return std::optional<double>(static_cast<double>(beside.turn)); };
+    case Kind::place:
+      return [](const Trace&, const StepsBeside& beside) { return std::optional<double>(static_cast<double>(beside.place)); };
     case Kind::time:
       break;
   }
@@ -3123,7 +3285,7 @@ std::function<std::optional<double>(const Trace&)> term_value(const OwnColumn& c
     span.working_slots = term.working_slots;
     span.working_days_off = term.working_days_off;
     validate_step_span(span);
-    return [span, unit = term.unit](const Trace& trace) {
+    return [span, unit = term.unit](const Trace& trace, const StepsBeside&) {
       auto seconds = step_span_seconds(trace, span);
       if (seconds) *seconds /= unit;
       return seconds;
@@ -3133,7 +3295,7 @@ std::function<std::optional<double>(const Trace&)> term_value(const OwnColumn& c
     const CasePerformanceFilterOptions measure{std::nullopt, std::nullopt, term.working_slots, term.key,
                                                term.start_day_first, term.working_days_off};
     validate_case_performance_options(measure);
-    return [measure, unit = term.unit](const Trace& trace) {
+    return [measure, unit = term.unit](const Trace& trace, const StepsBeside&) {
       auto seconds = measured_case_duration(trace, measure);
       if (seconds) *seconds /= unit;
       return seconds;
@@ -3147,20 +3309,17 @@ std::function<std::optional<double>(const Trace&)> term_value(const OwnColumn& c
     if (!given) throw own_column_refused(column, "\"" + moment->name + "\" is no date");
   }
   return [given, from = term.from, to = term.to, unit = term.unit, slots = term.working_slots,
-          days_off = term.working_days_off](const Trace& trace) -> std::optional<double> {
-    const auto* at_from = event_of_moment(trace, from);
-    const auto* at_to = event_of_moment(trace, to);
+          days_off = term.working_days_off](const Trace& trace, const StepsBeside& beside) -> std::optional<double> {
     // Hours of work can be counted between two events only: a date has no hour.
-    if (!slots.empty() && at_from && at_to) {
-      auto seconds = working_seconds_between(at_from->timestamp, at_to->timestamp, slots, days_off);
-      if (seconds) *seconds /= unit;
-      return seconds;
-    }
-    const auto first = moment_of(trace, from, at_from, at_to, given);
-    if (!first) return std::nullopt;
-    const auto second = moment_of(trace, to, at_to, at_from, given);
-    if (!second) return std::nullopt;
-    return seconds_after(*second, *first) / unit;
+    if (!slots.empty())
+      if (const auto *at_from = event_of_moment(trace, from, beside), *at_to = event_of_moment(trace, to, beside); at_from && at_to) {
+        auto seconds = working_seconds_between(at_from->timestamp, at_to->timestamp, slots, days_off);
+        if (seconds) *seconds /= unit;
+        return seconds;
+      }
+    auto seconds = seconds_from(trace, from, to, given, beside);
+    if (seconds) *seconds /= unit;
+    return seconds;
   };
 }
 
@@ -3180,14 +3339,44 @@ DataFrameColumnType own_column_type(const OwnColumn& column) {
   return column.kind == OwnColumn::Kind::number ? DataFrameColumnType::kFloat64 : DataFrameColumnType::kString;
 }
 
+// `each` for every event of `trace`, which is in the case alone meanwhile, with
+// the events (its own place among them empty) and its place.
+template <typename Each>
+void step_by_step(Trace& trace, const Each& each) {
+  std::vector<Event> events;
+  events.swap(trace.events);
+  trace.events.resize(1);
+  const auto whole = [&] { trace.events.swap(events); };
+  try {
+    for (std::size_t at = 0; at < events.size(); ++at) {
+      std::swap(trace.events.front(), events[at]);
+      try {
+        each(trace, events, at);
+      } catch (...) {
+        std::swap(trace.events.front(), events[at]);
+        throw;
+      }
+      std::swap(trace.events.front(), events[at]);
+    }
+  } catch (...) {
+    whole();
+    throw;
+  }
+  whole();
+}
+
+StepCell own_column_cell(const OwnColumn& column);
+
 // Round LM-C235: the reader's own columns on every case (see
 // LogFilterOptions::own_columns).
 EventLog with_own_columns(EventLog log, const std::vector<OwnColumn>& columns) {
-  std::vector<std::function<std::optional<EventAttribute>(const Trace&)>> values;
+  std::vector<StepCell> values;
   std::unordered_set<std::string> names;
   std::size_t on_steps = 0;
+  bool ordered = false;
   for (const auto& column : columns) {
-    values.push_back(own_column_value(column));
+    values.push_back(own_column_cell(column));
+    ordered = ordered || looks_beside(column);
     if (!names.insert(column.name).second) throw own_column_refused(column, "two columns have this name");
     on_steps += column.each_step ? 1 : 0;
   }
@@ -3213,14 +3402,19 @@ EventLog with_own_columns(EventLog log, const std::vector<OwnColumn>& columns) {
       if (taken.load() < columns.size()) return;
       if (on_steps > 0)
         for (auto& event : trace.events) event.attributes.reserve(event.attributes.size() + on_steps);
+      std::optional<StepOrder> order;
+      if (ordered) order.emplace(trace);
       for (std::size_t c = 0; c < columns.size(); ++c) {
         if (!columns[c].each_step) {
-          if (auto cell = values[c](trace)) trace.attributes.push_back(std::move(*cell));
+          if (auto cell = values[c](trace, {})) trace.attributes.push_back(std::move(*cell));
           continue;
         }
-        each_step_alone(trace, [&](Trace& alone) {
-          if (auto cell = values[c](alone)) alone.events.front().attributes.push_back(std::move(*cell));
-          else gaps[c] = true;
+        step_by_step(trace, [&](Trace& alone, const std::vector<Event>& events, std::size_t at) {
+          auto& step = alone.events.front();
+          if (auto cell = values[c](alone, order ? order->beside(events, step, at) : StepsBeside{}))
+            step.attributes.push_back(std::move(*cell));
+          else
+            gaps[c] = true;
         });
       }
     }
@@ -3246,63 +3440,70 @@ EventLog with_own_columns(EventLog log, const std::vector<OwnColumn>& columns) {
 }  // namespace
 
 void each_step_alone(Trace& trace, const std::function<void(Trace&)>& each) {
-  std::vector<Event> events;
-  events.swap(trace.events);
-  trace.events.resize(1);
-  const auto whole = [&] { trace.events.swap(events); };
-  try {
-    for (auto& event : events) {
-      std::swap(trace.events.front(), event);
-      try {
-        each(trace);
-      } catch (...) {
-        std::swap(trace.events.front(), event);
-        throw;
-      }
-      std::swap(trace.events.front(), event);
-    }
-  } catch (...) {
-    whole();
-    throw;
-  }
-  whole();
+  step_by_step(trace, [&](Trace& alone, const std::vector<Event>&, std::size_t) { each(alone); });
+}
+
+bool looks_beside(const OwnColumn& column) {
+  using Term = OwnColumn::Term;
+  const auto any = [](const auto& list, const auto& test) { return std::any_of(list.begin(), list.end(), test); };
+  return column.beside != OwnColumn::Beside::none ||
+         any(column.terms, [](const Term& term) {
+           return term.kind == Term::Kind::turn || term.kind == Term::Kind::place ||
+                  (term.kind == Term::Kind::value && (term.which == Term::Which::before || term.which == Term::Which::after)) ||
+                  (term.kind == Term::Kind::time && (of_steps_beside(term.from) || of_steps_beside(term.to)));
+         }) ||
+         any(column.rules, [&](const OwnColumn::Rule& rule) {
+           return any(rule.when, [&](const auto& group) {
+             return any(group, [](const CaseCondition& condition) { return looks_beside(condition); });
+           });
+         });
 }
 
 std::function<std::optional<EventAttribute>(const Trace&)> own_column_value(const OwnColumn& column) {
+  return [cell = own_column_cell(column)](const Trace& trace) { return cell(trace, {}); };
+}
+
+namespace {
+
+StepCell own_column_cell(const OwnColumn& column) {
   if (trimmed(column.name).empty()) throw std::invalid_argument("own column: a name is needed");
   for (const auto* reserved : {"concept:name", "case:concept:name", "time:timestamp", "org:resource", "lifecycle:transition"})
     if (column.name == reserved) throw own_column_refused(column, "this name is taken");
   if (column.name.starts_with("case:")) throw own_column_refused(column, "a name must not begin with case:");
+  if (!column.each_step && looks_beside(column))
+    throw own_column_refused(column, "only a column of steps can look at the steps beside one");
   switch (column.kind) {
     case OwnColumn::Kind::rules: {
       if (column.rules.empty()) throw own_column_refused(column, "a value with its conditions is needed");
-      using Tests = std::vector<std::vector<std::function<bool(const Trace&)>>>;
+      using Tests = std::vector<std::vector<StepTest>>;
       std::vector<std::pair<std::string, Tests>> rules;
       for (const auto& rule : column.rules) {
         if (rule.value.empty()) throw own_column_refused(column, "a value must not be empty");
         if (rule.when.empty()) throw own_column_refused(column, "\"" + rule.value + "\" needs a condition");
-        rules.emplace_back(rule.value, case_condition_tests(rule.when));
+        rules.emplace_back(rule.value, condition_tests<StepTest>(rule.when, step_condition_test));
       }
-      return [name = column.name, rules = std::move(rules), otherwise = column.otherwise](const Trace& trace) -> std::optional<EventAttribute> {
+      return [name = column.name, rules = std::move(rules), otherwise = column.otherwise](
+                 const Trace& trace, const StepsBeside& beside) -> std::optional<EventAttribute> {
         for (const auto& [value, when] : rules)
-          if (meets_case_conditions(trace, when)) return EventAttribute{name, value, AttributeKind::kString};
+          if (meets_case_conditions(when, trace, beside)) return EventAttribute{name, value, AttributeKind::kString};
         if (otherwise.empty()) return std::nullopt;
         return EventAttribute{name, otherwise, AttributeKind::kString};
       };
     }
     case OwnColumn::Kind::number: {
       if (column.terms.empty()) throw own_column_refused(column, "something to count is needed");
-      std::vector<std::pair<char, std::function<std::optional<double>(const Trace&)>>> terms;
+      std::vector<std::pair<char, StepNumber>> terms;
       for (const auto& term : column.terms) {
         if (term.sign != '+' && term.sign != '-' && term.sign != '*' && term.sign != '/')
           throw own_column_refused(column, "a term is added, taken off, multiplied or divided by");
         terms.emplace_back(term.sign, term_value(column, term));
       }
       const bool one_time = column.terms.size() == 1 && column.terms.front().kind == OwnColumn::Term::Kind::time;
-      return [name = column.name, terms = std::move(terms), one_time](const Trace& trace) -> std::optional<EventAttribute> {
+      return [name = column.name, terms = std::move(terms), one_time](
+                 const Trace& trace, const StepsBeside& beside) -> std::optional<EventAttribute> {
         double result = 0.0;
         for (std::size_t at = 0; at < terms.size(); ++at) {
-          const auto value = terms[at].second(trace);
+          const auto value = terms[at].second(trace, beside);
           if (!value) return std::nullopt;
           const char sign = terms[at].first;
           if (at == 0) result = sign == '-' ? -*value : *value;
@@ -3318,7 +3519,16 @@ std::function<std::optional<EventAttribute>(const Trace&)> own_column_value(cons
     }
     case OwnColumn::Kind::taken:
       if (column.key.empty()) throw own_column_refused(column, "a column is needed");
-      return [name = column.name, key = column.key, step = column.step, first = column.first](const Trace& trace) -> std::optional<EventAttribute> {
+      if (column.beside != OwnColumn::Beside::none)
+        return [name = column.name, key = column.key, before = column.beside == OwnColumn::Beside::before](
+                   const Trace& trace, const StepsBeside& beside) -> std::optional<EventAttribute> {
+          const auto* other = before ? beside.before : beside.after;
+          const auto* cell = other ? dataframe_cell::row_value(trace, *other, key) : nullptr;
+          if (!cell || trimmed(*cell).empty()) return std::nullopt;
+          return taken_cell(name, *other, key, *cell);
+        };
+      return [name = column.name, key = column.key, step = column.step, first = column.first](
+                 const Trace& trace, const StepsBeside&) -> std::optional<EventAttribute> {
         const auto count = trace.events.size();
         for (std::size_t at = 0; at < count; ++at) {
           const auto& event = trace.events[first ? at : count - 1 - at];
@@ -3331,6 +3541,8 @@ std::function<std::optional<EventAttribute>(const Trace&)> own_column_value(cons
   }
   throw own_column_refused(column, "unknown kind");
 }
+
+}  // namespace
 
 std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& options) {
   // Every filter but the whole-case ones, which filter_event_log_from tests
@@ -3462,7 +3674,7 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
     if (!meets_conditions(trace, test->conditions)) return false;
     if (test->by_time && !trace_in_time_frame(trace, test->time_mode, test->time_from, test->time_to)) return false;
     if (!meets_step_span(trace, test->step_span)) return false;
-    if (!meets_case_conditions(trace, test->case_conditions)) return false;
+    if (!meets_case_conditions(test->case_conditions, trace)) return false;
     // As the first pass reads them on a case no filter changed.
     if (test->case_performance && !case_duration_matches(trace, *test->case_performance)) return false;
     if (!test->admitted_variants.empty() &&

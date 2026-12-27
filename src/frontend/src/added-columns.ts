@@ -5,19 +5,20 @@
 // out for every case (own_columns_json), so it is a column like any other in filters, tables, Compare, the report and
 // the downloads; it goes along with the filters into a saved analysis and to the next export.
 import type { AttributeCondition, FilterOptions } from "./api";
-import { caseConditionRows, conditionSteps, type CaseCondition, type CaseMoment } from "./case-conditions";
+import { besideMoment, caseConditionRows, conditionSteps, type CaseCondition, type CaseMoment } from "./case-conditions";
 import { caseConditionWords, stepConditionWords } from "./filter-summary";
 
 export type TermSign = "+" | "-" | "*" | "/";
-export type WhichValue = "last" | "first" | "sum" | "mean" | "least" | "largest";
+export type WhichValue = "last" | "first" | "sum" | "mean" | "least" | "largest" | "before" | "after";
 
 /** One number of a case, and what is done with it to those before it. */
 export interface ColumnTerm {
   sign: TermSign;
-  /** A number in a column, how often a step is done (without one: how many events), how many different values a column has, a time, or a number itself. */
-  kind: "value" | "times" | "distinct" | "time" | "constant";
+  /** A number in a column, how often a step is done (without one: how many events), how many different values a column has, a time, or a number itself. Round LM-C239, of a column of steps: the how-manieth time the step is done in its case, and the how-manieth step of the case it is. */
+  kind: "value" | "times" | "distinct" | "time" | "constant" | "turn" | "place";
   key?: string;
   step?: string;
+  /** "before" and "after": what the step right beside it says, of a column of steps. */
   which?: WhichValue;
   from?: CaseMoment;
   to?: CaseMoment;
@@ -48,18 +49,20 @@ export interface AddedColumn {
   key?: string;
   step?: string;
   first?: boolean;
+  /** Round LM-C239, "taken" for every step: what `key` holds at the step right before or after it ("concept:name": which step that is). */
+  beside?: "before" | "after";
 }
 
 /** The columns as the server reads them (parse_mine_params). */
 export function addedColumnRows(columns: readonly AddedColumn[]): string[][] {
   const moment = (of: CaseMoment | undefined) => [of?.kind ?? "", of?.name ?? ""];
-  return columns.flatMap(({ name, each, kind, rules = [], otherwise = "", terms = [], key = "", step = "", first }) => kind === "rules" ? [
+  return columns.flatMap(({ name, each, kind, rules = [], otherwise = "", terms = [], key = "", step = "", first, beside }) => kind === "rules" ? [
     [each ? "step column" : "column", name, kind, otherwise],
     ...rules.flatMap(({ value, when }) => [["value", value], ...caseConditionRows(when).map((row) => ["when", ...row])]),
-  ] : kind === "taken" ? [[each ? "step column" : "column", name, kind, key, step, first ? "first" : "last"]] : [
+  ] : kind === "taken" ? [[each ? "step column" : "column", name, kind, key, step, beside ?? (first ? "first" : "last")]] : [
     [each ? "step column" : "column", name, kind],
     ...terms.map((term) => [term.sign, term.kind, ...term.kind === "value" ? [term.key ?? "", term.step ?? "", term.which ?? "last"]
-      : term.kind === "times" ? [term.step ?? ""] : term.kind === "distinct" ? [term.key ?? "", term.step ?? ""] : term.kind === "constant" ? [String(term.number ?? 0)]
+      : term.kind === "times" ? [term.step ?? ""] : term.kind === "distinct" ? [term.key ?? "", term.step ?? ""] : term.kind === "constant" ? [String(term.number ?? 0)] : term.kind === "turn" || term.kind === "place" ? []
         : [...moment(term.from), ...moment(term.to), String(term.unit ?? 86_400), term.workingSlots ?? "", term.startColumn ?? "", term.startDayFirst ? "true" : ""]]),
   ]);
 }
@@ -68,8 +71,8 @@ export function addedColumnRows(columns: readonly AddedColumn[]): string[][] {
 export const bareColumn = (key: string): string => key.replace(/^case:(?=.)/, "");
 const shown = (key: string | undefined) => key === "org:resource" ? "who did it" : bareColumn(key ?? "");
 
-const momentWords = (of: CaseMoment | undefined, each = false): string => each && (of?.kind === "start" || of?.kind === "end") ? "the step" : of?.kind === "step" ? `“${of.name}”` : of?.kind === "start" ? "the start of the case" : of?.kind === "end" ? "the end of the case" : of?.name ? bareColumn(of.name) : "";
-const WHICH: Record<WhichValue, string> = { last: "", first: "the first ", sum: "the sum of ", mean: "the average ", least: "the lowest ", largest: "the highest " };
+const momentWords = (of: CaseMoment | undefined, each = false): string => each && (of?.kind === "start" || of?.kind === "end") ? "the step" : of?.kind === "step" ? `“${of.name}”` : of?.kind === "start" ? "the start of the case" : of?.kind === "end" ? "the end of the case" : besideMoment(of?.kind) ?? (of?.name ? bareColumn(of.name) : "");
+const WHICH: Record<WhichValue, string> = { last: "", first: "the first ", sum: "the sum of ", mean: "the average ", least: "the lowest ", largest: "the highest ", before: "", after: "" };
 const SIGNS: Record<TermSign, string> = { "+": "plus", "-": "less", "*": "times", "/": "divided by" };
 
 function termWords(term: ColumnTerm, each = false): string {
@@ -78,14 +81,17 @@ function termWords(term: ColumnTerm, each = false): string {
   if (term.kind === "times") return term.step ? `how often “${term.step}” is done` : "the number of events";
   if (term.kind === "distinct") return term.key === "org:resource" ? `the number of people${at}` : `the number of different values of ${shown(term.key)}${at}`;
   if (term.kind === "time") return `the ${term.unitName ?? "days"} from ${momentWords(term.from, each)} to ${momentWords(term.to, each)}`;
-  return `${WHICH[term.which ?? "last"]}${shown(term.key)}${at}`;
+  if (term.kind === "turn") return "how often the step was done so far in the case";
+  if (term.kind === "place") return "its place among the steps of the case";
+  return `${WHICH[term.which ?? "last"]}${shown(term.key)}${term.which === "before" || term.which === "after" ? ` at the step ${term.which}` : at}`;
 }
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** How a column is worked out, in words. */
 export function columnWords(column: AddedColumn): string {
-  const { kind, each, rules = [], otherwise, terms = [], key, step, first } = column;
+  const { kind, each, rules = [], otherwise, terms = [], key, step, first, beside } = column;
+  if (beside) return key === "concept:name" ? `Which step comes right ${beside} it` : `${sentence(shown(key))} at the step ${beside}`;
   if (kind === "taken") return `${sentence(`${first ? "the first " : ""}${shown(key)}`)}${step ? ` at “${step}”` : ""}`;
   if (kind === "number") return sentence(terms.map((term, at) => `${at ? `${SIGNS[term.sign]} ` : term.sign === "-" ? "less " : ""}${termWords(term, each)}`).join(" "));
   const line = (when: CaseCondition[][]) => when.map((conditions) => conditions.map(each ? stepConditionWords : caseConditionWords).join(" or ")).join(", and ");
