@@ -7,6 +7,8 @@ import { laterCaseSlices, runningCaseSlices, targetResultSlices, type TargetResu
 import { compareSlices, type Comparison, type GroupName, type Pair } from "../compare";
 import { besideCell, CELL, useCell } from "../compared-cell";
 import { flatSpan, joinLogSlices, otherLogs, togetherSlices, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
+import { phasesBesideSlices } from "../phase-beside";
+import { usePhases } from "../phases";
 import { endBoardSlices, withBoard } from "../how-they-end";
 import { groupOverviewSlices, type GroupOverview } from "../group-overview";
 import { clockDay, type LogClock } from "../log-clock";
@@ -99,6 +101,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
   const needed = ready && (lazy ? !byFilter && asked.by !== "filter" && (asked.by !== LOGS || byLog) : true);
   const { clock, schedule, measure, duration, small, activities, flat, breakdowns, amountPicks, name, targetSettings, setTargets, targets, running, later, results, rules, ruled, ruleResults, groupings: read } =
     useGroupings({ data, traces, ready, filtered, wholeId, needed, listed: !(lazy && byLog), since: asked.since });
+  const phases = usePhases(name);
   const groupings = useCell(name, flat, read), choice = useMemo(() => cellAsked && groupings && !groupings.some(({ id }) => id === CELL) ? { ...asked, by: null, a: null } : asked, [asked, cellAsked, groupings]);
   const aside = byFilter || byLog;
   const logs = useMemo(() => flat && others.length ? logGroups({ name, table: flat, filtered, clock }, others) : null, [flat, others, name, filtered, clock]);
@@ -181,10 +184,11 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     const amount = chosenAmount(table.amounts, amountPicks), compare = function* () {
       const lacks = aside ? yield* missingInTable(table) : !breakdowns ? [] : yield* missingIn(traces, [breakdowns], () => missingValueSlices(traces, tellingColumns(breakdowns).filter((entry) => entry.level === "case" || entry.perCase)));
       const own = !aside && picked!.grouping.id === CELL ? besideCell(table, lacks) : { table, missing: lacks, by: aside ? null : picked!.grouping.id };
-      return yield* compareSlices(own.table, sides.sides, measure, held.targets, amount, own.by, held.rules, held.running, own.missing);
+      const found = yield* compareSlices(own.table, sides.sides, measure, held.targets, amount, own.by, held.rules, held.running, own.missing), beside = found && (yield* phasesBesideSlices(own.table, sides.sides, held.running, phases, measure));
+      return beside ? { ...found, phases: beside } : found;
     };
-    return { value: aside ? yield* compare() : yield* comparisonsOf(table, [picked!.grouping, picked!.a.id, picked!.b?.id, measure, held.running, ...amountKey(amount), held.targets.length, ...held.targets, ...held.rules], compare) };
-  }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id, traces, breakdowns], small);
+    return { value: aside ? yield* compare() : yield* comparisonsOf(table, [picked!.grouping, picked!.a.id, picked!.b?.id, measure, held.running, JSON.stringify(phases), ...amountKey(amount), held.targets.length, ...held.targets, ...held.rules], compare) };
+  }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id, traces, breakdowns, phases], small);
   const result = useMemo(() => compared?.value && table && sides ? {
     compared: compared.value, names: byFilter ? FILTER_NAMES : groupNames(picked!.a, picked!.b), both: sides.both,
     ids: () => table.ids.filter((_, index) => sides.sides[index] === 1),

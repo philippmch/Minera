@@ -286,6 +286,20 @@ struct CaseCondition {
     differ,
     // `min` to `max` different values in `key` (on `step` when given).
     distinct,
+    // Round LM-C237: the phase of the process made of the steps in `values`,
+    // which a case is in from its first step there until one of `elsewhere`
+    // (the steps of the other phases): see `phase_measure`.
+    phase,
+  };
+  enum class PhaseMeasure {
+    // The case comes to it `min` to `max` times (at all without bounds).
+    visits,
+    // It is in it `min` to `max` seconds, all its times there together, as
+    // the duration bounds count them (`working_slots`, and a step-start
+    // column in `key`); not met by a case that never comes to it.
+    time,
+    // It is the phase the case is in at its last step.
+    last,
   };
   Kind kind = Kind::step;
   // Met by the cases that do not meet it otherwise.
@@ -306,6 +320,8 @@ struct CaseCondition {
   std::string other_key;
   CaseMoment moment;
   CaseMoment against;
+  PhaseMeasure phase_measure = PhaseMeasure::visits;
+  std::vector<std::string> elsewhere;
 };
 
 // Round LM-C235: a column the reader adds to the log, worked out for each case

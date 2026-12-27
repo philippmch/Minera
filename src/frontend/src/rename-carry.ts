@@ -82,8 +82,8 @@ export function filtersWithRenames<T extends FilterOptions>(filters: T, next: Re
     if (first === null || second === null) return null;
     const moment = momentFollows(condition.moment), against = momentFollows(condition.against);
     if (moment === null || against === null) return null;
-    const follower = condition.kind === "first" || condition.kind === "last" ? step : condition.kind === "value" ? inColumn(condition.key) : null;
-    return { ...condition, ...(first ? { step: first } : {}), ...(second ? { other: second } : {}), ...(moment ? { moment } : {}), ...(against ? { against } : {}), ...(follower && condition.values ? { values: list(condition.values, follower) } : {}) };
+    const follower = condition.kind === "first" || condition.kind === "last" || condition.kind === "phase" ? step : condition.kind === "value" ? inColumn(condition.key) : null;
+    return { ...condition, ...(first ? { step: first } : {}), ...(second ? { other: second } : {}), ...(moment ? { moment } : {}), ...(against ? { against } : {}), ...(follower && condition.values ? { values: list(condition.values, follower) } : {}), ...(condition.elsewhere ? { elsewhere: list(condition.elsewhere, step) } : {}) };
   };
   if (filters.addedColumns?.length) {
     // Round LM-C235: a column that names a merged step taken apart again keeps the old name: it says so by holding nothing, and is mended in its form.

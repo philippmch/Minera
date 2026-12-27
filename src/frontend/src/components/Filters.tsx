@@ -7,6 +7,7 @@ export { DURATION_UNITS, durationSeconds, isWorkingUnit, type DurationUnit } fro
 import { holdsDates } from "../case-conditions";
 import { conditionDraft, draftLines, type ConditionDraft, type DraftSchedule } from "../condition-drafts";
 import { filterCountWords, type FilterCount } from "../filter-count";
+import type { Phase } from "../phases";
 import { CaseConditions, useFilterCount } from "./CaseConditions";
 import {ExactLiteralInput} from "./OriginalLtlFilter";
 import { FilterChips } from "./FilterChips";
@@ -221,6 +222,8 @@ interface FiltersProps {
   barExtra?: ReactNode;
   /** Round LM-C43: the column the log's step starts come from ("Beginn"): the case duration and a path's wait count from it. */
   startColumn?: string | null;
+  /** Round LM-C237: the phases of the process, for the conditions. */
+  phases?: readonly Phase[];
 }
 
 /**
@@ -814,6 +817,7 @@ export function Filters({
   initialRemovedLifecycles,
   initialActivityWithLifecycle,
   initialFilters,
+  phases,
   summary,
   onCompare,
   onPut,
@@ -2859,7 +2863,7 @@ export function Filters({
           {numberFieldsUsed && numberFields}
 
           <div className="filters-subhead">Conditions combined</div>
-          <CaseConditions lines={conditionLines} onChange={(next) => { setConditionLines(next); setUnapplied(true); }} activities={activities} columns={columns} numeric={numericColumns} dated={datedColumns}
+          <CaseConditions lines={conditionLines} onChange={(next) => { setConditionLines(next); setUnapplied(true); }} activities={activities} columns={columns} numeric={numericColumns} dated={datedColumns} phases={phases}
             schedule={linesSchedule} counts={counted?.conditions ? Object.fromEntries(linePlaces.map((place, at) => [place, counted.conditions[at]])) : {}}
             hours={<input type="text" aria-label="Working hours for the conditions" value={workingSetting.text} placeholder="Mon-Fri 09:00-17:00" onChange={(e) => setWorkingSetting({ ...workingSetting, text: e.target.value })} />} />
 

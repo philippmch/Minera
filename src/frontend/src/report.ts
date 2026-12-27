@@ -12,7 +12,8 @@ import { againstWords, amountKind, amountText, amountTextOf, type AgainstPlan, t
 import { targetDoes, targetGoal, targetHead, targetHolds, targetLimit, type CaseTarget, type TargetSetting, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
 import { brokenSentences, ownApprovalSentence, ruleSentence, smallShare, type BrokenOverTime, type OftenBroken } from "./broken-rules";
 import { ruleWords, type RuleResult } from "./case-rules";
-import type { Phase, PhaseStays } from "./phases";
+import { computeLayout } from "./layout";
+import { phaseFigures, phaseGraph, type Phase, type PhaseStays } from "./phases";
 import { lateSentences, type LateWhy } from "./target-late";
 import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { endsInShort, onlyTheseEndSo, slightInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
@@ -61,7 +62,7 @@ import { changesInBrief, furtherTimes, limitMoves, passedShares, passedSpells, s
 import { partChangeSentence } from "./part-changes";
 import { periodsBy, shareChangeSentence, type ShareChange } from "./share-changes";
 import { valueChangeSentence, valueText, type ValueChange } from "./value-changes";
-import { changePicture, endsPicture, periodsPicture, type ReportPicture } from "./report-pictures";
+import { changePicture, endsPicture, mapPicture, periodsPicture, type ReportPicture } from "./report-pictures";
 import { namedWithUnit } from "./unit-words";
 
 export { shareText };
@@ -518,6 +519,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const [work] = f.stepDurations, [mostWork] = ofWork, [mostWaited] = waited, spent = ([first]: readonly { total: number; share: number }[]) => first && first.share > 0 ? first.total / first.share : 0;
   const inSteps = !!work && !(work.held && work.held >= work.total / 2) && spent(f.stepDurations) >= IN_STEPS * spent(f.waits);
   if (inSteps) tell({ view: "timing", kind: "wait", part: "How long each step takes" }, ["Cases spend most time in ", { b: `“${work.activity}”` }, `: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take.`]);
+  if (f.phases) tell({ view: "timing", kind: "wait", part: PHASE_PART }, ...phaseSentences(f));
   const asked = f.endings?.asked, [wait] = asked ? f.waits.filter(({ to }) => !asked.asked.includes(to)) : f.waits, onDays = f.weekTimes?.find((item): item is WeekFinding & { kind: "days" } => item.kind === "days" && !item.by && !item.where);
   // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
   // Round LM-C157: nor what is said again with its reason: that “Paid with payroll” comes on the 25th only.
@@ -997,6 +999,12 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       { kind: "table" as const, columns: [{ header: "Time" }, ...heads, { header: "Difference", right: true }],
         rows: times.map((item) => { const gap = item.perCase[0] - item.perCase[1]; return [upper(timeWords(item, steps)), spent(item.perCase[0]), spent(item.perCase[1]), `${gap > 0 ? "+" : "−"}${spent(Math.abs(gap))}`]; }) },
     ] : []),
+    ...(timed && compared.phases ? [
+      { kind: "subheading" as const, text: "How long they are in each phase" },
+      { kind: "text" as const, small: true, text: [open ? "What each time in a phase typically took where it is over." : "The time an average case spends in each phase of the process."] },
+      { kind: "table" as const, columns: [{ header: "Phase" }, ...heads, ...(open ? [] : [{ header: "Difference", right: true }])],
+        rows: compared.phases.map(({ name, perCase, median }) => { const gap = perCase[0] - perCase[1]; return open ? [name, ...median.map(time)] : [name, spent(perCase[0]), spent(perCase[1]), Math.abs(gap) < 1 ? "0" : `${gap > 0 ? "+" : "−"}${duration(Math.abs(gap))}`]; }) },
+    ] : []),
     ...(each.length ? [
       { kind: "subheading" as const, text: "How long each step is waited for" },
       { kind: "text" as const, small: true, text: [`${eachTimeWhy(compared, names, given)}What each time typically took where it is over, the widest difference first.`] },
@@ -1079,15 +1087,31 @@ function howFarBlocks({ along, total }: StoppedCases): ReportBlock[] {
 }
 
 /** Round LM-C95: the unfinished cases by the step they are at. */
+const PHASE_PART = "How long cases are in each phase";
+/** Round LM-C237: the phase that takes most of the time, who comes back to it, and where the unfinished cases are. */
+function phaseSentences({ phases: found, duration }: ReportFindings): ReportText[][] {
+  const rows = (found?.stays.rows ?? []).filter(({ over }) => over), [top] = [...rows].sort((a, b) => b.share - a.share);
+  if (rows.length < 2 || !(top.share > 0)) return [];
+  const open = [...found!.stays.rows].sort((a, b) => b.standing.length - a.standing.length)[0], standing = found!.stays.rows.reduce((sum, row) => sum + row.standing.length, 0);
+  return [[`Cases spend most time in the phase `, { b: `“${top.name}”` }, `: typically ${duration(top.median)}, ${shareText(top.share, 1)} of all their time.`,
+    ...(top.again.length >= COMES_BACK * top.cases ? [` ${upper(shareText(top.again.length, top.cases))} of those that come to it come back to it later${top.from ? `, mostly from “${top.from}”` : ""}.`] : []),
+    ...(standing >= 5 ? [` Of the ${counted(standing, "unfinished case")}, ${count(open.standing.length)} ${open.standing.length === 1 ? "is" : "are"} in ${open === top ? "it" : `“${open.name}”`} now.`] : [])]];
+}
+/** The phases stand closer in the report than steps on the map, for a slide to hold them. */
+const CLOSE = 50;
+/** This share of the cases coming back to a phase is told beside how long it takes. */
+const COMES_BACK = 0.1;
 function phaseBlocks({ phases: found, duration }: ReportFindings): ReportBlock[] {
   if (!found) return [];
-  const { stays: { rows }, phases } = found, back = rows.some((row) => row.again.length), standing = rows.some((row) => row.standing.length);
+  const { stays, phases } = found, { rows } = stays, figures = phaseFigures(stays, duration), graph = phaseGraph(stays, figures), unused = new Set(graph.activities.flatMap(({ count: visits }, phase) => visits ? [] : [phase])), back = rows.some((row) => row.again.length), standing = rows.some((row) => row.standing.length);
   return [
-    { kind: "subheading", text: "How long cases are in each phase" },
+    { kind: "subheading", text: PHASE_PART },
     { kind: "text", small: true, text: ["A case is in a phase from its first step there until it comes to a step of another one, waiting included."] },
     { kind: "table", columns: [{ header: "Phase" }, { header: "Cases", right: true }, { header: "Typical", right: true }, { header: "Average", right: true }, { header: "Share of the time", right: true }, ...(back ? [{ header: "Came back", right: true }] : []), ...(standing ? [{ header: "In it now", right: true }] : [])],
       rows: rows.map((row) => [row.name, count(row.cases), row.over ? duration(row.median) : "–", row.over ? duration(row.mean) : "–", shareCell(row.share, 1), ...(back ? [row.again.length ? `${count(row.again.length)} (${shareText(row.again.length, row.cases)})` : "–"] : []), ...(standing ? [row.standing.length ? count(row.standing.length) : "–"] : [])]) },
-    ...phases.map(({ name, steps }): ReportBlock => ({ kind: "text", small: true, text: [{ b: name }, `: ${steps.slice(0, 8).join(", ")}${steps.length > 8 ? ` and ${count(steps.length - 8)} more steps` : ""}.`] })),
+    { kind: "list", items: phases.map(({ name, steps }): ReportText[] => [{ b: name }, `: ${steps.slice(0, 8).join(", ")}${steps.length > 8 ? ` and ${count(steps.length - 8)} more steps` : ""}.`]) },
+    // Round LM-C237: how cases go from one to the next, which a page has room for where forty steps are a tangle.
+    ...(graph.edges.length ? [{ kind: "text" as const, small: true, text: ["How cases go from one phase to the next. In each box: the cases that come to it, and how long they typically are in it."] }, { kind: "picture" as const, ...mapPicture(computeLayout(graph, unused, CLOSE), figures, "phases") }] : []),
   ];
 }
 function standingBlocks({ standing, amount, duration, data }: ReportFindings): ReportBlock[] {

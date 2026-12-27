@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -2702,7 +2703,8 @@ LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions option
   const auto find_columns = [&](std::vector<std::vector<CaseCondition>>& groups) {
     for (auto& group : groups)
       for (auto& condition : group) {
-        if (condition.kind != CaseCondition::Kind::duration) condition.key = found_in(condition.key);
+        if (condition.kind != CaseCondition::Kind::duration && condition.kind != CaseCondition::Kind::phase)
+          condition.key = found_in(condition.key);
         condition.other_key = found_in(condition.other_key);
         if (condition.kind != CaseCondition::Kind::gap) continue;
         find_moment(condition.moment);
@@ -2753,6 +2755,94 @@ LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions option
   }
   return options;
 }
+
+namespace {
+
+// Round LM-C237: a case's stay in the phase of a CaseCondition: how often it
+// came to it, how long it was in it, and whether it is in it at its last step.
+struct PhaseStay {
+  std::size_t visits = 0;
+  double seconds = 0.0;
+  bool last = false;
+};
+
+// As the app's Timing counts phases: a step is in the case from its start
+// (`key`, or a start event of its own) to its end, a phase lasts from its
+// first step until the first of another phase, and a step of neither leaves
+// the case where it is. A phase entered while the one before still has work
+// going on begins then.
+PhaseStay phase_stay(const Trace& trace, const CaseCondition& condition,
+                     const std::unordered_set<std::string>& own,
+                     const std::unordered_set<std::string>& elsewhere) {
+  struct Step {
+    int phase;  // 1 the one asked about, 2 another, 0 neither
+    ClockPoint start, end;
+  };
+  std::vector<Step> steps;
+  steps.reserve(trace.events.size());
+  bool starts = false, completes = false;
+  for (const auto& event : trace.events) {
+    if (event.lifecycle.empty()) continue;
+    const auto lifecycle = lower_text(event.lifecycle);
+    starts = starts || lifecycle == "start";
+    completes = completes || lifecycle == "complete";
+  }
+  // Where a step is recorded with its start and its completion the two are one.
+  const bool paired = starts && completes && condition.key.empty();
+  std::unordered_map<std::string_view, std::deque<ClockPoint>> open;
+  for (const auto& event : trace.events) {
+    const auto at = parse_timestamp_exact(event.timestamp);
+    if (!at) continue;
+    const ClockPoint end = clock_point(*at);
+    ClockPoint start = end;
+    if (paired) {
+      const auto lifecycle = event.lifecycle.empty() ? std::string("complete") : lower_text(event.lifecycle);
+      if (lifecycle == "start") {
+        open[event.activity].push_back(end);
+        continue;
+      }
+      if (lifecycle != "complete") continue;
+      if (auto& begun = open[event.activity]; !begun.empty()) {
+        if (begun.front().instant <= end.instant) start = begun.front();
+        begun.pop_front();
+      }
+    } else if (!condition.key.empty()) {
+      if (const auto* cell = event.attribute(condition.key); cell != nullptr && !cell->empty())
+        if (const auto begun = step_start_point(*cell, condition.start_day_first, *at);
+            begun && begun->instant <= end.instant)
+          start = *begun;
+    }
+    const std::string activity(event.activity);
+    steps.push_back({own.count(activity) ? 1 : elsewhere.count(activity) ? 2 : 0, start, end});
+  }
+  std::stable_sort(steps.begin(), steps.end(), [](const Step& a, const Step& b) {
+    return a.end.instant != b.end.instant ? a.end.instant < b.end.instant : a.start.instant < b.start.instant;
+  });
+  PhaseStay stay;
+  if (steps.empty()) return stay;
+  const auto took = [&](const ClockPoint& from, const ClockPoint& to) {
+    if (!(to.instant > from.instant)) return 0.0;
+    return condition.working_slots.empty()
+        ? to.instant - from.instant
+        : working_seconds_between_points(from, to, condition.working_slots, condition.working_days_off);
+  };
+  int now = 0;
+  ClockPoint since = steps.front().start;
+  for (const auto& step : steps) {
+    if (step.phase == 0 || step.phase == now) continue;
+    const ClockPoint turn = step.start.instant > since.instant ? step.start : since;
+    if (now == 1) stay.seconds += took(since, turn);
+    if (step.phase == 1) ++stay.visits;
+    now = step.phase;
+    since = turn;
+  }
+  stay.last = now == 1;
+  if (stay.last) stay.seconds += took(since, steps.back().end);
+  stay.seconds = std::round(stay.seconds * 1e6) / 1e6;
+  return stay;
+}
+
+}  // namespace
 
 std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condition) {
   using Kind = CaseCondition::Kind;
@@ -2920,6 +3010,25 @@ std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condi
         return within_bounds(static_cast<double>(seen.size()), min, max);
       };
       break;
+    case Kind::phase: {
+      using Measure = CaseCondition::PhaseMeasure;
+      if (condition.values.empty()) throw refuse("the steps of the phase are needed");
+      if (condition.phase_measure == Measure::time) {
+        if (!condition.min && !condition.max) throw refuse("a bound is needed");
+        validate_case_performance_options({condition.min, condition.max, condition.working_slots, condition.key,
+                                           condition.start_day_first, condition.working_days_off});
+      }
+      test = [condition, own = to_set(condition.values), elsewhere = to_set(condition.elsewhere)](const Trace& trace) {
+        const auto stay = phase_stay(trace, condition, own, elsewhere);
+        if (condition.phase_measure == Measure::last) return stay.last;
+        if (condition.phase_measure == Measure::time)
+          return stay.visits > 0 && within_bounds(stay.seconds, condition.min, condition.max);
+        return condition.min || condition.max
+            ? within_bounds(static_cast<double>(stay.visits), condition.min, condition.max)
+            : stay.visits > 0;
+      };
+      break;
+    }
   }
   if (!condition.negated) return test;
   return [test = std::move(test)](const Trace& trace) { return !test(trace); };

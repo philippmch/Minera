@@ -149,7 +149,10 @@ import { carryCaseRules, caseRulesOf, followRules, setCaseRules, type CaseRule }
 import { carryCaseTargets, caseTargetsOf, followTargets, setCaseTargets } from "./case-target";
 import { followTables, keepLastTable, lastTable, ownTablesOf, setOwnTables } from "./own-tables";
 import { amountPicksWithColumns, choiceWithColumns, columnRenamed, renamedColumns, tablesWithColumns } from "./renamed-columns";
-import { followPhases, phasesOf, setPhases } from "./phases";
+import { FEWEST_STEPS, followPhases, phasesOf, setPhases, usePhases, type Phase } from "./phases";
+import { filtersWithPhases, putPhases, withCondition } from "./phase-conditions";
+import type { CaseCondition } from "./case-conditions";
+import { type MapOf, MapOfSwitch, PhaseMap } from "./components/PhaseMap";
 import { downloadBlob } from "./download";
 import { compareChoice, setCompareChoice, useCompareChoice } from "./compare-choice";
 import { followAmountPicks } from "./case-amounts";
@@ -1644,6 +1647,14 @@ export default function App() {
   const applySearchFilters = (filters: FilterOptions & MinerOptions) => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); };
   // Round LM-C24/C25: keep or leave out cases by id (the cases that stop early, those with a value on a path), the filter saying it in words.
   const filterCases = (ids: string[], keep: boolean, text: string) => filterAttribute({ key: "", level: "case", keep, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } });
+  // Round LM-C237: the phases of the open log; the filters and own columns that ask about one follow it when it is changed.
+  const phasedLog = data ? shownLogName(data.dataset) : "", logPhases = usePhases(phasedLog), [mapOf, setMapOf] = useState<MapOf>("steps");
+  const changePhases = (phases: readonly Phase[], renamed: ReadonlyMap<string, string>) => {
+    putPhases(phasedLog, phases, renamed);
+    const before = appliedFilters ?? {}, followed = filtersWithPhases(before, phases, renamed);
+    if (source && followed !== before) putFilters(followed);
+  };
+  const addCondition = (condition: CaseCondition) => putFilters(withCondition(appliedFilters ?? {}, condition));
   // Round LM-C211: every case up to the end of the work, without the rating or survey that comes after it.
   const dropSteps = (names: readonly string[]) => {
     const {keepActivities, removeActivities = [], ...others} = appliedFilters ?? {};
@@ -2134,7 +2145,7 @@ export default function App() {
       {palette}
       {homeConfirmation}
       {columnForm && source && <AddColumnForm key={columnForm.column?.name ?? ""} column={columnForm.column} filters={appliedFilters ?? {}} activities={filterActivities}
-        attributes={source.attributes} caseAttributes={source.caseAttributes} stats={addedStats} resources={source.resources}
+        attributes={source.attributes} caseAttributes={source.caseAttributes} stats={addedStats} resources={source.resources} phases={logPhases}
         withStarts={async (filters) => { const known = durationStarts.current.get(sourceId); return withDurationStart(filters, !needsStartColumn(filters) ? null : known !== undefined ? known : data ? await readDurationStart(sourceId, data) : null); }}
         onDone={(column) => putColumn(column, columnForm.column)} onCancel={() => setColumnForm(null)} />}
       {dropveil}
@@ -2682,6 +2693,7 @@ export default function App() {
           lifecycles={source.lifecycles}
           attributes={source.attributes}
           caseAttributes={caseColumns}
+          phases={logPhases}
           active={filtersActive}
           mining={mining}
           onApply={(filters) => applyFilters(formFiltersFollowing(filters, appliedFilters ?? {}, ownNames()))}
@@ -2765,7 +2777,7 @@ export default function App() {
           <TablesView key={cacheGeneration.current} data={data} filtered={partShown} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onCompareCases={compareCell} onShowReport={() => selectView("report")} />
         </main>
       )}
-      {shownTab === "timing" && !crowded && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
+      {shownTab === "timing" && !crowded && <TimingDiscovery key={cacheGeneration.current} onPhases={changePhases} onCondition={source ? addCondition : undefined} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
         logSpan={source?.nearSpan ?? source?.span} filtered={partShown} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareSince={compareSince} onCompareLate={compareLate} onDropSteps={source ? dropSteps : undefined} onTable={(show) => { keepLastTable(shownLogName(data.dataset), { rows: "started:month", columns: null, show }); selectView("tables"); }}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && models.status === "ready" && (
@@ -2811,7 +2823,9 @@ export default function App() {
       {shownTab === "transformation" && <main className="layout-log"><TransformationHub key={cacheGeneration.current} data={data} available={sourceAvailable} file={source?.file??null} sourceFormat={source?.format} mining={mining} onOpenTransformed={loadFile} onUseModel={(file,sourceId,activityKey,inferLegacyBoundaries)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey,inferLegacyBoundaries});setTab("conformance");}} /></main>}
       {shownTab === "dfg" && (
         <main className="layout">
-          <ProcessMap
+          {mapOf === "phases" ? <PhaseMap key={cacheGeneration.current} data={data} logEnd={source?.nearSpan?.[1] ?? source?.span?.[1] ?? null} controls={<MapOfSwitch of={mapOf} onChange={setMapOf} />} onPhases={changePhases}
+            onCondition={source ? addCondition : undefined} onFilterCases={source ? filterCases : undefined} busy={mining} /> : <><ProcessMap
+            controls={logPhases.length > 0 || data.activities.length > FEWEST_STEPS ? <MapOfSwitch of={mapOf} onChange={setMapOf} /> : undefined}
             layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail)}
             threshold={1}
             maxEdgeCount={maxEdgeCount(data)}
@@ -2836,7 +2850,7 @@ export default function App() {
           <div className="variants-side">
             <VariantList data={data} selected={selectedVariant} onSelect={(variant) => { setSelectedVariant(variant); if (variant !== null) setMapFocus(null); }} onFilter={source ? filterVariant : undefined}
               onCountOnce={source && source.lifecycles.length < 2 && !appliedFilters?.consecutiveGrouping ? () => putFilters({...appliedFilters, consecutiveGrouping: "first"}) : undefined} busy={mining} fileBase={tableFileBase} />
-          </div>
+          </div></>}
           <ActivityTable data={data} fileBase={tableFileBase} workingWaits={mapWorking?.allWaits}
             waitUnit={mapWorking?.starts ? `${mapWorking.measure ? "working hours" : "hours"}, to the next step's start` : undefined} />
           <DfgVariants data={data} />

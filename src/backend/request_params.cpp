@@ -1168,6 +1168,25 @@ std::vector<std::vector<CaseCondition>> read_case_condition_rows(const std::vect
       condition.step = at(4);
       condition.min = bound(5);
       condition.max = bound(6);
+    } else if (kind == "phase") {
+      // Its own steps, how many of them the row says, then those of the other phases.
+      using Measure = CaseCondition::PhaseMeasure;
+      condition.kind = Kind::phase;
+      if (at(3) != "visits" && at(3) != "time" && at(3) != "last") throw refuse("\"phase\" takes visits, time or last");
+      condition.phase_measure = at(3) == "visits" ? Measure::visits : at(3) == "time" ? Measure::time : Measure::last;
+      condition.min = bound(4);
+      condition.max = bound(5);
+      slots(6, condition);
+      condition.key = at(7);
+      condition.start_day_first = at(8) == "true";
+      const auto own = bound(9);
+      constexpr std::size_t kFirst = 10;
+      if (!own || *own < 1 || *own != std::floor(*own) || row.size() < kFirst ||
+          *own > static_cast<double>(row.size() - kFirst))
+        throw refuse("\"phase\" needs the number of its steps, and the steps");
+      const auto rest = row.begin() + static_cast<std::ptrdiff_t>(kFirst) + static_cast<std::ptrdiff_t>(*own);
+      condition.values.assign(row.begin() + static_cast<std::ptrdiff_t>(kFirst), rest);
+      condition.elsewhere.assign(rest, row.end());
     } else {
       throw refuse("unknown kind of condition \"" + kind + "\"");
     }

@@ -7,8 +7,11 @@
 // Round LM-C234: and two things of one case held against each other: a step's time against a date of the case ("delivered
 // after the promised date"), one column against another ("invoiced more than ordered"), who did one step against who did
 // another; and how many different values a case has ("worked on by at least 4 people").
+//
+// Round LM-C237: and the phases of the process (phases.ts): how long a case is in one, whether it comes to it, comes
+// back to it, or ends in it.
 
-export type CaseConditionKind = "step" | "value" | "text" | "blank" | "number" | "duration" | "span" | "first" | "last" | "follows" | "gap" | "difference" | "same" | "differ" | "distinct";
+export type CaseConditionKind = "step" | "value" | "text" | "blank" | "number" | "duration" | "span" | "first" | "last" | "follows" | "gap" | "difference" | "same" | "differ" | "distinct" | "phase";
 
 /** A moment of a case: the date in a column, when a step was done (the last time), its start or end, or a date of the calendar ("2025-03-01"). */
 export interface CaseMoment {
@@ -27,25 +30,30 @@ export interface CaseCondition {
   other?: string;
   /** The column of "value", "text", "blank", "number", "distinct" and the first one of "difference", "same" and "differ" ("case:" in front of a case's own attribute). */
   key?: string;
-  /** The values of "value", the text of "text", the steps of "first" and "last". */
+  /** The values of "value", the text of "text", the steps of "first" and "last", and those of the phase. */
   values?: string[];
   /** The second column of "difference", "same" and "differ" ("same" and "differ" read each on its step, where one is given). */
   otherKey?: string;
   /** "gap": `moment` lies min to max seconds after `against` (less than 0: before it). */
   moment?: CaseMoment;
   against?: CaseMoment;
-  /** Inclusive: how many times ("step") or values ("distinct"), the number, the first column less the second ("difference"), or seconds ("duration", "span", "gap"). */
+  /** Inclusive: how many times ("step") or values ("distinct"), the number, the first column less the second ("difference"), or seconds ("duration", "span", "gap", "phase"). */
   min?: number;
   max?: number;
   /** "follows": as the very next step, not just at some time after. */
   directly?: boolean;
-  /** "duration" and "span": only these working hours count, with a working day's hours and the schedule as typed (not sent). */
+  /** "duration", "span" and "phase": only these working hours count, with a working day's hours and the schedule as typed (not sent). */
   workingSlots?: string;
   workingDayHours?: number;
   workingText?: string;
-  /** "duration": the column the steps' starts come from (set as the filters are applied, see start-durations.ts). */
+  /** "duration" and "phase": the column the steps' starts come from (set as the filters are applied, see start-durations.ts). */
   startColumn?: string;
   startDayFirst?: boolean;
+  /** "phase": its name, and the steps of the other phases, which a case leaves it with. */
+  phase?: string;
+  elsewhere?: string[];
+  /** "phase": how often the case comes to it (at all without bounds), how long it is in it, or whether it is in it at its last step. */
+  measure?: "visits" | "time" | "last";
 }
 
 const momentCells = (moment: CaseMoment | undefined): string[] => [moment?.kind ?? "", moment?.name ?? ""];
@@ -66,12 +74,16 @@ export function caseConditionRows(lines: readonly (readonly CaseCondition[])[]):
                     : kind === "difference" ? [key, step, condition.otherKey ?? "", other, ...bounds]
                       : kind === "same" || kind === "differ" ? [key, step, condition.otherKey ?? "", other]
                         : kind === "distinct" ? [key, step, ...bounds]
-                          : values;
+                          : kind === "phase" ? [condition.measure ?? "visits", ...bounds, condition.workingSlots ?? "", condition.startColumn ?? "", condition.startDayFirst ? "true" : "", String(values.length), ...values, ...condition.elsewhere ?? []]
+                            : values;
     return [String(at + 1), condition.not ? "not" : "is", kind, ...rest];
   }));
 }
 
-/** The steps a condition names. */
+/** Whether a condition counts from a step's start, which a log may have in a column of its own. */
+export const countsFromStarts = ({ kind, measure }: CaseCondition): boolean => kind === "duration" || (kind === "phase" && measure === "time");
+
+/** The steps a condition names. A phase does without one of its steps: it is not about them. */
 export const conditionSteps = (condition: CaseCondition): string[] =>
   [condition.step, condition.other, ...[condition.moment, condition.against].map((moment) => moment?.kind === "step" ? moment.name : undefined), ...(condition.kind === "first" || condition.kind === "last" ? condition.values ?? [] : [])].filter((name): name is string => Boolean(name));
 

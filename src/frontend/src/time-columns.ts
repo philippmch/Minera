@@ -23,7 +23,7 @@ export function timeColumnsOf(columns: readonly AddedColumn[] | undefined): Time
   const times = new Set<string>(), judged = new Set<string>(), told = (key: string | undefined) => { const name = key?.replace(/^case:(?=.)/, ""); return name !== undefined && (times.has(name) || judged.has(name)); };
   for (const { name, kind, rules = [], terms = [] } of columns) {
     if (kind === "number" && terms.some((term) => term.kind === "time" || told(term.key))) times.add(name);
-    if (kind === "rules" && rules.some(({ when }) => when.some((line) => line.some((condition) => TIMED.has(condition.kind) || told(condition.key) || told(condition.otherKey))))) judged.add(name);
+    if (kind === "rules" && rules.some(({ when }) => when.some((line) => line.some((condition) => TIMED.has(condition.kind) || condition.measure === "time" || told(condition.key) || told(condition.otherKey))))) judged.add(name);
   }
   return { times: [...times], judged: [...judged] };
 }

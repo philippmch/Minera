@@ -209,6 +209,12 @@ interface ProcessMapProps {
   /** Told when the view switches between frequency, performance and amounts. */
   onModeChange?: (mode: MapMode) => void;
   /** Round LM-C52: a person's or group's work lit on the map: what it stands for, and their events of each lit step. */
+  /** Round LM-C237: more to choose beside the map's own, a line below them, and what is asked for on another map than of steps: the word for one of its boxes ("a phase"), what each says and its colour, and the card of the one picked. */
+  controls?: ReactNode;
+  aside?: ReactNode;
+  thing?: string;
+  figures?: ReadonlyMap<number, { text: string; color: string }>;
+  card?: (picked: Picked, close: () => void) => ReactNode;
   focus?: { note: ReactNode; counts: ReadonlyMap<number, number> | null; edgeCounts?: ReadonlyMap<string, number> | null; edgeWaits?: ReadonlyMap<string, number> | null };
 }
 
@@ -226,6 +232,11 @@ export function ProcessMap({
   working,
   amount,
   onModeChange,
+  controls,
+  aside,
+  thing = "an activity",
+  figures,
+  card,
   focus,
 }: ProcessMapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -241,6 +252,7 @@ export function ProcessMap({
   const pickedShown = picked && (picked.kind === "node"
     ? layout.nodes.some((node) => node.id === picked.id)
     : layout.edges.some((edge) => edge.source === picked.source && edge.target === picked.target)) ? picked : null;
+  const pickable = Boolean(details || card);
   const downRef = useRef<{ x: number; y: number; target: Picked | null } | null>(null);
   useEffect(() => {
     if (!pickedShown) return undefined;
@@ -379,6 +391,7 @@ export function ProcessMap({
       <div className="panel-head">
         <h2>Process map</h2>
         <div className="map-controls">
+          {controls}
           {(hasPerformance || amount) && (
             <div className="map-mode" role="group" aria-label="Map metric">
               <button
@@ -466,6 +479,7 @@ export function ProcessMap({
       </div>
       {showTime && working && <div className="map-working">{working.control}{working.note && <span className="map-stat">{working.note}</span>}</div>}
       {mode === "amount" && amount && <div className="map-working">{amount.control}{amount.note && <span className="map-stat" role="status">{amount.note}</span>}</div>}
+      {aside}
       {focus?.note}
       {focus?.note && worth && <p className="map-focus-aside">The amounts are those of all cases; the lit numbers in Frequency count theirs only.</p>}
       {focus?.note && showTime && waits && <p className="map-focus-aside">The waits on the paths are those of all cases, in working hours; the lit numbers in Frequency count theirs only.</p>}
@@ -478,7 +492,7 @@ export function ProcessMap({
           aria-label="Directly-follows graph"
           onPointerDown={(event) => {
             // What is under the pointer is picked if it is released without dragging.
-            const hit = details ? (event.target as Element).closest?.("[data-node],[data-edge]") : null;
+            const hit = pickable ? (event.target as Element).closest?.("[data-node],[data-edge]") : null;
             const node = hit?.getAttribute("data-node"), edge = hit?.getAttribute("data-edge");
             downRef.current = {
               x: event.clientX, y: event.clientY,
@@ -499,7 +513,7 @@ export function ProcessMap({
           onPointerUp={(event) => {
             const down = downRef.current;
             downRef.current = null;
-            if (details && down && Math.hypot(event.clientX - down.x, event.clientY - down.y) < 4) setPicked(down.target);
+            if (pickable && down && Math.hypot(event.clientX - down.x, event.clientY - down.y) < 4) setPicked(down.target);
             panRef.current = null;
             setPanning(false);
           }}
@@ -512,8 +526,8 @@ export function ProcessMap({
           <g>
             {layout.edges.map((edge) =>
               edge.count >= threshold ? (
-                <g className={`${edgeClass(edge.key)}${heat ? ` heat-${heat.get(edge.key)?.bucket ?? -1}` : ""}`} key={edge.key} data-edge={details ? edge.key : undefined}>
-                  {details && <path className="edge-hit" d={edge.path} />}
+                <g className={`${edgeClass(edge.key)}${heat ? ` heat-${heat.get(edge.key)?.bucket ?? -1}` : ""}`} key={edge.key} data-edge={pickable ? edge.key : undefined}>
+                  {pickable && <path className="edge-hit" d={edge.path} />}
                   <path
                     className="edge-path"
                     d={edge.path}
@@ -543,11 +557,11 @@ export function ProcessMap({
                 <g
                   className={`${dimmed ? "node dim" : "node"}${pickedShown?.kind === "node" && pickedShown.id === node.id ? " picked" : ""}`}
                   key={node.id}
-                  data-node={details ? node.id : undefined}
-                  tabIndex={details ? 0 : undefined}
-                  role={details ? "button" : undefined}
-                  aria-label={details ? `${node.name}, ${numberFormat.format(node.count)} events: show details` : undefined}
-                  onKeyDown={details ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setPicked({ kind: "node", id: node.id }); } } : undefined}
+                  data-node={pickable ? node.id : undefined}
+                  tabIndex={pickable ? 0 : undefined}
+                  role={pickable ? "button" : undefined}
+                  aria-label={pickable ? `${node.name}, ${figures?.get(node.id)?.text ?? `${numberFormat.format(node.count)} events`}: show details` : undefined}
+                  onKeyDown={pickable ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setPicked({ kind: "node", id: node.id }); } } : undefined}
                   onMouseEnter={() => setHoverNode(node.id)}
                   onMouseLeave={() => setHoverNode(null)}
                 >
@@ -559,7 +573,8 @@ export function ProcessMap({
                     height={node.h}
                     rx={3}
                   />
-                  <NodeName node={node} figure={focusCount(node)} />
+                  {figures && <rect x={node.x - node.w / 2} y={node.y - node.h / 2} width={5} height={node.h} rx={2} style={{ fill: figures.get(node.id)?.color }} />}
+                  <NodeName node={node} figure={figures?.get(node.id)?.text ?? focusCount(node)} />
                 </g>
               );
             })}
@@ -587,8 +602,9 @@ export function ProcessMap({
         </svg>
         <div className="map-hint">
           {hidden && <span className="map-hidden">{hidden} <button type="button" onClick={() => setView(layout.fit)}>Show the whole map</button></span>}
-          <span>scroll to zoom · drag to pan{details ? " · click an activity or an arrow for details" : ""}</span>
+          <span>scroll to zoom · drag to pan{pickable ? ` · click ${thing} or an arrow for details` : ""}</span>
         </div>
+        {card && pickedShown && card(pickedShown, () => setPicked(null))}
         {details && pickedShown && <DetailsCard picked={pickedShown} source={waits ? {...details, path: (from, to) => {
           const info = details.path(from, to), wait = waits.get(edgeKey(from, to));
           const {wait: _calendar, ...rest} = info;

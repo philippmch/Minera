@@ -2,15 +2,19 @@
 import { APART, besideNumber, JUST_BESIDE, type CaseCondition, type CaseMoment } from "./case-conditions";
 import { durationSeconds, isWorkingUnit, type DurationUnit } from "./duration-units";
 import { boundsInUnit } from "./filter-form-seed";
+import { phaseCondition, type PhaseSteps } from "./phase-conditions";
 
 /** What a condition's bounds are typed as. */
 export type BoundRelation = "least" | "most" | "between" | "exactly";
 export type ConditionRelation = BoundRelation | "more" | "less" | "done" | "not done" | "is" | "not" | "contains" | "not contains" | "empty" | "filled" | "later" | "directly" | "not later" | "not directly"
-  | TimeRelation | ColumnRelation | "many" | "few";
+  | TimeRelation | ColumnRelation | PhaseRelation | "many" | "few";
 /** Round LM-C234: a date or a step's time against another. */
 export type TimeRelation = "after" | "not after" | "before" | "not before" | "later by" | "earlier by";
 /** Round LM-C234: a column against another one of the case. */
 export type ColumnRelation = "above column" | "below column" | "same column" | "other column";
+
+/** Round LM-C237: a phase of the process that a case comes to, comes back to, or ends in. */
+export type PhaseRelation = "reached" | "not reached" | "again" | "not again" | "ends" | "not ends";
 
 /** A condition as the panel holds it while it is being put together. */
 export interface ConditionDraft {
@@ -29,6 +33,8 @@ export interface ConditionDraft {
   /** Round LM-C234: what it is held against: "column:" and a key, "step:" and a step, "start", "end", or "" for the date typed. */
   than: string;
   date: string;
+  /** Round LM-C237: the phase it is about, with its steps. */
+  phase?: PhaseSteps;
 }
 
 const BOUNDS: readonly [ConditionRelation, string][] = [["least", "at least"], ["most", "at most"], ["between", "between"], ["exactly", "exactly"]];
@@ -43,6 +49,8 @@ export const isTimeRelation = (relation: ConditionRelation): relation is TimeRel
 const COLUMNS: readonly [ColumnRelation, string][] = [["above column", "is more than the column"], ["below column", "is less than the column"], ["same column", "is the same as the column"], ["other column", "is not the same as the column"]];
 export const isColumnRelation = (relation: ConditionRelation): relation is ColumnRelation => COLUMNS.some(([known]) => known === relation);
 const PEOPLE = "org:resource";
+const PHASES: readonly [ConditionRelation, string][] = [["least", "takes at least"], ["most", "takes at most"], ["between", "takes between"], ["reached", "is reached"], ["not reached", "is never reached"],
+  ["again", "is returned to"], ["not again", "is never returned to"], ["ends", "is the last one"], ["not ends", "is not the last one"]];
 /** What is said of a step's time, and of the start and the end of a case. */
 const isMoment = (about: string) => about === "moment" || about === "start" || about === "end";
 
@@ -57,6 +65,7 @@ export function relationsFor(about: string, { numeric, dated, others }: ColumnKi
   if (about === "first" || about === "last") return [["is", "is"], ["not", "is not"]];
   if (about === "follows") return [["later", "is later followed by"], ["directly", "is directly followed by"], ["not later", "is never followed by"], ["not directly", "is not directly followed by"]];
   if (about === "duration" || about === "span") return BOUNDS.slice(0, 3);
+  if (about === "phase") return PHASES;
   const words: [ConditionRelation, string][] = [["is", "is"], ["not", "is not"], ["contains", "contains"], ["not contains", "does not contain"], ["empty", "is empty"], ["filled", "is filled in"]];
   // A case's own column has one value; who worked on it is asked with "Two steps" where two are held against each other.
   const several: [ConditionRelation, string][] = about === aboutColumn(PEOPLE) ? [["many", "are at least"], ["few", "are at most"]] : about.startsWith(`${COLUMN}case:`) ? [] : [["many", "has at least"], ["few", "has at most"]];
@@ -69,6 +78,9 @@ export function relationsFor(about: string, { numeric, dated, others }: ColumnKi
 }
 
 export const newDraft = (): ConditionDraft => ({ about: "", relation: "is", step: "", other: "", values: [], text: "", min: "", max: "", unit: "days", than: "", date: "" });
+
+/** Whether a draft's bounds are a time, counted in a unit. */
+export const isLong = (about: string): boolean => about === "duration" || about === "span" || about === "phase";
 
 /** The draft turned to another subject; what fits the new one stays. */
 export function draftAbout(draft: ConditionDraft, about: string, column: ColumnKind = {}): ConditionDraft {
@@ -129,16 +141,22 @@ export function draftCondition(draft: ConditionDraft, schedule: DraftSchedule): 
     if (!step || !other) return { lacks: "pick both steps" };
     return { condition: { kind: "follows", ...(relation.startsWith("not") ? { not: true } : {}), step, other, ...(relation.endsWith("directly") ? { directly: true } : {}) } };
   }
-  if (about === "duration" || about === "span") {
+  if (about === "phase" && !draft.phase) return { lacks: "pick a phase" };
+  if (about === "phase" && !bounded) {
+    const denied = relation.startsWith("not") ? { not: true } : {};
+    return { condition: phaseCondition(draft.phase!, relation.endsWith("ends") ? "last" : "visits", { ...denied, ...(relation.endsWith("again") ? { min: 2 } : {}) }) };
+  }
+  if (isLong(about)) {
     if (about === "span" && (!step || !other)) return { lacks: "pick both steps" };
     const working = isWorkingUnit(draft.unit);
     if (working && "error" in schedule) return { lacks: `Working hours: ${schedule.error}` };
     const hours = working && !("error" in schedule) ? schedule : null, seconds = (value: number | undefined) => value === undefined ? undefined : durationSeconds(String(value), draft.unit, hours?.dayHours);
     const min = seconds(bounds.min), max = seconds(bounds.max);
-    return { condition: {
-      kind: about, ...unmet, ...(about === "span" ? { step, other } : {}), ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}),
+    const held = {
+      ...unmet, ...(about === "span" ? { step, other } : {}), ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}),
       ...(hours ? { workingSlots: hours.wire, workingDayHours: hours.dayHours, workingText: hours.text } : {}),
-    } };
+    };
+    return { condition: about === "phase" ? phaseCondition(draft.phase!, "time", held) : { kind: about as "duration" | "span", ...held } };
   }
   const column = { key: key!, ...(step ? { step } : {}) };
   if (bounded) return { condition: { kind: "number", ...unmet, ...column, ...bounds } };
@@ -174,9 +192,11 @@ export function conditionDraft(condition: CaseCondition): ConditionDraft {
   if (kind === "step") return { ...base, about: kind, step, relation: min === undefined && max === undefined ? not ? "not done" : "done" : bounds, min: typed(min), max: typed(max) };
   if (kind === "first" || kind === "last") return { ...base, about: kind, values: [...values], relation: not ? "not" : "is" };
   if (kind === "follows") return { ...base, about: kind, step, other, relation: `${not ? "not " : ""}${condition.directly ? "directly" : "later"}` as ConditionRelation };
-  if (kind === "duration" || kind === "span") {
+  const phase = kind === "phase" ? { name: condition.phase ?? "", steps: values, elsewhere: condition.elsewhere ?? [] } : undefined;
+  if (phase && condition.measure !== "time") return { ...newDraft(), about: kind, phase, relation: `${not ? "not " : ""}${condition.measure === "last" ? "ends" : bounded ? "again" : "reached"}` as ConditionRelation };
+  if (kind === "duration" || kind === "span" || kind === "phase") {
     const shown = boundsInUnit([min, max], condition.workingSlots ? condition.workingDayHours ?? 8 : undefined);
-    return { ...base, about: kind, step, other, relation: bounds === "exactly" ? "between" : bounds, min: shown.shown(min), max: shown.shown(max), unit: shown.unit };
+    return { ...base, about: kind, step, other, ...(phase ? { phase } : {}), relation: bounds === "exactly" ? "between" : bounds, min: shown.shown(min), max: shown.shown(max), unit: shown.unit };
   }
   if (kind === "gap") {
     const { moment, against } = condition, bound = min ?? max ?? 0;

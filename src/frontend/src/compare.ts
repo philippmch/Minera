@@ -30,6 +30,7 @@ import { stepTimesSlices } from "./rounds";
 import type { SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
 import { farApart, farGaps, howFarSlices, type FarApart, type HowFar } from "./how-far";
+import { phasesOfGap, type PhaseBeside } from "./phase-beside";
 import { shareText } from "./share-words";
 import { inChunks, wholly, type Slices } from "./slices";
 import { Paths } from "./step-counts";
@@ -135,6 +136,8 @@ export interface Comparison {
   numbers?: readonly NumberBeside[];
   /** Round LM-C94: what the cases of each are worth, and whether a typical case of one is worth notably more. */
   amount?: { label: string; groups: Pair<AmountFigures>; apart: boolean };
+  /** Round LM-C237: how long the cases of each are in the phases of the process, where some are set. */
+  phases?: readonly PhaseBeside[];
 }
 
 export interface ComparedFar extends HowFar { apart: FarApart; typical: Pair<number>; durationsApart: boolean; }
@@ -638,7 +641,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   // Round LM-C188: "25% of them go through “Intensive care”, none of the other cases", as the Event log says it, not "0% of".
   const share = (part: number, whole: number) => part > 0 || !(whole > 0) ? options.share(part, whole) : "none";
   const byStep = keptBy.some((text) => names.some((name) => text.includes(`“${name}”`)));
-  const first = upper(group[0].words), others = group[1].words;
+  const first = upper(group[0].words), others = group[1].words, phases = (compared.phases ?? []).filter(({ name }) => !keptBy.some((text) => text.includes(`phase “${name}”`)));
   // Round LM-C158: "the cases shown typically take 16 hours, the others 23.8 days" was told of the 219 that wait longest of all, as none of them is through.
   const { ends } = compared, open = mostlyOpen(compared);
   // Round LM-C164: the applications left at “Email confirmed” "take 1.1 days shorter: 12 hours less between “Identity verified” and “Contract signed”", which they never come to.
@@ -688,6 +691,9 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     });
     line.push(".", ...sizeText(parts));
     out.push(line);
+    // Round LM-C237: and in the reader's own words, which phase of the process that is.
+    const held = phasesOfGap(phases, gap);
+    if (held.length) out.push(["By phase, ", ...held.flatMap((phase, index): ComparisonText[] => [index ? " and " : "", { b: `“${phase.name}”` }, ` takes ${gapWords(phase.perCase, duration).replace(/ (less|more)$/, (_, way) => way === "less" ? " shorter" : " longer")}`]), " in an average case."]);
   }
   // Round LM-C114: cases that take as long all in all may still wait longer somewhere, made up for elsewhere: the one place where most of that is.
   else if (!open && !compared.durationsApart && a.timed && b.timed) {
@@ -695,6 +701,9 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
       && Math.sign(time.median[0] - time.median[1]) === Math.sign(time.perCase[0] - time.perCase[1]) && duration(time.median[0]) !== duration(time.median[1]));
     if (time) out.push(["But they typically spend ", { b: `${duration(time.median[0])} ${timeWords(time, names)}` }, `, ${others} ${duration(time.median[1])}.`, ...sizeText([time])]);
   }
+  // Round LM-C237: who goes back to a phase had more to be done over.
+  for (const { name, cases, again } of phases.filter(({ notableAgain }) => notableAgain).sort((x, y) => Math.abs(y.again[0] / y.cases[0] - y.again[1] / y.cases[1]) - Math.abs(x.again[0] / x.cases[0] - x.again[1] / x.cases[1])).slice(0, 1))
+    out.push([{ b: share(again[0], cases[0]) }, " of them come back to the phase ", { b: `“${name}”` }, `, ${share(again[1], cases[1])} of ${others}.`]);
   // Picked by how long they take, the groups keep a target or miss it by that.
   if (!options.byDuration) for (const { target, kept } of compared.targets) {
     const [of, ofOthers] = kept.map((count) => count.met + count.missed);
@@ -891,6 +900,9 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
     ] },
     ...(compared.far ? [{ name: "How far they get", columns: [{ header: "Step" }, ...[one, two].flatMap((name) => [{ header: `Get there, ${name}`, kind: "count" as const }, { header: `Share of all, ${name}`, kind: "percent" as const }, { header: `Leave off there, ${name}`, kind: "count" as const }, { header: `Of those that come to it, ${name}`, kind: "percent" as const }]), { header: "Leave off beyond chance" }],
       rows: compared.far.steps.map((step, at) => [names[step], ...compared.far!.groups.flatMap(({ of, came, past, left }) => [came[at], came[at] / Math.max(1, of[at]), left[at], left[at] / Math.max(1, past[at])]), compared.far!.apart.left[at] ? "yes" : "no"]) }] : []),
+    ...(compared.phases ? [{ name: "Phases", columns: [{ header: "Phase" }, ...(open ? [] : [{ header: `Average case, ${one} (${unit})`, kind: "hours" as const }, { header: `Average case, ${two} (${unit})`, kind: "hours" as const }, { header: `Difference (${unit})`, kind: "hours" as const }, { header: "Beyond chance" }]),
+      { header: `Typical, ${one} (${unit})`, kind: "hours" as const }, { header: `Typical, ${two} (${unit})`, kind: "hours" as const }, { header: `Cases, ${one}`, kind: "count" as const }, { header: `Cases, ${two}`, kind: "count" as const }, { header: `Came back, ${one}`, kind: "count" as const }, { header: `Came back, ${two}`, kind: "count" as const }],
+      rows: compared.phases.map(({ name, perCase, median, cases, again, notable }) => [name, ...(open ? [] : [hours(perCase[0]), hours(perCase[1]), hours(perCase[0] - perCase[1]), notable ? "yes" : "no"]), ...median.map((own) => Number.isNaN(own) ? null : hours(own)), ...cases, ...again]) }] : []),
     { name: "Where the time goes", columns: [{ header: "From" }, { header: "To" },
       ...(open ? [] : [{ header: `Average case, ${one} (${unit})`, kind: "hours" as const }, { header: `Average case, ${two} (${unit})`, kind: "hours" as const }, { header: `Difference (${unit})`, kind: "hours" as const }, { header: "Beyond chance" }]),
       { header: `Typical, ${one} (${unit})`, kind: "hours" }, { header: `Typical, ${two} (${unit})`, kind: "hours" }, { header: `Times, ${one}`, kind: "count" }, { header: `Times, ${two}`, kind: "count" }],

@@ -10,6 +10,7 @@ import { DURATION_UNITS, isWorkingUnit, type DurationUnit } from "../duration-un
 import { countFiltered } from "../filter-count";
 import { withUnits } from "../unit-words";
 import { useWorkingHours, workingFilterSchedule } from "../working-hours";
+import type { Phase } from "../phases";
 import { CaseConditions, useFilterCount } from "./CaseConditions";
 import type { FilterColumn } from "./ColumnValueFilter";
 
@@ -60,13 +61,14 @@ export interface AddColumnDialogProps {
   held: readonly FilterColumn[];
   numeric: ReadonlySet<string>;
   dated: ReadonlySet<string>;
+  phases?: readonly Phase[];
   /** Adds the column each step's start is read from, where how long a case takes is asked (see start-durations.ts). */
   withStarts: (filters: FilterOptions & MinerOptions) => Promise<FilterOptions>;
   onDone: (column: AddedColumn) => void;
   onCancel: () => void;
 }
 
-export function AddColumnDialog({ column, filters, columns, activities, held, numeric, dated, withStarts, onDone, onCancel }: AddColumnDialogProps) {
+export function AddColumnDialog({ column, filters, columns, activities, held, numeric, dated, phases, withStarts, onDone, onCancel }: AddColumnDialogProps) {
   const [draft, setDraft] = useState<ColumnDraft>(() => column ? columnDraft(column) : newColumnDraft());
   const [refused, setRefused] = useState(false);
   const box = useRef<HTMLDivElement | null>(null), title = useId(), choices = useId();
@@ -115,7 +117,7 @@ export function AddColumnDialog({ column, filters, columns, activities, held, nu
     const from = before;
     before += own.length;
     const counts = Object.fromEntries(own.flatMap((line, index) => line.flatMap((_, place) => { const cases = met.get(`${from + index}.${place}`); return cases === undefined ? [] : [[`${index}.${place}`, cases]]; })));
-    return <CaseConditions lines={own} onChange={(next) => rule(at, { lines: next })} activities={activities} columns={held} numeric={numeric} dated={dated} schedule={schedule} counts={counts} hours={hours} hint={false} />;
+    return <CaseConditions lines={own} onChange={(next) => rule(at, { lines: next })} activities={activities} columns={held} numeric={numeric} dated={dated} phases={phases} schedule={schedule} counts={counts} hours={hours} hint={false} />;
   };
 
   const term = (at: number, change: Partial<TermDraft> | null) => set({ terms: draft.terms.flatMap((other, index) => index !== at ? [other] : change ? [{ ...other, ...change }] : []) });

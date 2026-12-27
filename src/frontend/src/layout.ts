@@ -260,8 +260,8 @@ function activityBoxes(data: MineraExport): (id: number) => { w: number; h: numb
     if (id === START || id === END) return { w: 64, h: TERMINAL_H, lines: [] };
     let box = known.get(id);
     if (!box) {
-      const { name, count } = data.activities[id], lines = nameLines(name, (text) => textWidth(text, NAME_FONT));
-      const label = Math.max(...lines.map((line) => textWidth(line, NAME_FONT)), textWidth(numberFormat.format(count), COUNT_FONT));
+      const { name, count, figure = numberFormat.format(count) } = data.activities[id], lines = nameLines(name, (text) => textWidth(text, NAME_FONT));
+      const label = Math.max(...lines.map((line) => textWidth(line, NAME_FONT)), textWidth(figure, COUNT_FONT));
       known.set(id, box = { w: Math.max(96, Math.ceil(label) + 32), h: NODE_H + (lines.length - 1) * NAME_LINE_H, lines });
     }
     return box;

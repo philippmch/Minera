@@ -13,7 +13,7 @@ import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
 import { middleOf } from "./timing-overview";
-import type { Trace } from "./types";
+import type { MineraExport, Trace } from "./types";
 
 export interface Phase { name: string; steps: readonly string[]; }
 export const MOST_PHASES = 12;
@@ -163,12 +163,20 @@ export interface PhaseStay {
   since: number;
 }
 
+/** Phases one after the other, as cases came to them. */
+export interface PhaseWay { phases: readonly number[]; cases: number }
+
 export interface PhaseStays {
   rows: PhaseStay[];
   /** By phase, how long each case was in it: NaN where it never was or still is. */
   values: Float64Array[];
+  /** Round LM-C237: how long an unfinished case has been in the phase it is in, NaN for the others. */
+  open: Float64Array;
   /** The phase each case was in last, -1 for none. */
   last: Int8Array;
+  /** Round LM-C237: the ways through the phases, the most common first, and by case which of them it took (-1 for none). */
+  ways: PhaseWay[];
+  wayOf: Int32Array;
   /** Seconds of all cases before their first step of any phase. */
   before: number;
   /** Cases with no step of any phase. */
@@ -183,15 +191,16 @@ export const phaseStaySlices = (table: FlatCases, running: Uint8Array, end: numb
 function* findStays(table: FlatCases, running: Uint8Array, end: number, phases: readonly Phase[], measure: SpanMeasure): Slices<PhaseStays> {
   const { names, offsets, steps, starts, ends } = table, size = table.ids.length, many = phases.length;
   const place = new Map(phases.flatMap(({ steps: own }, phase) => own.map((step) => [step, phase] as const))), phaseOf = Int8Array.from(names, (name) => place.get(name) ?? -1);
-  const values = phases.map(() => new Float64Array(size).fill(NaN)), last = new Int8Array(size).fill(-1), entered = new Float64Array(size).fill(NaN);
+  const values = phases.map(() => new Float64Array(size).fill(NaN)), open = new Float64Array(size).fill(NaN), last = new Int8Array(size).fill(-1), entered = new Float64Array(size).fill(NaN);
   const cases = new Int32Array(many), totals = new Float64Array(many), again: number[][] = phases.map(() => []), from = phases.map(() => new Int32Array(many)), standing: number[][] = phases.map(() => []);
+  const wayOf = new Int32Array(size).fill(-1), ways: { phases: number[]; cases: number }[] = [], wayAt = new Map<string, number>();
   const took = new Float64Array(many), been = new Uint8Array(many), back = new Uint8Array(many);
   let before = 0, none = 0, stopped = 0;
   for (const state of running) if (state === STOPPED) stopped++;
   yield* inChunks(size, (lower, upper) => {
     for (let index = lower; index < upper; index++) {
       took.fill(0); been.fill(0); back.fill(0);
-      let now = -1, since = NaN, first = NaN, until = NaN;
+      let now = -1, since = NaN, first = NaN, until = NaN, way = "";
       for (let at = offsets[index]; at < offsets[index + 1]; at++) {
         const done = ends[at], begun = starts && starts[at] <= done ? starts[at] : done;
         if (Number.isNaN(done)) continue;
@@ -205,18 +214,23 @@ function* findStays(table: FlatCases, running: Uint8Array, end: number, phases: 
           if (been[phase]) { if (!back[phase]) { back[phase] = 1; again[phase].push(index); from[phase][now]++; } } else { been[phase] = 1; cases[phase]++; }
           now = phase;
           since = turn;
+          way += String.fromCharCode(65 + phase);
         }
         if (!(until >= done)) until = done;
       }
       if (now < 0) { none++; continue; }
+      let place = wayAt.get(way);
+      if (place === undefined) { wayAt.set(way, place = ways.length); ways.push({ phases: Array.from(way, (letter) => letter.charCodeAt(0) - 65), cases: 0 }); }
+      ways[place].cases++;
+      wayOf[index] = place;
       if (until > since) took[now] += measure(since, until);
       last[index] = now;
       entered[index] = since;
-      const open = running[index] !== 0;
-      if (open && !(running[index] === STOPPED && 2 * stopped > size)) standing[now].push(index);
+      const unfinished = running[index] !== 0;
+      if (unfinished && !(running[index] === STOPPED && 2 * stopped > size)) standing[now].push(index);
       for (let phase = 0; phase < many; phase++) if (been[phase]) {
         totals[phase] += took[phase];
-        if (!(open && phase === now)) values[phase][index] = took[phase];
+        if (unfinished && phase === now) open[index] = took[phase]; else values[phase][index] = took[phase];
       }
     }
   });
@@ -230,7 +244,46 @@ function* findStays(table: FlatCases, running: Uint8Array, end: number, phases: 
       total: totals[phase], share: all > 0 ? totals[phase] / all : 0, again: again[phase], from: origin < 0 ? null : phases[origin].name,
       standing: waiting.map(([index]) => index), since: waiting.length ? middleOf(Float64Array.from(waiting, ([, seconds]) => seconds).sort()) : NaN });
   }
-  return { rows, values, last, before, none };
+  const ranked = [...ways.keys()].sort((a, b) => ways[b].cases - ways[a].cases || a - b), rankOf = new Int32Array(ways.length);
+  ranked.forEach((place, rank) => { rankOf[place] = rank; });
+  for (let index = 0; index < size; index++) if (wayOf[index] >= 0) wayOf[index] = rankOf[wayOf[index]];
+  return { rows, values, open, last, before, none, ways: ranked.map((place) => ways[place]), wayOf };
+}
+
+/** Moves from one phase to the next: how often, and in how many cases. `from` null is the start of the cases, `to` null their end. */
+export function phaseMoves({ ways }: Pick<PhaseStays, "ways">, from: number | null, to: number | null): { times: number; cases: number } {
+  let times = 0, cases = 0;
+  for (const way of ways) { const made = movesIn(way, from, to); times += made * way.cases; if (made) cases += way.cases; }
+  return { times, cases };
+}
+const movesIn = ({ phases }: PhaseWay, from: number | null, to: number | null): number =>
+  from === null ? Number(phases[0] === to) : to === null ? Number(phases.at(-1) === from) : phases.reduce((made, phase, at) => made + Number(at > 0 && phase === to && phases[at - 1] === from), 0);
+
+/** The cases, by their place in the log, whose way `fits`. */
+export function casesOfWays({ ways, wayOf }: Pick<PhaseStays, "ways" | "wayOf">, fits: (way: PhaseWay, at: number) => boolean): number[] {
+  const wanted = ways.map(fits), found: number[] = [];
+  wayOf.forEach((way, index) => { if (way >= 0 && wanted[way]) found.push(index); });
+  return found;
+}
+export const casesMoving = (stays: Pick<PhaseStays, "ways" | "wayOf">, from: number | null, to: number | null): number[] => casesOfWays(stays, (way) => movesIn(way, from, to) > 0);
+
+/** What the map says in the box of each: "1,986 cases · 4.2 days", typically. */
+export const phaseFigures = ({ rows }: Pick<PhaseStays, "rows">, duration: (seconds: number) => string): string[] =>
+  rows.map(({ cases, over, median }) => cases ? `${cases.toLocaleString("en-US")} case${cases === 1 ? "" : "s"}${over ? ` · ${duration(median)}` : ""}` : "no case");
+
+/** The phases as a map draws steps: `figures` stand below their names. */
+export function phaseGraph({ rows, ways }: PhaseStays, figures: readonly string[]): MineraExport {
+  const visits = rows.map(() => 0), starts = rows.map(() => 0), ends = rows.map(() => 0), moves = new Map<number, number>();
+  for (const { phases, cases } of ways) {
+    starts[phases[0]] += cases; ends[phases.at(-1)!] += cases;
+    phases.forEach((phase, at) => { visits[phase] += cases; if (at > 0) { const key = phases[at - 1] * rows.length + phase; moves.set(key, (moves.get(key) ?? 0) + cases); } });
+  }
+  return {
+    trace_count: ways.reduce((sum, { cases }) => sum + cases, 0), event_count: visits.reduce((sum, count) => sum + count, 0),
+    activities: rows.map(({ name }, phase) => ({ name, count: visits[phase], start_count: starts[phase], end_count: ends[phase], figure: figures[phase] })),
+    edges: [...moves].map(([key, count]) => ({ source: Math.floor(key / rows.length), target: key % rows.length, count })),
+    variants: ways.map(({ phases, cases }) => ({ activities: [...phases], count: cases })),
+  } as unknown as MineraExport;
 }
 
 /** Steps of the log no phase holds. */

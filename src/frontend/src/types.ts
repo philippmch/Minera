@@ -8,6 +8,8 @@ export interface ActivityStat {
    * in exports from older minera versions.
    */
   rework_cases?: number;
+  /** Round LM-C237: what its box says below the name instead of the count, on a map drawn from something else than steps. */
+  figure?: string;
 }
 
 export interface EdgeStat {

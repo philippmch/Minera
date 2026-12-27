@@ -304,6 +304,13 @@ export function caseConditionWords(condition: CaseCondition): string {
   if (kind === "first" || kind === "last") return `the ${kind} step is ${not ? "not " : ""}${values.length <= 3 ? quoted(values) : `one of ${count(values.length)} steps`}`;
   if (kind === "follows") return `${step} is ${not ? condition.directly ? "not directly" : "never" : condition.directly ? "directly" : "later"} followed by “${condition.other ?? ""}”`;
   if (kind === "duration") return `the case ${not ? min !== undefined && max !== undefined ? `does not take ${span(time)}` : min !== undefined ? `takes less than ${time(min)}` : `takes more than ${time(max ?? 0)}` : `takes ${span(time)}`}${condition.startColumn ? " from the first step's start" : ""}`;
+  if (kind === "phase") {
+    const phase = `the phase “${condition.phase ?? ""}”`;
+    if (condition.measure === "last") return `${phase} is ${not ? "not " : ""}the last one`;
+    if (condition.measure === "time") return `${phase} ${not ? "does not take" : "takes"} ${span(time)}`;
+    if (min === 2 && max === undefined) return `the case ${not ? "never comes" : "comes"} back to ${phase}`;
+    return bounded ? `the case ${not ? "does not come" : "comes"} to ${phase} ${span(number, "exactly ")} time${(max ?? min) === 1 ? "" : "s"}` : `${phase} is ${not ? "never " : ""}reached`;
+  }
   if (kind === "span") return bounded ? `${step} to “${condition.other ?? ""}” ${not ? "does not take" : "takes"} ${span(time)}` : `“${condition.other ?? ""}” ${not ? "never comes" : "comes"} after ${step}`;
   if (kind === "gap") return gapWords(condition);
   if ((kind === "same" || kind === "differ") && condition.key === "org:resource") return `${step} and “${condition.other ?? ""}” are ${not ? "not " : ""}done by ${kind === "same" ? "the same person" : "different people"}`;

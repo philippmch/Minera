@@ -5,11 +5,12 @@ import type { AddedColumn } from "../added-columns";
 import { holdsDates } from "../case-conditions";
 import { numericAttributes } from "../numeric-attributes";
 import { valuesAfterRenames } from "../step-names";
+import type { Phase } from "../phases";
 import type { CaseAttributeStat, EventAttributeStat } from "../types";
 import { AddColumnDialog } from "./AddColumnDialog";
 import { filterColumns } from "./ColumnValueFilter";
 
-export function AddColumnForm({ column, filters, activities, attributes, caseAttributes, stats, resources, withStarts, onDone, onCancel }: {
+export function AddColumnForm({ column, filters, activities, attributes, caseAttributes, stats, resources, phases, withStarts, onDone, onCancel }: {
   column?: AddedColumn;
   /** The filters applied: the renames and the columns already added. */
   filters: FilterOptions;
@@ -18,6 +19,8 @@ export function AddColumnForm({ column, filters, activities, attributes, caseAtt
   caseAttributes: readonly CaseAttributeStat[];
   stats: readonly CaseAttributeStat[];
   resources: readonly string[];
+  /** Round LM-C237: the phases of the process, which a rule can ask for. */
+  phases?: readonly Phase[];
   withStarts: (filters: FilterOptions & MinerOptions) => Promise<FilterOptions>;
   onDone: (column: AddedColumn) => void;
   onCancel: () => void;
@@ -38,5 +41,5 @@ export function AddColumnForm({ column, filters, activities, attributes, caseAtt
     };
   }, [attributes, caseAttributes, stats, resources, base, filters]);
   const steps = useMemo(() => [...new Set(activities.map((name) => filters.renameActivities?.find(([from]) => from === name)?.[1] ?? name))], [activities, filters]);
-  return <AddColumnDialog column={column} filters={base} columns={columns} activities={steps} held={held} numeric={numeric} dated={dated} withStarts={withStarts} onDone={onDone} onCancel={onCancel} />;
+  return <AddColumnDialog column={column} filters={base} columns={columns} activities={steps} held={held} numeric={numeric} dated={dated} phases={phases} withStarts={withStarts} onDone={onDone} onCancel={onCancel} />;
 }

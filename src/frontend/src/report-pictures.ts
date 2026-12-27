@@ -32,8 +32,8 @@ function picture(width: number, height: number, alt: string, body: string, box =
   return { width: w, height: h, alt, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}" width="${w}" height="${h}" role="img" aria-label="${xmlEscape(alt)}" font-family="${REPORT_FONT.replace(/"/g, "'")}" fill="${INK}">${body}</svg>` };
 }
 
-/** The process map as laid out for the Process map view, with how often each path is taken. */
-export function mapPicture(layout: GraphLayout): ReportPicture {
+/** The process map as laid out for the Process map view, with how often each path is taken. Round LM-C237: `boxes` say something else than how often, of `what` (phases). */
+export function mapPicture(layout: GraphLayout, boxes?: readonly string[], what = "steps"): ReportPicture {
   const { fit } = layout, parts: string[] = [];
   const edges = [...layout.edges].sort((a, b) => a.count - b.count), figures = new Map(edges.map((edge) => [edge.key, numberFormat.format(edge.count)]));
   for (const edge of edges) parts.push(`<path d="${edge.path}" fill="none" stroke="${COPPER}" stroke-width="${at(edge.width)}" stroke-opacity="${at(edge.opacity)}"/><polygon points="${edge.headPoints}" fill="${COPPER}" fill-opacity="${at(Math.max(0.5, edge.opacity))}"/>`);
@@ -41,12 +41,12 @@ export function mapPicture(layout: GraphLayout): ReportPicture {
     + text(terminal.x, terminal.y + 3.5, terminal.label === "START" ? "Start" : "End", `text-anchor="middle" font-size="10.5" fill="#fff"`));
   for (const node of layout.nodes) parts.push(`<rect x="${at(node.x - node.w / 2)}" y="${at(node.y - node.h / 2)}" width="${at(node.w)}" height="${at(node.h)}" rx="6" fill="${PALE}" stroke="${INK}" stroke-width="1"/>`
     + node.lines.map((line, index) => text(node.x, nameY(node, index), line, `text-anchor="middle" font-size="12" font-weight="600"`)).join("")
-    + text(node.x, figureY(node), numberFormat.format(node.count), `text-anchor="middle" font-size="10.5" fill="${SOFT}"`));
+    + text(node.x, figureY(node), boxes?.[node.id] ?? numberFormat.format(node.count), `text-anchor="middle" font-size="10.5" fill="${SOFT}"`));
   // The figures last, with a pale edge so a path crossing one does not strike it through.
   const spots = layout.showLabels ? placeMapLabels(layout, layout.edges, (key) => figures.get(key) ?? null) : null;
   if (spots) for (const edge of edges) parts.push(text(spots.get(edge.key)?.x ?? edge.label.x, (spots.get(edge.key)?.y ?? edge.label.y) + 3.5, numberFormat.format(edge.count), `font-size="10" fill="${INK}" stroke="#fff" stroke-width="3" paint-order="stroke"`));
   const names = layout.nodes.map((node) => oneLine(node.name));
-  return picture(fit.w, fit.h, `Process map with ${numberFormat.format(names.length)} steps: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`, parts.join(""), `${at(fit.x)} ${at(fit.y)} ${at(fit.w)} ${at(fit.h)}`);
+  return picture(fit.w, fit.h, `Process map with ${numberFormat.format(names.length)} ${what}: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`, parts.join(""), `${at(fit.x)} ${at(fit.y)} ${at(fit.w)} ${at(fit.h)}`);
 }
 
 /** Cases per band of duration, a bar each. */

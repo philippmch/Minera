@@ -102,7 +102,7 @@ export const columnSteps = (column: AddedColumn): string[] => [...new Set([
 
 /** The columns it is worked out from, by their bare names. */
 export const columnSources = (column: AddedColumn): string[] => [...new Set([
-  ...conditionsOf(column).flatMap(({ kind, key, otherKey }) => kind === "duration" ? [] : [key, otherKey]), column.key, ...(column.terms ?? []).map(({ key }) => key),
+  ...conditionsOf(column).flatMap(({ kind, key, otherKey }) => kind === "duration" || kind === "phase" ? [] : [key, otherKey]), column.key, ...(column.terms ?? []).map(({ key }) => key),
   ...momentsOf(column).map((of) => of.kind === "column" ? of.name : undefined),
 ].filter((name): name is string => Boolean(name)).map(bareColumn))];
 

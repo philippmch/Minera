@@ -251,6 +251,18 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
             <td className="compare-gap"><i className={gap > 0 ? "more" : "less"} style={{ width: `${50 * Math.abs(gap) / widest}%` }} /></td>
             <td className="num">{time(item.median[0])}</td><td className="num">{time(item.median[1])}</td></tr>;
         }} />}
+      {/* Round LM-C237: the same by the phases of the process. */}
+      {timed && compared.phases && (() => {
+        const open = mostlyOpen(compared), back = compared.phases.some(({ again }) => again[0] + again[1]), far = Math.max(1, ...compared.phases.map(({ perCase }) => Math.abs(perCase[0] - perCase[1])));
+        return <More title="How long they are in each phase" meta={open ? "each time, where it is over" : "time of an average case"} rows={compared.phases}
+          intro={`From the first step of a phase until the first of another one${working ? ", in working hours" : ""}.${open ? " Most of these cases still run: what they have spent so far does not compare." : " A case that never comes to a phase spends no time there."}`}
+          head={<tr><th>Phase</th>{!open && <>{heads}<th className="num">Difference</th><th aria-label="Difference as a bar" /></>}<th className="num">Typical, {names[0].short}</th><th className="num">Typical, {names[1].short}</th>{back && <><th className="num">Come back, {names[0].short}</th><th className="num">Come back, {names[1].short}</th></>}</tr>}
+          row={({ name, perCase, median, cases, again, notable, notableAgain }) => { const gap = perCase[0] - perCase[1]; return <tr key={name} className={open || notable || notableAgain ? undefined : "compare-chance"} title={open || notable || notableAgain ? undefined : "No more than chance would have it"}>
+            <td className="compare-label">{name}</td>{!open && <><td className="num compare-a">{spent(perCase[0])}</td><td className="num">{spent(perCase[1])}</td><td className="num">{Math.abs(gap) < 1 ? "0" : `${gap > 0 ? "+" : "−"}${duration(Math.abs(gap))}`}</td>
+              <td className="compare-gap"><i className={gap > 0 ? "more" : "less"} style={{ width: `${50 * Math.abs(gap) / far}%` }} /></td></>}
+            {median.map((own, side) => <td key={side} className="num" title={`${count(cases[side])} of ${counted(side ? b.cases : a.cases)} come to it`}>{time(own)}</td>)}
+            {back && again.map((own, side) => <td key={`back${side}`} className="num" title={`${count(own)} of the ${count(cases[side])} that come to it`}>{own ? shareCell(own, cases[side]) : "–"}</td>)}</tr>; }} />;
+      })()}
       {/* Round LM-C110: which of the two keeps to the rules set. */}
       <More title="How they keep the rules" meta="share of the cases that break each" rows={compared.rules}
         intro={`Of the cases each rule is for.${rulesLeft ? " Rules about the same values twice are left out here: they need the documents of every case, which are not kept beside the log shown." : ""}`}

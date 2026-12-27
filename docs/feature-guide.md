@@ -834,6 +834,17 @@ numbers less another, each with the step it is read on or `""`),
 different values a column has in the case). A case that lacks one of the two
 meets none of these.
 
+A phase of the process is given with its steps and those of the other phases:
+`["1","is","phase","time","432000","","","","","2","Check cover","Assess damage","Receive claim","Pay claim"]`
+(what is asked, the two bounds, working slots, the column of the steps' starts,
+whether its dates begin with the day, how many of the steps that follow are the
+phase's own, those, and the others). A case is in the phase from its first step
+there until a step of another phase; a step of neither leaves it where it is.
+`"time"` is the seconds it is in it, all its times there together, and not met
+by a case that never comes to it; `"visits"` how often it comes to it (both
+bounds empty: at all; `"2"` and up: it comes back); `"last"` that it is in it at
+its last step.
+
 `POST /api/filter-count` takes the same filter fields and answers how many cases
 and events of the open log they would keep, without applying them, and how many
 cases meet each of these rows by itself:

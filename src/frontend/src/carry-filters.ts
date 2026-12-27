@@ -127,9 +127,11 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
       if (kind === "distinct" && !min) return false;
       if (steps && step && !activities.has(step)) return kind === "step" ? min === undefined ? max === undefined : min > 0 : kind !== "blank";
       if (steps && other && !activities.has(other)) return true;
-      if (steps && (kind === "first" || kind === "last")) return values.every((name) => !activities.has(name));
+      if (steps && (kind === "first" || kind === "last" || kind === "phase")) return values.every((name) => !activities.has(name));
       return kind === "value" && key === "org:resource" && log.resources.length > 0 && values.every((name) => !resources.has(name));
     };
+    // Round LM-C237: a phase of which this log has no step at all.
+    for (const { kind, values = [] } of line) if (kind === "phase" && !f.activityWithLifecycle && log.activities.length && values.every((name) => !activities.has(name))) for (const name of values) unknownActivities.add(name);
     if (line.length && line.every(never)) keepsNothing = true;
   }
   if (!f.activityWithLifecycle && log.activities.length && f.stepSpan && !f.stepSpan.remove && (!activities.has(f.stepSpan.from) || !activities.has(f.stepSpan.to))) keepsNothing = true;
