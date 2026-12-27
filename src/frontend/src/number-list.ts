@@ -72,6 +72,29 @@ export const numberList = (): Numbers => new NumberList(numbers);
 export type Places = NumberList<Int32Array>;
 export const placeList = (): Places => new NumberList(places);
 
+/**
+ * Round OR: rising places, kept as where each run of them begins and ends. Which of a million times came after a step are
+ * nearly all of them, or one stretch after another, and 20 million places in 1,500 lists took longer than all else about them.
+ */
+export class Runs {
+  length = 0;
+  private readonly ends = new NumberList(places);
+  private from = 0;
+  private to = 0;
+  push(place: number): void {
+    if (place !== this.to) { if (this.to > this.from) { this.ends.push(this.from); this.ends.push(this.to); } this.from = place; }
+    this.to = place + 1;
+    this.length++;
+  }
+  all(): Int32Array {
+    const all = new Int32Array(this.length), ends = this.ends.all();
+    let at = 0;
+    for (let run = 0; run < ends.length; run += 2) for (let place = ends[run]; place < ends[run + 1]; place++) all[at++] = place;
+    for (let place = this.from; place < this.to; place++) all[at++] = place;
+    return all;
+  }
+}
+
 /** The kinds of lists `numbersOf` makes. */
 type ListOf<List> = new (length: number) => List;
 type AnyNumbers = Uint8Array | Int8Array | Uint16Array | Int16Array | Int32Array | Float64Array;

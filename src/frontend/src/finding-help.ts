@@ -122,8 +122,10 @@ class Crew {
   /** Starts the helpers, which begin to read the cases (`follows`: those the page gives them, see `give`). */
   hire(follows = false): boolean {
     if (this.broken || !start) return false;
+    // Round OR: those there are already go on as they began: asked for a finding while they still read, they were taken for ones that had started late, and the page counted all columns beside them.
+    if (this.helpers.length) { this.rest(); return true; }
     try {
-      if (!this.helpers.length) this.reading = true;
+      this.reading = true;
       while (this.helpers.length < most) {
         const thread = start(), helper: Helper = { thread, doing: null, told: new Set(), columns: new Set() };
         thread.onmessage = ({ data }: MessageEvent) => this.take(helper, data as HelpAnswered);

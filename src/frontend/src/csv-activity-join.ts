@@ -563,6 +563,8 @@ export interface JoinedFileChoice {
   stepsApart?: boolean;
   /** Round LM-C194: with `steps`, the rows whose case has the name of one before it and began at another time: cases of their own. */
   namesAgain?: number;
+  /** Round OR: with `steps`, the rows without a date in any of them, which are left out: cancelled flights. */
+  undated?: number;
   /** Round LM-C194: or they were put together with it all the same. */
   namesTogether?: boolean;
   /** Round LM-C64: how long each step took, read from a column beside the timestamp (null: such a column left alone). */

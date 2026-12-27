@@ -45,7 +45,7 @@ import {fileCaseColumn, fileCasesText} from "../csv-file-cases";
 import {stepTexts, stepTextsText} from "../csv-step-texts";
 import {shortenedIds, shortenedIdsText} from "../csv-short-ids";
 import {repeatedColumnsText, type RepeatedColumn} from "../csv-repeated";
-import {dateStepColumns, daysOfRows, fileWithMilestoneSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, namesOwnRows, stepByColumns, stepUnits, type MilestoneColumns} from "../csv-milestones";
+import {dateStepColumns, daysOfRows, fileWithMilestoneSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, namesOwnRows, stepByColumns, stepUnits, type MilestoneColumns, type RowsAgain} from "../csv-milestones";
 import {caseBesideText, fileWithJoinedCase, guessedCaseBeside, MOST_BESIDE} from "../csv-case-join";
 import {versionAuthor, versionTime} from "../record-versions";
 import {EACH_ROW, filledInBy, fileWithRowNumbers, measuresOnly} from "../csv-each-row";
@@ -643,10 +643,10 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       const plan = milestonePlan(names, milestones, stepColumns, caseColumn, usedBy, picked.resourceColumn, apart);
       // Round LM-C72: a numbered column named here names its step too.
       if (named && plan.names) plan.names = plan.names.map(name => columnNames[name]?.trim() || name);
-      const counted = {again: 0};
+      const counted: RowsAgain = {again: 0};
       if (ownRows) plan.ownRows = true;
       opened = await fileWithMilestoneSteps(opened, preview.delimiter ?? ",", plan, counted);
-      rememberJoinedFile(opened, {file, roles: picked, ...beside, steps: plan.steps, stepBy: usedBy, stepsApart: apart, ...(counted.again ? {namesAgain: counted.again} : {}), ...(nameRows && namesTogether ? {namesTogether} : {})});
+      rememberJoinedFile(opened, {file, roles: picked, ...beside, steps: plan.steps, stepBy: usedBy, stepsApart: apart, ...(counted.again ? {namesAgain: counted.again} : {}), ...(counted.undated ? {undated: counted.undated} : {}), ...(nameRows && namesTogether ? {namesTogether} : {})});
       return withNames(opened, {...options, ...(plan.caseName ? {caseColumn: plan.caseName} : {}), activityColumn: plan.stepName, timestampColumn: plan.timeName, ...(plan.resourceName ? {resourceColumn: plan.resourceName} : {})});
     }
     if (stepsFromStatuses && statuses && picked.timestampColumn) {

@@ -5,6 +5,7 @@
 import { caseValues, saysNothing, type AttributeBreakdown } from "./attribute-breakdown";
 import type { FlatCases } from "./flat-cases";
 import { givenAtTheEnd } from "./given-late";
+import { cellAt } from "./lean-cases";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -44,7 +45,10 @@ export function* missingValueSlices(traces: readonly Trace[], columns: readonly 
       const value = valueOf(index);
       if (!value || saysNothing(value)) { lacks[index] = 1; lacking++; continue; }
       given++;
-      if (entry.level === "case" || traces[index].events[0]?.attributes?.[entry.key]) first++;
+      if (entry.level === "case") { first++; continue; }
+      // Round OR: of a big log's first event this column alone, not all of them.
+      const [begin] = traces[index].events;
+      if (begin && cellAt(begin, entry.key)) first++;
     } });
     // One that is filled in on the way says how far a case got.
     // Round LM-C212: so does one written into every row of a case once it is over: "100% of them are cases with no stars", of the orders cancelled.

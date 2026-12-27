@@ -15,7 +15,7 @@ import type { StartSource } from "./step-durations";
 import type { LogColumnNames } from "./log-csv";
 import { caseSpan, eventTimes } from "./attribute-breakdown";
 import { stepsBetween } from "./case-table";
-import { eventsIn, firstStamp, leanLog, LeanTrace, stepsIn, tellTexts, testedOnce, type LeanCases } from "./lean-cases";
+import { cellAt, eventsIn, firstStamp, leanLog, LeanTrace, stepsIn, tellTexts, testedOnce, type LeanCases } from "./lean-cases";
 import { timeLike, wallInputText, wallInputWithOffset, type LogClock } from "./log-clock";
 import { wallClockMs } from "./sheet-export";
 import type { FilterOptions } from "./api";
@@ -106,7 +106,7 @@ function tellValues(traces: readonly Trace[], column: QueryColumn, tell: (value:
   }
   for (const trace of traces) {
     own(trace);
-    for (const event of trace.events) { const value = key === null ? event.resource : event.attributes?.[key]; if (value) tell(value); }
+    for (const event of trace.events) { const value = key === null ? event.resource : cellAt(event, key); if (value) tell(value); }
   }
 }
 
@@ -422,7 +422,7 @@ function anyMeets(trace: Trace, term: ColumnTerm, activities: readonly string[])
   switch (column.kind) {
     case "activity": return trace.events.some((event) => meets(activities[event.activity]));
     case "resource": return trace.events.some((event) => meets(event.resource));
-    case "attribute": return trace.events.some((event) => meets(event.attributes?.[column.key]));
+    case "attribute": return trace.events.some((event) => meets(cellAt(event, column.key)));
     default: return false;
   }
 }

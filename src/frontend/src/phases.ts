@@ -9,6 +9,7 @@ import { STOPPED } from "./case-target";
 import type { TableSpec } from "./cross-table";
 import { codedColumn } from "./event-codes";
 import type { FlatCases } from "./flat-cases";
+import { cellAt } from "./lean-cases";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
@@ -105,7 +106,7 @@ export function columnPhases(traces: readonly Trace[], keys: readonly string[], 
       const { events: own } = traces[index];
       for (let at = 0; at < own.length; at++) {
         const step = own[at].activity, code = coded ? coded.codes[coded.starts[index] + at] : 0;
-        const value = (coded ? code ? coded.texts[code - 1] : "" : own[at].attributes?.[key] ?? "").trim();
+        const value = (coded ? code ? coded.texts[code - 1] : "" : cellAt(own[at], key) ?? "").trim();
         events++;
         if (!value) continue;
         values.add(value);

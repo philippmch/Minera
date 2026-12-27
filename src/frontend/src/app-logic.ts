@@ -630,8 +630,37 @@ export const IMPORTED_MODEL_CHANGED = "The imported model changed while this run
 /** Case rows with stable React keys: logs may repeat a case id, so rows are keyed by trace position. */
 const caseIdCollator = new Intl.Collator("en", { numeric: true });
 const plainNumber = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+const isDigit = (code: number) => code >= 48 && code <= 57;
+/** The place of an ASCII letter in the alphabet, 0 for anything else. */
+const letterOf = (code: number) => code >= 97 && code <= 122 ? code - 96 : code >= 65 && code <= 90 ? code - 64 : 0;
+/**
+ * Round OR: the order of two ids that differ first in a letter or in a number, without the collator, which took 1.5 s for
+ * a million ids; null where it has to be asked: what may be a number with a sign or decimals, zeros in front, other scripts, letters that differ in case.
+ */
+function plainOrder(a: string, b: string): number | null {
+  const length = Math.min(a.length, b.length);
+  let at = 0, first = 0, sign = false;
+  for (; at < length; at++) {
+    const code = a.charCodeAt(at);
+    if (code !== b.charCodeAt(at)) break;
+    if (code < 32 || code > 126) return null;
+    if (!isDigit(code)) { first = at + 1; if (code === 46 || code === 45 || code === 43) sign = true; }
+  }
+  const one = at < a.length ? a.charCodeAt(at) : -1, other = at < b.length ? b.charCodeAt(at) : -1;
+  if (one < 0 || other < 0 || at + 1 < a.length && a.charCodeAt(at + 1) > 126 || at + 1 < b.length && b.charCodeAt(at + 1) > 126) return null;
+  if (!isDigit(one) && !isDigit(other)) { const d = letterOf(one) - letterOf(other); return letterOf(one) && letterOf(other) && d ? d : null; }
+  if (sign && !letterOf(a.charCodeAt(0)) || first === at && !(isDigit(one) && isDigit(other)) || (first < at ? a.charCodeAt(first) : Math.min(one, other)) === 48) return null;
+  if (!isDigit(one)) return letterOf(one) ? -1 : null;
+  if (!isDigit(other)) return letterOf(other) ? 1 : null;
+  let end = at + 1;
+  while (end < a.length && end < b.length && isDigit(a.charCodeAt(end)) && isDigit(b.charCodeAt(end))) end++;
+  const longer = end < a.length && isDigit(a.charCodeAt(end)), others = end < b.length && isDigit(b.charCodeAt(end));
+  return longer ? 1 : others ? -1 : one - other;
+}
 /** Natural case-id order: two plain numbers by value (-10 before -3), anything else by numeric-aware collation. */
 export function compareCaseIds(a: string, b: string): number {
+  const plain = plainOrder(a, b);
+  if (plain !== null) return plain;
   if (plainNumber.test(a) && plainNumber.test(b)) { const d = Number(a) - Number(b); if (d !== 0) return d < 0 ? -1 : 1; }
   return caseIdCollator.compare(a, b);
 }
@@ -648,9 +677,42 @@ export type CaseSearchRow<T> = { key: number; trace: T; text: string };
 export function caseSearchIndex<T extends IndexedCase>(traces: readonly T[], activityNames: readonly string[]): Array<CaseSearchRow<T>> {
   const known = knownIndex(traces, activityNames);
   if (known) return known;
-  const lowered = activityNames.map(name => name.toLowerCase()), rows = caseRowEntries(traces, "").map(({ key, trace }): CaseSearchRow<T> => new IndexedRow(key, trace, lowered));
-  searchIndexes.set(traces, { names: activityNames, rows });
+  return keptIndex(traces, activityNames, caseRowEntries(traces, "").map(({ key }) => key));
+}
+function keptIndex<T extends IndexedCase>(traces: readonly T[], names: readonly string[], order: ArrayLike<number>): Array<CaseSearchRow<T>> {
+  const lowered = names.map(name => name.toLowerCase()), rows = Array.from({ length: order.length }, (_, at): CaseSearchRow<T> => new IndexedRow(order[at], traces[order[at]], lowered));
+  searchIndexes.set(traces, { names, rows });
   return rows;
+}
+/** Round OR: `caseSearchIndex` in turns: a million cases in no order kept the page for a second and a half. */
+export function* caseOrderSlices<T extends IndexedCase>(traces: readonly T[], activityNames: readonly string[]): Slices<Array<CaseSearchRow<T>>> {
+  return knownIndex(traces, activityNames) ?? keptIndex(traces, activityNames, yield* orderOfIds(traces));
+}
+/** Ids sorted, or put together, at a time. */
+const SORTED_AT_ONCE = 4096;
+/** The places of the cases in the order of their ids, those with the same id as they come. */
+function* orderOfIds(traces: readonly { case_id: string }[]): Slices<Int32Array> {
+  const size = traces.length, ids = traces.map(({ case_id }) => case_id);
+  let order = new Int32Array(size), next = new Int32Array(size);
+  for (let from = 0; from < size; from += SORTED_AT_ONCE) {
+    const run = Array.from({ length: Math.min(SORTED_AT_ONCE, size - from) }, (_, at) => from + at);
+    order.set(run.sort((a, b) => compareCaseIds(ids[a], ids[b]) || a - b), from);
+    yield;
+  }
+  // Two runs beside each other become one, until there is one.
+  for (let width = SORTED_AT_ONCE; width < size; width *= 2) {
+    for (let from = 0; from < size; from += 2 * width) {
+      const middle = Math.min(size, from + width), to = Math.min(size, middle + width);
+      if (middle === to || compareCaseIds(ids[order[middle - 1]], ids[order[middle]]) <= 0) { next.set(order.subarray(from, to), from); continue; }
+      for (let at = from, left = from, right = middle; at < to; at++) {
+        next[at] = right === to || left < middle && compareCaseIds(ids[order[left]], ids[order[right]]) <= 0 ? order[left++] : order[right++];
+        if (at % SORTED_AT_ONCE === 0) yield;
+      }
+    }
+    [order, next] = [next, order];
+    yield;
+  }
+  return order;
 }
 
 /** Round NG: a case's text is put together when it is first asked for: the list shows the cases without it. */
@@ -669,7 +731,7 @@ function knownIndex<T>(traces: readonly T[], names: readonly string[]): Array<Ca
 
 /** Round LM-C70: caseSearchIndex with every text, in slices; the index is kept with the cases, for these names of their steps. */
 export function* caseSearchIndexSlices<T extends IndexedCase>(traces: readonly T[], activityNames: readonly string[]): Slices<Array<CaseSearchRow<T>>> {
-  const rows = caseSearchIndex(traces, activityNames);
+  const rows = yield* caseOrderSlices(traces, activityNames);
   yield* inChunks(rows.length, (from, to) => { for (let index = from; index < to; index++) void rows[index].text; });
   return rows;
 }

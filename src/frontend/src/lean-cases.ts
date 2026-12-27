@@ -7,6 +7,7 @@
 // made when they are asked for, and are gone with the next case's.
 import type { ColumnReader, ReadColumn } from "./coded-cases";
 import { parseInstant, plainInstant } from "./log-clock";
+import { PlainNumbers, type NumbersOfEvents } from "./plain-numbers";
 import { formOfTime, isOfForm, textOfTime, type TimeForm } from "./time-forms";
 import type { Trace, TraceEvent } from "./types";
 
@@ -42,6 +43,14 @@ export class LongTexts {
     const place = number - 1, piece = place >>> PIECE_BITS;
     if (piece === this.pieces.length) return this.held[place & PIECE - 1];
     return (place & PIECE - 1) === PIECE - 1 ? this.pieces[piece].slice(this.starts[place]) : this.pieces[piece].slice(this.starts[place], this.starts[place + 1]);
+  }
+
+  /** Round OR: that text read as a number where it stands; null for an empty one, NaN for one that is no plain number. */
+  numberAt(number: number, numbers: PlainNumbers): number | null {
+    const place = number - 1, piece = place >>> PIECE_BITS;
+    if (piece === this.pieces.length) { const text = this.held[place & PIECE - 1]; return text === "" ? null : numbers.read(text); }
+    const text = this.pieces[piece], from = this.starts[place], to = (place & PIECE - 1) === PIECE - 1 ? text.length : this.starts[place + 1];
+    return from === to ? null : numbers.read(text, from, to);
   }
 }
 
@@ -146,6 +155,24 @@ export class LeanColumn {
 
   /** What stands for each event's value where those are few, counted from 1 and 0 for none, and the texts; null where they are not. */
   get coded(): { codes: Uint16Array; texts: readonly string[] } | null { return this.times || this.texts ? null : { codes: this.read.codes!, texts: this.read.texts }; }
+
+  /** Round OR: its values as the numbers they are, where they are too many to be numbered and all of them plain numbers written alike; else null. Read once. */
+  get amounts(): NumbersOfEvents | null { return this.known === undefined ? this.known = this.readAmounts() : this.known; }
+  private known: NumbersOfEvents | null | undefined;
+  private readAmounts(): NumbersOfEvents | null {
+    const { texts, numbers } = this;
+    if (!texts || !numbers) return null;
+    const plain = new PlainNumbers(), values = new Float64Array(numbers.length).fill(NaN);
+    for (let at = 0, last = 0, value: number | null = null; at < numbers.length; at++) {
+      const number = numbers[at];
+      if (number === 0) continue;
+      if (number !== last) { last = number; value = texts.numberAt(number, plain); }
+      if (value === null) continue;
+      if (Number.isNaN(value)) return null;
+      values[at] = value;
+    }
+    return plain.alike ? { values, decimals: plain.decimals } : null;
+  }
 
   /** Round NY: its values by numbers. */
   get marks(): ValueMarks {
@@ -318,6 +345,8 @@ export class LeanCases {
     const { numbers, texts } = this.who;
     return numbers && { numbers, texts, at: (event) => this.who.at(event) };
   }
+  /** Round OR: the values of a column as numbers (`amounts` of LeanColumn). */
+  amounts(key: string): NumbersOfEvents | null { return this.columns.get(key)?.amounts ?? null; }
   /** Whether any event has the column. */
   hasColumn(key: string): boolean { return this.columns.has(key); }
   /** Round NW: whether a column has different values within one of the cases; events without a value do not count. */
@@ -402,6 +431,19 @@ export function stepsIn(trace: Trace): ArrayLike<number> {
   if (!(trace instanceof LeanTrace)) return trace.events.map(({ activity }) => activity);
   const { starts, steps } = trace.log.reader;
   return steps.subarray(starts[trace.index], starts[trace.index + 1]);
+}
+/** Round OR: the step of the event at a place of the case, undefined where it has none there. */
+export function stepAt(trace: Trace, place: number): number | undefined {
+  if (!(trace instanceof LeanTrace)) return trace.events[place]?.activity;
+  const { starts, steps } = trace.log.reader, at = starts[trace.index] + place;
+  return place < 0 || at >= starts[trace.index + 1] ? undefined : steps[at];
+}
+/** Round OR: the place of the case's first event of a step, -1 for none. */
+export function firstOf(trace: Trace, step: number): number {
+  if (!(trace instanceof LeanTrace)) return trace.events.findIndex(({ activity }) => activity === step);
+  const { starts, steps } = trace.log.reader, from = starts[trace.index], to = starts[trace.index + 1];
+  for (let at = from; at < to; at++) if (steps[at] === step) return at - from;
+  return -1;
 }
 /** Round NW: the first value the case has in a column of its events; none of them need be made for that. */
 export function firstCell(trace: Trace, key: string): string | null {

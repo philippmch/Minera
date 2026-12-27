@@ -16,6 +16,7 @@ import { pastRound, roundest } from "./number-bands";
 import type { AttributeBreakdown } from "./attribute-breakdown";
 import { caseStarts, readColumns } from "./event-codes";
 import { eventInstants } from "./log-clock";
+import { cellAt } from "./lean-cases";
 import { logFactorial } from "./chance";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { numberList, numbersOf } from "./number-list";
@@ -488,7 +489,7 @@ function* readInOrder(went: Went, cases: Int32Array, values: Float64Array, throu
 export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<AttributeBreakdown, "key" | "level">, few = false): Slices<{ limits: StepLimit[]; jump: number | null }> {
   return yield* numberLimitSlices(yield* eventNumberSlices(traces), (index) => {
     if (level === "case") return traces[index].attributes?.[key];
-    for (const event of traces[index].events) { const text = event.attributes?.[key]; if (text) return text; }
+    for (const event of traces[index].events) { const text = cellAt(event, key); if (text) return text; }
     return null;
   }, few);
 }

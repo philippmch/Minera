@@ -102,6 +102,13 @@ const SAID_YES = /^(?:yes|no|true|false|y|n|ja|nein|j|nee|oui|non|s[iíì]|sim|n
 const FIRM_OPERATOR = /(^|[^a-z])(?:donor|recipient|losing|gaining|network|mobile|telecom|roaming|tour|ferry|airline|charge[ _-]?point|charging)[ _-]?operator([^a-z]|$)/;
 /** Whether a column is named for a person ("Clerk", "opened_by"). */
 export const personNamed = (name: string) => !hinted(name, FIRM_OPERATOR) && !BOUGHT.test(folded(name).trim()) && !hinted(name, NOT_THEM) && (hinted(name, TRADE) || hinted(name, PROFESSION) || hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD) || hinted(name, PERSON_ABROAD) || hinted(name, PERSON_CALLED) || hinted(name, CARE_PERSON) || ASKS_WHO.test(folded(name).trim()) || CUT_SHORT.test(folded(name).trim()));
+/** What a customer is to a company. */
+const CUSTOMER_KIND = /^(?:(?:new|returning|existing|registered|annual|day|monthly|casual|single|free|paid|premium|business|private) )?(?:member|non[- ]?member|casual|customer|subscriber|guest|visitor|registered|unregistered|anonymous|rider|pass ?holder|tourist)s?$/;
+/** Round OR: "member_casual" (member, casual) or "usertype" (Subscriber, Customer) of a bike hire says what kind of customer rode, not who did it: "Case owner casual" was told to take longer than the others who do it. */
+function kindsOfCustomers(name: string, cells: readonly string[]): boolean {
+  const kinds = new Set(cells.map(cell => folded(cell).trim()).filter(Boolean)), words = new Set(folded(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")).split(/[^a-z]+/));
+  return kinds.size > 1 && kinds.size <= 6 && ([...kinds].every(kind => words.has(kind)) || [...kinds].every(kind => CUSTOMER_KIND.test(kind)));
+}
 /** Round LM-C89: whether a column is named for steps by more than "name" ("Operation", not "Hostname" or "runner_name"). */
 export const surelyStep = (name: string) => stepNamed(name.replace(/name/i, ""));
 /** Round LM-C92: a place passed by, the step of a door's or a gate's records. Not "door" alone in Dutch, where it is "by": only beside results. */
@@ -768,7 +775,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   if (!guess.resourceColumn) {
     // Only a column named like a person or role: a department or a product column looks the same by its values.
     // Round LM-C197: "Con perito" with "sì" and "no" says whether there was one, not who.
-    const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && (personNamed(column.name) || dutchWho(names, column.name) || SERVANT.test(folded(column.name).trim()) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean))) && !rows.every(row => { const value = (row[column.index] ?? "").trim(); return !value || SAID_YES.test(value); }));
+    const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && (personNamed(column.name) || dutchWho(names, column.name) || SERVANT.test(folded(column.name).trim()) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean))) && !rows.every(row => { const value = (row[column.index] ?? "").trim(); return !value || SAID_YES.test(value); }) && !kindsOfCustomers(column.name, rows.map(row => row[column.index] ?? "")));
     // Round LM-C68: who did each step before who the case belongs to; else a number that stands for a person.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
     const doer = (column: ColumnProfile) => Number(hinted(column.name, DOER_HINT) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)));
@@ -973,7 +980,7 @@ function peopleBeside(names: readonly string[], rows: readonly string[][], caseC
 /** Round LM-C62: the first column of people ("Deal owner", "Operator") in a table read as steps, whose resource the guesses above left out or took for the case. */
 export function peopleColumn(names: readonly string[], rows: readonly string[][], skip: readonly (string | undefined)[]): string | undefined {
   return profile(names, rows).find(column => !skip.includes(column.name) && column.filled > 0 && column.distinct > 1 && column.numbers < column.filled * 0.5 && column.dates < column.filled * 0.5 &&
-    personNamed(column.name) && !/(^|[^a-z])by$/i.test(column.name))?.name;
+    personNamed(column.name) && !/(^|[^a-z])by$/i.test(column.name) && !kindsOfCustomers(column.name, rows.map(row => row[column.index] ?? "")))?.name;
 }
 
 /**

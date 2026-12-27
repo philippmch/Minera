@@ -13,7 +13,7 @@ import { restatesDuration } from "./attribute-breakdown";
 import { personNamed } from "./csv-column-guess";
 import { areYears } from "./number-bands";
 import { codedColumn, codedEvents, readColumns } from "./event-codes";
-import { cellAt } from "./lean-cases";
+import { cellAt, leanLog } from "./lean-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
 import { middleOf } from "./timing-overview";
@@ -406,6 +406,9 @@ export function eventNumbers(traces: readonly Trace[], key: string | null, read:
   const known = key === null ? null : codedEvents(traces, [key]), columns = key === null || known ? null : readColumns(traces), byCase = columns?.byCase.get(key!);
   // Round NT: a column with one value through each case, of too many to number them.
   if (columns && byCase) { const { starts, steps } = columns; return (index, tell) => { const value = numberIn(byCase[index]); for (let at = starts[index]; at < starts[index + 1]; at++) tell(value, steps[at]); return starts[index + 1] - starts[index]; }; }
+  // Round OR: one that has more numbers than that within its cases.
+  const own = columns && key !== null ? leanLog(traces)?.amounts(key) : null;
+  if (columns && own) { const { starts, steps } = columns, { values } = own; return (index, tell) => { for (let at = starts[index]; at < starts[index + 1]; at++) tell(values[at], steps[at]); return starts[index + 1] - starts[index]; }; }
   if (!known) return (index, tell) => { const { events } = traces[index]; for (const event of events) tell(event.attributes ? read(event.attributes) : NaN, event.activity); return events.length; };
   const { starts, steps } = known, { codes, texts } = known.columns.get(key!)!, numbers = Float64Array.from([null, ...texts], numberIn);
   return (index, tell) => { for (let at = starts[index]; at < starts[index + 1]; at++) tell(numbers[codes[at]], steps[at]); return starts[index + 1] - starts[index]; };

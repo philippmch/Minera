@@ -7,7 +7,7 @@
 // keeps or leaves out its cases in one click.
 import { askedAfterOf, asksCustomer } from "./asked-after";
 import { givenAfter, givenAtTheEnd } from "./given-late";
-import { cellAt, eventsOf, LeanTrace, stepsIn, type LeanCases, eventsIn } from "./lean-cases";
+import { cellAt, eventsOf, firstOf, leanLog, LeanTrace, stepAt, stepsIn, type LeanCases, eventsIn } from "./lean-cases";
 import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
@@ -26,7 +26,7 @@ import { APART, conditionColumns, holdsDates, type CaseCondition } from "./case-
 import { holdsTime, judgedByTime } from "./time-columns";
 import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
 import type { SheetTable } from "./sheet-export";
-import type { Trace } from "./types";
+import type { Trace, TraceEvent } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
 import { countsWork, pricedBySize, withoutPrices } from "./case-counts";
 import { fromTheNumber } from "./limit-sides";
@@ -40,6 +40,7 @@ import { namesCases } from "./restarted-numbers";
 import { holdsCodes, holdsWords, namesVariants, sayTheSame } from "./column-doubles";
 import { casePartSlices, countsParts } from "./case-parts";
 import { inChunks, sharedOnce, sharedSlices, wholly, type Slices } from "./slices";
+import { plainText, type NumbersOfEvents } from "./plain-numbers";
 import { numberList, type Numbers, numbersOf, placeList, type Places } from "./number-list";
 import { FEWEST_APART, type CaseTexts, type ReadColumns } from "./coded-cases";
 import { addCodes, caseStarts, codedColumn, codedEvents, keepCodes, keptCodes, MOST_CODED, MOST_CODES, readColumns, toldCount, type CodedColumn, type ColumnCount, type EventCodes } from "./event-codes";
@@ -572,6 +573,8 @@ interface Column {
   apart: { distinct: number; whole: boolean } | null;
   /** Its values by the numbers of events, or a text for each case; null where they are read by its name. */
   codes: CodedColumn | null; byCase: CaseTexts | null;
+  /** Round OR: amounts, which changes within cases and has too many of them for either: each event's, and the different ones with the cases each stands in, the lowest first. `values` is empty then. */
+  amounts?: NumbersOfEvents & { held: readonly (readonly [value: number, cases: number])[] };
 }
 
 /** Round NR: what a log's columns are counted from, all of it numbers and lists of texts. */
@@ -624,7 +627,13 @@ function* columnNumberSlices(traces: readonly Trace[], options: BreakdownOptions
   for (const [key, codes] of read.coded) if (wanted(key)) columns.push({ level: "event", key, echo: echoes(starts, (_, at) => { const code = codes.codes[at]; return code ? codes.texts[code - 1] : null; }, stampAt), codes, byCase: null });
   for (const [key, byCase] of read.byCase) if (wanted(key)) columns.push({ level: "event", key, echo: echoes(starts, (index) => byCase[index], stampAt), codes: null, byCase });
   yield;
-  const left = new Set(read.left.filter(wanted)), counted = left.size ? yield* columnsByName(traces, options, left) : [], numbers = yield* eventNumberSlices(traces);
+  const left = new Set(read.left.filter(wanted)), numbered: Column[] = [], log = leanLog(traces);
+  for (const key of left) {
+    const amounts = options.lists?.has(`event:${key}`) ? null : log?.amounts(key), column = amounts ? countAmounts(key, amounts, read) : null;
+    if (column) { numbered.push(column); left.delete(key); }
+    yield;
+  }
+  const counted = [...numbered, ...(left.size ? yield* columnsByName(traces, options, left) : [])], numbers = yield* eventNumberSlices(traces);
   if ((only === undefined || only === OWNER_KEY) && ![...columns, ...counted].some(({ level, key }) => level === "event" && key === OWNER_KEY) && oneOwnerEach(traces)) {
     const owner = ownerNumbers(traces, numbers, columns, counted);
     if (owner) { columns.push(owner); if (only === undefined) addCodes(traces, OWNER_KEY, owner.codes!); }
@@ -693,6 +702,49 @@ function countCodes(column: ColumnNumbers["columns"][number], { starts, steps, w
   texts.forEach((text, place) => values.set(text, { cases: cases[place + 1], events: events[place + 1] }));
   const ofStep = changing > 0 && (saysStep(codes, steps, width, texts.length, all) || rises(codes, starts, texts));
   return { ...column, values, cases: held, events: all, varies: changing > 0 && (ofStep || !hardlyChanges(changing, held, cases, begins)), apart: null, ofStep };
+}
+/** Whole numbers that may be days ("20250304"), and how many of a column's have to be. */
+const FIRST_DAY = 19_000_101, LAST_DAY = 20_991_231, DAYS = 0.9;
+/**
+ * Round OR: a column of a big log with more numbers than are numbered, by the numbers themselves: a million different balances
+ * were a million texts in a list, looked up for each event, for five ranges in the end. Null for one that says something
+ * else than how much: the same through each case, days, a number that only goes up.
+ */
+function countAmounts(key: string, { values, decimals }: NumbersOfEvents, { starts, width }: Pick<EventNumbers, "starts" | "width">): Column | null {
+  const once = new Float64Array(values.length);
+  let events = 0, cases = 0, size = 0, varies = false, rises = true;
+  for (let index = 0; index + 1 < starts.length; index++) {
+    const from = size;
+    for (let at = starts[index], before = -Infinity; at < starts[index + 1]; at++) {
+      const value = values[at];
+      if (Number.isNaN(value)) continue;
+      events++;
+      if (!(value > before)) rises = false;
+      once[size++] = before = value;
+    }
+    if (size === from) continue;
+    cases++;
+    // Each number of the case once.
+    const own = once.subarray(from, size).sort();
+    let kept = 1;
+    for (let at = 1; at < own.length; at++) if (own[at] !== own[at - 1]) own[kept++] = own[at];
+    if (kept > 1) varies = true;
+    size = from + kept;
+  }
+  if (!varies || rises) return null;
+  const all = once.subarray(0, size).sort(), held: [number, number][] = [];
+  let whole = true, days = 0;
+  for (let at = 0; at < all.length;) {
+    const value = all[at], first = at;
+    while (at < all.length && all[at] === value) at++;
+    held.push([value, at - first]);
+    if (!Number.isInteger(value)) whole = false; else if (value >= FIRST_DAY && value <= LAST_DAY) days++;
+  }
+  if (held.length <= Math.max(FEWEST_APART, width) || days >= DAYS * held.length) return null;
+  const column = { level: "event" as const, key, values: new Map<string, Tally>(), cases, events, varies, echo: false, ofStep: false, codes: null, byCase: null };
+  // As for texts: a row's own number, and those of customers who come back.
+  const names = whole && !decimals && !amountKind(key) && (held.length >= EVERY_ROW * events || numbersOfThings(key, held.map(([value]) => value)));
+  return { ...column, apart: names ? { distinct: held.length, whole } : null, ...(names ? {} : { amounts: { values, decimals, held } }) };
 }
 /** Round LM-C69: each step always has the same value, and no two steps share one. */
 function saysStep(codes: Uint16Array, steps: Int32Array, width: number, distinct: number, events: number): boolean {
@@ -775,6 +827,28 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
   const placed: Column[] = [];
   // Round LM-C168: who has each case, as a column of its own while no case has a second one.
   const owner = !keys && (only === undefined || only === OWNER_KEY) && oneOwnerEach(traces) ? newColumn("event", OWNER_KEY) : null;
+  /** An event's value in a column. */
+  const note = (target: Column, value: string, event: TraceEvent, index: number) => {
+    target.events += 1;
+    if (target.echo && !echoesTime(value, event.timestamp)) target.echo = false;
+    if (target.byStep) {
+      const own = target.byStep.get(event.activity);
+      if (own === undefined) target.byStep.set(event.activity, value); else if (own !== value) target.byStep = null;
+    }
+    if (target.rises) {
+      const number = NUMBER.test(value) ? Number(value) : NaN;
+      if (Number.isNaN(number) || (target.caseIndex === index && !(number > target.lastNumber))) target.rises = false;
+      target.lastNumber = number;
+    }
+    if (target.caseIndex !== index) { target.caseIndex = index; target.caseFirst = value; target.cases += 1; }
+    else if (target.caseFirst !== value) { target.varies = true; if (target.changed !== index) { target.changed = index; target.changing += 1; } }
+    if (target.apart) { addApart(target, value); return; }
+    count(target, value, index, 1);
+    if (target.codes) { const { code } = target.lastTally!; if (code > MOST_CODES) target.codes = null; else target.codes[at] = code; }
+    if (target.values.size >= target.lookAt && target.varies) lookApart(target);
+  };
+  // Round OR: of a big log's events only these columns are made.
+  const alone = keys && leanLog(traces) ? [...keys] : null;
   let at = -1;
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
@@ -803,6 +877,16 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
         count(owner, event.resource, index, 1);
         if (owner.codes) { const { code } = owner.lastTally!; if (code > MOST_CODES) owner.codes = null; else owner.codes[at] = code; }
       }
+      if (alone) {
+        for (let place = 0; place < alone.length; place++) {
+          const key = alone[place], value = key === startKey ? null : cellAt(event, key);
+          if (!value) continue;
+          let target = placed[place];
+          if (!target) eventColumns.set(key, placed[place] = target = newColumn("event", key));
+          note(target, value, event, index);
+        }
+        continue;
+      }
       const attributes = event.attributes;
       if (!attributes) continue;
       let place = -1;
@@ -817,23 +901,7 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
           if (!target) eventColumns.set(key, target = newColumn("event", key));
           placed[place] = target;
         }
-        target.events += 1;
-        if (target.echo && !echoesTime(value, event.timestamp)) target.echo = false;
-        if (target.byStep) {
-          const own = target.byStep.get(event.activity);
-          if (own === undefined) target.byStep.set(event.activity, value); else if (own !== value) target.byStep = null;
-        }
-        if (target.rises) {
-          const number = NUMBER.test(value) ? Number(value) : NaN;
-          if (Number.isNaN(number) || (target.caseIndex === index && !(number > target.lastNumber))) target.rises = false;
-          target.lastNumber = number;
-        }
-        if (target.caseIndex !== index) { target.caseIndex = index; target.caseFirst = value; target.cases += 1; }
-        else if (target.caseFirst !== value) { target.varies = true; if (target.changed !== index) { target.changed = index; target.changing += 1; } }
-        if (target.apart) { addApart(target, value); continue; }
-        count(target, value, index, 1);
-        if (target.codes) { const { code } = target.lastTally!; if (code > MOST_CODES) target.codes = null; else target.codes[at] = code; }
-        if (target.values.size >= target.lookAt && target.varies) lookApart(target);
+        note(target, value, event, index);
       }
     }
   } });
@@ -923,6 +991,12 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
       built.push(() => ({ key, level: entry.level, perCase: false, dates: false, cases: entry.cases, events: entry.events, distinct, numeric: whole, values: [], more: null }));
       continue;
     }
+    if (entry.amounts) {
+      const { held, decimals } = entry.amounts, unset = zeroIsUnset(key, held);
+      const bands = numberBands(held, unset ? [plainText(0, decimals)] : null, (size, bandOf) => groups.addAmounts(entry, size, bandOf));
+      built.push(() => ({ key, level: entry.level, perCase: false, dates: false, cases: entry.cases, events: entry.events, distinct: held.length, numeric: true, values: bands(), more: null, ...(unset ? { unset: true as const } : {}) }));
+      continue;
+    }
     const defer = (size: number, groupOf: (text: string) => GroupOf) => groups.add(entry, size, groupOf);
     const tallies = [...entry.values];
     // Dates (a deadline, a planned end) differ in most cases: broken down by month instead (round LM-C16).
@@ -951,7 +1025,8 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
     }
     if (list !== null) build = listItems(tallies.map(([value, tally]) => [value, tally.cases]), list, defer);
     else if (numeric && !idLike && (ranged || limits.length > 0 || jump !== null)) {
-      const bands = numberBands(tallies, defer, [...new Set([...(jump === null ? [] : [jump]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b), unset);
+      const zeros = unset ? tallies.filter(([text]) => Number(text) === 0).map(([text]) => text) : null;
+      const bands = numberBands(tallies.map(([text, tally]) => [Number(text), tally.cases] as const).sort((a, b) => a[0] - b[0]), zeros, (size, bandOf) => defer(size, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null), [...new Set([...(jump === null ? [] : [jump]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b));
       build = () => ({ values: bands(), more: null });
     } else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
     else if (!many) {
@@ -1179,22 +1254,22 @@ function listItems(values: ReadonlyArray<readonly [string, number]>, separator: 
  * (number-bands.ts), so keeping a band ("1,000 – 4,999") keeps exactly the
  * cases counted in it.
  * A case with values in two bands (a column that changes within cases)
- * counts in each.
+ * counts in each. `numbers`: the lowest first; `zeros`: how the zeros are written that stand for none given.
  */
-function numberBands(tallies: ReadonlyArray<readonly [string, Tally]>, defer: DeferGroups, limits: readonly number[] = [], unset = false): () => AttributeValueRow[] {
-  const zeros = unset ? tallies.filter(([text]) => Number(text) === 0).map(([text]) => text) : [], values = tallies.map(([text, tally]) => [Number(text), tally] as const).filter(([value]) => !unset || value !== 0).sort((a, b) => a[0] - b[0]);
-  const bands = numberBandsOf(values.map(([value, tally]) => [value, tally.cases]), limits), whole = values.every(([value]) => Number.isInteger(value));
-  const bandOf = (value: number) => {
+function numberBands(numbers: readonly (readonly [value: number, cases: number])[], zeros: readonly string[] | null, defer: (size: number, groupOf: (value: number) => number | null) => () => Grouped, limits: readonly number[] = []): () => AttributeValueRow[] {
+  const unset = zeros !== null, values = unset ? numbers.filter(([value]) => value !== 0) : numbers;
+  const bands = numberBandsOf(values, limits), whole = values.every(([value]) => Number.isInteger(value));
+  const grouped = defer(bands.length + (unset ? 1 : 0), (value) => {
+    if (unset && value === 0) return bands.length;
     for (let index = 0; index < bands.length; index++) if (value <= bands[index].max) return index;
-    return bands.length - 1;
-  };
-  const grouped = defer(bands.length + (unset ? 1 : 0), (text) => { const number = NUMBER.test(text.trim()) ? Number(text) : NaN; return Number.isNaN(number) ? null : unset && number === 0 ? bands.length : bandOf(number); });
+    return Number.isNaN(value) ? null : bands.length - 1;
+  });
   return () => {
     const groups = grouped();
     return withDurations([...bands.map((band, index) => ({
       label: bandLabel(band, whole, index === 0, index === bands.length - 1),
       value: `${band.min}..${band.max}`, band: unset ? { ...band, unset: true as const } : band, ...groups.tallies[index],
-    })), ...(unset ? [{ label: "0", value: zeros[0], ...(zeros.length > 1 ? { values: zeros } : {}), ...groups.tallies[bands.length] }] : [])], groups.sorted);
+    })), ...(unset ? [{ label: "0", value: zeros[0], ...(zeros.length > 1 ? { values: [...zeros] } : {}), ...groups.tallies[bands.length] }] : [])], groups.sorted);
   };
 }
 
@@ -1226,7 +1301,10 @@ class GroupPass {
   /** `traces`: null where every column is numbered or a text a case; `starts` where the cases begin among the events, where that is known. */
   constructor(private readonly traces: readonly Trace[], private readonly starts: Int32Array | null, private readonly durations: Float64Array, private readonly activity: number | undefined, private readonly measure: SpanMeasure = calendar, private readonly amounts: ArrayLike<number> | null = null) {}
 
-  add({ key, level, codes: coded, byCase, values }: Column, size: number, groupOf: (text: string) => GroupOf): () => Grouped {
+  /** Round OR: the same of a column of amounts, by its numbers. */
+  addAmounts(column: Column, size: number, groupOf: (value: number) => number | null): () => Grouped { return this.add(column, size, () => null, groupOf); }
+
+  add({ key, level, codes: coded, byCase, values, amounts: held }: Column, size: number, groupOf: (text: string) => GroupOf, groupOfAmount?: (value: number) => number | null): () => Grouped {
     const { durations, activity, measure, amounts } = this;
     const tallies = Array.from({ length: size }, () => ({ cases: 0, events: 0, durations: numberList(), lastCase: -1, before: [] as number[], after: [] as number[], amount: 0, worth: 0 }));
     // Round LM-C19: each value's group read once (an amount is written on every event of its case).
@@ -1284,8 +1362,15 @@ class GroupPass {
         if (typeof group === "number") takeOne(group, events, index, undefined, -1); else if (group) for (const one of group) takeOne(one, events, index, undefined, -1);
       } });
     };
-    const starts = coded || byCase ? this.starts ?? caseStarts(this.traces) : new Int32Array();
-    const takeCoded = takeTexts ?? (coded && function* (): Slices<void> {
+    const starts = coded || byCase || groupOfAmount ? this.starts ?? caseStarts(this.traces) : new Int32Array();
+    const takeAmounts = held && groupOfAmount && function* (): Slices<void> {
+      const numbers = held.values;
+      yield* inChunks(starts.length - 1, (from, to) => { for (let index = from; index < to; index++) for (let at = starts[index]; at < starts[index + 1]; at++) {
+        const group = Number.isNaN(numbers[at]) ? null : groupOfAmount(numbers[at]);
+        if (group !== null) takeOne(group, 1, index, undefined, -1);
+      } });
+    };
+    const takeCoded = takeAmounts ?? takeTexts ?? (coded && function* (): Slices<void> {
       const { codes, texts } = coded, groups: GroupOf[] = [null, ...texts.map(groupOf)];
       yield* inChunks(starts.length - 1, (from, to) => { for (let index = from; index < to; index++) for (let at = starts[index]; at < starts[index + 1]; at++) {
         const group = groups[codes[at]];
@@ -1310,6 +1395,7 @@ class GroupPass {
     const one = byKey.size === 1 ? [...byKey][0] : null;
     for (const { takeCoded } of this.counters) if (takeCoded) yield* takeCoded();
     // Round NI: which column was at each place of an event, and its counters.
+    const alone = activity === undefined && leanLog(this.traces) && !byKey.has(OWNER_KEY) ? [...byKey] : null;
     const placedKeys: string[] = [], placed: Array<Array<(typeof this.counters)[number]> | undefined> = [];
     const traces = this.traces;
     if (caseCounters.length || byKey.size) yield* inChunks(traces.length, (from, to) => {
@@ -1329,6 +1415,8 @@ class GroupPass {
       for (let position = 0; position < events.length; position += 1) {
         const event = events[position];
         if (activity !== undefined && event.activity !== activity) continue;
+        // Round OR: of a big log's events only these columns are made.
+        if (alone) { for (const [key, counters] of alone) { const value = cellAt(event, key); if (value) for (const counter of counters) counter.take(value, 1, index); } continue; }
         const attributes: Trace["events"][number]["attributes"] = one?.[0] === OWNER_KEY && event.resource ? { [OWNER_KEY]: event.resource } : event.attributes;
         if (!attributes) continue;
         const at = activity === undefined ? -1 : position;
@@ -1509,7 +1597,7 @@ function writtenWall(text: string, dayFirst: boolean): number | null {
 function dueTexts(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level">): { texts: Array<string | null>; dayFirst: boolean } {
   const texts: Array<string | null> = traces.map((trace) => {
     if (entry.level === "case") return trace.attributes?.[entry.key] ?? null;
-    for (const event of trace.events) { const value = event.attributes?.[entry.key]; if (value) return value; }
+    for (const event of trace.events) { const value = cellAt(event, entry.key); if (value) return value; }
     return null;
   });
   return { texts, dayFirst: dayFirstDates(texts) };
@@ -3046,7 +3134,7 @@ function* notOfTheCase(traces: readonly Trace[], onSteps: DurationStandOut[], wh
   const own = new Float64Array(onSteps.length), theirs = onSteps.map(() => new Float64Array(values.length)), both = onSteps.map(() => new Float64Array(values.length));
   yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
     const came = new Set<number>(), had = new Set<number>();
-    for (const event of traces[index].events) for (const at of asked.get(event.activity) ?? []) { came.add(at); if (!had.has(at) && event.attributes?.[onSteps[at].key] === onSteps[at].value) had.add(at); }
+    for (const event of traces[index].events) for (const at of asked.get(event.activity) ?? []) { came.add(at); if (!had.has(at) && cellAt(event, onSteps[at].key) === onSteps[at].value) had.add(at); }
     if (!came.size) continue;
     const held = values.map(({ holds, of }) => holds(of(index)));
     for (const at of came) {
@@ -3907,9 +3995,9 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const waitsOfItem = (item: WaitStandOut, own: (index: number, value: string | null | undefined, wait: number) => void) => {
     const valueOf = item.onStep ? null : caseValues(traces, item);
     traces.forEach((trace, index) => {
-      const position = trace.events.findIndex((event) => event.activity === item.step);
+      const position = firstOf(trace, item.step);
       // The others are those that came the same way, as the line's figures are (alongTheSameWay).
-      if (position < 0 || item.neighbour !== null && trace.events[waits.other(trace, position, item.direction === "after")]?.activity !== item.neighbour) return;
+      if (position < 0 || item.neighbour !== null && stepAt(trace, waits.other(trace, position, item.direction === "after")) !== item.neighbour) return;
       own(index, valueOf ? valueOf(index) : cellAt(trace.events[position], item.key), waits.of(trace, position, item.direction === "after"));
     });
   };
@@ -3969,7 +4057,7 @@ function* waitsByWay(traces: readonly Trace[], before: ReadonlyMap<number, Times
     yield* inChunks(cases.length, (first, last) => { for (let place = first; place < last; place++) {
       const trace = traces[cases[place]], other = waits.other(trace, events![place], false);
       if (other < 0) continue;
-      const own = from[place] = trace.events[other].activity;
+      const own = from[place] = stepAt(trace, other)!;
       counts.set(own, (counts.get(own) ?? 0) + 1);
     } });
     // Round ON: each case goes to its own way at once; a step that 1,500 others lead to was read through for each of them.
@@ -4097,7 +4185,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
       const steps = waysOf.set(own, sideways = new Int32Array(own.cases.length)).get(own)!;
       yield* inChunks(steps.length, (from, to) => { for (let place = from; place < to; place++) {
         const trace = traces[own.cases[place]], other = waits.other(trace, own.events![place], after);
-        steps[place] = other < 0 ? -1 : trace.events[other].activity;
+        steps[place] = other < 0 ? -1 : stepAt(trace, other)!;
       } });
     }
     for (let place = 0; place < sideways.length; place++) {
@@ -4187,9 +4275,10 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
 /** Round LM-C108: the wait at an event: where other steps go on beside the one it waits for (step-spans.ts), the time from that one's first time in the case. */
 interface Waits { /** The time from the event at `from` until the one at `position` begins. */ since: (trace: Trace, from: number, position: number) => number; of: (trace: Trace, position: number, after: boolean) => number; other: (trace: Trace, position: number, after: boolean) => number; }
 function waitsFrom(partners: ReadonlyMap<number, number>, starts: StartSource | null, measure: SpanMeasure): Waits {
+  // Round OR: by the steps' numbers: a step's waits lie case by case, and the events of a big log's case were made again for each of its steps.
   const partner = (trace: Trace, position: number, after: boolean) => {
-    const from = after ? undefined : partners.get(trace.events[position].activity);
-    return from === undefined ? undefined : trace.events.findIndex((event) => event.activity === from);
+    const from = after || !partners.size ? undefined : partners.get(stepAt(trace, position)!);
+    return from === undefined ? undefined : firstOf(trace, from);
   };
   return {
     since: (trace, from, position) => { const start = eventTimes(trace)[from], end = beginTimes(trace, starts)[position]; return end >= start ? measure(start, end) : NaN; },

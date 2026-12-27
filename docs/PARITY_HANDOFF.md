@@ -17502,6 +17502,41 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OR, the hundred-sixteenth usability round: big logs with amounts, many columns or a date per step show their columns and what stands out in a half to four fifths of the time, the page no longer stands still when a million cases are sorted, and rows left out for want of a date are told
+(big logs/speed/memory line, on LM-C237). Frontend only.
+
+Six new kinds of big logs, opened as a person would: a city's service requests (400,000 rows, 41 columns), bike trips (1.1 million), flights with four times of day each (558,000), a chip factory's lots (1.135 million steps with start and end, 25,000 lots of 45 steps), build pipelines (1.17 million jobs), a support chat (1.18 million messages); and OQ's bank, 3,504 pages and GitHub's events again. In Chrome with the real server, four cores, one run after the other; "before" is OQ's app:
+
+| | "Cases by attribute" before | now | all of "In short" before | now | longest stop before | now |
+|---|---|---|---|---|---|---|
+| bank | 13.7 s | 8.2 s | 15.8 s | 11.0 s | - | - |
+| flights | 25.4 s | 18.8 s | 31.1 s | 25.7 s | 0.8 s (21 stops) | 0.5 s (3) |
+| build pipelines | 14.9 s | 9.0 s | 24.8 s | 17.8 s | 0.4 s | 0.3 s |
+| service requests | 27.4 s | 23.6 s | 33.8 s | 34.4 s | 1.8 s (15) | 0.7 s (5) |
+| chip factory | 7.8 s | 7.3 s | 26.4 s | 18.7 s | 0.4 s | 0.4 s |
+| bike trips | 20.5 s | 19.9 s | 29.8 s | 29.1 s | 2.9 s | 0.5 s |
+
+The chat, the 3,504 pages and GitHub's events are as before.
+
+**How.**
+- *Amounts as numbers* (`plain-numbers.ts`, `LeanCases.amounts`, `countAmounts` in `attribute-breakdown.ts`). A column of a big log with more different numbers than are numbered is read as numbers where all are written alike and plainly, and counted and put into ranges by them. A million balances were a million texts in a list. Whether a case is in a range (`case-groups.ts`) goes by them too.
+- *Columns counted twice* (`Crew.hire` in `finding-help.ts`). Asked for a finding while they still read the cases, the helper threads were taken for ones that had started late, and the page counted all columns beside them.
+- *Somebody's or something's day* (`milestone days` in `csv-milestones.ts`). A table whose case is a number and a day, with a time per step, was written by the page alone; helpers write it, once the page knows from all pieces which of its day each row is. A job of `table-jobs.ts` is told the place of its piece now.
+- *How long steps take* (`path-reasons.ts`). What a step carried is looked up once, not for each step after it, and which times came after a step is kept as runs (`Runs` in `number-list.ts`).
+- *The order of the cases* (`caseOrderSlices`, `compareCaseIds` in `app-logic.ts`) is found in turns, and most ids are compared without the browser's collator; ids written in two ways are looked for in turns too.
+- One column of a big log's event is read without the others in seven more places (`cellAt`, `stepAt`, `firstOf`).
+
+**Answers that differ.**
+- *Rows without any date* in a table with a date per step ("11,082 rows have no date in any of them and are left out": cancelled flights) are told in the line of the columns read.
+- *Kinds of customers* ("member_casual" of a bike hire, "usertype" with Subscriber and Customer) are no longer proposed as who did a step.
+
+Checked: vitest 15,018 of 15,018 and tsc, with LM-C237; the times above were taken on LM-C236. The breakdowns, waits, steps' durations, groups and gaps of 40 made-up logs are those of OQ's code, and the Event log's whole text on the chip factory, the pipelines, the flights and the bike trips is the same but for the two answers above. No C++ changed.
+
+Tests: `usability-or.test.ts`.
+Harness: `round-or.tgz` (README.or; generator of the six logs, `tab.js` for when table and "In short" stand, `prof0.js` for what the page does from second to second).
+
+Leads for OS, biggest first: bike trips and service requests still take 20 to 24 s until the table stands, of the service requests half of it after the overview is there (the page takes 4 GB with 1.1 million cases; `countTexts` of columns with another text in each case, 3 s in the helper; `numberLimitSlices` 1.3 to 3.3 s); of the chip factory, the operation's words stand beside its code ("1010", OPER_DESC "Dry Etch Poly") and the notice asks for a list instead of offering the column, and "In short" names three ends of cases though lots of priority 1 are four times as fast; "8% of the cases with failure reason “script_failure” end with “docker image”" on the pipelines says little; a table whose rows each are a case of a name that comes again (`ownRows`) is still written by the page alone; on 3,504 steps five stops of 0.6 to 0.7 s; GitHub's records are put together in one go (1.1 s). OQ's and OP's other leads stand.
+
 Round OQ, the hundred-fifteenth usability round: a log with thousands of different steps shows what stands out in two thirds of the time, bank, course and GitHub exports open with the right columns, and steps that are waits by their name no longer count as work
 (big logs/speed/memory line, on LM-C234). C++ and frontend.
 

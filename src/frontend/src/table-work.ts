@@ -9,7 +9,7 @@
 import { forEachPieceOf } from "./csv-date-time";
 import { keepText } from "./file-text";
 import { markUtf8 } from "./opened-log-file";
-import { ownPart, type Answered, type Asked, type TableJob, type Written } from "./table-jobs";
+import { ownPart, toldOf, type Answered, type Asked, type TableJob, type Told, type Written } from "./table-jobs";
 
 /** The part of a Worker used here. */
 export interface HelperThread {
@@ -78,10 +78,10 @@ function hired(file: Blob, all?: number): readonly Helper[] {
 
 /** Hands every piece to `begin`'s job and the answers to `take`, in the file's order; `take` ends the pass by answering false. */
 async function answersOf<Plan, Answer>(file: File, job: TableJob<Plan, Answer>, plan: Plan, writes: boolean, take: (answer: { value: Answer } | Written, at: number) => unknown, all?: number): Promise<void> {
-  let own: ((piece: string) => Answer) | undefined;
-  const here = (piece: string) => (own ??= job.begin(plan))(piece);
+  let own: ((piece: string, at: number) => Answer) | undefined;
+  const here = (piece: string, at: number) => (own ??= job.begin(plan))(piece, at);
   const crew = hired(file, all);
-  if (!crew.length) { let at = 0; await forEachPieceOf(file, (piece) => take({ value: here(piece) }, at++)); return; }
+  if (!crew.length) { let at = 0; await forEachPieceOf(file, (piece) => take({ value: here(piece, at) }, at++)); return; }
   const pass = ++passes, asked: { piece: string; answer: Promise<Answered["answer"]> }[] = [];
   let handed = 0, taken = 0, goes = true;
   const ask = (at: number, piece: string) => new Promise<Answered["answer"]>((resolve) => {
@@ -93,7 +93,7 @@ async function answersOf<Plan, Answer>(file: File, job: TableJob<Plan, Answer>, 
   });
   const takeNext = async () => {
     const { piece, answer } = asked.shift()!, found = await answer;
-    goes = take(found as { value: Answer } | Written | undefined ?? { value: here(piece) }, taken++) !== false;
+    goes = take(found as { value: Answer } | Written | undefined ?? { value: here(piece, taken) }, taken++) !== false;
   };
   working++;
   try {
@@ -115,11 +115,12 @@ async function answersOf<Plan, Answer>(file: File, job: TableJob<Plan, Answer>, 
 export const eachPieceBy = <Plan, Answer>(file: File, job: TableJob<Plan, Answer>, plan: Plan, take: (answer: Answer) => unknown, all?: number): Promise<void> =>
   answersOf(file, job, plan, false, (answer) => take((answer as { value: Answer }).value), all);
 
-/** The file as `job` writes each of its pieces; the header it writes is kept once (as fileRewrittenInPieces does). */
-export async function fileRewrittenBy<Plan>(file: File, job: TableJob<Plan, string>, plan: Plan, name = file.name): Promise<File> {
+/** The file as `job` writes each of its pieces; the header it writes is kept once (as fileRewrittenInPieces does). `tell`: the number told of each. */
+export async function fileRewrittenBy<Plan>(file: File, job: TableJob<Plan, string> | TableJob<Plan, Told>, plan: Plan, name = file.name, tell?: (told: number) => void): Promise<File> {
   const parts: Blob[] = [], texts: string[] = [];
-  await answersOf(file, job, plan, true, (answer, at) => {
-    const text = "text" in answer ? answer.text : ownPart(answer.value, at === 0);
+  await answersOf<Plan, string | Told>(file, job, plan, true, (answer, at) => {
+    const { text: written, told } = "text" in answer ? answer : toldOf(answer.value), text = "text" in answer ? written : ownPart(written, at === 0);
+    tell?.(told);
     parts.push(new Blob(["bytes" in answer ? answer.bytes : text]));
     texts.push(text);
   });

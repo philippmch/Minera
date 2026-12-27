@@ -13,6 +13,7 @@ import { AN_END, type CaseSides, type GroupName, type Pair } from "./compare";
 import { beforeClosing, closingStep } from "./closing-step";
 import { clockDay, clockText, type LogClock } from "./log-clock";
 import { joinedGroup } from "./joined-parts";
+import { cellAt, leanLog } from "./lean-cases";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
 import { namesPeriods } from "./period-values";
 import { askedAfterOf } from "./asked-after";
@@ -502,6 +503,8 @@ function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Group
   const valueOf = level === "case" || entry.perCase ? caseValues(traces, entry) : null, nothing = none >= 0 ? [none] : [];
   // Round NL: by the numbers of its values, each looked up once, where the log's columns were numbered.
   const coded = level === "event" && !valueOf ? codedColumn(traces, key) : null, placesBy: (readonly number[] | undefined)[] = [];
+  // Round OR: ranges of a big log's amounts by the numbers themselves.
+  const log = level === "event" && !valueOf && !coded && rows.every(({ band }) => band) ? leanLog(traces) : null, numbers = log?.amounts(key), amounts = numbers ? { values: numbers.values, starts: log!.reader.starts } : null;
   const remembered = rememberedSets(traces.length, (index, into) => {
     if (valueOf) { read(valueOf(index)).forEach(into); return; }
     if (coded) {
@@ -516,9 +519,20 @@ function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Group
       if (!last) nothing.forEach(into);
       return;
     }
+    if (amounts) {
+      let lastAmount = NaN;
+      for (let at = amounts.starts[index]; at < amounts.starts[index + 1]; at++) {
+        const value = amounts.values[at];
+        if (Number.isNaN(value) || value === lastAmount) continue;
+        lastAmount = value;
+        for (let place = 0; place < rows.length; place++) { const { min, max } = rows[place].band!; if (value >= min && value <= max && met[place] !== index) { met[place] = index; into(place); } }
+      }
+      if (Number.isNaN(lastAmount)) nothing.forEach(into);
+      return;
+    }
     let last: string | null = null;
     for (const event of traces[index].events) {
-      const value = event.attributes?.[key];
+      const value = cellAt(event, key);
       if (!value || value === last) continue;
       last = value;
       for (const place of read(value)) if (met[place] !== index) { met[place] = index; into(place); }

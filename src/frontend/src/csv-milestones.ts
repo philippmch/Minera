@@ -22,8 +22,8 @@ import { CellRows } from "./csv-cells";
 import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
 import { DATE_WORD, isStageDate, nameWords, oneDateWord, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
-import { rowHash } from "./row-hash";
-import { ownPart, tableJob } from "./table-jobs";
+import { rowHash, RowHashes } from "./row-hash";
+import { ownPart, tableJob, type Told } from "./table-jobs";
 import { eachPieceBy, fileJoinedBy, fileRewrittenBy, helped } from "./table-work";
 
 /** The picker's Activity and Timestamp choices for "each date column is a step" (never a column's name). */
@@ -893,6 +893,9 @@ export function milestonePlan(names: readonly string[], columns: MilestoneColumn
 
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
+/** What is known of the rows read as cases of their own (`withMilestoneSteps`). */
+export interface RowsAgain { again: number; begun?: Map<string, Map<number, number>>; /** Rows without any date, which no step comes of. */ undated?: number; }
+
 /**
  * Round LM-C59: the CSV text as one row per step: each row of the table once for every step column it has a date in,
  * the column's name as the step and the date as its time, in time order (a tie, or a date that does not read, in the
@@ -901,10 +904,12 @@ const cell = (value: string, delimiter: string) => value.includes(delimiter) || 
 export function withMilestoneSteps(text: string, delimiter: string, plan: MilestonePlan,
   /** The steps already written for each case ("case\0step\0date"): a case of several rows (an order's lines) gets each step at each date once. */
   seen = new Set<string>(),
-  /** Round LM-C194: with `ownRows`, how many rows were read as another case of a name there was. */
-  counted: { again: number } = { again: 0 },
+  /** Round LM-C194: with `ownRows`, how many rows were read as another case of a name there was; and the cases of each name by when they begin. */
+  counted: RowsAgain = { again: 0 },
   /** Round OO: with the cases that have a single row, whose steps need no comparing. */
-  single?: ReadonlySet<string>): string {
+  single?: ReadonlySet<string>,
+  /** Round OR: with `caseDay`, which case of its day each row is, 0 for one that came before. */
+  places?: Int32Array): string {
   const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
   if (!records.length) return text;
   const header = csvHeaderNames(records[0], delimiter);
@@ -933,7 +938,10 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
     const values = csvHeaderNames(records[index], delimiter);
     if (values.length === 1 && values[0].trim() === "") continue;
     let id = caseAt >= 0 ? `${(values[caseAt] ?? "").trim()}${caseDayAt >= 0 ? ` ${(values[caseDayAt] ?? "").trim()}` : ""}` : "";
-    if (caseDayAt >= 0) {
+    if (places) {
+      if (!places[index - 1]) continue;
+      if (places[index - 1] > 1) id = `${id} (${places[index - 1]})`;
+    } else if (caseDayAt >= 0) {
       // Round LM-C72: another row of the same day is another case ("Ann 2025-03-03 (2)"), the same row twice is not.
       const row = `${id}\u0000=${records[index]}`;
       if (seen.has(row)) continue;
@@ -946,10 +954,14 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
     if (plan.ownRows && caseAt >= 0 && id) {
       const begin = beginOf(stepAt.map((column) => values[column]), plan.dayFirst);
       let count = 1;
-      while (!Number.isNaN(begin) && seen.has(`${id}\u0000#${count}`) && !seen.has(`${id}\u0000#${count}\u0000${begin}`)) count++;
       if (!Number.isNaN(begin)) {
-        if (count > 1 && !seen.has(`${id}\u0000#${count}`)) counted.again++;
-        seen.add(`${id}\u0000#${count}`).add(`${id}\u0000#${count}\u0000${begin}`);
+        // Round OR: by when it begins, not one after the other: a flight number comes a hundred times, and each of its rows was held against all before.
+        const known = counted.begun ??= new Map<string, Map<number, number>>();
+        let own = known.get(id);
+        if (!own) known.set(id, own = new Map());
+        const same = own.get(begin);
+        count = same ?? own.size + 1;
+        if (same === undefined) { own.set(begin, count); if (count > 1) counted.again++; }
       }
       if (count > 1) values[caseAt] = id = `${id} (${count})`;
     }
@@ -982,6 +994,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
         // Round LM-C62: work logged ran from its date for the seconds it names.
         : { order, text: laterTime(note.date, note.seconds, plan.dayFirst), note, start: note.date }) : [{ order, text }];
     });
+    if (!filled.length) { if (values.some((value) => value.trim())) counted.undated = (counted.undated ?? 0) + 1; continue; }
     const times = filled.map((item) => changeTime(item.text, plan.dayFirst));
     // Round LM-C91: a day without a time, on a day that has steps with one, stands at the step before it that day, else at the
     // first of them: at midnight it gave every wait after it hours that nobody waited.
@@ -1000,7 +1013,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
         // Round LM-C62: at the same time, a step that ended then goes before a moment (HubSpot's close date is the end of its last stage).
         .sort((a, b) => a.time - b.time || Number(b.start !== undefined) - Number(a.start !== undefined) || place[a.order] - place[b.order])
       : filled.map((item) => ({ ...item, as: item.text }));
-    const sole = single?.has(id) === true && filled.every((item) => !item.note);
+    const sole = (places !== undefined || single?.has(id) === true) && filled.every((item) => !item.note);
     for (const item of ordered) {
       const key = sole ? "" : `${id}\u0000${item.order}\u0000${item.as}${item.start ? `\u0000${item.start}` : ""}${item.note ? `\u0000${item.note.who}\u0000${item.note.text}` : ""}`;
       if (!sole) { if (seen.has(key)) continue; seen.add(key); }
@@ -1011,6 +1024,12 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
     }
   }
   return lines.join("\n") + "\n";
+}
+
+/** A piece written as `withMilestoneSteps` does, with how many of its rows have no date. */
+function toldSteps(piece: string, delimiter: string, plan: MilestonePlan, single?: ReadonlySet<string>, places?: Int32Array): Told {
+  const counted: RowsAgain = { again: 0 }, text = withMilestoneSteps(piece, delimiter, plan, undefined, counted, single, places);
+  return { text, told: counted.undated ?? 0 };
 }
 
 /** Round OO: the cases a piece of the table has rows of, as hashes, each once. */
@@ -1024,15 +1043,26 @@ const milestoneStepsJob = tableJob("milestone steps", ({ delimiter, plan }: { de
   const at = csvHeaderNames(csvRecords(piece, false, 1)[0] ?? "", delimiter).indexOf(plan.caseColumn), rows = new CellRows(piece, delimiter, [at]), met = new Set<string>(), single = new Set<string>();
   rows.next();
   while (rows.next()) { const id = (rows.cell(0) ?? "").trim(); if (met.has(id)) single.delete(id); else { met.add(id); single.add(id); } }
-  return withMilestoneSteps(piece, delimiter, plan, undefined, undefined, single);
+  return toldSteps(piece, delimiter, plan, single);
 });
+/** Round OR: of each row of a piece the hash of its case (somebody's or something's day) and its own, one after the other. */
+const rowsOfDaysJob = tableJob("milestone days", ({ delimiter, plan }: { delimiter: string; plan: MilestonePlan }) => (piece) => {
+  const header = csvHeaderNames(csvRecords(piece, false, 1)[0] ?? "", delimiter), at = [plan.caseColumn, plan.caseDay!].map((name) => header.indexOf(name));
+  // The cells are read from the left.
+  const read = [...new Set(at)].sort((a, b) => a - b), places = at.map((column) => read.indexOf(column)), rows = new CellRows(piece, delimiter, read), found: number[] = [];
+  rows.next();
+  while (rows.next()) found.push(rowHash(places.map((place) => (rows.cell(place) ?? "").trim()).join(" ")), rowHash(rows.record));
+  return Float64Array.from(found);
+});
+const milestoneDaysJob = tableJob("milestone day steps", ({ delimiter, plan, places }: { delimiter: string; plan: MilestonePlan; places: readonly Int32Array[] }) => (piece, at) =>
+  toldSteps(piece, delimiter, plan, undefined, places[at]));
 /** The steps of a piece, and, as they stand, the rows of the cases that other pieces have rows of too: turn about, each under its header. */
 const milestonePartsJob = tableJob("milestone parts", ({ delimiter, plan, apart }: { delimiter: string; plan: MilestonePlan; apart: ReadonlySet<number> }) => (piece) => {
-  const [header, ...records] = csvRecords(piece, false, Number.POSITIVE_INFINITY), at = csvHeaderNames(header ?? "", delimiter).indexOf(plan.caseColumn), seen = new Set<string>(), parts: string[] = [];
+  const [header, ...records] = csvRecords(piece, false, Number.POSITIVE_INFINITY), at = csvHeaderNames(header ?? "", delimiter).indexOf(plan.caseColumn), seen = new Set<string>(), parts: string[] = [], counted: RowsAgain = { again: 0 };
   let run = [header ?? ""], out = false;
   const end = () => {
     const text = run.join("\n");
-    parts.push(out ? text : withMilestoneSteps(text, delimiter, plan, seen));
+    parts.push(out ? text : withMilestoneSteps(text, delimiter, plan, seen, counted));
     out = !out;
     run = [header];
   };
@@ -1041,7 +1071,7 @@ const milestonePartsJob = tableJob("milestone parts", ({ delimiter, plan, apart 
     run.push(record);
   }
   end();
-  return parts;
+  return { parts, undated: counted.undated ?? 0 };
 });
 /** Of the cases, the part with rows in several pieces up to which only their rows are left to the page. */
 const FEW_APART = 0.1;
@@ -1051,7 +1081,24 @@ const FEW_APART = 0.1;
  * large. A step a case has at one time on several rows is written once, so the rows of a case with some in another piece
  * (an order's lines at the end of a piece) are written here, one after the other.
  */
-export async function fileWithMilestoneSteps(file: File, delimiter: string, plan: MilestonePlan, counted?: { again: number }): Promise<File> {
+export async function fileWithMilestoneSteps(file: File, delimiter: string, plan: MilestonePlan, counted: RowsAgain = { again: 0 }): Promise<File> {
+  const left = (undated: number) => { counted.undated = (counted.undated ?? 0) + undated; };
+  if (plan.caseDay && helped(file)) {
+    // Round OR: flights, a number and a day each, were all written here, 10 s of short stops. Which of its day a row is goes by the rows of all pieces; its steps are its own.
+    const met = new RowHashes(), last = new Map<number, number>(), places: Int32Array[] = [];
+    await eachPieceBy(file, rowsOfDaysJob, { delimiter, plan }, (hashes) => {
+      const own = new Int32Array(hashes.length / 2);
+      for (let row = 0; row < own.length; row++) {
+        const day = hashes[2 * row], text = hashes[2 * row + 1];
+        if (met.has(text)) continue;
+        met.add(text);
+        own[row] = (last.get(day) ?? 0) + 1;
+        last.set(day, own[row]);
+      }
+      places.push(own);
+    });
+    return fileRewrittenBy(file, milestoneDaysJob, { delimiter, plan, places }, file.name, left);
+  }
   const seen = new Set<string>(), line = helped(file) && !plan.ownRows && !plan.caseDay ? csvRecords(await file.slice(0, 1 << 16).text(), false, 1)[0] ?? "" : "";
   if (csvHeaderNames(line, delimiter).includes(plan.caseColumn)) {
     const met = new Set<number>(), apart = new Set<number>();
@@ -1059,10 +1106,12 @@ export async function fileWithMilestoneSteps(file: File, delimiter: string, plan
       for (const id of ids) if (met.has(id)) apart.add(id); else met.add(id);
       return apart.size <= Math.max(1000, met.size * FEW_APART);
     });
-    if (!apart.size) return fileRewrittenBy(file, milestoneStepsJob, { delimiter, plan });
+    if (!apart.size) return fileRewrittenBy(file, milestoneStepsJob, { delimiter, plan }, file.name, left);
     if (apart.size <= Math.max(1000, met.size * FEW_APART)) {
-      return fileJoinedBy(file, milestonePartsJob, { delimiter, plan, apart }, (parts) =>
-        parts.map((part, at) => ownPart(at % 2 ? withMilestoneSteps(part, delimiter, plan, seen) : part, at === 0)).join(""));
+      return fileJoinedBy(file, milestonePartsJob, { delimiter, plan, apart }, ({ parts, undated }) => {
+        left(undated);
+        return parts.map((part, at) => ownPart(at % 2 ? withMilestoneSteps(part, delimiter, plan, seen, counted) : part, at === 0)).join("");
+      });
     }
   }
   return fileRewrittenInPieces(file, (text) => withMilestoneSteps(text, delimiter, plan, seen, counted));

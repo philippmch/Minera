@@ -1,16 +1,16 @@
-import { useMemo } from "react";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { idSpellings, type IdSpellings } from "../csv-id-spellings";
+import { idSpellingSlices, type IdSpellings } from "../csv-id-spellings";
 import { eventsIn } from "../lean-cases";
-import { sharedOnce } from "../slices";
+import { sharedSlices, SLICED_EVENTS } from "../slices";
+import { useSliced } from "./useSliced";
 
-const spellingsOf = sharedOnce<object, IdSpellings | null>();
+const spellingsOf = sharedSlices<IdSpellings | null>();
 
 /** Round LM-C79: "ORD-1000" and "ord-1000 " are one order; as two cases, one starts in the middle and one ends early. */
 export function IdSpellingsNotice({ data, onApply }: { data: MineraExport; onApply: (spellings: IdSpellings) => void }) {
   const traces = loadedTraces(useTraces(data, true));
-  const found = useMemo(() => spellingsOf(traces, [], () => idSpellings(traces.map((trace) => trace.case_id), traces.map(eventsIn))), [traces]);
+  const found = useSliced(() => spellingsOf(traces, [], () => idSpellingSlices(traces.map((trace) => trace.case_id), (index) => eventsIn(traces[index]))), [traces], data.event_count <= SLICED_EVENTS);
   if (!found) return null;
   const [kept, other] = found.example;
   return (

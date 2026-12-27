@@ -6,6 +6,7 @@
 // middle, ended early and looked short. They are offered to be read as one.
 import { fileWithReadableTimes } from "./csv-date-time";
 import { keepStepsTogether } from "./csv-step-marks";
+import { inChunks, wholly, type Slices } from "./slices";
 
 /** What spellings of one id have in common: no blanks around, one space within, capitals, no zeros in front of a number. */
 export const idAlike = (id: string): string => {
@@ -25,14 +26,22 @@ export interface IdSpellings {
 const ENOUGH = 0.01;
 
 /** The cases of a log whose ids differ in spelling only (`events`: how many events each has); null where they are few. */
-export function idSpellings(ids: readonly string[], events: readonly number[]): IdSpellings | null {
-  const groups = new Map<string, number[]>();
-  ids.forEach((id, index) => { const key = idAlike(id), group = groups.get(key); if (group) group.push(index); else groups.set(key, [index]); });
+export const idSpellings = (ids: readonly string[], events: readonly number[]): IdSpellings | null => wholly(idSpellingSlices(ids, (index) => events[index]));
+/** Round OR: the same in turns: a million ids kept the page for most of a second while it drew the log. */
+export function* idSpellingSlices(ids: readonly string[], eventsOf: (index: number) => number): Slices<IdSpellings | null> {
+  // The first case of each id, and the others of those that come again.
+  const first = new Map<string, number>(), again = new Map<string, number[]>();
+  yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
+    const key = idAlike(ids[index]), before = first.get(key);
+    if (before === undefined) { first.set(key, index); continue; }
+    const group = again.get(key);
+    if (group) group.push(index); else again.set(key, [before, index]);
+  } });
   const as = new Map<string, string>();
   let cases = 0, example: [string, string] | null = null;
-  for (const group of groups.values()) {
-    if (group.length < 2) continue;
-    const kept = ids[[...group].sort((a, b) => Number(ids[a] !== ids[a].trim()) - Number(ids[b] !== ids[b].trim()) || events[b] - events[a] || a - b)[0]];
+  // In the order the ids first come in the log.
+  for (const group of [...again.values()].sort((a, b) => a[0] - b[0])) {
+    const kept = ids[[...group].sort((a, b) => Number(ids[a] !== ids[a].trim()) - Number(ids[b] !== ids[b].trim()) || eventsOf(b) - eventsOf(a) || a - b)[0]];
     cases++;
     for (const index of group) if (ids[index] !== kept) {
       as.set(ids[index], kept);
@@ -40,7 +49,7 @@ export function idSpellings(ids: readonly string[], events: readonly number[]): 
       if (!example || example[1].trim() === example[0] && ids[index].trim() !== kept) example = [kept, ids[index]];
     }
   }
-  return example && cases >= groups.size * ENOUGH ? { as, cases, example } : null;
+  return example && cases >= first.size * ENOUGH ? { as, cases, example } : null;
 }
 
 /** The table with every case under one spelling of its id; `apart` is the file as picked, to go back to. */

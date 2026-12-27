@@ -1,4 +1,4 @@
-import { caseSearchIndex, caseSearchIndexSlices } from "./app-logic";
+import { caseOrderSlices, caseSearchIndexSlices } from "./app-logic";
 import { caseSpan } from "./attribute-breakdown";
 import { dottedColorColumnSlices } from "./dotted-chart";
 import { logClockSlices } from "./log-clock";
@@ -17,7 +17,7 @@ export function* warmTraceSlices(traces: readonly Trace[], activityNames: readon
   // Round NA: and where a column says when each step began, those times and how long the cases take from them.
   yield* startCaseDurationStatSlices(traces);
   yield;
-  caseSearchIndex(traces, activityNames);
+  yield* caseOrderSlices(traces, activityNames);
 }
 
 /**

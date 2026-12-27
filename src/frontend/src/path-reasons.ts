@@ -18,7 +18,7 @@ import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, numberOr
 import { caseStarts, codedColumn } from "./event-codes";
 import { caseSteps, type StartSource, type StepInstance } from "./step-durations";
 import type { Trace, TraceEvent } from "./types";
-import { numberList, numbersOf, placeList, type Places } from "./number-list";
+import { numberList, numbersOf, placeList, Runs } from "./number-list";
 import type { SheetTable } from "./sheet-export";
 import { inChunks, wholly, type Slices } from "./slices";
 import { ascending, inOrder, orderOf } from "./sorted";
@@ -105,16 +105,30 @@ interface Members { readonly length: number; all: () => Int32Array; }
  */
 interface ReasonColumn { id: string; values: Map<string, Gathered>; /** The value read last, and what it is one of: a case's columns say the same on event after event. */ last: string; lastFound: Gathered | null; make: (value: string) => Omit<Candidate, "members">; }
 /** A candidate whose times are added one after the other. */
-type Gathered = Candidate & { members: Places };
+type Gathered = Candidate & { members: Runs };
 
-const uneven = new WeakMap<readonly Trace[], { all: readonly string[]; some: readonly string[] }>();
+/** `carried`: of the `some`, those the event asked about last at each step has, null for none. */
+interface UnevenColumns { all: readonly string[]; some: readonly string[]; carried: (step: number, event: TraceEvent) => readonly string[] | null }
+const uneven = new WeakMap<readonly Trace[], UnevenColumns>();
+/** Round OR: what a step carried is asked once for each step after it, 20 million times on a million events of 45 steps a case: it is looked up once. */
+function carriedOf(some: readonly string[]): UnevenColumns["carried"] {
+  const events: (TraceEvent | undefined)[] = [], held: (readonly string[] | null)[] = [], among = new Set(some);
+  return (step, event) => {
+    if (events[step] === event) return held[step];
+    const columns = columnsOf(event);
+    let keys: string[] | null = null;
+    if (columns && (some.length > FEW_COLUMNS || some.some((key) => key in columns))) for (const key in columns) if (among.has(key)) (keys ??= []).push(key);
+    events[step] = event;
+    return held[step] = keys;
+  };
+}
 /** The event columns there are and, round NA, those some events do not have at all: only these can be told of an earlier step where a step lacks them. */
-function* unevenColumnSlices(traces: readonly Trace[]): Slices<{ all: readonly string[]; some: readonly string[] }> {
+function* unevenColumnSlices(traces: readonly Trace[]): Slices<UnevenColumns> {
   const known = uneven.get(traces);
   if (known) return known;
   const lean = leanLog(traces);
   // Round NT: a big log's cases know it by the few sets of columns their events have.
-  if (lean) { const events = lean.columnEvents(), found = { all: [...events.keys()], some: [...events].flatMap(([key, count]) => count < lean.instants.length ? [key] : []) }; uneven.set(traces, found); return found; }
+  if (lean) { const events = lean.columnEvents(), some = [...events].flatMap(([key, count]) => count < lean.instants.length ? [key] : []), found = { all: [...events.keys()], some, carried: carriedOf(some) }; uneven.set(traces, found); return found; }
   const events = new Map<string, number>();
   let all = 0, before: Trace["events"][number]["attributes"], alike = 0;
   // Events that share their attributes (mine-traces.ts) have the same columns.
@@ -124,7 +138,7 @@ function* unevenColumnSlices(traces: readonly Trace[]): Slices<{ all: readonly s
     if (attributes === before) alike++; else { count(); before = attributes; alike = 1; }
   } });
   count();
-  const found = { all: [...events.keys()], some: [...events].flatMap(([key, count]) => count < all ? [key] : []) };
+  const some = [...events].flatMap(([key, count]) => count < all ? [key] : []), found = { all: [...events.keys()], some, carried: carriedOf(some) };
   uneven.set(traces, found);
   return found;
 }
@@ -144,7 +158,8 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
   /** Where each time's event is among its case's, and who did it where only a field of its own says so, by their place among `people` (0: nobody). */
   const eventAt = placeList(), who = placeList(), people: string[] = [""], numberOf = new Map<string, number>();
   /** The steps and values met, in the order they were. */
-  const candidates: Candidate[] = [], steps = new Map<number, Gathered>();
+  const candidates: Candidate[] = [], steps: (Gathered | null | undefined)[] = [];
+  for (const step of exclude) steps[step] = null;
   // By name; null for a column that is not compared.
   const earlierColumns = new Map<number, Map<string, ReasonColumn | null>>();
   /** Round LM-C204: of a step's own times, the columns that may count what there is to do, with the count each time had. */
@@ -164,7 +179,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     if (!found) {
       if (column.values.size > PATH_VALUES) return;
       found = column.values.get(value) ?? null;
-      if (!found) { column.values.set(value, found = { ...column.make(value), members: placeList() }); candidates.push(found); }
+      if (!found) { column.values.set(value, found = { ...column.make(value), members: new Runs() }); candidates.push(found); }
       column.last = value; column.lastFound = found;
       if (column.values.size > PATH_VALUES) { column.last = ""; column.lastFound = null; }
     }
@@ -181,7 +196,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     }
     addTo(column, value, position);
   };
-  const { all: eventKeys, some } = wholly(unevenColumnSlices(traces)), few = some.length <= FEW_COLUMNS;
+  const { all: eventKeys, some, carried } = wholly(unevenColumnSlices(traces));
   /**
    * One time: `seconds`, in case `caseIndex`, after the steps `earlier` (each with its last event before, whose
    * columns are compared too when the step the time belongs to does not carry them), of the step at place `at` among
@@ -194,14 +209,12 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     cases.push(caseIndex);
     eventAt.push(at);
     for (const [step, before] of earlier) {
-      if (exclude.has(step)) continue;
-      let taken = steps.get(step);
-      if (!taken) { steps.set(step, taken = { kind: "step", step, name: stepName(step), value: "", label: `after “${stepName(step)}”`, short: `after “${stepName(step)}”`, members: placeList() }); candidates.push(taken); }
+      let taken = steps[step];
+      if (taken === null) continue;
+      if (!taken) { steps[step] = taken = { kind: "step", step, name: stepName(step), value: "", label: `after “${stepName(step)}”`, short: `after “${stepName(step)}”`, members: new Runs() }; candidates.push(taken); }
       taken.members.push(position);
-      const carried = before && some.length ? columnsOf(before) : undefined;
-      if (!carried) continue;
-      if (few && !some.some((key) => key in carried && !(own && key in own))) continue;
-      for (const key in carried) if (!(own && key in own)) addEarlierValue(step, key, cellAt(before!, key), position);
+      const keys = before && some.length ? carried(step, before) : null;
+      if (keys) for (const key of keys) if (!(own && key in own)) addEarlierValue(step, key, cellAt(before!, key), position);
     }
     const resource = event.resource ?? fallback?.resource;
     let person = 0;
