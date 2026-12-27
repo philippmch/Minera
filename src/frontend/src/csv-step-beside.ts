@@ -79,12 +79,31 @@ function outcomeBeside(names: readonly string[], rows: readonly string[][], at: 
   });
 }
 
+/**
+ * Round LM-C241: where a batch is on its way through a line of work ("Module": "Scan", "Validation", "Export" of Kofax) beside a status
+ * that says the same nearly always ("Ready").
+ */
+const STANDS = /(^|[^a-z])(?:status|state)$/, PASSED = /^(?:(?:workflow|process|current|processing)[ _-]?)?(?:module|step|stage|phase|queue|work[ _-]?station)(?:[ _-]?name)?$/;
+function passedThrough(names: readonly string[], rows: readonly string[][], at: number, caseIndex: number): string | undefined {
+  if (!STANDS.test(folded(names[at]).trim())) return undefined;
+  const often = new Map<string, number>(), own = changes(rows, at, caseIndex);
+  for (const row of rows) { const state = (row[at] ?? "").trim(); often.set(state, (often.get(state) ?? 0) + 1); }
+  if (often.size > 3 || Math.max(...often.values()) < rows.length * 0.7) return undefined;
+  return names.find((name, index) => {
+    if (index === at || index === caseIndex || !PASSED.test(folded(name).trim())) return false;
+    const places = new Set(rows.map((row) => (row[index] ?? "").trim()));
+    return !places.has("") && places.size > often.size && places.size <= Math.min(40, rows.length * 0.3) && ![...places].every((place) => /^[\d.,\s-]+$/.test(place)) && changes(rows, index, caseIndex) > 2 * own;
+  });
+}
+
 /** The column that tells the steps better than `activity`, which is empty or says what was decided at them; undefined where `activity` will do. */
 export function stepBeside(names: readonly string[], rows: readonly string[][], activity: string | undefined, caseColumn: string | undefined): string | undefined {
   const at = activity === undefined ? -1 : names.indexOf(activity), caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
   if (at >= 0 && caseIndex >= 0 && rows.length >= 10 && !DECIDED.test(folded(activity!)) && rows.every((row) => VERDICT.test((row[at] ?? "").trim()))) return decidedAt(names, rows, at, caseIndex);
   const outcome = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? outcomeBeside(names, rows, at, caseIndex) : undefined;
   if (outcome) return outcome;
+  const passed = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? passedThrough(names, rows, at, caseIndex) : undefined;
+  if (passed) return passed;
   const state = at >= 0 && caseIndex >= 0 && rows.length >= 10 && rows.every((row) => DONE_TO_ROW.test((row[at] ?? "").trim())) ? stateOf(names, rows, caseIndex) : undefined;
   if (state) return state;
   const step = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? movedTo(names, rows, at, caseIndex) : undefined;

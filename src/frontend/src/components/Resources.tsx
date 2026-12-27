@@ -30,6 +30,8 @@ import { handoverTable, resourceTable } from "../stat-tables";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
 import type { MapWho } from "../work-on-map";
+import { stepsOf } from "../steps-only";
+import { type OnFilterSteps, StepsOnlyButton, StepsOnlyChoice } from "./StepsOnly";
 import { withUnits } from "../unit-words";
 
 // Role discovery, resource profiles, local diagnostics and the attribute
@@ -49,7 +51,7 @@ const SHOWN = 15;
 /** Round LM-C147: a step named by a whole sentence made each row a page high; the whole name is told on pointing at it. */
 const shortName = (name: string) => cutName(name, 40);
 
-export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource, onKeepHandover, keptHandovers, onKeepTie, onFilterGroup, onKeepCases, onShowOnMap, onShowOverTime, logSpan, onFilterCases, onCompareHands, onChooseColumns }: {
+export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource, onKeepHandover, keptHandovers, onKeepTie, onFilterGroup, onKeepCases, onShowOnMap, onShowOverTime, logSpan, onFilterCases, onCompareHands, onChooseColumns, onFilterSteps }: {
   data: MineraExport; available?: boolean; mining?: boolean; fileBase?: string;
   /** Round LM-C44: merge resources written in more than one way ("Huber", "huber"), as the filters' renames do. */
   onMergeResources?: (groups: LookalikeSteps[]) => void;
@@ -77,15 +79,17 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   onCompareHands?: (group: string) => void;
   /** Round LM-C137: a table's columns chosen again, where none was read as who did it. */
   onChooseColumns?: () => void;
+  /** Round LM-C241: only the steps of a person, a team or the systems left out or kept, not whole cases. */
+  onFilterSteps?: OnFilterSteps;
 }) {
-  const groups = <GroupWorkPanel data={data} mining={mining} fileBase={fileBase} onFilter={onFilterGroup} onKeepCases={onKeepCases} onShowOnMap={onShowOnMap} onShowOverTime={onShowOverTime} />;
+  const groups = <GroupWorkPanel data={data} mining={mining} fileBase={fileBase} onFilter={onFilterGroup} onKeepCases={onKeepCases} onShowOnMap={onShowOnMap} onShowOverTime={onShowOverTime} onFilterSteps={onFilterSteps} />;
   const network = data.resources;
   // Long lists hid the social network below them (receipt.xes: 48 people,
   // 286 handovers): the first rows show, the rest on demand. Work a person
   // passes to themselves is not a handover to anyone, so it is left out
   // unless asked for.
   const [withSelf, setWithSelf] = useState(false);
-  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null), [stepsFor, setStepsFor] = useState<string | null>(null);
   // Round LM-C51: each person's cases, their typical time and main steps, read on the cases once they are here.
   const traces = loadedTraces(useTraces(data, Boolean(network?.resources.length)));
   const activityNames = useMemo(() => (data.activities ?? []).map((activity) => activity.name), [data]);
@@ -222,10 +226,13 @@ export function Resources({ data, available = false, mining = false, fileBase, o
                     aria-label={`Keep the cases “${resource.name}” worked on`} onClick={() => onKeepResource(resource.name, true)}>Keep</button>
                   <button type="button" className="btn-ghost" disabled={mining || resources.length < 2} title={`Leave out the cases “${resource.name}” worked on`}
                     aria-label={`Leave out the cases “${resource.name}” worked on`} onClick={() => onKeepResource(resource.name, false)}>Leave out</button></>}
+                  {onFilterSteps && traces.length > 0 && resources.length > 1 && <StepsOnlyButton of={`of “${resource.name}”`} open={stepsFor === resource.name} busy={mining} onToggle={() => setStepsFor(stepsFor === resource.name ? null : resource.name)} />}
                 </td>}
               </tr>
               {onRenameResource && renaming === resource.name && <tr className="timing-rename-row"><td colSpan={columns}><StepRenameAction name={resource.name} names={resources.map((other) => other.name)} busy={mining} startOpen
                 onCancel={() => setRenaming(null)} onRename={(to) => { setRenaming(null); onRenameResource(resource.name, to); }} /></td></tr>}
+              {onFilterSteps && stepsFor === resource.name && <tr className="timing-rename-row"><td colSpan={columns}><StepsOnlyChoice of={`of “${resource.name}”`} steps={stepsOf("org:resource", [resource.name])} traces={traces} activities={activityNames} busy={mining}
+                onFilterSteps={onFilterSteps} onCancel={() => setStepsFor(null)} /></td></tr>}
               </Fragment>
             ); })}
           </tbody>
@@ -233,7 +240,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
         {resourceRows.more}
       </section>
 
-      <SystemWorkPanel data={data} logSpan={logSpan} busy={mining} fileBase={fileBase} onFilterCases={onFilterCases} onCompare={onCompareHands} />
+      <SystemWorkPanel data={data} logSpan={logSpan} busy={mining} fileBase={fileBase} onFilterCases={onFilterCases} onCompare={onCompareHands} onFilterSteps={onFilterSteps} />
       <section className={`panel activities-panel reveal${work ? " resources-wide" : ""}`}>
         <div className="panel-head">
           <h2>Handovers of work</h2>

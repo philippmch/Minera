@@ -822,6 +822,9 @@ step), `["1","is","number","Amount","","10000",""]`,
 of the steps' starts, whether its dates begin with the day),
 `["1","is","span","Triage","Resolved","","86400",""]`, `"first"` and `"last"`
 (steps), and `["1","is","follows","Paid","Sent","directly"]` (or `"later"`).
+`["1","is","number","Minutes booked","","600","","sum"]` asks what the numbers of
+the case's steps add up to (of one step where it is named; a step recorded with
+its start and its completion once), which a case without any number does not meet.
 Others hold two things of a case against each other:
 `["1","is","gap","step","Deliver","column","Promised date","0.001",""]` (the
 seconds from the second moment to the first, here more than none: delivered
@@ -857,6 +860,11 @@ see the cases as they are in the log. A step's start and completion stay or go
 together, by what the last of them says. The steps go before every other filter,
 so lengths, durations, variants and conditions on cases are those of the steps
 left.
+
+**Steps…** on a row of Resources, of the work between groups and of a column that
+changes within the cases (Cases by attribute) gives such a condition itself: it
+says how many events these are and how many cases have no other, and leaves them
+out or keeps only them. Values left out one after another become one condition.
 
 `POST /api/filter-count` takes the same filter fields and answers how many cases
 and events of the open log they would keep, without applying them, and how many

@@ -267,7 +267,9 @@ struct CaseCondition {
     // No event (on `step` when given) has a value in `key`.
     blank,
     // Some event (on `step` when given) has a number from `min` to `max` in
-    // `key`, both included.
+    // `key`, both included. With `added_up` the numbers of all the case's
+    // steps (on `step` when given) together, one with a start and a completion
+    // once; a case without any adds up to none and does not meet it.
     number,
     // The case takes `min` to `max` seconds, as the case duration bounds
     // count them (`working_slots`, and a step-start column in `key`).
@@ -341,6 +343,8 @@ struct CaseCondition {
   std::vector<std::string> elsewhere;
   // `beside`, `alike` and `unlike`: the step after, not the one before.
   bool after = false;
+  // Round LM-C241, `number`: what the numbers of the case add up to.
+  bool added_up = false;
 };
 
 // Round LM-C235: a column the reader adds to the log, worked out for each case

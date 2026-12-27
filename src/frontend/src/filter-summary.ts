@@ -289,6 +289,10 @@ function gapWords({ moment, against, min, max, not }: CaseCondition): string {
   return `${named(moment, true)} ${apart} ${named(against, false)}`;
 }
 
+/** Round LM-C241: "neither “A” nor “B”", where "“A” or “B” did not do it" could be read as one of them having done it. */
+const noneOf = (people: readonly string[]) => people.length === 2 ? `neither “${people[0]}” nor “${people[1]}”`
+  : people.length === 3 ? `none of ${people.slice(0, 2).map((name) => `“${name}”`).join(", ")} and “${people[2]}”` : `none of ${count(people.length)} people`;
+
 /** Round LM-C233: one of the combined conditions in words: "“Approve” is done at least 2 times", "Amount is at least 10,000". */
 export function caseConditionWords(condition: CaseCondition): string {
   const { kind, not, min, max } = condition, quoted = (values: readonly string[]) => values.length <= 3 ? values.map((value) => `“${value}”`).join(" or ") : `one of ${count(values.length)} values`;
@@ -325,7 +329,9 @@ export function caseConditionWords(condition: CaseCondition): string {
   }
   if (kind === "blank") return `${column} is ${not ? "filled in" : "empty"}${on}`;
   if (kind === "text") return `${column} ${not ? "does not contain" : "contains"} ${quoted(values)}${on}`;
+  if (kind === "number" && condition.added) return `${column}${on} ${not ? "does not add" : "adds"} up to ${span(number)}`;
   if (kind === "number") return `${column} is ${not ? "not " : ""}${over !== null ? `more than ${number(over)}` : under !== null ? `less than ${number(under)}` : span(number)}${on}`;
+  if (condition.key === "org:resource" && not && values.length > 1) return `${noneOf(values)} ${condition.step ? `did ${step}` : "worked on it"}`;
   if (condition.key === "org:resource") return condition.step ? `${quoted(values)} ${not ? "did not do" : "did"} ${step}` : `${quoted(values)} ${not ? "did not work" : "worked"} on it`;
   return `${column} is ${not ? "not " : ""}${quoted(values)}${on}`;
 }
@@ -342,7 +348,7 @@ export function stepConditionWords(condition: CaseCondition): string {
     return key === "org:resource" ? `${other ? "someone else" : "the same person"} did ${beside}` : `${conditionColumn(key)} is ${other ? "not " : ""}the same as at ${beside}`;
   }
   if (kind === "repeated") return not ? "the step is done for the first time" : "the step was done before in the case";
-  if (kind === "value" && key === "org:resource") return `${quoted || `one of ${count(values.length)} people`} ${not ? "did not do" : "did"} it`;
+  if (kind === "value" && key === "org:resource") return not && values.length > 1 ? `${noneOf(values)} did it` : `${quoted || `one of ${count(values.length)} people`} ${not ? "did not do" : "did"} it`;
   if (kind === "gap" && moment?.kind === "start") return gapWords(condition).replace(/^the case (?:does not start|starts)/, `the step is ${not ? "not " : ""}done`);
   return caseConditionWords(condition);
 }

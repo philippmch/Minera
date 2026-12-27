@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { durationCell } from "../timing-overview";
 import { type MineraExport, type Trace, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
@@ -11,6 +11,8 @@ import { TraceLoadNote } from "./TraceLoadNote";
 import { useRowsShown } from "./useRowsShown";
 import { useSliced } from "./useSliced";
 import type { MapWho } from "../work-on-map";
+import { stepsOf } from "../steps-only";
+import { type OnFilterSteps, StepsOnlyButton, StepsOnlyChoice } from "./StepsOnly";
 
 const SHOWN = 10;
 /** XES's standard group and role keys read as words ("org:group" as "Staff group"). */
@@ -42,7 +44,7 @@ export function groupWorkTables(work: GroupWork): SheetTable[] {
  * "org:group"): each group's events, cases and people, the handovers between groups with the typical wait at each,
  * and the cases that went back to a group they had handed on, each with Keep / Leave out.
  */
-export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKeepCases, onShowOnMap, onShowOverTime }: {
+export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKeepCases, onShowOnMap, onShowOverTime, onFilterSteps }: {
   data: MineraExport; mining?: boolean; fileBase?: string;
   /** Keep or leave out the cases a group worked on (the attribute filter on the column, as Cases by attribute does). */
   onFilter?: (request: BreakdownFilterRequest) => void;
@@ -52,7 +54,10 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
   onShowOnMap?: (who: MapWho, value: string) => void;
   /** Round LM-C52: Work over time split by the group's column with this group alone. */
   onShowOverTime?: (level: "event", key: string, value: string) => void;
+  /** Round LM-C241: only a group's steps left out or kept, not whole cases. */
+  onFilterSteps?: OnFilterSteps;
 }) {
+  const [stepsFor, setStepsFor] = useState<string | null>(null), activityNames = useMemo(() => (data.activities ?? []).map((activity) => activity.name), [data.activities]);
   const candidates = useMemo(() => groupColumnCandidates(data), [data]);
   const [chosen, setChosen] = useState<string | null>(null);
   // The cases load at once when a column is named like a group; otherwise once one is picked.
@@ -132,25 +137,28 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
       <div className="activity-table-scroll"><table className="activity-table group-work-groups">
         <thead>
           <tr><th>{label}</th><th className="num">Events</th><th className="num">Cases</th><th className="num" title="Different resources who did the group's steps">People</th>
-            <th className="num" title="Typical (median) time a case spent with the group: from the step that handed it the work (or its own first step) to its last step, each turn of a case added up">Typical time with it</th><th className="bar-col" />{(onFilter || onShowOnMap || onShowOverTime) && <th aria-label="Actions" />}</tr>
+            <th className="num" title="Typical (median) time a case spent with the group: from the step that handed it the work (or its own first step) to its last step, each turn of a case added up">Typical time with it</th><th className="bar-col" />{(onFilter || onShowOnMap || onShowOverTime || onFilterSteps) && <th aria-label="Actions" />}</tr>
         </thead>
         <tbody>
           {groups.map((group) => (
-            <tr key={group.name}>
+            <Fragment key={group.name}><tr>
               <td>{group.name}</td>
               <td className="num">{count(group.events)}</td>
               <td className="num">{count(group.cases)}</td>
               <td className="num">{group.people ? count(group.people) : "—"}</td>
               <td className="num">{durationCell(group.time)}</td>
               <td className="bar-col"><div className="freq-bar"><i style={{ width: `${(group.events / maxEvents * 100).toFixed(1)}%` }} /></div></td>
-              {(onFilter || onShowOnMap || onShowOverTime) && <td className="attribute-breakdown-actions">
+              {(onFilter || onShowOnMap || onShowOverTime || onFilterSteps) && <td className="attribute-breakdown-actions">
                 {onShowOnMap && <button type="button" className="btn-ghost" title={`Light the steps of ${label} “${group.name}” on the Process map, with the wait before work handed to it`}
                   aria-label={`Show the work of ${label} “${group.name}” on the Process map`} onClick={() => onShowOnMap({ kind: "event", key: work.key }, group.name)}>Map</button>}
                 {onShowOverTime && <button type="button" className="btn-ghost" title={`Work over time split by ${label}, with “${group.name}” alone`}
                   aria-label={`Show the work of ${label} “${group.name}” over time`} onClick={() => onShowOverTime("event", work.key, group.name)}>Over time</button>}
                 {onFilter && filterButtonsInline(groupText(group.name), (keep) => keepGroup(group.name, group.cases, group.events, keep), group.cases >= work.cases)}
+                {onFilterSteps && work.groups.length > 1 && <StepsOnlyButton of={`of ${label} “${group.name}”`} open={stepsFor === group.name} busy={mining} onToggle={() => setStepsFor(stepsFor === group.name ? null : group.name)} />}
               </td>}
             </tr>
+            {onFilterSteps && stepsFor === group.name && <tr className="timing-rename-row"><td colSpan={7}><StepsOnlyChoice of={`of ${label} “${group.name}”`} steps={stepsOf(work.key, [group.name])} traces={traces} activities={activityNames} busy={mining}
+              onFilterSteps={onFilterSteps} onCancel={() => setStepsFor(null)} /></td></tr>}</Fragment>
           ))}
         </tbody>
       </table></div>

@@ -4,19 +4,25 @@ import { splitDateTimeColumns } from "./csv-date-time";
 const folded = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase().replace(/[\s_-]+/g, " ").trim();
 const cells = (rows: readonly string[][], index: number) => rows.map((row) => (row[index] ?? "").trim());
 
+/** Round LM-C241: whoever is logged in, where a payroll number or a job code beside it says that their hours are counted. */
+const CLOCKED_IN = /^(?:user ?name|user|login)$/, PAYROLL = /^(?:payroll|employee) ?(?:id|no|number)$|^(?:job|cost) ?code(?: ?\d)?$/;
 const EMPLOYEE = /^(?:employee|staff(?: member)?|team member|worker|mitarbeiter(?:in)?|arbeitnehmer|medewerker|employe|empleado|dipendente)(?: name)?$/;
-const BREAK_OR_HOURS = /(?:^|[^a-z])(?:break|breaks|pause|pausen|pauze)(?:[^a-z]|$)|^(?:total|paid|worked|net) (?:hours|time)$|^(?:arbeitszeit|gesamtstunden|sollstunden|iststunden)$/;
+const BREAK_OR_HOURS = /(?:^|[^a-z])(?:break|breaks|pause|pausen|pauze)(?:[^a-z]|$)|^(?:(?:total|paid|worked|net) )?hours$|^(?:total|paid|worked|net) time$|^(?:arbeitszeit|gesamtstunden|sollstunden|iststunden)$/;
+/** A day and a time of day in one cell. */
+const WHOLE_TIME = /\d[-./]\d{1,2}[-./]\d.*\d:\d\d/;
 /** What somebody worked at or as in a shift, the surest first. */
-const WORKED_AS: readonly RegExp[] = [/^(?:area|bereich|arbeitsbereich|afdeling)$/, /^(?:position|role|job|job title|rolle|funktion|tatigkeit)$/, /^(?:department|team|abteilung)$/, /^(?:location|site|standort|filiale)$/];
+const WORKED_AS: readonly RegExp[] = [/^(?:area|bereich|arbeitsbereich|afdeling)$/, /^(?:position|role|job|job title|rolle|funktion|tatigkeit)$/, /^(?:service item|task|job ?code(?: ?2)?|cost ?code)$/, /^job ?code ?1$/, /^(?:department|team|abteilung)$/, /^(?:location|site|standort|filiale)$/];
 
 /**
  * A timesheet (Deputy, Planday, Homebase): a row for each shift with its start, its end and its break. The way to follow is each
- * employee's from shift to shift. It opened with the shops for cases and "Approved" for their steps.
+ * employee's from shift to shift. It opened with the shops for cases and "Approved" for their steps. Round LM-C241: QuickBooks Time
+ * ("username", "jobcode_1") writes start and end whole; its cases were the days of the week.
  */
 export function shiftColumns(names: readonly string[], rows: readonly string[][]): { employee: string; worked: string } | null {
   if (rows.length < 10 || !names.some((name) => BREAK_OR_HOURS.test(folded(name)))) return null;
-  const at = names.findIndex((name) => EMPLOYEE.test(folded(name)));
-  if (at < 0 || !splitDateTimeColumns(names, rows)?.start) return null;
+  const named = names.findIndex((name) => EMPLOYEE.test(folded(name))), at = named >= 0 ? named : names.some((name) => PAYROLL.test(folded(name))) ? names.findIndex((name) => CLOCKED_IN.test(folded(name))) : -1;
+  const whole = (words: RegExp) => names.some((name, index) => words.test(folded(name)) && cells(rows, index).filter((value) => WHOLE_TIME.test(value)).length >= 0.9 * rows.length);
+  if (at < 0 || !splitDateTimeColumns(names, rows)?.start && !(whole(/(?:^| )(?:start|in|clock in)(?: time)?$/) && whole(/(?:^| )(?:end|stop|out|clock out)(?: time)?$/))) return null;
   const people = cells(rows, at), known = new Set(people);
   if (known.size < 2 || known.size * 2 > rows.length) return null;
   for (const words of WORKED_AS) {

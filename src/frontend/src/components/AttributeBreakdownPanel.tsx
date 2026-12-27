@@ -36,6 +36,9 @@ import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
 import { cutName } from "../display-label";
 import { eventsOf } from "../lean-cases";
+import { bandLimits } from "../number-bands";
+import type { StepsWith } from "../steps-only";
+import { type OnFilterSteps, StepsOnlyButton, StepsOnlyChoice } from "./StepsOnly";
 import { namedWithUnit, sheetWithUnits, withUnits } from "../unit-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -89,7 +92,9 @@ const NO_ACTIVITIES: readonly string[] = [];
  * Round LM-C15: the Event log's other columns by value (cases, share, events,
  * typical duration), each value keeping or leaving out its cases in a click.
  */
-export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, onFilter, busy = false, fileBase, filtered = false, part = filtered, filterWords, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime, onCompare, logSpan, renames }: {
+export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, onFilter, busy = false, fileBase, filtered = false, part = filtered, filterWords, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime, onCompare, logSpan, renames, onFilterSteps }: {
+  /** Round LM-C241: only the steps with a value left out or kept, not whole cases. */
+  onFilterSteps?: OnFilterSteps;
   /** Round LM-C168: the values and resources named anew, for the shares of the whole log beside a filtered one. */
   renames?: FilterOptions | null;
   traces: readonly Trace[];
@@ -217,7 +222,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const setPicked = (id: string | null) => { remembered.picked = id; setPickedState(id); };
   const [showAll, setAll] = useState(false);
   // Round LM-C45: the value whose "Rename…" is open (its column's key and the value).
-  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null), [stepsFor, setStepsFor] = useState<string | null>(null);
   // Round LM-C16: a column that changes within cases (a team, a channel per step) read for one step.
   const [step, setStepState] = useState<number | null>(() => remembered.step);
   const setStep = (value: number | null) => { remembered.step = value; setStepState(value); };
@@ -421,6 +426,15 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C45: a text value (not a range, a period or numbers) can be named anew or merged into another.
   const renamable = (row: AttributeValueRow) => onRenameValue !== undefined && !row.band && !row.period && !row.item && !row.picked && !entry.numeric && !entry.dates;
   const renameId = (row: AttributeValueRow) => `${entry.level}:${entry.key}\u0000${row.value}`;
+  // Round LM-C241: of a column that changes within the cases, the steps with a value by themselves.
+  const stepsWith = (row: AttributeValueRow): StepsWith | null => {
+    if (!onFilterSteps || whole.level !== "event" || whole.perCase || entry.values.length < 2 || row.period || row.picked || row.item && row.item.members.length > PERIOD_KEEP_VALUES) return null;
+    const where = { key: entry.key, ...(stepName !== null ? { step: stepName } : {}) };
+    if (!row.band) return { kind: "value", ...where, values: [...row.item ? row.item.members : row.values ?? [row.value]] };
+    const limits = bandLimits(row.band, row.label);
+    return limits.min === undefined && limits.max === undefined ? null : { kind: "number", ...where, ...limits };
+  };
+  const stepsText = (row: AttributeValueRow) => `${stepName !== null ? `of “${stepName}” ` : ""}with ${entry.key} ${valueText(row)}`;
   const sheetAmount = amount && worth && worth.cases > 0 ? { label: amount.label, total: worth.total } : null;
   const showWorth = worth !== null && worth.cases > 0, worthNamed = namedWithUnit(amount?.label ?? "");
   // Round LM-C179: a log that says when a case started and nothing else (a list of cases opened again) had "0 seconds" beside every value.
@@ -655,12 +669,15 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                       <button type="button" className="btn-ghost" disabled={busy || keepBlocked(row) !== null}
                         title={keepBlocked(row) ?? `Leave out the ${caseOnStep ? "" : `${count(row.cases)} `}${casesWith(row)}`}
                         onClick={() => send(row, false)}>Leave out</button>
+                      {stepsWith(row) && <StepsOnlyButton of={stepsText(row)} open={stepsFor === renameId(row)} busy={busy} onToggle={() => setStepsFor(stepsFor === renameId(row) ? null : renameId(row))} />}
                     </td>
                   )}
                 </tr>
                 {renamable(row) && renaming === renameId(row) && <tr className="timing-rename-row"><td colSpan={columns}><StepRenameAction name={row.value}
                   names={entry.values.map((other) => other.value)} busy={busy} startOpen onCancel={() => setRenaming(null)}
                   onRename={(to) => { setRenaming(null); onRenameValue!(entry.key, row.value, to); }} /></td></tr>}
+                {stepsFor === renameId(row) && stepsWith(row) && <tr className="timing-rename-row"><td colSpan={columns}><StepsOnlyChoice of={stepsText(row)} steps={stepsWith(row)!} traces={traces} activities={activities} busy={busy}
+                  onFilterSteps={(steps, keep) => { keepWhole(); onFilterSteps!(steps, keep); }} onCancel={() => setStepsFor(null)} /></td></tr>}
                 </Fragment>
               ))}
               {!showAll && entry.values.length > shownRows && (

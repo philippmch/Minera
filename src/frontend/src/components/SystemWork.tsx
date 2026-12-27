@@ -17,16 +17,20 @@ import { WHOLE_LIST } from "./useRowsShown";
 import { useSliced } from "./useSliced";
 import { ChangeBars } from "./WhatChanged";
 import { withUnits } from "../unit-words";
+import { stepsOf } from "../steps-only";
+import type { OnFilterSteps } from "./StepsOnly";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const SHOWN = 10, CHIPS = 12;
 
 /** Round LM-C112: what systems do and what people do, the cases that need nobody, and the steps that keep the others from it. Round LM-C113: beside what the customers do. */
-export function SystemWorkPanel({ data, logSpan, busy, fileBase, onFilterCases, onCompare }: {
+export function SystemWorkPanel({ data, logSpan, busy, fileBase, onFilterCases, onCompare, onFilterSteps }: {
   data: MineraExport; logSpan?: readonly [number, number] | null; busy?: boolean; fileBase?: string;
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
   /** The cases of a group (system-work.ts) beside the others, on Compare. */
   onCompare?: (group: string) => void;
+  /** Round LM-C241: the steps of the systems left out, all of them at once. */
+  onFilterSteps?: OnFilterSteps;
 }) {
   const resources = useMemo(() => [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count).map((resource) => resource.name), [data.resources]);
   const traces = loadedTraces(useTraces(data, resources.length > 0)), names = useMemo(() => (data.activities ?? []).map((activity) => activity.name), [data.activities]), small = !(data.event_count >= SLICED_EVENTS);
@@ -60,6 +64,8 @@ export function SystemWorkPanel({ data, logSpan, busy, fileBase, onFilterCases, 
   const value = work?.value ?? null, groupIds = (holds: (index: number) => boolean) => traces.filter((_, index) => holds(index)).map((trace) => trace.case_id);
   const keep = (holds: (index: number) => boolean, text: string) => onFilterCases?.(groupIds(holds), true, text);
   const said = handWords(value ?? { outside: 0 }), parts = value ? value.cases - value.without : 0;
+  // Steps that name nobody are the systems' there, but of no name the filter could go by.
+  const bySystems = nobodyIs || !value ? 0 : value.system;
   return <section className="panel reveal resources-wide system-work" aria-label="People and systems">
     <div className="panel-head"><h2>People and systems</h2>
       {value && fileBase !== undefined && <TableExport file={`${fileBase} - people and systems`} label={`every step with how often ${said.people} and systems do it`} tables={() => [systemWorkTable(value, names)]} />}</div>
@@ -72,6 +78,7 @@ export function SystemWorkPanel({ data, logSpan, busy, fileBase, onFilterCases, 
         {onFilterCases && value.without > 0 && parts > 0 && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${said.none}, on every view`} onClick={() => keep((index) => value.touched[index] === 0, said.none)}>Keep only the {count(value.without)} {said.without}</button>}
         {onFilterCases && value.without > 0 && parts > 0 && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${said.some}, on every view`} onClick={() => keep((index) => value.touched[index] > 0, said.some)}>Keep only the {count(parts)} {said.with}</button>}
         {onCompare && value.without > 0 && parts > 0 && <button type="button" className="btn-ghost" title="The two beside each other: what kind of cases they are, how long they take, what each does" onClick={() => onCompare(NO_PERSON)}>Compare the two</button>}
+        {onFilterSteps && systems.length > 0 && bySystems > 0 && value.cases > 0 && others.length + outsiders.length > 0 && <button type="button" className="btn-ghost" disabled={busy} title="Every view then shows the cases without the steps of the systems; a case only systems worked on goes" onClick={() => onFilterSteps(stepsOf("org:resource", systems), false)}>Leave out the {count(bySystems)} {bySystems === 1 ? "step" : "steps"} of systems</button>}
       </div>
       <div className="activity-table-scroll"><table className="activity-table" aria-label="Who does each step">
         <thead><tr><th>Step</th><th className="num">By {said.people}</th><th className="num">By systems</th>{value.outside > 0 && <th className="num">By people outside</th>}{value.nobody > 0 && <th className="num">Names nobody</th>}<th className="num">Systems' share</th><th className="bar-col" /><th className="num" title={`Finished cases in which ${said.people} did this step and no other: with a system doing it, they would go through ${said.without}`}>Only this by {said.people}</th>{(onFilterCases || onCompare) && <th aria-label="Actions" />}</tr></thead>

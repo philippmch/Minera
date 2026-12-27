@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { FilterOptions, MinerOptions } from "../api";
 import { BESIDE_MOMENTS } from "../case-conditions";
-import { aboutColumn, columnOf, draftAbout, draftCondition, isBeside, isColumnRelation, isLong, isTimeRelation, newDraft, relationsFor, thanStep, type ColumnKind, type ConditionDraft, type ConditionRelation, type DraftSchedule } from "../condition-drafts";
+import { aboutColumn, columnOf, draftAbout, draftCondition, isAdded, isBeside, isColumnRelation, isLong, isTimeRelation, newDraft, relationsFor, thanStep, type ColumnKind, type ConditionDraft, type ConditionRelation, type DraftSchedule } from "../condition-drafts";
 import { DURATION_UNITS, isWorkingUnit, type DurationUnit } from "../duration-units";
 import type { FilterCount } from "../filter-count";
 import { phaseSteps } from "../phase-conditions";
@@ -165,7 +165,7 @@ export function CaseConditions({ lines, onChange, activities, columns, numeric, 
             {draft.than && !against(key).some((other) => aboutColumn(other.key) === draft.than) && <option value={draft.than}>{(columnOf(draft.than) ?? draft.than).replace(/^case:(?=.)/, "")}</option>}
           </select>}
           {several && <>{number("min", "Number")}<span className="case-condition-word">{key === PEOPLE ? draft.min === "1" ? "person" : "people" : draft.min === "1" ? "different value" : "different values"}</span></>}
-          {bounds && draft.relation !== "most" && number("min", "Number")}
+          {(isAdded(draft.relation) || bounds && draft.relation !== "most") && number("min", "Number")}
           {draft.relation === "between" && <span className="case-condition-word">and</span>}
           {(draft.relation === "most" || draft.relation === "between") && number("max", draft.relation === "between" ? "Second number" : "Number")}
           {times && bounds && <span className="case-condition-word">times</span>}

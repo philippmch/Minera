@@ -1020,6 +1020,9 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .map-details-note { margin: 8px 0 0; color: var(--ink-70); font-size: 12px; }
 .map-details-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .map-details-actions .btn-ghost { font-size: 11px; padding: 5px 8px; }
+/* Round LM-C241: what "Steps…" of a row would leave, on a line above its buttons. */
+.steps-only { margin-top: 4px; }
+.steps-only > .filters-hint { flex: 1 0 100%; margin: 0; font-weight: 400; }
 /* Round LM-C25: why a path waits, and how the cases ending at a step end. */
 .map-details-why ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; font-size: 12px; }
 .map-details-why li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }

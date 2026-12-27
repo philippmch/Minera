@@ -7,7 +7,7 @@ import { phaseCondition, type PhaseSteps } from "./phase-conditions";
 /** What a condition's bounds are typed as. */
 export type BoundRelation = "least" | "most" | "between" | "exactly";
 export type ConditionRelation = BoundRelation | "more" | "less" | "done" | "not done" | "is" | "not" | "contains" | "not contains" | "empty" | "filled" | "later" | "directly" | "not later" | "not directly"
-  | TimeRelation | ColumnRelation | PhaseRelation | BesideRelation | "many" | "few";
+  | TimeRelation | ColumnRelation | PhaseRelation | BesideRelation | "many" | "few" | AddedRelation;
 /** Round LM-C234: a date or a step's time against another. */
 export type TimeRelation = "after" | "not after" | "before" | "not before" | "later by" | "earlier by";
 /** Round LM-C234: a column against another one of the case. */
@@ -18,6 +18,10 @@ export type PhaseRelation = "reached" | "not reached" | "again" | "not again" | 
 
 /** Round LM-C239: what a step's column says against the step before or after it, and whether the step was done before. */
 export type BesideRelation = "as before" | "not as before" | "as after" | "not as after" | "repeated" | "not repeated";
+
+/** Round LM-C241: what a case's numbers in a column come to together (minutes booked, payments). */
+export type AddedRelation = "adds least" | "adds most";
+export const isAdded = (relation: ConditionRelation): relation is AddedRelation => relation === "adds least" || relation === "adds most";
 
 /** A condition as the panel holds it while it is being put together. */
 export interface ConditionDraft {
@@ -70,7 +74,7 @@ export function relationsFor(about: string, kind: ColumnKind = {}): readonly [Co
   if (isBeside(about)) return [["is", "is"], ["not", "is not"], ["filled", "is there"], ["empty", about === "before" ? "is missing (it is the first)" : "is missing (it is the last)"]];
   if (about === "repeated") return [["repeated", "yes, it is done again"], ["not repeated", "no, it is the first time"]];
   const own = columnOf(about);
-  return [...relationsOf(about, kind).filter(([relation]) => relation !== "many" && relation !== "few"), ...own !== null && !own.startsWith("case:") ? BESIDE : []];
+  return [...relationsOf(about, kind).filter(([relation]) => relation !== "many" && relation !== "few" && !isAdded(relation)), ...own !== null && !own.startsWith("case:") ? BESIDE : []];
 }
 
 function relationsOf(about: string, { numeric, dated, others }: ColumnKind): readonly [ConditionRelation, string][] {
@@ -82,12 +86,15 @@ function relationsOf(about: string, { numeric, dated, others }: ColumnKind): rea
   if (about === "duration" || about === "span") return BOUNDS.slice(0, 3);
   if (about === "phase") return PHASES;
   const words: [ConditionRelation, string][] = [["is", "is"], ["not", "is not"], ["contains", "contains"], ["not contains", "does not contain"], ["empty", "is empty"], ["filled", "is filled in"]];
+  // A case's own column has one value, and nothing to add up.
+  const added: [ConditionRelation, string][] = numeric && !dated && !about.startsWith(`${COLUMN}case:`) ? [["adds least", "adds up to at least"], ["adds most", "adds up to at most"]] : [];
   // A case's own column has one value; who worked on it is asked with "Two steps" where two are held against each other.
   const several: [ConditionRelation, string][] = about === aboutColumn(PEOPLE) ? [["many", "are at least"], ["few", "are at most"]] : about.startsWith(`${COLUMN}case:`) ? [] : [["many", "has at least"], ["few", "has at most"]];
   const against = others && about !== aboutColumn(PEOPLE) ? COLUMNS.filter(([relation]) => dated ? false : numeric || relation === "same column" || relation === "other column") : [];
   return [
     ...dated ? TIMES : [],
     ...numeric && !dated ? [["more", "is more than"], ["less", "is less than"], ...BOUNDS.map(([relation, text]): [ConditionRelation, string] => [relation, `is ${text}`])] as [ConditionRelation, string][] : [],
+    ...added,
     ...words, ...against, ...several,
   ];
 }
@@ -139,6 +146,10 @@ export function draftCondition(draft: ConditionDraft, schedule: DraftSchedule): 
   if (relation === "many" || relation === "few") {
     if (!/^\d+$/.test(draft.min.trim())) return { lacks: "type a whole number" };
     return { condition: { kind: "distinct", key: key!, ...(step ? { step } : {}), ...(relation === "many" ? { min: Number(draft.min) } : { max: Number(draft.min) }) } };
+  }
+  if (isAdded(relation)) {
+    if (!NUMBER.test(draft.min.trim())) return { lacks: "type a number" };
+    return { condition: { kind: "number", ...unmet, added: true, key: key!, ...(step ? { step } : {}), ...(relation === "adds least" ? { min: Number(draft.min) } : { max: Number(draft.min) }) } };
   }
   if (relation === "more" || relation === "less") {
     if (!NUMBER.test(draft.min.trim())) return { lacks: "type a number" };
@@ -238,6 +249,7 @@ export function conditionDraft(condition: CaseCondition): ConditionDraft {
   if (kind === "same" || kind === "differ" || kind === "difference")
     return { ...base, about, than: aboutColumn(condition.otherKey ?? ""), relation: kind === "same" ? "same column" : kind === "differ" ? "other column" : min !== undefined ? "above column" : "below column" };
   if (kind === "distinct") return { ...base, about, step, relation: min !== undefined ? "many" : "few", min: typed(min ?? max) };
+  if (condition.added) return { ...base, about, step, relation: min !== undefined ? "adds least" : "adds most", min: typed(min ?? max) };
   const over = kind === "number" && max === undefined ? besideNumber(min) : null, under = kind === "number" && min === undefined ? besideNumber(max, true) : null;
   if (over !== null || under !== null) return { ...base, about, step, relation: over !== null ? "more" : "less", min: String(over ?? under) };
   if (kind === "number") return { ...base, about, step, relation: bounds, min: typed(min), max: typed(max) };

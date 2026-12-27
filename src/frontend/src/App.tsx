@@ -151,6 +151,7 @@ import { carryCaseTargets, caseTargetsOf, followTargets, setCaseTargets } from "
 import { followTables, keepLastTable, lastTable, ownTablesOf, setOwnTables } from "./own-tables";
 import { amountPicksWithColumns, choiceWithColumns, columnRenamed, renamedColumns, tablesWithColumns } from "./renamed-columns";
 import { FEWEST_STEPS, followPhases, phasesOf, setPhases, usePhases, type Phase } from "./phases";
+import { type StepsWith, withStepsOnly } from "./steps-only";
 import { filtersWithPhases, putPhases, withCondition } from "./phase-conditions";
 import type { CaseCondition } from "./case-conditions";
 import { type MapOf, MapOfSwitch, PhaseMap } from "./components/PhaseMap";
@@ -1659,6 +1660,8 @@ export default function App() {
     if (source && followed !== before) putFilters(followed);
   };
   const addCondition = (condition: CaseCondition) => putFilters(withCondition(appliedFilters ?? {}, condition));
+  // Round LM-C241: the steps of a row of a table (a person, a team, a value of a column) by themselves.
+  const filterSteps = (steps: StepsWith, keep: boolean) => putFilters(withStepsOnly(appliedFilters ?? {}, steps, keep));
   // Round LM-C211: every case up to the end of the work, without the rating or survey that comes after it.
   const dropSteps = (names: readonly string[]) => {
     const {keepActivities, removeActivities = [], ...others} = appliedFilters ?? {};
@@ -2733,7 +2736,7 @@ export default function App() {
           <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} part={partShown} filterWords={filterWords} busy={mining} fileBase={tableFileBase} logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
             onKeepPeriod={source ? keepPeriod : undefined} onNearSpan={(nearSpan) => setSource((current) => current && current.nearSpan?.[0] !== nearSpan[0] ? { ...current, nearSpan } : current)}
             wholeId={wholeId}
-            onDropSteps={source ? dropSteps : undefined} onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined}
+            onDropSteps={source ? dropSteps : undefined} onFilterSteps={source ? filterSteps : undefined} onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined}
             caseRequest={caseRequest} onCaseShown={() => setCaseRequest(null)} onShowOverTime={showOverTime} onCompare={compareValue} columnNames={exportNames}
             appliedFilters={appliedFilters} onApplyFilters={source ? applySearchFilters : undefined} />
         </main>
@@ -2820,7 +2823,7 @@ export default function App() {
       )}
       {shownTab === "resources" && !crowded && (
         <main className="layout-log">
-          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} onKeepHandover={source ? keepHandover : undefined} keptHandovers={appliedFilters?.keepHandovers} onKeepTie={source ? keepNetworkTie : undefined} onFilterGroup={source ? filterAttribute : undefined} onKeepCases={source ? keepCasesWhere : undefined}
+          <Resources key={cacheGeneration.current} onFilterSteps={source ? filterSteps : undefined} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} onKeepHandover={source ? keepHandover : undefined} keptHandovers={appliedFilters?.keepHandovers} onKeepTie={source ? keepNetworkTie : undefined} onFilterGroup={source ? filterAttribute : undefined} onKeepCases={source ? keepCasesWhere : undefined}
             onShowOnMap={showOnMap} onShowOverTime={showOverTime} logSpan={source?.nearSpan ?? source?.span} onFilterCases={source ? filterCases : undefined} onCompareHands={compareHands} onChooseColumns={source?.picked && sourceHeader && !source.sample ? () => chooseColumnsAgain(logColumnRoles(sourceHeader, source.options)) : undefined} />
         </main>
       )}

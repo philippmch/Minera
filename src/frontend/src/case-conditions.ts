@@ -60,6 +60,8 @@ export interface CaseCondition {
   measure?: "visits" | "time" | "last";
   /** Of a step by itself, "beside" (the step beside it is one of `values`, or there is one), "alike" and "unlike" (`key` says the same there, or something else): the step after it, not the one before. */
   after?: boolean;
+  /** Round LM-C241, "number": what the numbers of all the case's steps (or of `step`, each time it is done) come to together. */
+  added?: boolean;
 }
 
 /** The moments that only a step by itself has. */
@@ -76,7 +78,7 @@ export function caseConditionRows(lines: readonly (readonly CaseCondition[])[]):
     const rest = kind === "step" ? [step, ...bounds]
       : kind === "value" || kind === "text" ? [key, step, ...values]
         : kind === "blank" ? [key, step]
-          : kind === "number" ? [key, step, ...bounds]
+          : kind === "number" ? [key, step, ...bounds, ...(condition.added ? ["sum"] : [])]
             : kind === "duration" ? [...bounds, condition.workingSlots ?? "", condition.startColumn ?? "", condition.startDayFirst ? "true" : ""]
               : kind === "span" ? [step, other, ...bounds, condition.workingSlots ?? ""]
                 : kind === "follows" ? [step, other, condition.directly ? "directly" : "later"]

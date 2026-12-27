@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <deque>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -2782,6 +2783,26 @@ struct StepOrder {
   }
 };
 
+// The numbers a column has at a case's steps (`step` alone when named), in
+// their order. A step recorded with its start and its completion has its
+// number once, the last it says.
+std::vector<double> step_numbers(const Trace& trace, const std::string& step, const std::string& key) {
+  const auto& events = trace.events;
+  const bool started = std::any_of(events.begin(), events.end(), [](const Event& event) { return lower_text(event.lifecycle) == "start"; });
+  const std::optional<StepOrder> order = started ? std::optional<StepOrder>(trace) : std::nullopt;
+  std::vector<std::optional<double>> found(events.size());
+  for (std::size_t e = 0; e < events.size(); ++e) {
+    if (!step.empty() && events[e].activity != step) continue;
+    const auto* cell = dataframe_cell::row_value(trace, events[e], key);
+    if (const auto value = cell ? number_of(cell) : std::nullopt) found[order ? order->places[e].last : e] = value;
+  }
+  std::vector<double> numbers;
+  numbers.reserve(found.size());
+  for (const auto& number : found)
+    if (number) numbers.push_back(*number);
+  return numbers;
+}
+
 // Whether the dates of a column are written day first ("31/12/2024"): some
 // first number is past 12. A column of other dates is not read to its end.
 bool column_day_first(const EventLog& log, const std::string& key) {
@@ -3061,6 +3082,17 @@ StepTest step_condition_test(const CaseCondition& condition) {
       };
       break;
     case Kind::number:
+      if (condition.added_up) {
+        test = [step = condition.step, key = condition.key, min = condition.min, max = condition.max](
+                   const Trace& trace, const StepsBeside&) {
+          const auto numbers = step_numbers(trace, step, key);
+          double sum = std::accumulate(numbers.begin(), numbers.end(), 0.0);
+          // 0.1 and 0.2 are 0.3.
+          if (std::abs(sum) < 1e9) sum = std::round(sum * 1e6) / 1e6;
+          return !numbers.empty() && std::isfinite(sum) && within_bounds(sum, min, max);
+        };
+        break;
+      }
       test = [some_cell, min = condition.min, max = condition.max](const Trace& trace, const StepsBeside&) {
         return some_cell(trace, [&](const std::string& cell) {
           const auto value = number_of(&cell);
@@ -3246,20 +3278,22 @@ StepNumber term_value(const OwnColumn& column, const OwnColumn::Term& term) {
         };
       return [key = term.key, step = term.step, which = term.which](
                  const Trace& trace, const StepsBeside&) -> std::optional<double> {
+        if (which == Which::sum || which == Which::mean) {
+          const auto numbers = step_numbers(trace, step, key);
+          if (numbers.empty()) return std::nullopt;
+          const double sum = std::accumulate(numbers.begin(), numbers.end(), 0.0);
+          return which == Which::sum ? sum : sum / static_cast<double>(numbers.size());
+        }
         std::optional<double> result;
-        std::size_t read = 0;
         for (const auto& event : trace.events) {
           if (!step.empty() && event.activity != step) continue;
           const auto* cell = dataframe_cell::row_value(trace, event, key);
           const auto value = cell ? number_of(cell) : std::nullopt;
           if (!value) continue;
-          ++read;
           if (!result || which == Which::last) result = value;
-          else if (which == Which::sum || which == Which::mean) *result += *value;
           else if (which == Which::least) *result = std::min(*result, *value);
           else if (which == Which::largest) *result = std::max(*result, *value);
         }
-        if (result && which == Which::mean) *result /= static_cast<double>(read);
         return result;
       };
     case Kind::distinct:

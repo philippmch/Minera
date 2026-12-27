@@ -314,7 +314,8 @@ const END_HINT = /(^|[^a-z])closed([^a-z]|$)|(^|[^a-z])atd$|(^|[^a-z])(afgerond|
 // happened, so a planned, scheduled or due time is taken only when no other column reads as dates.
 // Round LM-C101: "CRS_DEP_TIME", the timetable's of US flights. Round LM-C235: "Basic fin. date" and "Eckendtermin" of an SAP order.
 // Round LM-C239: when an invoice is to be paid or an order is wanted, as other languages say it ("Fälligkeitsdatum", "Gewenste leverdatum", "Förfallodatum", "Échéance").
-const PLANNED_HINT = /(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|expected|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu|^sched[ .]|^bas(?:ic|\.)?[ _]?(?:start|fin)|^eck(?:start|end)|^g[ls]trp$|^req(?:uired|\.)?[ _](?:start|end)|fallig|faellig|gewunscht|wunsch(?:datum|termin|liefer)|gewenste?[ _]|vervaldat|forfall|echeance|scadenza|vencim/;
+// Round LM-C241: the "Streefdatum" of a Dutch ticket, and the dates of the sprint a story is in ("Iteration Start"), which are nothing done to it.
+const PLANNED_HINT = /streefdatum|(?:^|[^a-z])(?:iteration|sprint)[ _-](?:start|end|begin|finish)|(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|expected|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu|^sched[ .]|^bas(?:ic|\.)?[ _]?(?:start|fin)|^eck(?:start|end)|^g[ls]trp$|^req(?:uired|\.)?[ _](?:start|end)|fallig|faellig|gewunscht|wunsch(?:datum|termin|liefer)|gewenste?[ _]|vervaldat|forfall|echeance|scadenza|vencim/;
 // Round LM-C68: names of a kind of happening ("history_type", "Segment Type", "ACTION_CODE"): surer than "name" alone.
 // Round LM-C145: a warehouse's "Work type" beside the "Location" it was done at (Dynamics 365).
 // Round LM-C132: "Encounter Type" beside the "Form" filled in (OpenMRS).
@@ -728,6 +729,10 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     if (login && half && guess.caseColumn === half.name && kindOf(half) && login.distinct >= Math.max(5, 3 * half.distinct) && login.filled >= rows.length * 0.9 && login.distinct * 1.5 <= login.filled &&
       // Round LM-C175: nor are the milestones of a list of new employees its cases ("Employee", "Milestone", "Date"): five of 24 events each.
       (stepNamed(half.name) || repeating.some(column => kindOf(column) && column.filled >= rows.length * 0.9 && within(rows, login.index, column.index)))) { guess.caseColumn = login.name; delete guess.resourceColumn; }
+    // Round LM-C241: PostHog and Mixpanel name whoever used the app "distinct_id"; with the fields of "properties" read as columns,
+    // "$browser" was taken for the case: two cases of 600 events each.
+    const visitor = columns.find(column => /^(?:\$?distinct[ _]?id)$/.test(folded(column.name).trim())), browser = columns.find(column => column.name === guess.caseColumn);
+    if (visitor && browser && visitor !== browser && kindOf(browser) && visitor.filled >= rows.length * 0.9 && visitor.distinct >= Math.max(5, 3 * browser.distinct) && visitor.distinct * 1.5 <= visitor.filled) { guess.caseColumn = visitor.name; delete guess.resourceColumn; }
     // Round LM-C175: "Employee", "Step", "Date" and no more: where nobody has a step twice, the rows are each one's own list to get
     // through, not what a few people did all day.
     const steps = columns.find(column => column.name === guess.activityColumn);

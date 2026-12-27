@@ -1119,12 +1119,14 @@ std::vector<std::vector<CaseCondition>> read_case_condition_rows(const std::vect
       condition.step = at(4);
       if (row.size() > 5) condition.values.assign(row.begin() + 5, row.end());
     } else if (kind == "number") {
-      most(7);
+      most(8);
       condition.kind = Kind::number;
       condition.key = at(3);
       condition.step = at(4);
       condition.min = bound(5);
       condition.max = bound(6);
+      if (!at(7).empty() && at(7) != "sum") throw refuse("the numbers of a case are read one by one, or as their \"sum\"");
+      condition.added_up = at(7) == "sum";
     } else if (kind == "duration") {
       most(8);
       condition.kind = Kind::duration;
@@ -3015,6 +3017,7 @@ MineParams parse_mine_params(const FieldLookup& field,
   //   ["1","is","value","Region","","Nord","West"]  (column, step or "", values)
   //   ["2","is","text","Note","","refund"], ["2","is","blank","Order no",""]
   //   ["2","is","number","Amount","","10000",""]    (column, step, from, to)
+  //   ["2","is","number","Amount","","10000","","sum"]  what they add up to
   //   ["3","is","duration","864000","","slots","start column","day first"]
   //   ["3","is","span","Triage","Resolved","86400","","slots"]
   //   ["4","not","first","Phone call"], ["4","is","last","Paid","Closed"]
