@@ -139,6 +139,7 @@ import { carryCaseTargets, caseTargetsOf, followTargets, setCaseTargets } from "
 import { followTables, ownTablesOf, setOwnTables } from "./own-tables";
 import { downloadBlob } from "./download";
 import { compareChoice, setCompareChoice, useCompareChoice } from "./compare-choice";
+import { CELL, pickCell, type PickedCell } from "./compared-cell";
 import { keepEarlierLog, otherLogs } from "./flat-cases";
 import { exportsBeside, exportsTogether, fileBefore, keptExports } from "./exports-together";
 import { analysisBlob, analysisFileName, analysisLog, readAnalysisFile, type Analysis } from "./analysis-file";
@@ -1252,7 +1253,7 @@ export default function App() {
     try {
       downloadBlob(await analysisBlob({
         file: source.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: source.openOptions,
-        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), tables: ownTablesOf(dataset), systems: systemMarksOf(dataset), ends: endMarksOf(dataset), workingHours: workingHours(), calendar: shownCalendar(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept), ...keptZones(source.kept),
+        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), tables: ownTablesOf(dataset), systems: systemMarksOf(dataset), ends: endMarksOf(dataset), workingHours: workingHours(), calendar: shownCalendar(), compare: compareChoice().by === CELL ? null : compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept), ...keptZones(source.kept),
         ...setupColumns(dataset),
       }), analysisFileName(base));
     } catch (cause) {
@@ -1819,6 +1820,8 @@ export default function App() {
   const compareRule = (rule: CaseRule) => { setCompareChoice({ ...NO_CHOICE, by: RULES, a: brokenGroup(rule), b: keptGroup(rule) }); selectView("compare"); };
   /** Round LM-C112: the cases without a person beside those with one; or those that needed one for a single step beside those that needed none. */
   const compareHands = (group: string) => { setCompareChoice({ ...NO_CHOICE, by: HANDS, a: group, b: group === NO_PERSON ? "people" : NO_PERSON }); selectView("compare"); };
+  /** Round LM-C231: the cases of a cell of a table of one's own beside all the others. */
+  const compareCell = (cell: PickedCell) => { pickCell(shownLogName(data!.dataset), cell); setCompareChoice({ ...NO_CHOICE, by: CELL, a: CELL }); selectView("compare"); };
   const compareFiltered = () => { setCompareChoice({ ...NO_CHOICE, by: "filter" }); selectView("compare"); };
   // Round LM-C76: how this log is set up now, for the next export of the process.
   const comparedNow = useCompareChoice();
@@ -2677,7 +2680,7 @@ export default function App() {
       )}
       {shownTab === "tables" && (
         <main className="layout-log">
-          <TablesView key={cacheGeneration.current} data={data} filtered={partShown} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onShowReport={() => selectView("report")} />
+          <TablesView key={cacheGeneration.current} data={data} filtered={partShown} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onCompareCases={compareCell} onShowReport={() => selectView("report")} />
         </main>
       )}
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}

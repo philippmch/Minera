@@ -213,7 +213,7 @@ export const VIEWS: readonly ViewSpec[] = [
   { id: "conformance", group: "check", title: "Conformance", summary: "Replay and align the log against the mined or an imported model." },
   { id: "rules", group: "check", title: "Rules", summary: "What every case should keep to, and the cases that do not: paid before approved, entered and approved by one person, the same invoice twice." },
   { id: "compare", group: "analyze", title: "Compare", summary: "Groups of cases, or two logs, side by side: how long they take, where the difference comes from, what each does." },
-  { id: "tables", group: "analyze", title: "Tables", summary: "Your own tables: cases by any two things at once, such as month and region, with their number, times, amounts or shares in each cell." },
+  { id: "tables", group: "analyze", title: "Tables", summary: "Your own tables: cases, or their steps, by any two things at once, such as month and region, with their number, times, amounts or shares." },
   { id: "resources", group: "analyze", title: "Resources", summary: "Who does which steps, how fast, and who hands work to whom: people, roles and social networks." },
   { id: "clustering", group: "analyze", title: "Clustering", summary: "Groups of similar cases, and what sets each group apart." },
   { id: "embeddings", group: "analyze", title: "Search and embeddings", summary: "Find similar cases and embed the log." },

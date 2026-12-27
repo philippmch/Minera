@@ -59,6 +59,9 @@ export function reportSlides(report: Report): { slides: string[]; pictures: Repo
       if (full() && tall[from] > room()) further();
       let to = from, height = 0;
       while (to < items.length && (to === from || height + tall[to] <= room())) height += tall[to++];
+      // Round LM-C231: a last line may come a little lower; where it cannot, two more go with it, as one alone on a slide looks lost.
+      if (to === items.length - 1 && height + tall[to] - between <= room() + 8) height += tall[to++];
+      else if (to === items.length - 1 && to - from > 5) for (let more = 0; more < 2; more++) height -= tall[--to];
       box(items.slice(from, to).map((item) => paragraph(runs(item, { size: BODY }), `<a:pPr marL="${emu(18)}" indent="${-emu(18)}"><a:spcAft><a:spcPts val="${between * 100}"/></a:spcAft><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>`)).join(""), height);
       slide.y += height + GAP;
       from = to;

@@ -5,6 +5,7 @@ import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupNames, groupSides
 import { ruleResultSlices, inTables, type RuleResult } from "../case-rules";
 import { laterCaseSlices, runningCaseSlices, targetResultSlices, type TargetResult, type TargetSetting } from "../case-target";
 import { compareSlices, type Comparison, type GroupName, type Pair } from "../compare";
+import { besideCell, CELL, useCell } from "../compared-cell";
 import { flatSpan, joinLogSlices, otherLogs, togetherSlices, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
 import { endBoardSlices, withBoard } from "../how-they-end";
 import { groupOverviewSlices, type GroupOverview } from "../group-overview";
@@ -85,17 +86,20 @@ function spanOf({ table, clock }: { table: FlatCases; clock: LogClock }): string
  * The comparison `choice` stands for: the filtered cases against the rest when nothing was picked and the log is
  * filtered. `lazy` (the report) works out nothing but how the cases end (round LM-C125) unless one of the two applies.
  */
-export function useComparison({ data, traces, ready, filtered, wholeId, choice, lazy = false }: {
+export function useComparison({ data, traces, ready, filtered, wholeId, choice: asked, lazy = false }: {
   data: MineraExport; traces: readonly Trace[]; ready: boolean; filtered: boolean; wholeId?: string; choice: CompareChoice; lazy?: boolean;
 }): ComparisonState {
+  // Round LM-C231: a cell of a table is of one log alone: asked for where there is none, nothing is.
+  const cellAsked = asked.by === CELL;
   const whole = filtered && ready ? wholeFlatCases(wholeId) : null;
   const rest = useMemo(() => whole ? filterSides(whole, traces) : null, [whole, traces]);
-  const byFilter = rest !== null && (choice.by === "filter" || choice.by === null);
+  const byFilter = rest !== null && (asked.by === "filter" || asked.by === null);
   const found = otherLogs(wholeId), others = useMemo(() => found, [found.map((log) => `${log.id}\u0000${log.filtered}`).join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
-  const byLog = choice.by === LOGS && others.length > 0;
-  const needed = ready && (lazy ? !byFilter && choice.by !== "filter" && (choice.by !== LOGS || byLog) : true);
-  const { clock, schedule, measure, duration, small, activities, flat, breakdowns, amountPicks, name, targetSettings, setTargets, targets, running, later, results, rules, ruled, ruleResults, groupings } =
-    useGroupings({ data, traces, ready, filtered, wholeId, needed, listed: !(lazy && byLog), since: choice.since });
+  const byLog = asked.by === LOGS && others.length > 0;
+  const needed = ready && (lazy ? !byFilter && asked.by !== "filter" && (asked.by !== LOGS || byLog) : true);
+  const { clock, schedule, measure, duration, small, activities, flat, breakdowns, amountPicks, name, targetSettings, setTargets, targets, running, later, results, rules, ruled, ruleResults, groupings: read } =
+    useGroupings({ data, traces, ready, filtered, wholeId, needed, listed: !(lazy && byLog), since: asked.since });
+  const groupings = useCell(name, flat, read), choice = useMemo(() => cellAsked && groupings && !groupings.some(({ id }) => id === CELL) ? { ...asked, by: null, a: null } : asked, [asked, cellAsked, groupings]);
   const aside = byFilter || byLog;
   const logs = useMemo(() => flat && others.length ? logGroups({ name, table: flat, filtered, clock }, others) : null, [flat, others, name, filtered, clock]);
   const picked = useMemo(() => {
@@ -174,7 +178,11 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const compared = useSliced(function* () { 
     const held = aside ? resultsBeside : results && ruleResults && { targets: results, rules: ruleResults, running };
     if (!table || !sides || !held) return null;
-    const amount = chosenAmount(table.amounts, amountPicks), compare = function* () { return yield* compareSlices(table, sides.sides, measure, held.targets, amount, aside ? null : picked!.grouping.id, held.rules, held.running, aside ? yield* missingInTable(table) : !breakdowns ? [] : yield* missingIn(traces, [breakdowns], () => missingValueSlices(traces, tellingColumns(breakdowns).filter((entry) => entry.level === "case" || entry.perCase)))); };
+    const amount = chosenAmount(table.amounts, amountPicks), compare = function* () {
+      const lacks = aside ? yield* missingInTable(table) : !breakdowns ? [] : yield* missingIn(traces, [breakdowns], () => missingValueSlices(traces, tellingColumns(breakdowns).filter((entry) => entry.level === "case" || entry.perCase)));
+      const own = !aside && picked!.grouping.id === CELL ? besideCell(table, lacks) : { table, missing: lacks, by: aside ? null : picked!.grouping.id };
+      return yield* compareSlices(own.table, sides.sides, measure, held.targets, amount, own.by, held.rules, held.running, own.missing);
+    };
     return { value: aside ? yield* compare() : yield* comparisonsOf(table, [picked!.grouping, picked!.a.id, picked!.b?.id, measure, held.running, ...amountKey(amount), held.targets.length, ...held.targets, ...held.rules], compare) };
   }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id, traces, breakdowns], small);
   const result = useMemo(() => compared?.value && table && sides ? {

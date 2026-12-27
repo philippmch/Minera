@@ -5,6 +5,7 @@
 
 import { cutName, oneLine } from "./display-label";
 import { chartMarks, type CrossChart } from "./cross-chart";
+import { barPlaces, barTicks, type CrossBars } from "./cross-bars";
 import { fewIn, tickText, type Figure } from "./cross-table";
 import { placeMapLabels } from "./edge-labels";
 import { figureY, nameY, type GraphLayout } from "./layout";
@@ -124,9 +125,10 @@ export function periodsPicture(overview: GroupOverview, duration: (seconds: numb
 }
 
 /** Round LM-C230: a table of one's own over time. */
-export function crossPicture(chart: CrossChart, figure: Figure, title: string, duration: (seconds: number) => string): ReportPicture {
-  const width = 720, box = { left: 78, right: 712, top: 10, floor: 180 }, { bars, lines, ticks, zero, middle, named } = chartMarks(chart, box, 8, (cell) => fewIn(figure, cell)), { series, periods } = chart;
+export function crossPicture(chart: CrossChart, figure: Figure, title: string, duration: (seconds: number) => string, /** One of several: lower, and named. */ beside = false): ReportPicture {
+  const width = 720, box = beside ? { left: 78, right: 712, top: 28, floor: 128 } : { left: 78, right: 712, top: 10, floor: 180 }, { bars, lines, ticks, zero, middle, named } = chartMarks(chart, box, 8, (cell) => fewIn(figure, cell)), { series, periods } = chart;
   const parts = ticks.map(({ value, y }) => `<line x1="${box.left}" x2="${box.right}" y1="${at(y)}" y2="${at(y)}" stroke="${LINE}"/>` + text(box.left - 7, y + 4, tickText(figure, value, duration), `text-anchor="end" font-size="11" fill="${SOFT}"`));
+  if (beside) parts.push(text(box.left, 14, title, `font-size="12" font-weight="600"`));
   for (const bar of bars) parts.push(`<rect x="${at(bar.x)}" y="${bar.y.toFixed(2)}" width="${at(bar.width)}" height="${Math.max(0.5, bar.height - (bar.height > 3 ? 0.8 : 0)).toFixed(2)}" fill="${series[bar.series].color}"${periods[bar.period].short ? ` fill-opacity="0.45"` : ""}/>`);
   for (const { series: own, path, dots } of lines) parts.push(`<path d="${path}" fill="none" stroke="${series[own].color}" stroke-width="2"/>`, ...dots.map((dot) => `<circle cx="${at(dot.x)}" cy="${at(dot.y)}" r="3" fill="${series[own].color}"${dot.few || periods[dot.period].short ? ` fill-opacity="0.45"` : ""}/>`));
   parts.push(`<line x1="${box.left}" x2="${box.right}" y1="${at(zero)}" y2="${at(zero)}" stroke="${INK}"/>`, ...named.map((period, index) => text(middle(period), box.floor + 16, axisName(periods[period].name, index), `text-anchor="middle" font-size="11" fill="${SOFT}"`)));
@@ -138,6 +140,31 @@ export function crossPicture(chart: CrossChart, figure: Figure, title: string, d
     x += wide;
   }
   return picture(width, series.length > 1 ? y + 8 : box.floor + 24, `${title}, over time`, parts.join(""));
+}
+
+/** Round LM-C231: a table of one's own as bars, or the dots of its columns, a row each. */
+export function barsPicture({ rows, fields, series }: CrossBars, title: string, duration: (seconds: number) => string): ReportPicture {
+  const width = 720, names = 170, step = 21, gap = 20, several = fields.length > 1, wide = (width - 8 - names - gap * (fields.length - 1)) / fields.length, parts: string[] = [];
+  let head = 4, x = names;
+  for (const { name, color } of series) {
+    const words = cutName(oneLine(name), 50), long = 16 + words.length * 6.3 + 18;
+    if (x > names && x + long > width) { x = names; head += 17; }
+    parts.push(`<rect x="${at(x)}" y="${head}" width="10" height="10" fill="${color}"/>`, text(x + 16, head + 9, words, `font-size="11.5"`));
+    x += long;
+  }
+  head += (series.length ? 20 : 0) + (several ? 18 : 0);
+  const floor = head + rows.length * step, middle = (row: number) => head + row * step + step / 2;
+  rows.forEach(({ name }, row) => { parts.push(text(names - 8, middle(row) + 4, cutName(oneLine(name), 26), `text-anchor="end" font-size="11.5"`)); });
+  fields.forEach((field, place) => {
+    const from = names + place * (wide + gap), of = barPlaces(field, from, from + wide, 6.4);
+    if (several) parts.push(text(from, head - 6, cutName(oneLine(field.figure.label), Math.floor(wide / 5.9)), `font-size="11" fill="${SOFT}"`));
+    else for (const value of barTicks(field)) parts.push(`<line x1="${at(of(value))}" x2="${at(of(value))}" y1="${head}" y2="${floor}" stroke="${LINE}"/>`, text(of(value), floor + 14, tickText(field.figure, value, duration), `text-anchor="middle" font-size="11" fill="${SOFT}"`));
+    for (const { row, from: start, to, color, few } of field.marks) parts.push(field.dots ? `<circle cx="${at(of(to))}" cy="${at(middle(row))}" r="4.5" fill="${color}"${few ? ` fill-opacity="0.4"` : ""}/>`
+      : `<rect x="${at(Math.min(of(start), of(to)))}" y="${at(middle(row) - 7)}" width="${at(Math.max(1, Math.abs(of(to) - of(start)) - (series.length ? 0.8 : 0)))}" height="14" fill="${color}"${few ? ` fill-opacity="0.4"` : ""}/>`);
+    field.words.forEach((words, row) => { if (words) parts.push(text(of(Math.max(0, ...field.marks.filter((mark) => mark.row === row).map(({ to }) => to))) + 5, middle(row) + 4, words, `font-size="11" fill="${SOFT}"`)); });
+    parts.push(`<line x1="${at(of(0))}" x2="${at(of(0))}" y1="${head}" y2="${floor}" stroke="${INK}"/>`);
+  });
+  return picture(width, floor + (several || !barTicks(fields[0]).length ? 4 : 20), title, parts.join(""));
 }
 
 /** Round LM-C123: how the cases started in each period ended, a full bar a period. */

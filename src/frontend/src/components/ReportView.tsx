@@ -114,7 +114,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const map = useMemo(() => drawn && drawn.nodes.length > 0 ? mapPicture(drawn) : null, [drawn]);
   const { request, first, findings } = useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins: !small });
   // Round LM-C230: the tables of one's own; nothing of them is worked out where none is kept.
-  const [ownTables] = useOwnTables(shownLogName(data.dataset)), tables = useTables({ data, traces, ready, filtered, wholeId, needed: ownTables.length > 0 });
+  const [ownTables] = useOwnTables(shownLogName(data.dataset)), tables = useTables({ data, traces, ready, filtered, wholeId, needed: ownTables.length > 0, steps: ownTables.some(({ count }) => count === "steps") });
   const answers = useCrossTables(tables, ownTables, true), waiting = ownTables.length > 0 && !answers;
   const own = useMemo(() => answers ? ownTablesSection(answers, tables.duration) : null, [answers, tables.duration]);
   const sections = useMemo(() => findings && !waiting ? withOwnTables(reportSections(findings), own) : null, [findings, waiting, own]);

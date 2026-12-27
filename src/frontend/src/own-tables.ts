@@ -2,7 +2,7 @@
 // (case-rules.ts): there again after a reload, in a saved analysis and for the next export of the process.
 
 import { useSyncExternalStore } from "react";
-import type { TableSpec } from "./cross-table";
+import { MOST_FIGURES, type FigureSpec, type TableSpec } from "./cross-table";
 import { readStored, writeStored } from "./storage";
 
 export const MOST_TABLES = 12;
@@ -10,14 +10,21 @@ const KEY = "minera.ownTables", OTHER_LOGS = 20;
 interface Stored { log: string; tables: readonly TableSpec[]; }
 
 export const sameTable = (x: TableSpec, y: TableSpec): boolean => tableKey(x) === tableKey(y);
-export const tableKey = ({ rows, columns, show, step, to }: TableSpec): string => JSON.stringify([rows, columns, show, step ?? "", to ?? ""]);
+export const tableKey = ({ rows, columns, show, step, to, more = [], count }: TableSpec): string => JSON.stringify([rows, columns, show, step ?? "", to ?? "", count ?? "", ...(columns === null ? more.map((item) => [item.show, item.step ?? "", item.to ?? ""]) : [])]);
+
+/** A stored figure, or none for what cannot be read as one. */
+function readFigure(value: unknown): FigureSpec[] {
+  const { show, step, to } = (typeof value === "object" && value !== null ? value : {}) as Partial<FigureSpec>;
+  return typeof show === "string" ? [{ show, ...(typeof step === "string" ? { step } : {}), ...(typeof to === "string" ? { to } : {}) }] : [];
+}
 
 /** A list of stored tables, without what cannot be read. */
 export function readTables(value: unknown): TableSpec[] {
   return (Array.isArray(value) ? value as Partial<TableSpec>[] : []).flatMap((table): TableSpec[] => {
-    if (typeof table !== "object" || table === null || typeof table.rows !== "string" || typeof table.show !== "string") return [];
-    const { rows, columns, show, step, to } = table;
-    return [{ rows, columns: typeof columns === "string" ? columns : null, show, ...(typeof step === "string" ? { step } : {}), ...(typeof to === "string" ? { to } : {}) }];
+    const [figure] = readFigure(table);
+    if (!figure || typeof table.rows !== "string") return [];
+    const { rows, columns, more, count } = table, further = (Array.isArray(more) ? more : []).flatMap(readFigure).slice(0, MOST_FIGURES - 1);
+    return [{ rows, columns: typeof columns === "string" ? columns : null, ...figure, ...(further.length ? { more: further } : {}), ...(count === "steps" ? { count } : {}) }];
   }).slice(0, MOST_TABLES);
 }
 
@@ -50,7 +57,8 @@ export function useOwnTables(log: string): [readonly TableSpec[], (next: readonl
 /** The tables with their steps by the names they have now (see followRules). */
 export function followTables(tables: readonly TableSpec[], follow: (name: string) => readonly string[]): readonly TableSpec[] {
   const one = (name: string | undefined) => { const found = name ? follow(name) : []; return found.length === 1 ? found[0] : name; };
-  return tables.some(({ step, to }) => one(step) !== step || one(to) !== to) ? tables.map((table) => ({ ...table, ...(table.step ? { step: one(table.step)! } : {}), ...(table.to ? { to: one(table.to)! } : {}) })) : tables;
+  const moved = ({ step, to }: FigureSpec) => one(step) !== step || one(to) !== to, followed = <T extends FigureSpec>(figure: T): T => moved(figure) ? { ...figure, ...(figure.step ? { step: one(figure.step)! } : {}), ...(figure.to ? { to: one(figure.to)! } : {}) } : figure;
+  return tables.some((table) => moved(table) || table.more?.some(moved)) ? tables.map((table) => ({ ...followed(table), ...(table.more ? { more: table.more.map(followed) } : {}) })) : tables;
 }
 
 /** The table last looked at of each log while the page is open: there again on coming back to the view. */

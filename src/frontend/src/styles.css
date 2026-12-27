@@ -3349,6 +3349,7 @@ a.btn-ghost { text-decoration: none; }
 @media (max-width: 800px) { .period-strip { min-width: 640px; } .period-chart .work-title, .period-chart .work-readout { position: sticky; left: 0; width: fit-content; max-width: 100%; } }
 .period-chart .work-title { font-size: 13px; font-weight: 600; margin: 10px 0 4px; }
 .period-strip { display: block; width: 100%; height: auto; }
+.period-strip.period-phone { min-width: 0; }
 .period-unfinished { opacity: .4; }
 .period-hit { cursor: pointer; }
 .period-typical { fill: none; stroke: var(--ink); stroke-width: 2; }
@@ -3578,3 +3579,8 @@ a.btn-ghost { text-decoration: none; }
 .cross-bar p { margin: 0; }
 .cross-bar .query-actions { margin: 0; }
 .cross-table thead th { vertical-align: bottom; }
+.cross-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 6px 26px; }
+.cross-head { margin: 6px 0 0; font-weight: 600; }
+.cross-bars .work-hit { cursor: pointer; }
+.cross-name { font-size: 12.5px; fill: var(--ink); }
+.cross-field { font-weight: 600; }
