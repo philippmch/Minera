@@ -20,9 +20,31 @@ export interface OwnerCases {
   lines: ComparisonText[][];
 }
 
-/** Whether each case stays with one of several people: work is passed on, but only ever to oneself. */
-export function oneOwnerLog(network: MineraExport["resources"] | null | undefined): boolean {
-  return Boolean(network && network.resources?.length > 1 && network.handovers?.length > 0 && network.handovers.every(({ source, target }) => source === target));
+const PASSED_ON = new WeakMap<readonly Trace[], number>();
+/**
+ * Round OP: the cases that more than one person worked on. A handover is counted between two steps in a row that both name
+ * somebody. The calls a hotline transfers wait in a queue between two agents, which names nobody: 34,837 of them were
+ * transferred, and each call "stayed with one person from start to end".
+ */
+export function passedOnCases(traces: readonly Trace[]): number {
+  let cases = PASSED_ON.get(traces);
+  if (cases !== undefined) return cases;
+  cases = 0;
+  for (const { events } of traces) {
+    let first: string | undefined;
+    for (const { resource } of events) {
+      if (!resource || resource === first) continue;
+      if (first !== undefined) { cases++; break; }
+      first = resource;
+    }
+  }
+  PASSED_ON.set(traces, cases);
+  return cases;
+}
+
+/** Whether each case stays with one of several people: work is passed on, but only ever to oneself. Where the cases are known, none of them has two people. */
+export function oneOwnerLog(network: MineraExport["resources"] | null | undefined, traces: readonly Trace[] = []): boolean {
+  return Boolean(network && network.resources?.length > 1 && network.handovers?.length > 0 && network.handovers.every(({ source, target }) => source === target)) && passedOnCases(traces) === 0;
 }
 
 /** One way to end for (nearly) all cases tells nobody apart. */

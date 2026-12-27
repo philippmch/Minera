@@ -11,6 +11,7 @@ import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHea
 import { CellRows, csvCell as cell, eachOnce } from "./csv-cells";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 import { guessCsvRoles, looksLikeDate } from "./csv-column-guess";
+import { arePages, pageStep, readPages, type PagesRead } from "./page-steps";
 import { mergedBy, stepOf, varyingSteps } from "./program-log";
 import { tableJob } from "./table-jobs";
 import { eachPieceBy, fileRewrittenBy } from "./table-work";
@@ -22,7 +23,7 @@ const REPLY_OF = /subject|betreff|onderwerp|asunto|objet|oggetto/;
 const MANY_TEXTS = 40, MOST_STEPS = 60;
 const SAMPLE_ROWS = 400;
 
-export interface StepTexts { index: number; name: string; column: string; /** The column of what the texts are about ("SHOP-224"), where most name one. */ about?: string; texts: number; steps: number; /** Round LM-C133: only the persons are left out. */ persons?: true; /** A text and the step it is read as. */ example: [string, string] }
+export interface StepTexts { index: number; name: string; column: string; /** The column of what the texts are about ("SHOP-224"), where most name one. */ about?: string; texts: number; steps: number; /** Round LM-C133: only the persons are left out. */ persons?: true; /** Round OP: the texts are addresses of pages. */ pages?: true; /** A text and the step it is read as. */ example: [string, string] }
 
 /** Whether a column's texts are sentences that differ in the values they name, not names, codes or free comments. */
 function tellsSteps(name: string, values: readonly string[]): boolean {
@@ -221,9 +222,36 @@ const textsJob = tableJob("texts", ({ delimiter, index }: { delimiter: string; i
   return [...texts];
 });
 
+/** Round OP: the different texts of a column, and how many rows have each. */
+const countedTextsJob = tableJob("counted texts", ({ delimiter, index }: { delimiter: string; index: number }) => (piece) => {
+  const texts = new Map<string, number>(), records = new CellRows(piece, delimiter, [index]);
+  records.next();
+  while (records.next()) {
+    const text = (records.cell(0) ?? "").trim(), known = texts.get(text);
+    if (known !== undefined || texts.size < MOST_TEXTS) texts.set(text, (known ?? 0) + 1);
+  }
+  return [[...texts.keys()], Int32Array.from(texts.values())] as const;
+});
+/** The column of a table's steps where these are addresses of pages, most of them different ones. */
+function pagesColumn(names: readonly string[], rows: readonly string[][]): number {
+  const step = names.indexOf(guessCsvRoles(names, rows).activityColumn ?? "");
+  if (step < 0) return -1;
+  const values = rows.map((row) => (row[step] ?? "").trim()).filter(Boolean);
+  return values.length >= 20 && arePages(values) && new Set(values).size >= Math.min(MANY_TEXTS, values.length * 0.2) ? step : -1;
+}
+/** How the addresses in a column are read, with the different ones; null where nothing changes in them, or too many are left. */
+async function pagesReading(file: File, delimiter: string, index: number): Promise<{ reading: StepReading; texts: Set<string>; kinds: Set<string> } | null> {
+  const rows = new Map<string, number>();
+  await eachPieceBy(file, countedTextsJob, { delimiter, index }, ([found, counts]) => { for (let at = 0; at < found.length; at++) { const known = rows.get(found[at]); if (known !== undefined || rows.size < MOST_TEXTS) rows.set(found[at], (known ?? 0) + counts[at]); } });
+  rows.delete("");
+  const pages = readPages(rows), step = pageStep(pages), texts = new Set(rows.keys()), kinds = new Set([...texts].map(step));
+  return kinds.size < 2 || kinds.size > MOST_STEPS * 2 || kinds.size * 2 > texts.size ? null : { reading: { varying: new Set(), mail: false, first: [], pages }, texts, kinds };
+}
+
 /** How a column's texts are read: what changes in them, whether they are subjects of mails, and some that tell what they are about. */
-interface StepReading { varying: ReadonlySet<string>; /** Round LM-C221: the people and firms they name. */ names?: Names; mail: boolean; first: readonly string[] }
-function stepReader({ varying, names, mail, first }: StepReading) {
+interface StepReading { varying: ReadonlySet<string>; /** Round LM-C221: the people and firms they name. */ names?: Names; mail: boolean; first: readonly string[]; /** Round OP: how addresses of pages are read. */ pages?: PagesRead }
+function stepReader({ varying, names, mail, first, pages }: StepReading) {
+  if (pages) return { about: null, steps: eachOnce(pageStep(pages)) };
   // "Order … received" of a mail about order 4711 is what was done with it.
   const about = aboutTexts(first), told = names ? unnamed({ varying, names }) : stepsBy(varying);
   return { about, steps: eachOnce(about && mail ? (text: string) => told(text).replace(/^\p{L}+\.? …[\s:,–-]*(?=\p{L}{3})/u, "") : told) };
@@ -258,6 +286,8 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   const names = csvHeaderNames(header, delimiter), rows = lines.map((row) => csvHeaderNames(row, delimiter));
   // Round LM-C228: a log that names its cases and activities has its steps; an issue's subject beside them is no step.
   if (namesItsSteps(names, rows)) return null;
+  const pagesAt = pagesColumn(names, rows), found = pagesAt < 0 ? null : await pagesReading(file, delimiter, pagesAt);
+  if (found) return withStepColumn(file, delimiter, names, pagesAt, found);
   const index = names.findIndex((name, at) => tellsSteps(name, rows.map((row) => (row[at] ?? "").trim()).filter(Boolean)));
   if (index < 0) { const naming = textsNaming(names, rows); return naming && await fileWithoutPersons(file, delimiter, names, naming); }
   // Every text decides what changes: a value may come back on the first rows only.
@@ -268,13 +298,19 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   });
   texts.delete("");
   let reading: StepReading = { varying: varyingAmong(texts), mail: REPLY_OF.test(plain(names[index])), first: rows.map((row) => (row[index] ?? "").trim()).filter(Boolean) };
-  let { about, steps } = stepReader(reading), kinds = new Set([...texts].map(steps));
+  let { steps } = stepReader(reading), kinds = new Set([...texts].map(steps));
   const tooMany = () => kinds.size > MOST_STEPS * 2 || kinds.size * 3 > texts.size;
   if (tooMany()) {
     reading = { ...reading, ...namedReading(texts) };
-    ({ about, steps } = stepReader(reading)); kinds = new Set([...texts].map(steps));
+    ({ steps } = stepReader(reading)); kinds = new Set([...texts].map(steps));
     if (tooMany()) return null;
   }
+  return withStepColumn(file, delimiter, names, index, { reading, texts, kinds });
+}
+
+/** The table with the steps its texts are read as in a column beside them; null where they are the texts as they are. */
+async function withStepColumn(file: File, delimiter: string, names: readonly string[], index: number, { reading, texts, kinds }: { reading: StepReading; texts: ReadonlySet<string>; kinds: ReadonlySet<string> }): Promise<File | null> {
+  const { about, steps } = stepReader(reading);
   let column = `${names[index].trim()} (step)`;
   for (let n = 2; names.includes(column); n++) column = `${names[index].trim()} (step ${n})`;
   let aboutColumn = `${names[index].trim()} (id)`;
@@ -282,7 +318,7 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   const changed = [...texts].find((text) => steps(text) !== text);
   if (changed === undefined) return null;
   const written = await fileRewrittenBy(file, stepColumnsJob, { delimiter, index, column, aboutColumn, reading });
-  read.set(written, { index, name: names[index].trim(), column, ...(about ? { about: aboutColumn } : {}), texts: texts.size, steps: kinds.size, example: [changed, steps(changed)] });
+  read.set(written, { index, name: names[index].trim(), column, ...(about ? { about: aboutColumn } : {}), texts: texts.size, steps: kinds.size, example: [changed, steps(changed)], ...(reading.pages ? { pages: true as const } : {}) });
   return written;
 }
 
@@ -291,5 +327,6 @@ export function stepTextsText(file: File | null | undefined): string | null {
   const found = stepTexts(file);
   if (!found) return null;
   const short = (text: string) => text.length > 90 ? `${text.slice(0, 89)}…` : text;
+  if (found.pages) return `The ${found.texts.toLocaleString("en-US")} different addresses in “${found.name}” are of ${found.steps} kinds of page. “${found.column}” holds them without the numbers, names and searches that change in them: “${short(found.example[0])}” is “${short(found.example[1])}”.`;
   return `The ${found.texts.toLocaleString("en-US")} different texts in “${found.name}” say ${found.steps} kind${found.steps === 1 ? "" : "s"} of step ${found.persons ? "and who did each" : "with changing values in them"}. “${found.column}” holds them without the ${found.persons ? "names" : "values"}: “${short(found.example[0])}” is “${short(found.example[1])}”.${found.about ? ` “${found.about}” holds the number most of them name.` : ""}`;
 }

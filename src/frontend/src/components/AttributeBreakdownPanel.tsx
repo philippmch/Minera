@@ -10,6 +10,7 @@ import {
 } from "../attribute-breakdown";
 import { NO_VALUE_GROUP } from "../case-groups";
 import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, withoutWaitParts, type CombinedCause } from "../combined-causes";
+import { tooManySteps } from "../finding-help";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, reachByValueSlices } from "../log-findings";
 import { amountPerQuantity, numberLine, numberStandOutTable } from "../numbers-by-value";
 import { sameWords } from "../step-pace";
@@ -189,7 +190,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C22: and the steps that go with longer or shorter cases (through a step, a step more than once).
   // Round LM-C33: each in slices, one after another (the longer and shorter cases first).
   // Round NA: as the report tells them too (log-findings.ts), whichever amount is added up here.
-  const asked = useMemo(() => counted && { traces, breakdowns: findingColumns(traces, counted, measure), activities, logSpan, measure }, [traces, counted, activities, logSpan, measure]);
+  const asked = useMemo(() => counted && !tooManySteps({ activities }) && { traces, breakdowns: findingColumns(traces, counted, measure), activities, logSpan, measure }, [traces, counted, activities, logSpan, measure]);
   const slower = useSliced(function* () {
     if (!asked) return null;
     return { items: yield* longerCaseSlices(asked), steps: yield* longerThroughSlices(asked),
@@ -536,7 +537,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                 <button type="button" className="link-button" title={`Show ${item.key} on “${stepOf(item.step)}”`}
                   onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{withUnits(item.label)}</button>
                 {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.map(withUnits).join(", ")})`}</span>}
-                {": typically "}<strong>{inWords(item.median)}</strong> {waitWords(item, activities)} ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {part ? "cases shown" : "cases"} {inWords(item.othersMedian)} ({count(item.others)})
+                {": typically "}<strong>{inWords(item.median)}</strong> {waitWords(item, activities)} ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {part ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {inWords(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
                 {numbersToo(item.numbers)}
                 {item.further && <>, also {furtherWaitWords(item, activities, duration)}</>}

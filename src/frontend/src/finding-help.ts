@@ -358,8 +358,18 @@ function settingsFor({ traces, activities, logSpan, measure = calendarSeconds }:
   return by && { names: activities, logSpan: logSpan ?? null, hours: by.setting, clock: by.clock, endMarks: shownEndMarks(), picks: amountPicks() };
 }
 
+/** Different steps up to which what stands out is looked for. */
+const MOST_STEPS = 5000;
+/**
+ * Round OP: whether a log has too many different steps for it (77,131 addresses chosen as the steps). Each step is held
+ * beside each other one: with 7,226 of them that took 27 s, with all of the addresses the helper threads took 8 GB and
+ * the browser tab was gone. And little stands out where hardly two cases go the same way.
+ */
+export const tooManySteps = ({ activities }: { activities: { readonly length: number } }): boolean => activities.length > MOST_STEPS;
+
 /** Lets the helpers of a log, if it has any, begin with all they can find: whether they do. */
 export function askAhead(wanted: HelpWanted): boolean {
+  if (tooManySteps(wanted)) return false;
   const own = crews.get(wanted.traces), settings = own && settingsFor(wanted);
   return settings ? own.askAll(settings) : false;
 }

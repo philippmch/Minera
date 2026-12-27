@@ -160,6 +160,8 @@ export interface ReportFindings {
   work: WorkOverTime | null;
   resourceWork: ReadonlyMap<string, ResourceWork> | null;
   /** Round LM-C169: how each one's cases end, in a log where one person has each case. */
+  /** Round OP: whether each case stays with one person, by its cases. */
+  oneOwner?: boolean;
   ownerEnds?: ReadonlyMap<string, OwnerEnds> | null;
   /** Round LM-C156: the cases in which somebody approved what they had done themselves, and where that is most of them. */
   ownApprovals?: { result: RuleResult; often: OftenBroken | null } | null;
@@ -900,7 +902,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const people = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count);
   if (people.length) {
     const total = people.reduce((sum, person) => sum + person.event_count, 0), work = f.resourceWork, waits = f.resourceWaits ?? null, shown = people.slice(0, ROWS), all = people.map((person) => person.name), names = data.activities.map((activity) => activity.name);
-    const oneOwner = oneOwnerLog(data.resources), ends = f.ownerEnds ?? null, mostWaited = waits && !oneOwner && longestWaitedSentence(waits, all, names, f.duration), worked = waits && workedSentence(waits, all, f.duration), said = waits ? [...(worked ? [worked] : []), ...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration, f.stepsLonger ?? []), ...(waits.larger ?? []).map((item) => largerJobsSentence(item, all, names, f.duration)), ...waits.next.filter((next) => !toldOfThen(f.combined, next)).map((next) => handsNextSentence(next, all, names))] : [];
+    const oneOwner = f.oneOwner ?? oneOwnerLog(data.resources), ends = f.ownerEnds ?? null, mostWaited = waits && !oneOwner && longestWaitedSentence(waits, all, names, f.duration), worked = waits && workedSentence(waits, all, f.duration), said = waits ? [...(worked ? [worked] : []), ...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration, f.stepsLonger ?? []), ...(waits.larger ?? []).map((item) => largerJobsSentence(item, all, names, f.duration)), ...waits.next.filter((next) => !toldOfThen(f.combined, next)).map((next) => handsNextSentence(next, all, names))] : [];
     add("resources", [
       // Round LM-C114: whom the cases wait for, and who takes longer at a step than the others who do it.
       ...(said.length ? [{ kind: "list" as const, items: said }] : []),

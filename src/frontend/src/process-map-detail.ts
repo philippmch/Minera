@@ -184,7 +184,9 @@ export function withCommonVariants(data: MineraExport, most: number): MineraExpo
     if (same) same.count += count[variant];
     else merged.set(key, { ...data.variants[variant], activities, count: count[variant] });
   }
-  return { ...data, variants: [...merged.values()] };
+  // Round OP: nor are the paths of the other steps asked for: 730,000 of them were put in a table for each try.
+  const among = <Edge extends { source: number; target: number }>(edges: readonly Edge[]) => edges.filter(({ source, target }) => shown[source] > 0 && shown[target] > 0);
+  return { ...data, variants: [...merged.values()], edges: among(data.edges), ...(data.performance ? { performance: { ...data.performance, edges: among(data.performance.edges) } } : {}) };
 }
 
 /** A picked variant's steps as the map draws its cases: through the shown activities only. */

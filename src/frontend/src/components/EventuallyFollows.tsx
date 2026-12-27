@@ -18,11 +18,12 @@ const short = (name: string, most = 40) =>
  */
 export function EventuallyFollows({ data }: { data: MineraExport }) {
   const edges = data.eventually_follows;
-  const matrix = useMemo(
-    () => buildEfgMatrix(data.activities, edges ?? []),
-    [data.activities, edges],
-  );
   const [limit, setLimit] = useState(EFG_STEP);
+  // As many as efgShown may show at most.
+  const matrix = useMemo(
+    () => buildEfgMatrix(data.activities, edges ?? [], limit + EFG_STEP),
+    [data.activities, edges, limit],
+  );
   const shown = efgShown(matrix.order, limit), left = matrix.order.length - shown.length;
 
   if (data.eventually_follows_error) {

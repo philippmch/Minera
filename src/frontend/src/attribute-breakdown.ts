@@ -11,7 +11,7 @@ import { cellAt, eventsOf, LeanTrace, stepsIn, type LeanCases, eventsIn } from "
 import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
-import { measureNamed, readsAsMeasure } from "./measures";
+import { measureNamed, numbersOfThings, readsAsMeasure } from "./measures";
 import { saysInTime, saysOutcome } from "./case-columns";
 import { paidForSteps } from "./paid-for";
 import { calendarSeconds } from "./calendar-seconds";
@@ -927,7 +927,9 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
     // Round LM-C69: nor are those different in (nearly) every event amounts of a step (a row's id), nor texts different in each a value to split by.
     const everyRow = !perCase && tallies.length > 12 && tallies.length >= EVERY_ROW * entry.events;
     // Round LM-C128: whole numbers of euros are as different from case to case as ids are; their name tells them.
-    const idLike = numeric && !amountKind(entry.key) && (perCase ? tallies.length >= 0.9 * entry.cases : everyRow) && tallies.every(([value]) => WHOLE_NUMBER.test(value.trim())) && !(perCase && readsAsMeasure(entry.key, tallies.map(([value]) => Number(value))));
+    const mayName = numeric && !amountKind(entry.key) && tallies.every(([value]) => WHOLE_NUMBER.test(value.trim()));
+    // Round OP: nor are the numbers of customers who come back.
+    const idLike = mayName && ((perCase ? tallies.length >= 0.9 * entry.cases && !readsAsMeasure(entry.key, tallies.map(([value]) => Number(value))) : everyRow) || numbersOfThings(entry.key, tallies.map(([value]) => Number(value))));
     let build: () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period?: DatePeriod } = () => ({ values: [], more: null });
     let limits: readonly StepLimit[] = [], jump: number | null = null;
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.
@@ -3395,6 +3397,8 @@ export interface WaitStandOut {
   /** The other cases with a wait there, and theirs. */
   others: number;
   othersMedian: number;
+  /** Round OP: the others are only those with a value of the column on the step, where some come to it without one ("with an assignee on “In Review”"). */
+  among?: string;
   /** The row a Keep in the stand-out's line sends. */
   row: AttributeValueRow;
   /** Round LM-C21: other columns with the same cases and waits, named once in this line. */
@@ -3737,12 +3741,30 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     }));
     yield;
   }
-  for (const [step, keys] of byStep) for (const values of keys.values()) if (values.size <= WAIT_STEP_VALUES) for (const { before, after } of values.values()) {
-    if (comparable(allBefore.get(step)?.times.length ?? 0, before.length)) looked++;
-    if (comparable(allAfter.get(step)?.times.length ?? 0, after.length)) looked++;
+  // Round OP: a value read on a step is held against the cases with one there, as for how long they take (`casesWithValue`).
+  const valuedOn = new Map<string, { size: number; times: Float64Array | null; waits: WaitsOfValue["before"][] }>(), onStepId = (key: string, step: number, direction: "before" | "after") => `${step}:${direction}:${key}`;
+  for (const [step, keys] of byStep) for (const [key, values] of keys) if (values.size <= WAIT_STEP_VALUES) for (const direction of ["before", "after"] as const) {
+    const telling = [...values].filter(([value]) => !saysNothing(value)).map(([, own]) => own[direction]), size = telling.reduce((sum, own) => sum + own.length, 0), all = (direction === "before" ? allBefore : allAfter).get(step)?.times.length ?? 0;
+    const some = telling.length > 1 && size < all;
+    if (some) valuedOn.set(onStepId(key, step, direction), { size, times: null, waits: telling });
+    for (const own of values.values()) if (comparable(some ? size : all, own[direction].length)) looked++;
   }
+  /** The waits a value of the column on the step is held against, in order. */
+  const allOnStep = (key: string, step: number, direction: "before" | "after"): Float64Array => {
+    const valued = valuedOn.get(onStepId(key, step, direction));
+    if (!valued) return allOf(direction === "before" ? allBefore : allAfter, step);
+    if (!valued.times) {
+      const times = valued.times = new Float64Array(valued.size);
+      let at = 0;
+      for (const own of valued.waits) { times.set(own.all(), at); at += own.length; }
+      inOrder(times);
+    }
+    return valued.times;
+  };
   // Round NQ: the waits of every value go into the same space, one column after another (see `roomFor`, sorted.ts).
   let room = new Float64Array(0);
+  /** Round OP: what the values of a column that some cases have no value of are held against, by column and place. */
+  const amongValued = new Map<string, Float64Array>(), valuedId = ({ key, level }: { key: string; level: "case" | "event" }, step: number, way: number | null) => `${step}:${way ?? ""}:${level}:${key}`;
   /** The values that wait apart from the others among the waits of `times`: a step's, or (`way`) those of the cases that come to it from one step. */
   const considerAt = function* (step: number, { cases, times }: TimesOfCases, all: Float64Array, countsOf: readonly Int32Array[], looked: number, way: number | null): Slices<void> {
     if (all.length < 2 * DURATION_CASES) return;
@@ -3758,16 +3780,29 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       let taken = 0;
       const parts = Array.from(counts, (count) => room.subarray(taken, taken += count)), filled = new Int32Array(counts.length);
       for (let at = 0; at < cases.length; at++) { const row = rows[cases[at]]; if (row >= 0) parts[row][filled[row]++] = times[at]; }
-      const none = entry.values.findIndex((value) => saysNothing(value.value)), given = none >= 0 && counts[none] > 0 ? without(all, ascending(parts[none])) : all;
+      // Round OP: a reviewer is beside the other reviewers, not the cases nobody reviewed ("no reviewer" has a line of its own where a column has one value).
+      let valued: Float64Array | null = null;
+      const telling = entry.values.flatMap(({ value, item }, row) => item || saysNothing(value) || !counts[row] ? [] : [row]);
+      if (telling.length > 1 && !entry.more && !entry.list) {
+        const size = telling.reduce((sum, row) => sum + counts[row], 0);
+        if (size < all.length) {
+          valued = new Float64Array(size);
+          let at = 0;
+          for (const row of telling) { valued.set(parts[row], at); at += counts[row]; }
+          inOrder(valued);
+        }
+      }
+      const none = entry.values.findIndex((value) => saysNothing(value.value)), given = valued ?? (none >= 0 && counts[none] > 0 ? without(all, ascending(parts[none])) : all);
       for (let place = 0; place < parts.length; place++) {
       if (!told(place)) continue;
       const row = entry.values[place], part = parts[place];
-      if (way !== null && ofAllWays.has(JSON.stringify([step, entry.level, entry.key, row.label])) || !apartInOrder(all, part, looked)) continue;
+      if (way !== null && ofAllWays.has(JSON.stringify([step, entry.level, entry.key, row.label])) || !apartInOrder(valued ?? all, part, looked)) continue;
       inOrder(part);
       const base = given;
-      if (base !== all && !apartInOrder(base, part, looked)) continue;
+      if (base !== all && !valued && !apartInOrder(base, part, looked)) continue;
       const compared = compareMedians(base, part);
-      if (compared) keep({ key: entry.key, level: entry.level, step, direction: "before", neighbour: way, onStep: false, label: `${entry.key} ${valueWords(row)}`, value: row.band ? row.label : row.value, ...compared, row }, part.slice());
+      if (compared && valued) amongValued.set(valuedId(entry, step, way), valued);
+      if (compared) keep({ key: entry.key, level: entry.level, step, direction: "before", neighbour: way, onStep: false, label: `${entry.key} ${valueWords(row)}`, value: row.band ? row.label : row.value, ...compared, ...(valued ? { among: `with ${withArticle(entry.key)}` } : {}), row }, part.slice());
       }
     }
   };
@@ -3799,13 +3834,13 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       for (const [value, samples] of [...values].sort((a, b) => b[1].cases - a[1].cases).slice(0, BREAKDOWN_VALUES)) {
         if (saysNothing(value)) continue;
         for (const direction of ["before", "after"] as const) {
-          const all = allOf(direction === "before" ? allBefore : allAfter, step);
+          const all = allOnStep(key, step, direction);
           if (all.length < 2 * DURATION_CASES) continue;
           const part = samples[direction].all();
           if (!apart(all, part, looked)) continue;
           inOrder(part);
           const compared = compareMedians(all, part);
-          if (compared) keep({ key, level: "event", step, direction, neighbour: null, onStep: true, label: `${key} “${value}” on “${name}”`, value, ...compared, row: stepRow(value, samples.cases) }, part);
+          if (compared) keep({ key, level: "event", step, direction, neighbour: null, onStep: true, label: `${key} “${value}” on “${name}”`, value, ...compared, ...(valuedOn.has(onStepId(key, step, direction)) ? { among: `with ${withArticle(key)} on “${name}”` } : {}), row: stepRow(value, samples.cases) }, part);
         }
       }
     }
@@ -3813,21 +3848,22 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   // Two values that split the cases waiting there (Partner and Web) say one thing: the one with fewer cases is named (`namesBoth`).
   const complement = (item: WaitStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
     && other.direction === item.direction && other.neighbour === item.neighbour && other.cases === item.others && other.others === item.cases && namesBoth(other, item));
+  const allOfItem = (item: WaitStandOut) => item.onStep ? allOnStep(item.key, item.step, item.direction) : amongValued.get(valuedId(item, item.step, item.neighbour)) ?? wayOf(item)?.all ?? allOf(item.direction === "before" ? allBefore : allAfter, item.step);
   const at = ({ step, direction, neighbour }: WaitStandOut) => `${step}:${direction}${neighbour === null ? "" : `:${neighbour}`}`;
   // Each case has one value of a column there (its value, or the step's value the first time): none share.
   const told = withoutEchoes(sameCasesOnce(withoutPrices(traces, found.filter((item) => !complement(item)), perCase, at), at), (item) => `${item.level}:${item.key}\u0000${at(item)}${item.row.item ? `\u0000${item.value}` : ""}`, parts,
-    (item) => wayOf(item)?.all ?? allOf(item.direction === "before" ? allBefore : allAfter, item.step), () => true)
+    allOfItem, () => true)
     .sort(byGap).slice(0, STANDING_MOST);
   const timesOf = (item: WaitStandOut): TimesOfCases => wayOf(item)?.noted ?? (item.direction === "after" ? allAfter : allBefore).get(item.step)!;
   const apartFrom = yield* withoutStandIns(traces, told, perCase, (item) => ({ id: at(item), onStep: item.onStep }), timesOf);
   // Round LM-C141: ranges of a number beside each other that wait about as long for a step are one.
   const ranged = ({ step, neighbour }: WaitStandOut) => `${step}:${neighbour ?? ""}`;
   const partOf = (item: WaitStandOut) => parts.get(item) ?? new Float64Array();
-  const joinedOnStep = asOneOnStep(apartFrom, ({ onStep }) => onStep, partOf, (item) => allOf(item.direction === "after" ? allAfter : allBefore, item.step), (step) => activities[step] ?? `step ${step + 1}`);
-  const own = [...new Map(joinedOnStep.map((item) => [ranged(item), item])).values()].flatMap((asked) => fromTheNumber(inARow(asOneFinding(joinedOnStep.filter((item) => ranged(item) === ranged(asked)), perCase, traces.length, partOf, () => wayOf(asked)?.all ?? allOf(allBefore, asked.step)), perCase, partOf, () => wayOf(asked)?.all ?? allOf(allBefore, asked.step)), perCase, (entry, rows) => {
+  const joinedOnStep = asOneOnStep(apartFrom, ({ onStep }) => onStep, partOf, allOfItem, (step) => activities[step] ?? `step ${step + 1}`);
+  const own = [...new Map(joinedOnStep.map((item) => [ranged(item), item])).values()].flatMap((asked) => fromTheNumber(inARow(asOneFinding(joinedOnStep.filter((item) => ranged(item) === ranged(asked)), perCase, traces.length, partOf, allOfItem), perCase, partOf, allOfItem), perCase, (entry, rows) => {
     const { cases, times } = wayOf(asked)?.noted ?? allBefore.get(asked.step)!, row = rowsOfCases(traces, entry), within = new Set(rows);
     return inOrder(times.filter((_, at) => within.has(row[cases[at]])));
-  }, (times) => compareMedians(wayOf(asked)?.all ?? allOf(allBefore, asked.step), times))).sort(byGap).slice(0, WAITS_TOLD_APART);
+  }, (times, item) => compareMedians(allOfItem(item), times))).sort(byGap).slice(0, WAITS_TOLD_APART);
   // Round LM-C158: the wait after a step with one column's value and the wait before the next with another's may be the same waits of the same cases.
   const between = ({ step, neighbour, direction }: WaitStandOut) => neighbour === null ? `${step}:${direction}` : direction === "after" ? `${step}>${neighbour}` : `${neighbour}>${step}`;
   // Round LM-C199: and every number of a column with few of them by how long its cases wait there, as for how long they take (LM-C190): "affected_systems “6”"
@@ -4044,10 +4080,12 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
       if (way < 0) continue;
       const row = test ? test.rows[own.cases[place]] : -1;
       // A value that stands for none is no other value.
-      if (test?.nothing.has(row)) continue;
+      if (test?.nothing.has(row) || test && row < 0 && item.among) continue;
+      const onStep = test ? null : cellAt(traces[own.cases[place]].events[own.events![place]], item.key);
+      if (!test && item.among && saysNothing(onStep ?? "")) continue;
       let sides = ways[at].get(way);
       if (!sides) ways[at].set(way, sides = { part: numberList(), others: numberList() });
-      (test ? test.held.has(row) : holdsOnStep(item, cellAt(traces[own.cases[place]].events[own.events![place]], item.key))) ? sides.part.push(own.times[place]) : sides.others.push(own.times[place]);
+      (test ? test.held.has(row) : holdsOnStep(item, onStep)) ? sides.part.push(own.times[place]) : sides.others.push(own.times[place]);
     }
     yield;
   }
@@ -4069,7 +4107,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     let between = 0;
     for (let at = 0; at < sideways.length; at++) {
       const row = test.rows[own.cases[at]];
-      if (sideways[at] < 0 || test.nothing.has(row)) continue;
+      if (sideways[at] < 0 || test.nothing.has(row) || row < 0 && item.among) continue;
       if (test.held.has(row)) { if (sideways[at] === way) part.push(own.times[at]); continue; }
       const trace = traces[own.cases[at]], position = own.events![at];
       let from = position - 1;
@@ -4142,13 +4180,14 @@ function waitsFrom(partners: ReadonlyMap<number, number>, starts: StartSource | 
 
 /** Round LM-C20: the waits' stand-outs as a sheet (waits in hours). */
 export function waitStandOutTable(items: readonly WaitStandOut[], activities: readonly string[]): SheetTable {
+  const among = items.some((item) => item.among);
   return {
     name: "Longer or shorter waits",
     columns: [
       { header: "Value" }, { header: "Wait" }, { header: "Cases with it", kind: "count" }, { header: "Their median wait (hours)", kind: "hours" },
-      { header: "Other cases", kind: "count" }, { header: "Their median wait (hours)", kind: "hours" }, { header: "Longer or shorter" }, { header: "Where" },
+      { header: "Other cases", kind: "count" }, { header: "Their median wait (hours)", kind: "hours" }, { header: "Longer or shorter" }, { header: "Where" }, ...(among ? [{ header: "Compared with" }] : []),
     ],
-    rows: withNumbers(items).flatMap((item) => [item, ...item.further ?? []]).map((item) => [withAlso(item), waitWords(item, activities), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter", whereLongerWords(item.within, inHours)]),
+    rows: withNumbers(items).flatMap((item) => [item, ...item.further ?? []]).map((item) => [withAlso(item), waitWords(item, activities), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter", whereLongerWords(item.within, inHours), ...(among ? [`the other cases${item.among ? ` ${item.among}` : ""}`] : [])]),
   };
 }
 

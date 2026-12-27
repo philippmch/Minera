@@ -3,11 +3,13 @@ import { useCaseTargets } from "../case-target";
 import { shownLogName } from "../opened-log-file";
 import { inShort, inShortSoon, type SummaryItem } from "../report";
 import { foundBefore, soonFindingSlices } from "../report-findings";
+import { tooManySteps } from "../finding-help";
 import { known, SLICED_EVENTS } from "../slices";
 import { readStored, writeStored } from "../storage";
 import { VIEWS } from "../tools";
 import type { MineraExport, Trace } from "../types";
 import { openAtPart } from "./PageSections";
+import { TooManySteps } from "./TooManySteps";
 import { useReportFindings } from "./useReportFindings";
 import { useSliced } from "./useSliced";
 import { withUnits } from "../unit-words";
@@ -35,9 +37,10 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
   const wanted = open && (asked || data.event_count <= AT_ONCE_EVENTS);
   const { request, findings } = useReportFindings({ data, traces, ready: wanted && painted, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map: null, mapNote: null, small: false, quietly: data.event_count > QUIET_EVENTS });
   const [, setTargets] = useCaseTargets(shownLogName(data.dataset));
-  const said = useMemo(() => findings && inShort(findings), [findings]);
+  const many = tooManySteps(data);
+  const said = useMemo(() => findings && !many && inShort(findings), [findings, many]), few = useMemo(() => findings && many ? inShortSoon(findings) : null, [findings, many]);
   // Round NI: what a big log can say at once stands there while the rest is looked for. Filtered cases are told of beside the others first.
-  const soonWanted = wanted && !filtered && data.event_count > QUIET_EVENTS, { working } = request;
+  const soonWanted = wanted && !filtered && !many && data.event_count > QUIET_EVENTS, { working } = request;
   const soon = useSliced(() => soonWanted ? soonFindingSlices(request) : known(null), [soonWanted, data, traces, working.on && working], false, "first");
   const before = useMemo(() => soon ? inShortSoon(soon) : [], [soon]);
   if (said && !said.shown.length) return null;
@@ -50,6 +53,9 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
       {said ? <>
         <Sentences items={said.shown} hold={setTargets} />
         <p className="in-short-more"><a href="#/view/report">{said.more ? `${said.more} more in the report` : "The whole report"}</a></p>
+      </> : few ? <>
+        {few.length > 0 && <Sentences items={few} hold={setTargets} />}
+        <TooManySteps data={data} />
       </> : wanted ? <>
         <p className="empty-note" role="status">{before.length ? "Looking for what else stands out…" : "Looking for what stands out…"}</p>
         {before.length > 0 && <Sentences items={before} hold={setTargets} />}

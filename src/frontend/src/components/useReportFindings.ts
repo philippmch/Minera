@@ -3,9 +3,10 @@ import { useCaseRules } from "../case-rules";
 import { useCaseTargets } from "../case-target";
 import { useCompareChoice } from "../compare-choice";
 import { wholeFlatCases } from "../flat-cases";
+import { tooManySteps } from "../finding-help";
 import { shownLogName } from "../opened-log-file";
 import type { ReportFindings } from "../report";
-import { firstFindingSlices, reportFindingSlices, type ReportRequest } from "../report-findings";
+import { firstFindingSlices, reportFindingSlices, soonFindingSlices, type ReportRequest } from "../report-findings";
 import type { ReportPicture } from "../report-pictures";
 import { known } from "../slices";
 import { useSystemMarks } from "../system-work";
@@ -31,12 +32,14 @@ export function useReportFindings({ data, traces, ready, logSpan, filters, allCa
   const request: ReportRequest = { data, traces, working, logSpan, filters, allCases, stoppedFiltered, map, mapNote, targets, rules, systemMarks, allAmounts };
   // Round ND: the hours a log's cases keep are found a few seconds after it opens; where they do not count the work was begun again.
   const asked = [ready, data, traces, working.on && working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, map, mapNote, targets, rules, systemMarks, allAmounts, amountPicks];
-  const first = useSliced(() => ready && begins ? firstFindingSlices(request) : known(null), [begins, ...asked], small);
+  // Round OP: with too many different steps what is known at once is all there is.
+  const many = tooManySteps(data);
+  const first = useSliced(() => ready && begins && !many ? firstFindingSlices(request) : known(null), [begins, ...asked], small);
   const [soFar, setSoFar] = useState<{ asked: readonly unknown[]; findings: ReportFindings } | null>(null);
-  const worked = useSliced(() => ready ? reportFindingSlices(request, begins ? (findings) => setSoFar({ asked, findings }) : undefined) : known(null), asked, small, quietly);
+  const worked = useSliced(() => !ready ? known(null) : many ? soonFindingSlices(request) : reportFindingSlices(request, begins ? (findings) => setSoFar({ asked, findings }) : undefined), asked, small, quietly);
   // Round LM-C66: the filtered cases beside the rest, or what the Compare view was set to.
   const choice = useCompareChoice();
-  const { result, overview, since, pending } = useComparison({ data, traces, ready, filtered, wholeId, choice, lazy: true });
+  const { result, overview, since, pending } = useComparison({ data, traces, ready: ready && !many, filtered, wholeId, choice, lazy: true });
   const findings = useMemo(() => worked && !pending ? { ...worked, comparison: result, overview, since } : null, [worked, pending, result, overview, since]);
   return { request, first: soFar && sameList(soFar.asked, asked) ? soFar.findings : first, findings };
 }

@@ -1,11 +1,15 @@
+import { useMemo } from "react";
 import { longDuration } from "../timing-overview";
 import { type DurationStats, type MineraExport, numberFormat } from "../types";
 import { TableExport } from "./TableExport";
+import { useRowsShown, WHOLE_LIST } from "./useRowsShown";
 import { activityTable, pathTable } from "../stat-tables";
 
 /** `fileBase` names the workbook ("orders - filtered"); `workingWaits` adds the paths' working-hour waits when the map counts them. */
 export function ActivityTable({ data, fileBase, workingWaits, waitUnit }: { data: MineraExport; fileBase?: string; workingWaits?: ReadonlyMap<string, DurationStats> | null; waitUnit?: string }) {
-  const sorted = [...data.activities].sort((a, b) => b.count - a.count);
+  const sorted = useMemo(() => [...data.activities].sort((a, b) => b.count - a.count), [data.activities]);
+  // Round OP: a log of 77,000 different steps listed them all.
+  const rows = useRowsShown(sorted, WHOLE_LIST, { noun: "activities", text: ({ name }) => name });
   const maxCount = sorted[0]?.count ?? 1;
   // Older exports don't carry the rework statistic; hide the column then.
   const hasRework = sorted.some((activity) => activity.rework_cases !== undefined);
@@ -31,6 +35,7 @@ export function ActivityTable({ data, fileBase, workingWaits, waitUnit }: { data
             tables={() => [activityTable(data), pathTable(data, workingWaits, waitUnit)]} />
         )}
       </div>
+      {rows.find}
       <div className="activity-table-scroll">
       <table className="activity-table">
         <thead>
@@ -56,7 +61,7 @@ export function ActivityTable({ data, fileBase, workingWaits, waitUnit }: { data
           </tr>
         </thead>
         <tbody>
-          {sorted.map((activity) => (
+          {rows.shown.map((activity) => (
             <tr key={activity.name}>
               <td>
                 {activity.name}
@@ -94,6 +99,7 @@ export function ActivityTable({ data, fileBase, workingWaits, waitUnit }: { data
         </tbody>
       </table>
       </div>
+      {rows.more}
     </section>
   );
 }

@@ -12,6 +12,7 @@ import { ownTablesSection, SLIDE_PERIODS, withOwnTables } from "../own-tables-re
 import { useOwnTables } from "../own-tables";
 import { reportDocx } from "../report-docx";
 import { reportPptx } from "../report-pptx";
+import { tooManySteps } from "../finding-help";
 import { pageMap, reportTableSlices, slideMap } from "../report-findings";
 import { keepReportWords, reportWords } from "../report-words";
 import { mapPicture, pictureBytes } from "../report-pictures";
@@ -21,6 +22,7 @@ import type { MineraExport } from "../types";
 import { FarDatesNote } from "./FarDatesNote";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
+import { TooManySteps } from "./TooManySteps";
 import { useReportFindings } from "./useReportFindings";
 import { answerSlices, useCrossTables, useTables } from "./useTables";
 import { eventsOf } from "../lean-cases";
@@ -117,7 +119,8 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const [ownTables] = useOwnTables(shownLogName(data.dataset)), tables = useTables({ data, traces, ready, filtered, wholeId, needed: ownTables.length > 0, steps: ownTables.some(({ count }) => count === "steps") });
   const answers = useCrossTables(tables, ownTables, true), waiting = ownTables.length > 0 && !answers;
   const own = useMemo(() => answers ? ownTablesSection(answers, tables.duration) : null, [answers, tables.duration]);
-  const sections = useMemo(() => findings && !waiting ? withOwnTables(reportSections(findings), own) : null, [findings, waiting, own]);
+  const many = tooManySteps(data);
+  const sections = useMemo(() => findings && !waiting ? withOwnTables(many ? firstSections(findings) : reportSections(findings), own) : null, [findings, many, waiting, own]);
   const written = (from: ReportFindings, all: readonly ReportSection[]): Report => ({
     title: title?.trim() || `${name}: process report`, about: reportAbout(from, shownLogName(data.dataset), new Date()), notes,
     sections: all.filter((section) => !off.has(section.id)),
@@ -183,6 +186,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
       {findings?.far && <FarDatesNote far={findings.far} clock={findings.clock} dateOnly={findings.dateOnly} events={data.event_count} onKeep={onKeepPeriod} busy={busy} />}
       {!ready ? <TraceLoadNote load={load} cases={data.trace_count} />
         : !report && <p className="empty-note" role="status">{begun ? "Writing the rest of the report…" : "Writing the report…"}</p>}
+      {report && many && <TooManySteps data={data} />}
       {(report ?? begun) && <Paper report={(report ?? begun)!} />}
     </>
   );

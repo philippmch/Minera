@@ -119,6 +119,9 @@ export function likelyEnd({ ids, steps: [first] }: Pick<StoppedCases, "ids" | "s
   return first !== undefined && first.cases >= AT_ONE_STEP * ids.length && first.cases >= OFTEN_LAST * (first.cases + first.goOn) ? first : null;
 }
 
+/** Different usual ends up to which it says something that a case stops before one. */
+const MOST_ENDS = 100;
+
 /** Round LM-C164: how many cases come to a step of the usual way, and those that go no further. */
 export interface DropOff { activity: number; name: string; came: number; ids: string[]; }
 
@@ -369,7 +372,8 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   const atStart = side(firsts, starting, beginSteps, before, usualWaits(starting, beginSteps, before), (time) => time - start, start, false);
   yield;
   const length = measure ?? calendarSeconds;
-  const stopped = early.length ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin), usualSteps(ending, lastOnes), lasts, lastOnes, length, farCases, unended, over) : null;
+  // Round OP: "end with “/product/17017” or 36,117 other steps" says nothing: so many ends are names or addresses, not ends.
+  const stopped = early.length && lastOnes.reduce((sum, one) => sum + one, 0) <= MOST_ENDS ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin), usualSteps(ending, lastOnes), lasts, lastOnes, length, farCases, unended, over) : null;
   yield;
   if (stopped) { const along = dropOffs(traces, activities, early, lasts, lastOnes, withStep, unended); if (along) stopped.along = along; }
   yield;

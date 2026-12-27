@@ -26,3 +26,22 @@ export function readsAsMeasure(name: string, numbers: readonly number[]): boolea
   const sorted = [...numbers].sort((a, b) => a - b), at = (share: number) => sorted[Math.floor(share * (sorted.length - 1))];
   return sorted[0] >= 0 && at(0.05) > 0 && at(0.99) >= SKEWED * at(0.5) && at(0.95) >= SKEWED * at(0.05);
 }
+
+/** Who a case is about, by a number. */
+const SOMEBODY = /(^|[^a-z])(?:customer|client|member|account|subscriber|debtor|vendor|supplier|employee|student|kunde|kunden|mitglied|konto|lieferant|cliente|klant)([^a-z]|$)/;
+/** So many different numbers are those of people or things; the counts, ages and levels of one are fewer. */
+const SO_MANY_NUMBERED = 300;
+/** "Order lead time", "Case age (days)", "Orders per customer": of the thing named, but not its number. */
+const OF_IT = /(^|[^a-z])(?:age|time|duration|days?|hours?|minutes?|seconds?|weeks?|months?|years?|per|score|points?|level|rate|ratio|total|sum|count|limit|size|alter|dauer|zeit|tage|stunden|minuten|jahre|anzahl|punkte)([^a-z]|$)/;
+
+/**
+ * Round OP: whether the whole numbers of a column are those of people or things that come back in other cases: a website's
+ * "user_id", a hotline's "Customer number". Only numbers different in nearly every case were taken for ids, and "cases with
+ * user id under 10,000" were said to take shorter.
+ */
+export function numbersOfThings(name: string, numbers: readonly number[]): boolean {
+  const own = name.replace(/^\w+:/u, "");
+  if (numbers.length < SO_MANY_NUMBERED || !(caseNamed(own) || personNamed(own) || subjectNamed(own) || SOMEBODY.test(folded(own))) || measureNamed(own) || OF_IT.test(folded(own))) return false;
+  const sorted = [...numbers].sort((a, b) => a - b), at = (share: number) => sorted[Math.floor(share * (sorted.length - 1))];
+  return sorted[0] >= 0 && at(0.99) < SKEWED * at(0.5);
+}

@@ -93,6 +93,8 @@ import { modelLayouts } from "./model-layouts";
 import { useModels } from "./pending-models";
 import ModelsPending from "./components/ModelsPending";
 import { KeepCommonStepsContext } from "./components/CommonStepsOffer";
+import { TooManySteps } from "./components/TooManySteps";
+import { tooManySteps } from "./finding-help";
 import { Sidebar, type SidebarDataset } from "./components/Sidebar";
 import { CommandPalette, paletteCommands } from "./components/CommandPalette";
 import { PageSections } from "./components/PageSections";
@@ -1928,6 +1930,8 @@ export default function App() {
       })
     : [];
   const shownTab = displayedTab(tab, views.map((item) => item.id));
+  // Round OP: these hold each step beside each other one.
+  const crowded = ["timing", "resources", "rules", "compare"].includes(shownTab) && data !== null && tooManySteps(data);
   const comparingLogs = shownTab === "compare" && comparedNow.by === LOGS;
 
   // Hash routing: every change of tool or view is a history entry, so Back and Forward stay inside the app.
@@ -2669,6 +2673,7 @@ export default function App() {
           <Batches data={data} sourceId={sourceAvailable ? source?.source_id : undefined} wanted={source !== null && batchesFor === source.sha256} onFind={() => setBatchesFor(source?.sha256 ?? null)} busy={mining} />
         </main>
       )}
+      {crowded && <main className="layout-log"><section className="panel reveal"><TooManySteps data={data} /></section></main>}
       {shownTab === "report" && (
         <main className="layout-log">
           {/* Round LM-C65: the map as the Process map view draws it now. */}
@@ -2677,12 +2682,12 @@ export default function App() {
             logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} />
         </main>
       )}
-      {shownTab === "rules" && (
+      {shownTab === "rules" && !crowded && (
         <main className="layout-log">
           <RulesView key={cacheGeneration.current} data={data} logSpan={source?.nearSpan ?? source?.span} busy={mining} onFilterCases={source ? filterCases : undefined} fileBase={tableFileBase} onCompare={compareRule} />
         </main>
       )}
-      {shownTab === "compare" && (
+      {shownTab === "compare" && !crowded && (
         <main className="layout-log">
           <CompareView key={cacheGeneration.current} data={data} filtered={filtersActive} part={partShown} filterWords={filterWords} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onShowReport={() => selectView("report")}
             onOpenOther={source ? (file) => { compareNext.current = true; comparedFrom.current = shownLogName(data.dataset); loadFile(file); } : undefined} onTogether={source ? openTogether : undefined} />
@@ -2693,7 +2698,7 @@ export default function App() {
           <TablesView key={cacheGeneration.current} data={data} filtered={partShown} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onCompareCases={compareCell} onShowReport={() => selectView("report")} />
         </main>
       )}
-      {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
+      {shownTab === "timing" && !crowded && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
         logSpan={source?.nearSpan ?? source?.span} filtered={partShown} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareSince={compareSince} onCompareLate={compareLate} onDropSteps={source ? dropSteps : undefined}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && models.status === "ready" && (
@@ -2721,7 +2726,7 @@ export default function App() {
           />
         </main>
       )}
-      {shownTab === "resources" && (
+      {shownTab === "resources" && !crowded && (
         <main className="layout-log">
           <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} onKeepHandover={source ? keepHandover : undefined} keptHandovers={appliedFilters?.keepHandovers} onKeepTie={source ? keepNetworkTie : undefined} onFilterGroup={source ? filterAttribute : undefined} onKeepCases={source ? keepCasesWhere : undefined}
             onShowOnMap={showOnMap} onShowOverTime={showOverTime} logSpan={source?.nearSpan ?? source?.span} onFilterCases={source ? filterCases : undefined} onCompareHands={compareHands} onChooseColumns={source?.picked && sourceHeader && !source.sample ? () => chooseColumnsAgain(logColumnRoles(sourceHeader, source.options)) : undefined} />

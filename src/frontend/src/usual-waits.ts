@@ -28,7 +28,9 @@ const FEWEST = 30, MOST_VALUES = 12, FAR_LONGER = 2;
 export function* stillUsualSlices({ names, offsets, steps, ends, columns }: FlatCases, stopped: readonly { index: number; step: number; waited: number }[]): Slices<Set<number>> {
   const kinds = [...columns?.values() ?? []].filter(({ tells, label, values }) => tells && values.length <= MOST_VALUES && !saysOutcome(label)), still = new Set<number>();
   if (!stopped.length || !kinds.length) return still;
-  const asked = new Map(stopped.map(({ step }) => [step, { cases: placeList(), waits: numberList() }]));
+  // Round OP: the cases of each step together: they were all looked through for every step, half a minute where cases stop at tens of thousands.
+  const asked = new Map<number, { cases: ReturnType<typeof placeList>; waits: ReturnType<typeof numberList>; at: { index: number; waited: number }[] }>();
+  for (const item of stopped) { const found = asked.get(item.step); if (found) found.at.push(item); else asked.set(item.step, { cases: placeList(), waits: numberList(), at: [item] }); }
   // Round NW: by step in a list: a Map was asked for every event of the log.
   const lists = Array.from({ length: names.length }, (_, step) => asked.get(step) ?? null);
   yield* inChunks(offsets.length - 1, (from, to) => { for (let index = from; index < to; index++) {
@@ -41,10 +43,11 @@ export function* stillUsualSlices({ names, offsets, steps, ends, columns }: Flat
     }
   } });
   const typical = (waits: Float64Array) => placed(waits, Math.ceil(0.5 * waits.length) - 1);
-  for (const [step, found] of asked) {
+  for (const found of asked.values()) {
+    if (found.waits.length < 2 * FEWEST) continue;
     const cases = found.cases.all(), waits = found.waits.all(), room = new Float64Array(waits.length);
     for (const { values, of } of kinds) {
-      const theirs = stopped.filter((item) => item.step === step && !still.has(item.index) && of[item.index] !== NO_VALUE);
+      const theirs = found.at.filter((item) => !still.has(item.index) && of[item.index] !== NO_VALUE);
       for (let value = 0; value < values.length; value++) {
         const mine = theirs.filter(({ index }) => of[index] === value);
         if (!mine.length) continue;

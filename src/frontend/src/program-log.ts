@@ -10,6 +10,7 @@
 // numbers and ids, as the step. The case is the id that most lines share.
 // A web server's access log has no such id: its cases are visits, the pages
 // one visitor opens without half an hour's pause.
+import { pageStep, readPages } from "./page-steps";
 import { csvHeaderNames } from "./app-logic";
 import { jsonPick, jsonPickFile } from "./json-table";
 import { inWords } from "./json-values";
@@ -618,6 +619,21 @@ export async function programLogFile(file: File, sure: boolean, signal?: AbortSi
   return linesTable(file, filled, read, known, sure, signal, source, noted?.kind);
 }
 
+/** Round OP: a site of hundreds of articles is one of "/blog/…" (page-steps.ts), as in a table of clicks; the address stays a column. Null where its pages are few. */
+function pagesFolded(entries: readonly Entry[]): ((entry: Entry) => void) | null {
+  const PAGE = /^(?:[A-Z]+ )?(?=\/)/, rows = new Map<string, number>();
+  for (const { step } of entries) if (PAGE.test(step)) { const page = step.replace(PAGE, ""); rows.set(page, (rows.get(page) ?? 0) + 1); }
+  const read = readPages(rows);
+  if (!read.folded.size) return null;
+  const stepOf = pageStep(read);
+  return (entry) => {
+    const page = entry.step.replace(PAGE, ""), step = page[0] === "/" ? stepOf(page) : page;
+    if (step === page) return;
+    if (!entry.fields.has("address")) entry.fields.set("address", page);
+    entry.step = entry.step.slice(0, entry.step.length - page.length) + step;
+  };
+}
+
 /** A message's words alone: "O-12 received!" says no more than its order and its step. */
 const bare = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 /** The table of a log whose lines `read` understands; null (or, for one that is `sure` a log, an error) where nothing says which belong together. */
@@ -639,6 +655,8 @@ async function linesTable(file: File, filled: readonly string[], read: Reader, k
   }
   if (known.size) entries = sampled();
   const visits = entries.some(({ fields }) => fields.has(VISIT)), names = caseNames(entries), picked = jsonPick(source);
+  const folded = visits ? pagesFolded(entries) : null;
+  if (folded) entries.forEach(folded);
   const by = visits && (picked === undefined || picked === VISITS || !names.includes(picked)) ? null : picked !== undefined && names.includes(picked) ? picked : names.length ? caseBehind(entries, names[0], names) : undefined;
   if (by === undefined) { if (sure) throw new Error(NO_CASE); return null; }
   const links = by === null ? [] : linksTo(entries, by);
@@ -670,6 +688,7 @@ async function linesTable(file: File, filled: readonly string[], read: Reader, k
     const entry = read(line);
     if (entry === null) { continued++; return; }
     if (entry === "aside") { if (!line.startsWith("#")) aside++; return; }
+    folded?.(entry);
     const { fields } = entry;
     let id = by === null ? visitOf(fields.get(VISIT) ?? "", entry.time) : fields.get(by);
     const keys = links.flatMap((name, index) => { const value = fields.get(name); return value ? [`${index}${value}`] : []; });

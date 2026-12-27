@@ -24,7 +24,7 @@ import type { BreakdownFilterRequest } from "../attribute-breakdown";
 import type { Trace } from "../types";
 import { sessionResourceKey, type NetworkTieCases } from "../social-network-options";
 import { Advanced } from "./ui";
-import { endsText, oneOwnerLog, ownerCaseSlices } from "../owner-cases";
+import { endsText, oneOwnerLog, ownerCaseSlices, passedOnCases } from "../owner-cases";
 import { TableExport } from "./TableExport";
 import { handoverTable, resourceTable } from "../stat-tables";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
@@ -96,8 +96,10 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   // Round LM-C146: whose work itself takes longer, where the log says when steps start.
   const slowWork = useSliced(() => traces.length ? longerStepSlices({ traces, breakdowns: [], activities: activityNames, logSpan, measure }) : known(null), [traces, activityNames, logSpan, measure], !(data.event_count >= SLICED_EVENTS));
   // Round LM-C169: where one person has each case, how each one's cases end, and whose go wrong or take long.
-  const oneOwner = oneOwnerLog(network), owned = useSliced(() => oneOwner && traces.length ? ownerCaseSlices({ traces, activities: activityNames, logSpan, measure }, duration) : known(null), [oneOwner, traces, activityNames, logSpan, measure], !(data.event_count >= SLICED_EVENTS));
+  const oneOwner = useMemo(() => oneOwnerLog(network, traces), [network, traces]), owned = useSliced(() => oneOwner && traces.length ? ownerCaseSlices({ traces, activities: activityNames, logSpan, measure }, duration) : known(null), [oneOwner, traces, activityNames, logSpan, measure], !(data.event_count >= SLICED_EVENTS));
   const ends = owned?.ends ?? null;
+  // Round OP: people take over from each other, with a step between them that names nobody.
+  const passedOn = useMemo(() => network?.handovers?.every(({ source, target }) => source === target) ? passedOnCases(traces) : 0, [network, traces]);
   const [order, setOrder] = useState<"events" | "cases" | "time" | "waits">("events");
   const byEvents = useMemo(() => (network?.resources ?? []).map((resource, id) => ({ ...resource, id })).sort((a, b) => b.event_count - a.event_count), [network]);
   const maxEvents = byEvents[0]?.event_count ?? 1;
@@ -239,7 +241,8 @@ export function Resources({ data, available = false, mining = false, fileBase, o
         {handoverRows.find}
         {shownHandovers.length === 0 ? (
           <div className="model-empty">
-            {oneOwner ? "Each case stays with one person from start to end, so nothing is handed over." : "No handovers — every case stays with a single resource."}
+            {oneOwner ? "Each case stays with one person from start to end, so nothing is handed over."
+              : passedOn > 0 ? `${numberFormat.format(passedOn)} ${passedOn === 1 ? "case has" : "cases have"} more than one person, but always with a step in between that names nobody. Only steps that follow each other directly count as a handover.` : "No handovers — every case stays with a single resource."}
           </div>
         ) : (
           <div className="activity-table-scroll"><table className="activity-table">

@@ -17502,6 +17502,38 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OP, the hundred-fourteenth usability round: a website's clicks open with the kinds of its pages as steps, whatever many addresses there are, a log with too many different steps says so instead of taking the browser tab with it, and numbers of customers and calls passed on are no longer read wrongly
+(big logs/speed/memory line, on LM-C233). C++ and frontend.
+
+Five new kinds of big logs, every view opened on three of them: a website's clicks (1.4 million, 77,131 different addresses), a web server's log (1.46 million lines, 353 MB), a program's log (835,125 lines), a hotline's calls (1.47 million steps with start and end, 2,000 agents), parcel scans (2.16 million). In Chrome with the real server, four cores, one run each; "before" is OO's app:
+
+| | before | now |
+|---|---|---|
+| website clicks: the log opened as it stands | "the server ran out of memory" | cases listed after 8.8 s, 12 steps, all of "In short" after 16 s |
+| the same with the addresses themselves chosen as steps (77,131) | the same | cases listed after 24 s, the server takes 2.2 GB; "In short" gives its first lines and says why there are no more; Report after 8 s, Process map, Behavior, Timeline, Query, Tables and Clustering open after 4 to 5 s; stops of up to 1.9 s while the cases come in |
+
+The other four opened as before: cases listed after 7.9 s (parcels), 10.1 s (program), 10.3 s (calls), 14.2 s (web server). Most views answer within 2.5 s, Clustering within 4.
+
+**How.**
+- *Page addresses as steps* (`page-steps.ts`, used by `csv-step-texts.ts`). A web server's own log had the ids and the query left out of its addresses since round LM-C79; a table's column of addresses is read so now too, as a column "page_url (step)" beside the addresses, which the picker says and proposes. Where more than 60 kinds of pages are left, the place with the most pages side by side becomes one step ("/blog/…") until they fit; at the top, pages with half a percent of the rows keep their names. "index.php?route=checkout/cart" goes by its key where the site is one script. The web server's log takes many pages side by side together in the same way, with the address in a column of its own (`pagesFolded`).
+- *What follows what* (`eventually_follows.cpp`, `PairCounts`). A counter for every pair of activities needed 45 GB for 77,131 of them. Above 4,096 activities only the pairs that occur are counted.
+- *Too many different steps* (`tooManySteps` in `finding-help.ts`, more than 5,000). What stands out holds each step beside each other one; on 77,131 the helper threads took 8 GB and Chrome closed the tab 10 to 20 s after the cases were listed. It is not looked for there, neither by the page nor ahead by the helpers (`askAhead`). "In short" and the report keep what needs no such comparison; Timing, Resources, Rules and Compare give way to a line that says why, with the button "Keep the 50 most common steps" (`TooManySteps.tsx`). With 7,226 steps, before there was a limit, "In short" took 39 s with one stop of 8 s.
+- *Many steps, below that limit too.* Whether a case still runs as usual was asked by going through all stopped cases for each of them (33 of 48 s of "In short" on 77,131 steps); they are put together by step once (`stillUsualSlices`), with the same answers on 61 made-up logs. The matrix of what follows what is built only for the steps it shows, the list of activities shows 300 and has a find field, and the report's map looks only at paths among its own steps (25 -> 9 s).
+
+**Answers that differ.**
+- *Logs of more than 5,000 different steps* as said above. *More than 100 usual last steps:* no word on cases that stop early ("40,912 cases end with “/product/17017” or 36117 other steps").
+- *Waits between steps.* A value read on a step, or of a case, is held against the cases that have one there (OO did so for whole cases): "assignee “Ines Schulz” on “In Review”: typically 19 hours, the other cases 16" compared those with an assignee with those without. The line says so, and the table has a column "Compared with".
+- *Numbers of people and things that come back.* "Since Mar 2024 cases with user id under 10,000 typically spend 42 seconds…": a whole number was an id only if (nearly) every case had another one. A column named for a person, a customer or a case, with 300 different whole numbers or more that do not lie as amounts do, is no longer put into ranges (`numbersOfThings` in `measures.ts`; also for the reasons at a decision).
+- *Calls passed on.* Resources said of the hotline "Each case stays with one person from start to end", though 34,820 calls have two agents: the queue between them names nobody, and a handover is counted between two steps in a row that name somebody. The count stays; the sentence now tells of these cases, and the views for logs with one person a case (LM-C169) are kept for those (`passedOnCases`).
+- *A web server's log* with more than 60 kinds of pages has fewer steps.
+
+Checked: ctest 930 of 930 and vitest 14,943 of 14,943, both with LM-C233; the replay of 2,673 recorded answers unchanged on the same C++ of this round with LM-C232. In Chrome: the new sentences on the clicks and the calls; every view of the 77,131 addresses, one after another; "Keep the 50 most common steps" there gives 50 steps after 4 s, with all of "In short".
+
+Tests: `test_review_op.cpp` (pairs above and below 4,096 activities against those counted here, both ways of telling what is later), `usability-op.test.ts`.
+Harness: `round-op.tgz` (README.op; generator of the five logs, opening a log with another step column, profiles of the helper threads, a guard for the memory).
+
+Leads for OQ, biggest first: just below the limit "In short" is slow and stops the page (1.4 million clicks with 3,525 different steps: 35 s, one stop of 6.6 s and one of 2.9; profile it with vprof.js, or lower the limit); handovers over a step that names nobody are not counted, so a hotline's transfers show nowhere as a network; a step named "Waiting" with start and end counts as work ("100% is work on them and 0% waiting"); Clustering 2.8 to 4 s, Query 1.5 to 2.3 s on these logs. OO's leads stand: `fileWithFirstStages` goes through a change history twice more on the page (about 1.3 s); databases take 4 to 7 s on the page's thread; "In short" 6 to 9 s after the cases of 1.7 million events; and ON's: production orders 20 s until the cases are listed, Event streams' check stops the page for 1.1 to 2.2 s.
+
 Round OO, the hundred-thirteenth usability round: big files that are no plain list of events open sooner and leave the page free meanwhile, and a value is no longer told as slow only because most cases have none
 (big logs/speed/memory line, on LM-C230). Frontend only.
 

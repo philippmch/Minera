@@ -225,7 +225,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   rest ??= yield* others();
   const { people, hands, changes } = differences.further.changes ? differences.further : yield* foundOf({ ...byPeople, changes: rest.changes }, asked);
   return {
-    ...first, ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], ownerEnds: oneOwnerLog(data.resources) ? (yield* ownerEndSlices(asked)).ends : null,
+    ...first, ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], oneOwner: oneOwnerLog(data.resources, traces), ownerEnds: oneOwnerLog(data.resources, traces) ? (yield* ownerEndSlices(asked)).ends : null,
     ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
     repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
   };
