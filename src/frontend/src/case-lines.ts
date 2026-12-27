@@ -8,6 +8,7 @@
 import { suggestCsvColumns } from "./app-logic";
 import { tableDates } from "./csv-milestones";
 import type { ParsedTable } from "./lookup-join";
+import { wholly, type Slices } from "./slices";
 
 /** Amounts that add up over a case's lines; what one piece costs, a rate or a rating does not. */
 const ADDS_UP = /(^|[^a-z])(amount|price|cost|costs|value|total|sum|subtotal|quantity|qty|freight|shipping|fee|fees|tax|vat|discount|net|gross|betrag|preis|kosten|summe|menge|wert|netto|brutto|montant|prix|importe|precio|cantidad|bedrag|aantal)([^a-z]|$)/;
@@ -16,6 +17,8 @@ const EACH = /unit|each|einzel|(^|[^a-z])(per|pro|je|rate|satz|percent|prozent|p
 const HOW_MANY = /(^|[^a-z])(quantity|qty|menge|anzahl|quantite|cantidad|aantal|pieces|units)([^a-z]|$)/;
 const PRICE = /(^|[^a-z])(price|cost|preis|prix|precio)([^a-z]|$)/, OF_LINE = /(^|[^a-z])(total|line|sum|subtotal|gesamt|extended|net|gross)([^a-z]|$)/;
 const NUMBER = /^-?\d+(\.\d+)?$/;
+/** Steps put together before the page gets a turn. */
+const GROUPS_AT_ONCE = 5000;
 /** Values of one case listed at most. */
 const MOST_LISTED = 20;
 
@@ -32,19 +35,22 @@ export const holdsLines = (table: ParsedTable): boolean => !table.records && tab
  * The table with one row for each value of its column `key`. Round LM-C132: `same` are columns the rows of a key have alike,
  * which stay as they are; with them, an amount that is the same on all rows of each key (an order's total) is not added up.
  */
-export function gatheredLines(table: ParsedTable, key: number, same?: ReadonlySet<number>): ParsedTable {
+export const gatheredLines = (table: ParsedTable, key: number, same?: ReadonlySet<number>): ParsedTable => wholly(gatheredLineSlices(table, key, same));
+/** The same in slices (round OV): the 97,000 inspections of a city's 238,000 violations held the page for two seconds. */
+export function* gatheredLineSlices(table: ParsedTable, key: number, same?: ReadonlySet<number>): Slices<ParsedTable> {
   const byId = new Map<string, string[][]>();
   for (const row of table.rows) { const id = (row[key] ?? "").trim(); if (!id) continue; const rows = byId.get(id); if (rows) rows.push(row); else byId.set(id, [row]); }
   const groups = [...byId], valuesOf = (rows: readonly string[][], index: number) => rows.map((row) => (row[index] ?? "").trim()).filter(Boolean);
   const many = table.names.some((name) => HOW_MANY.test(words(name)));
   const adds = (name: string) => ADDS_UP.test(name) && !EACH.test(name) && !(many && PRICE.test(name) && !OF_LINE.test(name));
-  const kinds = table.names.map((name, index): "key" | "sum" | "list" | "none" => {
+  const kindOf = function* (name: string, index: number): Slices<"key" | "sum" | "list" | "none"> {
     if (index === key) return "key";
     if (same?.has(index)) return "list";
     // The line's own id.
     if (/^(id|key|uuid|guid|row_?(id|no))$/i.test(name.trim())) return "none";
-    let numbers = true, counted = true, several = false, alike = same !== undefined;
+    let numbers = true, counted = true, several = false, alike = same !== undefined, done = 0;
     for (const [, rows] of groups) {
+      if (++done % GROUPS_AT_ONCE === 0) yield;
       const values = valuesOf(rows, index);
       if (numbers && !values.every((value) => NUMBER.test(value))) numbers = false;
       if (values.length > 1) several = true;
@@ -56,9 +62,10 @@ export function gatheredLines(table: ParsedTable, key: number, same?: ReadonlySe
     // 1, 2, 3 (or 10, 20, 30) in every case: the line's number.
     if (counted && several) return "none";
     return adds(words(name)) && !(alike && several) ? "sum" : "list";
-  });
+  }, kinds: Array<"key" | "sum" | "list" | "none"> = [];
+  for (const [index, name] of table.names.entries()) kinds.push(yield* kindOf(name, index));
   const counts = `${said(table.name) || "lines"} (count)`;
-  const rows = groups.map(([id, own]) => [...table.names.flatMap((_, index) => {
+  const rowOf = ([id, own]: [string, string[][]]) => [...table.names.flatMap((_, index) => {
     const kind = kinds[index];
     if (kind === "none") return [];
     if (kind === "key") return [id];
@@ -66,7 +73,8 @@ export function gatheredLines(table: ParsedTable, key: number, same?: ReadonlySe
     if (kind === "sum") return [values.length ? String(Number(values.reduce((sum, value) => sum + Number(value), 0).toFixed(6))) : ""];
     const once = [...new Set(values)];
     return [once.length > MOST_LISTED ? `${once.slice(0, MOST_LISTED).join(", ")} …` : once.join(", ")];
-  }), String(own.length)]);
+  }), String(own.length)], rows: string[][] = [];
+  for (const group of groups) { rows.push(rowOf(group)); if (rows.length % GROUPS_AT_ONCE === 0) yield; }
   const names = [...table.names.flatMap((name, index) => kinds[index] === "none" ? [] : [kinds[index] === "sum" ? `${name} (total)` : name]), counts];
   return { name: table.name, names, rows, lines: table.rows.length, ...(table.through ? { through: table.through } : {}) };
 }

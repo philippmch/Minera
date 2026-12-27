@@ -1,7 +1,7 @@
 // Round NH: what a helper thread of finding-help.ts does: it reads the log's cases as the page does, and works out what it
 // is asked by the page's own functions.
 // Round NS: it holds the cases as numbers (lean-cases.ts).
-import { attributeBreakdownSlices, columnsSent, columnsToSend, countedColumns, takeColumns, type SentColumns } from "./attribute-breakdown";
+import { attributeBreakdownSlices, columnsSent, columnsToSend, countedColumns, halfOfColumnsSlices, takeColumns, type SentColumns } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
 import { amountsOfLogSlices, chosenAmount, picksGiven, type AmountPick } from "./case-amounts";
 import { growingWaitSlices } from "./growing-waits";
@@ -36,13 +36,16 @@ import { workingSchedule, type WorkingSchedule } from "./working-hours";
 interface Prepared { asked: Omit<FindingsAsked, "breakdowns">; clock: LogClock; schedule: WorkingSchedule | null; picks: readonly AmountPick[]; }
 
 /** The columns with the picked amount added up for each value, as the Event log shows them: whoever does not ask for it is told the same of the cases. */
-function* columnsOf({ asked: { traces, activities, measure }, picks }: Prepared) { return yield* attributeBreakdownSlices(traces, { measure, amounts: chosenAmount(yield* amountsOfLogSlices(traces, activities), picks)?.values }); }
+function* columnsOf(prepared: Prepared) { return yield* attributeBreakdownSlices(prepared.asked.traces, yield* countedHow(prepared)); }
+function* countedHow({ asked: { traces, activities, measure }, picks }: Prepared) { return { measure, amounts: chosenAmount(yield* amountsOfLogSlices(traces, activities), picks)?.values }; }
 function* byColumns<T>(prepared: Prepared, find: (asked: FindingsAsked) => Slices<T>): Slices<T> { return yield* find({ ...prepared.asked, breakdowns: countedColumns(prepared.asked.traces, prepared.asked.measure!) ?? (yield* columnsOf(prepared)) }); }
 const casesOf = ({ asked: { traces, activities, logSpan } }: Prepared) => logCasesSlices(traces, activities, logSpan?.[1] ?? null);
 
 const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   * cases({ asked: { traces, activities } }) { yield* casesOfLogSlices(traces, activities); return null; },
   * columns(prepared) { return columnsToSend(prepared.asked.traces, yield* columnsOf(prepared)); },
+  * columns1(prepared) { return yield* halfOfColumnsSlices(prepared.asked.traces, yield* countedHow(prepared), 0); },
+  * columns2(prepared) { return yield* halfOfColumnsSlices(prepared.asked.traces, yield* countedHow(prepared), 1); },
   longer: (prepared) => byColumns(prepared, longerCaseSlices),
   waits: (prepared) => byColumns(prepared, longerWaitSlices),
   outcomes: (prepared) => byColumns(prepared, outcomeSlices),

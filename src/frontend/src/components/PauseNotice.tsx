@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { ActivityStat, MineraExport, Trace } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { EACH_DAY, newCaseText, PAUSES } from "../csv-visits";
+import { EACH_DAY, newCaseText, pausesOffered } from "../csv-visits";
 import { burstSlices, casesKeptWhole, keepCasesWhole, pauseCounts, type PauseCounts } from "../log-pauses";
 import { roundSlices, type Rounds } from "../log-rounds";
 import { helpedByCases } from "../finding-help";
@@ -14,11 +14,11 @@ const casesText = (count: number) => `${count.toLocaleString("en-US")} case${cou
 /** What the menu holds for a step that begins a round, beside the minutes of a pause. */
 const ROUND = "round ", OFFERED = 8;
 
-function PauseOptions({ counts, never }: { counts: PauseCounts | null; never?: string }) {
+function PauseOptions({ counts, never, chosen }: { counts: PauseCounts | null; never?: string; chosen: string }) {
   const made = (count: number | undefined) => count === undefined ? "" : ` (${casesText(count)})`;
   return <>
     {never !== undefined && <option value="">{never}{made(counts?.whole)}</option>}
-    {PAUSES.map((minutes) => <option key={minutes} value={minutes}>{newCaseText(minutes)}{made(counts?.cases.get(minutes))}</option>)}
+    {pausesOffered(counts?.cases, counts?.whole, chosen === "" ? undefined : Number(chosen)).map((minutes) => <option key={minutes} value={minutes}>{newCaseText(minutes)}{made(counts?.cases.get(minutes))}</option>)}
     <option value={EACH_DAY}>{newCaseText(EACH_DAY)}{made(counts?.cases.get(EACH_DAY))}</option>
   </>;
 }
@@ -45,7 +45,7 @@ export function PauseSelect({ data, pause, of, filtered = false, onApply, onRoun
       <label>A new case starts{" "}
         <select value={chosen} onChange={(event) => setChosen(event.target.value)}>
           {onRounds && !filtered && rounds && <RoundOptions rounds={rounds} names={data.activities} />}
-          <PauseOptions counts={filtered || !traces.length ? null : counts} never={of === null ? undefined : of === undefined ? "never: the cases of the file" : `never: all events of one ${of} are a case`} />
+          <PauseOptions counts={filtered || !traces.length ? null : counts} never={of === null ? undefined : of === undefined ? "never: the cases of the file" : `never: all events of one ${of} are a case`} chosen={chosen} />
         </select>
       </label>
       {chosen !== String(pause) && <button type="button" className="lifecycle-steps-action" onClick={apply}>Read again</button>}
@@ -93,7 +93,7 @@ export function BurstsNotice({ data, of, log, split = false, onApply, onRounds }
         <label className="pause-select">A new case starts{" "}
           <select value={picked} onChange={(event) => setChosen(event.target.value)}>
             {rounds && <RoundOptions rounds={rounds} names={names} />}
-            {bursts && <PauseOptions counts={bursts} />}
+            {bursts && <PauseOptions counts={bursts} chosen={picked} />}
           </select>
         </label>
         <button type="button" className="lifecycle-steps-action" onClick={() => { if (picked.startsWith(ROUND)) onRounds(names[Number(picked.slice(ROUND.length))].name); else onApply(Number(picked)); }}>Split the cases</button>

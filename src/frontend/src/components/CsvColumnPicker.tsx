@@ -50,7 +50,7 @@ import {dateStepColumns, daysOfRows, fileWithMilestoneSteps, fileWithNumberedSte
 import {caseBesideText, fileWithJoinedCase, guessedCaseBeside, MOST_BESIDE} from "../csv-case-join";
 import {versionAuthor, versionTime} from "../record-versions";
 import {EACH_ROW, filledInBy, fileWithRowNumbers, measuresOnly, rowColumnOf} from "../csv-each-row";
-import {casesByPause, comesBack, EACH_DAY, fileWithVisits, guessedVisits, likelyPause, newCaseText, PAUSES, READ_AHEAD, readComings, WHOLE_TABLE} from "../csv-visits";
+import {casesByPause, comesBack, EACH_DAY, fileWithVisits, guessedVisits, likelyPause, newCaseText, PAUSES, pausesOffered, READ_AHEAD, readComings, WHOLE_TABLE} from "../csv-visits";
 import {columnNamesProblem, fileWithColumnNames, numberedColumns} from "../csv-headerless";
 import {stepPairs} from "../csv-step-pairs";
 import {columnDurationUnits, fileWithStepDurations, stepDurationColumns, stepDurationText, type StepDurationChoice} from "../csv-step-duration";
@@ -752,7 +752,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
         {role.key === "caseColumn" && askPause && <label className="filters-field csv-new-case"><span>A new case starts</span>
         <select value={pause ?? ""} onChange={event => pickPause(event.target.value)}>
           {whole ? pause === undefined && <option value="">Choose a pause</option> : <option value="">never: all events of one {owner} are a case{counted ? ` (${casesText(counted.owners)})` : ""}</option>}
-          {PAUSES.map(minutes => <option key={minutes} value={minutes}>{newCaseText(minutes)}{counted ? ` (${casesText(counted.cases.get(minutes) ?? 0)})` : ""}</option>)}
+          {pausesOffered(counted?.cases, whole ? undefined : counted?.owners, pause).map(minutes => <option key={minutes} value={minutes}>{newCaseText(minutes)}{counted ? ` (${casesText(counted.cases.get(minutes) ?? 0)})` : ""}</option>)}
           <option value={EACH_DAY}>{newCaseText(EACH_DAY)}{counted ? ` (${casesText(counted.cases.get(EACH_DAY) ?? 0)})` : ""}</option>
         </select><small>for events of people, machines or visitors who come back{counted?.likely && pause === undefined ? `; here they pause ${newCaseText(counted.likely).replace(/^after /, "").replace(/ without an event$/, "")} or longer between two bursts` : ""}</small></label>}</Fragment>)}
       {stepsFromStatuses && statuses && <div className="filters-field csv-milestone-steps"><span>Steps from</span>

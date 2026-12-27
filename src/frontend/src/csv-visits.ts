@@ -175,6 +175,17 @@ export function pauseStarts(group: Comings["groups"][number], pause: number): nu
 export const casesByPause = ({ groups }: Comings, pause: number): number => groups.reduce((sum, group) => sum + pauseStarts(group, pause).length, 0);
 
 /**
+ * Round OV: the pauses worth offering: of those that make as many cases as a shorter one, as "with each day" or as no pause
+ * at all, only one is named. A log whose times are days listed ten pauses of minutes and hours, each with the same 95,510
+ * cases. `chosen` stays in the list; without counts all are offered.
+ */
+export function pausesOffered(cases: ReadonlyMap<number, number> | null | undefined, whole: number | undefined, chosen?: number): number[] {
+  if (!cases) return [...PAUSES];
+  const told = new Set([whole, cases.get(EACH_DAY)]);
+  return PAUSES.filter((pause) => { const made = cases.get(pause), again = told.has(made); told.add(made); return !again || pause === chosen; });
+}
+
+/**
  * The pause that parts the bursts: hardly any pause is about that long, many are shorter and some longer. Null where the
  * pauses are of every length, or where nobody comes back and does the same again.
  */

@@ -50,6 +50,8 @@ export interface ValueChange {
   origins?: readonly ChangeOrigin[];
   periods: readonly { name: string; cases: number; median: number; usable: boolean }[];
   at: number;
+  /** Round OV: told by when the wait began (waits-began.ts); `at` and `periods` are of that then, and this is the period the cases started in that it was found by. */
+  started?: { at: number; name: string };
 }
 
 /** Standard errors a change of all cases and one of a part must have at least, as for shares; findings about times and about the amount at most. */
@@ -75,9 +77,9 @@ const ALSO = 2;
 const HALF = 0.5, NEARLY_ALL = 0.02;
 
 /** The middle ones are worth telling: a tenth apart, and a minute for times. */
-const tells = (value: CaseValue, [before, since]: readonly [number, number]) => Math.abs(since - before) >= Math.max(value.kind === "time" ? Math.min(60, 0.2 * Math.abs(before)) : 0, 0.1 * Math.abs(before)) && since !== before;
+export const tells = (value: CaseValue, [before, since]: readonly [number, number]) => Math.abs(since - before) >= Math.max(value.kind === "time" ? Math.min(60, 0.2 * Math.abs(before)) : 0, 0.1 * Math.abs(before)) && since !== before;
 /** Ranks (0 to 1) this far apart on average. */
-const wide = (before: number, since: number) => Math.abs(since - before) >= 0.03;
+export const wide = (before: number, since: number) => Math.abs(since - before) >= 0.03;
 
 /** Each case's numbers one after the other: case `c` has `which[at]` with `numbers[at]`, `ranks[at]` among all of them, for `at` from until[c] to until[c + 1]. */
 interface Numbers { values: readonly CaseValue[]; until: Int32Array; which: Int32Array; numbers: Float64Array; ranks: Float64Array; /** Whether a case still running may yet change them. */ grow: boolean;

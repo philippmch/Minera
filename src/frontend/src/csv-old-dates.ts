@@ -5,6 +5,7 @@
 // year 1 on, Epic leaves the colon out of "9/28/2025 1431", and in Thailand the year is 2568. None of these columns was
 // known as a time, or the log opened in the year 2568; the columns are now written as dates before anything else reads them.
 // Round OU: nor were months alone ("022024", "202402", "Feb 2024"), as lenders' and controllers' monthly tables have them.
+// Round OV: nor terms, quarters and weeks ("Fall 2024", "WS 2024/25", "Q3 2024", "2024-W35"), as universities and planners have them.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { looksLikeDate } from "./csv-column-guess";
 import { fileRewrittenInPieces, looksLikeDateOnly } from "./csv-date-time";
@@ -13,7 +14,7 @@ import { spanName } from "./csv-durations";
 import { localDates, persianDate, type LocalDates } from "./local-dates";
 import { looksLikeLooseTime, monthOf } from "./loose-times";
 
-export type OldDate = "century" | "julian" | "filetime" | "ticks" | "no-colon" | "buddhist" | "clock" | "persian" | "time-first" | "local" | "marked" | "month" | "other-month";
+export type OldDate = "century" | "julian" | "filetime" | "ticks" | "no-colon" | "buddhist" | "clock" | "persian" | "time-first" | "local" | "marked" | "month" | "other-month" | "term";
 export interface OldDateColumn { at: number; kind: OldDate; /** Round LM-C131: of "local", the language and how it is read. */ local?: LocalDates }
 
 const DATE_NAME = /dat(?:e|um|a)?s?(?:[^a-z]|$)|date|datum|fecha|dato(?:[^a-z]|$)|(?:^|[^a-z])(?:dt|day|tag)(?:[^a-z]|$)|(?:upmj|trdj|dgj|drqj|addj|ivd)$/i;
@@ -24,6 +25,29 @@ const ID_NAME = /(?:^|[^a-z])(?:id|key|no|nr|number)$|[a-z]I[Dd]$/;
 
 /** Round OU: which month a row is of. */
 const MONTH_NAME = /(?:^|[^a-z])(?:month|period|monat|periode|berichtsmonat|mois|mes|mese|maand|as ?of|ym|yyyymm|mmyyyy)(?:[^a-z]|$)|year ?month|month ?(?:year|end)|monthly/;
+
+/** Round OV: a term, a quarter or a week, the year last or first; and the term somebody began in or is to finish by, which is not when a row is of. */
+const SEASONS: readonly [RegExp, number][] = [[/^(?:winter|wi)$/, 1], [/^(?:spring|spr|sp)$/, 3], [/^(?:summer|sum|su)(?: ?(?:1|i|a|session))?$/, 6], [/^(?:summer|sum|su) ?(?:2|ii|b)$/, 7], [/^(?:fall|fa|autumn|aut|au|michaelmas)$/, 9], [/^(?:hilary|lent)$/, 1], [/^(?:trinity|easter)$/, 4]];
+const TERM_OF_CASE = /admi[ts]|cohort|catalog|enter|entry|start|begin|first|matric|graduat|expected|planned|target|last/;
+/** Round OV: "WS 2024/25" begins in October 2024 and "SS 2025" in April, "HS24" and "FS25" of Switzerland in September and February. */
+const GERMAN_TERMS: Record<string, number> = { ws: 10, wise: 10, wintersemester: 10, ss: 4, sose: 4, sommersemester: 4, hs: 9, herbstsemester: 9, fs: 2, "frühjahrssemester": 2, "frühlingssemester": 2 };
+const fullYear = (text: string) => Number(text) + (text.length === 2 ? 2000 : 0);
+function firstOfTerm(value: string): string | null {
+  const text = value.trim().toLowerCase().replace(/[\s_]+/g, " ");
+  const quarter = /^(?:q([1-4])[ /'-]*((?:19|20)\d\d)|((?:19|20)\d\d)[ /-]*q([1-4]))$/.exec(text);
+  if (quarter) return day(Number(quarter[2] ?? quarter[3]), 3 * Number(quarter[1] ?? quarter[4]) - 2, 1);
+  const week = /^(?:((?:19|20)\d\d)[ -]?(?:w|kw|wk|week)[ -]?(\d{1,2})|(?:w|kw|wk|week)[ -]?(\d{1,2})[ /-]+((?:19|20)\d\d))$/.exec(text);
+  if (week) {
+    // The first week of a year is the one its 4th of January is in; it begins on a Monday.
+    const year = Number(week[1] ?? week[4]), of = Number(week[2] ?? week[3]), fourth = new Date(Date.UTC(year, 0, 4)), weekday = (fourth.getUTCDay() + 6) % 7;
+    return of < 1 || of > 53 ? null : new Date(Date.UTC(year, 0, 4 - weekday + 7 * (of - 1))).toISOString().slice(0, 10);
+  }
+  const german = /^(\p{L}+)[ .-]*((?:19|20)?\d\d)(?:[/-](?:19|20)?\d\d)?$/u.exec(text), begins = german && Object.hasOwn(GERMAN_TERMS, german[1]) ? GERMAN_TERMS[german[1]] : undefined;
+  if (german && begins) return day(fullYear(german[2]), begins, 1);
+  const last = /^(\p{L}+(?: ?(?:session|[12ab]|ii?))?)(?: (?:term|semester|quarter))?,?[ '/-]*((?:19|20)\d\d|(?<=')\d\d)$/u.exec(text), first = last ? null : /^((?:19|20)\d\d)[ /-]*(\p{L}+(?: ?(?:session|[12ab]|ii?))?)(?: (?:term|semester|quarter))?$/u.exec(text);
+  const name = last?.[1] ?? first?.[2], month = name === undefined ? undefined : SEASONS.find(([season]) => season.test(name))?.[1];
+  return month === undefined ? null : day(fullYear(last?.[2] ?? first![1]), month, 1);
+}
 
 const spacedName = (name: string) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
 
@@ -69,6 +93,7 @@ const READ: Record<Exclude<OldDate, "local">, (value: string) => string | null> 
   persian: persianDate,
   month: firstOfMonth,
   "other-month": (value) => firstOfMonth(value)?.slice(0, 7) ?? null,
+  term: firstOfTerm,
   // Round LM-C133: "08:57:29 CET 2025-03-03", as Automation Anywhere's audit log has it.
   "time-first": (value) => { const found = /^(\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?: ?[AP]M)?)(?: ([A-Z]{3,5}|[+-]\d\d:?\d\d))?,? (\d{4}-\d\d?-\d\d?|\d\d?([/.-])\d\d?\4\d{4})$/i.exec(value); return found && `${found[3]} ${found[1]}${found[2] ? ` ${found[2]}` : ""}`; },
   // Round LM-C135: "03-Mar-25 A", as Primavera marks the dates that are no longer a plan, and "03-Mar-25*" one that is held.
@@ -121,6 +146,11 @@ export function oldDateColumns(names: readonly string[], rows: readonly (readonl
       return at !== months[0].at && !SPAN_NAME.test(name) && !ID_NAME.test(name) && (DATE_NAME.test(name) || MONTH_NAME.test(spacedName(name))) && values.length > 0 && values.every((value) => READ.month(value) !== null) ? [{ at, kind: "other-month" }] : [];
     })];
   }
+  // Round OV: a term, a quarter or a week the same way. The one its name says it of, not the term each student came in.
+  if (!all.length && !names.some((_, at) => cells[at].length >= rows.length * 0.2 && most(cells[at], looksLikeDate))) {
+    const terms = names.flatMap((_, at) => cells[at].length >= rows.length * 0.9 && new Set(cells[at]).size > 1 && most(cells[at], (value) => READ.term(value) !== null) ? [at] : []);
+    if (terms.length) return [{ at: terms.find((at) => !TERM_OF_CASE.test(spacedName(names[at]))) ?? terms[0], kind: "term" }];
+  }
   const days = all.some(({ kind }) => kind === "century" || kind === "julian") || names.some((_, at) => most(cells[at], (value) => looksLikeDateOnly(midnightDay(value) ?? value)));
   if (!days) return all;
   // "80512" for twelve past eight: a clock that lost its zero. Four digits at most are hours and minutes, which csv-day-clocks reads.
@@ -169,6 +199,7 @@ const HOW: Record<OldDate, string> = {
   local: "dates",
   month: "months, each read as its first day",
   "other-month": "months",
+  term: "terms, quarters or weeks, each read as its first day",
 };
 /** What is said of a table read so, or null. */
 export function oldDatesText(file: File | null | undefined): string | null {

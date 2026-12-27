@@ -7,13 +7,14 @@
 // A finding keeps its one function (log-findings.ts and others): `helped` only says who runs it. Without helpers (a
 // small log, few cores, little memory, a file opened with its cases in it, a thread that breaks) the page does it all.
 // Round NS: they hold the cases as numbers (lean-cases.ts), so that a log of any size has both of them.
+import { joinedHalves, type HalfOfColumns } from "./attribute-breakdown";
 import { amountPicks, type AmountPick } from "./case-amounts";
 import { logClock, sameClock, type LogClock } from "./log-clock";
 import { shownEndMarks } from "./end-marks";
 import { shownTimeColumns, type TimeColumns } from "./time-columns";
 import type { ColumnCount } from "./event-codes";
 import { calendarSeconds } from "./calendar-seconds";
-import { neededNow, type Slices } from "./slices";
+import { inSlices, neededNow, type Slices } from "./slices";
 import type { HelperThread } from "./table-work";
 import type { Measure } from "./timing-overview";
 import type { Trace } from "./types";
@@ -22,7 +23,8 @@ import { measuredBy, workingHours, workingSchedule, type WorkingNow } from "./wo
 /** What the notices above the Event log look for (each notice's own function): it depends on the cases alone. */
 export type CasesJob = "snapshots" | "repeats" | "looks" | "unordered" | "bursts" | "rounds";
 /** Findings a helper can work out (`cases`: nothing yet, but what the others begin with); each with what it says in log-findings.ts, week-times.ts, late-outcomes.ts, resource-work.ts and resource-waits.ts. */
-export type FindingJob = "cases" | "columns" | "longer" | "through" | "waits" | "outcomes" | "combined" | "numbers" | "steps" | "week" | "late" | "queues" | "growing" | "people" | "hands" | "changes" | CasesJob;
+/** Round OV: "columns1" and "columns2" are the halves of "columns". */
+export type FindingJob = "cases" | "columns" | "columns1" | "columns2" | "longer" | "through" | "waits" | "outcomes" | "combined" | "numbers" | "steps" | "week" | "late" | "queues" | "growing" | "people" | "hands" | "changes" | CasesJob;
 
 /** What a finding depends on besides the cases, as it can be sent. */
 export interface FindingSettings {
@@ -78,14 +80,16 @@ interface Ask { job: FindingJob; settings: number; answer: { value: unknown } | 
 interface Helper { thread: HelperThread; doing: { number: number; ask: Ask } | null; told: Set<number>; columns: Set<number>; }
 
 const BY_CASES: readonly FindingJob[] = ["snapshots", "repeats", "looks", "unordered", "bursts", "rounds"];
+/** Round OV: a log of this many events has its columns counted in two halves, by two helpers at once (halfOfColumnsSlices); a smaller one is done before that is worth its messages. */
+const HALVED = 300_000, HALVES: readonly FindingJob[] = ["columns1", "columns2"];
 /** What each helper does first; one without work takes the other's. Round NL: how long the steps take comes after what needs no columns: with their values numbered (event-codes.ts) it takes half as long. */
-const FIRST: readonly (readonly FindingJob[])[] = [["cases", ...BY_CASES, "columns", "week", "people", "hands", "through", "late", "queues", "growing", "steps", "longer", "outcomes", "combined"], ["columns", "changes", "combined", "outcomes", "waits", "longer", ...BY_CASES, "people", "hands", "through", "late", "queues", "growing"], ["changes", "week", "through", "late", "queues", "growing", "people", "hands", ...BY_CASES, "steps", "longer"]];
+const FIRST: readonly (readonly FindingJob[])[] = [["columns2", "cases", ...BY_CASES, "columns", "columns1", "week", "people", "hands", "through", "late", "queues", "growing", "steps", "longer", "outcomes", "combined"], ["columns", "columns1", "columns2", "changes", "combined", "outcomes", "waits", "longer", ...BY_CASES, "people", "hands", "through", "late", "queues", "growing"], ["changes", "week", "through", "late", "queues", "growing", "people", "hands", ...BY_CASES, "steps", "longer"]];
 /**
  * Round OB: what is found whatever is said of the log: with a step marked as an end or other working hours all
  * was found anew, also what cannot come out otherwise. Every finding goes by the steps' names, the log's span, its clock and the amounts picked.
  */
 export const WHATEVER: Partial<Record<FindingJob, readonly ("hours" | "endMarks")[]>> = {
-  cases: ["hours", "endMarks"], people: ["hours", "endMarks"], columns: ["endMarks"], waits: ["endMarks"], queues: ["endMarks"], growing: ["endMarks"], numbers: ["endMarks"],
+  cases: ["hours", "endMarks"], people: ["hours", "endMarks"], columns: ["endMarks"], columns1: ["endMarks"], columns2: ["endMarks"], waits: ["endMarks"], queues: ["endMarks"], growing: ["endMarks"], numbers: ["endMarks"],
 };
 /** What the answer to a question depends on, as a text; the clock apart. */
 const goesBy = ({ names, logSpan, hours, endMarks, picks }: FindingSettings, job: FindingJob): string =>
@@ -116,6 +120,9 @@ class Crew {
   private ends: (() => void)[] = [];
   /** Whether they have had nothing to do for a moment already. */
   private idling = false;
+
+  /** The log's cases, once the page has them. */
+  traces: readonly Trace[] | null = null;
 
   constructor(public log: HelpedLog) {}
 
@@ -169,10 +176,24 @@ class Crew {
     const over = new Promise<void>((done) => { resolve = done; });
     const ask: Ask = { job, settings, answer: null, settled: false, over, settle: (answer) => { if (ask.settled) return; ask.answer = answer; ask.settled = true; resolve(); } };
     this.asks.set(key, ask);
+    if (job === "columns" && this.traces && this.helpers.length > 1 && this.log.event_count >= HALVED) { void this.inHalves(ask, are); return ask; }
     this.waiting.push(ask);
     // Handed out once all that is asked for together is known.
     queueMicrotask(() => this.next());
     return ask;
+  }
+
+  /** Round OV: the columns by two helpers at once, put together by the page. */
+  private async inHalves(ask: Ask, are: FindingSettings): Promise<void> {
+    const halves = HALVES.map((job) => this.ask(job, are)!);
+    await Promise.all(halves.map(({ over }) => over));
+    const values = halves.map(({ answer }) => answer?.value as HalfOfColumns | undefined);
+    // They stay with the whole.
+    for (const half of halves) this.drop(half);
+    const whole = values.some((value) => !value) ? undefined : await inSlices(joinedHalves(this.traces!, values as HalfOfColumns[]), undefined, undefined, "first").catch(() => undefined);
+    if (whole === undefined) { this.drop(ask); return; }
+    this.counted(ask.settings, whole);
+    ask.settle({ value: whole });
   }
 
   /** Takes a finding back that no helper has begun; whether there was one. */
@@ -328,6 +349,7 @@ export function helpersFor(traces: readonly Trace[], log: HelpedLog, clock: LogC
   const own = crew?.reads(log) ? crew : crewFor(log, signal), setting = workingHours(), hours = workingSchedule(setting, clock);
   if (!own) return;
   crews.set(traces, own);
+  own.traces = traces;
   // What every view of the cases begins with, and the Event log's table.
   const first: FindingSettings = { names: log.names, logSpan: null, hours: hours && measuredBy(hours.measure)!.setting, clock, endMarks: shownEndMarks(), picks: amountPicks(), timed: shownTimeColumns() };
   own.ask("cases", first);

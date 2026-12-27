@@ -83,7 +83,8 @@ describe("what helper threads found, with a step marked as an end or other worki
     expect(askAhead(wanted)).toBe(true);
     await helpersDone();
     const before = timesAsked();
-    expect([before.cases, before.columns, before.waits, before.changes, before.steps]).toEqual([1, 1, 1, 1, 1]);
+    // Round OV: the columns of a log of this many events in two halves.
+    expect([before.cases, before.columns1, before.columns2, before.waits, before.changes, before.steps]).toEqual([1, 1, 1, 1, 1, 1]);
     setEndMarks("loans.csv", ["Checked"]);
     expect(askAhead(wanted)).toBe(true);
     await helpersDone();

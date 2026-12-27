@@ -603,16 +603,50 @@ interface ColumnNumbers extends EventNumbers {
 
 function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Slices<AttributeBreakdown[]> {
   const read = options.activity === undefined ? readColumns(traces) : null;
-  if (!read) return yield* brokenDownSlices(yield* columnsByName(traces, options, null), { ...options, traces, size: traces.length, ...(yield* caseTimes(traces, options.measure)), starts: null, numbers: null });
+  if (!read) return yield* brokenDownSlices(yield* columnsByName(traces, options, null), { ...options, traces, ...(yield* caseTimes(traces, options.measure)), starts: null, numbers: null });
   const numbers = yield* columnNumberSlices(traces, options, read);
   return yield* fromNumbers(numbers, options, traces);
 }
 
+/** Round OV: a half of a log's columns, as one of two helper threads counts them. */
+export interface HalfOfColumns { sent: SentColumns; facts: readonly ColumnFacts[]; }
+/**
+ * Round OV: `attributeBreakdowns` in two halves, each by a helper thread of its own (finding-help.ts): the 20 columns of 780,000
+ * crimes took one of them 12 s, all the page waited for. The first one counts all where they cannot be told apart: a log
+ * whose columns are read by their names, or one with a column of its cases' owners, which is held against all others.
+ */
+export function* halfOfColumnsSlices(traces: readonly Trace[], options: BreakdownOptions, half: 0 | 1): Slices<HalfOfColumns> {
+  const read = readColumns(traces), whole = !read || oneOwnerEach(traces), send = (entries: readonly AttributeBreakdown[], columns: readonly Column[]): HalfOfColumns => {
+    const of = new Map(columns.map((column) => [`${column.level}:${column.key}`, column]));
+    return { sent: columnsToSend(traces, entries), facts: entries.map(({ level, key }) => factsOf(of.get(`${level}:${key}`)!)) };
+  };
+  if (whole && half) return send([], []);
+  const columns = read ? yield* columnNumberSlices(traces, options, read, whole ? null : half) : null;
+  if (columns) { const { counted, given } = yield* countedOf(columns, options, traces); return send(yield* rowsOfColumns(counted, given), counted); }
+  const byName = yield* columnsByName(traces, options, null), given: BreakingDown = { ...options, traces, ...(yield* caseTimes(traces, options.measure)), starts: null, numbers: null };
+  return send(yield* rowsOfColumns(byName, given), byName);
+}
+/** Both halves as the columns of the log. */
+export function* joinedHalves(traces: readonly Trace[], halves: readonly HalfOfColumns[]): Slices<SentColumns> {
+  const facts = new Map<string, ColumnFacts>(), entries: AttributeBreakdown[] = [], source = logStartSource(traces);
+  for (const { sent, facts: own } of halves) for (const [at, entry] of columnsSent(traces, sent).entries()) { entries.push(entry); facts.set(`${entry.level}:${entry.key}`, own[at]); }
+  // In the order one thread counts them in: of two columns with words for the same codes the first is told.
+  const read = readColumns(traces), event = read && [read.left, [], read.coded.keys(), read.byCase.keys()], places = new Map<string, number>();
+  for (const [kind, keys] of (event ?? []).entries()) for (const [at, key] of [...keys].entries()) places.set(`event:${key}`, kind * 1e6 + at);
+  halves.forEach(({ sent: { columns } }, half) => columns.filter(({ level }) => level === "case").forEach(({ key }, at) => places.set(`case:${key}`, 1e6 + 2 * at + half)));
+  const placeOf = ({ level, key }: AttributeBreakdown) => places.get(`${level}:${key}`) ?? Infinity, inTurn = halves.some(({ facts: own }) => !own.length) ? entries : [...entries].sort((a, b) => placeOf(a) - placeOf(b) || 0);
+  return columnsToSend(traces, yield* besideEachOther(inTurn, facts, traces, (entry) => (index) => valueInCase(traces[index], entry), (index) => { const span = caseSpan(traces[index], source); return span ? span.last - span.first : NaN; }));
+}
+
 /** The breakdowns from those numbers. */
 function* fromNumbers(numbers: ColumnNumbers, options: BreakdownOptions, traces: readonly Trace[]): Slices<AttributeBreakdown[]> {
+  const { counted, given } = yield* countedOf(numbers, options, traces);
+  return yield* brokenDownSlices(counted, given);
+}
+function* countedOf(numbers: ColumnNumbers, options: BreakdownOptions, traces: readonly Trace[]): Slices<{ counted: readonly Column[]; given: BreakingDown }> {
   const { starts, spans, durations, amounts, counted } = numbers, columns: Column[] = [...counted];
   for (const column of numbers.columns) { yield; columns.push(column.byCase ? countTexts(column, starts, toldCount(traces, column.key)) : countCodes(column, numbers)); }
-  return yield* brokenDownSlices(columns, { ...options, amounts, traces, size: spans.length, spans, durations, starts, numbers });
+  return { counted: columns, given: { ...options, amounts, traces, spans, durations, starts, numbers } };
 }
 
 /** How long each case takes, on the calendar (ms) and as time is counted (s). */
@@ -622,7 +656,7 @@ function* caseTimes(traces: readonly Trace[], measure: SpanMeasure = calendar): 
   return { spans, durations: numbersOf(Float64Array, durations, (seconds) => seconds ?? NaN) };
 }
 
-function* columnNumberSlices(traces: readonly Trace[], options: BreakdownOptions, read: ReadColumns): Slices<ColumnNumbers> {
+function* columnNumberSlices(traces: readonly Trace[], options: BreakdownOptions, read: ReadColumns, half: 0 | 1 | null = null): Slices<ColumnNumbers> {
   const { key: only } = options, startKey = stepStartKey(traces), columns: ColumnNumbers["columns"][number][] = [], wanted = (key: string) => key !== startKey && (only === undefined || key === only);
   // The cases' own columns, each a text a case.
   const own = new Map<string, (string | null)[]>();
@@ -636,19 +670,21 @@ function* columnNumberSlices(traces: readonly Trace[], options: BreakdownOptions
       texts[index] = value;
     }
   } });
-  for (const [key, byCase] of own) columns.push({ level: "case", key, echo: false, codes: null, byCase });
+  // Round OV: of a half every second one of each kind: those that take long (a latitude and a longitude) stand beside each other.
+  const mine = <T>(all: Iterable<T>): T[] => half === null ? [...all] : [...all].filter((_, place) => place % 2 === half);
+  for (const [key, byCase] of mine(own)) columns.push({ level: "case", key, echo: false, codes: null, byCase });
   const { starts } = read, stampAt = (index: number, at: number) => traces[index].events[at - starts[index]].timestamp;
-  for (const [key, codes] of read.coded) if (wanted(key)) columns.push({ level: "event", key, echo: echoes(starts, (_, at) => { const code = codes.codes[at]; return code ? codes.texts[code - 1] : null; }, stampAt), codes, byCase: null });
-  for (const [key, byCase] of read.byCase) if (wanted(key)) columns.push({ level: "event", key, echo: echoes(starts, (index) => byCase[index], stampAt), codes: null, byCase });
+  for (const [key, codes] of mine([...read.coded].filter(([name]) => wanted(name)))) columns.push({ level: "event", key, echo: echoes(starts, (_, at) => { const code = codes.codes[at]; return code ? codes.texts[code - 1] : null; }, stampAt), codes, byCase: null });
+  for (const [key, byCase] of mine([...read.byCase].filter(([name]) => wanted(name)))) columns.push({ level: "event", key, echo: echoes(starts, (index) => byCase[index], stampAt), codes: null, byCase });
   yield;
-  const left = new Set(read.left.filter(wanted)), numbered: Column[] = [], log = leanLog(traces);
+  const left = new Set(mine(read.left.filter(wanted))), numbered: Column[] = [], log = leanLog(traces);
   for (const key of left) {
     const amounts = options.lists?.has(`event:${key}`) ? null : log?.amounts(key), column = amounts ? countAmounts(key, amounts, read) : null;
     if (column) { numbered.push(column); left.delete(key); }
     yield;
   }
   const counted = [...numbered, ...(left.size ? yield* columnsByName(traces, options, left) : [])], numbers = yield* eventNumberSlices(traces);
-  if ((only === undefined || only === OWNER_KEY) && ![...columns, ...counted].some(({ level, key }) => level === "event" && key === OWNER_KEY) && oneOwnerEach(traces)) {
+  if (half === null && (only === undefined || only === OWNER_KEY) && ![...columns, ...counted].some(({ level, key }) => level === "event" && key === OWNER_KEY) && oneOwnerEach(traces)) {
     const owner = ownerNumbers(traces, numbers, columns, counted);
     if (owner) { columns.push(owner); if (only === undefined) addCodes(traces, OWNER_KEY, owner.codes!); }
   }
@@ -1047,7 +1083,7 @@ function oneEach(before: ReadonlyMap<string, ReadonlyMap<number, number>>, read:
   return same >= RESTATE * read;
 }
 
-interface BreakingDown extends BreakdownOptions, Pick<ColumnNumbers, "spans" | "durations"> { /** Cases. */ size: number; traces: readonly Trace[]; starts: Int32Array | null; numbers: EventNumbers | null; }
+interface BreakingDown extends BreakdownOptions, Pick<ColumnNumbers, "spans" | "durations"> { traces: readonly Trace[]; starts: Int32Array | null; numbers: EventNumbers | null; }
 
 /** The numbers of a column, each with its cases, from the lowest up. */
 function inNumberOrder(tallies: readonly (readonly [text: string, tally: Tally])[]): (readonly [value: number, cases: number])[] {
@@ -1055,9 +1091,21 @@ function inNumberOrder(tallies: readonly (readonly [text: string, tally: Tally])
   return Array.from(orderOf(numbers), (at) => [numbers[at], tallies[at][1].cases] as const);
 }
 
+/** Round OV: what is asked of a column once all of them are counted: `texts`: its values, of one with few. */
+interface ColumnFacts { ofStep: boolean; apart: boolean; texts: readonly string[] | null; }
+const factsOf = ({ ofStep, apart, values }: Column): ColumnFacts => ({ ofStep, apart: apart !== null, texts: values.size <= CODES_READ ? [...values.keys()] : null });
+
 /** The columns' values put in rows, bands and periods, with how long their cases take. */
-function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, durations, starts, numbers, activity, measure = calendar, lists, amounts = null }: BreakingDown): Slices<AttributeBreakdown[]> {
-  const valueOf = (entry: Column): (index: number) => string | null | undefined => entry.byCase ? (index) => entry.byCase![index] : entry.codes && starts ? (index) => codedValue({ ...entry.codes!, starts }, index) : (index) => valueInCase(traces![index], entry);
+function* brokenDownSlices(columns: readonly Column[], given: BreakingDown): Slices<AttributeBreakdown[]> {
+  const counted = yield* rowsOfColumns(columns, given), columnOf = new Map(columns.map((column) => [`${column.level}:${column.key}`, column]));
+  return yield* besideEachOther(counted, new Map([...columnOf].map(([id, column]) => [id, factsOf(column)])), given.traces, (entry) => columnValue(columnOf.get(`${entry.level}:${entry.key}`)!, given), (index) => given.spans[index]);
+}
+/** A column's value of each case, as it was counted. */
+const columnValue = (entry: Column, { traces, starts }: Pick<BreakingDown, "traces" | "starts">): (index: number) => string | null | undefined =>
+  entry.byCase ? (index) => entry.byCase![index] : entry.codes && starts ? (index) => codedValue({ ...entry.codes!, starts }, index) : (index) => valueInCase(traces[index], entry);
+
+/** Each column by itself, in the order given. */
+function* rowsOfColumns(columns: readonly Column[], { traces, durations, starts, numbers, activity, measure = calendar, lists, amounts = null }: BreakingDown): Slices<AttributeBreakdown[]> {
   // Round LM-C32: the durations of every column's values counted in one more pass over the events, not one a
   // column (a 42-column export's 200,000 events: 2.4 s -> see the handoff, the Event log no longer stalls).
   const groups = new GroupPass(traces, starts, durations, activity, measure, amounts);
@@ -1101,7 +1149,7 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
     // On one step only, or for a filter's own column, the ranges stay those of all.
     if (list === null && numeric && !idLike && perCase && activity === undefined && (ranged || severalAmounts(key, tallies.map(([value]) => Number(value))) || countsUp(key, tallies.map(([value]) => Number(value))))) {
       const few = !ranged && !severalAmounts(key, tallies.map(([value]) => Number(value)));
-      const textOf = valueOf(entry), given = unset ? (index: number) => { const text = textOf(index); return text && Number(text) === 0 ? null : text; } : textOf;
+      const textOf = columnValue(entry, { traces, starts }), given = unset ? (index: number) => { const text = textOf(index); return text && Number(text) === 0 ? null : text; } : textOf;
       ({ limits, jump } = yield* (numbers || unset ? numberLimitSlices(numbers ?? (yield* eventNumberSlices(traces)), given, few) : stepLimitSlices(traces!, entry, few)));
     }
     if (list !== null) build = listItems(tallies.map(([value, tally]) => [value, tally.cases]), list, defer);
@@ -1131,9 +1179,14 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
   yield* groups.run();
   const result: AttributeBreakdown[] = [];
   for (const make of built) { yield; result.push(make()); }
+  return result;
+}
+
+/** What the columns say beside each other: those that say again the step, the case, its path or how long it took, or what another one says; and the order they are shown in. */
+function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<string, ColumnFacts>, traces: readonly Trace[], valueOf: (entry: AttributeBreakdown) => (index: number) => string | null | undefined, spanOf: (index: number) => number): Slices<AttributeBreakdown[]> {
+  const size = traces.length, factOf = ({ level, key }: AttributeBreakdown) => facts.get(`${level}:${key}`)!;
   // Round LM-C69: a step's code and a row's number say again which step it is: every case that goes through has them.
-  const known = new Set(columns.flatMap(({ key, level, ofStep }) => level === "event" && ofStep ? [key] : [])), columnOf = new Map(columns.map((column) => [`${column.level}:${column.key}`, column]));
-  for (const entry of result) if (entry.level === "event" && (known.has(entry.key) || entry.key === SEEN_UNTIL)) entry.restates = "step";
+  for (const entry of result) if (entry.level === "event" && (factOf(entry).ofStep || entry.key === SEEN_UNTIL)) entry.restates = "step";
   // Round LM-C175: nor does the step before, as a change's "Status From" has it: that cases with "Waiting for material" there on "In progress"
   // take longer is that they went through it.
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.numeric && !entry.dates && !entry.list && entry.values.length > 1 && saysStepBefore(traces, entry.key)) entry.restates = "step";
@@ -1145,9 +1198,9 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
   }
   for (const entry of result) if (!entry.restates && !entry.dates && !entry.list && namesVariants(traces, entry.level, entry.key)) entry.restates = "path";
   // Round LM-C227: of "GroupID" 103 and "GroupName" Desktop the one with words is told.
-  const textsOf = ({ level, key }: AttributeBreakdown) => [...columnOf.get(`${level}:${key}`)!.values.keys()];
+  const textsOf = (entry: AttributeBreakdown) => factOf(entry).texts ?? [];
   for (const entry of result) {
-    if (entry.restates || entry.dates || entry.list || entry.distinct < 2 || entry.distinct > CODES_READ || columnOf.get(`${entry.level}:${entry.key}`)!.apart || SPAN_NAMED.test(entry.key) || !holdsCodes(entry.key, textsOf(entry))) continue;
+    if (entry.restates || entry.dates || entry.list || entry.distinct < 2 || entry.distinct > CODES_READ || factOf(entry).apart || SPAN_NAMED.test(entry.key) || !holdsCodes(entry.key, textsOf(entry))) continue;
     yield;
     const words = result.find((other) => other !== entry && other.level === entry.level && !other.numeric && !other.dates && !other.list && !other.restates && other.values.length > 0
       && other.distinct === entry.distinct && other.cases === entry.cases && other.events === entry.events && holdsWords(textsOf(other)) && sayTheSame(traces, entry.level, entry.key, other.key));
@@ -1158,7 +1211,7 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
   for (const entry of result) if (!entry.restates && (entry.level === "case" ? holdsTime(entry.key) : timeBetweenSteps(entry.key))) entry.restates = "duration";
   for (const entry of result) if (!entry.restates && entry.level === "event" && saysWay(entry.key)) entry.restates = "path";
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
-    && restatesSpan(size, valueOf(columnOf.get(`${entry.level}:${entry.key}`)!), (index) => spans[index], 1000))) entry.restates = "duration";
+    && restatesSpan(size, valueOf(entry), spanOf, 1000))) entry.restates = "duration";
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
   // Round LM-C91: one value for every case tells no case from another ("payment_sequential": 1).

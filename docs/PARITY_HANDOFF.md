@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–OU (2026-11-05 to 2026-12-27, cloud container)
+## Review-fix loop, rounds T–OV (2026-11-05 to 2026-12-27, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,41 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round OV, the hundred-twentieth usability round: a wait that has become longer is told since the month it did, not since the month the cases began that ran into it; an inspection's violations are one step; terms and quarters are read as days; and the columns of a big log are counted by two helper threads
+(big logs/speed/memory line, on LM-C240). Frontend only.
+
+Seven new kinds of big logs, opened as a person would: an insurer's policies (German, 804,000 events over years), a city's restaurant inspections (238,000 rows, one per violation), a shipping line's containers, SAP material documents (784,000), a city's crimes (780,000, one row each), a transit agency's taps (1.97 million) and a university's enrolments (terms, no dates); and the bikes and cab rides again. In Chrome with the real server, four cores, one after the other; "before" is OU's app:
+
+| | before | now |
+|---|---|---|
+| policies: claims take twice as long since July 2024 (planted) | "Since May 2023 … 42 days …, 25 before" | "Since Q3 2024 … 42 days …, 22 before" |
+| inspections | a step for each violation; "Read them as one step" only for files up to 64 MB | read as one step per inspection, up to 192 MB |
+| enrolments | the term was the step, no times | the course is the step, in time |
+| material documents | the transaction (MIGO) was the step | the movement type ("Goods receipt") is |
+| crimes: "Cases by attribute"; all of "In short" | 24.3 s; 35.6 s | 19.2 s; 35.0 s |
+| cab rides: the same | 21.5 s; 37.5 s | 21.9 s; 40.0 s, its cases 1.4 s later (chance) |
+| bikes: the same | 21.2 s; 33.9 s | 21.0 s; 32.6 s |
+
+So counting in halves helps where a log has many columns of numbers, and hardly where the page itself has the most to do.
+
+**New.**
+- *Since the wait began* (`waits-began.ts`): "What changed" goes by when the cases started. A policy's claim comes years later, so a change of July 2024 was smeared over all policies since 2023. Where at least 60 cases last longer than a period, a change found is told by when the wait began if that parts it at least 1.25 times as clearly, and up to 12 waits that begin late in their cases are looked at by themselves (2 told). Only waits between steps that directly follow one another: of steps side by side it is not known which one a step waited for. Such a change has no "Compare with before", which goes by the cases' start.
+- *Violations of an inspection* (`csv-step-lines.ts`): "violation", "infraction", "deficiency", "defect" and "finding" tell the rows of one step apart as "item" and "position" do. The table is put together in slices (longest stop 2.9 -> 0.6 s in node).
+- *Terms, quarters, weeks* (`csv-old-dates.ts`): "Fall 2024", "WS 2024/25", "HS24", "Q3 2024", "2024-W35" are read as their first day where no column has a day or a month.
+- *Pauses to split cases at* (`pausesOffered` in `csv-visits.ts`): of those that make the same number of cases one is listed; a log of days had ten that each made 95,510.
+
+**How.**
+- *Columns in two halves* (`halfOfColumnsSlices`, `joinedHalves` in `attribute-breakdown.ts`; `columns1`, `columns2` in `finding-help.ts`): from 300,000 events on each helper counts every second column first, and the page holds the columns against each other (which say the same, which are the step's code: 12 ms on 780,000 cases). `rowsOfColumns` is what is found of a column by itself, `besideEachOther` what needs all; anything new that looks at a second column belongs in the latter. A log with a column of its cases' owners, or read by names, is counted by one as before.
+
+**Answers that differ.** SAP's BWART goes ahead of TCODE as the step. Two older tests that pinned which helper is asked for "columns" first (`usability-np`, `usability-ob`) now say halves.
+
+Checked: tsc, vitest 15,120 of 15,120; no C++ changed, so no ctest or replay (OU's 937 of 937 and 2,673 stand). 60 random logs without a change tell of none by when a wait began (33 in the first version), and with a planted doubling 22 of 40 tell of it, nearly all within a month or its quarter. The Event log's whole text on crimes, bikes, cab rides and containers is the same as OU's.
+
+Tests: `usability-ov.test.ts`.
+Harness: `round-ov.tgz` (README.ov; `gen_ov.py` for the seven logs, `runs.sh`, `nullov.ts` for logs without and with a planted change, `ph.js` for phases logged by threads, `bgprof3.js`).
+
+Leads for OW, biggest first: OU's on the server (2 s in one thread in `import_csv_event_data_impl`) and on the page stand; at 780,000 cases a column of coordinates or dates still takes 1.5 to 2 s of a helper (its texts put in a list, its limits looked for), and the two halves end 2 s apart; a list with one row per id is told "Read Beat as the case", which helps nobody with crimes, and its cases "end with" the only step they have; "Cases with INSPECTION TYPE … on “Establishment Closed” wait 263 days" says only which visit it was; each of the five violation codes "takes longer" (351 days, the others 34), as whoever is inspected more often has more of each; where all that is known of time is the term, "spend most time between" is told of 3% of the time; with claims planted at twice the time 18 of 40 small random logs still say nothing; OU's, OT's and OR's other leads stand.
 
 Round OU, the hundred-nineteenth usability round: cab rides, a lender's months, court dockets and newsletters open with the right columns, a table with a date per step is written two to four times faster, and cases of thousands of events no longer wait for one count
 (big logs/speed/memory line, on LM-C239). C++ (`eventually_follows.cpp`) and frontend.

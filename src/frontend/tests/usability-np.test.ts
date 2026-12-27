@@ -94,7 +94,8 @@ describe("helper threads that read along", () => {
     const ahead = helpersAhead(log, stop.signal)!;
     helpersFor(traces, log, clocks.logClock(traces), stop.signal);
     await Promise.resolve();
-    expect(threads.map(asked)).toEqual([["cases"], ["columns"]]);
+    // Round OV: each of them a half.
+    expect(threads.map(asked)).toEqual([["columns2"], ["columns1"]]);
     ahead.stop();
     expect(threads[0].over).toBe(true);
   });

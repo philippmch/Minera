@@ -30,7 +30,7 @@ export function DoubledRowsNotice({ data, file, lines, onApply, onTogether }: { 
     <div className="lifecycle-steps-notice" role="status">
       <p>
         <strong>{several.again.toLocaleString("en-US")} of {several.rows.toLocaleString("en-US")} rows tell of a step that another row tells of already</strong>, in the same case
-        and {several.days ? "on the same day" : "at the same moment"}, as the amounts of a booking or the items of an order do. Each counts as a step, so steps seem to loop to themselves.
+        and {several.days ? "on the same day" : "at the same moment"}, as the amounts of a booking, the items of an order or the violations of an inspection do. Each counts as a step, so steps seem to loop to themselves.
       </p>
       <button type="button" className="lifecycle-steps-action" onClick={onTogether}>Read them as one step</button>
     </div>

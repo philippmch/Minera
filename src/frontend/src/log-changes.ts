@@ -35,6 +35,7 @@ import { shareSpellCases, shareSpellSlices, shareSpellTold, type ShareSpell } fr
 import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
 import type { Trace } from "./types";
 import { amountChangeSlices, timeChangeSlices, valueChangeSentence, valueChangeTold, type CaseTime, type ValueChange } from "./value-changes";
+import { sinceTheyBeganSlices } from "./waits-began";
 import { workCalendarSlices, type WorkCalendar } from "./work-calendar";
 
 export interface LogChanges { parts: readonly PartChange[]; steps: readonly ShareChange[]; targets: readonly ShareChange[]; times: readonly ValueChange[]; amounts: readonly ValueChange[];
@@ -166,6 +167,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   const onward = joinedShares(yield* onwardChangeSlices(cases, columns, when, [...steps, ...order, ...ends], clock), columns);
   if (onward.length) found.onward = onward;
   if (found.times.length) found.times = yield* apartFromCounts(found.times, cases.table, when);
+  found.times = yield* sinceTheyBeganSlices(found.times, cases, when, clock, measure, ({ from, to }) => order.some(({ deed, moved }) => [deed.kind === "order" ? deed.step : -1, deed.kind === "order" ? deed.then : -1, moved].some((step) => step === from || step === to)));
   const { parts: held, only } = onlyPart(found, periods, when.periods.map(({ from }) => from), new Set(parts.filter((part) => part.by === "step").map((part) => part.group)));
   found.parts = held;
   // A step comes to be taken by a case, a person to work on it: what it is of is a column's to say.
@@ -313,9 +315,9 @@ function mainWait(periods: GroupOverview | null | undefined, changes: LogChanges
   const change = periods?.change;
   if (!change || changes.only || changes.whole.length || mainPart(periods, changes)) return undefined;
   const start = periods.rows[change.row].name.short, gap = change.mean[1] - change.mean[0], waits = change.reasons.map(({ time }) => timeOf(periods, time));
-  return furtherTimes(periods, changes).find(({ value, group, at, median: [before, since], others, cases, periods: own }) => {
+  return furtherTimes(periods, changes).find(({ value, group, at, median: [before, since], others, cases, periods: own, started }) => {
     const more = since - before;
-    return group && others && value.kind === "time" && waits.some(({ from, to }) => from === value.from && to === value.to) && Math.abs(own.findIndex(({ name }) => name === start) - at) <= 1
+    return group && others && value.kind === "time" && waits.some(({ from, to }) => from === value.from && to === value.to) && Math.abs(started ? periods.rows.findIndex(({ name }) => name.short === started.name) - change.row : own.findIndex(({ name }) => name === start) - at) <= 1
       && more * cases[1] / change.cases[1] / gap >= MAINLY && Math.sign(more) * (others[1] - others[0]) <= STILL * Math.abs(more);
   });
 }
@@ -417,7 +419,7 @@ export function furtherTimes(periods: GroupOverview | null | undefined, { parts,
     const { value, group, also } = change, named = group ? parts.find((part) => part.group === group || part.group.id === group.id || part.joined?.includes(group))?.reasons : periods?.change?.reasons.map(({ time }) => timeOf(periods, time));
     // Round LM-C210: "CreditScore of 1,000 or more take 2.5 days longer" for a wait, and "of 930 or more" at the same wait: one change, cut at two numbers.
     const near = group?.band && value.kind === "time" ? parts.filter((part) => part.group.band && columnOf(part.group) === columnOf(group) && part.group.band.min <= group.band!.max && group.band!.min <= part.group.band.max
-      && Math.abs(part.at - change.at) <= 1 && Math.sign(part.mean[1] - part.mean[0]) === Math.sign(change.median[1] - change.median[0])).flatMap(({ reasons }) => reasons ?? []) : [];
+      && Math.abs(part.at - (change.started?.at ?? change.at)) <= 1 && Math.sign(part.mean[1] - part.mean[0]) === Math.sign(change.median[1] - change.median[0])).flatMap(({ reasons }) => reasons ?? []) : [];
     const known = (time: CaseTime) => [...named ?? [], ...near].some(({ from, to }) => from === time.from && to === time.to);
     // Round LM-C201: "cases going through “Part ordered” take 3.2 days longer, 3.3 days more between that and “Part arrived”" says of all who wait there what "cases typically spend 5 days between the two" said again.
     if (value.kind === "time" && !group && parts.some(({ group: { id, given }, reasons }) => given !== undefined && id.startsWith("through:") && given === value.from && reasons?.some(({ from, to }) => from === value.from && to === value.to))) return [];

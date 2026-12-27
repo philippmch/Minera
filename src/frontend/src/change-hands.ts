@@ -26,7 +26,7 @@ const GROWN = 0.3, SINCE = 0.4;
 const SYSTEM_GROWN = 0.15;
 
 /** Who does `step` since then that did not before; of the cases `side` puts before (0) or since (1). */
-function* newHandsSlices({ people, offsets, steps, ids }: FlatCases, step: number, side: (index: number) => number): Slices<Omit<NewHands, "step"> | null> {
+export function* newHandsSlices({ people, offsets, steps, ids }: FlatCases, step: number, side: (index: number) => number): Slices<Omit<NewHands, "step"> | null> {
   if (!people) return null;
   const { of, names } = people, done = [new Float64Array(names.length), new Float64Array(names.length)], all: [number, number] = [0, 0];
   yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
