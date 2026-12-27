@@ -1,0 +1,29 @@
+// Round LM-C235: which of the reader's own columns (added-columns.ts) are a time, or are told by one. "Cases with 12 days or
+// more from order to delivery take longer" says nothing, nor does it that the late ones do: they are left out of what goes
+// with longer cases, as a log's own "made_sla" is. Set for the open log as end-marks.ts is, and sent to the helpers.
+import type { AddedColumn } from "./added-columns";
+
+export interface TimeColumns {
+  /** Hold a time themselves. */
+  times: readonly string[];
+  /** Say something that follows from one ("Late"). */
+  judged: readonly string[];
+}
+const NONE: TimeColumns = { times: [], judged: [] };
+let shown = NONE;
+
+export const shownTimeColumns = (): TimeColumns => shown;
+export function showTimeColumns(columns: TimeColumns | undefined): void { shown = columns ?? NONE; }
+export const holdsTime = (name: string): boolean => shown.times.includes(name);
+export const judgedByTime = (name: string): boolean => shown.judged.includes(name);
+
+const TIMED: ReadonlySet<string> = new Set(["duration", "span", "gap"]);
+export function timeColumnsOf(columns: readonly AddedColumn[] | undefined): TimeColumns {
+  if (!columns?.length) return NONE;
+  const times = new Set<string>(), judged = new Set<string>(), told = (key: string | undefined) => { const name = key?.replace(/^case:(?=.)/, ""); return name !== undefined && (times.has(name) || judged.has(name)); };
+  for (const { name, kind, rules = [], terms = [] } of columns) {
+    if (kind === "number" && terms.some((term) => term.kind === "time" || told(term.key))) times.add(name);
+    if (kind === "rules" && rules.some(({ when }) => when.some((line) => line.some((condition) => TIMED.has(condition.kind) || told(condition.key) || told(condition.otherKey))))) judged.add(name);
+  }
+  return { times: [...times], judged: [...judged] };
+}

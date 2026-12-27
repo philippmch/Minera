@@ -2251,7 +2251,7 @@ export function Filters({
     // Once, as the bar mounts (it is keyed per seed).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const carriedPhrases = describeFilters(carried);
+  const carriedPhrases = describeFilters({ ...carried, addedColumns: undefined });
   const clearLogFilters = () => {
     resetLogFilterFields();
     setCarried((current) => carriedWithoutFilters(current));
@@ -2785,11 +2785,11 @@ export function Filters({
             <span className="filters-summary-count">{shownCasesText(summary.shown, summary.total)}</span>
             {summary.parts && onPut ? summary.parts.length > 0 && <ul className="filters-parts" aria-label="Filters applied">
               {summary.parts.map((part, at) => <li key={at}><span>{withUnits(part.text)}</span>
-                <button type="button" disabled={mining} aria-label={`Take off: ${part.text}`} title={part.also ? `Take this off. With it goes what is set on the new name: ${part.also}` : "Take this filter off, the others stay"} onClick={() => onPut(part.without)}>×</button></li>)}
+                <button type="button" disabled={mining} aria-label={`Take off: ${part.text}`} title={part.column ? `Take this column off${part.also ? `, with ${part.also}` : ""}` : part.also ? `Take this off. With it goes what is set on the new name: ${part.also}` : "Take this filter off, the others stay"} onClick={() => onPut(part.without)}>×</button></li>)}
             </ul> : summary.phrases.length > 0 && <span className="filters-summary-what">{summary.phrases.map(withUnits).join(" · ")}</span>}
             {onCompare && summary.shown < summary.total && <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={onCompare}
               title="These cases beside those the filters leave out: how long they take, where the difference comes from, what each does">Compare with the rest</button>}
-            <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={clearLogFilters}>Clear filters</button>
+            {!(summary.parts?.length && summary.parts.every(({column}) => column)) && <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={clearLogFilters}>Clear filters</button>}
           </div>
         )}
         {onStep && (undoTo || redoTo) && <span className="filters-steps">

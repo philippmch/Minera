@@ -23,6 +23,7 @@ import { cleanRenames, lookalikeSteps } from "./step-names";
 import { clockWall, eventInstants, logClock, roomForTimes, type LogClock } from "./log-clock";
 import type { FilterOptions } from "./api";
 import { APART, conditionColumns, holdsDates, type CaseCondition } from "./case-conditions";
+import { holdsTime, judgedByTime } from "./time-columns";
 import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
@@ -150,10 +151,12 @@ export const OWNER_KEY = "Case owner";
 /** An event's value in a column, whoever did it in that of the owners. */
 const cellOf = (event: Trace["events"][number], key: string): string | null | undefined => cellAt(event, key) ?? (key === OWNER_KEY ? event.resource : undefined);
 /** Round LM-C216: a column that says whether a case was in time ("made_sla") is no reason why it took long: it follows from that. */
-const withoutInTime = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter(({ key, distinct }) => distinct > MOST_IN_TIME || !saysInTime(key));
+const withoutInTime = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter(({ key, distinct }) => !judgedByTime(key) && (distinct > MOST_IN_TIME || !saysInTime(key)));
 /** In time, late, and not yet known: one of more values says something else. */
 const MOST_IN_TIME = 4;
 export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter((entry) => !entry.restates && !onlyOffsets(entry.values.map(({ value }) => value)));
+/** Round LM-C235: and the times the reader added, which are asked for though they say nothing of why a case took long. */
+export const comparedColumns = (breakdowns: readonly AttributeBreakdown[]) => { const telling = new Set(tellingColumns(breakdowns)); return breakdowns.filter((entry) => telling.has(entry) || entry.level === "case" && holdsTime(entry.key)); };
 
 /**
  * Round LM-C74: what tools write where there is no value ("EMPTY", "n/a", "NULL", pandas' "nan" and Python's "None").
@@ -995,6 +998,7 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
     if (words) { entry.restates = "code"; entry.sameAs = words.key; }
   }
   // Round LM-C92: a step's time on hold is part of how long its case took.
+  for (const entry of result) if (!entry.restates && entry.level === "case" && holdsTime(entry.key)) entry.restates = "duration";
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
     && restatesSpan(size, valueOf(columnOf.get(`${entry.level}:${entry.key}`)!), (index) => spans[index], 1000))) entry.restates = "duration";
   // Columns worth breaking down first: a value per case (a region, a channel), then

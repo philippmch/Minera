@@ -6,6 +6,7 @@ import { hasActiveFilters, hasActiveMinerOptions } from "./app-logic";
 import { carriedWithoutFilters } from "./filter-form-seed";
 import { describeFilters } from "./filter-summary";
 import { filtersWithRenames, type RenameFamily } from "./rename-carry";
+import { withColumnChanged } from "./added-columns";
 
 export type AppliedOptions = FilterOptions & MinerOptions;
 type Key = keyof FilterOptions;
@@ -18,7 +19,7 @@ const FAMILIES: readonly (readonly Key[])[] = [
   ["attributeKey", "attributeMode", "keepAttributeValues", "removeAttributeValues", "attributeActivity", "attributeValuesText"],
   ["attributeConditions"], ["caseConditions"], ["stepSpan"], ["admittedVariantLists", "admittedVariantsPositive"],
   ["maxActivities", "topActivitiesAttributeKey"], ["removeActivities"], ["removeResources"], ["removeLifecycles"], ["activityWithLifecycle"],
-  ["renameActivities"], ["renameResources"], ["renameValues"],
+  ["renameActivities"], ["renameResources"], ["renameValues"], ["addedColumns"],
   ["caseAttributeKey", "keepCaseAttributeValues", "removeCaseAttributeValues", "caseAttributeValuesText"],
   ["keepCaseIds", "keepCaseIdsText"], ["removeCaseIds", "removeCaseIdsText"],
   ["numericAttributeKey", "numericAttributeMin", "numericAttributeMax", "numericAttributeMode", "numericAttributePositive"],
@@ -37,6 +38,8 @@ export interface FilterPart {
   without: AppliedOptions;
   /** Round LM-C73: filters that go with it, as they are set on a merged step that comes apart. */
   also?: string;
+  /** Round LM-C235: a column of the reader's own, not a filter. */
+  column?: boolean;
 }
 
 const without = (options: AppliedOptions, keys: readonly string[]): AppliedOptions =>
@@ -53,6 +56,14 @@ export function filterParts(applied: AppliedOptions, names: { activities?: reado
   for (const keys of FAMILIES) {
     for (const key of keys) known.add(key);
     const [first] = keys, list = applied[first];
+    // Round LM-C235: a column of the reader's own takes the filters set on it along.
+    if (first === "addedColumns") {
+      for (const column of applied.addedColumns ?? []) {
+        const { filters, also } = withColumnChanged(applied, column.name, null);
+        parts.push({ text: `column “${column.name}” added`, column: true, without: filters, ...(also ? { also: also === 1 ? "a filter or column that asks about it" : `${also} filters or columns that ask about it` } : {}) });
+      }
+      continue;
+    }
     if (EACH.has(first) && Array.isArray(list)) {
       list.forEach((entry, index) => {
         const text = describeFilters({ [first]: [entry] } as FilterOptions).join("; ");

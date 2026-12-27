@@ -1,4 +1,5 @@
 import { caseConditionRows, type CaseCondition } from "./case-conditions";
+import { addedColumnRows, type AddedColumn } from "./added-columns";
 import { expandAlignmentReferences } from "./alignment-references";
 import {appendNativeMultipartField} from "./native-multipart";
 import {hasExactFilters,exactFilterFields,appendExactFilterFiles,readExactFilterResponse,OwnedExactFilterResult,type ExactFilterControls} from "./exact-filter-controls";
@@ -386,6 +387,9 @@ export interface FilterOptions extends LtlFilterOptions {
    * "Nord " in "Region" named "Nord"), applied right after the resource renames, so Cases by attribute, the attribute
    * filters and the downloads use the new values. */
   renameValues?: [string, string, string][];
+  /** Round LM-C235: columns of the reader's own, worked out for every case right after the renames, so every other filter
+   * can ask about them (added-columns.ts). */
+  addedColumns?: AddedColumn[];
   startActivities?: string[];
   endActivities?: string[];
   startActivitiesPositive?: boolean;
@@ -900,6 +904,7 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
   if (options.renameActivities?.length) add("rename_activities_json", JSON.stringify(options.renameActivities));
   if (options.renameResources?.length) add("rename_resources_json", JSON.stringify(options.renameResources));
   if (options.renameValues?.length) add("rename_values_json", JSON.stringify(options.renameValues));
+  if (options.addedColumns?.length) add("own_columns_json", JSON.stringify(addedColumnRows(options.addedColumns)));
   if (options.startActivities?.length) {
     add("start_activities_json", JSON.stringify(options.startActivities));
     if (options.startActivitiesPositive !== undefined)

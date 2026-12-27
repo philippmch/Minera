@@ -1,0 +1,153 @@
+// Round LM-C235: a column of added-columns.ts while it is put together.
+import { bareColumn, type AddedColumn, type ColumnTerm, type TermSign, type WhichValue } from "./added-columns";
+import type { CaseCondition, CaseMoment } from "./case-conditions";
+import { aboutColumn, columnOf, conditionDraft, draftCondition, newDraft, thanStep, type ConditionDraft, type DraftSchedule } from "./condition-drafts";
+import { isWorkingUnit, type DurationUnit } from "./duration-units";
+
+/** What a column is to hold, as it is asked for. */
+export type ColumnChoice = "yes" | "groups" | "bands" | "number" | "time" | "taken";
+export const COLUMN_CHOICES: readonly [ColumnChoice, string, string][] = [
+  ["yes", "Yes or no", "whether something is true of a case, such as delivered late"],
+  ["groups", "Groups", "a name for each kind of case, such as the regions of a country"],
+  ["bands", "Bands of a number", "such as small, medium and large orders"],
+  ["time", "A time", "from one moment to another, such as order to delivery"],
+  ["number", "A calculation", "such as invoiced less ordered"],
+  ["taken", "What a column says at one step", "such as who approved it"],
+];
+
+export interface RuleDraft { value: string; lines: ConditionDraft[][] }
+
+/** `what`: "column:" and a key, "distinct:" and a key, "times", "events", "time" or "constant". */
+export interface TermDraft { sign: TermSign; what: string; step: string; which: WhichValue; from: string; to: string; unit: DurationUnit; number: string }
+
+export interface ColumnDraft {
+  name: string;
+  choice: ColumnChoice;
+  rules: RuleDraft[];
+  otherwise: string;
+  bandsOf: string;
+  limits: string;
+  terms: TermDraft[];
+  key: string;
+  step: string;
+  first: boolean;
+}
+
+export const newTerm = (sign: TermSign = "+", what = ""): TermDraft => ({ sign, what, step: "", which: "last", from: "", to: "", unit: "days", number: "" });
+
+export function newColumnDraft(choice: ColumnChoice = "yes", name = ""): ColumnDraft {
+  return {
+    name, choice, otherwise: choice === "yes" ? "No" : "", bandsOf: "", limits: "", key: "", step: "", first: false,
+    rules: [{ value: choice === "yes" ? "Yes" : "", lines: [[newDraft()]] }],
+    terms: choice === "time" ? [newTerm("+", "time")] : [newTerm(), newTerm("-")],
+  };
+}
+
+/** The limits typed ("1,000; 5,000", "1000, 5000", "0.5 2"), in order, each once; null where one is no number. */
+export function readLimits(text: string): number[] | null {
+  const numbers = text.trim().split(/[;\s]+/).flatMap((part) => part.replace(/,(?=\d{3}(?:\D|$))/g, "").split(",")).filter(Boolean).map((part) => /^-?(?:\d+\.?\d*|\.\d+)$/.test(part) ? Number(part) : NaN);
+  return numbers.some(Number.isNaN) ? null : [...new Set(numbers)].sort((a, b) => a - b);
+}
+
+const number = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 6 });
+/** The bands between limits, the highest first: of a case with several numbers the highest one says the band. */
+function bandRules(key: string, limits: readonly number[]): { value: string; when: CaseCondition[][] }[] {
+  const over = limits.map((min, at) => ({ value: at === limits.length - 1 ? `${number(min)} or more` : `${number(min)} to under ${number(limits[at + 1])}`, when: [[{ kind: "number" as const, key, min }]] })).reverse();
+  return [...over, { value: `under ${number(limits[0])}`, when: [[{ kind: "number", key, max: limits[0] }]] }];
+}
+
+const momentOf = (text: string): CaseMoment | null => {
+  const column = columnOf(text);
+  if (column !== null) return { kind: "column", name: column };
+  if (text.startsWith("step:")) return { kind: "step", name: text.slice(5) };
+  return text === "start" || text === "end" ? { kind: text } : null;
+};
+const momentText = (of: CaseMoment | undefined): string => of?.kind === "column" ? aboutColumn(of.name ?? "") : of?.kind === "step" ? thanStep(of.name ?? "") : of?.kind ?? "";
+
+const UNIT_SECONDS: Partial<Record<DurationUnit, number>> = { seconds: 1, minutes: 60, hours: 3600, days: 86_400, weeks: 604_800 };
+const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
+function termOf(draft: TermDraft, schedule: DraftSchedule): ColumnTerm | { lacks: string } {
+  const { sign, what, step } = draft, key = columnOf(what), at = step ? { step } : {};
+  if (!what) return { lacks: "choose what to reckon with" };
+  if (key !== null) return { sign, kind: "value", key, ...at, ...(draft.which !== "last" ? { which: draft.which } : {}) };
+  if (what.startsWith("distinct:")) return { sign, kind: "distinct", key: what.slice(9), ...at };
+  if (what === "events") return { sign, kind: "times" };
+  if (what === "times") return step ? { sign, kind: "times", step } : { lacks: "pick the step" };
+  if (what === "constant") return NUMBER.test(draft.number.trim()) ? { sign, kind: "constant", number: Number(draft.number) } : { lacks: "type a number" };
+  const from = momentOf(draft.from), to = momentOf(draft.to);
+  if (!from || !to) return { lacks: "pick both moments" };
+  if (draft.from === draft.to) return { lacks: "pick two different moments" };
+  if (!isWorkingUnit(draft.unit)) return { sign, kind: "time", from, to, unit: UNIT_SECONDS[draft.unit] ?? 86_400, unitName: draft.unit };
+  if (from.kind === "column" || to.kind === "column") return { lacks: "count in hours or days: a date in a column has no working hours" };
+  if ("error" in schedule) return { lacks: `Working hours: ${schedule.error}` };
+  return { sign, kind: "time", from, to, unit: draft.unit === "working days" ? schedule.dayHours * 3600 : 3600, unitName: draft.unit, workingSlots: schedule.wire, workingText: schedule.text };
+}
+
+/** The column a draft stands for, or what it still lacks (its name aside). */
+export function draftColumn(draft: ColumnDraft, schedule: DraftSchedule): { column: AddedColumn } | { lacks: string } {
+  const name = draft.name.trim(), { choice } = draft;
+  if (choice === "taken") return draft.key ? { column: { name, kind: "taken", key: draft.key, ...(draft.step ? { step: draft.step } : {}), ...(draft.first ? { first: true } : {}) } } : { lacks: "pick the column" };
+  if (choice === "bands") {
+    if (!draft.bandsOf) return { lacks: "pick the column" };
+    const limits = readLimits(draft.limits);
+    return !limits ? { lacks: "type the limits as numbers, such as 1000; 5000" } : !limits.length ? { lacks: "type at least one limit" } : { column: { name, kind: "rules", rules: bandRules(draft.bandsOf, limits) } };
+  }
+  if (choice === "number" || choice === "time") {
+    const terms: ColumnTerm[] = [];
+    for (const term of choice === "time" ? draft.terms.slice(0, 1) : draft.terms) {
+      const read = termOf(term, schedule);
+      if ("lacks" in read) return read;
+      terms.push(read);
+    }
+    return terms.length ? { column: { name, kind: "number", terms } } : { lacks: "choose what to reckon with" };
+  }
+  const rules: { value: string; when: CaseCondition[][] }[] = [];
+  for (const { value, lines } of draft.rules) {
+    const said = value.trim(), when: CaseCondition[][] = [];
+    if (!said) return { lacks: "name every group" };
+    for (const line of lines) {
+      const conditions: CaseCondition[] = [];
+      for (const condition of line) {
+        const read = draftCondition(condition, schedule);
+        if ("lacks" in read) return read;
+        conditions.push(read.condition);
+      }
+      if (conditions.length) when.push(conditions);
+    }
+    if (!when.length) return { lacks: `say which cases are “${said}”` };
+    rules.push({ value: said, when });
+  }
+  return rules.length ? { column: { name, kind: "rules", rules, ...(draft.otherwise.trim() ? { otherwise: draft.otherwise.trim() } : {}) } } : { lacks: "add a group" };
+}
+
+const termDraft = (term: ColumnTerm): TermDraft => ({
+  ...newTerm(term.sign), step: term.step ?? "", which: term.which ?? "last", from: momentText(term.from), to: momentText(term.to),
+  unit: (term.unitName ?? "days") as DurationUnit, number: term.number === undefined ? "" : String(term.number),
+  what: term.kind === "value" ? aboutColumn(term.key ?? "") : term.kind === "distinct" ? `distinct:${term.key ?? ""}` : term.kind === "times" ? term.step ? "times" : "events" : term.kind,
+});
+
+/** A column as the form shows it again. */
+export function columnDraft(column: AddedColumn): ColumnDraft {
+  const { name, kind, rules = [], otherwise = "", terms = [] } = column;
+  if (kind === "taken") return { ...newColumnDraft("taken", name), key: column.key ?? "", step: column.step ?? "", first: Boolean(column.first) };
+  if (kind === "number") return { ...newColumnDraft(terms.length === 1 && terms[0].kind === "time" && terms[0].sign === "+" ? "time" : "number", name), terms: terms.map(termDraft) };
+  const key = rules[0]?.when[0]?.[0]?.key, limits = rules.flatMap(({ when }) => when.length === 1 && when[0].length === 1 && when[0][0].kind === "number" && when[0][0].min !== undefined ? [when[0][0].min] : []).sort((a, b) => a - b);
+  if (key && !otherwise && limits.length && JSON.stringify(bandRules(key, limits)) === JSON.stringify(rules)) return { ...newColumnDraft("bands", name), bandsOf: key, limits: limits.join("; ") };
+  return { ...newColumnDraft(rules.length === 1 && otherwise ? "yes" : "groups", name), otherwise, rules: rules.map(({ value, when }) => ({ value, lines: when.map((line) => line.map(conditionDraft)) })) };
+}
+
+/** A name for a column nobody has named yet, from what it holds. */
+export function suggestedName(column: AddedColumn): string {
+  const { kind, rules = [], terms = [], key = "", step } = column, bare = (own: string | undefined) => own === "org:resource" ? "Person" : bareColumn(own ?? "");
+  if (kind === "taken") return step ? `${bare(key)} at ${step}` : `Last ${bare(key)}`;
+  if (kind === "number") {
+    const [first, second] = terms, words = (of: CaseMoment | undefined) => of?.kind === "start" ? "Start" : of?.kind === "end" ? "End" : bareColumn(of?.name ?? "");
+    if (terms.length === 1 && first.kind === "time") return `${words(first.from)} to ${words(first.to)} (${first.unitName ?? "days"})`;
+    if (terms.length === 2 && first.kind === "value" && second.kind === "value") return `${bare(first.key)} ${second.sign === "-" ? "less" : second.sign === "/" ? "per" : second.sign === "*" ? "times" : "and"} ${bare(second.key)}`;
+    return "";
+  }
+  const [only] = rules, condition = only?.when.length === 1 && only.when[0].length === 1 ? only.when[0][0] : null;
+  if (column.otherwise === undefined && condition?.kind === "number") return `${bare(condition.key)} band`;
+  return "";
+}

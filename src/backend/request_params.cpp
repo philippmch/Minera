@@ -1056,16 +1056,24 @@ std::vector<std::int64_t> take_days_off(std::string& value, std::string_view nam
   return days;
 }
 
-// The rows of case_conditions_json (see parse_mine_params).
-std::vector<std::vector<CaseCondition>> parse_case_conditions_json(std::string_view text) {
-  constexpr const char* kName = "case_conditions_json";
+// A moment of a case, as [what, name].
+CaseMoment read_case_moment(const std::string& what, const std::string& name, const std::string& field) {
+  CaseMoment read;
+  if (what == "column") read.kind = CaseMoment::Kind::column;
+  else if (what == "step") read.kind = CaseMoment::Kind::step;
+  else if (what == "start") read.kind = CaseMoment::Kind::start;
+  else if (what == "end") read.kind = CaseMoment::Kind::end;
+  else if (what == "date") read.kind = CaseMoment::Kind::date;
+  else throw std::invalid_argument(field + ": a moment is a column, step, start, end or date");
+  read.name = name;
+  return read;
+}
+
+// The rows of case_conditions_json (see parse_mine_params), or those of one
+// value of own_columns_json.
+std::vector<std::vector<CaseCondition>> read_case_condition_rows(const std::vector<std::vector<std::string>>& rows,
+                                                                 const char* kName) {
   const auto refuse = [&](const std::string& why) { return std::invalid_argument(std::string(kName) + ": " + why); };
-  std::vector<std::vector<std::string>> rows;
-  try {
-    rows = parse_admitted_variants_json(text);
-  } catch (const std::invalid_argument&) {
-    throw refuse("expected a JSON array of [group, \"is\" or \"not\", kind, ...] arrays");
-  }
   using Kind = CaseCondition::Kind;
   std::vector<std::vector<CaseCondition>> groups;
   std::string group;
@@ -1139,18 +1147,7 @@ std::vector<std::vector<CaseCondition>> parse_case_conditions_json(std::string_v
     } else if (kind == "gap") {
       most(9);
       condition.kind = Kind::gap;
-      const auto moment = [&](std::size_t index) {
-        CaseMoment read;
-        const auto what = at(index);
-        if (what == "column") read.kind = CaseMoment::Kind::column;
-        else if (what == "step") read.kind = CaseMoment::Kind::step;
-        else if (what == "start") read.kind = CaseMoment::Kind::start;
-        else if (what == "end") read.kind = CaseMoment::Kind::end;
-        else if (what == "date") read.kind = CaseMoment::Kind::date;
-        else throw refuse("a moment is a column, step, start, end or date");
-        read.name = at(index + 1);
-        return read;
-      };
+      const auto moment = [&](std::size_t index) { return read_case_moment(at(index), at(index + 1), kName); };
       condition.moment = moment(3);
       condition.against = moment(5);
       condition.min = bound(7);
@@ -1184,6 +1181,125 @@ std::vector<std::vector<CaseCondition>> parse_case_conditions_json(std::string_v
     groups.back().push_back(std::move(condition));
   }
   return groups;
+}
+
+std::vector<std::vector<CaseCondition>> parse_case_conditions_json(std::string_view text) {
+  std::vector<std::vector<std::string>> rows;
+  try {
+    rows = parse_admitted_variants_json(text);
+  } catch (const std::invalid_argument&) {
+    throw std::invalid_argument("case_conditions_json: expected a JSON array of [group, \"is\" or \"not\", kind, ...] arrays");
+  }
+  return read_case_condition_rows(rows, "case_conditions_json");
+}
+
+// The rows of own_columns_json (see parse_mine_params).
+std::vector<OwnColumn> parse_own_columns_json(std::string_view text) {
+  constexpr const char* kName = "own_columns_json";
+  const auto refuse = [&](const std::string& why) { return std::invalid_argument(std::string(kName) + ": " + why); };
+  std::vector<std::vector<std::string>> rows;
+  try {
+    rows = parse_admitted_variants_json(text);
+  } catch (const std::invalid_argument&) {
+    throw refuse("expected a JSON array of [\"column\", name, kind, ...] arrays, each followed by its own rows");
+  }
+  using Term = OwnColumn::Term;
+  std::vector<OwnColumn> columns;
+  std::vector<std::vector<std::string>> conditions;
+  const auto take_conditions = [&] {
+    if (!conditions.empty()) columns.back().rules.back().when = read_case_condition_rows(conditions, kName);
+    conditions.clear();
+  };
+  for (const auto& row : rows) {
+    const auto at = [&](std::size_t index) { return index < row.size() ? row[index] : std::string(); };
+    const auto what = at(0);
+    if (what == "column") {
+      if (!columns.empty() && columns.back().kind == OwnColumn::Kind::rules) take_conditions();
+      auto& column = columns.emplace_back();
+      column.name = at(1);
+      const auto kind = at(2);
+      if (kind == "rules") {
+        column.kind = OwnColumn::Kind::rules;
+        column.otherwise = at(3);
+      } else if (kind == "number") {
+        column.kind = OwnColumn::Kind::number;
+      } else if (kind == "taken") {
+        column.kind = OwnColumn::Kind::taken;
+        column.key = at(3);
+        column.step = at(4);
+        if (at(5) != "first" && at(5) != "last") throw refuse("\"taken\" takes first or last");
+        column.first = at(5) == "first";
+      } else {
+        throw refuse("a column is of rules, a number or taken from a step");
+      }
+      continue;
+    }
+    if (columns.empty()) throw refuse("the first row names a column");
+    auto& column = columns.back();
+    if (column.kind == OwnColumn::Kind::rules) {
+      if (what == "value") {
+        take_conditions();
+        column.rules.push_back({at(1), {}});
+      } else if (what == "when" && !column.rules.empty()) {
+        conditions.emplace_back(row.begin() + 1, row.end());
+      } else {
+        throw refuse("a value is [\"value\", text], followed by its [\"when\", group, \"is\" or \"not\", kind, ...] rows");
+      }
+      continue;
+    }
+    if (column.kind != OwnColumn::Kind::number || what.size() != 1 || std::string_view("+-*/").find(what) == std::string_view::npos)
+      throw refuse("a term is [\"+\", \"-\", \"*\" or \"/\", kind, ...]");
+    Term term;
+    term.sign = what.front();
+    const auto kind = at(1);
+    if (kind == "value") {
+      term.kind = Term::Kind::value;
+      term.key = at(2);
+      term.step = at(3);
+      const auto which = at(4);
+      if (which == "last" || which.empty()) term.which = Term::Which::last;
+      else if (which == "first") term.which = Term::Which::first;
+      else if (which == "sum") term.which = Term::Which::sum;
+      else if (which == "mean") term.which = Term::Which::mean;
+      else if (which == "least") term.which = Term::Which::least;
+      else if (which == "largest") term.which = Term::Which::largest;
+      else throw refuse("of a column the last, first, sum, mean, least or largest number is taken");
+    } else if (kind == "times") {
+      term.kind = Term::Kind::times;
+      term.step = at(2);
+    } else if (kind == "distinct") {
+      term.kind = Term::Kind::distinct;
+      term.key = at(2);
+      term.step = at(3);
+    } else if (kind == "constant") {
+      term.kind = Term::Kind::constant;
+      term.number = parse_finite_double(trim_text(at(2)), kName);
+    } else if (kind == "time") {
+      term.kind = Term::Kind::time;
+      term.from = read_case_moment(at(2), at(3), kName);
+      term.to = read_case_moment(at(4), at(5), kName);
+      term.unit = parse_finite_double(trim_text(at(6)), kName);
+      if (auto written = trim_text(at(7)); !written.empty()) {
+        term.working_days_off = take_days_off(written, kName);
+        for (const auto& slot : parse_business_hour_slots(written, kName))
+          term.working_slots.emplace_back(slot.start_seconds, slot.end_seconds);
+      }
+      term.key = at(8);
+      term.start_day_first = at(9) == "true";
+    } else {
+      throw refuse("unknown kind of term \"" + kind + "\"");
+    }
+    column.terms.push_back(std::move(term));
+  }
+  if (!columns.empty() && columns.back().kind == OwnColumn::Kind::rules) take_conditions();
+  for (const auto& column : columns) {
+    try {
+      (void)own_column_value(column);
+    } catch (const std::invalid_argument& error) {
+      throw refuse(error.what());
+    }
+  }
+  return columns;
 }
 
 std::uint64_t parse_strict_u64(std::string_view value, std::string_view name) {
@@ -2888,6 +3004,19 @@ MineParams parse_mine_params(const FieldLookup& field,
         throw std::invalid_argument("rename_values_json: \"" + triple[1] + "\" in " + triple[0] + " is named twice");
       params.filter.rename_values.push_back({std::move(triple[0]), std::move(triple[1]), std::move(triple[2])});
     }
+  }
+  // Round LM-C235: columns of the reader's own, each a row that names it and
+  // the rows it is worked out by:
+  //   ["column","Late","rules","No"]                its value where no rule holds
+  //   ["value","Yes"], ["when","1","is","gap",...]  a value and its conditions,
+  //                                                 as case_conditions_json has them
+  //   ["column","Margin","number"]
+  //   ["+","value","Invoiced","","last"], ["-","value","Ordered","","last"]
+  //   ["/","times","Check"], ["+","distinct","org:resource",""], ["*","constant","1.19"]
+  //   ["+","time","step","Order","column","Promised date","86400","slots","start column","day first"]
+  //   ["column","Approver","taken","org:resource","Approve","last"]
+  if (const auto value = trim_text(field("own_columns_json")); !value.empty()) {
+    params.filter.own_columns = parse_own_columns_json(value);
   }
   if (const auto value = field("attribute_key"); !value.empty()) {
     params.filter.attribute_key = value;

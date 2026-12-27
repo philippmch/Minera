@@ -1,0 +1,174 @@
+// Round LM-C235: columns of the reader's own. What a log is looked at by was what its file holds: whether an order was
+// late, its margin, the group a region belongs to or how long the approval took had to be worked out in a spreadsheet
+// before the file was opened, and again for the next month's. A column can now be added to the open log: a word for the
+// cases that meet conditions, a number worked out from others, or what a column holds at one step. The server works it
+// out for every case (own_columns_json), so it is a column like any other in filters, tables, Compare, the report and
+// the downloads; it goes along with the filters into a saved analysis and to the next export.
+import type { AttributeCondition, FilterOptions } from "./api";
+import { caseConditionRows, conditionSteps, type CaseCondition, type CaseMoment } from "./case-conditions";
+import { caseConditionWords } from "./filter-summary";
+
+export type TermSign = "+" | "-" | "*" | "/";
+export type WhichValue = "last" | "first" | "sum" | "mean" | "least" | "largest";
+
+/** One number of a case, and what is done with it to those before it. */
+export interface ColumnTerm {
+  sign: TermSign;
+  /** A number in a column, how often a step is done (without one: how many events), how many different values a column has, a time, or a number itself. */
+  kind: "value" | "times" | "distinct" | "time" | "constant";
+  key?: string;
+  step?: string;
+  which?: WhichValue;
+  from?: CaseMoment;
+  to?: CaseMoment;
+  /** The seconds a time is counted in, and what they are called. */
+  unit?: number;
+  unitName?: string;
+  /** Only these working hours count (as sent, and as typed). */
+  workingSlots?: string;
+  workingText?: string;
+  /** The column the steps' starts come from, for how long a case takes (see start-durations.ts). */
+  startColumn?: string;
+  startDayFirst?: boolean;
+  number?: number;
+}
+
+export interface ColumnRule { value: string; when: CaseCondition[][] }
+
+export interface AddedColumn {
+  name: string;
+  /** "rules": the value of the first rule a case meets; "number": what the terms come to; "taken": what `key` holds at `step`. */
+  kind: "rules" | "number" | "taken";
+  rules?: ColumnRule[];
+  /** The value where no rule holds (none when empty). */
+  otherwise?: string;
+  terms?: ColumnTerm[];
+  key?: string;
+  step?: string;
+  first?: boolean;
+}
+
+/** The columns as the server reads them (parse_mine_params). */
+export function addedColumnRows(columns: readonly AddedColumn[]): string[][] {
+  const moment = (of: CaseMoment | undefined) => [of?.kind ?? "", of?.name ?? ""];
+  return columns.flatMap(({ name, kind, rules = [], otherwise = "", terms = [], key = "", step = "", first }) => kind === "rules" ? [
+    ["column", name, kind, otherwise],
+    ...rules.flatMap(({ value, when }) => [["value", value], ...caseConditionRows(when).map((row) => ["when", ...row])]),
+  ] : kind === "taken" ? [["column", name, kind, key, step, first ? "first" : "last"]] : [
+    ["column", name, kind],
+    ...terms.map((term) => [term.sign, term.kind, ...term.kind === "value" ? [term.key ?? "", term.step ?? "", term.which ?? "last"]
+      : term.kind === "times" ? [term.step ?? ""] : term.kind === "distinct" ? [term.key ?? "", term.step ?? ""] : term.kind === "constant" ? [String(term.number ?? 0)]
+        : [...moment(term.from), ...moment(term.to), String(term.unit ?? 86_400), term.workingSlots ?? "", term.startColumn ?? "", term.startDayFirst ? "true" : ""]]),
+  ]);
+}
+
+/** A column's name as conditions and filters give it, "case:" in front of a case's own. */
+export const bareColumn = (key: string): string => key.replace(/^case:(?=.)/, "");
+const shown = (key: string | undefined) => key === "org:resource" ? "who did it" : bareColumn(key ?? "");
+
+const momentWords = (of: CaseMoment | undefined): string => of?.kind === "step" ? `“${of.name}”` : of?.kind === "start" ? "the start of the case" : of?.kind === "end" ? "the end of the case" : of?.name ? bareColumn(of.name) : "";
+const WHICH: Record<WhichValue, string> = { last: "", first: "the first ", sum: "the sum of ", mean: "the average ", least: "the lowest ", largest: "the highest " };
+const SIGNS: Record<TermSign, string> = { "+": "plus", "-": "less", "*": "times", "/": "divided by" };
+
+function termWords(term: ColumnTerm): string {
+  const at = term.step ? ` at “${term.step}”` : "";
+  if (term.kind === "constant") return (term.number ?? 0).toLocaleString("en-US", { maximumFractionDigits: 6 });
+  if (term.kind === "times") return term.step ? `how often “${term.step}” is done` : "the number of events";
+  if (term.kind === "distinct") return term.key === "org:resource" ? `the number of people${at}` : `the number of different values of ${shown(term.key)}${at}`;
+  if (term.kind === "time") return `the ${term.unitName ?? "days"} from ${momentWords(term.from)} to ${momentWords(term.to)}`;
+  return `${WHICH[term.which ?? "last"]}${shown(term.key)}${at}`;
+}
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** How a column is worked out, in words. */
+export function columnWords(column: AddedColumn): string {
+  const { kind, rules = [], otherwise, terms = [], key, step, first } = column;
+  if (kind === "taken") return `${sentence(`${first ? "the first " : ""}${shown(key)}`)}${step ? ` at “${step}”` : ""}`;
+  if (kind === "number") return sentence(terms.map((term, at) => `${at ? `${SIGNS[term.sign]} ` : term.sign === "-" ? "less " : ""}${termWords(term)}`).join(" "));
+  const line = (when: CaseCondition[][]) => when.map((conditions) => conditions.map(caseConditionWords).join(" or ")).join(", and ");
+  const said = rules.slice(0, 4).map(({ value, when }) => `“${value}” where ${line(when)}`);
+  return `${said.join("; ")}${rules.length > 4 ? `; and ${rules.length - 4} more` : ""}${otherwise ? `; otherwise “${otherwise}”` : ""}`;
+}
+
+const conditionsOf = (column: AddedColumn): CaseCondition[] => (column.rules ?? []).flatMap(({ when }) => when.flat());
+const momentsOf = (column: AddedColumn): CaseMoment[] => [...conditionsOf(column).flatMap(({ moment, against }) => [moment, against]), ...(column.terms ?? []).flatMap(({ from, to }) => [from, to])].filter((of): of is CaseMoment => Boolean(of));
+
+/** The steps a column is worked out from. */
+export const columnSteps = (column: AddedColumn): string[] => [...new Set([
+  ...conditionsOf(column).flatMap(conditionSteps), column.step, ...(column.terms ?? []).map(({ step }) => step),
+  ...momentsOf(column).map((of) => of.kind === "step" ? of.name : undefined),
+].filter((name): name is string => Boolean(name)))];
+
+/** The columns it is worked out from, by their bare names. */
+export const columnSources = (column: AddedColumn): string[] => [...new Set([
+  ...conditionsOf(column).flatMap(({ kind, key, otherKey }) => kind === "duration" ? [] : [key, otherKey]), column.key, ...(column.terms ?? []).map(({ key }) => key),
+  ...momentsOf(column).map((of) => of.kind === "column" ? of.name : undefined),
+].filter((name): name is string => Boolean(name)).map(bareColumn))];
+
+const conditionWith = (condition: CaseCondition, key: (name: string) => string): CaseCondition => {
+  const moment = (of: CaseMoment | undefined) => of?.kind === "column" && of.name ? { ...of, name: key(of.name) } : of;
+  return {
+    ...condition, ...(condition.key && condition.kind !== "duration" ? { key: key(condition.key) } : {}), ...(condition.otherKey ? { otherKey: key(condition.otherKey) } : {}),
+    ...(condition.moment ? { moment: moment(condition.moment) } : {}), ...(condition.against ? { against: moment(condition.against) } : {}),
+  };
+};
+const namesOf = (condition: CaseCondition): string[] => columnSources({ name: "", kind: "rules", rules: [{ value: "", when: [[condition]] }] });
+
+/** The filters after `next` took the place of the column `name` (null: it is taken off). What names it follows its new name; what named one that is gone goes with it, `also` in number. */
+export function withColumnChanged<T extends FilterOptions>(filters: T, name: string, next: AddedColumn | null): { filters: T; also: number } {
+  if (next) {
+    const key = (own: string) => bareColumn(own) === name ? own.slice(0, own.length - name.length) + next.name : own;
+    const condition = (own: CaseCondition) => conditionWith(own, key);
+    const moment = (of: CaseMoment | undefined) => of?.kind === "column" && of.name ? { ...of, name: key(of.name) } : of;
+    const out: FilterOptions = { ...filters, addedColumns: (filters.addedColumns ?? []).map((column) => column.name === name ? next : {
+      ...column, ...(column.key ? { key: key(column.key) } : {}), ...(column.rules ? { rules: column.rules.map((rule) => ({ ...rule, when: rule.when.map((line) => line.map(condition)) })) } : {}),
+      ...(column.terms ? { terms: column.terms.map((term) => ({ ...term, ...(term.key ? { key: key(term.key) } : {}), ...(term.from ? { from: moment(term.from) } : {}), ...(term.to ? { to: moment(term.to) } : {}) })) } : {}),
+    }) };
+    for (const family of KEYS) if (out[family.key]) (out as Record<string, unknown>)[family.key] = key(out[family.key] as string);
+    if (out.attributeConditions) out.attributeConditions = out.attributeConditions.map((own): AttributeCondition => ({ ...own, key: key(own.key) }));
+    if (out.caseConditions) out.caseConditions = out.caseConditions.map((line) => line.map(condition));
+    return { filters: out as T, also: 0 };
+  }
+  const gone = new Set([name]);
+  const left = (filters.addedColumns ?? []).filter((column) => {
+    if (!gone.has(column.name) && columnSources(column).some((source) => gone.has(source))) gone.add(column.name);
+    return !gone.has(column.name);
+  });
+  const out: FilterOptions = { ...filters };
+  let also = gone.size - 1;
+  const put = <K extends keyof FilterOptions>(key: K, list: FilterOptions[K] & unknown[] | undefined) => { if (list?.length) out[key] = list; else delete out[key]; };
+  put("addedColumns", left);
+  const of = (key: string) => gone.has(bareColumn(key));
+  for (const { key, rest } of KEYS) if (out[key] && of(out[key] as string)) { also++; for (const part of [key, ...rest]) delete out[part]; }
+  if (out.attributeConditions) { const kept = out.attributeConditions.filter(({ key }) => !of(key)); also += out.attributeConditions.length - kept.length; put("attributeConditions", kept); }
+  if (out.caseConditions) { const kept = out.caseConditions.filter((line) => !line.some((condition) => namesOf(condition).some((source) => gone.has(source)))); also += out.caseConditions.length - kept.length; put("caseConditions", kept); }
+  return { filters: out as T, also };
+}
+
+/** The filters that are about one column, and the options that go with each. */
+const KEYS: readonly { key: "attributeKey" | "caseAttributeKey" | "numericAttributeKey" | "topActivitiesAttributeKey"; rest: readonly (keyof FilterOptions)[] }[] = [
+  { key: "attributeKey", rest: ["attributeMode", "keepAttributeValues", "removeAttributeValues", "attributeActivity", "attributeValuesText"] },
+  { key: "caseAttributeKey", rest: ["keepCaseAttributeValues", "removeCaseAttributeValues", "caseAttributeValuesText"] },
+  { key: "numericAttributeKey", rest: ["numericAttributeMin", "numericAttributeMax", "numericAttributeMode", "numericAttributePositive"] },
+  { key: "topActivitiesAttributeKey", rest: ["maxActivities"] },
+];
+
+/** The filters without the added columns the log `columns` belong to has itself (its download with them in it opened again): what asks about them asks about its own. */
+export function withoutOwnedColumns<T extends FilterOptions>(filters: T, columns: Iterable<string>): T {
+  if (!filters.addedColumns?.length) return filters;
+  const held = new Set([...columns].map(bareColumn)), left = filters.addedColumns.filter(({ name }) => !held.has(name));
+  if (left.length === filters.addedColumns.length) return filters;
+  const { addedColumns: _all, ...rest } = filters;
+  return (left.length ? { ...rest, addedColumns: left } : rest) as T;
+}
+
+const LOG_NAMES: ReadonlySet<string> = new Set(["case", "case id", "case_id", "activity", "step", "timestamp", "time", "resource", "lifecycle", "concept:name", "time:timestamp", "org:resource", "lifecycle:transition", "case:concept:name", "start_timestamp"]);
+/** What keeps a column from having this name, or null. `held`: the names the log's own columns have. */
+export function nameTaken(name: string, held: Iterable<string>, columns: readonly AddedColumn[], own?: string): string | null {
+  const wanted = name.trim();
+  if (!wanted) return "give it a name";
+  if (LOG_NAMES.has(wanted.toLowerCase()) || /^case:/i.test(wanted)) return `“${wanted}” cannot be the name of a column`;
+  if ([...held].some((other) => bareColumn(other).toLowerCase() === wanted.toLowerCase())) return `the log has a column “${wanted}” already`;
+  return columns.some((other) => other.name !== own && other.name.toLowerCase() === wanted.toLowerCase()) ? `you have a column “${wanted}” already` : null;
+}

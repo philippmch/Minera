@@ -10,6 +10,7 @@ import { repeatsEventSlices } from "./csv-doubled-rows";
 import { snapshotSlices } from "./csv-snapshots";
 import { unorderedStepsSlices } from "./csv-usual-order";
 import { setEndMarks, showEndMarksOf, shownEndMarks } from "./end-marks";
+import { showTimeColumns } from "./time-columns";
 import type { FindingJob, FindingSettings, HelpAnswered, HelpAsked, HelpedLog } from "./finding-help";
 import { casesOfLogSlices } from "./flat-cases";
 import { caseEndingSlices } from "./open-cases";
@@ -93,7 +94,7 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
   const ready = (cases: readonly Trace[], settings: number) => {
     const are = given.get(settings)!;
     if (are.endMarks.join("\u0000") !== shownEndMarks().join("\u0000")) setEndMarks(MARKS, are.endMarks);
-    picksGiven(are.picks);
+    picksGiven(are.picks); showTimeColumns(are.timed);
     let made = prepared.get(settings);
     if (!made) prepared.set(settings, made = prepare(cases, are));
     return made;

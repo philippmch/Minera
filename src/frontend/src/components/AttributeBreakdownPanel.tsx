@@ -1,3 +1,4 @@
+import { AddColumnButton } from "./AddedColumns";
 import { weekSentence, windowWords } from "../week-times";
 import { bandWords } from "../number-bands";
 import { dottedColorColumnSlices } from "../dotted-chart";
@@ -437,6 +438,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       <div className="panel-head">
         <h2>Cases by attribute</h2>
         <span className="panel-meta">{count(others)} column{others === 1 ? "" : "s"} besides case, activity, time{stepStartKey(traces) !== null ? ", step start" : ""} and resource</span>
+        <AddColumnButton />
         {entry.values.length > 0 && (
           <TableExport label={`the cases by ${entry.key}`} file={`${fileBase ?? "log"} - by ${entry.key}`}
             tables={function* (only) {

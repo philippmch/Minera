@@ -8,11 +8,13 @@ import type { LogClock } from "../log-clock";
  * them this log does not have. Round LM-C76: also those of an earlier export
  * of the same process, with its targets and what was compared on it.
  */
-export function CarriedFiltersNotice({ carried, dataset, activities, resources, span, clock, onApply, onCompare, onTogether, onDismiss }: {
+export function CarriedFiltersNotice({ carried, dataset, activities, resources, columns, span, clock, onApply, onCompare, onTogether, onDismiss }: {
   carried: CarriedFilters;
   dataset: string;
   activities: readonly string[];
   resources: readonly string[];
+  /** Round LM-C235: the names of this log's own columns. */
+  columns?: readonly string[];
   span?: readonly [number, number] | null;
   clock?: LogClock;
   onApply: (filters: CarriedFilters["filters"]) => void;
@@ -22,11 +24,13 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   onTogether?: () => void;
   onDismiss: () => void;
 }) {
-  const offer = carriedFiltersOffer(carried, { activities, resources, span, dataset, clock });
+  const offer = carriedFiltersOffer(carried, { activities, resources, columns, span, dataset, clock });
   const same = carried.from === dataset, more = !!carried.setup && (carried.setup.targets.length > 0 || (carried.setup.rules?.length ?? 0) > 0 || carried.setup.compare !== null);
   // Round LM-C76: nothing to take over, only a log to compare this one with.
   const nothing = !!carried.setup && !more && !offer.phrases.length;
-  const did = more ? "set up" : "filtered";
+  // Round LM-C235: nothing but columns that were added.
+  const added = offer.filters.addedColumns, onlyColumns = !more && !!added && Object.values(offer.filters).filter((value) => value !== undefined).length === 1;
+  const did = more ? "set up" : onlyColumns ? "given columns" : "filtered";
   const button = (label: string, filters: CarriedFilters["filters"], title: string) => (
     <button type="button" className="lifecycle-steps-action" onClick={() => onApply(filters)} title={title}>{label}</button>
   );
@@ -37,14 +41,14 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
     <div className="lifecycle-steps-notice carried-filters-notice" role="status">
       <p>
         {nothing ? <><strong>{carried.from}</strong> has the same columns and steps: another export of this process.</> : <><strong>{same ? `${carried.from} was ${did} before it was opened again` : `${carried.from} was ${did}`}:</strong>{" "}
-        {offer.phrases.length ? offer.phrases.map(withUnits).join(" · ") : "its settings were changed"}.</>}
-        {offer.missing.length > 0 && <> This log {offer.missing.join(" and ")}{offer.keepsNothing ? ", so the same filters would keep no case" : ""}.</>}
+        {onlyColumns ? added.map(({ name }) => `“${name}”`).join(", ") : offer.phrases.length ? offer.phrases.map(withUnits).join(" · ") : "its settings were changed"}.</>}
+        {offer.missing.length > 0 && <> This log {offer.missing.join(" and ")}{offer.keepsNothing ? ", so the same filters would keep no case" : onlyColumns ? ", so cases may have nothing in them" : ""}.</>}
       </p>
       <span className="carried-filters-actions">
         {!nothing && offer.keepsNothing && moved}
         {nothing ? null : offer.withoutTimeFrame
           ? button(moved ? "Leave out the time frame" : "Apply them without the time frame", offer.withoutTimeFrame, `${as}, leaving out its time frame${shown}`)
-          : !(offer.keepsNothing && moved) && button(more ? "Set this log up the same way" : "Apply the same filters", carried.filters, `${as}${shown}`)}
+          : !(offer.keepsNothing && moved) && button(more ? "Set this log up the same way" : onlyColumns ? added.length === 1 ? "Add the same column" : "Add the same columns" : "Apply the same filters", offer.filters, `${as}${shown}`)}
         {!offer.keepsNothing && moved}
         {onCompare && <button type="button" className="lifecycle-steps-action" onClick={onCompare} title={`Put ${dataset} and ${carried.from} side by side: their times, steps and targets`}>Compare the two</button>}
         {onTogether && <button type="button" className="lifecycle-steps-action" onClick={onTogether} title={`Put ${carried.from} and ${dataset} together in one log. A case that is in both is read once, as the later one has it`}>Open both as one log</button>}

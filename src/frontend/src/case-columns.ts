@@ -3,6 +3,7 @@
 // cases (flat-cases.ts): a target can differ by them, also for the cases a
 // filter leaves out and for a log opened earlier, whose own rows are gone.
 
+import { judgedByTime } from "./time-columns";
 import { onlyOffsets } from "./zoned-times";
 import { amountKind } from "./case-amounts";
 import { restatesDuration, saysNothing, saysStepBefore } from "./attribute-breakdown";
@@ -70,7 +71,7 @@ export const saysBilled = (label: string): boolean => BILLED.test(spaced(label))
  * wrong way round. That those with rework are rated lower is told by numbers-by-value.ts.
  * Round LM-C206: nor what it was billed: "92% of the cases with Bill of 244 or more go through “Surgery”".
  */
-export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label) || saysInTime(label);
+export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label) || saysInTime(label) || judgedByTime(label);
 /** Round LM-C201: the same of a column of a log of so many cases: a bare "Rating" or "Bewertung" is the customers' where many cases have none. */
 export const cameOfCases = ({ key, cases }: { key: string; cases: number }, size: number): boolean => saysOutcome(key) || RATING.test(spaced(key)) && cases < GIVEN_TO_ALL * size;
 

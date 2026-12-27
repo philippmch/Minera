@@ -22,6 +22,7 @@ import { CrossChart } from "./CrossChart";
 import { TableExport } from "./TableExport";
 import { TargetControl } from "./TargetControl";
 import { TraceLoadNote } from "./TraceLoadNote";
+import { AddColumnButton } from "./AddedColumns";
 import { useCrossTables, useTables } from "./useTables";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 
@@ -135,6 +136,7 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
         {spec && <div className="query-actions">
           {isKept ? <button type="button" className="btn-ghost" onClick={() => setKept(kept.filter((table) => !sameTable(table, spec)))}>Take it out of the report</button>
             : <button type="button" className="btn-ghost" disabled={!answer?.cross || kept.length >= MOST_TABLES} title={kept.length >= MOST_TABLES ? `The report holds ${MOST_TABLES} tables at most` : "Adds this table, and its chart, to the report on this log. It is worked out anew each time, also for next month's export"} onClick={() => { keepLastTable(name, spec); setPicked(spec); setKept([...kept, spec]); }}>Keep it in the report</button>}
+          <AddColumnButton />
           {kept.length > 0 && onShowReport && <button type="button" className="btn-ghost" onClick={onShowReport}>Show the report</button>}
           {answer?.cross && <TableExport label="this table" file={`${exportBaseName(data.dataset, false)} - table`} tables={() => crossSheets(answer.cross!, state.schedule !== null)} />}
         </div>}

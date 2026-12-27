@@ -1,5 +1,6 @@
 import { stepMark } from "./csv-step-marks";
 import {looksLikeLooseTime} from "./loose-times";
+import { sageColumns } from "./csv-sage";
 import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-logic";
 import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn, writtenTimeText} from "./csv-date-time";
 import {zonedTimeText} from "./zoned-times";
@@ -287,8 +288,8 @@ const CHANGED_HINT = /(^|[^a-z])(modified|changed|edited|geandert|modifie|modifi
 const END_HINT = /(^|[^a-z])closed([^a-z]|$)|(^|[^a-z])atd$|(^|[^a-z])(afgerond|voltooid|beeindigd|avslutad|avsluttet|afsluttet)([^a-z]|$)|end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)|(^|[^a-z])out([^a-z]|$)|outtime|depart|abfahrt|discharg|(^|[^a-z])exit|abmeld|(^|[^a-z])(fin|fine|einde|slut|koniec|zakonczeni[ea]|termino|log[ -]?out|check[ -]?out)([^a-z]|$)|(?:处理|办理|審批|审批|完成|结束|結束)(?:时间|時間|日期)|(?:完了|終了|処理)(?:日時|時刻|日)/;
 // Round LM-C7: a plan beside the facts ("Planned End" before "Actual End", "Due date", "Soll-Ende"): the log is what
 // happened, so a planned, scheduled or due time is taken only when no other column reads as dates.
-// Round LM-C101: "CRS_DEP_TIME", the timetable's of US flights.
-const PLANNED_HINT = /(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|expected|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu/;
+// Round LM-C101: "CRS_DEP_TIME", the timetable's of US flights. Round LM-C235: "Basic fin. date" and "Eckendtermin" of an SAP order.
+const PLANNED_HINT = /(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|expected|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu|^sched[ .]|^bas(?:ic|\.)?[ _]?(?:start|fin)|^eck(?:start|end)|^g[ls]trp$|^req(?:uired|\.)?[ _](?:start|end)/;
 // Round LM-C68: names of a kind of happening ("history_type", "Segment Type", "ACTION_CODE"): surer than "name" alone.
 // Round LM-C145: a warehouse's "Work type" beside the "Location" it was done at (Dynamics 365).
 // Round LM-C132: "Encounter Type" beside the "Form" filled in (OpenMRS).
@@ -481,7 +482,7 @@ export function wholeCase(names: readonly string[], rows: readonly string[][], n
  */
 export function guessCsvRoles(names: readonly string[], rows: readonly string[][], sentences?: string): CsvRoleColumns {
   const suggested = withoutOther(withoutHollow(suggestCsvColumns(names), names, rows), names, rows);
-  const guess: CsvRoleColumns = {...suggested};
+  const guess: CsvRoleColumns = {...suggested, ...sageColumns(names, rows)};
   const native = (candidates: string[]) => candidates.find(name => names.includes(name));
   guess.caseColumn ??= native(["case_id"]) ?? toldSubject(names, rows);
   guess.activityColumn ??= native(["activity", "concept:name"]);

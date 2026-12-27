@@ -2,7 +2,9 @@
 
 #include "parallel_parts.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
+#include <cstdio>
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
@@ -17,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "minera/dataframe_columns.hpp"
 #include "minera/step_start.hpp"
 #include "minera/timestamp.hpp"
 #include "dataframe_cell.hpp"
@@ -879,7 +882,11 @@ std::optional<WrittenMoment> written_moment(std::string_view cell, bool day_firs
     read = written_on(*named);
   } else if (const auto parsed = parse_year_first(cell)) {
     const auto point = clock_point(*parsed);
-    read = parsed->timezone_aware ? WrittenMoment{point.wall, point.wall, point.instant} : written_on(point.wall);
+    read = written_on(point.wall);
+    // Round LM-C235: an XES file has no dates without a time: midnight of its
+    // own zone ("2025-07-17T00:00:00+00:00") is the day there too, as the app
+    // reads it.
+    if (parsed->timezone_aware && read->from == read->to) read->instant = point.instant;
   }
   if (read && is_filler_day(read->from)) return std::nullopt;
   return read;
@@ -980,8 +987,9 @@ void validate_case_performance_options(
   }
 }
 
-bool case_duration_matches(const Trace& trace,
-                           const CasePerformanceFilterOptions& options) {
+// How long a case takes, as the duration bounds measure it.
+std::optional<double> measured_case_duration(const Trace& trace,
+                                             const CasePerformanceFilterOptions& options) {
   std::optional<double> duration;
   if (!options.start_key.empty() && !trace.events.empty()) {
     // Round LM-C41: from the case's earliest step start no later than its
@@ -1013,6 +1021,12 @@ bool case_duration_matches(const Trace& trace,
                                   trace.events.back().timestamp,
                                   options.working_slots, options.working_days_off);
   }
+  return duration;
+}
+
+bool case_duration_matches(const Trace& trace,
+                           const CasePerformanceFilterOptions& options) {
+  const auto duration = measured_case_duration(trace, options);
   if (!duration) return false;
   if (options.min_duration_seconds &&
       *duration < *options.min_duration_seconds)
@@ -2067,6 +2081,8 @@ std::vector<char> variant_pass_keeps(const std::vector<const Trace*>& traces,
   return keeps;
 }
 
+EventLog with_own_columns(EventLog log, const std::vector<OwnColumn>& columns);
+
 EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const LogFilterOptions& options) {
   std::optional<EventLog> sampled;
   if (options.sampling) sampled = sample_event_log(input, *options.sampling);
@@ -2082,6 +2098,9 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
   if (!options.rename_values.empty())
     sampled = owned && !sampled ? rename_values(std::move(*owned), options.rename_values)
                                 : rename_values(sampled ? std::move(*sampled) : input, options.rename_values);
+  if (!options.own_columns.empty())
+    sampled = owned && !sampled ? with_own_columns(std::move(*owned), options.own_columns)
+                                : with_own_columns(sampled ? std::move(*sampled) : input, options.own_columns);
   const EventLog& log = sampled ? *sampled : input;
   EventLog* const movable_log = sampled ? &*sampled : owned;
   const auto keep = to_set(options.keep_activities);
@@ -2663,20 +2682,47 @@ bool column_day_first(const EventLog& log, const std::string& key) {
 }  // namespace
 
 LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions options) {
-  options.attribute_key = column_found(log, options.attribute_key);
-  for (auto& condition : options.attribute_conditions) condition.key = column_found(log, condition.key);
-  for (auto& group : options.case_conditions)
-    for (auto& condition : group) {
-      if (condition.kind != CaseCondition::Kind::duration) condition.key = column_found(log, condition.key);
-      condition.other_key = column_found(log, condition.other_key);
-      if (condition.kind != CaseCondition::Kind::gap) continue;
-      for (auto* moment : {&condition.moment, &condition.against}) {
-        if (moment->kind != CaseMoment::Kind::column) continue;
-        moment->name = column_found(log, moment->name);
-        moment->day_first = moment->day_first || column_day_first(log, moment->name);
+  // Round LM-C235: the reader's own columns are on the cases by the time a
+  // filter, or a later one of them, asks about them.
+  std::unordered_set<std::string> own;
+  const auto is_own = [&](std::string_view key) {
+    constexpr std::string_view prefix = "case:";
+    if (key.starts_with(prefix)) key.remove_prefix(prefix.size());
+    return own.contains(std::string(key));
+  };
+  const auto found_in = [&](const std::string& key) {
+    if (!is_own(key)) return column_found(log, key);
+    return key.starts_with("case:") ? key : "case:" + key;
+  };
+  const auto find_moment = [&](CaseMoment& moment) {
+    if (moment.kind != CaseMoment::Kind::column) return;
+    moment.name = found_in(moment.name);
+    moment.day_first = moment.day_first || (!is_own(moment.name) && column_day_first(log, moment.name));
+  };
+  const auto find_columns = [&](std::vector<std::vector<CaseCondition>>& groups) {
+    for (auto& group : groups)
+      for (auto& condition : group) {
+        if (condition.kind != CaseCondition::Kind::duration) condition.key = found_in(condition.key);
+        condition.other_key = found_in(condition.other_key);
+        if (condition.kind != CaseCondition::Kind::gap) continue;
+        find_moment(condition.moment);
+        find_moment(condition.against);
       }
+  };
+  for (auto& column : options.own_columns) {
+    column.key = found_in(column.key);
+    for (auto& rule : column.rules) find_columns(rule.when);
+    for (auto& term : column.terms) {
+      if (term.kind != OwnColumn::Term::Kind::time) term.key = found_in(term.key);
+      find_moment(term.from);
+      find_moment(term.to);
     }
-  if (!options.case_attribute_key.empty() &&
+    own.insert(column.name);
+  }
+  options.attribute_key = found_in(options.attribute_key);
+  for (auto& condition : options.attribute_conditions) condition.key = found_in(condition.key);
+  find_columns(options.case_conditions);
+  if (!options.case_attribute_key.empty() && !is_own(options.case_attribute_key) &&
       (!options.keep_case_attribute_values.empty() || !options.remove_case_attribute_values.empty()) &&
       !column_on_cases(log, options.case_attribute_key)) {
     std::string own = options.case_attribute_key;
@@ -2691,8 +2737,11 @@ LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions option
   }
   if (options.numeric_attribute) {
     auto& numeric = *options.numeric_attribute;
-    const auto found = column_found(log, numeric.attribute_key);
-    if (!found.starts_with("case:")) {
+    const auto found = found_in(numeric.attribute_key);
+    if (is_own(found)) {
+      numeric.attribute_key = found;
+      numeric.mode = AttributeFilterMode::traces;
+    } else if (!found.starts_with("case:")) {
       numeric.attribute_key = found;
     } else if (std::none_of(log.traces.begin(), log.traces.end(), [&](const Trace& trace) {
                  return std::any_of(trace.events.begin(), trace.events.end(),
@@ -2874,6 +2923,253 @@ std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condi
   }
   if (!condition.negated) return test;
   return [test = std::move(test)](const Trace& trace) { return !test(trace); };
+}
+
+namespace {
+
+// A number as a cell shows it: at most four decimals (six below 1), and two
+// of a time that is not reckoned with any further.
+EventAttribute number_cell(const std::string& name, double value, int decimals) {
+  char text[400];
+  std::snprintf(text, sizeof text, "%.*f", decimals, value);
+  std::string shown = text;
+  if (shown.find('.') != std::string::npos) {
+    shown.erase(shown.find_last_not_of('0') + 1);
+    if (shown.ends_with('.')) shown.pop_back();
+  }
+  if (shown == "-0") shown = "0";
+  EventAttribute cell{name, shown, AttributeKind::kFloat};
+  cell.typed_value = std::strtod(shown.c_str(), nullptr);
+  return cell;
+}
+
+std::invalid_argument own_column_refused(const OwnColumn& column, const std::string& why) {
+  return std::invalid_argument("own column \"" + column.name + "\": " + why);
+}
+
+bool moment_named(const CaseMoment& moment) {
+  return !moment.name.empty() || moment.kind == CaseMoment::Kind::start || moment.kind == CaseMoment::Kind::end;
+}
+
+// The number a term is of a case.
+std::function<std::optional<double>(const Trace&)> term_value(const OwnColumn& column, const OwnColumn::Term& term) {
+  using Kind = OwnColumn::Term::Kind;
+  using Which = OwnColumn::Term::Which;
+  switch (term.kind) {
+    case Kind::constant:
+      if (!std::isfinite(term.number)) throw own_column_refused(column, "a number must be finite");
+      return [number = term.number](const Trace&) { return std::optional<double>(number); };
+    case Kind::times:
+      return [step = term.step](const Trace& trace) {
+        return std::optional<double>(static_cast<double>(step.empty() ? trace.events.size() : times_done(trace, step)));
+      };
+    case Kind::value:
+      if (term.key.empty()) throw own_column_refused(column, "a column is needed");
+      return [key = term.key, step = term.step, which = term.which](const Trace& trace) -> std::optional<double> {
+        std::optional<double> result;
+        std::size_t read = 0;
+        for (const auto& event : trace.events) {
+          if (!step.empty() && event.activity != step) continue;
+          const auto* cell = dataframe_cell::row_value(trace, event, key);
+          const auto value = cell ? number_of(cell) : std::nullopt;
+          if (!value) continue;
+          ++read;
+          if (!result || which == Which::last) result = value;
+          else if (which == Which::sum || which == Which::mean) *result += *value;
+          else if (which == Which::least) *result = std::min(*result, *value);
+          else if (which == Which::largest) *result = std::max(*result, *value);
+        }
+        if (result && which == Which::mean) *result /= static_cast<double>(read);
+        return result;
+      };
+    case Kind::distinct:
+      if (term.key.empty()) throw own_column_refused(column, "a column is needed");
+      return [key = term.key, step = term.step](const Trace& trace) {
+        std::vector<std::string_view> seen;
+        for (const auto& event : trace.events) {
+          if (!step.empty() && event.activity != step) continue;
+          const auto* cell = dataframe_cell::row_value(trace, event, key);
+          const auto value = cell ? trimmed(*cell) : std::string_view{};
+          if (!value.empty() && std::find(seen.begin(), seen.end(), value) == seen.end()) seen.push_back(value);
+        }
+        return std::optional<double>(static_cast<double>(seen.size()));
+      };
+    case Kind::time:
+      break;
+  }
+  if (!(term.unit > 0.0) || !std::isfinite(term.unit)) throw own_column_refused(column, "the unit of a time must be above 0");
+  if (!moment_named(term.from) || !moment_named(term.to)) throw own_column_refused(column, "a time needs both its moments");
+  using At = CaseMoment::Kind;
+  if (term.from.kind == At::step && term.to.kind == At::step) {
+    StepSpanFilter span;
+    span.from = term.from.name;
+    span.to = term.to.name;
+    span.working_slots = term.working_slots;
+    span.working_days_off = term.working_days_off;
+    validate_step_span(span);
+    return [span, unit = term.unit](const Trace& trace) {
+      auto seconds = step_span_seconds(trace, span);
+      if (seconds) *seconds /= unit;
+      return seconds;
+    };
+  }
+  if (term.from.kind == At::start && term.to.kind == At::end) {
+    const CasePerformanceFilterOptions measure{std::nullopt, std::nullopt, term.working_slots, term.key,
+                                               term.start_day_first, term.working_days_off};
+    validate_case_performance_options(measure);
+    return [measure, unit = term.unit](const Trace& trace) {
+      auto seconds = measured_case_duration(trace, measure);
+      if (seconds) *seconds /= unit;
+      return seconds;
+    };
+  }
+  std::optional<WrittenMoment> given;
+  for (const auto* moment : {&term.from, &term.to}) {
+    if (moment->kind != At::date) continue;
+    if (given) throw own_column_refused(column, "a moment of the case is needed");
+    given = written_moment(moment->name, moment->day_first);
+    if (!given) throw own_column_refused(column, "\"" + moment->name + "\" is no date");
+  }
+  return [given, from = term.from, to = term.to, unit = term.unit, slots = term.working_slots,
+          days_off = term.working_days_off](const Trace& trace) -> std::optional<double> {
+    const auto* at_from = event_of_moment(trace, from);
+    const auto* at_to = event_of_moment(trace, to);
+    // Hours of work can be counted between two events only: a date has no hour.
+    if (!slots.empty() && at_from && at_to) {
+      auto seconds = working_seconds_between(at_from->timestamp, at_to->timestamp, slots, days_off);
+      if (seconds) *seconds /= unit;
+      return seconds;
+    }
+    const auto first = moment_of(trace, from, at_from, at_to, given);
+    if (!first) return std::nullopt;
+    const auto second = moment_of(trace, to, at_to, at_from, given);
+    if (!second) return std::nullopt;
+    return seconds_after(*second, *first) / unit;
+  };
+}
+
+// The cell a column has on a step, with the type the log holds it in.
+EventAttribute taken_cell(const std::string& name, const Event& event, const std::string& key, const std::string& text) {
+  for (const auto& attribute : event.attributes)
+    if (attribute.key == key && attribute.container == AttributeContainerKind::kScalar && attribute.children.empty() &&
+        attribute.first_class_role == FirstClassAttributeRole::kNone) {
+      EventAttribute cell{name, attribute.value, attribute.kind};
+      cell.typed_value = attribute.typed_value;
+      return cell;
+    }
+  return EventAttribute{name, text, AttributeKind::kString};
+}
+
+DataFrameColumnType own_column_type(const OwnColumn& column) {
+  return column.kind == OwnColumn::Kind::number ? DataFrameColumnType::kFloat64 : DataFrameColumnType::kString;
+}
+
+// Round LM-C235: the reader's own columns on every case (see
+// LogFilterOptions::own_columns).
+EventLog with_own_columns(EventLog log, const std::vector<OwnColumn>& columns) {
+  std::vector<std::function<std::optional<EventAttribute>(const Trace&)>> values;
+  std::unordered_set<std::string> names;
+  for (const auto& column : columns) {
+    values.push_back(own_column_value(column));
+    if (!names.insert(column.name).second) throw own_column_refused(column, "two columns have this name");
+  }
+  std::atomic<std::size_t> taken{columns.size()};
+  detail::in_parallel_parts(log.traces.size(), 1024, [&](std::size_t begin, std::size_t end) {
+    const auto held = [&](const auto& cells) {
+      for (const auto& cell : cells)
+        if (const auto at = names.find(cell.key.str().starts_with("case:") ? cell.key.str().substr(5) : cell.key.str()); at != names.end())
+          for (std::size_t column = 0; column < columns.size(); ++column)
+            if (columns[column].name == *at) taken = column;
+    };
+    for (std::size_t t = begin; t < end; ++t) {
+      auto& trace = log.traces[t];
+      held(trace.attributes);
+      if (!trace.events.empty()) held(trace.events.front().attributes);
+      if (taken.load() < columns.size()) return;
+      for (const auto& value : values)
+        if (auto cell = value(trace)) trace.attributes.push_back(std::move(*cell));
+    }
+  });
+  if (taken.load() < columns.size()) throw own_column_refused(columns[taken.load()], "the log has a column of this name already");
+  if (log.dataframe_columns) {
+    // The frame's columns, as the views that read one ask for their types.
+    auto frame = std::make_shared<DataFrameColumns>(*log.dataframe_columns);
+    for (const auto& column : columns) {
+      DataFrameColumn added;
+      added.key = column.name;
+      added.type = own_column_type(column);
+      frame->trace_columns.push_back(std::move(added));
+      if (!frame->order.empty()) frame->order.push_back("case:" + column.name);
+    }
+    log.dataframe_columns = std::move(frame);
+  }
+  return log;
+}
+
+}  // namespace
+
+std::function<std::optional<EventAttribute>(const Trace&)> own_column_value(const OwnColumn& column) {
+  if (trimmed(column.name).empty()) throw std::invalid_argument("own column: a name is needed");
+  for (const auto* reserved : {"concept:name", "case:concept:name", "time:timestamp", "org:resource", "lifecycle:transition"})
+    if (column.name == reserved) throw own_column_refused(column, "this name is taken");
+  if (column.name.starts_with("case:")) throw own_column_refused(column, "a name must not begin with case:");
+  switch (column.kind) {
+    case OwnColumn::Kind::rules: {
+      if (column.rules.empty()) throw own_column_refused(column, "a value with its conditions is needed");
+      using Tests = std::vector<std::vector<std::function<bool(const Trace&)>>>;
+      std::vector<std::pair<std::string, Tests>> rules;
+      for (const auto& rule : column.rules) {
+        if (rule.value.empty()) throw own_column_refused(column, "a value must not be empty");
+        if (rule.when.empty()) throw own_column_refused(column, "\"" + rule.value + "\" needs a condition");
+        rules.emplace_back(rule.value, case_condition_tests(rule.when));
+      }
+      return [name = column.name, rules = std::move(rules), otherwise = column.otherwise](const Trace& trace) -> std::optional<EventAttribute> {
+        for (const auto& [value, when] : rules)
+          if (meets_case_conditions(trace, when)) return EventAttribute{name, value, AttributeKind::kString};
+        if (otherwise.empty()) return std::nullopt;
+        return EventAttribute{name, otherwise, AttributeKind::kString};
+      };
+    }
+    case OwnColumn::Kind::number: {
+      if (column.terms.empty()) throw own_column_refused(column, "something to count is needed");
+      std::vector<std::pair<char, std::function<std::optional<double>(const Trace&)>>> terms;
+      for (const auto& term : column.terms) {
+        if (term.sign != '+' && term.sign != '-' && term.sign != '*' && term.sign != '/')
+          throw own_column_refused(column, "a term is added, taken off, multiplied or divided by");
+        terms.emplace_back(term.sign, term_value(column, term));
+      }
+      const bool one_time = column.terms.size() == 1 && column.terms.front().kind == OwnColumn::Term::Kind::time;
+      return [name = column.name, terms = std::move(terms), one_time](const Trace& trace) -> std::optional<EventAttribute> {
+        double result = 0.0;
+        for (std::size_t at = 0; at < terms.size(); ++at) {
+          const auto value = terms[at].second(trace);
+          if (!value) return std::nullopt;
+          const char sign = terms[at].first;
+          if (at == 0) result = sign == '-' ? -*value : *value;
+          else if (sign == '+') result += *value;
+          else if (sign == '-') result -= *value;
+          else if (sign == '*') result *= *value;
+          else if (*value == 0.0) return std::nullopt;
+          else result /= *value;
+        }
+        if (!std::isfinite(result)) return std::nullopt;
+        return number_cell(name, result, one_time ? 2 : std::abs(result) >= 1.0 ? 4 : 6);
+      };
+    }
+    case OwnColumn::Kind::taken:
+      if (column.key.empty()) throw own_column_refused(column, "a column is needed");
+      return [name = column.name, key = column.key, step = column.step, first = column.first](const Trace& trace) -> std::optional<EventAttribute> {
+        const auto count = trace.events.size();
+        for (std::size_t at = 0; at < count; ++at) {
+          const auto& event = trace.events[first ? at : count - 1 - at];
+          if (!step.empty() && event.activity != step) continue;
+          const auto* cell = dataframe_cell::row_value(trace, event, key);
+          if (cell && !trimmed(*cell).empty()) return taken_cell(name, event, key, *cell);
+        }
+        return std::nullopt;
+      };
+  }
+  throw own_column_refused(column, "unknown kind");
 }
 
 std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& options) {

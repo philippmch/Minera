@@ -10,6 +10,7 @@
 import { amountPicks, type AmountPick } from "./case-amounts";
 import { logClock, sameClock, type LogClock } from "./log-clock";
 import { shownEndMarks } from "./end-marks";
+import { shownTimeColumns, type TimeColumns } from "./time-columns";
 import type { ColumnCount } from "./event-codes";
 import { calendarSeconds } from "./calendar-seconds";
 import { neededNow, type Slices } from "./slices";
@@ -33,6 +34,8 @@ export interface FindingSettings {
   endMarks: readonly string[];
   /** What was picked to add up for each value of a column. */
   picks: readonly AmountPick[];
+  /** Round LM-C235: the reader's own columns that are a time, or told by one: the same for all that is asked of a log read once. */
+  timed?: TimeColumns;
 }
 /** The log a helper reads: what GET /api/traces is asked with and checked against. */
 export interface HelpedLog { source_id: string; run_id: string; trace_count: number; event_count: number; names: readonly string[]; /** Round NL: what the server counted of its columns. */ counts?: readonly ColumnCount[]; }
@@ -324,7 +327,7 @@ export function helpersFor(traces: readonly Trace[], log: HelpedLog, clock: LogC
   if (!own) return;
   crews.set(traces, own);
   // What every view of the cases begins with, and the Event log's table.
-  const first: FindingSettings = { names: log.names, logSpan: null, hours: hours && measuredBy(hours.measure)!.setting, clock, endMarks: shownEndMarks(), picks: amountPicks() };
+  const first: FindingSettings = { names: log.names, logSpan: null, hours: hours && measuredBy(hours.measure)!.setting, clock, endMarks: shownEndMarks(), picks: amountPicks(), timed: shownTimeColumns() };
   own.ask("cases", first);
   if (own.along) own.ask("columns", first);
 }
@@ -355,7 +358,7 @@ const countedBy = (traces: readonly Trace[], measure: Measure) => measure === ca
 /** The settings of a question, or null where its time is counted by a function nobody can send. */
 function settingsFor({ traces, activities, logSpan, measure = calendarSeconds }: HelpWanted): FindingSettings | null {
   const by = countedBy(traces, measure);
-  return by && { names: activities, logSpan: logSpan ?? null, hours: by.setting, clock: by.clock, endMarks: shownEndMarks(), picks: amountPicks() };
+  return by && { names: activities, logSpan: logSpan ?? null, hours: by.setting, clock: by.clock, endMarks: shownEndMarks(), picks: amountPicks(), timed: shownTimeColumns() };
 }
 
 /** Different steps up to which what stands out is looked for. */

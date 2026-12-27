@@ -1,0 +1,42 @@
+// Round LM-C235: AddColumnDialog on the open log: what it holds, and the columns added before the one asked about.
+import { useMemo } from "react";
+import type { FilterOptions, MinerOptions } from "../api";
+import type { AddedColumn } from "../added-columns";
+import { holdsDates } from "../case-conditions";
+import { numericAttributes } from "../numeric-attributes";
+import { valuesAfterRenames } from "../step-names";
+import type { CaseAttributeStat, EventAttributeStat } from "../types";
+import { AddColumnDialog } from "./AddColumnDialog";
+import { filterColumns } from "./ColumnValueFilter";
+
+export function AddColumnForm({ column, filters, activities, attributes, caseAttributes, stats, resources, withStarts, onDone, onCancel }: {
+  column?: AddedColumn;
+  /** The filters applied: the renames and the columns already added. */
+  filters: FilterOptions;
+  activities: readonly string[];
+  attributes: readonly EventAttributeStat[];
+  caseAttributes: readonly CaseAttributeStat[];
+  stats: readonly CaseAttributeStat[];
+  resources: readonly string[];
+  withStarts: (filters: FilterOptions & MinerOptions) => Promise<FilterOptions>;
+  onDone: (column: AddedColumn) => void;
+  onCancel: () => void;
+}) {
+  const columns = filters.addedColumns ?? [], at = column ? columns.findIndex(({ name }) => name === column.name) : -1;
+  const base = useMemo((): FilterOptions => {
+    const { renameActivities, renameResources, renameValues, activityWithLifecycle } = filters, before = at < 0 ? columns : columns.slice(0, at);
+    return Object.fromEntries(Object.entries({ renameActivities, renameResources, renameValues, activityWithLifecycle, addedColumns: before.length ? before : undefined }).filter(([, value]) => value !== undefined));
+  }, [filters, at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { held, numeric, dated } = useMemo(() => {
+    const named = <T extends { key: string; values: readonly { value: string; count: number }[] }>(listed: readonly T[]) => listed.map((own) => ({ ...own, values: valuesAfterRenames(own.values, filters.renameValues, own.key) }));
+    const before = new Set((base.addedColumns ?? []).map(({ name }) => name)), events = named(attributes), cases = named([...caseAttributes, ...stats.filter(({ key }) => before.has(key))]);
+    const dates = (listed: readonly { key: string; values: readonly { value: string }[] }[], level: string) => listed.filter(({ values }) => holdsDates(values.map(({ value }) => value))).map(({ key }) => level + key);
+    return {
+      held: filterColumns(events, cases, [...new Set(resources.map((name) => filters.renameResources?.find(([from]) => from === name)?.[1] ?? name))]),
+      numeric: new Set([...numericAttributes(events).map(({ key }) => key), ...numericAttributes(cases).map(({ key }) => `case:${key}`)]),
+      dated: new Set([...dates(events, ""), ...dates(cases, "case:")]),
+    };
+  }, [attributes, caseAttributes, stats, resources, base, filters]);
+  const steps = useMemo(() => [...new Set(activities.map((name) => filters.renameActivities?.find(([from]) => from === name)?.[1] ?? name))], [activities, filters]);
+  return <AddColumnDialog column={column} filters={base} columns={columns} activities={steps} held={held} numeric={numeric} dated={dated} withStarts={withStarts} onDone={onDone} onCancel={onCancel} />;
+}

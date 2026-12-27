@@ -3,7 +3,7 @@
 // taking a merge off left the filters set on the merged step looking for a name the log no longer had. The other
 // filters now follow the names: a step by its new name, a merged one by the steps it was made of.
 import type { AttributeCondition, FilterOptions } from "./api";
-import type { CaseCondition } from "./case-conditions";
+import type { CaseCondition, CaseMoment } from "./case-conditions";
 import { columnRenames, renameMap, type StepRenames } from "./step-names";
 
 type Renames = Pick<FilterOptions, "renameActivities" | "renameResources" | "renameValues">;
@@ -75,18 +75,34 @@ export function filtersWithRenames<T extends FilterOptions>(filters: T, next: Re
     });
     put("attributeConditions", kept.length ? kept : undefined);
   }
+  // Round LM-C234: the steps whose times are held against each other or a date.
+  const momentFollows = (of: CaseMoment | undefined): CaseMoment | null | undefined => { const name = of?.kind === "step" && of.name ? one(of.name) : undefined; return name === null ? null : name === undefined ? of : { ...of!, name }; };
+  const conditionFollows = (condition: CaseCondition): CaseCondition | null => {
+    const first = condition.step ? one(condition.step) : undefined, second = condition.other ? one(condition.other) : undefined;
+    if (first === null || second === null) return null;
+    const moment = momentFollows(condition.moment), against = momentFollows(condition.against);
+    if (moment === null || against === null) return null;
+    const follower = condition.kind === "first" || condition.kind === "last" ? step : condition.kind === "value" ? inColumn(condition.key) : null;
+    return { ...condition, ...(first ? { step: first } : {}), ...(second ? { other: second } : {}), ...(moment ? { moment } : {}), ...(against ? { against } : {}), ...(follower && condition.values ? { values: list(condition.values, follower) } : {}) };
+  };
+  if (filters.addedColumns?.length) {
+    // Round LM-C235: a column that names a merged step taken apart again keeps the old name: it says so by holding nothing, and is mended in its form.
+    out.addedColumns = filters.addedColumns.map((column) => {
+      const own = column.step ? one(column.step) : undefined;
+      return {
+        ...column, ...(own ? { step: own } : {}),
+        ...(column.rules ? { rules: column.rules.map((rule) => ({ ...rule, when: rule.when.map((line) => line.map((condition) => conditionFollows(condition) ?? condition)) })) } : {}),
+        ...(column.terms ? { terms: column.terms.map((term) => {
+          const at = term.step ? one(term.step) : undefined;
+          return { ...term, ...(at ? { step: at } : {}), ...(term.from ? { from: momentFollows(term.from) ?? term.from } : {}), ...(term.to ? { to: momentFollows(term.to) ?? term.to } : {}) };
+        }) } : {}),
+      };
+    });
+  }
   if (filters.caseConditions?.length) {
     // Round LM-C233: a line that cannot follow goes as a whole: without one of its conditions it would keep other cases.
     const kept = filters.caseConditions.flatMap((line): CaseCondition[][] => {
-      const followed = line.map((condition): CaseCondition | null => {
-        const first = condition.step ? one(condition.step) : undefined, second = condition.other ? one(condition.other) : undefined;
-        if (first === null || second === null) return null;
-        // Round LM-C234: the steps whose times are held against each other or a date.
-        const [moment, against] = [condition.moment, condition.against].map((of) => { const name = of?.kind === "step" && of.name ? one(of.name) : undefined; return name === null ? null : name === undefined ? of : { ...of!, name }; });
-        if (moment === null || against === null) return null;
-        const follower = condition.kind === "first" || condition.kind === "last" ? step : condition.kind === "value" ? inColumn(condition.key) : null;
-        return { ...condition, ...(first ? { step: first } : {}), ...(second ? { other: second } : {}), ...(moment ? { moment } : {}), ...(against ? { against } : {}), ...(follower && condition.values ? { values: list(condition.values, follower) } : {}) };
-      });
+      const followed = line.map(conditionFollows);
       if (followed.includes(null)) { if (!lost.includes("caseConditions")) lost.push("caseConditions"); return []; }
       return [followed as CaseCondition[]];
     });

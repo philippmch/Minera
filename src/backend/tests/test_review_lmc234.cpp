@@ -135,6 +135,7 @@ int main() {
   const std::vector<std::pair<std::string, std::function<std::string(int)>>> spellings = {
       {"iso ", [](int day) { return "2025-03-" + two(day); }},
       {"iso midnight ", [](int day) { return "2025-03-" + two(day) + " 00:00:00"; }},
+      {"XES ", [](int day) { return "2025-03-" + two(day) + "T00:00:00.000+00:00"; }},
       {"dots ", [](int day) { return two(day) + ".03.2025"; }},
       {"day first ", [](int day) { return two(day) + "/03/2025"; }},
       {"month first ", [](int day) { return "3/" + std::to_string(day) + "/2025"; }},

@@ -173,6 +173,7 @@ export function describeFilters(filters: FilterOptions): string[] {
   // Round LM-C45: other columns' values ("“nord”, “Nord ” merged as “Nord” in Region").
   const values = valueRenamesPhrase(f.renameValues);
   if (values) phrases.push(values);
+  if (f.addedColumns?.length) phrases.push(`column${f.addedColumns.length === 1 ? "" : "s"} ${names(f.addedColumns.map(({ name }) => name), "columns")} added`);
   if (f.caseAttributeKey && f.keepCaseAttributeValues?.length)
     phrases.push(f.caseAttributeValuesText ? `only cases with ${f.caseAttributeKey} ${inText(f.caseAttributeValuesText)}`
       : `only cases with ${f.caseAttributeKey} ${f.keepCaseAttributeValues.length === 1 ? names(f.keepCaseAttributeValues, "") : `any of ${names(f.keepCaseAttributeValues, "values")}`}`);

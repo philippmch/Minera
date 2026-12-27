@@ -841,6 +841,39 @@ cases meet each of these rows by itself:
 It answers `"counted":false` where the count would need a copy of a log of more
 than 600,000 events (for example `max_cases` there).
 
+A column of one's own can be added to the open log (**Add a column…** on the
+Event log, in Cases by attribute and in Tables): late or not, a margin, the
+group a region belongs to, how long the approval took, who approved. Every case
+gets its value before any other filter looks at it, so the column can be
+filtered by, compared, tabulated, renamed and downloaded like the file's own; it
+goes along into a saved analysis and to the next export. `own_columns_json` is a
+list of rows, each column followed by what it is worked out from:
+
+- `["column","Late","rules","No"]`, then for each value `["value","Yes"]` and
+  the conditions of a case that gets it, as in `case_conditions_json` with
+  `"when"` in front:
+  `["when","1","is","gap","step","Deliver","column","Promised date","0.001",""]`.
+  The first value whose conditions hold is taken, else the one of the first row
+  (empty: none).
+- `["column","Margin","number"]`, then its terms, worked out from top to bottom:
+  `["+","value","Invoiced","","last"]` (a column, the step it is read on or
+  `""`, and which of its numbers: `last`, `first`, `sum`, `mean`, `least` or
+  `largest`), `["-","value","Ordered","","last"]`, `["/","times","Check"]` (how
+  often a step is done; `""`: all events), `["+","distinct","org:resource",""]`,
+  `["*","constant","1.19"]` and
+  `["+","time","step","Order","step","Deliver","86400","","",""]` (from one
+  moment to another in units of so many seconds, then the working slots, the
+  column of the steps' starts and whether its dates begin with the day). A case
+  that lacks one of the numbers gets no value.
+- `["column","Approver","taken","org:resource","Approve","last"]` (what a column
+  holds at a step, the last or the first time it is done).
+
+A column can be worked out from those before it. A name that the log has already
+is refused. `POST /api/own-columns` takes the same field and answers what each
+column comes to on the open log, without adding it:
+`{"cases":1390,"columns":[{"name":"Late","filled":1390,"distinct":2,"values":[["No",1094],["Yes",296]]}]}`,
+of numbers also `"numbers":{"min":..,"median":..,"mean":..,"max":..,"sum":..}`.
+
 Select `--inductive-variant imf` and pass `--noise-threshold <f>` (0–1) to run
 the Inductive Miner's infrequent variant; a threshold of `0` retains all
 behaviour. The same values are accepted on `POST /api/mine` as

@@ -222,7 +222,7 @@ export function hasActiveMinerOptions(options: MinerOptions): boolean {
  * only told of a whole log (queues, the first lines of "In short") was gone.
  */
 export const leavesOut = (filters: FilterOptions): boolean =>
-  hasActiveFilters({ ...filters, renameActivities: undefined, renameResources: undefined, renameValues: undefined });
+  hasActiveFilters({ ...filters, renameActivities: undefined, renameResources: undefined, renameValues: undefined, addedColumns: undefined });
 
 /** Whether any filter constraint is set; drives the "filtered" badge. */
 export function hasActiveFilters(filters: FilterOptions): boolean {
@@ -273,6 +273,7 @@ export function hasActiveFilters(filters: FilterOptions): boolean {
       filters.renameActivities?.length ||
       filters.renameResources?.length ||
       filters.renameValues?.length ||
+      filters.addedColumns?.length ||
       filters.startActivities?.length ||
       filters.endActivities?.length ||
       (filters.startActivities?.length && filters.startActivitiesPositive === false) ||

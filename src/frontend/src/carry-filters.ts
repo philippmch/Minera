@@ -13,6 +13,7 @@ import { describeFilters, timeFrameWords } from "./filter-summary";
 import { clockDay, parseInstant, UTC_CLOCK, wallInputText, wallInputWithOffset, type LogClock } from "./log-clock";
 import { hasActiveFilters, hasActiveMinerOptions } from "./app-logic";
 import { isFilteredDownload } from "./log-csv";
+import { bareColumn, columnSources, columnSteps, withoutOwnedColumns } from "./added-columns";
 
 export interface CarriedFilters {
   /** The log the filters were applied to. */
@@ -35,6 +36,8 @@ export function withoutFilters(carried: CarriedFilters | null): CarriedFilters |
 }
 
 export interface CarriedFiltersOffer {
+  /** What would be applied: without the added columns this log holds itself. */
+  filters: FilterOptions & MinerOptions;
   /** The filters in words, as under the Filters bar. */
   phrases: string[];
   /** What in them this log lacks, in words ("has no activity “Cancel”"). */
@@ -76,8 +79,8 @@ const quoted = (values: readonly string[]) => values.map((value) => `“${value}
  * What applying `carried` to a log with these activities, resources and time
  * span would mean. Names are matched exactly, as the filters match them.
  */
-export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: readonly string[]; resources: readonly string[]; span?: readonly [number, number] | null; dataset?: string; clock?: LogClock }): CarriedFiltersOffer {
-  const f = carried.filters;
+export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: readonly string[]; resources: readonly string[]; span?: readonly [number, number] | null; dataset?: string; clock?: LogClock; columns?: readonly string[] }): CarriedFiltersOffer {
+  const f = carried.filters.addedColumns?.length && log.columns ? withoutOwnedColumns(carried.filters, log.columns) : carried.filters;
   // Round LM-C43: the other filters name the steps as they read after the renames; the renames name the log's own.
   // Round LM-C44: resources the same way.
   const activities = new Set(renamedSteps(log.activities, f.renameActivities)), resources = new Set(renamedSteps(log.resources, f.renameResources));
@@ -94,6 +97,8 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
     f.stepSpan?.from, f.stepSpan?.to,
     // Round LM-C233: the steps the combined conditions name.
     ...(f.caseConditions ?? []).flat().flatMap(conditionSteps),
+    // Round LM-C235: and those the reader's own columns are worked out from.
+    ...(f.addedColumns ?? []).flatMap(columnSteps),
   ];
   if (!f.activityWithLifecycle && log.activities.length)
     for (const [from] of f.renameActivities ?? []) if (!log.activities.includes(from)) unknownActivities.add(from);
@@ -133,6 +138,10 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
   if (!f.activityWithLifecycle && log.activities.length && f.startActivities?.length && f.startActivitiesPositive !== false && f.startActivities.every((name) => !activities.has(name))) keepsNothing = true;
   if (!f.activityWithLifecycle && log.activities.length && f.endActivities?.length && f.endActivitiesPositive !== false && f.endActivities.every((name) => !activities.has(name))) keepsNothing = true;
   const missing: string[] = [];
+  // Round LM-C235: a column worked out from one this log lacks is empty here.
+  const held = new Set([...log.columns ?? [], ...(f.addedColumns ?? []).map(({ name }) => name), "org:resource", "concept:name", "lifecycle:transition", "time:timestamp"].map(bareColumn));
+  const lacking = log.columns ? [...new Set((f.addedColumns ?? []).flatMap(columnSources).filter((name) => !held.has(name)))] : [];
+  if (lacking.length) missing.push(`has no ${lacking.length === 1 ? "column" : "columns"} ${quoted(lacking)}`);
   let withoutTimeFrame: (FilterOptions & MinerOptions) | null = null, onlyFrame = false;
   if (unknownActivities.size) missing.push(`has no ${unknownActivities.size === 1 ? "activity" : "activities"} ${quoted([...unknownActivities])}`);
   if (unknownResources.size) missing.push(`has no ${unknownResources.size === 1 ? "resource" : "resources"} ${quoted([...unknownResources])}`);
@@ -155,5 +164,5 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
   }
   const frame = (!keepsNothing || withoutTimeFrame || onlyFrame) && movedTimeFrame(f, log.span, log.clock);
   const moved = frame ? { filters: { ...f, timeFrom: frame.timeFrom, timeTo: frame.timeTo }, words: frame.words } : null;
-  return { phrases: [...describeFilters(f), ...(carried.setup ? setupPhrases(carried.setup) : [])], missing, keepsNothing, withoutTimeFrame, moved };
+  return { filters: f, phrases: [...describeFilters(f), ...(carried.setup ? setupPhrases(carried.setup) : [])], missing, keepsNothing, withoutTimeFrame, moved };
 }

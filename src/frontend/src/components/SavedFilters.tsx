@@ -15,12 +15,14 @@ const quoted = (names: readonly string[]) => names.length <= 3 ? names.map((name
  * now under a name in this browser and applies a kept set to the open log,
  * saying first what in it the log lacks.
  */
-export function SavedFilters({ dataset, applied, activities, resources, span, mining, onApply }: {
+export function SavedFilters({ dataset, applied, activities, resources, columns, span, mining, onApply }: {
   dataset: string;
   /** The filters applied to the open log, or null when none apply. */
   applied: SavedFilterOptions | null;
   activities: readonly string[];
   resources: readonly string[];
+  /** Round LM-C235: the names of this log's own columns. */
+  columns?: readonly string[];
   span?: readonly [number, number] | null;
   mining: boolean;
   onApply: (filters: SavedFilterOptions) => void;
@@ -126,9 +128,9 @@ export function SavedFilters({ dataset, applied, activities, resources, span, mi
           {sets.length > 0 ? (
             <ul className="saved-filters-list">
               {sets.map((entry) => {
-                const offer = carriedFiltersOffer({ from: entry.from, filters: entry.filters }, { activities, resources, span, dataset });
+                const offer = carriedFiltersOffer({ from: entry.from, filters: entry.filters }, { activities, resources, columns, span, dataset });
                 const current = entry === appliedSet;
-                const use = offer.withoutTimeFrame ?? entry.filters;
+                const use = offer.withoutTimeFrame ?? offer.filters;
                 return (
                   <li key={entry.name} className={current ? "saved-filters-item current" : "saved-filters-item"}>
                     <div className="saved-filters-what">

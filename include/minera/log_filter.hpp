@@ -308,6 +308,68 @@ struct CaseCondition {
   CaseMoment against;
 };
 
+// Round LM-C235: a column the reader adds to the log, worked out for each case
+// ("Late", "Margin", "Region group"): a case attribute from then on, for every
+// other filter, view and download. See LogFilterOptions::own_columns.
+struct OwnColumn {
+  // One number of a case: what `sign` says is done with it to the result of
+  // the terms before it, in their order (of the first one, "-" is less it).
+  struct Term {
+    enum class Kind {
+      // A number in the column `key`, on `step`'s events alone when given:
+      // the last or first one, or the sum, mean, least or largest of them.
+      value,
+      // How often `step` is done (as the condition `step` counts it), or how
+      // many events the case has without one.
+      times,
+      // How many different values `key` has, on `step` when given.
+      distinct,
+      // The time from `from` to `to`, in `unit` seconds: between two steps as
+      // StepSpanFilter measures it, from the case's start to its end as the
+      // case duration bounds do (`key` a step-start column), else as the
+      // condition `gap` holds two moments against each other.
+      time,
+      // `number` itself.
+      constant,
+    };
+    enum class Which { last, first, sum, mean, least, largest };
+    char sign = '+';  // + - * /
+    Kind kind = Kind::value;
+    std::string key;
+    std::string step;
+    Which which = Which::last;
+    CaseMoment from;
+    CaseMoment to;
+    double unit = 86400.0;
+    bool start_day_first = false;
+    std::vector<std::pair<double, double>> working_slots;
+    std::vector<std::int64_t> working_days_off;
+    double number = 0.0;
+  };
+  // `value` for the cases that meet one condition of each of `when`'s groups.
+  struct Rule {
+    std::string value;
+    std::vector<std::vector<CaseCondition>> when;
+  };
+  enum class Kind {
+    // The value of the first of `rules` a case meets, else `otherwise` (none
+    // when that is empty).
+    rules,
+    // The number the `terms` come to; none for a case that lacks one of them.
+    number,
+    // The value of `key` on `step` (the case's when empty), the last or first.
+    taken,
+  };
+  std::string name;
+  Kind kind = Kind::rules;
+  std::vector<Rule> rules;
+  std::string otherwise;
+  std::vector<Term> terms;
+  std::string key;
+  std::string step;
+  bool first = false;
+};
+
 struct LogFilterOptions {
   // Time-range bounds as ISO-8601 timestamps (a bare date reads as midnight
   // UTC); an empty string leaves that side unbounded. Both bounds are
@@ -575,6 +637,13 @@ struct LogFilterOptions {
   };
   std::vector<ValueRename> rename_values;
 
+  // Round LM-C235: columns of the reader's own (see OwnColumn), added to every
+  // case as case attributes, in their order: one can be worked out from those
+  // before it. Runs right after the renames, so they read the new names and
+  // every other filter can ask about them. A name the log's cases or events
+  // have already, or one listed twice, is refused.
+  std::vector<OwnColumn> own_columns;
+
   // Optional seeded sampling (pm4py.sample_cases / sample_events, see
   // minera/sampling.hpp). It runs before every other filter, on the log as
   // imported, so a seeded request reproduces the reference call on the
@@ -625,7 +694,8 @@ struct LogFilterOptions {
            consecutive_activity_grouping.has_value() ||
            timestamp_case_grouping.has_value() || sampling.has_value() ||
            activity_with_lifecycle || !rename_activities.empty() ||
-           !rename_resources.empty() || !rename_values.empty();
+           !rename_resources.empty() || !rename_values.empty() ||
+           !own_columns.empty();
   }
 };
 
@@ -670,6 +740,11 @@ struct LogFilterOptions {
 // Round LM-C233: a test of one case by one condition. Throws
 // std::invalid_argument for a condition that lacks what its kind needs.
 [[nodiscard]] std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condition);
+
+// Round LM-C235: the value `column` has for a case, as the attribute it adds
+// (its key the column's name); nullopt where it has none. Throws
+// std::invalid_argument for a column that lacks what its kind needs.
+[[nodiscard]] std::function<std::optional<EventAttribute>(const Trace&)> own_column_value(const OwnColumn& column);
 
 // Round MH: the variant filters (top variants, coverage, frequency, share)
 // decided on a log's cases before any is copied. When every other filter set

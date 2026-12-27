@@ -19,6 +19,7 @@ import { FIRST_ROWS, rowsToGuessBy } from "./csv-guess-rows";
 import {datePartsText, fileWithDateParts} from "./csv-date-parts";
 import {datevText, fileOfDatev} from "./csv-datev";
 import {fileWithOutline, outlineText} from "./csv-outline";
+import {fileWithStatusesSet, statusRowsText} from "./csv-status-rows";
 import {fileWithRelativeTimes, relativeTimesText} from "./csv-relative-times";
 import {fileWithRunNumbers, runColumn, runNumbersText} from "./csv-run-numbers";
 import {clockTimesText, fileWithClockTimes} from "./csv-clock-times";
@@ -134,6 +135,11 @@ import { Conformance } from "./components/Conformance";
 import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
 import { TablesView } from "./components/TablesView";
+import { showTimeColumns, timeColumnsOf } from "./time-columns";
+import { withColumnChanged, type AddedColumn } from "./added-columns";
+import { useAddedColumnStats } from "./added-column-stats";
+import { AddedColumnsContext, AddedColumnsLine } from "./components/AddedColumns";
+import { AddColumnForm } from "./components/AddColumnForm";
 import { RulesView } from "./components/RulesView";
 import { KeepWholeCases } from "./components/KeepWholeCases";
 import { carrySystemMarks, NO_PERSON, setSystemMarks, systemMarksOf } from "./system-work";
@@ -350,6 +356,7 @@ function carriedSetup(log: string, columns: readonly string[], steps: readonly s
 /** What the models of a big log wait for: its cases, and round NH: what stands out in them, unless a view shows the models. */
 const modelsAfter = (data: MineraExport): Promise<void> | null => comingTraces(data)?.then(() => helpersDone() ?? undefined) ?? null;
 
+const NO_COLUMNS: readonly AddedColumn[] = [];
 export default function App() {
   const [exactInspection,setExactInspection] = useState<ExactFilterRun|null>(null);
   const [ownedExactInspection,setOwnedExactInspection] = useState(false);
@@ -958,7 +965,7 @@ export default function App() {
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
       // Round LM-C228: a log read out of a program's tables has its steps; its texts are what the issues are about.
       const addColumns = downloaded || (workbookNote(file) ?? combinedLogOf(file))?.program ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers];
-      for (const read of [...(downloaded ? [] : [fileWithOutline]), fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes, ...(downloaded ? [] : [fileWithRowZones])]) {
+      for (const read of [...(downloaded ? [] : [fileWithOutline, fileWithStatusesSet]), fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes, ...(downloaded ? [] : [fileWithRowZones])]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, read, sample, file.size > 1 << 16);
         if (!accepts()) return;
         if (!apart) continue;
@@ -1377,8 +1384,8 @@ export default function App() {
     // Round LM-C92: with the pauses and what came before the start, and for XES logs too.
     const moments = source.lifecycles.map(stepMoment);
     if (merge && (canReadTogether || canReadXesTogether) && moments.includes("start") && !moments.includes(null)) { void readStepsTogether(); return; }
-    const filters = merge ? oneEventPerStepFilters(source.lifecycles) ?? {} : {};
-    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? []}));
+    const filters: FilterOptions & MinerOptions = {...(merge ? oneEventPerStepFilters(source.lifecycles) ?? {} : {}), ...(appliedFilters?.addedColumns?.length ? {addedColumns: appliedFilters.addedColumns} : {})};
+    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
   // Round LM-C5: periods picked on the Work over time chart become the
@@ -1389,6 +1396,18 @@ export default function App() {
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
+  // Round LM-C235: columns of the reader's own (added-columns.ts), added to the log beside the filters. `form`: the one being changed, or none for a new one.
+  const [columnForm, setColumnForm] = useState<{ column?: AddedColumn } | null>(null);
+  useEffect(() => setColumnForm(null), [sourceLoadSerial]);
+  const addedColumns = appliedFilters?.addedColumns ?? NO_COLUMNS, addedStats = useAddedColumnStats(data && source ? appliedFilters : null, cacheGeneration.current);
+  const caseColumns = useMemo(() => source && addedStats.length ? [...source.caseAttributes, ...addedStats] : source?.caseAttributes ?? [], [source?.caseAttributes, addedStats]);
+  const ownColumnNames = useMemo(() => source ? [...source.attributes.map(({ key }) => key), ...source.caseAttributes.map(({ key }) => `case:${key}`)] : [], [source?.attributes, source?.caseAttributes]);
+  const putColumn = (column: AddedColumn, before?: AddedColumn) => {
+    setColumnForm(null);
+    const filters = appliedFilters ?? {};
+    putFilters(before ? withColumnChanged(filters, before.name, column).filters : { ...filters, addedColumns: [...addedColumns, column] });
+  };
+  const columnActions = useMemo(() => source && data ? { columns: addedColumns, busy: mining, onForm: (column?: AddedColumn) => setColumnForm({ column }), onRemove: (column: AddedColumn) => putFilters(withColumnChanged(appliedFilters ?? {}, column.name, null).filters) } : null, [source, data, appliedFilters, mining]); // eslint-disable-line react-hooks/exhaustive-deps
   // Round LM-C73: the filters set on a step, person or value follow its new name.
   const ownNames = () => ({activities: filterActivities, resources: source?.resources ?? []});
   const withRenames = (renames: Pick<FilterOptions, "renameActivities" | "renameResources" | "renameValues">): FilterOptions & MinerOptions => filtersWithRenames(appliedFilters ?? {}, renames, ownNames()).filters;
@@ -1420,8 +1439,17 @@ export default function App() {
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
+  // Round LM-C235: the words of an added column are its own to change; what it took from another column is named anew there.
+  const renamedInColumn = (key: string, named: (value: string) => string, inSource: (key: string) => void): boolean => {
+    const column = addedColumns.find(({ name }) => name === key);
+    if (!column) return false;
+    if (column.kind === "rules") putColumn({ ...column, rules: column.rules!.map((rule) => ({ ...rule, value: named(rule.value) })), ...(column.otherwise ? { otherwise: named(column.otherwise) } : {}) }, column);
+    else if (column.key) inSource(column.key.replace(/^case:(?=.)/, ""));
+    return true;
+  };
   // Round LM-C45: another column's values written in more than one way ("Nord", "nord"), merged from Cases by attribute.
   const mergeValues = (key: string, groups: LookalikeSteps[]) => {
+    if (renamedInColumn(key, (value) => { const group = groups.find(({ names }) => names.includes(value)); return group ? group.target : value; }, (from) => mergeValues(from, groups))) return;
     if (key === OWNER_KEY) { mergeResources(groups); return; }
     if (!source) return;
     const filters: FilterOptions & MinerOptions = withRenames({renameValues: mergeLookalikeValues(appliedFilters?.renameValues, key, groups)});
@@ -1430,6 +1458,7 @@ export default function App() {
   };
   // Round LM-C45: one value named anew from Cases by attribute, or merged into another ("N" into "Nord").
   const renameValue = (key: string, value: string, to: string) => {
+    if (renamedInColumn(key, (own) => own === value ? to : own, (from) => renameValue(from, value, to))) return;
     if (key === OWNER_KEY) { renameResource(value, to); return; }
     if (!source) return;
     const filters: FilterOptions & MinerOptions = withRenames({renameValues: renameShownValue(appliedFilters?.renameValues, key, value, to)});
@@ -1442,7 +1471,7 @@ export default function App() {
   const applyStatusNames = (named: boolean) => {
     if (!source) return;
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: [], activityWithLifecycle: named}));
-    applyFilters(named ? {activityWithLifecycle: true} : {});
+    applyFilters({...(named ? {activityWithLifecycle: true} : {}), ...(addedColumns.length ? {addedColumns: [...addedColumns]} : {})});
   };
   // With steps named by status, the Filters bar offers those names (the
   // log's own activities would match no event).
@@ -1979,6 +2008,7 @@ export default function App() {
   // Closing the tab or reloading drops the open data, so the browser asks first while there is some.
   // Round LM-C118: before a view works anything out from its cases.
   showEndMarksOf(data ? shownLogName(data.dataset) : "");
+  useMemo(() => showTimeColumns(timeColumnsOf(data ? appliedFilters?.addedColumns : undefined)), [data, appliedFilters?.addedColumns]);
   // A log kept for the reload (last-log.ts) opens again, so it needs no warning.
   const reloadKeepsData = Boolean(data && lastLogSaved && lastLogSaved !== UNKEPT_LOG && !ocelResult);
   useEffect(() => {
@@ -2011,6 +2041,7 @@ export default function App() {
         { id: "action:sample", title: "Open the sample log", section: "Samples", detail: "Order-to-cash sample with 320 cases.", run: loadSample },
         { id: "action:ocel-sample", title: "Open the object-centric sample", section: "Samples", detail: "Orders and items.", run: loadOcelSample },
       ]),
+      ...(source && data && !mining && !tool ? [{ id: "action:add-column", title: "Add a column", section: "Navigate" as const, detail: "Late or not, a margin, a group, the time between two steps: worked out for every case.", run: () => setColumnForm({}) }] : []),
     ],
     // Last, so an empty query never preselects it; with data open it asks before closing anything.
     trailing: [
@@ -2075,16 +2106,20 @@ export default function App() {
         <ErrorBoundary scope="view" resetKey={routeTarget}>
           <KeepCommonStepsContext.Provider value={keepCommonSteps}><OpenCaseContext.Provider value={openCase}>
             <ShowCaseOnChartContext.Provider value={showOnChart}>
-              <CaseLead data={data}>
+              <AddedColumnsContext.Provider value={columnActions}><CaseLead data={data}>
                 {header}
                 {content}
-              </CaseLead>
+              </CaseLead></AddedColumnsContext.Provider>
             </ShowCaseOnChartContext.Provider>
           </OpenCaseContext.Provider></KeepCommonStepsContext.Provider>
         </ErrorBoundary>
       </div>
       {palette}
       {homeConfirmation}
+      {columnForm && source && <AddColumnForm key={columnForm.column?.name ?? ""} column={columnForm.column} filters={appliedFilters ?? {}} activities={filterActivities}
+        attributes={source.attributes} caseAttributes={source.caseAttributes} stats={addedStats} resources={source.resources}
+        withStarts={async (filters) => { const known = durationStarts.current.get(sourceId); return withDurationStart(filters, !needsStartColumn(filters) ? null : known !== undefined ? known : data ? await readDurationStart(sourceId, data) : null); }}
+        onDone={(column) => putColumn(column, columnForm.column)} onCancel={() => setColumnForm(null)} />}
       {dropveil}
     </div>
   );
@@ -2342,7 +2377,7 @@ export default function App() {
       {exportable && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} wholeLog onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
       {(shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source?.baseline} filtered={Boolean(source && appliedFilters)} logSpan={source?.nearSpan ?? source?.span} />}
       {source && !mining && carriedFilters && !filtersActive && (hasSomethingCarried(carriedFilters) || comparesCarried(carriedFilters) && !comparingLogs) && (
-        <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} span={source.span} clock={source.clock}
+        <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span} clock={source.clock}
           onCompare={comparesCarried(carriedFilters) && !comparingLogs ? () => { setCompareChoice({ ...NO_CHOICE, by: LOGS }); selectView("compare"); } : undefined}
           onTogether={comparesCarried(carriedFilters) && !(source && holdsTableRows(source.file)) ? openTogether([carriedFilters.from]) : undefined}
           onApply={(filters) => {
@@ -2395,8 +2430,8 @@ export default function App() {
         {datePartsText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{datePartsText(source.file)}</p></div>
         )}
-        {(datevText(source.file) ?? outlineText(source.file)) && (
-          <div className="lifecycle-steps-notice" role="status"><p>{datevText(source.file) ?? outlineText(source.file)}</p></div>
+        {(datevText(source.file) ?? outlineText(source.file) ?? statusRowsText(source.file)) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{datevText(source.file) ?? outlineText(source.file) ?? statusRowsText(source.file)}</p></div>
         )}
         {dittosText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{dittosText(source.file)}</p></div>
@@ -2568,6 +2603,7 @@ export default function App() {
       )}
       {source && !mining && !columnChoice && shownTab === "log" && source.picked && !source.sample && <LogColumnsLine file={source.file} before={source.columnsAs} options={source.options} onChange={(roles) => chooseColumnsAgain(roles)} filtered={filtersActive} onPause={(pause) => chooseColumnsAgain({}, {pause})} onRounds={(step) => { void splitAtRounds(step); }} data={data} steps={joinedFileChoice(source.picked)?.steps} stepBy={joinedFileChoice(source.picked)?.stepBy} stepResource={joinedFileChoice(source.picked)?.roles.resourceColumn} stepsApart={joinedFileChoice(source.picked)?.stepsApart} choice={joinedFileChoice(source.picked)}
         onChooseKept={!source.narrowed && !source.combined?.lookups?.added.length ? () => setOwnColumnsChoice({whole: source.file, delimiter: source.delimiter ?? ",", xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, options: sourceImportOptions(source.options ?? {})}) : undefined} />}
+      {source && !mining && !columnChoice && shownTab === "log" && <AddedColumnsLine />}
       {/* Round LM-C32: the columns of a wide table that opened, chosen (it opens and filters faster with fewer). */}
       {source && !mining && shownTab === "log" && ownColumnsChoice && !ownColumnsChoice.error && !source.narrowed && !source.combined?.lookups?.added.length && ownColumnsChoice.whole === source.file && ownColumnsChooser(ownColumnsChoice)}
       {source && !mining && shownTab === "log" && stepsReadTogether(source.picked) && (
@@ -2627,7 +2663,7 @@ export default function App() {
           resources={source.resources}
           lifecycles={source.lifecycles}
           attributes={source.attributes}
-          caseAttributes={source.caseAttributes}
+          caseAttributes={caseColumns}
           active={filtersActive}
           mining={mining}
           onApply={(filters) => applyFilters(formFiltersFollowing(filters, appliedFilters ?? {}, ownNames()))}
@@ -2643,7 +2679,7 @@ export default function App() {
           clock={source.clock ?? dataClock(data)}
           span={source.span ?? logSpan(data)}
           startColumn={likelyStartColumn(source.attributes)}
-          barExtra={<SavedFilters dataset={shownLogName(source.file.name)} applied={appliedFilters ?? null} activities={source.activities} resources={source.resources} span={source.span}
+          barExtra={<SavedFilters dataset={shownLogName(source.file.name)} applied={appliedFilters ?? null} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span}
             mining={mining} onApply={(filters) => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); }} />}
         />
       )}

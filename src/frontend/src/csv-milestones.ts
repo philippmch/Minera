@@ -17,6 +17,7 @@ import { changeTime, laterTime, slashDatesDayFirst } from "./csv-activity-join";
 import { measuresOnly, rowsWithDates } from "./csv-each-row";
 import { caseNamed, personNamed, looksLikeDate, perOne, plannedColumnName, subjectNamed, surelyStep, whoseCase } from "./csv-column-guess";
 import { anyUnixTimeText, clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay, BIRTH_NAME, EXPIRY_NAME } from "./csv-date-time";
+import { sageColumns } from "./csv-sage";
 import { CellRows } from "./csv-cells";
 import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
@@ -448,6 +449,8 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   if (rows.length < 3 || names.length < 2 || names.length === 2 && !told()) return null;
   const sheet = clockMilestones(names, rows);
   if (sheet) return sheet;
+  // Round LM-C235: a transaction of Sage has a number and two dates, and is a step of its invoice.
+  if (sageColumns(names, rows)) return null;
   const { dates, ids, dayFirst, common, fillers } = sampledColumns(names, rows);
   const filler = fillers ? { fillers } : {};
   // Two steps a case at least: a single date and a due date make no process.

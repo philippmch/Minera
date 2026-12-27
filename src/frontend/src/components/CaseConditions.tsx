@@ -75,9 +75,11 @@ export interface CaseConditionsProps {
   counts: Readonly<Record<string, number>>;
   /** The field of the working hours, shown where a condition counts them. */
   hours: ReactNode;
+  /** What the lines mean, in words above them. */
+  hint?: boolean;
 }
 
-export function CaseConditions({ lines, onChange, activities, columns, numeric, dated = NONE, schedule, counts, hours }: CaseConditionsProps) {
+export function CaseConditions({ lines, onChange, activities, columns, numeric, dated = NONE, schedule, counts, hours, hint = true }: CaseConditionsProps) {
   const kindOf = (key: string | null): ColumnKind => key === null ? {} : { numeric: numeric.has(key), dated: dated.has(key), others: against(key).length > 0 };
   /** The columns another can be held against: numbers against numbers, texts against texts. */
   const against = (key: string) => columns.filter((other) => other.key !== key && other.key !== PEOPLE && !dated.has(other.key) && numeric.has(other.key) === numeric.has(key));
@@ -94,8 +96,8 @@ export function CaseConditions({ lines, onChange, activities, columns, numeric, 
   </select>;
   const working = lines.some((line) => line.some((draft) => (draft.about === "duration" || draft.about === "span") && isWorkingUnit(draft.unit)));
   return <div className="case-conditions">
-    <small className="filters-hint">{lines.length ? "A case is kept when every line is true of it. In a line with “or”, one of its conditions is enough."
-      : "Ask for several things at once, with “and” and “or”: a step done twice, an amount over a limit, more than three days from one step to another, delivered after the promised date."}</small>
+    {hint && <small className="filters-hint">{lines.length ? "A case is kept when every line is true of it. In a line with “or”, one of its conditions is enough."
+      : "Ask for several things at once, with “and” and “or”: a step done twice, an amount over a limit, more than three days from one step to another, delivered after the promised date."}</small>}
     {lines.map((line, at) => <div key={at} className="case-condition-line" role="group" aria-label={`Line ${at + 1} of the conditions`}>
       {at > 0 && <span className="case-condition-and">and</span>}
       {line.map((draft, place) => {

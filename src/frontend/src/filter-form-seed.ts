@@ -289,7 +289,8 @@ export function hasCarriedOptions(carried: Options): boolean {
 export function carriedWithoutFilters(carried: Options): Options {
   const kept: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(carried)) {
-    if (hasActiveMinerOptions({ [key]: value } as MinerOptions)) kept[key] = value;
+    // Round LM-C235: nor are the reader's own columns filters.
+    if (key === "addedColumns" || hasActiveMinerOptions({ [key]: value } as MinerOptions)) kept[key] = value;
   }
   return kept as Options;
 }

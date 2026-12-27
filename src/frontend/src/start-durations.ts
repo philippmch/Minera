@@ -14,6 +14,7 @@ import { hiddenKey, inChunks, sharedSlices, wholly, type Slices } from "./slices
 import { edgeKey } from "./layout";
 import type { CaseCondition } from "./case-conditions";
 import { stepsIn } from "./lean-cases";
+import type { AddedColumn, ColumnTerm } from "./added-columns";
 
 const calendar = new WeakMap<readonly Trace[], DurationStats | null>();
 
@@ -49,7 +50,12 @@ type DurationFilters = {
   pathMinPerformance?: number; pathMaxPerformance?: number;
   pathStartColumn?: string; pathStartDayFirst?: boolean;
   caseConditions?: CaseCondition[][];
+  addedColumns?: AddedColumn[];
 };
+
+const caseTime = (term: ColumnTerm) => term.kind === "time" && term.from?.kind === "start" && term.to?.kind === "end";
+/** Round LM-C235: whether an added column asks how long a case takes. */
+const takesDuration = ({ rules, terms }: AddedColumn): boolean => Boolean(rules?.some(({ when }) => when.some((line) => line.some(({ kind }) => kind === "duration"))) || terms?.some(caseTime));
 
 /** Whether these filters bound the case duration (so they need the log's step-start column). */
 export function boundsCaseDuration(filters: DurationFilters): boolean {
@@ -64,7 +70,7 @@ export function boundsPathWait(filters: DurationFilters): boolean {
 
 /** Round LM-C42: whether these filters measure anything a step-start column changes (a case's duration, a path's wait). */
 export function needsStartColumn(filters: DurationFilters): boolean {
-  return boundsCaseDuration(filters) || boundsPathWait(filters) || Boolean(filters.caseConditions?.some((line) => line.some(({ kind }) => kind === "duration")));
+  return boundsCaseDuration(filters) || boundsPathWait(filters) || Boolean(filters.caseConditions?.some((line) => line.some(({ kind }) => kind === "duration")) || filters.addedColumns?.some(takesDuration));
 }
 
 /**
@@ -78,11 +84,15 @@ export function needsStartColumn(filters: DurationFilters): boolean {
 export function withDurationStart<T extends DurationFilters>(filters: T, column: DurationStartColumn | null): T {
   const { caseDurationStartColumn: _key, caseDurationStartDayFirst: _dayFirst, pathStartColumn: _path, pathStartDayFirst: _pathDayFirst, ...rest } = filters;
   // Round LM-C233: a duration among the combined conditions the same way.
-  if (rest.caseConditions) rest.caseConditions = rest.caseConditions.map((line) => line.map((condition) => {
-    if (condition.kind !== "duration") return condition;
-    const { startColumn: _start, startDayFirst: _first, ...bare } = condition;
-    return column ? { ...bare, startColumn: column.key, ...(column.dayFirst ? { startDayFirst: true } : {}) } : bare;
-  }));
+  const started = <C extends { startColumn?: string; startDayFirst?: boolean }>(own: C): C => {
+    const { startColumn: _start, startDayFirst: _first, ...bare } = own;
+    return (column ? { ...bare, startColumn: column.key, ...(column.dayFirst ? { startDayFirst: true } : {}) } : bare) as C;
+  };
+  const measured = (lines: CaseCondition[][]) => lines.map((line) => line.map((condition) => condition.kind === "duration" ? started(condition) : condition));
+  if (rest.caseConditions) rest.caseConditions = measured(rest.caseConditions);
+  if (rest.addedColumns?.some(takesDuration)) rest.addedColumns = rest.addedColumns.map((own) => !takesDuration(own) ? own : {
+    ...own, ...(own.rules ? { rules: own.rules.map((rule) => ({ ...rule, when: measured(rule.when) })) } : {}), ...(own.terms ? { terms: own.terms.map((term) => caseTime(term) ? started(term) : term) } : {}),
+  });
   if (!column) return rest as T;
   const dayFirst = column.dayFirst;
   return {

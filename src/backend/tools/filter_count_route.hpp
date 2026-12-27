@@ -28,6 +28,7 @@ bool filters_case_by_case(minera::LogFilterOptions rest) {
   rest.rename_activities.clear();
   rest.rename_resources.clear();
   rest.rename_values.clear();
+  rest.own_columns.clear();
   return !rest.any() || minera::whole_case_filter(rest);
 }
 
@@ -62,9 +63,10 @@ void handle_filter_count(const httplib::Request& request, httplib::Response& res
     const auto wanted = minera::with_columns_found(*log, params.filter);
     const bool composed = (params.segment_enabled && params.segment) || (params.path_enabled && params.path) ||
                           (params.ltl_enabled && params.ltl);
-    // The conditions name steps and values as they read after the renames.
+    // The conditions name steps and values as they read after the renames, and the reader's own columns.
     const bool renamed = wanted.activity_with_lifecycle || !wanted.rename_activities.empty() ||
-                         !wanted.rename_resources.empty() || !wanted.rename_values.empty();
+                         !wanted.rename_resources.empty() || !wanted.rename_values.empty() ||
+                         !wanted.own_columns.empty();
     const auto test = composed || renamed ? std::function<bool(const minera::Trace&)>{} : minera::whole_case_filter(wanted);
     std::vector<char> kept(traces.size(), 1);
     std::size_t cases = 0, events = 0;
@@ -119,6 +121,7 @@ void handle_filter_count(const httplib::Request& request, httplib::Response& res
         names.rename_activities = wanted.rename_activities;
         names.rename_resources = wanted.rename_resources;
         names.rename_values = wanted.rename_values;
+        names.own_columns = wanted.own_columns;
         under_new_names = minera::filter_event_log(*log, names);
       }
       const auto& read = under_new_names ? under_new_names->traces : traces;

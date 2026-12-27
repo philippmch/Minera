@@ -469,14 +469,16 @@ bool equal_attribute(const EventAttribute& left, const EventAttribute& right) {
   return true;
 }
 
+// The cells of a row that are not its source row's; none: the cell is gone.
+using CellChanges = std::vector<std::pair<CompactString, EventTable::Row::value_type>>;
+
 struct ProjectedOccurrence {
   std::size_t source_row;
-  std::vector<std::pair<std::string, std::optional<EventAttribute>>> changes;
+  CellChanges changes;
 };
 
-std::vector<std::pair<std::string, std::optional<EventAttribute>>> record_changes(
-    const EventRecord& before, const EventRecord& after) {
-  std::vector<std::pair<std::string, std::optional<EventAttribute>>> changes;
+CellChanges record_changes(const EventRecord& before, const EventRecord& after) {
+  CellChanges changes;
   std::set<std::string> keys;
   for (const auto* record : {&before, &after})
     for (const auto& field : record->fields) keys.insert(field.key);
@@ -485,8 +487,7 @@ std::vector<std::pair<std::string, std::optional<EventAttribute>>> record_change
     const auto* new_value = after.field(key);
     if (old_value && new_value && equal_attribute(*old_value, *new_value)) continue;
     if (!old_value && !new_value) continue;
-    changes.emplace_back(key, new_value ? std::optional<EventAttribute>(*new_value)
-                                        : std::nullopt);
+    changes.emplace_back(key, new_value ? EventTable::Row::value_type(*new_value) : EventTable::Row::value_type());
   }
   return changes;
 }
@@ -546,6 +547,27 @@ bool same_case(const Trace& left, const Trace& right) {
          same_cells(left.attributes, right.attributes) && same_cells(left.properties, right.properties);
 }
 
+// Round LM-C235: whether a case is its source with attributes added behind its
+// own (columns of the reader's own).
+bool same_case_and_more(const Trace& left, const Trace& right) {
+  const AttributeView cells = left.attributes, source = right.attributes;
+  if (cells.size() <= source.size()) return false;
+  for (std::size_t index = 0; index < source.size(); ++index)
+    if (!same_cell(cells[index], source[index])) return false;
+  return left.case_id == right.case_id && left.case_id_state == right.case_id_state &&
+         left.case_id_source_key == right.case_id_source_key &&
+         left.case_id_source_position == right.case_id_source_position &&
+         same_cell(left.case_id_attribute, right.case_id_attribute) && same_cells(left.properties, right.properties);
+}
+
+// Whether an event has a field that a case attribute could be named like.
+bool holds_case_field(const Event& event) {
+  const AttributeView cells = event.attributes;
+  for (std::size_t index = 0; index < cells.size(); ++index)
+    if (cells[index].key.str().starts_with("case:")) return true;
+  return false;
+}
+
 bool case_id_present(const Trace& trace) {
   return trace.case_id_state == FirstClassAttributeState::kPresent ||
          (trace.case_id_state == FirstClassAttributeState::kMissing && !trace.case_id.empty());
@@ -557,6 +579,10 @@ struct ChangedEvents {
   const Trace* source = nullptr;
   std::vector<std::pair<const Event*, const Event*>> events;  // source's, filtered log's
   std::vector<ProjectedOccurrence*> occurrences;
+  // Round LM-C235: the events that differ by the attributes added to their
+  // case alone, all in the same cells: one of them is converted.
+  std::optional<std::size_t> pattern;
+  std::vector<ProjectedOccurrence*> alike;
 
   void convert(const Trace& filtered, const LogConversionOptions& options) {
     if (events.empty()) return;
@@ -578,8 +604,11 @@ struct ChangedEvents {
     const auto after = records(filtered, [](const auto& pair) { return pair.second; });
     for (std::size_t i = 0; i < occurrences.size(); ++i)
       occurrences[i]->changes = record_changes(before.events.at(i), after.events.at(i));
+    for (auto* occurrence : alike) occurrence->changes = occurrences[*pattern]->changes;
     events.clear();
     occurrences.clear();
+    pattern.reset();
+    alike.clear();
   }
 };
 
@@ -614,7 +643,7 @@ std::optional<std::vector<ProjectedOccurrence>> compared_occurrences(
       const auto& filtered = log.traces[trace];
       if (representatives[trace].size() != filtered.events.size() || !case_id_present(filtered)) return refuse();
       const Trace* compared_case = nullptr;
-      bool case_same = true;
+      bool case_same = true, case_more = false;
       for (std::size_t event = 0; event < filtered.events.size(); ++event) {
         const auto row = representatives[trace][event];
         if (!row || *row >= rows_count || origin[*row].first == kNone) return refuse();
@@ -623,12 +652,20 @@ std::optional<std::vector<ProjectedOccurrence>> compared_occurrences(
           if (!case_id_present(source_trace)) return refuse();
           changed.convert(filtered, source.options);
           case_same = same_case(filtered, source_trace);
+          case_more = !case_same && same_case_and_more(filtered, source_trace);
           compared_case = changed.source = &source_trace;
         }
         auto& occurrence = occurrences[first[trace] + event];
         occurrence.source_row = *row;
         const auto& before = source_trace.events[origin[*row].second];
         if (case_same && same_event(filtered.events[event], before)) continue;
+        if (case_more && same_event(filtered.events[event], before) && !holds_case_field(before)) {
+          if (changed.pattern) {
+            changed.alike.push_back(&occurrence);
+            continue;
+          }
+          changed.pattern = changed.events.size();
+        }
         changed.events.emplace_back(&before, &filtered.events[event]);
         changed.occurrences.push_back(&occurrence);
       }
@@ -769,7 +806,7 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
     for (const auto& [key, value] : occurrence.changes) {
       const auto found = std::find(result.columns.begin(), result.columns.end(), key);
       if (found == result.columns.end()) continue;
-      changes.push_back({checked_row, occurrence.source_row, key, !value});
+      changes.push_back({checked_row, occurrence.source_row, key.str(), !value});
       if (changed)
         changed->push_back({checked_row, static_cast<std::size_t>(found - result.columns.begin()), value});
     }
