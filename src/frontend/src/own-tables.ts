@@ -10,7 +10,7 @@ const KEY = "minera.ownTables", OTHER_LOGS = 20;
 interface Stored { log: string; tables: readonly TableSpec[]; }
 
 export const sameTable = (x: TableSpec, y: TableSpec): boolean => tableKey(x) === tableKey(y);
-export const tableKey = ({ rows, columns, show, step, to, more = [], count }: TableSpec): string => JSON.stringify([rows, columns, show, step ?? "", to ?? "", count ?? "", ...(columns === null ? more.map((item) => [item.show, item.step ?? "", item.to ?? ""]) : [])]);
+export const tableKey = ({ rows, columns, show, step, to, more = [], count, within, change, only }: TableSpec): string => JSON.stringify([rows, columns, show, step ?? "", to ?? "", count ?? "", within ?? "", change ?? "", only ?? "", ...(columns === null ? more.map((item) => [item.show, item.step ?? "", item.to ?? ""]) : [])]);
 
 /** A stored figure, or none for what cannot be read as one. */
 function readFigure(value: unknown): FigureSpec[] {
@@ -23,8 +23,9 @@ export function readTables(value: unknown): TableSpec[] {
   return (Array.isArray(value) ? value as Partial<TableSpec>[] : []).flatMap((table): TableSpec[] => {
     const [figure] = readFigure(table);
     if (!figure || typeof table.rows !== "string") return [];
-    const { rows, columns, more, count } = table, further = (Array.isArray(more) ? more : []).flatMap(readFigure).slice(0, MOST_FIGURES - 1);
-    return [{ rows, columns: typeof columns === "string" ? columns : null, ...figure, ...(further.length ? { more: further } : {}), ...(count === "steps" ? { count } : {}) }];
+    const { rows, columns, more, count, within, change, only } = table, further = (Array.isArray(more) ? more : []).flatMap(readFigure).slice(0, MOST_FIGURES - 1);
+    return [{ rows, columns: typeof columns === "string" ? columns : null, ...figure, ...(further.length ? { more: further } : {}), ...(count === "steps" ? { count } : {}),
+      ...(typeof within === "string" ? { within } : {}), ...(change === "before" || change === "year" ? { change } : {}), ...(count === "steps" && typeof only === "string" ? { only } : {}) }];
   }).slice(0, MOST_TABLES);
 }
 
@@ -58,7 +59,7 @@ export function useOwnTables(log: string): [readonly TableSpec[], (next: readonl
 export function followTables(tables: readonly TableSpec[], follow: (name: string) => readonly string[]): readonly TableSpec[] {
   const one = (name: string | undefined) => { const found = name ? follow(name) : []; return found.length === 1 ? found[0] : name; };
   const moved = ({ step, to }: FigureSpec) => one(step) !== step || one(to) !== to, followed = <T extends FigureSpec>(figure: T): T => moved(figure) ? { ...figure, ...(figure.step ? { step: one(figure.step)! } : {}), ...(figure.to ? { to: one(figure.to)! } : {}) } : figure;
-  return tables.some((table) => moved(table) || table.more?.some(moved)) ? tables.map((table) => ({ ...followed(table), ...(table.more ? { more: table.more.map(followed) } : {}) })) : tables;
+  return tables.some((table) => moved(table) || table.more?.some(moved) || one(table.only) !== table.only) ? tables.map((table) => ({ ...followed(table), ...(table.more ? { more: table.more.map(followed) } : {}), ...(table.only ? { only: one(table.only)! } : {}) })) : tables;
 }
 
 /** The table last looked at of each log while the page is open: there again on coming back to the view. */

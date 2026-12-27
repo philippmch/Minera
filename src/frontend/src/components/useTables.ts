@@ -1,6 +1,7 @@
 import { chosenAmount } from "../case-amounts";
 import { caseSpanSlices, type CaseSpans, type Grouping } from "../case-groups";
-import { stepFigureSlices, stepSideSlices, type StepSides } from "../cross-steps";
+import { periodsIn, tableChange } from "../cross-change";
+import { onlySlices, stepFigureSlices, stepMask, stepSideSlices, type StepSides } from "../cross-steps";
 import { besideEachOther, crossTableSlices, figureSlices, figuresOf, tableDimensionSlices, type CrossTable, type Dimension, type TableFacts, type TableSpec } from "../cross-table";
 import { tableKey } from "../own-tables";
 import { known, sharedSlices, type Slices } from "../slices";
@@ -32,11 +33,18 @@ export interface TableAnswer { spec: TableSpec; cross: CrossTable | null; alike:
 type Made = Pick<TablesState, "facts" | "dimensions"> & { stepSides?: StepSides | null };
 
 function* tableSlices(facts: TableFacts, dimensions: readonly Dimension[], steps: StepSides | null, spec: TableSpec, most?: readonly [number, number]): Slices<TableAnswer> {
-  const [rows, columns] = [spec.rows, spec.columns].map((id) => dimensions.find((dimension) => dimension.id === id)), alike = [spec.rows, ...spec.columns === null ? [] : [spec.columns]].filter((id) => !dimensions.some((dimension) => dimension.id === id));
-  const down = rows ?? columns, tables: CrossTable[] = [];
+  const asIs = (id: string | null | undefined) => dimensions.find((dimension) => dimension.id === id), alike = [spec.rows, spec.columns, spec.within].filter((id) => typeof id === "string" && !asIs(id)) as string[];
+  const mask = steps && spec.only !== undefined ? stepMask(facts.table, spec.only) : null, tables: CrossTable[] = [];
+  if (spec.only !== undefined && !mask) return { spec, alike, cross: null };
+  const own = function* (id: string | null | undefined): Slices<Dimension | null> { const found = asIs(id); return found && mask ? yield* onlySlices(found, mask) : found ?? null; };
+  const rows = yield* own(spec.rows), columns = yield* own(spec.columns), within = yield* own(spec.within);
+  // Where the cases are all alike by the rows, what was within them or across takes their place.
+  const down = rows ?? within ?? columns, across = down === columns ? null : columns, inside = rows && within && within !== rows && within !== columns ? within : null, periods = spec.change && periodsIn(down, inside, across);
   for (const asked of figuresOf(spec)) {
     const figure = yield* steps ? stepFigureSlices(facts, steps, asked) : figureSlices(facts, asked);
-    if (figure && down) tables.push(yield* crossTableSlices(facts, down, rows && columns ? columns : null, figure, most, steps?.caseOf));
+    if (!figure || !down) continue;
+    const cross = yield* crossTableSlices(facts, down, across, figure, most, steps?.caseOf, { within: inside, ...(mask ? { only: { name: spec.only!, mask } } : {}) }), change = periods && tableChange(cross, periods, spec.change!);
+    tables.push(change ? { ...cross, change } : cross);
   }
   return { spec, alike, cross: tables.length ? besideEachOther(tables) : null };
 }
@@ -45,6 +53,8 @@ function* tableSlices(facts: TableFacts, dimensions: readonly Dimension[], steps
 const PAGE = [30, 6] as const;
 /** On a page the periods go down: twenty-four months across would not fit it. */
 function forPage(spec: TableSpec, dimensions: readonly Dimension[]): TableSpec {
+  // Of rows within rows the latest columns are shown (own-tables-report.ts).
+  if (spec.within) return spec;
   const [rows, columns] = [spec.rows, spec.columns].map((id) => dimensions.find((dimension) => dimension.id === id));
   return !rows?.inOrder && columns?.inOrder && columns.groups.length > PAGE[1] ? { ...spec, rows: columns.id, columns: rows?.id ?? spec.rows, show: spec.show === "ofRow" ? "ofColumn" : spec.show === "ofColumn" ? "ofRow" : spec.show } : spec;
 }

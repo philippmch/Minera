@@ -3584,3 +3584,8 @@ a.btn-ghost { text-decoration: none; }
 .cross-bars .work-hit { cursor: pointer; }
 .cross-name { font-size: 12.5px; fill: var(--ink); }
 .cross-field { font-weight: 600; }
+/* Round LM-C232: rows within rows, and how a figure changed. */
+.cross-table .cross-outer > td { border-top: 1px solid var(--line); }
+.cross-table .cross-outer > .compare-label { font-weight: 600; }
+.cross-table .cross-inner > .compare-label { padding-left: 30px; font-weight: 400; }
+.cross-change { display: block; font-size: 11.5px; line-height: 1.25; color: var(--ink-70); font-weight: 400; white-space: nowrap; }

@@ -62,7 +62,7 @@ describe("a step done on days of its own", () => {
   it("is told of the depot whose truck leaves on Tuesdays", () => {
     const { traces } = log(truck), [item, ...more] = findings(truck);
     expect(more).toEqual([]);
-    expect(said(truck)[0]).toMatch(/^“Cleared” is done on Tuesdays only with depot “Osaka”: those cases typically wait 3(\.\d)? days for it, 9\d% of all their time between steps\.$/);
+    expect(said(truck)[0]).toMatch(/^With depot “Osaka”, “Cleared” is done on Tuesdays only: those cases typically wait 3(\.\d)? days for it, 9\d% of all their time between steps\.$/);
     expect(item.ids).toHaveLength(traces.filter(({ attributes }) => attributes!.depot === "Osaka").length);
     expect(weekCasesWords(item, NAMES)).toBe("cases with “Cleared” and depot “Osaka”");
     const table = weekTable([item], NAMES, longDuration);
@@ -70,7 +70,7 @@ describe("a step done on days of its own", () => {
   });
   it("is told of the team that does it then, where the log names one", () => {
     const teams: Kind = { ...truck, cleared: ({ arrived, hours }) => hours > 5 ? nextOn(arrived, 4) : arrived + hours * HOUR, who: ({ hours }) => hours > 5 ? "Late team" : "Day team" };
-    expect(said(teams)[0]).toMatch(/^“Cleared” is done on Thursdays only by Late team: those cases typically wait /);
+    expect(said(teams)[0]).toMatch(/^Late team does “Cleared” on Thursdays only: those cases typically wait /);
     expect(weekCasesWords(findings(teams)[0], NAMES)).toBe("cases with “Cleared” by Late team");
   });
   it("is told of the step where every depot has the same days", () => {

@@ -3,7 +3,7 @@
 // has, so who did how much was not to be read from it.
 
 import type { CaseGroup, Grouping } from "./case-groups";
-import { firstPeriods, periodSlices, type Dimension, type Figure, type FigureSpec, type TableFacts, type TableSpec } from "./cross-table";
+import { firstPeriods, GROUP_NOTE, IN_GROUP, periodSlices, type Dimension, type Figure, type FigureSpec, type TableFacts, type TableSpec } from "./cross-table";
 import type { FlatCases } from "./flat-cases";
 import type { LogClock } from "./log-clock";
 import { isMadeUp } from "./made-up-day";
@@ -48,7 +48,7 @@ function oneEach({ placesOf }: Grouping, size: number): boolean {
 export function* stepSideSlices(table: FlatCases, groupings: readonly Grouping[], clock: LogClock): Slices<StepSides> {
   const { offsets, steps, ends, names, people } = table, size = steps.length, cases = offsets.length - 1, caseOf = new Int32Array(size);
   for (let index = 0; index < cases; index++) caseOf.fill(index, offsets[index], offsets[index + 1]);
-  const dimensions: Dimension[] = yield* periodSlices(ends, clock, { id: "done", label: (unit) => `${unit} it was done`, head: DONE, name: (unit) => `${unit} done`, words: "done" });
+  const dimensions: Dimension[] = yield* periodSlices(ends, clock, { log: [ends.reduce((first, time) => time < first ? time : first, Infinity), ends.reduce((last, time) => time > last ? time : last, -Infinity)], id: "done", label: (unit) => `${unit} it was done`, head: DONE, name: (unit) => `${unit} done`, words: "done" });
   let low = Infinity, high = -Infinity, clocked = 0;
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const time = ends[index]; if (time < low) low = time; if (time > high) high = time; if (time % 86_400_000) clocked++; } });
   const add = function* (id: string, label: string, head: string, name: string, at: (index: number) => number, values: readonly { short: string; words: string; id?: string }[], ordered = false): Slices<void> {
@@ -73,10 +73,27 @@ export function* stepSideSlices(table: FlatCases, groupings: readonly Grouping[]
   return { caseOf, dimensions };
 }
 
+/** Round LM-C232: what the steps of one name are told apart by: only what some of them have, those with the most first. */
+export function* onlySlices(dimension: Dimension, mask: Uint8Array): Slices<Dimension> {
+  const { groups, placesOf, inOrder } = dimension, counts = new Int32Array(groups.length), count = (place: number) => { counts[place]++; };
+  yield* inChunks(mask.length, (from, to) => { for (let index = from; index < to; index++) if (mask[index]) placesOf!(index, count); });
+  // Periods without any stay in the row.
+  const counted = groups.map((group, place): CaseGroup => ({ ...group, cases: counts[place] }));
+  if (inOrder) return { ...dimension, groups: counted };
+  const order = counted.map((_, place) => place).filter((place) => counts[place]).sort((a, b) => /^step:(?:weekday|hour)$/.test(dimension.id) || counted[a].band ? a - b : counts[b] - counts[a] || a - b), lineOf = new Int32Array(groups.length).fill(-1);
+  order.forEach((place, line) => { lineOf[place] = line; });
+  return { ...dimension, groups: order.map((place) => counted[place]), placesOf: (index, into) => placesOf!(index, (place) => { if (lineOf[place] >= 0) into(lineOf[place]); }) };
+}
+/** The steps of one name. */
+export function stepMask({ names, steps }: FlatCases, name: string): Uint8Array | null {
+  const own = names.indexOf(name);
+  return own < 0 ? null : Uint8Array.from(steps, (step) => Number(step === own));
+}
+
 /** The figures of a table of steps. */
-export function stepFigureChoices({ table: { starts, people } }: Pick<TableFacts, "table">): { head: string; items: { id: string; label: string }[] }[] {
+export function stepFigureChoices({ table: { starts, people } }: Pick<TableFacts, "table">, nested = false): { head: string; items: { id: string; label: string }[] }[] {
   return [
-    { head: "Steps", items: [{ id: "steps", label: "Number of steps" }, { id: "ofRow", label: "Share of the row" }, { id: "ofColumn", label: "Share of the column" }, { id: "perCase", label: "Steps per case" }] },
+    { head: "Steps", items: [{ id: "steps", label: "Number of steps" }, { id: "ofRow", label: "Share of the row" }, { id: "ofColumn", label: "Share of the column" }, ...(nested ? [IN_GROUP] : []), { id: "perCase", label: "Steps per case" }] },
     { head: "How many different ones", items: [{ id: "inCases", label: "Cases with such a step" }, ...(people ? [{ id: "people", label: "People who did them" }] : [])] },
     { head: "Time", items: [{ id: "wait", label: "Typical time since the step before" }, ...(starts ? [{ id: "work", label: "Typical time a step takes" }, { id: "worked", label: "Time on the steps, added up" }] : [])] },
   ];
@@ -95,6 +112,7 @@ export function* stepFigureSlices({ table, measure, working }: TableFacts, { cas
     case "steps": return { id: show, label: "Number of steps", title: "Number of steps", how: "cases", kind: "count" };
     case "ofRow": return { id: show, label: "Share of the row", title: "Share of the steps of each row", how: "ofRow", kind: "share" };
     case "ofColumn": return { id: show, label: "Share of the column", title: "Share of the steps of each column", how: "ofColumn", kind: "share" };
+    case "ofGroup": return { id: show, label: IN_GROUP.label, title: "Share of the steps of the row above", how: "ofGroup", kind: "share", note: GROUP_NOTE };
     case "perCase": return { id: show, label: "Steps per case", title: "Steps per case", how: "perCase", kind: "number", keys: caseOf, note: "Of the cases with such a step." };
     case "inCases": return { id: show, label: "Cases with such a step", title: "Cases with such a step", how: "different", kind: "count", keys: caseOf };
     case "people": return people ? { id: show, label: "People who did them", title: "People who did the steps", how: "different", kind: "count", keys: people.of } : null;

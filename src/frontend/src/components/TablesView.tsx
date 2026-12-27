@@ -1,10 +1,13 @@
 import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 import { shareText } from "../share-words";
 import { crossChart } from "../cross-chart";
+import { changeText, changeWords, periodsBack, periodsIn } from "../cross-change";
+import { drawnBars, drawnFigures } from "../cross-nest";
 import type { PickedCell } from "../compared-cell";
 import { crossBars } from "../cross-bars";
-import { firstStepTable, stepCaseWords, stepFigureChoices } from "../cross-steps";
-import { cellText, crossSheets, dimensionName, fewIn, figureAt, figureChoices, figuresOf, figureSteps, firstTable, isAll, lowerFirst, MOST_FIGURES, oneFigure, OTHER_LINE, readsShort, rowsHead, shades, showsAll, tableNotes, tableTitle, type CrossTable, type Dimension, type FigureSpec, type TableSpec } from "../cross-table";
+import { firstStepTable, stepCaseWords, stepFigureChoices, stepMask } from "../cross-steps";
+import { cellText, countsCases, crossSheets, dimensionName, fewIn, figureAt, figureChoices, figuresOf, figureSteps, firstTable, isAll, isOther, lowerFirst, MOST_FIGURES, readsShort, rowsHead, shades, showsAll, tableNotes, tableTitle, type CrossTable, type Dimension, type FigureSpec, type TableSpec } from "../cross-table";
+import type { FlatCases } from "../flat-cases";
 import { axisName } from "../period-chart";
 import { exportBaseName } from "../log-csv";
 import { shownLogName } from "../opened-log-file";
@@ -27,11 +30,11 @@ const count = (value: number) => value.toLocaleString("en-US"), counted = (value
 const SHOWN = 40;
 
 /** The things rows or columns can stand for, under what they come from. */
-function Dimensions({ dimensions: all, leaveOut }: { dimensions: readonly Dimension[]; leaveOut?: string | null }) {
+function Dimensions({ dimensions: all, leaveOut = [], within = false }: { dimensions: readonly Dimension[]; leaveOut?: readonly (string | null | undefined)[]; within?: boolean }) {
   // A case open at the end of June was open at that of other weeks too: one row or column of that kind is enough.
-  const open = all.some(({ id, open: own }) => id === leaveOut && own), dimensions = open ? all.filter((item) => !item.open) : all;
+  const open = within || all.some(({ id, open: own }) => leaveOut.includes(id) && own), dimensions = open ? all.filter((item) => !item.open) : all;
   const heads = [...new Set(dimensions.map(({ head }) => head))];
-  return <>{heads.map((head) => <optgroup key={head} label={head}>{dimensions.filter((item) => item.head === head && item.id !== leaveOut).map((item) => <option key={item.id} value={item.id}>{item.label}{item.inOrder ? ` (${count(item.groups.length)})` : ""}</option>)}</optgroup>)}</>;
+  return <>{heads.map((head) => <optgroup key={head} label={head}>{dimensions.filter((item) => item.head === head && !leaveOut.includes(item.id)).map((item) => <option key={item.id} value={item.id}>{item.label}{item.inOrder ? ` (${count(item.groups.length)})` : ""}</option>)}</optgroup>)}</>;
 }
 
 /** Round LM-C230: the cases counted by any two things at once, with the figure asked for: a pivot table that knows what cases are. Round LM-C231: or their steps counted, or several figures side by side. */
@@ -56,12 +59,18 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
   const others = useRef<readonly TableSpec[]>([]);
   if (!ready) return <TraceLoadNote load={load} cases={data.trace_count} />;
   const show = (next: TableSpec) => { if (spec && spec.count !== next.count) others.current = [spec]; keepLastTable(name, next); setPicked(next); };
-  const change = (part: Partial<TableSpec>) => { if (spec) show({ ...spec, ...part }); };
+  const change = (part: Partial<TableSpec>) => {
+    if (!spec) return;
+    const { within, change, only, ...next } = { ...spec, ...part }, inside = within && within !== next.rows && within !== next.columns ? within : undefined;
+    // A share of the row it is under is one of all where it is under none; what is not over time has not changed since.
+    const timed = dimensions?.some(({ id, period }) => period && [next.rows, inside, next.columns].includes(id));
+    show({ ...next, ...(!inside && next.show === "ofGroup" ? { show: "ofColumn" } : {}), ...(inside ? { within: inside } : {}), ...(change && timed ? { change } : {}), ...(only ? { only } : {}) });
+  };
   const steps = data.activities.map((activity) => activity.name);
   const list = spec ? figuresOf(spec) : [], setFigures = ([first, ...more]: readonly FigureSpec[], part: Partial<TableSpec> = {}) => {
     if (!spec) return;
-    const { rows, columns, count: counts } = { ...spec, ...part };
-    show({ rows, columns, ...first, ...(columns === null && more.length ? { more } : {}), ...(counts ? { count: counts } : {}) });
+    const { rows, columns, count: counts, within, change, only } = { ...spec, ...part };
+    show({ rows, columns, ...first, ...(columns === null && more.length ? { more } : {}), ...(counts ? { count: counts } : {}), ...(within ? { within } : {}), ...(change ? { change } : {}), ...(only ? { only } : {}) });
   };
   // A figure about a step opens with one that tells cases apart, so there is something to see at once.
   const figureFor = (figure: string, now?: FigureSpec): FigureSpec => {
@@ -69,15 +78,19 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
     const telling = () => { const half = traces.length / 2, through = dimensions?.find(({ id }) => id === "step")?.groups ?? []; return [...through].sort((a, b) => Math.abs((a.cases ?? 0) - half) - Math.abs((b.cases ?? 0) - half))[0]?.id.replace(/^through:/, "") ?? steps[0]; };
     return { show: figure, ...(wants === "one" ? { step: now?.step ?? telling() } : wants === "two" ? { step: now?.step ?? path[0] ?? steps[0], to: now?.to ?? [...path].reverse().find((step) => step !== (now?.step ?? path[0])) ?? steps[1] } : {}) };
   };
-  const figures = !facts ? [] : bySteps ? stepFigureChoices(facts) : figureChoices(facts), offered = figures.flatMap(({ items }) => items.map(({ id }) => id));
+  const figures = !facts ? [] : bySteps ? stepFigureChoices(facts, Boolean(spec?.within)) : figureChoices(facts, Boolean(spec?.within)), offered = figures.flatMap(({ items }) => items.map(({ id }) => id));
   // What is asked for most often beside the figures there are.
   const next = [...(bySteps ? ["steps", "inCases", "people", "wait", "worked", "work", "perCase"] : ["cases", "median", ...offered.filter((id) => id.startsWith("target:")), "total", ...offered.filter((id) => id.startsWith("rule:")), "steps", "mean", "again"])].find((id) => offered.includes(id) && !list.some((figure) => figure.show === id)) ?? offered[0];
   const countBy = (steps: boolean) => { const known = [...others.current].find((table) => (table.count === "steps") === steps); show(known ?? { rows: "", columns: null, show: steps ? "steps" : "cases", ...(steps ? { count: "steps" as const } : {}) }); };
   const alike = answer?.alike.length ? `The cases shown are all alike by ${answer.alike.map((id) => dimensionName(id, dimensions ?? [])).join(" and by ")}.` : null;
   const isKept = spec !== null && kept.some((table) => sameTable(table, spec));
   const known = (id: string) => dimensions?.some((item) => item.id === id);
-  const stepSelect = (label: string, value: string | undefined, pick: (step: string) => void, any = false) => <label className="filters-field"><span className="filters-label">{label}</span>
-    <select value={value ?? ""} onChange={(event) => pick(event.target.value)}>{any && <option value="">any step</option>}{value && !steps.includes(value) && <option value={value}>{value} (not among these cases)</option>}{steps.map((step) => <option key={step} value={step}>{step}</option>)}</select></label>;
+  const stepSelect = (label: string, value: string | undefined, pick: (step: string) => void, any?: string) => <label className="filters-field"><span className="filters-label">{label}</span>
+    <select value={value ?? ""} onChange={(event) => pick(event.target.value)}>{any && <option value="">{any}</option>}{value && !steps.includes(value) && <option value={value}>{value} (not among these cases)</option>}{steps.map((step) => <option key={step} value={step}>{step}</option>)}</select></label>;
+  const found = (id: string | null | undefined) => dimensions?.find((item) => item.id === id), periods = spec && periodsIn(found(spec.rows), found(spec.within), found(spec.columns)), changes = (["before", "year"] as const).filter((own) => periods && (spec?.change === own || periodsBack(periods, own) && !(own === "year" && periods.period!.unit === "year")));
+  /** Only the steps of one name: they are not told apart by it. */
+  const pickOnly = (only: string) => { if (!spec) return; const other = [spec.columns, "step:who", ...(dimensions ?? []).map(({ id }) => id)].find((id) => id && id !== "step:name" && known(id))!; change({ only: only || undefined, ...(only ? { ...(spec.rows === "step:name" ? { rows: other } : {}), ...(spec.columns === "step:name" || spec.rows === "step:name" && spec.columns === other ? { columns: null } : {}), ...(spec.within === "step:name" ? { within: undefined } : {}) } : {}) }); };
+  const named = bySteps && spec?.only ? ["step:name"] : [];
   const gone = (id: string | null) => id !== null && !known(id) && dimensions ? <option value={id}>{dimensionName(id, dimensions)} (one for all these cases)</option> : null;
   return (
     <>
@@ -86,13 +99,17 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
           <label className="filters-field"><span className="filters-label">What is counted</span>
             <select value={bySteps ? "steps" : "cases"} disabled={!facts} onChange={(event) => countBy(event.target.value === "steps")}>
               <option value="cases">The cases</option><option value="steps">The steps, one by one</option></select></label>
+          {bySteps && spec && stepSelect("Which steps", spec.only, pickOnly, "all steps")}
           <label className="filters-field"><span className="filters-label">A row for each</span>
             <select value={spec?.rows ?? ""} disabled={!dimensions} onChange={(event) => { const rows = event.target.value, open = (id: string | null) => dimensions?.some((item) => item.id === id && item.open); if (spec) change({ rows, ...(rows === spec.columns ? { columns: spec.rows } : open(rows) && open(spec.columns) ? { columns: null } : {}) }); }}>
-              {!spec && <option value="">…</option>}{spec && gone(spec.rows)}{dimensions && <Dimensions dimensions={dimensions} />}</select></label>
+              {!spec && <option value="">…</option>}{spec && gone(spec.rows)}{dimensions && <Dimensions dimensions={dimensions} leaveOut={named} />}</select></label>
+          <label className="filters-field"><span className="filters-label">And under it for each</span>
+            <select value={spec?.within ?? ""} disabled={!dimensions} onChange={(event) => change({ within: event.target.value || undefined })}>
+              <option value="">nothing (one level of rows)</option>{spec?.within && gone(spec.within)}{dimensions && <Dimensions dimensions={dimensions} leaveOut={[spec?.rows, spec?.columns, ...named]} within />}</select></label>
           <button type="button" className="btn-ghost cross-swap" disabled={!spec?.columns} title="Rows as columns and columns as rows" aria-label="Swap rows and columns" onClick={() => spec?.columns && change({ rows: spec.columns, columns: spec.rows, show: spec.show === "ofRow" ? "ofColumn" : spec.show === "ofColumn" ? "ofRow" : spec.show })}>⇄</button>
           <label className="filters-field"><span className="filters-label">A column for each</span>
             <select value={spec?.columns ?? ""} disabled={!dimensions} onChange={(event) => change({ columns: event.target.value || null })}>
-              <option value="">nothing (figures only)</option>{spec && gone(spec.columns)}{dimensions && <Dimensions dimensions={dimensions} leaveOut={spec?.rows} />}</select></label>
+              <option value="">nothing (figures only)</option>{spec && gone(spec.columns)}{dimensions && <Dimensions dimensions={dimensions} leaveOut={[spec?.rows, spec?.within, ...named]} />}</select></label>
           {(list.length ? list : [null]).map((figure, at) => { const asks = figure && !bySteps && figureSteps(figure.show), set = (own: FigureSpec) => setFigures(list.map((other, place) => place === at ? own : other)); return <Fragment key={at}>
             <label className="filters-field"><span className="filters-label">{list.length > 1 ? `Figure ${at + 1}` : "In each cell"}</span>
               <select value={figure?.show ?? ""} disabled={!facts} onChange={(event) => set(figureFor(event.target.value, figure ?? undefined))}>
@@ -101,13 +118,16 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
                 {figures.map(({ head, items }) => <optgroup key={head} label={head}>{items.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</optgroup>)}</select></label>
             {figure && asks === "two" && stepSelect("From", figure.step, (step) => set({ ...figure, step }))}
             {figure && asks === "two" && stepSelect("To", figure.to, (to) => set({ ...figure, to }))}
-            {figure && asks && asks !== "two" && stepSelect("Step", figure.step, (step) => { const { step: _, ...rest } = figure; set(step ? { ...rest, step } : rest); }, asks === "any")}
+            {figure && asks && asks !== "two" && stepSelect("Step", figure.step, (step) => { const { step: _, ...rest } = figure; set(step ? { ...rest, step } : rest); }, asks === "any" ? "any step" : undefined)}
             {list.length > 1 && <button type="button" className="btn-ghost cross-swap" title="Take this figure out of the table" aria-label={`Take out figure ${at + 1}`} onClick={() => setFigures(list.filter((_, place) => place !== at))}>×</button>}
           </Fragment>; })}
           {spec && facts && list.length < MOST_FIGURES && <button type="button" className="btn-ghost cross-swap" title={spec.columns === null ? "Another figure of the same rows, in a column beside it" : `Figures side by side for each row, such as the number and how long they take, instead of the columns`} onClick={() => setFigures([...(list.length === 1 && list[0].show === "ofRow" ? [figureFor(bySteps ? "steps" : "cases")] : list), figureFor(next)], { columns: null })}>Add a figure</button>}
         </div>
         {filtered && <p className="filters-hint">Of the {counted(traces.length)} the filters keep.</p>}
         <div className="view-settings">
+          {spec && changes.length > 0 && periods && <label className="cross-against">With the change against{" "}
+            <select value={spec.change ?? ""} onChange={(event) => change({ change: (event.target.value || undefined) as TableSpec["change"] })}>
+              <option value="">nothing</option>{changes.map((own) => <option key={own} value={own}>{changeWords(periods.period!.unit, own)}</option>)}</select></label>}
           <WorkingHoursControl working={working} setWorking={setWorking} schedule={state.schedule} clock={state.clock} />
           {!bySteps && <TargetControl settings={state.targetSettings} onChange={state.setTargets} working={state.schedule !== null} steps={data.activities} columns={flat?.columns} table={flat ?? undefined} />}
           {!bySteps && <AmountSelect amounts={flat?.amounts} amount={amount} />}
@@ -124,7 +144,7 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
         : !spec || !answer ? <p className="empty-note" role="status">There is nothing in this log to tell its cases apart by.</p>
         : answer.cross ? <>
           {alike && <p className="empty-note" role="status">{alike}</p>}
-          <CrossPanel key={tableKey(spec)} cross={answer.cross} ids={flat!.ids} caseOf={bySteps ? stepSides!.caseOf : undefined} duration={duration} busy={busy} onFilterCases={onFilterCases} onCompareCases={onCompareCases} /></>
+          <CrossPanel key={tableKey(spec)} cross={answer.cross} ids={flat!.ids} caseOf={bySteps ? stepSides!.caseOf : undefined} steps={flat!} duration={duration} busy={busy} onFilterCases={onFilterCases} onCompareCases={onCompareCases} /></>
         : <p className="empty-note" role="status">{!answer.alike.length ? list.some((figure) => figureSteps(figure.show)) && !bySteps ? "Pick the step the figure is about." : spec.show === "total" || spec.show === "each" ? "Pick what to add up, above." : "The figure of this table is of a target or a rule that is no longer set, or of a step these cases do not have. Pick another."
           : `${alike} Pick something else${filtered ? ", or take a filter off" : ""}.`}</p>}
     </>
@@ -133,74 +153,79 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
 
 function keptName(table: TableSpec, dimensions: readonly Dimension[], figures: ReturnType<typeof figureChoices>): string {
   const named = figuresOf(table).map(({ show, step, to }) => { const label = figures.flatMap(({ items }) => items).find(({ id }) => id === show)?.label.replace("…", "").replace(/ \(.*\)$/, "") ?? "Table"; return `${label}${step ? ` (${step}${to ? ` to ${to}` : ""})` : ""}`; });
-  return `${named.length > 2 ? `${named[0]} and ${named.length - 1} more figures` : [named[0], ...named.slice(1).map(lowerFirst)].join(" and ")} by ${dimensionName(table.rows, dimensions)}${table.columns ? ` and ${dimensionName(table.columns, dimensions)}` : ""}`;
+  const by = [table.rows, table.within, table.columns].filter((id) => typeof id === "string").map((id) => dimensionName(id, dimensions));
+  return `${named.length > 2 ? `${named[0]} and ${named.length - 1} more figures` : [named[0], ...named.slice(1).map(lowerFirst)].join(" and ")}${table.only ? `, “${table.only}” only,` : ""} by ${by.length > 2 ? `${by.slice(0, -1).join(", ")} and ${by.at(-1)}` : by.join(" and ")}${table.change ? ", with the change" : ""}`;
 }
 
 type Sort = { column: number; up: boolean } | null;
 
 /** The table itself, its chart where it is over time, and what can be done with a cell. */
-function CrossPanel({ cross, ids, caseOf, duration, busy, onFilterCases, onCompareCases }: { cross: CrossTable; ids: readonly string[]; /** Of a table of steps, the case of each. */ caseOf?: Int32Array; duration: (seconds: number) => string; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void; onCompareCases?: (cell: PickedCell) => void }) {
-  const { figure, figures, rows, columns, cells, inOrder, names } = cross, body = rows.length - 1, sum = showsAll(cross, 0);
+function CrossPanel({ cross, ids, caseOf, steps, duration, busy, onFilterCases, onCompareCases }: { cross: CrossTable; ids: readonly string[]; /** Of a table of steps, the case of each. */ caseOf?: Int32Array; steps: FlatCases; duration: (seconds: number) => string; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void; onCompareCases?: (cell: PickedCell) => void }) {
+  const { figure, figures, rows, columns, cells, inOrder, names, change } = cross, body = rows.length - 1, sum = showsAll(cross, 0);
   const counted = (value: number) => caseOf ? `${count(value)} step${value === 1 ? "" : "s"}` : `${count(value)} case${value === 1 ? "" : "s"}`;
   const [sort, setSort] = useState<Sort>(null), [every, setEvery] = useState(false), [cell, setCell] = useState<readonly [row: number, column: number] | null>(null);
-  const shade = useMemo(() => shades(cross), [cross]), charts = useMemo(() => (figures ?? [figure]).flatMap((own, column) => { const one = oneFigure(cross, column), chart = crossChart(one); return chart ? [{ own, chart, column, title: figures ? own.label : tableTitle(cross) }] : []; }), [cross, figure, figures]), bars = useMemo(() => charts.length ? null : crossBars(cross, duration), [cross, charts, duration]), notes = useMemo(() => tableNotes(cross), [cross]);
+  const shade = useMemo(() => shades(cross), [cross]), charts = useMemo(() => drawnFigures(cross).flatMap((own) => { const chart = crossChart(own.cross); return chart ? [{ own, chart, column: own.column, title: figures ? own.figure.label : tableTitle(cross) }] : []; }), [cross, figures]), drawn = useMemo(() => charts.length ? null : drawnBars(cross), [cross, charts]), bars = useMemo(() => drawn && crossBars(drawn.cross, duration), [drawn, duration]), notes = useMemo(() => tableNotes(cross), [cross]);
   const order = useMemo(() => {
     const places = [...rows.keys()].slice(0, -1);
     if (!sort) return places;
-    // Cells without a figure come last either way, "Others" stay where they are.
-    const value = (row: number) => cells[row][sort.column].value, others = places.filter((row) => rows[row].id === OTHER_LINE);
-    return [...places.filter((row) => rows[row].id !== OTHER_LINE).sort((a, b) => Number(Number.isNaN(value(a))) - Number(Number.isNaN(value(b))) || (sort.up ? value(a) - value(b) : value(b) - value(a)) || a - b), ...others];
+    // Cells without a figure come last either way, "Others" stay where they are, rows within a row below it.
+    const value = (row: number) => cells[row][sort.column].value, inside = new Map<number, number[]>();
+    for (const row of places) { const { inside: under } = rows[row]; if (under !== undefined) inside.set(under, [...inside.get(under) ?? [], row]); }
+    const sorted = (own: readonly number[]): number[] => [...own.filter((row) => !isOther(rows[row])).sort((a, b) => Number(Number.isNaN(value(a))) - Number(Number.isNaN(value(b))) || (sort.up ? value(a) - value(b) : value(b) - value(a)) || a - b), ...own.filter((row) => isOther(rows[row]))].flatMap((row) => [row, ...sorted(inside.get(row) ?? [])]);
+    return sorted(places.filter((row) => rows[row].inside === undefined));
   }, [sort, rows, cells]);
   const shown = every || order.length <= SHOWN + 5 ? order : order.slice(0, SHOWN), single = names[1] === null;
   const text = (row: number, column: number) => cellText(figureAt(cross, column), cells[row][column], duration);
-  const say = (row: number, column: number) => { const own = cells[row][column], figure = figureAt(cross, column); return figure.how === "different" || figure.how === "perCase" ? counted(own.cases) : figure.how === "share" ? `${count(Math.round(own.value * own.of) || 0)} of ${counted(own.of)}` : figure.how === "ofRow" || figure.how === "ofColumn" ? `${count(own.cases)} of ${counted(own.of)}` : own.of !== own.cases && figure.how !== "cases" ? `${counted(own.of)} of ${count(own.cases)}` : counted(own.cases); };
+  const say = (row: number, column: number) => { const own = cells[row][column], figure = figureAt(cross, column); return figure.how === "different" || figure.how === "perCase" ? counted(own.cases) : figure.how === "share" ? `${count(Math.round(own.value * own.of) || 0)} of ${counted(own.of)}` : figure.how !== "cases" && countsCases(figure) ? `${count(own.cases)} of ${counted(own.of)}` : own.of !== own.cases && figure.how !== "cases" ? `${counted(own.of)} of ${count(own.cases)}` : counted(own.cases); };
   const button = (row: number, column: number, words: ReactNode, title: string) => cells[row][column].cases ? <button type="button" className="cross-cell" title={title} aria-pressed={cell?.[0] === row && cell[1] === column} onClick={() => setCell(cell?.[0] === row && cell[1] === column ? null : [row, column])}>{words}</button> : words;
   const last = columns.length - 1, across = columns.map((line, column) => ({ line, column })).filter(({ line }) => showsAll(cross, 1) || !isAll(line));
-  const shares = (figures ?? [figure]).some(({ how }) => how === "cases" || how === "ofRow" || how === "ofColumn");
+  const shares = (figures ?? [figure]).some(countsCases);
   return (
     <section className="panel compare-table cross-table reveal" aria-label="Table">
       <div className="panel-head"><h2>{withUnits(tableTitle(cross))}</h2><span className="panel-meta">{counted(cells[body][last].cases)}</span></div>
       {charts.length > 0 && <div className={charts.length > 1 ? "cross-charts" : undefined}>{charts.map(({ own, chart, column, title }) => <div key={column}>{figures && <p className="cross-head">{title}</p>}
-        <CrossChart chart={chart} figure={own} title={title} narrow={charts.length > 1} duration={duration} onPick={(period, line) => setCell(figures ? [period, column] : inOrder[0] ? [period, line < 0 ? last : line] : [line < 0 ? body : line, period])} /></div>)}</div>}
-      {bars && <CrossBars chart={bars} title={tableTitle(cross)} duration={duration} onPick={(row, column) => setCell([row, column < 0 ? last : column])} />}
+        <CrossChart chart={chart} figure={own.figure} title={title} narrow={charts.length > 1} duration={duration} onPick={(period, line) => { const { rows, columns, inOrder } = own.cross; setCell(inOrder[0] ? own.at(period, line < 0 ? columns.length - 1 : line) : own.at(line < 0 ? rows.length - 1 : line, period)); }} /></div>)}</div>}
+      {bars && <CrossBars chart={bars} title={tableTitle(cross)} duration={duration} onPick={(row, column) => setCell(drawn!.at(row, column < 0 ? drawn!.cross.columns.length - 1 : column))} />}
       <div className="activity-table-scroll cross-scroll"><table className="activity-table compare-every">
         <thead><tr><th>{sort ? <button type="button" className="cross-sort" title="Back to the order of the rows" onClick={() => setSort(null)}>{rowsHead(cross)}</button> : rowsHead(cross)}</th>
           {across.map(({ line, column }) => <th key={line.id} className={`num compare-time${readsShort(cross, 1, column) ? " period-unfinished" : ""}`} aria-sort={sort?.column === column ? sort.up ? "ascending" : "descending" : undefined}>
             <button type="button" className="cross-sort" title={`Sort the rows by ${single ? "it" : `“${line.name}”`}`} onClick={() => setSort(sort?.column !== column ? { column, up: false } : sort.up ? null : { column, up: true })}>{single ? figureAt(cross, column).label : inOrder[1] ? axisName(line.name, column) : line.name}{sort?.column === column ? sort.up ? " ↑" : " ↓" : ""}</button></th>)}
           {single && !shares && <th className="num">{caseOf ? "Steps" : "Cases"}</th>}</tr></thead>
         <tbody>
-          {[...shown, ...(sum ? [body] : [])].map((row) => <tr key={rows[row].id} className={isAll(rows[row]) ? "compare-total" : readsShort(cross, 0, row) ? "period-unfinished" : undefined}>
+          {[...shown, ...(sum ? [body] : [])].map((row) => <tr key={rows[row].id} className={isAll(rows[row]) ? "compare-total" : [readsShort(cross, 0, row) && "period-unfinished", cross.nest && (rows[row].inside === undefined ? "cross-outer" : "cross-inner")].filter(Boolean).join(" ") || undefined}>
             <td className="compare-label">{button(row, last, rows[row].name, `The ${counted(cells[row][last].cases)} of this row`)}</td>
-            {across.map(({ line, column }) => { const own = cells[row][column], depth = row < body && (column < last || single) ? shade[row][column] : 0, muted = fewIn(figureAt(cross, column), own);
-              return <td key={line.id} className={`num${muted ? " cross-few" : ""}${column === last && !single ? " cross-all" : ""}${row < body && readsShort(cross, 1, column) ? " period-unfinished" : ""}`} style={depth > 0 ? { background: `color-mix(in srgb, var(--copper) ${Math.round(4 + depth * 34)}%, transparent)` } : undefined}>{button(row, column, text(row, column), `${say(row, column)}${muted ? ": too few to say much" : ""}`)}</td>; })}
+            {across.map(({ line, column }) => { const own = cells[row][column], depth = row < body && (column < last || single) ? shade[row][column] : 0, muted = fewIn(figureAt(cross, column), own), since = change ? changeText(figureAt(cross, column), change.cells[row][column]) : "";
+              return <td key={line.id} className={`num${muted ? " cross-few" : ""}${column === last && !single ? " cross-all" : ""}${row < body && readsShort(cross, 1, column) ? " period-unfinished" : ""}`} style={depth > 0 ? { background: `color-mix(in srgb, var(--copper) ${Math.round(4 + depth * 34)}%, transparent)` } : undefined}>{button(row, column, since ? <>{text(row, column)}<small className="cross-change">{since}</small></> : text(row, column), `${say(row, column)}${muted ? ": too few to say much" : ""}${since ? `; ${since} against ${change!.words}` : ""}`)}</td>; })}
             {single && !shares && <td className="num">{count(cells[row][0].cases)}</td>}</tr>)}
         </tbody></table></div>
       {shown.length < order.length && <p><button type="button" className="link-button" onClick={() => setEvery(true)}>Show all {count(order.length)} rows</button></p>}
       {notes.map((note) => <p key={note} className="filters-hint">{note}</p>)}
-      {cell && cells[cell[0]]?.[cell[1]] && <CellBar cross={cross} cell={cell} text={text(...cell)} say={say(...cell)} counted={counted} ids={ids} caseOf={caseOf} busy={busy} onFilterCases={onFilterCases} onCompareCases={onCompareCases} onClose={() => setCell(null)} />}
+      {cell && cells[cell[0]]?.[cell[1]] && <CellBar cross={cross} cell={cell} text={text(...cell)} say={say(...cell)} counted={counted} ids={ids} caseOf={caseOf} steps={steps} busy={busy} onFilterCases={onFilterCases} onCompareCases={onCompareCases} onClose={() => setCell(null)} />}
     </section>
   );
 }
 
 /** The cases of a cell, in words, and to look at them alone or beside the others. */
-function CellBar({ cross, cell: [row, column], text, say, counted, ids, caseOf, busy, onFilterCases, onCompareCases, onClose }: { cross: CrossTable; cell: readonly [number, number]; text: string; say: string; counted: (value: number) => string; ids: readonly string[]; caseOf?: Int32Array; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void; onCompareCases?: (cell: PickedCell) => void; onClose: () => void }) {
-  const { rows, columns, cells } = cross, figure = figureAt(cross, column), lines = [rows[row], columns[column]].filter((line) => !isAll(line)), own = cells[row][column], all = cells[rows.length - 1][columns.length - 1].cases, then = cross.open?.side ? cells[rows.length - 1][column] : cells[row][columns.length - 1];
-  const words = !lines.length ? caseOf ? "all steps" : "all cases" : caseOf ? stepCaseWords(lines.map((line) => line.words)) : lines.map((line, index) => index ? line.words.replace(/^(?:the )?cases (?:that |with )?/, (start) => start.endsWith("with ") ? "with " : start.endsWith("that ") ? "that " : "") : line.words).join(", ");
+function CellBar({ cross, cell: [row, column], text, say, counted, ids, caseOf, steps, busy, onFilterCases, onCompareCases, onClose }: { cross: CrossTable; cell: readonly [number, number]; text: string; say: string; counted: (value: number) => string; ids: readonly string[]; caseOf?: Int32Array; steps: FlatCases; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void; onCompareCases?: (cell: PickedCell) => void; onClose: () => void }) {
+  const { rows, columns, cells } = cross, figure = figureAt(cross, column), lines = [rows[row], columns[column]].filter((line) => !isAll(line)), said = [...lines.flatMap((line) => line.parts ?? [line.words]), ...(cross.only === undefined ? [] : [`“${cross.only}”`])], own = cells[row][column], all = cells[rows.length - 1][columns.length - 1].cases, then = cross.open?.side ? cells[rows.length - 1][column] : cells[rows[row].inside ?? row][columns.length - 1];
+  const words = !lines.length ? caseOf ? "all steps" : "all cases" : caseOf ? stepCaseWords(said) : said.map((line, index) => index ? line.replace(/^(?:the )?cases (?:that |with )?/, (start) => start.endsWith("with ") ? "with " : start.endsWith("that ") ? "that " : "") : line).join(", ");
   const inside = useMemo(() => {
     const holds = (index: number) => lines.every((line) => line.holds(index));
     if (!caseOf) return ids.filter((_, index) => holds(index));
-    const found = new Uint8Array(ids.length);
-    for (let index = 0; index < caseOf.length; index++) if (!found[caseOf[index]] && holds(index)) found[caseOf[index]] = 1;
+    const found = new Uint8Array(ids.length), counted = cross.only === undefined || !steps ? null : stepMask(steps, cross.only);
+    for (let index = 0; index < caseOf.length; index++) if (!found[caseOf[index]] && (!counted || counted[index]) && holds(index)) found[caseOf[index]] = 1;
     return ids.filter((_, index) => found[index]);
   }, [cross, row, column, ids, caseOf]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pickedStep = cross.by.flatMap((id, side) => { const line = side ? columns[column] : rows[row]; return isAll(line) || line.id === OTHER_LINE ? [] : id === "step:name" ? [line.id] : id === "step" ? [line.id.replace(/^through:/, "")] : []; })[0];
+  // What the cell was picked by: a row, the one it is under, a column.
+  const inner = rows[row].inside, picked = ([[cross.by[0], rows[inner ?? row]], [cross.nest?.id ?? null, inner === undefined ? undefined : rows[row]], [cross.by[1], columns[column]]] as const).flatMap(([id, line]) => id !== null && line && !isAll(line) ? [{ id, line: line.own ?? line.id, other: isOther(line) }] : []);
+  const pickedStep = cross.only ?? picked.flatMap(({ id, line, other }) => other ? [] : id === "step:name" ? [line] : id === "step" ? [line.replace(/^through:/, "")] : [])[0];
   const some = lines.length > 0 && inside.length > 0, whole = inside.length === ids.length;
   return (
     <div className="cross-bar" role="status">
       <p><strong>{words.charAt(0).toUpperCase() + words.slice(1)}</strong>: {figure.how === "cases" ? cross.open ? `${counted(own.cases)}${own.cases < then.cases ? `, ${shareText(own.cases, then.cases)} of the ${count(then.cases)} open then` : ""}` : `${counted(own.cases)}, ${shareText(own.cases, all)} of all` : `${figure.label.charAt(0).toLowerCase() + figure.label.slice(1)} ${text}, ${say}`}{caseOf && lines.length > 0 ? `, in ${count(inside.length)} case${inside.length === 1 ? "" : "s"}` : ""}.</p>
       <span className="query-actions">
         {onFilterCases && some && !whole && <button type="button" className="btn-open" disabled={busy} title="Filter the log to these cases, on every view" onClick={() => onFilterCases(inside, true, words)}>Keep only {inside.length === 1 ? "this case" : `these ${count(inside.length)} cases`}</button>}
-        {onCompareCases && some && !whole && <button type="button" className="btn-ghost" title="What sets these cases apart: their steps, times and values beside those of all the other cases" onClick={() => onCompareCases({ ids: inside, words, by: cross.by.filter((id, side): id is string => id !== null && !isAll(side ? columns[column] : rows[row])), step: pickedStep })}>Compare with the others</button>}
+        {onCompareCases && some && !whole && <button type="button" className="btn-ghost" title="What sets these cases apart: their steps, times and values beside those of all the other cases" onClick={() => onCompareCases({ ids: inside, words, by: picked.map(({ id }) => id), step: pickedStep })}>Compare with the others</button>}
         <button type="button" className="btn-ghost" onClick={onClose}>Close</button></span>
     </div>
   );

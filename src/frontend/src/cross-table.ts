@@ -5,6 +5,9 @@
 //
 // Round LM-C231: or with several figures side by side, the cases that were open as each month ended, and the steps
 // themselves counted instead of the cases (cross-steps.ts): who did how many of them, when.
+//
+// Round LM-C232: rows within rows (each region, and in it each team; cross-nest.ts), how each figure changed against the
+// period before or a year before (cross-change.ts), and the steps counted can be those of one name.
 
 import type { SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountShort, amountText, type ChosenAmount } from "./case-amounts";
@@ -12,6 +15,7 @@ import { dayWords, everyGroup, HANDS, RULES, type CaseGroup, type CaseSpans, typ
 import { ruleKey, ruleWords, type RuleResult } from "./case-rules";
 import { stepsBetween } from "./case-table";
 import { MET, MISSED, RUNNING, targetInLine, type TargetResult } from "./case-target";
+import { changesBeside, type TableChange } from "./cross-change";
 import type { FlatCases } from "./flat-cases";
 import { clockOffset, wallToInstant, type LogClock } from "./log-clock";
 import { isMadeUp } from "./made-up-day";
@@ -38,6 +42,12 @@ export interface TableSpec extends FigureSpec {
   more?: readonly FigureSpec[];
   /** Round LM-C231: the steps are counted, not the cases. */
   count?: "steps";
+  /** Round LM-C232: under each row, one for each of these it has cases of. */
+  within?: string;
+  /** Round LM-C232: beside each figure how it changed against the period before, or the same one a year before. */
+  change?: "before" | "year";
+  /** Round LM-C232: of the steps only those of this name. */
+  only?: string;
 }
 /** Figures side by side at most. */
 export const MOST_FIGURES = 6;
@@ -58,6 +68,8 @@ export interface Dimension {
   inOrder?: true;
   /** Round LM-C231: a case is in each period at whose end it was open: what the periods are, and when each ended (the last with the log). */
   open?: { unit: PeriodUnit; ends: Float64Array };
+  /** Round LM-C232: the groups are these periods of the calendar, none left out; whether the log holds the whole of the first and of the last. */
+  period?: { unit: PeriodUnit; whole: readonly [first: boolean, last: boolean] };
 }
 
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -111,6 +123,16 @@ function* daySlices(times: Float64Array, clock: LogClock): Slices<Days | null> {
   return first > last || isMadeUp(low, high) ? null : { of, first, last };
 }
 
+/** Days a log may lack of a period at its start or end that is still a whole one: it begins after the holidays, or on a Friday. */
+const MAY_LACK: Record<PeriodUnit, number> = { year: 10, quarter: 7, month: 4, week: 2, day: 0 };
+/** Whether a log from one time to another holds the whole of its first and last period. */
+function wholeEnds(unit: PeriodUnit, [from, to]: readonly [number, number], first: number, last: number, clock: LogClock): readonly [boolean, boolean] {
+  const wall = (time: number) => (time + clockOffset(clock, time) * 60_000) / DAY;
+  // A log of days ends at midnight of its last one, which is over by then; one of hours in the evening.
+  const begun = Math.floor(wall(from)), end = wall(to), over = end % 1 === 0 || end % 1 >= 2 / 3 ? Math.floor(end) + 1 : Math.floor(end);
+  return [begun - firstDay(unit, first) <= MAY_LACK[unit], firstDay(unit, last + 1) - over <= MAY_LACK[unit]];
+}
+
 interface Periods { unit: PeriodUnit; from: number; size: number; /** The period of a day, its place among them. */ at: (day: number) => number; }
 /** The units of time some days can be counted by. */
 function periodsOf({ first, last }: Days): Periods[] {
@@ -123,7 +145,7 @@ function periodsOf({ first, last }: Days): Periods[] {
 }
 
 /** What the time of each case (step) falls in: its day, week, month, quarter or year; periods without any stay in the row. `what` it is that did it: "cases started", "steps done". */
-export function* periodSlices(times: Float64Array, clock: LogClock, { id, label, head, name, words }: { id: string; label: (unit: string) => string; head: string; name: (unit: string) => string; words: string }): Slices<Dimension[]> {
+export function* periodSlices(times: Float64Array, clock: LogClock, { id, label, head, name, words, log }: { id: string; label: (unit: string) => string; head: string; name: (unit: string) => string; words: string; /** The first and the last time of the log. */ log: readonly [number, number] }): Slices<Dimension[]> {
   const days = yield* daySlices(times, clock), dimensions: Dimension[] = [];
   if (days) for (const { unit, from, size, at } of periodsOf(days)) {
     const places = new Int16Array(times.length).fill(-1), counts = new Int32Array(size);
@@ -132,11 +154,12 @@ export function* periodSlices(times: Float64Array, clock: LogClock, { id, label,
       id: `${id}:${unit}`, label: label(upper(unit)), head, name: name(unit), inOrder: true,
       groups: Array.from({ length: size }, (_, place): CaseGroup => { const own = periodName(unit, from + place); return { id: own.short, cases: counts[place], holds: (index) => places[index] === place, name: { short: own.short, words: `${words} ${own.words}` } }; }),
       placesOf: (index, into) => { if (places[index] >= 0) into(places[index]); },
+      period: { unit, whole: wholeEnds(unit, log, from, from + size - 1, clock) },
     });
   }
   return dimensions;
 }
-const casePeriods = (did: "started" | "ended") => ({ id: did, label: (unit: string) => `${unit} they ${did}`, head: `When they ${did}`, name: (unit: string) => `${unit} ${did}`, words: `cases ${did}` });
+const casePeriods = (did: "started" | "ended", log: readonly [number, number]) => ({ log, id: did, label: (unit: string) => `${unit} they ${did}`, head: `When they ${did}`, name: (unit: string) => `${unit} ${did}`, words: `cases ${did}` });
 
 /**
  * Round LM-C231: the cases that were open as each day, week, month, quarter or year ended: what was left to do. A case is
@@ -157,7 +180,7 @@ function* openSlices({ first, last }: CaseSpans, running: Uint8Array, clock: Log
     for (let place = 1; place < size; place++) counts[place] += counts[place - 1];
     const ends = Float64Array.from({ length: size }, (_, place) => Math.min(end, wallToInstant(clock, firstDay(unit, from + place + 1) * DAY)));
     return {
-      id: `open:${unit}`, label: `Open at the end of each ${unit}`, head: "When they were open", name: `end of ${unit}`, inOrder: true, open: { unit, ends },
+      id: `open:${unit}`, label: `Open at the end of each ${unit}`, head: "When they were open", name: `end of ${unit}`, inOrder: true, open: { unit, ends }, period: { unit, whole: [true, true] },
       groups: Array.from({ length: size }, (_, place): CaseGroup => { const { short, words } = periodName(unit, from + place); return { id: short, cases: counts[place], holds: (index) => low[index] <= place && place < high[index], name: { short, words: `cases open at the end of ${unit === "day" ? short : unit === "week" ? words.slice(3) : short}` } }; }),
       placesOf: (index, into) => { for (let place = low[index]; place < high[index]; place++) into(place); },
     };
@@ -173,7 +196,8 @@ const NO_ROWS: ReadonlySet<string> = new Set(["duration", "start", RULES]);
  * by, and the log's columns. A case that still runs has not ended in any period.
  */
 export function* tableDimensionSlices(groupings: readonly Grouping[], spans: CaseSpans, running: Uint8Array, clock: LogClock): Slices<Dimension[]> {
-  const started = yield* periodSlices(spans.first, clock, casePeriods("started")), ended = yield* periodSlices(spans.last.map((time, index) => running[index] === RUNNING ? NaN : time), clock, casePeriods("ended"));
+  const log = [spans.first.reduce((low, time) => time < low ? time : low, Infinity), spans.last.reduce((high, time) => time > high ? time : high, -Infinity)] as const;
+  const started = yield* periodSlices(spans.first, clock, casePeriods("started", log)), ended = yield* periodSlices(spans.last.map((time, index) => running[index] === RUNNING ? NaN : time), clock, casePeriods("ended", log));
   const open = yield* openSlices(spans, running, clock);
   const start = started.length ? undefined : groupings.find(({ id }) => id === "start");
   const others = groupings.filter(({ id }) => !NO_ROWS.has(id)).map((grouping): Dimension => {
@@ -209,7 +233,7 @@ export function firstTable(dimensions: readonly Dimension[]): TableSpec | null {
 }
 
 /** How a cell's figure comes from its cases: their number, their share of a row, a column or all, or what `values` has for each. */
-type How = "cases" | "ofRow" | "ofColumn" | "share" | "middle" | "average" | "total"
+type How = "cases" | "ofRow" | "ofColumn" | "ofGroup" | "share" | "middle" | "average" | "total"
   /** Round LM-C231: how many different ones there are by `keys`, and how many each of them has. */
   | "different" | "perCase";
 export interface Figure {
@@ -227,6 +251,8 @@ export interface Figure {
   /** Said under the table. */
   note?: string;
 }
+/** A figure that is a number of cases, or their share of others. */
+export const countsCases = ({ how }: Pick<Figure, "how">): boolean => how === "cases" || how === "ofRow" || how === "ofColumn" || how === "ofGroup";
 
 /** What the figures are made of. */
 export interface TableFacts {
@@ -241,10 +267,13 @@ export interface TableFacts {
   amount: ChosenAmount | null;
 }
 
+export const GROUP_NOTE = "Of a row that is under no other it is its share of all.";
+/** Round LM-C232: what a row within another holds of it. */
+export const IN_GROUP = { id: "ofGroup", label: "Share of the row it is under" };
 /** The figures to choose from, without their values; those about a step are given one apart. */
-export function figureChoices({ targets, rules, amount }: Pick<TableFacts, "targets" | "rules" | "amount">): { head: string; items: { id: string; label: string }[] }[] {
+export function figureChoices({ targets, rules, amount }: Pick<TableFacts, "targets" | "rules" | "amount">, nested = false): { head: string; items: { id: string; label: string }[] }[] {
   return [
-    { head: "Cases", items: [{ id: "cases", label: "Number of cases" }, { id: "ofRow", label: "Share of the row" }, { id: "ofColumn", label: "Share of the column" }] },
+    { head: "Cases", items: [{ id: "cases", label: "Number of cases" }, { id: "ofRow", label: "Share of the row" }, { id: "ofColumn", label: "Share of the column" }, ...(nested ? [IN_GROUP] : [])] },
     { head: "Time", items: [{ id: "median", label: "Typical duration (half finish within)" }, { id: "mean", label: "Average duration" }, { id: "between", label: "Typical time between two steps…" },
       ...targets.map(({ target }) => ({ id: `target:${target.id}`, label: `Share ${targetInLine(target)}` }))] },
     { head: "Steps", items: [{ id: "through", label: "Share that goes through a step…" }, { id: "again", label: "Share that does a step more than once…" }, { id: "steps", label: "Steps in an average case" }] },
@@ -270,6 +299,7 @@ export function* figureSlices(facts: TableFacts, { show, step, to }: FigureSpec)
     case "cases": return { id: show, label: "Number of cases", title: "Number of cases", how: "cases", kind: "count" };
     case "ofRow": return { id: show, label: "Share of the row", title: "Share of the cases of each row", how: "ofRow", kind: "share" };
     case "ofColumn": return { id: show, label: "Share of the column", title: "Share of the cases of each column", how: "ofColumn", kind: "share" };
+    case "ofGroup": return { id: show, label: IN_GROUP.label, title: "Share of the cases of the row above", how: "ofGroup", kind: "share", note: GROUP_NOTE };
     case "median": return { id: show, label: "Typical duration", title: `Typical duration${hoursOnly}`, how: "middle", kind: "time", values: spans.seconds, note: "Half of the cases of a cell finish within the time shown." };
     case "mean": return { id: show, label: "Average duration", title: `Average duration${hoursOnly}`, how: "average", kind: "time", values: spans.seconds };
     case "steps": return { id: show, label: "Steps in an average case", title: "Steps in an average case", how: "average", kind: "number", values: yield* each((_, from, until) => until - from) };
@@ -307,7 +337,9 @@ export function* figureSlices(facts: TableFacts, { show, step, to }: FigureSpec)
 /** A cell: its cases, how many of them the figure is of, and the figure (NaN without any). */
 export interface Cell { cases: number; of: number; value: number; }
 /** A row or a column: a group, the cases in none of those listed, or all of them. */
-export interface Line { id: string; name: string; words: string; holds: (index: number) => boolean; /** Many of its cases still run: a time of theirs reads short. */ running: number; }
+export interface Line { id: string; name: string; words: string; holds: (index: number) => boolean; /** How many of its cases still run: a time of theirs reads short. */ running: number;
+  /** Round LM-C232: of a row within another, that row's place, and its own id and words without it. */
+  inside?: number; own?: string; parts?: readonly [outer: string, own: string]; }
 export interface CrossTable {
   /** The figure in the cells; of several side by side the first. */
   figure: Figure;
@@ -330,6 +362,11 @@ export interface CrossTable {
   overlap: readonly [rows: boolean, columns: boolean];
   /** Values with fewer cases than those listed, as one line. */
   left: readonly [rows: number, columns: number];
+  /** Round LM-C232: rows within rows: what they are, and all there are of them under one row or another. */
+  nest?: { name: string; id: string; inOrder: boolean; overlap: boolean; left: number; lines: Line[] };
+  /** Round LM-C232: the steps are only those of this name. */
+  only?: string;
+  change?: TableChange;
 }
 
 /** Rows and columns listed at most, where they are not periods: those with the most cases. */
@@ -341,6 +378,10 @@ export const isAll = ({ id }: Pick<Line, "id">): boolean => id.startsWith(ALL_LI
 export const figureAt = ({ figure, figures }: Pick<CrossTable, "figure" | "figures">, column: number): Figure => figures?.[column] ?? figure;
 /** Whether the line of all of them is shown: cases open at some time or other are no backlog. */
 export const showsAll = ({ open }: Pick<CrossTable, "open">, side: 0 | 1): boolean => open?.side !== side;
+/** The values with fewer cases, or the cases with none of them. */
+export const isOther = ({ id, own = id }: Pick<Line, "id" | "own">): boolean => own === OTHER_LINE;
+/** Rows within a row at most. */
+export const MOST_WITHIN = 12;
 /** Fewer cases than this say little by a share or a time of theirs. */
 export const FEW = 5;
 
@@ -365,24 +406,33 @@ const AGE: Record<string, { label: string; title: string; note?: string }> = {
 };
 
 /** The cases (or, with `caseOf`, the steps: the case of each) counted by `rows` and `columns`, with `figure` in each cell. */
-export function* crossTableSlices({ table, running, spans, measure }: Pick<TableFacts, "table" | "running" | "spans" | "measure">, rows: Dimension, columns: Dimension | null, asked: Figure, most: readonly [rows: number, columns: number] = [MOST_ROWS, MOST_COLUMNS], caseOf?: Int32Array): Slices<CrossTable> {
+export function* crossTableSlices({ table, running, spans, measure }: Pick<TableFacts, "table" | "running" | "spans" | "measure">, rows: Dimension, columns: Dimension | null, asked: Figure, most: readonly [rows: number, columns: number] = [MOST_ROWS, MOST_COLUMNS], caseOf?: Int32Array, { within = null, only }: { within?: Dimension | null; /** Which of the steps are counted. */ only?: { name: string; mask: Uint8Array } } = {}): Slices<CrossTable> {
   const side = rows.open ? 0 : 1, open = rows.open ?? columns?.open, aged = open !== undefined && asked.id in AGE, figure = aged ? { ...asked, ...AGE[asked.id] } : asked;
   const size = caseOf ? caseOf.length : table.ids.length, down = linesOf(rows, most[0]), across = linesOf(columns, most[1]), { how, values, keys } = figure;
   // Each side's lines, then the cases in none of them, then all.
-  const width = across.lines.length + 2, height = down.lines.length + 2;
+  // Of rows within rows each row is followed by those in it, and by what is in none of these.
+  const inner = within && linesOf(within, MOST_WITHIN), each = inner ? inner.lines.length + 2 : 1, none = down.lines.length, bottom = (none + 1) * each;
+  const width = across.lines.length + 2, height = bottom + each;
   const cases = new Int32Array(width * height), of = new Int32Array(width * height), sums = new Float64Array(width * height), lists: (number[] | undefined)[] = [];
   const still = [new Int32Array(height), new Int32Array(width)];
   // The different ones of a cell: the steps of a case come one after the other, people's do not.
   const lastKey = keys ? new Int32Array(width * height).fill(-1) : null, seen = new Set<number>(), kinds = keys ? keys.reduce((highest, key) => Math.max(highest, key), 0) + 1 : 0;
-  let severalDown = false, severalAcross = false;
+  let severalDown = false, severalAcross = false, severalWithin = false;
   yield* inChunks(size, (lower, upper) => {
-    const own: number[] = [], beside: number[] = [], toRow = (line: number) => { own.push(line); }, toColumn = (line: number) => { beside.push(line); };
+    const outer: number[] = [], places: number[] = [], own = inner ? [] as number[] : outer, beside: number[] = [], toRow = (line: number) => { outer.push(line); }, toPlace = (line: number) => { places.push(line); }, toColumn = (line: number) => { beside.push(line); };
     for (let index = lower; index < upper; index++) {
-      own.length = beside.length = 0;
+      if (only && !only.mask[index]) continue;
+      outer.length = beside.length = 0;
       down.at(index, toRow); across.at(index, toColumn);
-      if (own.length > 1) severalDown = true; else if (!own.length) own.push(height - 2);
+      if (outer.length > 1) severalDown = true; else if (!outer.length) outer.push(none);
+      if (inner) {
+        own.length = places.length = 0;
+        inner.at(index, toPlace);
+        if (places.length > 1) severalWithin = true; else if (!places.length) places.push(inner.lines.length);
+        for (const line of outer) { own.push(line * each); for (const place of places) own.push(line * each + 1 + place); }
+      }
       if (beside.length > 1) severalAcross = true; else if (!beside.length) beside.push(width - 2);
-      own.push(height - 1); beside.push(width - 1);
+      own.push(bottom); beside.push(width - 1);
       if (!caseOf && running[index] === RUNNING) { for (const row of own) still[0][row]++; for (const column of beside) still[1][column]++; }
       const value = values ? values[index] : 0, counts = !Number.isNaN(value);
       for (const row of own) for (const column of beside) {
@@ -398,7 +448,7 @@ export function* crossTableSlices({ table, running, spans, measure }: Pick<Table
         }
         if (aged) {
           // How long it had been open by the end of the period: of all periods together there is no such time.
-          const period = side ? column : row;
+          const period = side ? column : Math.floor(row / each);
           if (period >= open.ends.length) continue;
           const age = measure(spans.first[index], open.ends[period]);
           of[cell]++; sums[cell] += age;
@@ -412,21 +462,34 @@ export function* crossTableSlices({ table, running, spans, measure }: Pick<Table
     }
   });
   yield;
-  const others = (lined: Lined, count: number, left: number, name: string): Line[] => count ? [{ id: OTHER_LINE, name: left ? "Others" : "None of them", words: caseOf ? `by another ${name}` : left ? `cases with another ${name}` : `cases in none of the rows by ${name}`, running: 0, holds: (index) => { let none = true; lined.at(index, () => { none = false; }); return none; } }] : [];
+  const others = (lined: Lined, count: number, left: number, name: string): Line[] => count ? [{ id: OTHER_LINE, name: left ? "Others" : "None of them", words: caseOf ? `by another ${name}` : left ? `cases with another ${name}` : `cases in none of the rows by ${name}`, running: 0, holds: (index) => { let missing = true; lined.at(index, () => { missing = false; }); return missing; } }] : [];
   const all: Line = { id: ALL_LINE, name: "All", words: "all cases", holds: () => true, running: 0 };
-  const rowLines = [...down.lines, ...rows.open ? [] : others(down, cases[(height - 2) * width + width - 1], down.left, rows.name)], columnLines = [...across.lines, ...columns && !columns.open ? others(across, cases[(height - 1) * width + width - 2], across.left, columns.name) : []];
-  const rowAt = [...rowLines.keys(), height - 1], columnAt = [...columnLines.keys(), width - 1];
+  const columnLines = [...across.lines, ...columns && !columns.open ? others(across, cases[bottom * width + width - 2], across.left, columns.name) : []];
+  const rowLines: Line[] = [], rowAt: number[] = [], columnAt = [...columnLines.keys(), width - 1], inRow = (row: number) => cases[row * width + width - 1], met = new Set<number>();
+  const insides = inner ? [...inner.lines, ...others(inner, 1, inner.left, within!.name)] : [];
+  [...down.lines, ...rows.open ? [] : others(down, inRow(none * each), down.left, rows.name)].forEach((line, at) => {
+    const parent = rowLines.push(line) - 1, own = at < none ? at * each : none * each;
+    rowAt.push(own);
+    if (inner && inRow(own)) insides.forEach((part, place) => {
+      // Periods stay in their row, so that what came before each is above it.
+      if (!inRow(own + 1 + place) && !(within!.inOrder && place < inner.lines.length)) return;
+      met.add(place); rowAt.push(own + 1 + place);
+      rowLines.push({ ...part, id: `${line.id}\u0001${part.id}`, own: part.id, inside: parent, parts: [line.words, part.words], words: `${line.words}, ${part.words}`, holds: (index) => line.holds(index) && part.holds(index) });
+    });
+  });
+  rowAt.push(bottom);
   const cells = rowAt.map((row) => columnAt.map((column): Cell => {
     const at = row * width + column, own = cases[at];
-    const whole = how === "ofRow" ? cases[row * width + width - 1] : how === "ofColumn" ? cases[(height - 1) * width + column] : of[at];
+    const whole = how === "ofRow" ? cases[row * width + width - 1] : how === "ofColumn" ? cases[bottom * width + column] : how === "ofGroup" ? cases[(row % each ? row - row % each : bottom) * width + column] : of[at];
     const list = lists[at];
     if (keys) return { cases: own, of: own, value: how === "different" ? sums[at] : own ? own / sums[at] : NaN };
-    return { cases: own, of: whole, value: how === "cases" ? own : how === "ofRow" || how === "ofColumn" ? whole ? own / whole : NaN : !whole ? NaN : how === "total" ? sums[at] : how === "middle" ? middleOf(ascending(list!)) : sums[at] / whole };
+    return { cases: own, of: whole, value: how === "cases" ? own : countsCases(figure) ? whole ? own / whole : NaN : !whole ? NaN : how === "total" ? sums[at] : how === "middle" ? middleOf(ascending(list!)) : sums[at] / whole };
   }));
   rowLines.push(all); columnLines.push(all);
   return {
     figure, rows: rowLines.map((line, at) => ({ ...line, running: still[0][rowAt[at]] })), columns: columnLines.map((line, at) => ({ ...line, running: still[1][columnAt[at]] })), cells,
-    ...(caseOf ? { steps: true as const } : {}), ...(open ? { open: { unit: open.unit, side } } : {}),
+    ...(caseOf ? { steps: true as const } : {}), ...(only ? { only: only.name } : {}),
+    ...(within ? { nest: { name: within.name, id: within.id, inOrder: Boolean(within.inOrder), overlap: severalWithin, left: inner!.left, lines: insides.filter((_, place) => met.has(place)) } } : {}), ...(open ? { open: { unit: open.unit, side } } : {}),
     inOrder: [Boolean(rows.inOrder), Boolean(columns?.inOrder)], names: [rows.name, columns?.name ?? null], by: [rows.id, columns?.id ?? null], overlap: [severalDown, severalAcross], left: [down.left, across.left],
   };
 }
@@ -434,13 +497,13 @@ export function* crossTableSlices({ table, running, spans, measure }: Pick<Table
 /** Round LM-C231: tables of the same rows, a figure each and nothing across, as one with a column a figure. */
 export function besideEachOther(tables: readonly CrossTable[]): CrossTable {
   if (tables.length < 2) return tables[0];
-  const [first] = tables;
-  return { ...first, figures: tables.map(({ figure }) => figure), columns: tables.map(({ figure }, at) => ({ ...first.columns[0], id: `${ALL_LINE}${at}`, name: figure.label })), cells: first.rows.map((_, row) => tables.map(({ cells }) => cells[row][0])) };
+  const [{ change: _, ...first }] = tables, change = changesBeside(tables.map((table) => table.change));
+  return { ...first, ...(change ? { change } : {}), figures: tables.map(({ figure }) => figure), columns: tables.map(({ figure }, at) => ({ ...first.columns[0], id: `${ALL_LINE}${at}`, name: figure.label })), cells: first.rows.map((_, row) => tables.map(({ cells }) => cells[row][0])) };
 }
 /** One of the figures by itself. */
 export const oneFigure = (cross: CrossTable, column: number): CrossTable => {
-  const { figures, ...rest } = cross;
-  return figures ? { ...rest, figure: figures[column], columns: [{ ...cross.columns[column], id: ALL_LINE, name: "All" }], cells: cross.cells.map((row) => [row[column]]) } : cross;
+  const { figures, ...rest } = cross, { change } = cross;
+  return figures ? { ...rest, ...(change ? { change: { ...change, cells: change.cells.map((row) => [row[column]]) } } : {}), figure: figures[column], columns: [{ ...cross.columns[column], id: ALL_LINE, name: "All" }], cells: cross.cells.map((row) => [row[column]]) } : cross;
 };
 
 /** Time added up: "1,250 h", "7.5 h". */
@@ -465,8 +528,10 @@ export const fewIn = ({ how }: Figure, { of }: Cell): boolean => of > 0 && of < 
 /** A figure of how long whole cases take. */
 const lasts = ({ id }: Figure): boolean => id === "median" || id === "mean";
 /** A period many of whose cases still run: their time so far reads shorter than it will be. */
-export const readsShort = ({ figure, figures = [figure], inOrder, rows, columns, cells, open }: CrossTable, side: 0 | 1, line: number): boolean => {
-  if (!inOrder[side] || open || !figures.some(lasts)) return false;
+export const readsShort = (cross: CrossTable, side: 0 | 1, line: number): boolean => {
+  const { figure, figures = [figure], inOrder, rows, columns, cells, open, nest } = cross, inside = side ? undefined : rows[line].inside;
+  if (inside !== undefined && !nest!.inOrder) return readsShort(cross, side, inside);
+  if (!(inside === undefined ? inOrder[side] : true) || open || !figures.some(lasts)) return false;
   const own = side ? columns[line] : rows[line], { cases } = side ? cells[cells.length - 1][line] : cells[line][columns.length - 1];
   return !isAll(own) && own.running >= 0.1 * cases && own.running > 0;
 };
@@ -476,6 +541,12 @@ export function shades(cross: CrossTable): number[][] {
   const { cells, figure, figures } = cross;
   // Each figure by its own highest: they are not of one kind.
   if (figures) { const each = figures.map((_, column) => shades(oneFigure(cross, column))); return cells.slice(0, -1).map((_, row) => figures.map((_, column) => each[column][row][0])); }
+  // Rows within rows by themselves: beside a whole region a team is always little.
+  if (cross.nest) {
+    const { nest: _, ...rest } = cross, found: number[][] = [];
+    for (const level of [false, true]) { const own = [...cross.rows.keys()].filter((row) => row < cells.length - 1 && (cross.rows[row].inside !== undefined) === level); shades({ ...rest, cells: [...own.map((row) => cells[row]), cells[cells.length - 1]] }).forEach((row, at) => { found[own[at]] = row; }); }
+    return found;
+  }
   const body = cells.slice(0, -1).map((row) => row.length > 1 ? row.slice(0, -1) : row), known = body.flat().filter((cell) => !Number.isNaN(cell.value) && !fewIn(figure, cell)).map(({ value }) => value);
   const from = figure.how === "share" || figure.how === "middle" || figure.how === "average" ? Math.min(...known) : Math.min(0, ...known), to = Math.max(...known);
   return body.map((row) => row.map((cell) => Number.isNaN(cell.value) || fewIn(figure, cell) || !(to > from) ? 0 : (cell.value - from) / (to - from)));
@@ -483,44 +554,51 @@ export function shades(cross: CrossTable): number[][] {
 
 export const lowerFirst = (text: string) => /^[A-Z][a-z]/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
 /** "Number of cases by month started and Region", "Cases open at the end of each month, by Region". */
-export function tableTitle({ figure, figures, names: [rows, columns], open }: Pick<CrossTable, "figure" | "figures" | "names" | "open">): string {
-  const listed = figures?.map(({ label }, at) => at ? lowerFirst(label) : label), title = !listed ? figure.title : listed.length > 3 ? `${listed.slice(0, 2).join(", ")} and ${listed.length - 2} more figures` : `${listed.slice(0, -1).join(", ")} and ${listed.at(-1)!}`;
-  if (!open) return `${title} by ${rows}${columns ? ` and ${columns}` : ""}`;
-  const other = open.side ? rows : columns;
-  return `${figures || figure.how !== "cases" ? `${title}, of the cases` : "Cases"} open at the end of each ${open.unit}${other ? `, by ${other}` : ""}`;
+export function tableTitle({ figure, figures, names: [rows, columns], open, nest, only, change }: Pick<CrossTable, "figure" | "figures" | "names" | "open" | "nest" | "only" | "change">): string {
+  const listed = figures?.map(({ label }, at) => at ? lowerFirst(label) : label), title = `${!listed ? figure.title : listed.length > 3 ? `${listed.slice(0, 2).join(", ")} and ${listed.length - 2} more figures` : `${listed.slice(0, -1).join(", ")} and ${listed.at(-1)!}`}${only === undefined ? "" : `, “${only}” only,`}`;
+  const against = change ? `, against ${change.words}` : "", and = (names: (string | null | undefined)[]) => { const own = names.filter(Boolean); return own.length > 2 ? `${own.slice(0, -1).join(", ")} and ${own.at(-1)}` : own.join(" and "); };
+  if (!open) return `${title} by ${and([rows, nest?.name, columns])}${against}`;
+  const other = and([open.side ? rows : columns, nest?.name]);
+  return `${figures || figure.how !== "cases" ? `${title}, of the cases` : "Cases"} open at the end of each ${open.unit}${other ? `, by ${other}` : ""}${against}`;
 }
 
-export const rowsHead = ({ names }: Pick<CrossTable, "names">): string => upper(names[0]);
+export const rowsHead = ({ names, nest }: Pick<CrossTable, "names" | "nest">): string => `${upper(names[0])}${nest ? `, ${nest.name}` : ""}`;
 
 /** What is to be known to read the table, as sentences. */
 export function tableNotes(cross: CrossTable): string[] {
-  const { figure, figures = [figure], overlap, left, rows, names, columns, open } = cross, unit = cross.steps ? "step" : "case", cases = (count: number) => `${count.toLocaleString("en-US")} case${count === 1 ? "" : "s"}`;
+  const { figure, figures = [figure], overlap, left, rows, names, columns, open, nest, change } = cross, unit = cross.steps ? "step" : "case", cases = (count: number) => `${count.toLocaleString("en-US")} case${count === 1 ? "" : "s"}`;
   const notes = [...new Set(figures.flatMap(({ note, label }) => note ? [figures.length > 1 ? `${label}: ${lowerFirst(note)}` : note] : []))], several = [overlap[0] && open?.side !== 0 && "rows", overlap[1] && open?.side !== 1 && "columns"].filter(Boolean), running = rows[rows.length - 1].running;
   if (open) notes.push(`A case is counted at the end of every ${open.unit} it was open at, so also in several of them; the last ${open.unit} is as the log ends.`);
+  if (change) notes.push(...change.notes);
   if (several.length) notes.push(`A ${unit} can be in several ${several.join(" and several ")}, so they add up to more than all.`);
+  if (nest?.overlap) notes.push(`A ${unit} can be in several rows by ${nest.name}, so those within a row add up to more than it.`);
+  if (nest?.left) notes.push(`Within a row “Others” are the ${unit}s of ${nest.left.toLocaleString("en-US")} further ${nest.left === 1 ? "row" : "rows"} by ${nest.name}.`);
   if (left[0]) notes.push(`“Others” are the ${unit}s of the ${left[0].toLocaleString("en-US")} further rows by ${names[0]}${left[1] ? `, and of the ${left[1].toLocaleString("en-US")} further columns by ${names[1]}` : ""}.`);
   else if (left[1]) notes.push(`“Others” are the ${unit}s of the ${left[1].toLocaleString("en-US")} further columns by ${names[1]}.`);
-  if (cross.inOrder.some((ordered, side) => ordered && (side ? columns : rows).some((_, line) => readsShort(cross, side as 0 | 1, line)))) notes.push(`${upper(cases(running))} still ${running === 1 ? "runs" : "run"}, with the time so far: periods with many of them are paler, as they will read longer.`);
+  if ([rows, columns].some((lines, side) => lines.some((_, line) => readsShort(cross, side as 0 | 1, line)))) notes.push(`${upper(cases(running))} still ${running === 1 ? "runs" : "run"}, with the time so far: periods with many of them are paler, as they will read longer.`);
   else if (figures.some(lasts) && !open && running) notes.push(`${upper(cases(running))} still ${running === 1 ? "runs" : "run"}, with the time so far.`);
   if ((names[0].endsWith(" ended") || names[1]?.endsWith(" ended")) && [...rows, ...columns].some(({ id }) => id === OTHER_LINE)) notes.push("Cases that still run have not ended in any period.");
   return notes;
 }
 
-/** The table for a spreadsheet: its figures as numbers, then the number of cases (steps) each of them is of. */
+/** The table for a spreadsheet: its figures as numbers, how they changed, then the number of cases (steps) each of them is of. */
 export function crossSheets(cross: CrossTable, working: boolean): SheetTable[] {
-  const { figure, figures, rows, cells, names, steps } = cross, single = names[1] === null, counted = steps ? "Number of steps" : "Number of cases";
+  const { figure, figures, rows, cells, names, steps, nest, change } = cross, single = names[1] === null, counted = steps ? "Number of steps" : "Number of cases";
   const columns = showsAll(cross, 1) ? cross.columns : cross.columns.slice(0, -1), listed = rows.map((_, row) => row).slice(0, showsAll(cross, 0) ? undefined : -1);
   const kindOf = ({ kind }: Figure) => kind === "count" ? "count" as const : kind === "share" ? "percent" as const : kind === "time" || kind === "hours" ? "hours" as const : "number" as const;
   const unitOf = ({ kind }: Figure) => kind === "time" || kind === "hours" ? working ? " (working hours)" : " (hours)" : "";
   const cellOf = ({ kind }: Figure, cell: Cell): SheetCell => Number.isNaN(cell.value) ? null : kind === "time" || kind === "hours" ? hours(cell.value) : kind === "amount" ? amountCell(cell.value) : cell.value;
+  // Rows within rows have a column of their own, so that they can be filtered by.
+  const heads = nest ? [{ header: upper(names[0]) }, { header: upper(nest.name) }] : [{ header: rowsHead(cross) }], namesOf = (row: number): string[] => { const { inside, name } = rows[row]; return !nest ? [name] : inside === undefined ? [name, "All"] : [rows[inside].name, name]; };
+  const changed = (own: Figure) => `Change against ${change!.words}${own.kind === "share" ? " (points)" : ""}`, changeOf = (row: number, column: number): SheetCell => { const own = change!.cells[row][column]; return Number.isNaN(own) ? null : own; };
   if (figures) {
     const bare = !figures.some(({ how }) => how === "cases");
-    return [{ name: "Figures", columns: [{ header: rowsHead(cross) }, ...figures.map((own) => ({ header: `${own.label}${unitOf(own)}`, kind: kindOf(own) })), ...(bare ? [{ header: counted, kind: "count" as const }] : [])],
-      rows: listed.map((row) => [rows[row].name, ...figures.map((own, column) => cellOf(own, cells[row][column])), ...(bare ? [cells[row][0].cases] : [])]) }];
+    return [{ name: "Figures", columns: [...heads, ...figures.flatMap((own) => [{ header: `${own.label}${unitOf(own)}`, kind: kindOf(own) }, ...(change ? [{ header: `${own.label}: ${lowerFirst(changed(own))}`, kind: "percent" as const }] : [])]), ...(bare ? [{ header: counted, kind: "count" as const }] : [])],
+      rows: listed.map((row) => [...namesOf(row), ...figures.flatMap((own, column) => [cellOf(own, cells[row][column]), ...(change ? [changeOf(row, column)] : [])]), ...(bare ? [cells[row][0].cases] : [])]) }];
   }
-  const table = (name: string, own: "count" | "percent" | "hours" | "number", of: (cell: Cell) => SheetCell, head: string): SheetTable => ({
-    name, columns: [{ header: rowsHead(cross) }, ...columns.map((line) => ({ header: single ? head : line.name, kind: own }))],
-    rows: listed.map((row) => [rows[row].name, ...columns.map((_, column) => of(cells[row][column]))]),
+  const table = (name: string, own: "count" | "percent" | "hours" | "number", of: (cell: Cell, row: number, column: number) => SheetCell, head: string): SheetTable => ({
+    name, columns: [...heads, ...columns.map((line) => ({ header: single ? head : line.name, kind: own }))],
+    rows: listed.map((row) => [...namesOf(row), ...columns.map((_, column) => of(cells[row][column], row, column))]),
   });
-  return [table(`${figure.label}${unitOf(figure)}`, kindOf(figure), (cell) => cellOf(figure, cell), `${figure.title}${unitOf(figure)}`), ...(figure.how === "cases" ? [] : [table(counted, "count", (cell) => cell.cases, counted)])];
+  return [table(`${figure.label}${unitOf(figure)}`, kindOf(figure), (cell) => cellOf(figure, cell), `${figure.title}${unitOf(figure)}`), ...(change ? [table(changed(figure), "percent", (_, row, column) => changeOf(row, column), changed(figure))] : []), ...(figure.how === "cases" ? [] : [table(counted, "count", (cell) => cell.cases, counted)])];
 }

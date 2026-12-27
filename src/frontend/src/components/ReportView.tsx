@@ -175,7 +175,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
             tables={function* () {
               const sheets = yield* reportTableSlices(request, findings, new Set(report.sections.map((section) => section.id)));
               const all = own && !off.has("tables") ? yield* answerSlices(tables, ownTables) : null;
-              return [...sheets, ...(all ?? []).flatMap(({ cross }) => cross ? crossSheets(cross, tables.schedule !== null).slice(0, 1).map((sheet) => ({ ...sheet, name: tableTitle(cross) })) : [])];
+              return [...sheets, ...(all ?? []).flatMap(({ cross }) => cross ? crossSheets(cross, tables.schedule !== null).slice(0, cross.change && !cross.figures ? 2 : 1).map((sheet, at) => ({ ...sheet, name: at ? `Change: ${tableTitle(cross)}` : tableTitle(cross) })) : [])];
             }} />}
         </div>
         {state?.error && <p className="pnml-error" role="alert">{state.error}</p>}
