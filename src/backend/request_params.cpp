@@ -1232,10 +1232,11 @@ std::vector<OwnColumn> parse_own_columns_json(std::string_view text) {
   for (const auto& row : rows) {
     const auto at = [&](std::size_t index) { return index < row.size() ? row[index] : std::string(); };
     const auto what = at(0);
-    if (what == "column") {
+    if (what == "column" || what == "step column") {
       if (!columns.empty() && columns.back().kind == OwnColumn::Kind::rules) take_conditions();
       auto& column = columns.emplace_back();
       column.name = at(1);
+      column.each_step = what == "step column";
       const auto kind = at(2);
       if (kind == "rules") {
         column.kind = OwnColumn::Kind::rules;

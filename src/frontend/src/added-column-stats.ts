@@ -2,10 +2,12 @@
 import { mineFormEntries, throwIfBackendError, type FilterOptions } from "./api";
 import { backendFetch } from "./backend-fetch";
 import { useEffect, useState } from "react";
-import type { CaseAttributeStat } from "./types";
+import type { CaseAttributeStat, EventAttributeStat } from "./types";
 
 export interface AddedColumnStat {
   name: string;
+  /** Round LM-C238: the log's steps, of a column that has a value for each of them; `filled` and the values count steps then. */
+  steps?: number;
   /** The log's cases, those of them with a value, and how many different ones there are. */
   cases: number;
   filled: number;
@@ -29,18 +31,22 @@ export async function askAddedColumns({ addedColumns, renameActivities, renameRe
 
 /** The same as the log's own case attributes are told of. */
 export const asCaseAttributes = (stats: readonly AddedColumnStat[]): CaseAttributeStat[] =>
-  stats.map(({ name, filled, distinct, values }) => ({ key: name, cases: filled, distinct_values: distinct, values: values.map(([value, count]) => ({ value, count })) }));
+  stats.filter(({ steps }) => steps === undefined).map(({ name, filled, distinct, values }) => ({ key: name, cases: filled, distinct_values: distinct, values: values.map(([value, count]) => ({ value, count })) }));
 
-const NONE: readonly CaseAttributeStat[] = [];
+/** Round LM-C238: and those of the steps as its columns of steps are. */
+export const asEventAttributes = (stats: readonly AddedColumnStat[]): EventAttributeStat[] =>
+  stats.filter(({ steps }) => steps !== undefined).map(({ name, filled, distinct, values }) => ({ key: name, events: filled, distinct_values: distinct, values: values.map(([value, count]) => ({ value, count })) }));
+
+const NONE: readonly AddedColumnStat[] = [];
 /** The columns added to the open log as its own attributes are told of, for the lists that pick one; `log` changes with every answer. */
-export function useAddedColumnStats(filters: FilterOptions | null, log: number): readonly CaseAttributeStat[] {
+export function useAddedColumnStats(filters: FilterOptions | null, log: number): readonly AddedColumnStat[] {
   const asked = filters?.addedColumns?.length ? { addedColumns: filters.addedColumns, renameActivities: filters.renameActivities, renameResources: filters.renameResources, renameValues: filters.renameValues, activityWithLifecycle: filters.activityWithLifecycle } : null;
-  const key = asked && JSON.stringify(asked), [known, setKnown] = useState<{ key: string; log: number; stats: readonly CaseAttributeStat[] } | null>(null);
+  const key = asked && JSON.stringify(asked), [known, setKnown] = useState<{ key: string; log: number; stats: readonly AddedColumnStat[] } | null>(null);
   useEffect(() => {
     if (!key || known?.key === key) return;
     const stop = new AbortController();
     // Without them the columns are still there: only the lists of the Filters panel do not name them.
-    askAddedColumns(JSON.parse(key) as FilterOptions, stop.signal).then((stats) => setKnown({ key, log, stats: asCaseAttributes(stats) }), () => undefined);
+    askAddedColumns(JSON.parse(key) as FilterOptions, stop.signal).then((stats) => setKnown({ key, log, stats }), () => undefined);
     return () => stop.abort();
   }, [key, log]); // eslint-disable-line react-hooks/exhaustive-deps
   return key && known ? known.stats : NONE;

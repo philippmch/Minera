@@ -879,11 +879,23 @@ list of rows, each column followed by what it is worked out from:
 - `["column","Approver","taken","org:resource","Approve","last"]` (what a column
   holds at a step, the last or the first time it is done).
 
+Written as `"step column"` in place of `"column"`, a column has a value for every
+step and is worked out as if that step were the only one of its case: `gap` and
+`time` from `start` go from the step itself, `value` with `org:resource` asks who
+did it, and a column's number is the one on the step, with the case's own columns
+as they are:
+`["step column","Team","rules","Second line"]`, `["value","First line"]`,
+`["when","1","is","value","org:resource","","Anna Kurz","Ben Holt"]`. It goes
+into the log as the columns of its steps do, under its own name, and a column of
+the case can be worked out from it.
+
 A column can be worked out from those before it. A name that the log has already
 is refused. `POST /api/own-columns` takes the same field and answers what each
 column comes to on the open log, without adding it:
 `{"cases":1390,"columns":[{"name":"Late","filled":1390,"distinct":2,"values":[["No",1094],["Yes",296]]}]}`,
 of numbers also `"numbers":{"min":..,"median":..,"mean":..,"max":..,"sum":..}`.
+Of a step column it says `"steps"`, the log's steps, after the name, and
+`filled` and the values count steps.
 
 Select `--inductive-variant imf` and pass `--noise-threshold <f>` (0–1) to run
 the Inductive Miner's infrequent variant; a threshold of `0` retains all

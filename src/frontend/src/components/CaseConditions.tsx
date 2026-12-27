@@ -59,6 +59,9 @@ function Picks({ names, complete, picked, label, onChange }: { names: readonly s
 
 const GENERAL: readonly [string, string][] = [["step", "A step"], ["follows", "A step after another"], ["first", "The first step"], ["last", "The last step"], ["duration", "How long the case takes"], ["span", "Time from one step to another"], ["moment", "When a step is done"], ["start", "When the case starts"], ["end", "When the case ends"]];
 
+/** Round LM-C238: what can be asked of one step alone. */
+const OF_STEP: typeof GENERAL = [["first", "Which step it is"], ["start", "When it is done"]];
+
 const PEOPLE = "org:resource", NONE: ReadonlySet<string> = new Set();
 /** Units of the calendar: a date is no matter of working hours. */
 const CALENDAR_UNITS = DURATION_UNITS.filter((unit) => !isWorkingUnit(unit));
@@ -81,14 +84,16 @@ export interface CaseConditionsProps {
   hours: ReactNode;
   /** What the lines mean, in words above them. */
   hint?: boolean;
+  /** Round LM-C238: asked of each step by itself and not of a case. */
+  each?: boolean;
 }
 
-export function CaseConditions({ lines, onChange, activities, columns, numeric, dated = NONE, phases = [], schedule, counts, hours, hint = true }: CaseConditionsProps) {
-  const kindOf = (key: string | null): ColumnKind => key === null ? {} : { numeric: numeric.has(key), dated: dated.has(key), others: against(key).length > 0 };
+export function CaseConditions({ lines, onChange, activities, columns, numeric, dated = NONE, phases = [], schedule, counts, hours, hint = true, each = false }: CaseConditionsProps) {
+  const kindOf = (key: string | null): ColumnKind => key === null ? { each } : { each, numeric: numeric.has(key), dated: dated.has(key), others: against(key).length > 0 };
   /** The columns another can be held against: numbers against numbers, texts against texts. */
   const against = (key: string) => columns.filter((other) => other.key !== key && other.key !== PEOPLE && !dated.has(other.key) && numeric.has(other.key) === numeric.has(key));
   const phased = phases.length > 0 || lines.some((line) => line.some(({ about }) => about === "phase"));
-  const general = [...GENERAL, ...(columns.some(({ key }) => key === PEOPLE) ? [["people", "Who did two of the steps"] as const] : []), ...(phased ? [["phase", "A phase of the process"] as const] : [])];
+  const general = each ? OF_STEP : [...GENERAL, ...(columns.some(({ key }) => key === PEOPLE) ? [["people", "Who did two of the steps"] as const] : []), ...(phased ? [["phase", "A phase of the process"] as const] : [])];
   const put = (at: number, place: number, draft: ConditionDraft | null) => onChange(lines.flatMap((line, index) => {
     if (index !== at) return [line];
     const next = draft ? line.map((other, spot) => spot === place ? draft : other) : line.filter((_, spot) => spot !== place);
@@ -120,7 +125,7 @@ export function CaseConditions({ lines, onChange, activities, columns, numeric, 
             <option value="">choose…</option>
             <optgroup label="Steps and time">{general.map(([about, text]) => <option key={about} value={about}>{text}</option>)}</optgroup>
             {(columns.length > 0 || key !== null) && <optgroup label="Columns">
-              {columns.map((candidate) => <option key={candidate.key} value={aboutColumn(candidate.key)}>{candidate.label}</option>)}
+              {columns.map((candidate) => <option key={candidate.key} value={aboutColumn(candidate.key)}>{each && candidate.key === PEOPLE ? "Who did it" : candidate.label}</option>)}
               {key !== null && !column && <option value={draft.about}>{key.replace(/^case:(?=.)/, "")}</option>}
             </optgroup>}
           </select>
@@ -143,8 +148,9 @@ export function CaseConditions({ lines, onChange, activities, columns, numeric, 
               <option value="">a date…</option>
               {columns.some((other) => dated.has(other.key) && other.key !== key) && <optgroup label="A date of the case">{columns.filter((other) => dated.has(other.key) && other.key !== key).map((other) => <option key={other.key} value={aboutColumn(other.key)}>{other.label}</option>)}</optgroup>}
               {columnOf(draft.than) !== null && !columns.some((other) => dated.has(other.key) && aboutColumn(other.key) === draft.than) && <option value={draft.than}>{columnOf(draft.than)!.replace(/^case:(?=.)/, "")}</option>}
-              {key !== null && <optgroup label="The case">{draft.about !== "start" && <option value="start">its start</option>}<option value="end">its end</option></optgroup>}
-              {key !== null && <optgroup label="When a step is done">{activities.map((name) => <option key={name} value={thanStep(name)}>{name}</option>)}</optgroup>}
+              {key !== null && each && <option value="start">when the step is done</option>}
+              {key !== null && !each && <optgroup label="The case">{draft.about !== "start" && <option value="start">its start</option>}<option value="end">its end</option></optgroup>}
+              {key !== null && !each && <optgroup label="When a step is done">{activities.map((name) => <option key={name} value={thanStep(name)}>{name}</option>)}</optgroup>}
               {draft.than.startsWith("step:") && (key === null || !activities.some((name) => thanStep(name) === draft.than)) && <option value={draft.than}>{draft.than.slice(5)}</option>}
             </select>
             {draft.than === "" && <input type="date" aria-label="Date" value={draft.date} onChange={(event) => set({ date: event.target.value })} />}
@@ -163,7 +169,7 @@ export function CaseConditions({ lines, onChange, activities, columns, numeric, 
           {(draft.about === "first" || draft.about === "last") && <Picks names={activities} complete picked={draft.values} label="Step" onChange={(values) => set({ values })} />}
           {key !== null && (draft.relation === "is" || draft.relation === "not") && <Picks key={key} names={column?.values ?? []} complete={Boolean(column && column.distinct <= column.values.length)} picked={draft.values} label={`Value of ${column?.label ?? key}`} onChange={(values) => set({ values })} />}
           {key !== null && (draft.relation === "contains" || draft.relation === "not contains") && <input type="text" aria-label="Text" value={draft.text} onChange={(event) => set({ text: event.target.value })} />}
-          {key !== null && !key.startsWith("case:") && !timed && !compared && stepPick("On which step", draft.step, (step) => set({ step }), "on any step")}
+          {key !== null && !each && !key.startsWith("case:") && !timed && !compared && stepPick("On which step", draft.step, (step) => set({ step }), "on any step")}
           <span className="case-condition-met" role="status">{"lacks" in read ? draft.about ? `Left out until complete: ${read.lacks}` : "" : met === undefined ? "" : `${met.toLocaleString("en-US")} case${met === 1 ? "" : "s"}`}</span>
           <button type="button" className="case-condition-off" aria-label="Remove this condition" title="Remove this condition" onClick={() => put(at, place, null)}>×</button>
         </div>;

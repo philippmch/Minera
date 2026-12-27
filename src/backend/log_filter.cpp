@@ -2685,13 +2685,17 @@ bool column_day_first(const EventLog& log, const std::string& key) {
 LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions options) {
   // Round LM-C235: the reader's own columns are on the cases by the time a
   // filter, or a later one of them, asks about them.
-  std::unordered_set<std::string> own;
-  const auto is_own = [&](std::string_view key) {
+  // Round LM-C238: `on_steps` holds those that every step has for itself.
+  std::unordered_set<std::string> own, on_steps;
+  const auto bare = [](std::string_view key) {
     constexpr std::string_view prefix = "case:";
     if (key.starts_with(prefix)) key.remove_prefix(prefix.size());
-    return own.contains(std::string(key));
+    return std::string(key);
   };
+  const auto is_own = [&](std::string_view key) { return own.contains(bare(key)); };
+  const auto is_on_steps = [&](std::string_view key) { return on_steps.contains(bare(key)); };
   const auto found_in = [&](const std::string& key) {
+    if (is_on_steps(key)) return bare(key);
     if (!is_own(key)) return column_found(log, key);
     return key.starts_with("case:") ? key : "case:" + key;
   };
@@ -2720,18 +2724,19 @@ LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions option
       find_moment(term.to);
     }
     own.insert(column.name);
+    if (column.each_step) on_steps.insert(column.name);
   }
   options.attribute_key = found_in(options.attribute_key);
   for (auto& condition : options.attribute_conditions) condition.key = found_in(condition.key);
   find_columns(options.case_conditions);
-  if (!options.case_attribute_key.empty() && !is_own(options.case_attribute_key) &&
+  const bool step_column = is_on_steps(options.case_attribute_key);
+  if (!options.case_attribute_key.empty() && (step_column || !is_own(options.case_attribute_key)) &&
       (!options.keep_case_attribute_values.empty() || !options.remove_case_attribute_values.empty()) &&
-      !column_on_cases(log, options.case_attribute_key)) {
-    std::string own = options.case_attribute_key;
-    if (constexpr std::string_view prefix = "case:"; own.starts_with(prefix)) own.erase(0, prefix.size());
-    if (!own.empty() && column_on_events(log, own)) {
+      (step_column || !column_on_cases(log, options.case_attribute_key))) {
+    const std::string name = bare(options.case_attribute_key);
+    if (!name.empty() && (step_column || column_on_events(log, name))) {
       options.attribute_conditions.push_back(AttributeCondition{
-          own, std::move(options.keep_case_attribute_values), std::move(options.remove_case_attribute_values), {}});
+          name, std::move(options.keep_case_attribute_values), std::move(options.remove_case_attribute_values), {}});
       options.case_attribute_key.clear();
       options.keep_case_attribute_values.clear();
       options.remove_case_attribute_values.clear();
@@ -2740,7 +2745,9 @@ LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions option
   if (options.numeric_attribute) {
     auto& numeric = *options.numeric_attribute;
     const auto found = found_in(numeric.attribute_key);
-    if (is_own(found)) {
+    if (is_on_steps(found)) {
+      numeric.attribute_key = found;
+    } else if (is_own(found)) {
       numeric.attribute_key = found;
       numeric.mode = AttributeFilterMode::traces;
     } else if (!found.starts_with("case:")) {
@@ -3178,11 +3185,15 @@ DataFrameColumnType own_column_type(const OwnColumn& column) {
 EventLog with_own_columns(EventLog log, const std::vector<OwnColumn>& columns) {
   std::vector<std::function<std::optional<EventAttribute>(const Trace&)>> values;
   std::unordered_set<std::string> names;
+  std::size_t on_steps = 0;
   for (const auto& column : columns) {
     values.push_back(own_column_value(column));
     if (!names.insert(column.name).second) throw own_column_refused(column, "two columns have this name");
+    on_steps += column.each_step ? 1 : 0;
   }
   std::atomic<std::size_t> taken{columns.size()};
+  // Whether some step lacks a value of a column of steps.
+  std::vector<std::atomic<bool>> gaps(columns.size());
   detail::in_parallel_parts(log.traces.size(), 1024, [&](std::size_t begin, std::size_t end) {
     const auto held = [&](const auto& cells) {
       for (const auto& cell : cells)
@@ -3194,21 +3205,38 @@ EventLog with_own_columns(EventLog log, const std::vector<OwnColumn>& columns) {
       auto& trace = log.traces[t];
       held(trace.attributes);
       if (!trace.events.empty()) held(trace.events.front().attributes);
+      if (on_steps > 0)
+        for (std::size_t c = 0; c < columns.size(); ++c)
+          if (columns[c].each_step &&
+              std::any_of(trace.events.begin(), trace.events.end(), [&](const Event& event) { return event.attribute(columns[c].name) != nullptr; }))
+            taken = c;
       if (taken.load() < columns.size()) return;
-      for (const auto& value : values)
-        if (auto cell = value(trace)) trace.attributes.push_back(std::move(*cell));
+      if (on_steps > 0)
+        for (auto& event : trace.events) event.attributes.reserve(event.attributes.size() + on_steps);
+      for (std::size_t c = 0; c < columns.size(); ++c) {
+        if (!columns[c].each_step) {
+          if (auto cell = values[c](trace)) trace.attributes.push_back(std::move(*cell));
+          continue;
+        }
+        each_step_alone(trace, [&](Trace& alone) {
+          if (auto cell = values[c](alone)) alone.events.front().attributes.push_back(std::move(*cell));
+          else gaps[c] = true;
+        });
+      }
     }
   });
   if (taken.load() < columns.size()) throw own_column_refused(columns[taken.load()], "the log has a column of this name already");
   if (log.dataframe_columns) {
     // The frame's columns, as the views that read one ask for their types.
     auto frame = std::make_shared<DataFrameColumns>(*log.dataframe_columns);
-    for (const auto& column : columns) {
+    for (std::size_t c = 0; c < columns.size(); ++c) {
+      const auto& column = columns[c];
       DataFrameColumn added;
       added.key = column.name;
       added.type = own_column_type(column);
-      frame->trace_columns.push_back(std::move(added));
-      if (!frame->order.empty()) frame->order.push_back("case:" + column.name);
+      added.missing_cell = gaps[c].load();
+      (column.each_step ? frame->columns : frame->trace_columns).push_back(std::move(added));
+      if (!frame->order.empty()) frame->order.push_back((column.each_step ? "" : "case:") + column.name);
     }
     log.dataframe_columns = std::move(frame);
   }
@@ -3216,6 +3244,29 @@ EventLog with_own_columns(EventLog log, const std::vector<OwnColumn>& columns) {
 }
 
 }  // namespace
+
+void each_step_alone(Trace& trace, const std::function<void(Trace&)>& each) {
+  std::vector<Event> events;
+  events.swap(trace.events);
+  trace.events.resize(1);
+  const auto whole = [&] { trace.events.swap(events); };
+  try {
+    for (auto& event : events) {
+      std::swap(trace.events.front(), event);
+      try {
+        each(trace);
+      } catch (...) {
+        std::swap(trace.events.front(), event);
+        throw;
+      }
+      std::swap(trace.events.front(), event);
+    }
+  } catch (...) {
+    whole();
+    throw;
+  }
+  whole();
+}
 
 std::function<std::optional<EventAttribute>(const Trace&)> own_column_value(const OwnColumn& column) {
   if (trimmed(column.name).empty()) throw std::invalid_argument("own column: a name is needed");

@@ -189,7 +189,7 @@ describe("the form", () => {
     const attributes = [{ key: "Ordered", events: 3, cases: 3, distinct_values: 3, values: [{ value: "1", count: 1 }, { value: "2.5", count: 1 }] }] as never;
     const form = (column?: AddedColumn) => renderToStaticMarkup(createElement(AddColumnForm, {
       column, filters: { addedColumns: [DAYS, SLOW] }, activities: ["Order", "Deliver"], attributes, caseAttributes: [], resources: ["Bo"],
-      stats: [{ key: "Days", cases: 3, distinct_values: 2, values: [{ value: "3", count: 2 }, { value: "4", count: 1 }] }, { key: "Slow", cases: 1, distinct_values: 1, values: [{ value: "slow", count: 1 }] }],
+      stats: [{ name: "Days", cases: 3, filled: 3, distinct: 2, values: [["3", 2], ["4", 1]] }, { name: "Slow", cases: 3, filled: 1, distinct: 1, values: [["slow", 1]] }],
       withStarts: async (filters) => filters, onDone: vi.fn(), onCancel: vi.fn(),
     }));
     expect(form()).toContain(">Slow</option>");

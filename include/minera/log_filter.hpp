@@ -378,6 +378,11 @@ struct OwnColumn {
   };
   std::string name;
   Kind kind = Kind::rules;
+  // Round LM-C238: worked out for every step by itself, as if it were the
+  // only one of its case, and added to the step and not to the case (the team
+  // of whoever did it, price times quantity). The case's own columns can be
+  // asked about, a moment `start` or `end` is the step's time.
+  bool each_step = false;
   std::vector<Rule> rules;
   std::string otherwise;
   std::vector<Term> terms;
@@ -654,8 +659,8 @@ struct LogFilterOptions {
   std::vector<ValueRename> rename_values;
 
   // Round LM-C235: columns of the reader's own (see OwnColumn), added to every
-  // case as case attributes, in their order: one can be worked out from those
-  // before it. Runs right after the renames, so they read the new names and
+  // case as case attributes (those of `each_step` to every event), in their
+  // order: one can be worked out from those before it. Runs right after the renames, so they read the new names and
   // every other filter can ask about them. A name the log's cases or events
   // have already, or one listed twice, is refused.
   std::vector<OwnColumn> own_columns;
@@ -759,8 +764,15 @@ struct LogFilterOptions {
 
 // Round LM-C235: the value `column` has for a case, as the attribute it adds
 // (its key the column's name); nullopt where it has none. Throws
-// std::invalid_argument for a column that lacks what its kind needs.
+// std::invalid_argument for a column that lacks what its kind needs. One of
+// `each_step` is asked with a case of that step alone (see
+// each_step_alone).
 [[nodiscard]] std::function<std::optional<EventAttribute>(const Trace&)> own_column_value(const OwnColumn& column);
+
+// Round LM-C238: calls `each` for every event of `trace` with the case as if
+// that event were its only one. Nothing is copied: what `each` changes in the
+// event is changed in `trace`, which is whole again afterwards.
+void each_step_alone(Trace& trace, const std::function<void(Trace& alone)>& each);
 
 // Round MH: the variant filters (top variants, coverage, frequency, share)
 // decided on a log's cases before any is copied. When every other filter set

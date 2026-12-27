@@ -323,6 +323,20 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
 /** Round LM-C74: the date columns of one of several tables opened together, each a step or not (see step-tables.ts). */
 export const tableDates = (names: readonly string[], rows: readonly string[][]): Pick<MilestoneColumns, "dates" | "dayFirst"> => sampledColumns(names, rows);
 
+const FIRST_FOUND = /^(?:date )?first (?:detected|discovered|seen|found|observed)(?: (?:at|on|date|time|datetime))?$/, FIXED = /^(?:(?:date|last|date last) )?(?:fixed|remediated|mitigated)(?: (?:at|on|date|time|datetime))?$/;
+/**
+ * Round LM-C238: a scanner's list of what is wrong with each computer (Qualys, Tenable: "First Detected", "Last Detected", "Date Last
+ * Fixed"): each row is one finding, from when it was found to when it was put right. It opened with the computers for cases and
+ * without the findings that are still open. When it was last seen is no step.
+ */
+function foundAndFixed(dates: readonly MilestoneDate[]): boolean {
+  const named = (words: RegExp) => dates.find((date) => !date.notes && date.filled > 0 && words.test(nameWords(date.name).join(" ")));
+  const found = named(FIRST_FOUND), fixed = named(FIXED);
+  if (!found || !fixed) return false;
+  for (const date of dates) { date.step = date === found || date === fixed; if (date.step) delete date.why; else date.why ??= "last"; }
+  return true;
+}
+
 /**
  * Round LM-C59: the date columns of any table with two that could be steps (an order line's "Created on",
  * "Ship date", "Billing date"), offered as steps; `caseColumn` null: the table is not one row per case.
@@ -330,6 +344,7 @@ export const tableDates = (names: readonly string[], rows: readonly string[][]):
 export function dateStepColumns(names: readonly string[], rows: readonly string[][]): MilestoneColumns | null {
   if (!rows.length || names.length < 3) return null;
   const { dates, dayFirst, common, fillers } = sampledColumns(names, rows);
+  if (foundAndFixed(dates)) return { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), likely: true, eachRow: true };
   if (common < 2) return null;
   const eachRow = rowsWithDates(names, rows, dates.filter((date) => date.step && !date.notes).map((date) => date.name), dayFirst);
   return { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), ...(eachRow ? { likely: true, eachRow } : datesAlongRows(names, rows, dates, dayFirst) ? { likely: true } : {}) };
@@ -707,6 +722,8 @@ export function gluedDate(name: string): string | undefined {
 export function stepNameOf(name: string): string {
   const glued = gluedDate(name);
   if (glued !== undefined) return glued;
+  // Round LM-C238: as SAP's list of maintenance orders shortens it ("TechCompl.").
+  if (/^tech(?:n?\.|nical)?[ _]?compl(?:\.|et(?:ed|ion))?(?:[ _](?:on|date))?$/i.test(name.trim())) return "Technically completed";
   // Round LM-C62: "Created At (UTC)" and "Paid at" (GitLab, Shopify) read as "Created" and "Paid".
   // Round LM-C83: and what was done without the word that it is a date ("Approved Date", Salesforce's "Closed Date"); "Ship Date" stays.
   // Round LM-C91: "On Scene DtTm", "Arrival DateTime": no word of the step.

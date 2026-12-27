@@ -55,10 +55,15 @@ const PHASES: readonly [ConditionRelation, string][] = [["least", "takes at leas
 const isMoment = (about: string) => about === "moment" || about === "start" || about === "end";
 
 /** What a column holds: numbers, dates, or neither; and whether there is another one to hold it against. */
-export interface ColumnKind { numeric?: boolean; dated?: boolean; others?: boolean }
+export interface ColumnKind { numeric?: boolean; dated?: boolean; others?: boolean; /** Of one step alone. */ each?: boolean }
 
 /** What can be said about a step, a time or a column, the first of them the one it begins with. */
-export function relationsFor(about: string, { numeric, dated, others }: ColumnKind = {}): readonly [ConditionRelation, string][] {
+export function relationsFor(about: string, kind: ColumnKind = {}): readonly [ConditionRelation, string][] {
+  // Round LM-C238: a step by itself has one value in a column.
+  return kind.each ? relationsOf(about, kind).filter(([relation]) => relation !== "many" && relation !== "few") : relationsOf(about, kind);
+}
+
+function relationsOf(about: string, { numeric, dated, others }: ColumnKind): readonly [ConditionRelation, string][] {
   if (isMoment(about)) return TIMES;
   if (about === "people") return [["same column", "are done by the same person"], ["other column", "are done by different people"]];
   if (about === "step") return [["done", "is done"], ["not done", "is not done"], ["least", "is done at least"], ["most", "is done at most"], ["exactly", "is done exactly"], ["between", "is done between"]];

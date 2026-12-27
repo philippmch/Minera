@@ -2,7 +2,7 @@ import { AttributeBreakdownPanel } from "./AttributeBreakdownPanel";
 import { InShort } from "./InShort";
 import { caseSpan, eventTimes, logStartSource, type BreakdownFilterRequest } from "../attribute-breakdown";
 import type { StartSource } from "../step-durations";
-import { type CSSProperties, type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, Fragment, type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { readStored, writeStored } from "../storage";
 import { csvBlob, csvBlobInTurns, downloadBlob } from "../download";
 import { caseRowEntries, caseSearchIndex } from "../app-logic";
@@ -21,6 +21,9 @@ import { clockDay, dataClock, logClock, sentenceTime, severalZones, timeLike, ty
 import { caseSpanSlices, dayWords } from "../case-groups";
 import { carriedOverSlices } from "../carried-over";
 import { calendarSeconds } from "../calendar-seconds";
+import { caseStays } from "../case-phases";
+import { usePhases } from "../phases";
+import { phaseColor } from "./Phases";
 import { casesOfLogSlices } from "../flat-cases";
 import { caseEndingSlices, mostStop } from "../open-cases";
 import { inChunks, inSlices, known, sharedOnce, sharedSlices, SLICED_EVENTS, SlicesStopped, wholly, type Slices } from "../slices";
@@ -146,6 +149,8 @@ function* readLogTimes(traces: readonly Trace[], startSource: StartSource | null
 const CASE_STRIP_STEPS = 240;
 /** Round MU: the events an opened case shows at first, and with each "Show more events". */
 const CASE_EVENTS_PAGE = 1_000;
+/** Round LM-C238: and the phases named above them. */
+const CASE_PHASES = 12;
 
 export function CaseRow({
   trace,
@@ -203,6 +208,9 @@ export function CaseRow({
   const { gaps, longest } = useMemo(() => open ? gapsBefore(trace, measure ?? calendarSeconds) : { gaps: null, longest: -1 }, [open, trace, measure]);
   const details = open && showAttributes && trace.events.some((event) => event.attributes && Object.keys(event.attributes).some((key) => !once.has(key)));
   const gapWords = (gap: number) => Number.isNaN(gap) ? "" : gap <= 0 ? dateOnly ? "same day" : "at once" : working ? workingDuration(gap, working.schedule.dayHours) : dateOnly ? dayDuration(gap) : longDuration(gap);
+  // Round LM-C238: the phases of the process this case went through.
+  const phases = usePhases(shownLogName(data.dataset ?? "")), walked = useMemo(() => open && phases.length ? caseStays(trace, data.activities.map(({ name }) => name), phases, measure ?? calendarSeconds, startSource) : null, [open, phases, trace, data, measure, startSource]);
+  const stayWords = (seconds: number) => seconds <= 0 ? "" : ` ${working ? workingDuration(seconds, working.schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds)}`;
   const inWords = (entries: readonly (readonly [string, unknown])[]) => entries.map(([key, value]) => `${key}: ${value}`).join(" · ");
 
   return (
@@ -244,15 +252,18 @@ export function CaseRow({
           {address && <a className="btn-ghost" href={trace.case_id} target="_blank" rel="noopener noreferrer" title={trace.case_id}>Open its page</a>}
         </div>
       )}
+      {walked && walked.stays.length > 0 && <p className="case-phases">{walked.stays.length === 1 ? "Phase" : "Phases"}: {walked.stays.slice(0, CASE_PHASES).map(({ phase, seconds }, at) => <Fragment key={at}>{at > 0 && " → "}
+        <span className="phases-tag"><i style={{ background: phaseColor(phase) }} />{phases[phase].name}{stayWords(seconds)}</span></Fragment>)}{walked.stays.length > CASE_PHASES && ` → … (${numberFormat.format(walked.stays.length)} in all)`}</p>}
       {open && (
         <table className="case-events-table">
-          {trace.events.length > 1 && <thead><tr><th aria-label="Number" /><th>Step</th>{showLifecycle && <th>Status</th>}{showResource && <th>Who</th>}{details && <th>Details</th>}<th className="case-event-time">Time</th>
+          {trace.events.length > 1 && <thead><tr><th aria-label="Number" /><th>Step</th>{walked && <th>Phase</th>}{showLifecycle && <th>Status</th>}{showResource && <th>Who</th>}{details && <th>Details</th>}<th className="case-event-time">Time</th>
             <th className="case-event-gap" title={working ? `How long after the event before, in working hours (${working.words})` : "How long after the event before"}>After</th></tr></thead>}
           <tbody>
             {trace.events.slice(0, shownEvents).map((event, i) => (
               <tr key={i}>
                 <td className="num">{i + 1}</td>
                 <td>{data.activities[event.activity].name}</td>
+                {walked && <td className="case-event-phase">{walked.of[i] < 0 ? "" : <span className={i > 0 && walked.of[i] === walked.of[i - 1] ? "phases-tag phases-again" : "phases-tag"}><i style={{ background: phaseColor(walked.of[i]) }} />{phases[walked.of[i]].name}</span>}</td>}
                 {showLifecycle && (
                   <td className="case-event-lifecycle">
                     {event.lifecycle ?? "—"}

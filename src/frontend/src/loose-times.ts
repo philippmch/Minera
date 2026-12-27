@@ -3,7 +3,8 @@
 // "3/02/25, 08:05", a German report's "03.02.2025 08:05 Uhr" or "Mo, 03.02.2025 um 08:05", a French "03/02/2025 08h05":
 // the CSV reader keeps all of these as text, so the log opened without a single duration, or read a few of them with
 // day and month exchanged. A column of such times is written as plain ones before the log opens.
-import { zonedTimeText } from "./zoned-times";
+import { offsetText } from "./log-clock";
+import { abbreviationOffset, zonedTimeText } from "./zoned-times";
 
 /** The fields as an ISO wall time, null when they are no time. */
 export function wallTime(year: number, month: number, day: number, hour = 0, minute = 0, second = 0, fraction = ""): string | null {
@@ -129,6 +130,8 @@ function looseTime(value: string): LooseTime | null {
   text = text.replace(/ \([^()]*\)$/, "").replace(/ (?:GMT|UTC)(?=[+-]\d)/, " ");
   // Round LM-C108: Go's "2025-09-01 08:00:00.5 +0000 UTC" (its clock's "m=+0.012" behind it), as its services and Uber's data export write times.
   text = text.replace(/( ?[+-]\d{2}:?\d{2}) (?:[A-Z]{3,5}|[+-]\d{2,4})(?: m=[+-][\d.]+)?$/, "$1");
+  // Round LM-C238: the short name of a zone behind any of these ("Jan 6, 2025 5:33:00 PM PST" of Amazon's payments, "06.01.2025 17:33 Uhr MEZ").
+  text = text.replace(/(:\d{2}(?:[.,]\d+)?(?: ?[AaPp]\.? ?[Mm]\.?)?(?: ?[Uu]hr)?) \(?([A-Z]{3,5})\)?$/, (whole, clock: string, name: string) => { const offset = /^(?:UTC|GMT)$/.test(name) ? undefined : abbreviationOffset(name); return offset === undefined ? whole : `${clock} ${offsetText(offset)}`; });
   // Round LM-C99: "2025.09.01. 10:48" and "2025. 9. 1. 오전 10:48" (Hungary, Korea), a dot after the day too; and the
   // halves of the day where they are written before the hour. "1. 9. 2025 10:48", as Czechs and Croats space it.
   text = text.replace(/^(\d{4})\. ?(\d{1,2})\. ?(\d{1,2})\.(?= |$)/, "$1-$2-$3").replace(/^(\d{4})\. (\d{1,2})\. (\d{1,2})$/, "$1-$2-$3").replace(/^(\d{1,2})\. (\d{1,2})\. ?(\d{4})\.?(?=[ ,]|$)/, "$1.$2.$3").replace(/^(\d{1,2}\.\d{1,2}\.\d{4})\.(?= |$)/, "$1").replace(/^令和 ?(\d{1,2}|元) ?年/, (_, year: string) => `${2018 + (year === "元" ? 1 : Number(year))}年`).replace(/^(\d{4}) ?[年년] ?(\d{1,2}) ?[月월] ?(\d{1,2}) ?[日일](?:\s?[(（][月火水木金土日一二三四五六월화수목금토일][)）])?(?= |$|\d|[上下午오])/, "$1-$2-$3 ").replace(/^([^时時시]* ?)(\d{1,2}) ?[时時시] ?(?:(\d{1,2}) ?[分분] ?(?:(\d{1,2}) ?[秒초])?)?$/, (_, day: string, hour: string, minute = "00", second = "") => `${day}${hour}:${minute.padStart(2, "0")}${second ? `:${second.padStart(2, "0")}` : ""}`).trim()

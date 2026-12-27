@@ -138,7 +138,7 @@ import { CompareView } from "./components/CompareView";
 import { TablesView } from "./components/TablesView";
 import { showTimeColumns, timeColumnsOf } from "./time-columns";
 import { withColumnChanged, type AddedColumn } from "./added-columns";
-import { useAddedColumnStats } from "./added-column-stats";
+import { asCaseAttributes, asEventAttributes, useAddedColumnStats } from "./added-column-stats";
 import { AddedColumnsContext, AddedColumnsLine } from "./components/AddedColumns";
 import { AddColumnForm } from "./components/AddColumnForm";
 import { RulesView } from "./components/RulesView";
@@ -1410,7 +1410,8 @@ export default function App() {
   const [columnForm, setColumnForm] = useState<{ column?: AddedColumn } | null>(null);
   useEffect(() => setColumnForm(null), [sourceLoadSerial]);
   const addedColumns = appliedFilters?.addedColumns ?? NO_COLUMNS, addedStats = useAddedColumnStats(data && source ? appliedFilters : null, cacheGeneration.current);
-  const caseColumns = useMemo(() => source && addedStats.length ? [...source.caseAttributes, ...addedStats] : source?.caseAttributes ?? [], [source?.caseAttributes, addedStats]);
+  const caseColumns = useMemo(() => source && addedStats.length ? [...source.caseAttributes, ...asCaseAttributes(addedStats)] : source?.caseAttributes ?? [], [source?.caseAttributes, addedStats]);
+  const stepColumns = useMemo(() => source && addedStats.length ? [...source.attributes, ...asEventAttributes(addedStats)] : source?.attributes ?? [], [source?.attributes, addedStats]);
   const ownColumnNames = useMemo(() => source ? [...source.attributes.map(({ key }) => key), ...source.caseAttributes.map(({ key }) => `case:${key}`)] : [], [source?.attributes, source?.caseAttributes]);
   const putColumn = (column: AddedColumn, before?: AddedColumn) => {
     setColumnForm(null);
@@ -2696,7 +2697,7 @@ export default function App() {
           activities={filterActivities}
           resources={source.resources}
           lifecycles={source.lifecycles}
-          attributes={source.attributes}
+          attributes={stepColumns}
           caseAttributes={caseColumns}
           phases={logPhases}
           active={filtersActive}

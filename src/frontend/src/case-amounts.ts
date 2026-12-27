@@ -183,6 +183,8 @@ export function amountKind(label: string): Kind | null {
   // "Total time in phase Payment (days)" is how long, not how much; "Hours" and "Effort" are.
   const long = own.some((word) => /^(?:time|duration|zeit|dauer)$/u.test(word));
   if (long && (/[([](?:days?|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s|tagen?|stunden|std|minuten|sekunden)[)\]]\s*$/iu.test(label) || !own.some((word) => MONEY.test(word) && !/^(?:totals?|sum|summe)$/u.test(word)))) return null;
+  // Round LM-C238: nor are "Hours left" before each step was due, of which some are below zero, to be added up unasked.
+  if (/^(?:hours?|days?|minutes?|stunden|tage|minuten) (?:left|late|early|overdue|until|to|before|after|zu|vor|nach)(?: |$)/u.test(own.join(" "))) return 0;
   if (own.length === 1 && ALONE.test(end)) return 2;
   // Round LM-C207: "Total pallets" are no money, "Total sales", "Order total" and "Total (EUR)" are.
   if (/^totals?$/u.test(own[0] ?? "") && own.length > 1 && !own.slice(1).some((word) => MONEY.test(word) || ALONE.test(word) || VALUE.test(word)) && (QUANTITY.test(end) || /[^su]s$/u.test(end))) return QUANTITY.test(end) ? 1 : 0;

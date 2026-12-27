@@ -2651,6 +2651,45 @@ export function Filters({
   // "Conditions combined" asks these two questions as well, so their own fields wait under "More log filters"
   // unless a filter that is applied uses them.
   const numberFieldsUsed = Boolean(initialFilters?.numericAttributeKey), spanFieldsUsed = Boolean(initialFilters?.stepSpan);
+  // Round LM-C238: nor do those of the first and last step, which the conditions ask for with several steps at once.
+  const endFieldsUsed = Boolean(initialFilters?.startActivities?.length || initialFilters?.endActivities?.length);
+  const endFields = (
+    <>
+      <div className="filters-subhead">Start and end</div>
+      <div className="filters-row">
+        <label className="filters-field">
+          <span>Start activity</span>
+          <select value={startActivities} onChange={(e) => setStartActivities(e.target.value)}>
+            <option value="">any</option>
+            {activities.map((activity) => <option key={`start-${activity}`} value={activity}>{activity}</option>)}
+          </select>
+        </label>
+        <label className="filters-field">
+          <span>Cases that start there</span>
+          <select value={startActivitiesPositive ? "keep" : "exclude"} disabled={!startActivities}
+            onChange={(e) => setStartActivitiesPositive(e.target.value === "keep")}>
+            <option value="keep">keep them</option>
+            <option value="exclude">remove them</option>
+          </select>
+        </label>
+        <label className="filters-field">
+          <span>End activity</span>
+          <select value={endActivities} onChange={(e) => setEndActivities(e.target.value)}>
+            <option value="">any</option>
+            {activities.map((activity) => <option key={`end-${activity}`} value={activity}>{activity}</option>)}
+          </select>
+        </label>
+        <label className="filters-field">
+          <span>Cases that end there</span>
+          <select value={endActivitiesPositive ? "keep" : "exclude"} disabled={!endActivities}
+            onChange={(e) => setEndActivitiesPositive(e.target.value === "keep")}>
+            <option value="keep">keep them</option>
+            <option value="exclude">remove them</option>
+          </select>
+        </label>
+      </div>
+    </>
+  );
   const numberFields = (
     <>
       {numericListed.length > 0 && (
@@ -2979,39 +3018,7 @@ export function Filters({
 
           {spanFieldsUsed && spanFields}
 
-          <div className="filters-subhead">Start and end</div>
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Start activity</span>
-              <select value={startActivities} onChange={(e) => setStartActivities(e.target.value)}>
-                <option value="">any</option>
-                {activities.map((activity) => <option key={`start-${activity}`} value={activity}>{activity}</option>)}
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>Cases that start there</span>
-              <select value={startActivitiesPositive ? "keep" : "exclude"} disabled={!startActivities}
-                onChange={(e) => setStartActivitiesPositive(e.target.value === "keep")}>
-                <option value="keep">keep them</option>
-                <option value="exclude">remove them</option>
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>End activity</span>
-              <select value={endActivities} onChange={(e) => setEndActivities(e.target.value)}>
-                <option value="">any</option>
-                {activities.map((activity) => <option key={`end-${activity}`} value={activity}>{activity}</option>)}
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>Cases that end there</span>
-              <select value={endActivitiesPositive ? "keep" : "exclude"} disabled={!endActivities}
-                onChange={(e) => setEndActivitiesPositive(e.target.value === "keep")}>
-                <option value="keep">keep them</option>
-                <option value="exclude">remove them</option>
-              </select>
-            </label>
-          </div>
+          {endFieldsUsed && endFields}
 
           <div className="filters-subhead">Activities and people</div>
           <div className="filters-activities">
@@ -3090,11 +3097,12 @@ export function Filters({
             </div>
           )}
 
-          <Advanced className="filters-more" title="More log filters" hint="A range of numbers, time between two steps, dropping events by attribute, variant shares, activity frequency, case samples, trace patterns, rework, cuts, splits, segments, paths and LTL">
+          <Advanced className="filters-more" title="More log filters" hint="A range of numbers, time between two steps, the first and last step, dropping events by attribute, variant shares, activity frequency, case samples, trace patterns, rework, cuts, splits, segments, paths and LTL">
           <div className="filters-more-body">
           {!numberFieldsUsed && numericListed.length > 0 && <div className="filters-subhead">Numbers in a range</div>}
           {!numberFieldsUsed && numberFields}
           {!spanFieldsUsed && spanFields}
+          {!endFieldsUsed && endFields}
           {(attributes.length > 0 || caseAttributes.length > 0) && <div className="filters-subhead">Drop by attribute</div>}
           {attributes.length > 0 && (
             <>

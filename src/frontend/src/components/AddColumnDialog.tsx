@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import type { FilterOptions, MinerOptions } from "../api";
 import { nameTaken, type AddedColumn, type TermSign, type WhichValue } from "../added-columns";
 import { askAddedColumns, type AddedColumnStat } from "../added-column-stats";
-import { COLUMN_CHOICES, columnDraft, draftColumn, newColumnDraft, newTerm, suggestedName, type ColumnDraft, type RuleDraft, type TermDraft } from "../column-drafts";
+import { columnChoices, columnDraft, draftColumn, newColumnDraft, newTerm, suggestedName, type ColumnDraft, type RuleDraft, type TermDraft } from "../column-drafts";
 import { aboutColumn, columnOf, draftLines, newDraft, thanStep, type DraftSchedule } from "../condition-drafts";
 import { DURATION_UNITS, isWorkingUnit, type DurationUnit } from "../duration-units";
 import { countFiltered } from "../filter-count";
@@ -23,12 +23,13 @@ const count = (value: number) => value.toLocaleString("en-US");
 const figure = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: Math.abs(value) >= 100 ? 0 : 2 });
 
 /** What a column comes to: "Yes 312 cases (22%) · No 1,078 (78%)", or the range of its numbers. */
-export function addedColumnText({ cases, filled, distinct, values, numbers }: AddedColumnStat): string {
-  if (!filled) return "No case would have a value in it.";
+export function addedColumnText({ steps, cases: held, filled, distinct, values, numbers }: AddedColumnStat): string {
+  const cases = steps ?? held, one = steps === undefined ? "case" : "step";
+  if (!filled) return `No ${one} would have a value in it.`;
   const part = (of: number) => { const share = of / cases * 100; return share > 0 && share < 1 ? "under 1%" : `${Math.round(share)}%`; };
-  const without = cases - filled, rest = without ? ` ${count(without)} of ${count(cases)} cases have none.` : "";
+  const without = cases - filled, rest = without ? ` ${count(without)} of ${count(cases)} ${one}s have none.` : "";
   if (numbers) return `From ${figure(numbers.min)} to ${figure(numbers.max)}, ${figure(numbers.median)} in the middle, ${figure(numbers.mean)} on average.${rest}`;
-  const shown = values.slice(0, 6).map(([value, of], at) => `${value} ${count(of)}${at ? "" : of === 1 ? " case" : " cases"} (${part(of)})`);
+  const shown = values.slice(0, 6).map(([value, of], at) => `${value} ${count(of)}${at ? "" : of === 1 ? ` ${one}` : ` ${one}s`} (${part(of)})`);
   return `${shown.join(" · ")}${distinct > shown.length ? ` · and ${count(distinct - shown.length)} more` : ""}.${rest}`;
 }
 
@@ -85,7 +86,7 @@ export function AddColumnDialog({ column, filters, columns, activities, held, nu
   const name = draft.name.trim() || suggestion, taken = nameTaken(name, held.map(({ key }) => key).filter((key) => !filters.addedColumns?.some((other) => key === `case:${other.name}`)), columns, column?.name);
   const { stat, error } = useColumnStat(whole, filters, withStarts);
   // The cases each condition holds for by itself, over all the groups at once.
-  const drafts = draft.choice === "yes" || draft.choice === "groups" ? draft.rules : [], all = useMemo(() => drafts.flatMap(({ lines }) => lines), [draft]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { each } = draft, drafts = !each && (draft.choice === "yes" || draft.choice === "groups") ? draft.rules : [], all = useMemo(() => drafts.flatMap(({ lines }) => lines), [draft]); // eslint-disable-line react-hooks/exhaustive-deps
   const { lines, places } = draftLines(all, schedule);
   const counted = useFilterCount(countFiltered0, lines.length ? { ...filters, caseConditions: lines } : null);
   const met = new Map(places.map((place, at) => [place, counted?.conditions[at]]));
@@ -117,18 +118,18 @@ export function AddColumnDialog({ column, filters, columns, activities, held, nu
     const from = before;
     before += own.length;
     const counts = Object.fromEntries(own.flatMap((line, index) => line.flatMap((_, place) => { const cases = met.get(`${from + index}.${place}`); return cases === undefined ? [] : [[`${index}.${place}`, cases]]; })));
-    return <CaseConditions lines={own} onChange={(next) => rule(at, { lines: next })} activities={activities} columns={held} numeric={numeric} dated={dated} phases={phases} schedule={schedule} counts={counts} hours={hours} hint={false} />;
+    return <CaseConditions lines={own} onChange={(next) => rule(at, { lines: next })} activities={activities} columns={held} numeric={numeric} dated={dated} phases={phases} schedule={schedule} counts={counts} hours={hours} hint={false} each={each} />;
   };
 
   const term = (at: number, change: Partial<TermDraft> | null) => set({ terms: draft.terms.flatMap((other, index) => index !== at ? [other] : change ? [{ ...other, ...change }] : []) });
   const moment = (label: string, value: string, change: (text: string) => void) => <select aria-label={label} value={value} onChange={(event) => change(event.target.value)}>
     <option value="">pick…</option>
-    <optgroup label="The case"><option value="start">its start</option><option value="end">its end</option></optgroup>
-    <optgroup label="When a step is done">{activities.map((step) => <option key={step} value={thanStep(step)}>{step}</option>)}{value.startsWith("step:") && !activities.includes(value.slice(5)) && <option value={value}>{value.slice(5)}</option>}</optgroup>
-    {(dates.length > 0 || columnOf(value) !== null) && <optgroup label="A date of the case">{dates.map((other) => <option key={other.key} value={aboutColumn(other.key)}>{other.label}</option>)}{columnOf(value) !== null && !dates.some(({ key }) => aboutColumn(key) === value) && <option value={value}>{columnOf(value)!.replace(/^case:(?=.)/, "")}</option>}</optgroup>}
+    {each ? <option value="start">the step</option> : <optgroup label="The case"><option value="start">its start</option><option value="end">its end</option></optgroup>}
+    {!each && <optgroup label="When a step is done">{activities.map((step) => <option key={step} value={thanStep(step)}>{step}</option>)}{value.startsWith("step:") && !activities.includes(value.slice(5)) && <option value={value}>{value.slice(5)}</option>}</optgroup>}
+    {(dates.length > 0 || columnOf(value) !== null) && <optgroup label={each ? "A date" : "A date of the case"}>{dates.map((other) => <option key={other.key} value={aboutColumn(other.key)}>{other.label}</option>)}{columnOf(value) !== null && !dates.some(({ key }) => aboutColumn(key) === value) && <option value={value}>{columnOf(value)!.replace(/^case:(?=.)/, "")}</option>}</optgroup>}
   </select>;
   const time = (own: TermDraft, at: number) => {
-    const day = columnOf(own.from) !== null || columnOf(own.to) !== null;
+    const day = each || columnOf(own.from) !== null || columnOf(own.to) !== null;
     return <>
       {draft.choice === "time" && <span className="case-condition-word">The</span>}
       <select aria-label="Counted in" value={own.unit} onChange={(event) => term(at, { unit: event.target.value as DurationUnit })}>{DURATION_UNITS.filter((unit) => !day || !isWorkingUnit(unit) || unit === own.unit).map((unit) => <option key={unit} value={unit}>{unit}</option>)}</select>
@@ -137,19 +138,19 @@ export function AddColumnDialog({ column, filters, columns, activities, held, nu
     </>;
   };
   const termRow = (own: TermDraft, at: number) => {
-    const key = columnOf(own.what), distinct = own.what.startsWith("distinct:") ? own.what.slice(9) : null, stepped = key !== null && !key.startsWith("case:") || own.what === "times" || distinct !== null;
+    const key = columnOf(own.what), distinct = own.what.startsWith("distinct:") ? own.what.slice(9) : null, stepped = !each && (key !== null && !key.startsWith("case:") || own.what === "times" || distinct !== null);
     return <div key={at} className="case-condition" role="group" aria-label={`Part ${at + 1} of the calculation`}>
       {at > 0 && <select aria-label="What is done with it" value={own.sign} onChange={(event) => term(at, { sign: event.target.value as TermSign })}>{SIGNS.map(([sign, text]) => <option key={sign} value={sign}>{text}</option>)}</select>}
       <select aria-label="What to reckon with" value={own.what} onChange={(event) => term(at, { ...newTerm(own.sign, event.target.value) })}>
         <option value="">choose…</option>
         {(numbers.length > 0 || key !== null) && <optgroup label="Columns of numbers">{numbers.map((other) => <option key={other.key} value={aboutColumn(other.key)}>{other.label}</option>)}{key !== null && !numbers.some((other) => other.key === key) && <option value={own.what}>{key.replace(/^case:(?=.)/, "")}</option>}</optgroup>}
-        <optgroup label="Counts and times"><option value="time">a time from … to …</option><option value="times">how often a step is done</option><option value="events">the number of events</option>{held.some((other) => other.key === PEOPLE) && <option value={`distinct:${PEOPLE}`}>the number of people</option>}<option value="constant">a number</option></optgroup>
-        {stepwise.some((other) => other.key !== PEOPLE) && <optgroup label="How many different">{stepwise.filter((other) => other.key !== PEOPLE).map((other) => <option key={other.key} value={`distinct:${other.key}`}>different values of {other.label}</option>)}</optgroup>}
+        <optgroup label={each ? "Others" : "Counts and times"}><option value="time">a time from … to …</option>{!each && <><option value="times">how often a step is done</option><option value="events">the number of events</option></>}{!each && held.some((other) => other.key === PEOPLE) && <option value={`distinct:${PEOPLE}`}>the number of people</option>}<option value="constant">a number</option></optgroup>
+        {!each && stepwise.some((other) => other.key !== PEOPLE) && <optgroup label="How many different">{stepwise.filter((other) => other.key !== PEOPLE).map((other) => <option key={other.key} value={`distinct:${other.key}`}>different values of {other.label}</option>)}</optgroup>}
       </select>
       {own.what === "time" && time(own, at)}
       {own.what === "constant" && <input type="text" inputMode="decimal" className="add-column-number" aria-label="Number" value={own.number} onChange={(event) => term(at, { number: event.target.value })} />}
       {stepped && steps("On which step", own.step, (step) => term(at, { step }), own.what === "times" ? "pick a step…" : "on any step")}
-      {key !== null && !key.startsWith("case:") && <select aria-label="Which of a case's numbers" value={own.which} onChange={(event) => term(at, { which: event.target.value as WhichValue })}>{WHICH.map(([which, text]) => <option key={which} value={which}>{text}</option>)}</select>}
+      {key !== null && !each && !key.startsWith("case:") && <select aria-label="Which of a case's numbers" value={own.which} onChange={(event) => term(at, { which: event.target.value as WhichValue })}>{WHICH.map(([which, text]) => <option key={which} value={which}>{text}</option>)}</select>}
       {draft.terms.length > 1 && <button type="button" className="case-condition-off" aria-label="Remove this part" title="Remove this part" onClick={() => term(at, null)}>×</button>}
     </div>;
   };
@@ -159,10 +160,12 @@ export function AddColumnDialog({ column, filters, columns, activities, held, nu
   return <div className="palette-veil add-column-veil">
     <div ref={box} className="confirm-dialog add-column" role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1} onKeyDown={onKeyDown}>
       <h2 id={title}>{column ? `Change the column “${column.name}”` : "Add a column"}</h2>
-      <p className="filters-hint">Worked out for every case, and from then on a column like any other: to filter and compare by, in tables, the report and the downloads. The file itself is not changed.</p>
+      {column ? <p className="filters-hint">Worked out for every {each ? "step" : "case"}.</p> : <fieldset className="add-column-level"><legend>Worked out for</legend>
+        {[false, true].map((level) => <label key={String(level)}><input type="radio" name={`${choices}-level`} checked={each === level} onChange={() => setDraft((current) => current.each === level ? current : newColumnDraft(level && current.choice === "taken" ? "groups" : current.choice, current.name, level))} />{level ? "every step (such as the team of whoever did it)" : "every case"}</label>)}</fieldset>}
+      <p className="filters-hint">From then on it is a column like any other: to filter and compare by, in tables, the report and the downloads. The file itself is not changed.</p>
       <fieldset className="add-column-choices"><legend className="sr-only">What it holds</legend>
-        {COLUMN_CHOICES.map(([choice, label, example]) => <label key={choice} className={draft.choice === choice ? "picked" : undefined}>
-          <input type="radio" name={choices} value={choice} checked={draft.choice === choice} onChange={() => setDraft((current) => current.choice === choice ? current : { ...newColumnDraft(choice, current.name),
+        {columnChoices(each).map(([choice, label, example]) => <label key={choice} className={draft.choice === choice ? "picked" : undefined}>
+          <input type="radio" name={choices} value={choice} checked={draft.choice === choice} onChange={() => setDraft((current) => current.choice === choice ? current : { ...newColumnDraft(choice, current.name, current.each),
             // Conditions already set stay between a yes or no and groups.
             ...(["yes", "groups"].includes(current.choice) && ["yes", "groups"].includes(choice) ? { rules: choice === "yes" ? [{ ...current.rules[0], value: current.rules[0]?.value || "Yes" }] : current.rules, otherwise: choice === "yes" ? current.otherwise || "No" : current.otherwise } : {}) })} />
           <strong>{label}</strong><span>{example}</span></label>)}
@@ -177,9 +180,9 @@ export function AddColumnDialog({ column, filters, columns, activities, held, nu
           {conditions(own, at)}
         </div>)}
         {draft.choice === "groups" && <button type="button" className="btn-ghost" onClick={() => set({ rules: [...draft.rules, { value: "", lines: [[newDraft()]] }] })}>Add a group</button>}
-        <label className="case-condition"><span className="case-condition-word">{draft.choice === "yes" ? "and otherwise" : "All other cases:"}</span>
+        <label className="case-condition"><span className="case-condition-word">{draft.choice === "yes" ? "and otherwise" : each ? "All other steps:" : "All other cases:"}</span>
           <input type="text" aria-label="What it says otherwise" value={draft.otherwise} placeholder="nothing" onChange={(event) => set({ otherwise: event.target.value })} /></label>
-        <small className="filters-hint">{[draft.rules.some(({ lines: own }) => own.length > 1) && "Every line must be true of a case.", draft.rules.some(({ lines: own }) => own.some((line) => line.length > 1)) && "In a line with “or”, one of its conditions is enough.", draft.choice === "groups" && draft.rules.length > 1 && "A case goes to the first group it fits."].filter(Boolean).join(" ")}</small>
+        <small className="filters-hint">{[draft.rules.some(({ lines: own }) => own.length > 1) && `Every line must be true of a ${each ? "step" : "case"}.`, draft.rules.some(({ lines: own }) => own.some((line) => line.length > 1)) && "In a line with “or”, one of its conditions is enough.", draft.choice === "groups" && draft.rules.length > 1 && `A ${each ? "step" : "case"} goes to the first group it fits.`].filter(Boolean).join(" ")}</small>
       </div>}
       {draft.choice === "bands" && <div className="case-condition">
         <span className="case-condition-word">Bands of</span>

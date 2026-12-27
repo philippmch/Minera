@@ -328,6 +328,15 @@ export function caseConditionWords(condition: CaseCondition): string {
   return `${column} is ${not ? "not " : ""}${quoted(values)}${on}`;
 }
 
+/** Round LM-C238: the same of one step alone, for a column every step has a value of its own in (added-columns.ts). */
+export function stepConditionWords(condition: CaseCondition): string {
+  const { kind, not, key, values = [], moment } = condition, quoted = values.length <= 3 ? values.map((value) => `“${value}”`).join(" or ") : "";
+  if (kind === "first" || kind === "last") return `the step is ${not ? "not " : ""}${quoted || `one of ${count(values.length)} steps`}`;
+  if (kind === "value" && key === "org:resource") return `${quoted || `one of ${count(values.length)} people`} ${not ? "did not do" : "did"} it`;
+  if (kind === "gap" && moment?.kind === "start") return gapWords(condition).replace(/^the case (?:does not start|starts)/, `the step is ${not ? "not " : ""}done`);
+  return caseConditionWords(condition);
+}
+
 export function conditionPhrases(condition: AttributeCondition): string[] {
   const out: string[] = [];
   const keep = condition.keep ?? [], remove = condition.remove ?? [];

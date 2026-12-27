@@ -64,6 +64,15 @@ U Goods issue for stock transfer
 A Down payment
 K Account maintenance`);
 
+/** Round LM-C238: what a patient's movement was, in SAP's hospital tables (NBEW's BEWTY). */
+const PATIENT_MOVEMENTS = table(`
+1 Admission
+2 Discharge
+3 Transfer
+4 Outpatient visit
+6 Start of absence
+7 End of absence`);
+
 /** The statuses the system sets on an order (JEST, JCDS). */
 const STATUSES = table(`
 I0001 Created
@@ -310,6 +319,7 @@ const TABLES: readonly { what: string; column: RegExp | null; words: ReadonlyMap
   { what: "SAP movement types", column: /^bwart$|movement[ _-]?type|bewegungsart/i, words: MOVEMENTS },
   { what: "SAP history types", column: /^vgabe$/i, words: ORDER_HISTORY },
   { what: "SAP history categories", column: /^bewtp$/i, words: HISTORY_CATEGORIES },
+  { what: "SAP patient movements", column: /^bewty$/i, words: PATIENT_MOVEMENTS },
   { what: "activity types of Marketo", column: /^activity ?type ?id$/i, words: MARKETO, with: ["12"] },
   { what: "Sage's types of transactions", column: /^(?:tran(?:saction)?[ ._-]?)?(?:type|tp)$/i, words: SAGE_TYPES, with: ["SI", "PI"] },
 ];

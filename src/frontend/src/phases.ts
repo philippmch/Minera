@@ -54,6 +54,16 @@ export function setPhases(log: string, phases: readonly Phase[]): void {
   writeStored(KEY, JSON.stringify(current));
   for (const listener of listeners) listener();
 }
+/** Round LM-C238: the last change of the phases, while they are as it left them: it can be taken back. */
+let changed: { before: readonly Phase[]; after: string; renamed: ReadonlyMap<string, string> } | null = null;
+export function notePhaseChange(before: readonly Phase[], after: readonly Phase[], renamed: ReadonlyMap<string, string>): void {
+  const now = JSON.stringify(after);
+  changed = now === JSON.stringify(before) ? null : { before, after: now, renamed: new Map([...renamed].map(([was, name]) => [name, was])) };
+}
+/** What takes the phases back to those before the last change (and their names); null where they have changed otherwise since. */
+export const phaseChangeBack = (now: readonly Phase[]): { phases: readonly Phase[]; renamed: ReadonlyMap<string, string> } | null =>
+  changed && changed.after === JSON.stringify(now) ? { phases: changed.before, renamed: changed.renamed } : null;
+
 /** Forgets the phases read so far (tests start each case from storage). */
 export function resetPhases(): void { current = undefined; }
 /** The phases set on `log`, the same in every view. */

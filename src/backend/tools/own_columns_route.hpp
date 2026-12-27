@@ -1,7 +1,8 @@
 // POST /api/own-columns: what the reader's own columns (own_columns_json, see
 // parse_mine_params) come to on the log as it was opened, before any filter
 // (round LM-C235): their values with how many cases have each, and of numbers
-// the least, the median, the mean, the largest and the sum. The app asks it
+// the least, the median, the mean, the largest and the sum. Of a column of
+// steps (round LM-C238) the steps are counted, "steps" of them in all. The app asks it
 // while a column is being put together, so that a rule no case meets, or a
 // margin with the wrong sign, is seen before the column is added.
 // Included by minera_server.cpp after filter_count_route.hpp.
@@ -60,8 +61,13 @@ void handle_own_columns(const httplib::Request& request, httplib::Response& resp
 
     const auto& traces = log->traces;
     const auto& columns = wanted.own_columns;
-    std::vector<std::vector<std::optional<std::string>>> cells(columns.size(), std::vector<std::optional<std::string>>(traces.size()));
-    if (!renamed && !reads_own_column(columns)) {
+    // Where the steps of each case begin among all steps, for the columns that have a value for each.
+    const bool on_steps = std::any_of(columns.begin(), columns.end(), [](const auto& column) { return column.each_step; });
+    std::vector<std::size_t> steps_before(on_steps ? traces.size() + 1 : 0);
+    for (std::size_t t = 0; t + 1 < steps_before.size(); ++t) steps_before[t + 1] = steps_before[t] + traces[t].events.size();
+    std::vector<std::vector<std::optional<std::string>>> cells;
+    for (const auto& column : columns) cells.emplace_back(column.each_step ? steps_before.back() : traces.size());
+    if (!renamed && !on_steps && !reads_own_column(columns)) {
       std::vector<std::function<std::optional<minera::EventAttribute>(const minera::Trace&)>> values;
       for (const auto& column : columns) values.push_back(minera::own_column_value(column));
       std::atomic<std::size_t> held{columns.size()};
@@ -83,8 +89,15 @@ void handle_own_columns(const httplib::Request& request, httplib::Response& resp
                              traces.begin() + static_cast<std::ptrdiff_t>(std::min(end, from + kCasesAtOnce)));
           const auto with = minera::filter_event_log(std::move(some), wanted);
           for (std::size_t t = 0; t < with.traces.size(); ++t)
-            for (std::size_t c = 0; c < columns.size(); ++c)
-              if (const auto* value = with.traces[t].attribute(columns[c].name)) cells[c][from + t] = *value;
+            for (std::size_t c = 0; c < columns.size(); ++c) {
+              if (!columns[c].each_step) {
+                if (const auto* value = with.traces[t].attribute(columns[c].name)) cells[c][from + t] = *value;
+                continue;
+              }
+              const auto& events = with.traces[t].events;
+              for (std::size_t e = 0; e < events.size(); ++e)
+                if (const auto* value = events[e].attribute(columns[c].name)) cells[c][steps_before[from + t] + e] = *value;
+            }
         }
       });
     }
@@ -104,7 +117,7 @@ void handle_own_columns(const httplib::Request& request, httplib::Response& resp
       }
       std::vector<std::pair<std::string_view, std::size_t>> values(counts.begin(), counts.end());
       std::sort(values.begin(), values.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
-      body += (c ? "," : "") + std::string("{\"name\":") + active_source_quote(columns[c].name) + ",\"filled\":" + std::to_string(filled) +
+      body += (c ? "," : "") + std::string("{\"name\":") + active_source_quote(columns[c].name) + (columns[c].each_step ? ",\"steps\":" + std::to_string(cells[c].size()) : std::string()) + ",\"filled\":" + std::to_string(filled) +
               ",\"distinct\":" + std::to_string(values.size()) + ",\"values\":[";
       for (std::size_t v = 0; v < std::min(values.size(), kOwnColumnValues); ++v)
         body += (v ? "," : "") + std::string("[") + active_source_quote(std::string(values[v].first)) + "," + std::to_string(values[v].second) + "]";

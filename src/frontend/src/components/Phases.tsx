@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import type { CaseCondition } from "../case-conditions";
 import { columnLabel } from "../case-target";
 import { OBJECT_TYPE_COLORS } from "../object-type-colors";
-import { columnPhases, FEWEST_STEPS, MOST_PHASES, namePhases, phaseSheets, readPhases, stepsOutside, usualOrder, type Phase, type PhaseStays } from "../phases";
+import { columnPhases, FEWEST_STEPS, MOST_PHASES, namePhases, notePhaseChange, phaseChangeBack, phaseSheets, readPhases, stepsOutside, usualOrder, type Phase, type PhaseStays } from "../phases";
 import { phaseCondition, phaseSteps } from "../phase-conditions";
 import type { LogCases } from "../over-time";
 import { shareText } from "../share-words";
@@ -109,12 +109,14 @@ export function PhasesButton({ phases, cases, traces, columns, onChange, classNa
   phases: readonly Phase[]; cases: LogCases | null; traces: readonly Trace[]; columns: readonly string[]; className?: string;
   onChange: (phases: readonly Phase[], renamed: ReadonlyMap<string, string>) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false), back = phaseChangeBack(phases);
+  const change = (next: readonly Phase[], renamed: ReadonlyMap<string, string>) => { notePhaseChange(phases, next, renamed); onChange(next, renamed); };
   if (!cases || (!phases.length && cases.table.names.length < FEWEST_STEPS)) return null;
   return <>
     <button type="button" className={className} title="Put the steps into phases, such as intake, check and payment, to see how long cases are in each and how many stand there" onClick={() => setOpen(true)}>{phases.length ? "Change the phases…" : "Group steps into phases…"}</button>
     {/* Outside the panel of the button, which the panels after it would lie over. */}
-    {open && createPortal(<PhasesDialog phases={phases} cases={cases} traces={traces} columns={columns} onCancel={() => setOpen(false)} onDone={(next, renamed) => { setOpen(false); onChange(next, renamed); }} />, document.body)}
+    {open && createPortal(<PhasesDialog phases={phases} cases={cases} traces={traces} columns={columns} onCancel={() => setOpen(false)} onDone={(next, renamed) => { setOpen(false); change(next, renamed); }} />, document.body)}
+    {back && <button type="button" className="link-button phases-back" title={back.phases.length ? `Back to ${back.phases.map(({ name }) => name).join(", ")}` : "Back to no phases"} onClick={() => change(back.phases, back.renamed)}>Undo the change of the phases</button>}
   </>;
 }
 

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–OO (2026-11-05 to 2026-12-27, cloud container)
+## Review-fix loop, rounds T–OS (2026-11-05 to 2026-12-27, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -20596,6 +20596,20 @@ Checks: `tests/usability-lmc148.test.ts` (19) and `minera_server_review_lmc148_t
 `review-harness/round-lm-c148/round-lm-c148.tgz`.
 
 Next round (LM-C149): a machine's log is three cases of 1,500 events, where each round from "Load" to "Eject" is what one wants to compare (offer to cut long cases at the step that begins a round); where all steps hold the same share of the time the report's two tables of it say nothing; a clustering made in one tab is still replaced by one made in another (said so on export). BPMN pictures with long names were not looked at. Still open from before: the ones named under LM-C147.
+
+Round LM-C238, the import/filter/statistics/export line after LM-C237: a column of one's own can have a value for every step; an opened case says which phases it went through; seven more kinds of exports open rightly.
+Tried on 1,200 tickets of 7 steps, on 150,000 of them (937,701 events), on 2,000 claims with phases and on 25 exports made up after the formats of the programs named below. C++ and frontend.
+
+- **A column with a value for every step** (`OwnColumn::each_step` and `each_step_alone` in `log_filter`, `"step column"` of `own_columns_json` in docs/feature-guide.md; `added-columns.ts`, `column-drafts.ts`, `AddColumnDialog.tsx`): "Add a column" asks whether it is worked out for every case or every step. For steps there are yes or no, groups (the team of whoever did it), bands of a number, a time (from the step to its due date) and a calculation (minutes by 60). Below it says how many steps come to what. From then on it is a column of the log's steps: in Cases by attribute, in conditions with or without a step ("Team at “Solve” is Second line"), in Tables under "The steps, one by one", in Resources, where it shows the handovers from team to team, in the CSV, Excel and XES downloads, in a saved analysis and in the next export, which offers to add the same one.
+- **The phases of an opened case** (`case-phases.ts`, new; `EventLogView.tsx`): a line "Intake 2.2 days, Check 15 hours, Intake 19 hours, …" above its events and the phase of each event beside its step.
+- **Undo the change of the phases** beside "Phases…", also after a rename, and back again.
+- **Filters panel**: "Start and end" stands under "More log filters" unless a filter uses it; the conditions ask for the first and last step with several at once.
+- **Exports that opened wrongly and are right now**: the bookings of a time clock (ATOSS: "Buchungsart" is the step, not the name), a hospital's movements in SAP (NBEW: BWIDT and BWIZT are joined, BEWTY is the step and can be put in words), statements of Sparkasse (who was paid is the case, the day of booking the time), findings of a scanner (Qualys, Tenable: each is a case from "First Detected" to "Last Fixed"; three quarters of the rows had been left out), Amazon's payments ("Jan 6, 2025 5:33:00 PM PST": a zone's short name behind a date written in any way), alerts of CrowdStrike ("Assigned to", not the "User name" of the computer) and "TechCompl." of IW39. Right as they were: Ashby, Basware, Bill.com, DocuWare, Eventbrite, GLS, Google Drive, Home Assistant, ILIAS, Jobber, Matrix42, nCino, Phabricator, Revolut, RingCentral, SAP's inspection lots, Spendesk, VictorOps. 679 files of rounds LM-C200 to LM-C237 are guessed as before.
+- "Hours left" or "Days late" is not added up unasked.
+
+Checks: `test_review_lmc238.cpp` and `tests/usability-lmc238.test.ts`, new. Joined with round OS (31aecd17, frontend only): full vitest in two shards (15,051 of 15,051), tsc, vite build. ctest 935 of 935, the replay of 2,673 stored answers unchanged, 679 older exports proposed as before. What each column comes to agrees with what the generator of the tickets put in (3,600 steps of the first line, 1,748 bookings under an hour). On the 937,701 events a team for every step is said after 1.3 s and added after 5.7 s (a column for every case: 3.7 s; a filter by it: 2 to 3 s). In the app at 1440 and 390 px and in the dark theme. The exports were made up here. Harness: `review-harness/round-lm-c238/round-lm-c238.tgz`.
+
+Next round (LM-C239): "Drop by attribute" still has fields of its own beside the conditions. A column for every step cannot look at the step before it (the same person as before, days since the last one). Adding one to a million events takes 2 to 3 s more than one for every case, as each event that differs by its own value is looked at again (`compared_occurrences`). A group with one name and an "otherwise" is shown as yes or no when it is changed. The words for 6 and 7 of BEWTY are from memory, no public list of them was found. Further kinds of exports, and what is named under LM-C234.
 
 Round LM-C237, the import/filter/statistics/export line after LM-C236: the process map, the filters, columns of one's own, Compare, "In short" and the report know the phases of a process.
 Tried on 2,000 claims of 14 steps in four phases, on 95,000 of them (975,853 events) and on 600 orders with start and end times. C++ and frontend.

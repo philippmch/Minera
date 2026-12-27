@@ -2,6 +2,7 @@
 import { useMemo } from "react";
 import type { FilterOptions, MinerOptions } from "../api";
 import type { AddedColumn } from "../added-columns";
+import { asCaseAttributes, asEventAttributes, type AddedColumnStat } from "../added-column-stats";
 import { holdsDates } from "../case-conditions";
 import { numericAttributes } from "../numeric-attributes";
 import { valuesAfterRenames } from "../step-names";
@@ -17,7 +18,8 @@ export function AddColumnForm({ column, filters, activities, attributes, caseAtt
   activities: readonly string[];
   attributes: readonly EventAttributeStat[];
   caseAttributes: readonly CaseAttributeStat[];
-  stats: readonly CaseAttributeStat[];
+  /** What the columns already added come to. */
+  stats: readonly AddedColumnStat[];
   resources: readonly string[];
   /** Round LM-C237: the phases of the process, which a rule can ask for. */
   phases?: readonly Phase[];
@@ -32,7 +34,7 @@ export function AddColumnForm({ column, filters, activities, attributes, caseAtt
   }, [filters, at]); // eslint-disable-line react-hooks/exhaustive-deps
   const { held, numeric, dated } = useMemo(() => {
     const named = <T extends { key: string; values: readonly { value: string; count: number }[] }>(listed: readonly T[]) => listed.map((own) => ({ ...own, values: valuesAfterRenames(own.values, filters.renameValues, own.key) }));
-    const before = new Set((base.addedColumns ?? []).map(({ name }) => name)), events = named(attributes), cases = named([...caseAttributes, ...stats.filter(({ key }) => before.has(key))]);
+    const names = new Set((base.addedColumns ?? []).map(({ name }) => name)), before = stats.filter(({ name }) => names.has(name)), events = named([...attributes, ...asEventAttributes(before)]), cases = named([...caseAttributes, ...asCaseAttributes(before)]);
     const dates = (listed: readonly { key: string; values: readonly { value: string }[] }[], level: string) => listed.filter(({ values }) => holdsDates(values.map(({ value }) => value))).map(({ key }) => level + key);
     return {
       held: filterColumns(events, cases, [...new Set(resources.map((name) => filters.renameResources?.find(([from]) => from === name)?.[1] ?? name))]),

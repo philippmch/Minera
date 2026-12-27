@@ -146,6 +146,14 @@ int main(int argc, char** argv) {
   expect("filters ask about them", number(counted, "cases") == 6 && number(mined, "trace_count") == 6, describe(counted) + "\n  " + describe(mined));
   expect("they are the cases' own attributes", has(mined, "\"Again\"") && has(mined, "\"Hours\""), describe(mined));
 
+  // Round LM-C238: a column every step has for itself: 200 steps, 60 of them orders placed.
+  const std::string kPart = R"(["step column","Part","rules","rest"],["value","begin"],["when","1","is","first","Place"])";
+  const auto steps = post("/api/own-columns", columns("[" + kPart + "," + kAgain + "]"));
+  expect("the steps of each value", has(steps, R"({"name":"Part","steps":200,"filled":200,"distinct":2,"values":[["rest",140],["begin",60]]})") &&
+         has(steps, R"("name":"Again","filled":60)"), describe(steps));
+  const auto of_steps = mine(columns("[" + kPart + "]"));
+  expect("they are the steps' own attributes", has(of_steps, R"("key": "Part", "events": 200)"), describe(of_steps));
+
   const auto refused = [&](const std::string& what, const std::string& rows) {
     const auto answer = post("/api/own-columns", columns(rows));
     expect(what, answer && answer->status == 400 && has(answer, "\"error\""), describe(answer));

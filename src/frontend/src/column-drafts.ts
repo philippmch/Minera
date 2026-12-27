@@ -15,6 +15,16 @@ export const COLUMN_CHOICES: readonly [ColumnChoice, string, string][] = [
   ["taken", "What a column says at one step", "such as who approved it"],
 ];
 
+/** Round LM-C238: the same of a column that has a value for every step, but for what a column says at one of them. */
+const STEP_EXAMPLES: Partial<Record<ColumnChoice, string>> = {
+  yes: "whether something is true of a step, such as done by a robot",
+  groups: "a name for each kind of step, such as the team of whoever did it",
+  bands: "such as small, medium and large bookings",
+  time: "from a date to the step, such as due to done",
+  number: "such as price times quantity",
+};
+export const columnChoices = (each: boolean): readonly [ColumnChoice, string, string][] => each ? COLUMN_CHOICES.flatMap(([choice, label]) => STEP_EXAMPLES[choice] ? [[choice, label, STEP_EXAMPLES[choice]!]] : []) : COLUMN_CHOICES;
+
 export interface RuleDraft { value: string; lines: ConditionDraft[][] }
 
 /** `what`: "column:" and a key, "distinct:" and a key, "times", "events", "time" or "constant". */
@@ -22,6 +32,8 @@ export interface TermDraft { sign: TermSign; what: string; step: string; which: 
 
 export interface ColumnDraft {
   name: string;
+  /** Round LM-C238: for every step instead of every case (AddedColumn.each). */
+  each: boolean;
   choice: ColumnChoice;
   rules: RuleDraft[];
   otherwise: string;
@@ -35,11 +47,11 @@ export interface ColumnDraft {
 
 export const newTerm = (sign: TermSign = "+", what = ""): TermDraft => ({ sign, what, step: "", which: "last", from: "", to: "", unit: "days", number: "" });
 
-export function newColumnDraft(choice: ColumnChoice = "yes", name = ""): ColumnDraft {
+export function newColumnDraft(choice: ColumnChoice = "yes", name = "", each = false): ColumnDraft {
   return {
-    name, choice, otherwise: choice === "yes" ? "No" : "", bandsOf: "", limits: "", key: "", step: "", first: false,
+    name, each, choice, otherwise: choice === "yes" ? "No" : "", bandsOf: "", limits: "", key: "", step: "", first: false,
     rules: [{ value: choice === "yes" ? "Yes" : "", lines: [[newDraft()]] }],
-    terms: choice === "time" ? [newTerm("+", "time")] : [newTerm(), newTerm("-")],
+    terms: choice === "time" ? [{ ...newTerm("+", "time"), ...(each ? { to: "start" } : {}) }] : [newTerm(), newTerm("-")],
   };
 }
 
@@ -86,6 +98,11 @@ function termOf(draft: TermDraft, schedule: DraftSchedule): ColumnTerm | { lacks
 
 /** The column a draft stands for, or what it still lacks (its name aside). */
 export function draftColumn(draft: ColumnDraft, schedule: DraftSchedule): { column: AddedColumn } | { lacks: string } {
+  const read = columnRead(draft, schedule);
+  return draft.each && "column" in read ? { column: { ...read.column, each: true } } : read;
+}
+
+function columnRead(draft: ColumnDraft, schedule: DraftSchedule): { column: AddedColumn } | { lacks: string } {
   const name = draft.name.trim(), { choice } = draft;
   if (choice === "taken") return draft.key ? { column: { name, kind: "taken", key: draft.key, ...(draft.step ? { step: draft.step } : {}), ...(draft.first ? { first: true } : {}) } } : { lacks: "pick the column" };
   if (choice === "bands") {
@@ -115,7 +132,7 @@ export function draftColumn(draft: ColumnDraft, schedule: DraftSchedule): { colu
       }
       if (conditions.length) when.push(conditions);
     }
-    if (!when.length) return { lacks: `say which cases are “${said}”` };
+    if (!when.length) return { lacks: `say which ${draft.each ? "steps" : "cases"} are “${said}”` };
     rules.push({ value: said, when });
   }
   return rules.length ? { column: { name, kind: "rules", rules, ...(draft.otherwise.trim() ? { otherwise: draft.otherwise.trim() } : {}) } } : { lacks: "add a group" };
@@ -129,6 +146,10 @@ const termDraft = (term: ColumnTerm): TermDraft => ({
 
 /** A column as the form shows it again. */
 export function columnDraft(column: AddedColumn): ColumnDraft {
+  return { ...draftOf(column), each: Boolean(column.each) };
+}
+
+function draftOf(column: AddedColumn): ColumnDraft {
   const { name, kind, rules = [], otherwise = "", terms = [] } = column;
   if (kind === "taken") return { ...newColumnDraft("taken", name), key: column.key ?? "", step: column.step ?? "", first: Boolean(column.first) };
   if (kind === "number") return { ...newColumnDraft(terms.length === 1 && terms[0].kind === "time" && terms[0].sign === "+" ? "time" : "number", name), terms: terms.map(termDraft) };
@@ -142,7 +163,7 @@ export function suggestedName(column: AddedColumn): string {
   const { kind, rules = [], terms = [], key = "", step } = column, bare = (own: string | undefined) => own === "org:resource" ? "Person" : bareColumn(own ?? "");
   if (kind === "taken") return step ? `${bare(key)} at ${step}` : `Last ${bare(key)}`;
   if (kind === "number") {
-    const [first, second] = terms, words = (of: CaseMoment | undefined) => of?.kind === "start" ? "Start" : of?.kind === "end" ? "End" : bareColumn(of?.name ?? "");
+    const [first, second] = terms, words = (of: CaseMoment | undefined) => column.each && of?.kind === "start" ? "Step" : of?.kind === "start" ? "Start" : of?.kind === "end" ? "End" : bareColumn(of?.name ?? "");
     if (terms.length === 1 && first.kind === "time") return `${words(first.from)} to ${words(first.to)} (${first.unitName ?? "days"})`;
     if (terms.length === 2 && first.kind === "value" && second.kind === "value") return `${bare(first.key)} ${second.sign === "-" ? "less" : second.sign === "/" ? "per" : second.sign === "*" ? "times" : "and"} ${bare(second.key)}`;
     return "";

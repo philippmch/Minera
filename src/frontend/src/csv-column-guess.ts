@@ -192,6 +192,12 @@ const SUBJECT_ABROAD = /^(?:commande|demande|reclamation|colis|retour|facture|si
  */
 const HOW_MANY = /(^|[^a-z])(?:tickets|orders|cases|sessions|instances|auftrage|falle|akten|vorgange)$|^(?:number|no|nr|num|anzahl|numero|nombre|count)[ _.-]*(?:of|de|der|d)[ _'-]|[a-z][ _-]?count$/;
 const howMany = (rows: readonly string[][], column: ColumnProfile) => HOW_MANY.test(folded(column.name).trim()) && column.distinct <= Math.min(40, column.filled * 0.3) && rows.every(row => /^\d{0,3}(?:\.0+)?$/.test((row[column.index] ?? "").trim()));
+/** Round LM-C238: what a payment was for ("Verwendungszweck" of a bank statement) comes back when the next month's rent does, and tells no case. */
+const WHAT_FOR = /^(?:verwendungszweck|payment (?:details|purpose|reference)|purpose(?: of payment)?|remittance (?:information|info)|motif(?: du paiement)?|causale|concepto|omschrijving)(?:[ _-]?\d)?$/;
+/** The day a payment counts from for the interest ("Valutadatum" beside "Buchungstag"): not when it was booked. */
+const VALUE_DATE = /valuta|wertstellung|value[ _-]?date|date de valeur|fecha valor|data valuta/;
+/** Who a payment came from or went to. */
+const PAID_WITH = /^(?:(?:beguenstigter|begunstigter|auftraggeber|empfanger|empfaenger|zahlungspflichtiger|zahlungsempfanger|zahlungsempfaenger)(?:[ ]?\/[ ]?\S+)?|name zahlungsbeteiligter|counterparty(?: name)?|payee(?: name)?|beneficiary(?: name)?|payer ?\/ ?payee)$/;
 /** An amount, a price or a count tells no case, however many different ones there are. */
 const AMOUNT_NAME = /(^|[^a-z])(amount|price|cost|value|total|sum|quantity|qty|weight|score|rating|duration|age|percent|betrag|preis|kosten|summe|menge|wert|gewicht|dauer|alter|montant|prix|importe|precio|eur|usd|gbp|chf)([^a-z]|$)/;
 /** Whether a column is named for an amount, a price or a count ("Total cost"). */
@@ -308,7 +314,8 @@ const PLANNED_HINT = /(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^
 // Round LM-C132: "Encounter Type" beside the "Form" filled in (OpenMRS).
 // Round LM-C71: a warehouse's "TRAN_TYPE" and "TRAN_DESC", a conversation's "part_type".
 // Round LM-C134: "Vorgangscode", "Bewegungsschlüssel": an office's or a laboratory's steps in numbers.
-const EVENT_KIND = /(^|[^a-z])(?:milestone|op|operation|stage|phase|step)[ _-]?(?:code|cd|desc|descr|description|name|nm|txt)$|(?:vorgangs?|schritt|ereignis|aktivitats|aktions|bewegungs|prozess|arbeitsgang|meldungs|tatigkeits)[ _-]?(?:code|schlussel|kz)$|(^|[^a-z])(history|event|action|activity|segment|part|tran|trans|transaction|txn|movement|encounter)[ _-]?(type|kind|name|code|desc|description)$|^work[ _-]?type$/;
+// Round LM-C238: "Buchungsart" of a time clock ("Kommen", "Pause Beginn"), "Buchungstext" of a bank ("KARTENZAHLUNG").
+const EVENT_KIND = /buchungs(?:art|typ|text)$|(^|[^a-z])(?:milestone|op|operation|stage|phase|step)[ _-]?(?:code|cd|desc|descr|description|name|nm|txt)$|(?:vorgangs?|schritt|ereignis|aktivitats|aktions|bewegungs|prozess|arbeitsgang|meldungs|tatigkeits)[ _-]?(?:code|schlussel|kz)$|(^|[^a-z])(history|event|action|activity|segment|part|tran|trans|transaction|txn|movement|encounter)[ _-]?(type|kind|name|code|desc|description)$|^work[ _-]?type$/;
 /** A number that says of which kind a row is ("PostHistoryTypeId", "status_id"). */
 const KIND_CODE = /(^|[^a-z])milestone[ _-]?(?:code|cd)$|(?:vorgangs?|schritt|status|ereignis|aktivitats|aktions|bewegungs|prozess|arbeitsgang|meldungs|tatigkeits)[ _-]?(?:code|schlussel|kz)$|(^|[^a-z])(type|kind|status|state|stage|step|event|action|activity|operation)([ _-]?(id|code|no|nr))?$/;
 /** A column of what a value became ("List After" beside "List Before", "New status" beside "Old status"). */
@@ -331,6 +338,8 @@ const BADGE = /^pernr$|(^|[^a-z])badge([ _-]?(id|no|nr|num|number))?$/;
 /** Round LM-C210: a public servant in Portuguese, and a computer in it and in Spanish: by its values. Round LM-C211: who waits on a table, and a computer everywhere else. */
 const SERVANT = /^servidor[a]?(?: responsavel)?$|^server(?: name)?$/;
 /** Round LM-C135: who did a step beside whom it was given to ("Completed By" beside "Assigned To"). */
+/** Round LM-C238: "User name" beside a "Hostname": who sat at the computer an alert came from, not who looked into it. */
+const AT_COMPUTER = /^(?:(?:logged[ _-]?(?:in|on)|local|affected|target)[ _-]?)?user(?:[ _-]?name)?$/;
 const GIVEN_TO = /^assign(?:ed(?:[ _-]?to)?|ee)$/, DONE_BY = /^(?:completed|done|performed|finished|executed|signed[ _-]?off|erledigt|ausgefuhrt)[ _-]?(?:by|von|durch)$/;
 const TOOK_ON = /^(?:(?:task|work[ _-]?item|activity|step|actual)[ _-]?owner|(?:claimed|accepted|taken)[ _-]?by)$/;
 /** Who did a step, rather than who a case belongs to ("create_by" beside "owner"). Round LM-C210: and "Ausgeführt von" beside the "Mitarbeiter" whose leave it is. */
@@ -533,7 +542,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C138: "TransactionDate" goes with "TransactionType" ("EffectiveDate" beside it is from when the policy holds).
     // Round LM-C139: "Aktion am" goes with "Aktion" itself, more surely than with a kind of one.
     const kinds = names.filter(name => hinted(name, EVENT_KIND)).map(name => stem(name)), ofKind = ({name}: ColumnProfile) => steps.includes(beside(name, WHEN_OF)) ? 2 : Number(kinds.includes(stem(name)));
-    const ordered = [...dates].sort((a, b) => Number(a.filled < often) - Number(b.filled < often) || Number(hinted(a.name, PLANNED_HINT)) - Number(hinted(b.name, PLANNED_HINT)) || ofKind(b) - ofKind(a) ||
+    const ordered = [...dates].sort((a, b) => Number(a.filled < often) - Number(b.filled < often) || Number(hinted(a.name, PLANNED_HINT)) - Number(hinted(b.name, PLANNED_HINT)) || Number(hinted(a.name, VALUE_DATE)) - Number(hinted(b.name, VALUE_DATE)) || ofKind(b) - ofKind(a) ||
       Number(hinted(b.name, ACTUAL_HINT)) - Number(hinted(a.name, ACTUAL_HINT)) ||
       Number(hinted(b.name, END_HINT)) - Number(hinted(a.name, END_HINT)) ||
       Number(hinted(b.name, CHANGED_HINT)) - Number(hinted(a.name, CHANGED_HINT)) ||
@@ -610,6 +619,13 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
       if (object) { guess.caseColumn = object.name; if (!columns.some(({name}) => SAP_STATUS.test(folded(name).trim()))) guess.activityColumn ??= called.name; }
     }
   }
+  // Round LM-C238: a bank statement is of those the account paid or was paid by, not of what the payments were for: "Gehalt 07/2025" was a case.
+  if (!guess.caseColumn && columns.some(column => WHAT_FOR.test(folded(column.name).trim()))) {
+    const paid = notDates().find(column => PAID_WITH.test(folded(column.name).trim()) && column.distinct > 1 && column.distinct * 1.5 <= column.filled && column.filled >= rows.length * 0.5);
+    if (paid) guess.caseColumn = paid.name;
+  }
+  // Round LM-C238: what happened to a patient, by SAP's category of the movement (admission, transfer) rather than its type, which each hospital sets.
+  if (names.some(name => /^falnr$/i.test(name.trim()))) guess.activityColumn ??= names.find(name => /^bewty$/i.test(name.trim()));
   const marks = stepMarksColumn(names, rows, guess.activityColumn);
   if (!guess.caseColumn) {
     // Repeats in runs (a case's events together) or at least repeats; the most different values among those.
@@ -1117,6 +1133,8 @@ export function doerBeside(names: readonly string[], rows: readonly string[][], 
   // Round LM-C236: whoever took the task on, rather than the group it was given to (Appian's "Task Owner" beside "Assigned To").
   const taken = who < 0 || !GIVEN_TO.test(folded(resourceColumn!).trim()) ? -1 : names.findIndex(name => TOOK_ON.test(folded(name).trim()));
   if (taken >= 0 && !Object.values(roles).includes(names[taken]) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, taken) && rows.filter(row => (row[taken] ?? "").trim()).length >= rows.length * 0.5) return names[taken];
+  const given = who < 0 || !AT_COMPUTER.test(folded(resourceColumn!).trim()) || !names.some(name => machineNamed(name)) ? -1 : names.findIndex(name => GIVEN_TO.test(folded(name).trim()));
+  if (given >= 0 && !Object.values(roles).includes(names[given]) && rows.filter(row => (row[given] ?? "").trim()).length >= rows.length * 0.3) return names[given];
   if (caseIndex < 0 || who < 0 || !caseLevelDate(rows, caseIndex, who)) return null;
   const used = new Set(Object.values(roles));
   return names.find((name, index) => {
