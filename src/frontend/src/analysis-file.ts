@@ -6,6 +6,7 @@
 import type { CsvOptions, FilterOptions, MineOptions, MinerOptions } from "./api";
 import { LOGS, type CompareChoice } from "./case-groups";
 import { readRules, type CaseRule } from "./case-rules";
+import { readPhases, type Phase } from "./phases";
 import { readTargets, type TargetSetting } from "./case-target";
 import type { TableSpec } from "./cross-table";
 import { readTables } from "./own-tables";
@@ -42,6 +43,8 @@ export interface AnalysisSetup {
   rules?: readonly CaseRule[];
   /** Round LM-C230: the tables of one's own in the report. */
   tables?: readonly TableSpec[];
+  /** Round LM-C236: the phases its steps were put into. */
+  phases?: readonly Phase[];
   /** Round LM-C112: which resources were marked as systems, or as none. */
   systems?: SystemMarks;
   /** Round LM-C118: the steps marked as an end of the process. */
@@ -127,7 +130,7 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | 
     ...(path?.startsWith(BEFORE) && said !== undefined ? { before: { path, text: said, ...(back !== undefined ? { back } : {}), ...(typeof apart.pause === "number" && apart.pause >= 0 ? { pause: apart.pause } : {}), ...(partPick ? { pick: partPick } : {}) } } : {}),
     log: value.log, dataset: text(value.dataset) ?? value.log, xesActivityAttribute: text(value.xesActivityAttribute),
     xesOptions: options<CsvOptions>(value.xesOptions), miningOptions: options<MineOptions>(value.miningOptions), filters: options<FilterOptions & MinerOptions>(value.filters) ?? null,
-    route: restorableRoute(text(value.route)), targets: readTargets(value.targets), rules: readRules(value.rules), tables: readTables(value.tables), systems: readSystemMarks(value.systems), ends: readEndMarks(value.ends), workingHours: hours, compare: readCompare(value.compare), report: words,
+    route: restorableRoute(text(value.route)), targets: readTargets(value.targets), rules: readRules(value.rules), tables: readTables(value.tables), phases: readPhases(value.phases), systems: readSystemMarks(value.systems), ends: readEndMarks(value.ends), workingHours: hours, compare: readCompare(value.compare), report: words,
   };
 }
 

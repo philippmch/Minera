@@ -9,6 +9,7 @@ import { standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./ca
 import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountPicks, amountValues, chosenAmount, otherSide, type CaseAmounts, type ChosenAmount } from "./case-amounts";
 import { breaches, brokenMostOften, brokenOverTimeSlices, ruleTables } from "./broken-rules";
 import { ruleResultSlices, type CaseRule } from "./case-rules";
+import { phaseSheets, phaseStaySlices, type Phase } from "./phases";
 import { casesOfLogSlices } from "./flat-cases";
 import { caseTargets, countTarget, MISSED, MOST_TARGETS, NO_TARGET, targetByValue, targetColumns, targetLateness, withDueTarget, type TargetSetting } from "./case-target";
 import { answersLast, askedAfterOf, asksCustomer, ownWaits } from "./asked-after";
@@ -306,6 +307,12 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   return { found, changes: () => logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }) };
 }
 
+/** Round LM-C236: how long the cases are in each phase set on Timing, apart from the rest, which is not worked out anew when the phases change. */
+export function* phaseFindingSlices({ data, traces, logSpan, working }: ReportRequest, phases: readonly Phase[]): Slices<ReportFindings["phases"]> {
+  const schedule = workingSchedule(working, dataClock(data, traces)), cases = yield* logCasesSlices(traces, data.activities.map((activity) => activity.name), logSpan?.[1] ?? null);
+  return { stays: yield* phaseStaySlices(cases.table, cases.running, cases.end, phases, schedule?.measure ?? calendarSeconds), phases, ids: cases.table.ids };
+}
+
 /** The first and last time of the cases. */
 function caseSpanOf(traces: readonly Trace[]): readonly [number, number] | null {
   let first = Infinity, last = -Infinity;
@@ -339,6 +346,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     const durations = (by: Measure) => column ? caseDurationWithStartSlices(traces, column, by) : caseDurationSlices(traces, by);
     tables.push(yield* caseDurationTableSlices(traces, yield* durations(measure), working ? yield* durations(calendarSeconds) : null, yield* caseEndWordSlices(traces, activities, findings.endings), source, findings.targetColumns));
     if (findings.standing?.length) tables.push(standingTable(findings.standing, findings.amount?.label ?? null, working));
+    if (findings.phases) tables.push(...phaseSheets(findings.phases.stays, findings.phases.ids, findings.phases.phases, working));
     if (findings.changes) tables.push(...changeTables(findings.periods, findings.changes, activities, findings.duration, working).map(sheetWithUnits));
   }
   if (sections.has("waits")) {

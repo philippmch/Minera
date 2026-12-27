@@ -11,6 +11,7 @@ import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHea
 import { CellRows, csvCell as cell, eachOnce } from "./csv-cells";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 import { guessCsvRoles, looksLikeDate } from "./csv-column-guess";
+import { shortBeside } from "./csv-said-in-short";
 import { arePages, pageStep, readPages, type PagesRead } from "./page-steps";
 import { mergedBy, stepOf, varyingSteps } from "./program-log";
 import { tableJob } from "./table-jobs";
@@ -290,6 +291,7 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   if (found) return withStepColumn(file, delimiter, names, pagesAt, found);
   const index = names.findIndex((name, at) => tellsSteps(name, rows.map((row) => (row[at] ?? "").trim()).filter(Boolean)));
   if (index < 0) { const naming = textsNaming(names, rows); return naming && await fileWithoutPersons(file, delimiter, names, naming); }
+  if (shortBeside(names, rows, index)) return null;
   // Every text decides what changes: a value may come back on the first rows only.
   const texts = new Set<string>();
   await eachPieceBy(file, textsJob, { delimiter, index }, (found) => {

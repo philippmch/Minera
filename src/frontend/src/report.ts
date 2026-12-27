@@ -12,6 +12,7 @@ import { againstWords, amountKind, amountText, amountTextOf, type AgainstPlan, t
 import { targetDoes, targetGoal, targetHead, targetHolds, targetLimit, type CaseTarget, type TargetSetting, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
 import { brokenSentences, ownApprovalSentence, ruleSentence, smallShare, type BrokenOverTime, type OftenBroken } from "./broken-rules";
 import { ruleWords, type RuleResult } from "./case-rules";
+import type { Phase, PhaseStays } from "./phases";
 import { lateSentences, type LateWhy } from "./target-late";
 import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { endsInShort, onlyTheseEndSo, slightInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
@@ -187,6 +188,8 @@ export interface ReportFindings {
   amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null; /** Round LM-C96: what went out beside what came in, and what is left. */ other?: ReturnType<typeof otherSide>; /** Round LM-C97: what was planned beside what it came to. */ plan?: AgainstPlan | null; /** Round LM-C202: "1.6% of the Quantity". */ share?: string | null; /** Round LM-C98: the case furthest from its plan. */ furthest?: { id: string; planned: number; actual: number } };
   /** Round LM-C95: the unfinished cases by the step they are at, and what waits where on an average day. */
   standing?: readonly StepStanding[];
+  /** Round LM-C236: how long cases are in each of the phases the steps were put into. */
+  phases?: { stays: PhaseStays; phases: readonly Phase[]; ids: readonly string[] } | null;
   tied?: TiedUp | null;
   /** And what the cases of each period of `work` are worth. */
   worth?: WorthOverTime | null;
@@ -808,6 +811,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     ...(f.bucketsPicture ? [{ kind: "picture" as const, ...f.bucketsPicture }] : []),
     ...targetBlocks(f),
     ...periodBlocks(f),
+    ...phaseBlocks(f),
     ...changeBlocks(f),
     ...standingBlocks(f),
   ]);
@@ -1067,6 +1071,17 @@ function howFarBlocks({ along, total }: StoppedCases): ReportBlock[] {
 }
 
 /** Round LM-C95: the unfinished cases by the step they are at. */
+function phaseBlocks({ phases: found, duration }: ReportFindings): ReportBlock[] {
+  if (!found) return [];
+  const { stays: { rows }, phases } = found, back = rows.some((row) => row.again.length), standing = rows.some((row) => row.standing.length);
+  return [
+    { kind: "subheading", text: "How long cases are in each phase" },
+    { kind: "text", small: true, text: ["A case is in a phase from its first step there until it comes to a step of another one, waiting included."] },
+    { kind: "table", columns: [{ header: "Phase" }, { header: "Cases", right: true }, { header: "Typical", right: true }, { header: "Average", right: true }, { header: "Share of the time", right: true }, ...(back ? [{ header: "Came back", right: true }] : []), ...(standing ? [{ header: "In it now", right: true }] : [])],
+      rows: rows.map((row) => [row.name, count(row.cases), row.over ? duration(row.median) : "–", row.over ? duration(row.mean) : "–", shareCell(row.share, 1), ...(back ? [row.again.length ? `${count(row.again.length)} (${shareText(row.again.length, row.cases)})` : "–"] : []), ...(standing ? [row.standing.length ? count(row.standing.length) : "–"] : [])]) },
+    ...phases.map(({ name, steps }): ReportBlock => ({ kind: "text", small: true, text: [{ b: name }, `: ${steps.slice(0, 8).join(", ")}${steps.length > 8 ? ` and ${count(steps.length - 8)} more steps` : ""}.`] })),
+  ];
+}
 function standingBlocks({ standing, amount, duration, data }: ReportFindings): ReportBlock[] {
   if (!standing?.length) return [];
   const total = standingTotal(standing), rows = standing.slice(0, ROWS), one = total.cases === 1;

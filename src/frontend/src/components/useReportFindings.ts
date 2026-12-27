@@ -5,8 +5,9 @@ import { useCompareChoice } from "../compare-choice";
 import { wholeFlatCases } from "../flat-cases";
 import { tooManySteps } from "../finding-help";
 import { shownLogName } from "../opened-log-file";
+import { usePhases } from "../phases";
 import type { ReportFindings } from "../report";
-import { firstFindingSlices, reportFindingSlices, soonFindingSlices, type ReportRequest } from "../report-findings";
+import { firstFindingSlices, phaseFindingSlices, reportFindingSlices, soonFindingSlices, type ReportRequest } from "../report-findings";
 import type { ReportPicture } from "../report-pictures";
 import { known } from "../slices";
 import { useSystemMarks } from "../system-work";
@@ -40,6 +41,7 @@ export function useReportFindings({ data, traces, ready, logSpan, filters, allCa
   // Round LM-C66: the filtered cases beside the rest, or what the Compare view was set to.
   const choice = useCompareChoice();
   const { result, overview, since, pending } = useComparison({ data, traces, ready: ready && !many, filtered, wholeId, choice, lazy: true });
-  const findings = useMemo(() => worked && !pending ? { ...worked, comparison: result, overview, since } : null, [worked, pending, result, overview, since]);
+  const phases = usePhases(name), phased = useSliced(() => ready && !many && phases.length ? phaseFindingSlices(request, phases) : known(null), [ready, data, traces, working.on && working, logSpan?.[1], phases], small, quietly);
+  const findings = useMemo(() => worked && !pending && (phased || many || !phases.length) ? { ...worked, comparison: result, overview, since, phases: phased } : null, [worked, pending, result, overview, since, phased, phases, many]);
   return { request, first: soFar && sameList(soFar.asked, asked) ? soFar.findings : first, findings };
 }

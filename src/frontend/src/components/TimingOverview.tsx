@@ -54,6 +54,9 @@ import { amountText } from "../case-amounts";
 import { standingSlices, standingTable, tiedUpSlices } from "../case-worth";
 import { useChosenAmount } from "./AmountSelect";
 import { StandingCases } from "./StandingCases";
+import { PhasesButton, PhaseTimes } from "./Phases";
+import { PHASE_FIGURE, phaseSheets, phaseStaySlices, setPhases, tablesWithPhases, usePhases } from "../phases";
+import { ownTablesOf, setOwnTables } from "../own-tables";
 import { eventsOf } from "../lean-cases";
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -62,7 +65,7 @@ const NO_DURATIONS: readonly CaseDuration[] = [], NO_WAITS: readonly WaitingStep
 /** Case durations and the steps where cases wait longest, shown on open. */
 const percentOf = (part: number, whole: number) => part / whole < 0.01 ? "<1%" : `${Math.round(part / whole * 100)}%`;
 
-export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtered = false, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths, onCompareSince, onCompareLate, onDropSteps }: {
+export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtered = false, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths, onCompareSince, onCompareLate, onDropSteps, onTable }: {
   data: MineraExport; onFilter?: (request: MapFilterRequest) => void;
   /** Round LM-C44: merge steps written in more than one way, whose times the tables below split. */
   onMergeSteps?: (groups: LookalikeSteps[]) => void;
@@ -83,6 +86,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   onCompareLate?: (target: string) => void;
   /** Round LM-C211: leave steps out of every case. */
   onDropSteps?: (names: readonly string[]) => void;
+  /** Round LM-C236: shows a figure by month on Tables. */
+  onTable?: (figure: string) => void;
 }) {
   const load = useTraces(data);
   const traces = loadedTraces(load);
@@ -133,6 +138,10 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const tied = useSliced(() => cases ? tiedUpSlices(cases.table, amount) : known(null), [cases, amount?.values], small);
   const tiedHead = tied && amount && <th title={`On an average day of the log, cases worth this much (${amount.label}) wait here: each case's own for as long as it waits`}>Tied up</th>;
   const tiedColumn = tied && amount ? { label: amount.label, tied } : undefined;
+  // Round LM-C236: the phases the steps were put into, and how long cases are in each.
+  const logName = shownLogName(data.dataset), phases = usePhases(logName), eventColumns = useMemo(() => (data.event_attributes ?? []).map(({ key }) => key), [data.event_attributes]);
+  const phaseStays = useSliced(() => cases && phases.length ? phaseStaySlices(cases.table, cases.running, cases.end, phases, measure) : known(null), [cases, phases, measure], small);
+  const phasesButton = <PhasesButton phases={phases} cases={cases} traces={traces} columns={eventColumns} onChange={(next, renamed) => { setPhases(logName, next); if (renamed.size) setOwnTables(logName, tablesWithPhases(ownTablesOf(logName), renamed)); }} />;
   const periods = useSliced(() => cases ? periodOverviewSlices(cases, clock, measure) : known(null), [cases, clock, measure], small);
   // Round LM-C102: and which part of them does so alone, where the log as a whole says nothing or blames everyone.
   // Round LM-C103: and what the cases do, or how many keep their target, that was not so before.
@@ -214,6 +223,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       yield* caseDurationTableSlices(traces, durations, calendar, ends, startSource, cases && results ? targetColumns(cases.table.ids, results) : undefined),
       ...(allSteps.length ? [stepDurationTable(allSteps, Boolean(schedule), stepWhy)] : []),
       ...(stays?.length ? [stepStayTable(stays, Boolean(schedule), tiedColumn)] : []),
+      ...(phaseStays && cases ? phaseSheets(phaseStays, cases.table.ids, phases, Boolean(schedule)) : []),
       waitTable(waitRows, Boolean(schedule), waitWhy, tiedColumn),
       ...(spans?.length ? [stepSpansTable(spans, activityNames, Boolean(schedule))] : []),
       ...(lateOutcomes?.length ? [lateOutcomeTable(lateOutcomes, activityNames)] : []),
@@ -233,6 +243,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     <div className="view-settings">
       {workingControl}
       {summary && <TargetControl settings={targetSettings} onChange={setTargets} working={schedule !== null} steps={data.activities} columns={cases?.table.columns} table={cases?.table} />}
+      {summary && !phases.length && phasesButton}
     </div>
     {!summary && <TraceLoadNote load={load} />}
     {!counted && <p className="empty-note" role="status">Counting the {count(traces.length)} cases…</p>}
@@ -251,6 +262,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}
       {results && <TargetResults results={results} columns={cases?.table.columns} duration={shown} busy={busy} onKeepLate={onFilterCases ? keepLate : undefined}
         late={late} onCompareLate={onCompareLate && ((target) => onCompareLate(target.id))} onKeepBand={onFilterCases && ((target, band) => onFilterCases(band.cases.map((index) => cases!.table.ids[index]), true, `cases ${target.due!.step ? `with “${target.due!.step}” ` : ""}${band.label}${band.label === "on the day" ? " of" : " for"} their ${target.due!.label}`))} />}
+      {cases && phaseStays && <PhaseTimes phases={phases} stays={phaseStays} cases={cases} duration={shown} working={Boolean(schedule)} busy={busy} fileBase={fileBase} onFilterCases={onFilterCases} onTable={onTable && ((phase) => onTable(PHASE_FIGURE + phase))} button={phasesButton} />}
       {cases && <WhatChanged periods={periods} changes={changes} names={activityNames} ids={cases.table.ids} duration={shown} busy={busy} onFilterCases={onFilterCases} onShowMonths={onShowMonths} onCompareSince={onCompareSince} />}
       {cases && growing && <GrowingWaits items={growing} cases={cases} names={activityNames} clock={clock} duration={shown} busy={busy} onFilterCases={onFilterCases} />}
       {cases && queues && <QueueWaits items={queues} cases={cases} names={activityNames} clock={clock} duration={shown} small={small} busy={busy} onFilterCases={onFilterCases} />}

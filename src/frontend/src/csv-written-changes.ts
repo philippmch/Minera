@@ -25,6 +25,8 @@ const both = (text: string, name: string): [string, string] | null => {
 /** "Status changed" and "Changed status" are about the status. */
 const about = (name: string) => name.replace(/^(?:changed?|updated?|set)\s+(?:the\s+)?|\s+(?:(?:was |has been )?(?:changed?|updated?|modified)|geändert|gewijzigd)$/gi, "").trim() || name;
 const FIELD = /^(?:field|feld|what|item|property|attribute|change type|type of change|action|champ|campo)(?:[ _-]?name)?$/i;
+/** Round LM-C236: a history's "Activity" beside "Open → In progress", where it says that something changed (Autodesk's issues). */
+const HAPPENED = /^(?:activity|event|entry)(?:[ _-]?(?:name|type))?$/i;
 const OPENED = /^(?:(?:new|create|open)\s+(?:issue|ticket|case|bug|task|request|record)|(?:(?:issue|ticket|case|bug|task|request|record)\s+)?(?:created|opened|submitted|reported)|angelegt|erstellt|eröffnet)$/i;
 const TYPE = /(?:^|[^a-z])(?:history|event|action)[ _-]?type(?:$|[^a-z])/i;
 
@@ -51,7 +53,8 @@ export function writtenChanges(names: readonly string[], rows: readonly string[]
     if (texts.length < Math.max(8, rows.length * 0.25)) continue;
     const type = names.findIndex((name) => TYPE.test(name));
     if (type >= 0 && type !== change && texts.filter((text) => /^%%/.test(text)).length >= texts.length * 0.6) return { kind: "percent", field: type, change, column };
-    const field = names.findIndex((name, at) => at !== change && FIELD.test(name.trim())), arrows = field < 0 ? 0 : rows.filter((row) => both((row[change] ?? "").trim(), row[field] ?? "")).length;
+    const beside = names.findIndex((name, at) => at !== change && FIELD.test(name.trim())), happened = beside >= 0 ? -1 : names.findIndex((name, at) => at !== change && HAPPENED.test(name.trim()));
+    const field = happened >= 0 && rows.every((row) => !ARROW.test((row[change] ?? "").trim()) || CHANGED.test(row[happened] ?? "")) ? happened : beside, arrows = field < 0 ? 0 : rows.filter((row) => both((row[change] ?? "").trim(), row[field] ?? "")).length;
     if (field >= 0 && arrows >= texts.length * 0.8) {
       const fields = new Map<string, number>();
       for (const row of rows) if (both((row[change] ?? "").trim(), row[field] ?? "")) fields.set((row[field] ?? "").trim(), (fields.get((row[field] ?? "").trim()) ?? 0) + 1);

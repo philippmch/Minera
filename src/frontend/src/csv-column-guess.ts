@@ -9,6 +9,7 @@ import {wentOnTo} from "./csv-first-stages";
 import {milestoneColumns} from "./csv-milestones";
 import {statusTimes} from "./csv-status-times";
 import {stepDurationColumns} from "./csv-step-duration";
+import {shortBeside} from "./csv-said-in-short";
 import {stepBeside} from "./csv-step-beside";
 import {sampleEndColumn} from "./step-durations";
 
@@ -93,7 +94,7 @@ const TRADE = new RegExp(`(?:^|[^a-z])(?:${[
   "timekeeper|investigator|detective|moderator|chemist|scientist|appraiser|actuary|merchandiser|notary",
 ].join("|")})(?:[ _-](?:name|id|nome|nombre|nom|navn|namn))?\\s*$`);
 /** Round LM-C207: an office, and what only has to do with a person: "Studio tecnico", "Driver type", "Manager approval required". */
-const NOT_THEM = /(^|[^a-z])(?:studio|servizio|ufficio|assistenza|area|reparto|settore|servicio|servico|departamento|service|bureau|supporto|soporte)[ _-](?:tecnic[oa]|technique)([^a-z]|$)|[a-z][ _-](?:types?|typ|tipo|version|visits?|required|richiest[oa]|requis[eo]?|led|ratings?)\s*$/;
+const NOT_THEM = /(^|[^a-z])(?:studio|servizio|ufficio|assistenza|area|reparto|settore|servicio|servico|departamento|service|bureau|supporto|soporte)[ _-](?:tecnic[oa]|technique)([^a-z]|$)|[a-z][ _-](?:types?|typ|tipo|version|visits?|required|richiest[oa]|requis[eo]?|led|ratings?|language|locale|time ?zone)\s*$/;
 /** Round LM-C141: who bought ("Buyer User ID" of Etsy's orders) did none of the steps; a "Buyer" alone is the purchaser. */
 const BOUGHT = /^buyer[ _-]+(?:user|name|id|username|login|e-?mail|country|note)/;
 const SAID_YES = /^(?:yes|no|true|false|y|n|ja|nein|j|nee|oui|non|s[iíì]|sim|n[ãa]o|tak|nie|ano|ne|0|1|x)$/i;
@@ -319,6 +320,7 @@ const BADGE = /^pernr$|(^|[^a-z])badge([ _-]?(id|no|nr|num|number))?$/;
 const SERVANT = /^servidor[a]?(?: responsavel)?$|^server(?: name)?$/;
 /** Round LM-C135: who did a step beside whom it was given to ("Completed By" beside "Assigned To"). */
 const GIVEN_TO = /^assign(?:ed(?:[ _-]?to)?|ee)$/, DONE_BY = /^(?:completed|done|performed|finished|executed|signed[ _-]?off|erledigt|ausgefuhrt)[ _-]?(?:by|von|durch)$/;
+const TOOK_ON = /^(?:(?:task|work[ _-]?item|activity|step|actual)[ _-]?owner|(?:claimed|accepted|taken)[ _-]?by)$/;
 /** Who did a step, rather than who a case belongs to ("create_by" beside "owner"). Round LM-C210: and "Ausgeführt von" beside the "Mitarbeiter" whose leave it is. */
 const DOER_HINT = /(^|[^a-z])by$|(^|[^a-z])(?:approver|reviewer|processor|examiner)([^a-z]|$)|edby(id)?$|perform|actor|author|updater|[a-z]{3}(?:t|en|e|d|[oa]|[ny]) (?:von|durch|par|door|por|da|przez|av|af)$/;
 /** Round LM-C139: "aktion" of "Aktion am" and of "Aktion von", what stands beside a step for when it was done and by whom. */
@@ -413,6 +415,9 @@ export function withoutOther(roles: CsvRoleColumns, names: readonly string[], ro
     const step = names.find((name, index) => index !== act && surelyStep(name) && !oldValueColumn(name) && kinds(index) > 1 && kinds(index) * 2 <= ids && !numberedValues(rows, index) && !rows.some(row => looksLikeDate(row[index] ?? "")) && !caseLevelDate(rows, act, index));
     if (step && ids >= 10 && ids <= rows.length * 0.6) { const {activityColumn: number, ...rest} = roles; return {...rest, caseColumn: number, activityColumn: step}; }
   }
+  // Round LM-C236: "Action" ("Signed") rather than the sentences under "Activity" that say the same with the names in it.
+  const said = roles.activityColumn ? names.indexOf(roles.activityColumn) : -1, short = said < 0 ? null : shortBeside(names, rows, said);
+  if (short && !Object.values(roles).includes(short)) return {...roles, activityColumn: short};
   const kept = own ? {...others, activityColumn: roles.activityColumn ?? lifecycle} : roles;
   // "Vorgang" holds what was done ("Ware eingegangen") where its few texts have no number and another column's all do
   // ("Retourennummer"), be it that few of those came back yet.
@@ -1084,6 +1089,9 @@ export function doerBeside(names: readonly string[], rows: readonly string[][], 
     const texts = (index: number) => rows.map(row => (row[index] ?? "").trim()).filter(Boolean), hand = names.findIndex(name => /^(?:operator|worker|employee|technician)(?:[ _]?name)?$/.test(folded(name).trim()));
     if (hand >= 0 && !Object.values(roles).includes(names[hand]) && !peopleValues(texts(who)) && texts(hand).length >= rows.length * 0.5 && peopleValues(texts(hand))) return names[hand];
   }
+  // Round LM-C236: whoever took the task on, rather than the group it was given to (Appian's "Task Owner" beside "Assigned To").
+  const taken = who < 0 || !GIVEN_TO.test(folded(resourceColumn!).trim()) ? -1 : names.findIndex(name => TOOK_ON.test(folded(name).trim()));
+  if (taken >= 0 && !Object.values(roles).includes(names[taken]) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, taken) && rows.filter(row => (row[taken] ?? "").trim()).length >= rows.length * 0.5) return names[taken];
   if (caseIndex < 0 || who < 0 || !caseLevelDate(rows, caseIndex, who)) return null;
   const used = new Set(Object.values(roles));
   return names.find((name, index) => {

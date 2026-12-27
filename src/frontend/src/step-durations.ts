@@ -40,6 +40,10 @@ export function startNamed(name: string): boolean {
   }
   return known;
 }
+/** Round LM-C236: when somebody took on the task of a work list ("Accepted Time" beside "Assigned Time"): the work begins there, the wait for them before it. */
+const TAKEN_ON = /^(?:task[ _-]?)?(?:accepted|claimed|taken|picked[ _-]?up)[ _-]?(?:time|date|at|on|timestamp|date[ _-]?time)$/i;
+/** Whether a column may hold when the step of its own row began. */
+export const stepStartNamed = (name: string): boolean => startNamed(name) || TAKEN_ON.test(name.trim());
 const LIFECYCLE_START = /^start$/i;
 const LIFECYCLE_COMPLETE = /^(complete|completed|end|finish|finished)$/i;
 
@@ -119,7 +123,7 @@ export function dayFirstColumn(cells: readonly string[]): boolean {
 }
 
 /** How plainly a name says start. Round LM-C101: "visit_start_datetime" goes before "visit_start_date", which leaves out the hour. */
-const plainest = (name: string) => (/start/i.test(name) ? 1e9 : 0) + (/date[ _-]?time$/i.test(name) ? 0.5 : 0);
+const plainest = (name: string) => (/start/i.test(name) ? 1e9 : TAKEN_ON.test(name.trim()) ? 1e8 : 0) + (/date[ _-]?time$/i.test(name) ? 0.5 : 0);
 
 /**
  * The start times of a log's steps, or null when it has none: start and
@@ -138,7 +142,7 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
         else if (LIFECYCLE_COMPLETE.test(event.lifecycle)) completes++;
       }
       if (event.attributes) for (const [key, value] of Object.entries(event.attributes)) {
-        if (value === null || value === "" || !startNamed(key)) continue;
+        if (value === null || value === "" || !stepStartNamed(key)) continue;
         let list = candidates.get(key);
         if (!list) candidates.set(key, list = []);
         list.push(value);
@@ -195,7 +199,7 @@ export function sampleStartColumn(names: readonly string[], rows: readonly strin
   const endDayFirst = dayFirstColumn(rows.map((row) => row[at] ?? ""));
   let best: { name: string; score: number } | null = null;
   names.forEach((name, index) => {
-    if (index === at || index === caseIndex || !startNamed(name)) return;
+    if (index === at || index === caseIndex || !stepStartNamed(name)) return;
     const cells = rows.map((row) => (row[index] ?? "").trim());
     const filled = cells.filter(Boolean).length;
     if (!filled) return;

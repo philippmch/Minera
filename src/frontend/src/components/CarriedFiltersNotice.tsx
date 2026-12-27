@@ -25,7 +25,7 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   onDismiss: () => void;
 }) {
   const offer = carriedFiltersOffer(carried, { activities, resources, columns, span, dataset, clock });
-  const same = carried.from === dataset, more = !!carried.setup && (carried.setup.targets.length > 0 || (carried.setup.rules?.length ?? 0) > 0 || carried.setup.compare !== null);
+  const same = carried.from === dataset, more = !!carried.setup && (carried.setup.targets.length > 0 || (carried.setup.rules?.length ?? 0) > 0 || (carried.setup.tables?.length ?? 0) > 0 || (carried.setup.phases?.length ?? 0) > 0 || carried.setup.compare !== null);
   // Round LM-C76: nothing to take over, only a log to compare this one with.
   const nothing = !!carried.setup && !more && !offer.phrases.length;
   // Round LM-C235: nothing but columns that were added.

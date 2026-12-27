@@ -6,7 +6,7 @@
 // step's work short of what Timing showed beside them.
 
 import { caseSpan, logStartSource } from "./attribute-breakdown";
-import { caseDurationWithStartSlices, caseSteps, parseStartTime, startNamed, type StartSource } from "./step-durations";
+import { caseDurationWithStartSlices, caseSteps, parseStartTime, stepStartNamed, type StartSource } from "./step-durations";
 import { calendarSeconds, type Measure } from "./timing-overview";
 import type { DurationStats, Trace } from "./types";
 import { durationStats, statsOfPaths } from "./working-hours";
@@ -106,7 +106,7 @@ type ColumnSource = Extract<StartSource, { kind: "column" }>;
 
 /** Round LM-C41: whether a log's event columns include one named like a step start (so the map loads its cases). */
 export function mayHaveStartColumn(keys: Iterable<string>): boolean {
-  for (const key of keys) if (startNamed(key)) return true;
+  for (const key of keys) if (stepStartNamed(key)) return true;
   return false;
 }
 
@@ -200,7 +200,7 @@ export function* startVariantDurationSlices(traces: readonly Trace[], source: Co
  */
 export function likelyStartColumn(attributes: readonly { key: string; values: readonly { value: string }[] }[]): string | null {
   for (const attribute of attributes) {
-    if (!startNamed(attribute.key) || !attribute.values.length) continue;
+    if (!stepStartNamed(attribute.key) || !attribute.values.length) continue;
     const values = attribute.values.slice(0, 20).map((entry) => entry.value);
     const read = (dayFirst: boolean) => values.filter((value) => /\d/.test(value) && /[:T]\d\d/.test(value) && Number.isFinite(parseStartTime(value, dayFirst))).length;
     if (Math.max(read(true), read(false)) >= Math.ceil(values.length * 0.8)) return attribute.key;

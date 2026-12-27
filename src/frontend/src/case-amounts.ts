@@ -491,6 +491,14 @@ export function pickAmount(pick: AmountPick): void {
   writeStored(PICKS, JSON.stringify(picks));
   for (const listener of listeners) listener();
 }
+/** Round LM-C236: the picks of a column by the name it has now, before those they were (another log may have a column of the old name). */
+export function followAmountPicks(follow: (picks: readonly AmountPick[]) => readonly AmountPick[]): void {
+  const own = amountPicks(), led = follow(own), found = led.filter((pick, at) => pick !== own[at]);
+  if (!found.length) return;
+  picks = led.flatMap((pick, at) => pick === own[at] ? [pick] : [pick, own[at]]).slice(0, 50);
+  writeStored(PICKS, JSON.stringify(picks));
+  for (const listener of listeners) listener();
+}
 export const useAmountPicks = (): readonly AmountPick[] => useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, amountPicks, amountPicks);
 
 /** The amount to add up: the one picked last of those the log has, else the one its name says; null for none. */

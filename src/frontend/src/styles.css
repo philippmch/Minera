@@ -3631,3 +3631,27 @@ a.btn-ghost { text-decoration: none; }
 .added-column { white-space: nowrap; }
 .added-columns-line { overflow-wrap: anywhere; }
 @media (max-width: 600px) { .palette-veil.add-column-veil { padding: 8px; } .confirm-dialog.add-column { max-height: calc(100dvh - 16px); padding: 14px 14px 0; } .add-column-choices { grid-template-columns: 1fr 1fr; } .add-column-choices span { display: none; } }
+
+/* Round LM-C236: the phases of a process (Phases.tsx). */
+.confirm-dialog.phases-dialog { width: min(680px, 100%); max-height: 90vh; padding-bottom: 0; display: flex; flex-direction: column; align-items: stretch; gap: 12px; overflow-y: auto; }
+.confirm-dialog.phases-dialog > h2, .confirm-dialog.phases-dialog > p { margin: 0; }
+.confirm-dialog.phases-dialog > * { flex-shrink: 0; }
+.phases-dialog > .confirm-actions { position: sticky; bottom: 0; margin: 0 -4px; padding: 12px 4px 16px; background: var(--paper-raised); }
+.phases-dialog .add-column-wrong { color: var(--copper-deep); font-weight: 600; }
+.phases-names { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.phases-names li { display: flex; align-items: center; gap: 8px; }
+.phases-names input { flex: 0 1 240px; min-width: 0; }
+.phases-names .btn-ghost { padding: 2px 8px; }
+.phases-names i, .phases-tag i, .phase-dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 2px; }
+.phase-dot { margin-right: 8px; }
+.phases-steps { list-style: none; margin: 0; padding: 0; border-block: 1px solid var(--line); max-height: 38vh; min-height: 120px; overflow-y: auto; }
+.phases-steps li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 4px; }
+.phases-steps li + li { border-top: 1px solid var(--line); }
+.phases-steps label { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; cursor: pointer; user-select: none; }
+.phases-step { overflow-wrap: anywhere; }
+.phases-tag { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 40%; }
+.phases-none { flex: none; opacity: 0.6; font-size: 0.9em; }
+.phases-put { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.phase-bar { display: flex; gap: 2px; height: 26px; margin: 8px 0 12px; }
+.phase-bar span { flex: 1 1 0; min-width: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 8px; font-size: 12px; line-height: 26px; color: #fff; box-shadow: inset 0 0 0 26px rgb(0 0 0 / 0.18); }
+.phase-from { opacity: 0.75; font-size: 0.9em; }

@@ -19,6 +19,7 @@ import { FIRST_ROWS, rowsToGuessBy } from "./csv-guess-rows";
 import {datePartsText, fileWithDateParts} from "./csv-date-parts";
 import {datevText, fileOfDatev} from "./csv-datev";
 import {fileWithOutline, outlineText} from "./csv-outline";
+import {fileWithWholeNames, splitNamesText} from "./csv-split-names";
 import {fileWithStatusesSet, statusRowsText} from "./csv-status-rows";
 import {fileWithRelativeTimes, relativeTimesText} from "./csv-relative-times";
 import {fileWithRunNumbers, runColumn, runNumbersText} from "./csv-run-numbers";
@@ -146,9 +147,12 @@ import { carrySystemMarks, NO_PERSON, setSystemMarks, systemMarksOf } from "./sy
 import { carryEndMarks, endMarksOf, followEndMarks, setEndMarks, showEndMarksOf } from "./end-marks";
 import { carryCaseRules, caseRulesOf, followRules, setCaseRules, type CaseRule } from "./case-rules";
 import { carryCaseTargets, caseTargetsOf, followTargets, setCaseTargets } from "./case-target";
-import { followTables, ownTablesOf, setOwnTables } from "./own-tables";
+import { followTables, keepLastTable, lastTable, ownTablesOf, setOwnTables } from "./own-tables";
+import { amountPicksWithColumns, choiceWithColumns, columnRenamed, renamedColumns, tablesWithColumns } from "./renamed-columns";
+import { followPhases, phasesOf, setPhases } from "./phases";
 import { downloadBlob } from "./download";
 import { compareChoice, setCompareChoice, useCompareChoice } from "./compare-choice";
+import { followAmountPicks } from "./case-amounts";
 import { CELL, pickCell, type PickedCell } from "./compared-cell";
 import { keepEarlierLog, otherLogs } from "./flat-cases";
 import { exportsBeside, exportsTogether, fileBefore, keptExports } from "./exports-together";
@@ -341,16 +345,16 @@ const madeColumns = (made: Omit<JoinedFileChoice, "file" | "roles">) => ({initia
 const keptTable = (file: File): Partial<Pick<LastLogFile, "table">> => { const joined = joinedFileChoice(file), chosen = joined && chosenColumns(undefined, joined); return chosen ? {table: {file: joined.file, chosen}} : {}; };
 const keptApart = (file: File): Partial<Pick<LastLogFile, "apart">> => { const read = stepsReadTogether(file); return read ? {apart: {file: read.apart, pick: filePick(read.apart), text: read.text, ...(read.back ? {back: read.back} : {}), ...(read.pause !== undefined ? {pause: read.pause} : {}), ...(read.roles ? {roles: read.roles} : {})}} : {}; };
 const openedWithPart = (file: File, part: FilePick, signal: AbortSignal): Promise<File | null> => openableLogFile(fileWithPick(file, part), signal).catch(() => null);
-const hasSomethingCarried = ({filters, setup}: CarriedFilters) => !setup || hasActiveFilters(filters) || hasActiveMinerOptions(filters) || setup.targets.length > 0 || (setup.rules?.length ?? 0) > 0 || (setup.tables?.length ?? 0) > 0 || setup.compare !== null;
+const hasSomethingCarried = ({filters, setup}: CarriedFilters) => !setup || hasActiveFilters(filters) || hasActiveMinerOptions(filters) || setup.targets.length > 0 || (setup.rules?.length ?? 0) > 0 || (setup.tables?.length ?? 0) > 0 || (setup.phases?.length ?? 0) > 0 || setup.compare !== null;
 /** An XES log's attributes, by which a later export of it is told (a table goes by its header). */
 const attributeNames = (analysis: MineraExport): string[] => [...new Set([...(analysis.case_attributes ?? []).map((item) => `case:${item.key}`), ...(analysis.event_attributes ?? []).map((item) => item.key)])].sort();
 /** Round LM-C76: what the latest log of the same process was set up with, for `log` (its own targets stay). */
 function carriedSetup(log: string, columns: readonly string[], steps: readonly string[]): CarriedFilters | null {
-  const own = caseTargetsOf(log).length > 0, targets = (from: string) => own ? [] : caseTargetsOf(from), ruled = caseRulesOf(log).length > 0, rules = (from: string) => ruled ? [] : caseRulesOf(from), kept = ownTablesOf(log).length > 0, tables = (from: string) => kept ? [] : ownTablesOf(from);
-  const like = {columns, steps}, found = setupLike(like, (setup) => setup.filters !== null || setup.compare !== null || targets(setup.log).length > 0 || rules(setup.log).length > 0 || tables(setup.log).length > 0);
+  const own = caseTargetsOf(log).length > 0, targets = (from: string) => own ? [] : caseTargetsOf(from), ruled = caseRulesOf(log).length > 0, rules = (from: string) => ruled ? [] : caseRulesOf(from), kept = ownTablesOf(log).length > 0, tables = (from: string) => kept ? [] : ownTablesOf(from), phased = phasesOf(log).length > 0, phases = (from: string) => phased ? [] : phasesOf(from);
+  const like = {columns, steps}, found = setupLike(like, (setup) => setup.filters !== null || setup.compare !== null || targets(setup.log).length > 0 || rules(setup.log).length > 0 || tables(setup.log).length > 0 || phases(setup.log).length > 0);
   // With nothing set up, the two can still be compared.
   if (!found) { const [other] = logsLike(like, log); return other === undefined ? null : {from: other, filters: {}, setup: {targets: [], compare: null}}; }
-  return found && {from: found.log, filters: found.filters ?? {}, setup: {targets: targets(found.log), rules: rules(found.log), tables: tables(found.log), compare: found.compare}};
+  return found && {from: found.log, filters: found.filters ?? {}, setup: {targets: targets(found.log), rules: rules(found.log), tables: tables(found.log), phases: phases(found.log), compare: found.compare}};
 }
 
 /** What the models of a big log wait for: its cases, and round NH: what stands out in them, unless a view shows the models. */
@@ -964,7 +968,7 @@ export default function App() {
       // the file it came from can have the same column names.
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
       // Round LM-C228: a log read out of a program's tables has its steps; its texts are what the issues are about.
-      const addColumns = downloaded || (workbookNote(file) ?? combinedLogOf(file))?.program ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers];
+      const addColumns = downloaded || (workbookNote(file) ?? combinedLogOf(file))?.program ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers, fileWithWholeNames];
       for (const read of [...(downloaded ? [] : [fileWithOutline, fileWithStatusesSet]), fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes, ...(downloaded ? [] : [fileWithRowZones])]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, read, sample, file.size > 1 << 16);
         if (!accepts()) return;
@@ -1256,6 +1260,7 @@ export default function App() {
     if (analysis.targets.length) setCaseTargets(analysis.dataset, analysis.targets);
     if (analysis.rules?.length) setCaseRules(analysis.dataset, analysis.rules);
     if (analysis.tables?.length) setOwnTables(analysis.dataset, analysis.tables);
+    if (analysis.phases?.length) setPhases(analysis.dataset, analysis.phases);
     if (analysis.systems && Object.keys(analysis.systems).length) setSystemMarks(analysis.dataset, analysis.systems);
     if (analysis.ends?.length) setEndMarks(analysis.dataset, analysis.ends);
     if (analysis.workingHours) setWorkingHours(analysis.workingHours);
@@ -1273,7 +1278,7 @@ export default function App() {
     try {
       downloadBlob(await analysisBlob({
         file: source.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: source.openOptions,
-        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), tables: ownTablesOf(dataset), systems: systemMarksOf(dataset), ends: endMarksOf(dataset), workingHours: workingHours(), calendar: shownCalendar(), compare: compareChoice().by === CELL ? null : compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept), ...keptZones(source.kept),
+        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), tables: ownTablesOf(dataset), phases: phasesOf(dataset), systems: systemMarksOf(dataset), ends: endMarksOf(dataset), workingHours: workingHours(), calendar: shownCalendar(), compare: compareChoice().by === CELL ? null : compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept), ...keptZones(source.kept),
         ...setupColumns(dataset),
       }), analysisFileName(base));
     } catch (cause) {
@@ -1405,6 +1410,7 @@ export default function App() {
   const putColumn = (column: AddedColumn, before?: AddedColumn) => {
     setColumnForm(null);
     const filters = appliedFilters ?? {};
+    if (before) columnRenamed(before.name, column.name);
     putFilters(before ? withColumnChanged(filters, before.name, column).filters : { ...filters, addedColumns: [...addedColumns, column] });
   };
   const columnActions = useMemo(() => source && data ? { columns: addedColumns, busy: mining, onForm: (column?: AddedColumn) => setColumnForm({ column }), onRemove: (column: AddedColumn) => putFilters(withColumnChanged(appliedFilters ?? {}, column.name, null).filters) } : null, [source, data, appliedFilters, mining]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1562,8 +1568,19 @@ export default function App() {
           if (held !== targets) setCaseTargets(name, held);
           const tables = ownTablesOf(name), led = followTables(tables, follow);
           if (led !== tables) setOwnTables(name, led);
+          const phases = phasesOf(name), phased = followPhases(phases, follow);
+          if (phased !== phases) setPhases(name, phased);
           const ends = endMarksOf(name), named = followEndMarks(ends, follow);
           if (named !== ends) setEndMarks(name, named);
+        }
+        // Round LM-C236: what is set by a column of the reader's own follows its name too.
+        const columnsNamed = renamedColumns(before.addedColumns, filters.addedColumns);
+        if (columnsNamed.size) {
+          const name = shownLogName(original.file.name), tables = ownTablesOf(name), led = tablesWithColumns(tables, columnsNamed), last = lastTable(name);
+          if (led !== tables) setOwnTables(name, led);
+          if (last) keepLastTable(name, tablesWithColumns([last], columnsNamed)[0]);
+          setCompareChoice(choiceWithColumns(compareChoice(), columnsNamed));
+          followAmountPicks((picks) => amountPicksWithColumns(picks, columnsNamed));
         }
         setFilterHistory(history => filtersApplied(history, log, before, filters, step));
         clearSourceCaches(); setData(analysis); if (!analysis) setTool("active-source");
@@ -2385,6 +2402,7 @@ export default function App() {
             if (setup?.targets.length) setCaseTargets(shownLogName(data.dataset), setup.targets);
             if (setup?.rules?.length) setCaseRules(shownLogName(data.dataset), setup.rules);
             if (setup?.tables?.length) setOwnTables(shownLogName(data.dataset), setup.tables);
+            if (setup?.phases?.length) setPhases(shownLogName(data.dataset), setup.phases);
             carrySystemMarks(carriedFilters.from, shownLogName(data.dataset)); carryEndMarks(carriedFilters.from, shownLogName(data.dataset));
             if (setup?.compare) setCompareChoice(setup.compare);
             if (!hasActiveFilters(filters) && !hasActiveMinerOptions(filters)) { setCarriedFilters(null); return; }
@@ -2430,8 +2448,8 @@ export default function App() {
         {datePartsText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{datePartsText(source.file)}</p></div>
         )}
-        {(datevText(source.file) ?? outlineText(source.file) ?? statusRowsText(source.file)) && (
-          <div className="lifecycle-steps-notice" role="status"><p>{datevText(source.file) ?? outlineText(source.file) ?? statusRowsText(source.file)}</p></div>
+        {(datevText(source.file) ?? outlineText(source.file) ?? statusRowsText(source.file) ?? splitNamesText(source.file)) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{datevText(source.file) ?? outlineText(source.file) ?? statusRowsText(source.file) ?? splitNamesText(source.file)}</p></div>
         )}
         {dittosText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{dittosText(source.file)}</p></div>
@@ -2748,7 +2766,7 @@ export default function App() {
         </main>
       )}
       {shownTab === "timing" && !crowded && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
-        logSpan={source?.nearSpan ?? source?.span} filtered={partShown} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareSince={compareSince} onCompareLate={compareLate} onDropSteps={source ? dropSteps : undefined}/>}
+        logSpan={source?.nearSpan ?? source?.span} filtered={partShown} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareSince={compareSince} onCompareLate={compareLate} onDropSteps={source ? dropSteps : undefined} onTable={(show) => { keepLastTable(shownLogName(data.dataset), { rows: "started:month", columns: null, show }); selectView("tables"); }}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && models.status === "ready" && (
         <main className="layout-log">

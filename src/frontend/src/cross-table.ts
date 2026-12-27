@@ -9,6 +9,7 @@
 // Round LM-C232: rows within rows (each region, and in it each team; cross-nest.ts), how each figure changed against the
 // period before or a year before (cross-change.ts), and the steps counted can be those of one name.
 
+import { PHASE_FIGURE, phaseStaySlices, type Phase } from "./phases";
 import type { SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountShort, amountText, type ChosenAmount } from "./case-amounts";
 import { dayWords, everyGroup, HANDS, RULES, type CaseGroup, type CaseSpans, type Grouping } from "./case-groups";
@@ -265,18 +266,22 @@ export interface TableFacts {
   targets: readonly TargetResult[];
   rules: readonly RuleResult[];
   amount: ChosenAmount | null;
+  /** Round LM-C236: the phases the steps were put into (phases.ts), and when the log ends. */
+  phases?: readonly Phase[];
+  end?: number;
 }
 
 export const GROUP_NOTE = "Of a row that is under no other it is its share of all.";
 /** Round LM-C232: what a row within another holds of it. */
 export const IN_GROUP = { id: "ofGroup", label: "Share of the row it is under" };
 /** The figures to choose from, without their values; those about a step are given one apart. */
-export function figureChoices({ targets, rules, amount }: Pick<TableFacts, "targets" | "rules" | "amount">, nested = false): { head: string; items: { id: string; label: string }[] }[] {
+export function figureChoices({ targets, rules, amount, phases = [] }: Pick<TableFacts, "targets" | "rules" | "amount" | "phases">, nested = false): { head: string; items: { id: string; label: string }[] }[] {
   return [
     { head: "Cases", items: [{ id: "cases", label: "Number of cases" }, { id: "ofRow", label: "Share of the row" }, { id: "ofColumn", label: "Share of the column" }, ...(nested ? [IN_GROUP] : [])] },
     { head: "Time", items: [{ id: "median", label: "Typical duration (half finish within)" }, { id: "mean", label: "Average duration" }, { id: "between", label: "Typical time between two steps…" },
       ...targets.map(({ target }) => ({ id: `target:${target.id}`, label: `Share ${targetInLine(target)}` }))] },
     { head: "Steps", items: [{ id: "through", label: "Share that goes through a step…" }, { id: "again", label: "Share that does a step more than once…" }, { id: "steps", label: "Steps in an average case" }] },
+    ...(phases.length ? [{ head: "Phases", items: phases.map(({ name }) => ({ id: PHASE_FIGURE + name, label: `Typical time in the phase “${name}”` })) }] : []),
     ...(rules.length ? [{ head: "Rules", items: rules.map(({ rule }) => ({ id: `rule:${ruleKey(rule)}`, label: `Share that breaks: ${ruleWords(rule)}` })) }] : []),
     ...(amount ? [{ head: "Amounts", items: [...(amount.difference ? [] : [{ id: "total", label: `${amount.label}, total` }]), { id: "each", label: `${amount.label}, average case` }] }] : []),
   ];
@@ -294,6 +299,12 @@ export function* figureSlices(facts: TableFacts, { show, step, to }: FigureSpec)
     yield* inChunks(size, (lower, upper) => { for (let index = lower; index < upper; index++) values[index] = of(index, offsets[index], offsets[index + 1]); });
     return values;
   };
+  if (show.startsWith(PHASE_FIGURE)) {
+    const { phases = [], running, end } = facts, name = show.slice(PHASE_FIGURE.length), at = phases.findIndex((phase) => phase.name === name);
+    if (at < 0 || end === undefined) return null;
+    const title = `Typical time in the phase “${name}”${hoursOnly}`;
+    return { id: show, label: title, title, how: "middle", kind: "time", values: (yield* phaseStaySlices(table, running, end, phases, measure)).values[at], note: "Of the cases that came to the phase and are no longer in it; half of them were in it for the time shown at most." };
+  }
   const kept = (met: ArrayLike<number>, counted: number) => Float64Array.from({ length: size }, (_, index) => met[index] === MET || met[index] === MISSED ? Number(met[index] === counted) : NaN);
   switch (show) {
     case "cases": return { id: show, label: "Number of cases", title: "Number of cases", how: "cases", kind: "count" };

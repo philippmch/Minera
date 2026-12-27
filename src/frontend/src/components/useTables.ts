@@ -3,7 +3,9 @@ import { caseSpanSlices, type CaseSpans, type Grouping } from "../case-groups";
 import { periodsIn, tableChange } from "../cross-change";
 import { onlySlices, stepFigureSlices, stepMask, stepSideSlices, type StepSides } from "../cross-steps";
 import { besideEachOther, crossTableSlices, figureSlices, figuresOf, tableDimensionSlices, type CrossTable, type Dimension, type TableFacts, type TableSpec } from "../cross-table";
+import { flatSpan } from "../flat-cases";
 import { tableKey } from "../own-tables";
+import { usePhases } from "../phases";
 import { known, sharedSlices, type Slices } from "../slices";
 import type { MineraExport, Trace } from "../types";
 import { useGroupings } from "./useGroupings";
@@ -15,14 +17,16 @@ const sidesOf = sharedSlices<Sides>(), stepSidesOf = sharedSlices<StepSides>();
 /** Round LM-C230: what the tables of one's own are made of, for their view and for the report; worked out once `needed`. Round LM-C231: `steps`: also what those of the steps are made of. */
 export function useTables({ data, traces, ready, filtered, wholeId, needed, steps = false }: { data: MineraExport; traces: readonly Trace[]; ready: boolean; filtered: boolean; wholeId?: string; needed: boolean; steps?: boolean }) {
   const state = useGroupings({ data, traces, ready, filtered, wholeId, needed: needed && ready, since: null });
-  const { flat, measure, groupings, running, clock, small, schedule, results, ruleResults, amountPicks } = state;
+  const { flat, measure, groupings, running, clock, small, schedule, results, ruleResults, amountPicks } = state, phases = usePhases(state.name);
+  // As Timing has it: when the log as opened ends.
+  const end = state.end ?? (flat && flatSpan(flat)?.[1]) ?? NaN;
   const sides = useSliced(() => flat && groupings && running ? sidesOf(flat, [groupings, measure, running, clock], function* () {
     const spans = yield* caseSpanSlices(flat, measure);
     return { groupings, spans, dimensions: yield* tableDimensionSlices(groupings, spans, running, clock) };
   }) : known(null), [flat, groupings, measure, running, clock], small);
   const stepSides = useSliced(() => steps && flat && groupings ? stepSidesOf(flat, [groupings, clock], () => stepSideSlices(flat, groupings, clock)) : known(null), [steps, flat, groupings, clock], small);
   const amount = flat ? chosenAmount(flat.amounts, amountPicks) : null;
-  const facts: TableFacts | null = sides && flat && running && results && ruleResults ? { table: flat, spans: sides.spans, running, measure, working: schedule !== null, targets: results, rules: ruleResults, amount } : null;
+  const facts: TableFacts | null = sides && flat && running && results && ruleResults ? { table: flat, spans: sides.spans, running, measure, working: schedule !== null, targets: results, rules: ruleResults, amount, phases, end } : null;
   return { ...state, dimensions: sides?.dimensions ?? null, stepSides, facts, amount };
 }
 export type TablesState = ReturnType<typeof useTables>;
@@ -72,5 +76,5 @@ export function* answerSlices({ facts, dimensions, stepSides = null }: Made, spe
 
 /** The tables `specs` name; null while they are worked out. With `page` as a page of the report shows them. */
 export function useCrossTables({ facts, dimensions, stepSides, measure, small, results, ruleResults, running, amount }: TablesState, specs: readonly TableSpec[], page = false): TableAnswer[] | null {
-  return useSliced(() => answerSlices({ facts, dimensions, stepSides }, specs, page), [facts?.table, facts?.spans, dimensions, stepSides, measure, results, ruleResults, running, amount?.values, amount?.label, page, specs.map(tableKey).join("\n")], small);
+  return useSliced(() => answerSlices({ facts, dimensions, stepSides }, specs, page), [facts?.table, facts?.spans, facts?.phases, facts?.end, dimensions, stepSides, measure, results, ruleResults, running, amount?.values, amount?.label, page, specs.map(tableKey).join("\n")], small);
 }
