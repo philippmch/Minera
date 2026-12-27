@@ -2,6 +2,9 @@
 // opened log (XES included) replays as a stream, events in time order.
 import { requestLogQuery, requestLogQuerySchema, type QueryCell } from "./log-query";
 import { cubeLogRoles } from "./process-cube-log";
+import { nextTurn } from "./slices";
+
+const ROWS_AN_ANSWER = 1_000_000, ROWS_A_TURN = 50_000;
 
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 
@@ -24,13 +27,20 @@ export async function openLogEventCsv(signal?: AbortSignal): Promise<File> {
     ? `${quote(roles.timestampColumn)}, ${quote(schema.event_index_column)}`
     : quote(schema.event_index_column);
   const sql = `SELECT ${select.join(", ")} FROM dataframe ORDER BY ${order}`;
-  const limit = Math.min(1000000, Math.max(1, schema.event_count + 1));
-  const result = await requestLogQuery(schema, "sqlite", sql, limit, signal, true);
-  if (result.output_truncated) throw new Error("The open log has more than 1,000,000 events; export it as CSV and replay the file instead.");
-  const lines = [header.join(",")];
-  for (const row of result.rows) lines.push(row.map(csvCell).join(","));
+  // Round ON: an answer holds up to a million rows, so a larger log comes in several.
+  const parts = [`${header.join(",")}\n`];
+  for (let from = 0; from === 0 || from < schema.event_count; from += ROWS_AN_ANSWER) {
+    const left = Math.max(1, schema.event_count - from), limit = Math.min(ROWS_AN_ANSWER, left);
+    const result = await requestLogQuery(schema, "sqlite", left > ROWS_AN_ANSWER || from ? `${sql} LIMIT ${limit} OFFSET ${from}` : sql, limit, signal, true);
+    for (let at = 0; at < result.rows.length; at += ROWS_A_TURN) {
+      if (at) { await nextTurn(); signal?.throwIfAborted(); }
+      let text = "";
+      for (const row of result.rows.slice(at, at + ROWS_A_TURN)) text += `${row.map(csvCell).join(",")}\n`;
+      parts.push(text);
+    }
+  }
   const name = (schema.dataset ?? "open log").replace(/\.(xes(\.gz)?|csv|json|jsonocel|gz)$/i, "") + " (events).csv";
-  return new File([lines.join("\n") + "\n"], name, { type: "text/csv" });
+  return new File(parts, name, { type: "text/csv" });
 }
 
 /**

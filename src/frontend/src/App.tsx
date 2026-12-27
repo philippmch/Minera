@@ -92,6 +92,7 @@ import {
 import { modelLayouts } from "./model-layouts";
 import { useModels } from "./pending-models";
 import ModelsPending from "./components/ModelsPending";
+import { KeepCommonStepsContext } from "./components/CommonStepsOffer";
 import { Sidebar, type SidebarDataset } from "./components/Sidebar";
 import { CommandPalette, paletteCommands } from "./components/CommandPalette";
 import { PageSections } from "./components/PageSections";
@@ -122,7 +123,7 @@ import { ProcessModel } from "./components/ProcessModel";
 import { hl7Note, hl7NoteText } from "./hl7-log";
 import { programLogBy, programLogNote, programLogNoteText, caseWord } from "./program-log";
 import { isObjectCentricFile, jsonPickFile, jsonTableNote, jsonTableNoteText } from "./json-table";
-import { mendedNote, mendedTable, MendedTable, mendedText, orMended, tableFaults, TOO_MANY_VALUES, tooManyValuesMessage } from "./csv-mended";
+import { fileMended, mendedNote, MendedTable, mendedText, orMended, TOO_MANY_VALUES, tooManyValuesMessage } from "./csv-mended";
 import { processPick } from "./program-logs";
 import { filePick, fileWithPick, type FilePick, keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
@@ -909,8 +910,7 @@ export default function App() {
         if (!accepts()) return;
       }
       // Round LM-C86: rows broken by a comma or a line break in a text without quotes, and other ways of writing a table.
-      const faults = sample === null || miningOptions?.miningInputFormat === "table" ? null : tableFaults(file.name, sample, file.size > 1 << 16);
-      const rejoined = faults && await mendedTable(file, faults, controller.signal);
+      const rejoined = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, fileMended, sample, file.size > 1 << 16);
       if (!accepts()) return;
       if (rejoined) {
         file = opened = keepLeftOutColumns(file, rejoined);
@@ -1576,6 +1576,8 @@ export default function App() {
     const {keepActivities, removeActivities = [], ...others} = appliedFilters ?? {};
     putFilters({...others, ...(keepActivities ? {keepActivities: keepActivities.filter((name) => !names.includes(name))} : {}), removeActivities: [...new Set([...removeActivities, ...names])]});
   };
+  // Round ON: where a log has too many different steps for a model.
+  const keepCommonSteps = source && data ? { keep: (count: number) => putFilters({...(appliedFilters ?? {}), maxActivities: count, topActivitiesAttributeKey: undefined}), busy: mining } : null;
   // Round LM-C45: the cases a resource worked on, kept or left out from its row on the Resources view: through the
   // attribute filter on the resource (beside other resources kept there), or by id when that filter holds another column.
   const keepResource = (name: string, keep: boolean) => {
@@ -2040,14 +2042,14 @@ export default function App() {
         </div>
         {/* A render error in the view or tool stays inside it: App keeps the open data, and another route clears it. */}
         <ErrorBoundary scope="view" resetKey={routeTarget}>
-          <OpenCaseContext.Provider value={openCase}>
+          <KeepCommonStepsContext.Provider value={keepCommonSteps}><OpenCaseContext.Provider value={openCase}>
             <ShowCaseOnChartContext.Provider value={showOnChart}>
               <CaseLead data={data}>
                 {header}
                 {content}
               </CaseLead>
             </ShowCaseOnChartContext.Provider>
-          </OpenCaseContext.Provider>
+          </OpenCaseContext.Provider></KeepCommonStepsContext.Provider>
         </ErrorBoundary>
       </div>
       {palette}

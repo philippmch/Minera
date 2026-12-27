@@ -124,6 +124,10 @@ struct ProfileClusteringOptions {
   // value in every case, such as a CSV's ticket number), which would
   // otherwise split the cases into bands of their numbers. Off by default.
   bool skip_identifiers = false;
+  // Reference engine only (request profile_common_features=N): where there
+  // are thousands of features, or too many for the memory budget, the N "@value"
+  // ones most cases have are compared (LogToFeaturesOptions::common_features).
+  std::size_t common_features = 0;
   // Reference engine only: LogToFeaturesOptions::memory_budget (0: any).
   std::uint64_t memory_budget = 0;
 };
@@ -244,6 +248,7 @@ struct ProfileClusteringFeatures {
   std::vector<std::string> identifiers;
   std::vector<std::string> gapped;
   std::size_t extracted = 0;
+  std::size_t rarer = 0;  // left out for common_features
 };
 
 // Round MM: the last feature table of one log, for asking again with another

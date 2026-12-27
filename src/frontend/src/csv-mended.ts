@@ -67,24 +67,33 @@ function columnsOf(rows: readonly string[][], width: number): Column[] {
   });
 }
 
+/** How well a value fits a column; `joined`: one put together from several cells. */
+function fit(value: string, column: Column, joined: boolean): number {
+  if (!value) return 0;
+  if (column.kind === "date") return looksLikeDate(value) ? 1 : -3;
+  if (column.kind === "number") return NUMBER.test(value) ? 1 : -3;
+  if (column.values.has(value)) return column.kind === "few" ? 2 : 1;
+  if (column.kind === "few") return -1;
+  // Dates and numbers are not among the texts of a column of words.
+  return !joined && (NUMBER.test(value) || looksLikeDate(value)) ? -1 : 0;
+}
+
 /** Where in a row with `extra` cells too many they belong together: the first of the cells to join. */
 function joinAt(cells: readonly string[], extra: number, columns: readonly Column[], delimiter: string): number {
-  let best = 0, most = -Infinity;
-  for (let at = 0; at < columns.length; at++) {
-    let score = columns[at].length / 1000;
-    for (const [index, column] of columns.entries()) {
-      const value = (index < at ? cells[index] : index > at ? cells[index + extra] : cells.slice(at, at + extra + 1).join(delimiter)).trim();
-      if (!value) continue;
-      const fits = column.kind === "date" ? looksLikeDate(value) : column.kind === "number" ? NUMBER.test(value) : column.values.has(value);
-      if (column.kind === "date" || column.kind === "number") score += fits ? 1 : -3;
-      else if (column.kind === "few") score += fits ? 2 : -1;
-      else if (fits) score += 1;
-      // Dates and numbers are not among the texts of a column of words.
-      else if (index !== at && (NUMBER.test(value) || looksLikeDate(value))) score -= 1;
-    }
+  // Round ON: a cell stands under its own column before the joined ones and `extra` further on after them, wherever they
+  // are, so each is looked at twice and not once for every place (14 columns: 4 s for 167,000 rows).
+  const width = columns.length, trimmed = cells.map((cell) => cell.trim());
+  let after = 0, before = 0, best = 0, most = -Infinity;
+  const behind = columns.map((column, at) => at === 0 ? 0 : fit(trimmed[at + extra], column, false));
+  for (const score of behind) after += score;
+  for (let at = 0; at < width; at++) {
+    after -= behind[at];
+    let score = before + after + fit(cells.slice(at, at + extra + 1).join(delimiter).trim(), columns[at], true);
     // "Smith, Anna": a blank after the separator is a sentence's; "call,1,open" has none.
     for (let next = at + 1; next <= at + extra; next++) if (/^\s/.test(cells[next])) score += 1.5;
+    score += columns[at].length / 1000;
     if (score > most) { most = score; best = at; }
+    if (at < width - 1) before += fit(trimmed[at], columns[at], false);
   }
   return best;
 }
@@ -204,6 +213,12 @@ export async function mendedTable(file: File, faults?: TableFaults, signal?: Abo
   const result = new File(parts, file.name, { type: file.type || "text/csv", lastModified: file.lastModified });
   if (rows || lines) notes.set(result, { rows, delimiter, lines, columns: [...joined].sort((a, b) => b[1] - a[1]).map(([at]) => names[at].trim()) });
   return result;
+}
+
+/** The table put together again where its start shows that it needs it. */
+export async function fileMended(file: File, sample: string, truncated: boolean): Promise<File | null> {
+  const faults = tableFaults(file.name, sample, truncated);
+  return faults && mendedTable(file, faults);
 }
 
 /** The server's refusal of a row with too many values. */

@@ -51,15 +51,12 @@ describe("the process map of a log of very many steps", () => {
     activities: Array.from({ length: steps }, (_, id) => ({ name: `s${id}`, count: 1 + (id % 7), start_count: 1, end_count: 1 })),
     edges: [], variants: Array.from({ length: steps }, (_, id) => ({ activities: [id], count: 1 + (id % 7) })),
   }) as unknown as MineraExport;
-  it("opens with about 300 of them", () => {
-    for (const steps of [401, 600, 2000, 9999]) {
-      const { shown } = activitiesAtDetail(log(steps), defaultActivityDetail(log(steps)));
-      expect(shown).toBeGreaterThan(250);
-      expect(shown).toBeLessThanOrEqual(300);
-    }
+  // Round ON: 50 instead of 300, and from 100 steps on instead of 400.
+  it("opens with the 50 most common ones", () => {
+    for (const steps of [101, 401, 600, 2000, 9999]) expect(activitiesAtDetail(log(steps), defaultActivityDetail(log(steps))).shown).toBe(50);
   });
-  it("shows every step of a log of up to 400", () => {
-    expect(defaultActivityDetail(log(400))).toBe(100);
+  it("shows every step of a log of up to 100", () => {
+    expect(defaultActivityDetail(log(100))).toBe(100);
     expect(defaultActivityDetail(log(3))).toBe(100);
   });
 });

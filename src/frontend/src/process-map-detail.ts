@@ -106,11 +106,13 @@ export function activitiesAtDetail(data: MineraExport, percent: number, by: "eve
   const { steps, from, count, size: highest, cases: withStep } = variantSteps(data.variants), size = Math.max(highest, total);
   const cases = (id: number) => by === "cases" ? withStep[id] ?? 0 : 0;
   const order = data.activities.map((_, id) => id).sort((a, b) => cases(b) - cases(a) || data.activities[b].count - data.activities[a].count || a - b);
-  const kept = new Uint8Array(size), hidden = new Set(order.slice(keep));
-  for (const id of order.slice(0, keep)) kept[id] = 1;
+  // Round ON: a shown activity's place among them, 0 for a hidden one: the table of the edges below is as wide as what is
+  // shown, not as the log (1,500 steps: 9 MB written anew for each of the 40 maps a report's page tries).
+  const kept = new Int32Array(size), hidden = new Set(order.slice(keep));
+  order.slice(0, keep).forEach((id, place) => { kept[id] = place + 1; });
   const starts = new Float64Array(size), ends = new Float64Array(size), edges: {source: number; target: number; count: number}[] = [];
   // Which of the edges runs from one step to another, counted from one: a table for all but a log of very many steps.
-  const known = size <= 2048 ? new Int32Array(size * size) : new Map<number, number>();
+  const wide = keep + 1, known = wide <= 2048 ? new Int32Array(wide * wide) : new Map<number, number>();
   const edgeAt = (key: number) => (known instanceof Map ? known.get(key) : known[key]) ?? 0;
   for (let variant = 0; variant < count.length; variant += 1) {
     let last = -1;
@@ -119,7 +121,7 @@ export function activitiesAtDetail(data: MineraExport, percent: number, by: "eve
       if (!kept[id]) continue;
       if (last < 0) starts[id] += count[variant];
       else {
-        const key = last * size + id, edge = edgeAt(key);
+        const key = kept[last] * wide + kept[id], edge = edgeAt(key);
         if (edge) edges[edge - 1].count += count[variant];
         else {
           edges.push({source: last, target: id, count: count[variant]});
@@ -137,7 +139,7 @@ export function activitiesAtDetail(data: MineraExport, percent: number, by: "eve
       activities: data.activities.map((activity, id) => ({...activity, start_count: starts[id], end_count: ends[id]})),
       edges,
       ...(data.performance ? {performance: {...data.performance, edges: data.performance.edges.filter((edge) => {
-        const shown = edgeAt(edge.source * size + edge.target);
+        const shown = kept[edge.source] && kept[edge.target] ? edgeAt(kept[edge.source] * wide + kept[edge.target]) : 0;
         return shown > 0 && edges[shown - 1].count === before.get(edgeKey(edge.source, edge.target));
       })}} : {}),
     },
@@ -146,13 +148,43 @@ export function activitiesAtDetail(data: MineraExport, percent: number, by: "eve
 }
 
 /**
- * The share of the activities a map opens with: all of them up to 400, above that about 300, the most frequent ones.
+ * The share of the activities a map opens with: all of them up to 100, above that the 50 most frequent ones.
  * Round OG: a column of remarks taken for the step made a map of 2,000 boxes nobody can read, and the page stood still
- * for 26 seconds. The slider still goes to all of them.
+ * for 26 seconds. Round ON: nobody read the 300 boxes it opened with after that either. The slider still goes to all.
  */
 export function defaultActivityDetail(data: MineraExport): number {
   const total = data.activities.length;
-  return total <= 400 ? 100 : Math.max(1, Math.floor(30_000 / total));
+  return total <= 100 ? 100 : 5_000 / total;
+}
+
+/** From here on (variants) the walks over them are worth shortening. */
+const MANY_VARIANTS = 5_000;
+
+/**
+ * Round ON: the log's variants through the `most` steps most cases have, those that are the same without the others
+ * taken together: what `activitiesAtDetail` by cases and the layout find for that many steps or fewer comes from them as
+ * well. A page's map is tried with one step fewer until it fits, and each try walked through 87,000 variants of the log.
+ */
+export function withCommonVariants(data: MineraExport, most: number): MineraExport {
+  if (data.variants.length < MANY_VARIANTS) return data;
+  const { steps, from, count, size, cases } = variantSteps(data.variants), shown = new Uint16Array(Math.max(size, data.activities.length));
+  data.activities.map((_, id) => id)
+    .sort((a, b) => (cases[b] ?? 0) - (cases[a] ?? 0) || data.activities[b].count - data.activities[a].count || a - b)
+    .slice(0, most).forEach((id, place) => { shown[id] = place + 1; });
+  const merged = new Map<string, MineraExport["variants"][number]>();
+  for (let variant = 0; variant < count.length; variant += 1) {
+    const activities: number[] = [];
+    let key = "";
+    for (let at = from[variant]; at < from[variant + 1]; at += 1) {
+      const id = steps[at];
+      if (shown[id]) { activities.push(id); key += String.fromCharCode(shown[id]); }
+    }
+    if (!key) continue;
+    const same = merged.get(key);
+    if (same) same.count += count[variant];
+    else merged.set(key, { ...data.variants[variant], activities, count: count[variant] });
+  }
+  return { ...data, variants: [...merged.values()] };
 }
 
 /** A picked variant's steps as the map draws its cases: through the shown activities only. */

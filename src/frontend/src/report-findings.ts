@@ -35,7 +35,7 @@ import { amountPerQuantity, numberStandOutTable } from "./numbers-by-value";
 import { stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
 import { repeatedSteps, reportMapNote } from "./report";
-import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withPaths } from "./process-map-detail";
+import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withCommonVariants, withPaths } from "./process-map-detail";
 import { bucketsPicture, workPicture, type ReportPicture } from "./report-pictures";
 import { oneOwnerLog, ownerEndSlices } from "./owner-cases";
 import { resourceWorkSlices } from "./resource-work";
@@ -406,9 +406,9 @@ function pagePaths(data: MineraExport, all: boolean): { shown: Set<string>; tota
  * rows where that keeps more of them (a permit's map ended at its reviews, without the decision).
  */
 export function pageMap(data: MineraExport, build: (data: MineraExport, hidden?: ReadonlySet<number>, gapY?: number) => GraphLayout = computeLayout): { layout: GraphLayout; note: string | null } {
-  const total = data.activities.length;
+  const total = data.activities.length, common = total > 40 ? withCommonVariants(data, 40) : data;
   for (let steps = Math.min(total, 40); ; steps--) {
-    const activities = activitiesAtDetail(data, (100 * steps) / total, "cases"), fits = ({ fit }: GraphLayout) => fit.w <= PAGE_MAP.width && fit.h <= PAGE_MAP.height;
+    const activities = activitiesAtDetail(common, (100 * steps) / total, "cases"), fits = ({ fit }: GraphLayout) => fit.w <= PAGE_MAP.width && fit.h <= PAGE_MAP.height;
     for (const all of steps === total ? [true, false] : [false]) {
       const paths = pagePaths(activities.data, all), drawn = withPaths(activities.data, paths.shown), wide = build(drawn, activities.hidden);
       const layout = fits(wide) || wide.fit.w > PAGE_MAP.width ? wide : build(drawn, activities.hidden, PAGE_GAP);

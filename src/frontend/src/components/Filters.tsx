@@ -2184,6 +2184,7 @@ export function Filters({
     if (seed.variantMinCoverage !== undefined) setVariantMinCoverage(seed.variantMinCoverage);
     if (seed.variantMaxCoverage !== undefined) setVariantMaxCoverage(seed.variantMaxCoverage);
     if (seed.variantPercentage !== undefined) setVariantPercentage(seed.variantPercentage);
+    if (seed.maxActivities !== undefined) setMaxActivities(seed.maxActivities);
     if (seed.startActivities !== undefined) { setStartActivities(seed.startActivities); setStartActivitiesPositive(seed.startActivitiesPositive ?? true); }
     if (seed.endActivities !== undefined) { setEndActivities(seed.endActivities); setEndActivitiesPositive(seed.endActivitiesPositive ?? true); }
     if (seed.succession) {

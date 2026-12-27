@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { loadModels, TOO_MANY_STEPS_HELP, tooManyStepsText, useModelsLoad } from "../pending-models";
 import type { MineraExport } from "../types";
+import { CommonStepsOffer } from "./CommonStepsOffer";
 
 /** Stands in for a big log's models while they are being worked out, or where they could not be. */
 export default function ModelsPending({ data }: { data: MineraExport }) {
@@ -13,6 +14,7 @@ export default function ModelsPending({ data }: { data: MineraExport }) {
       <div className="panel-head"><h2>Too many different steps for a model</h2></div>
       <p role="alert">{tooManyStepsText(load.error)}</p>
       <p>{TOO_MANY_STEPS_HELP} The other views are not affected.</p>
+      <CommonStepsOffer data={data} />
     </section>
   );
   return (

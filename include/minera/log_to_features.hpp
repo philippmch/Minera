@@ -79,6 +79,13 @@ struct LogToFeaturesOptions {
   // the log cannot be read in blocks, would take more.
   std::uint64_t memory_budget = 0;
   std::string over_budget = "log_to_features: memory bound exceeded";
+  // Round ON, with numbers_only: where there are more than most_features
+  // features, or they would take more than the budget, only this many of the
+  // "@value" ones are kept, those most cases have (0: all of them always). A
+  // log of 1,500 different steps has 40,000 ways from one to the next, nearly
+  // all of them in a handful of its cases.
+  std::size_t common_features = 0;
+  std::size_t most_features = 2'000;
   bool enable_times_from_first_occurrence = false;
   bool enable_times_from_last_occurrence = false;
   bool enable_direct_paths_times_last_occ = false;
@@ -159,6 +166,7 @@ struct LogToFeaturesResult {
   std::vector<std::vector<std::vector<double>>> event_rows;
   std::vector<std::vector<LogToFeaturesCell>> trace_rows;
   std::vector<std::vector<double>> trace_numbers;  // with numbers_only
+  std::size_t rarer_left_out = 0;                  // with common_features
   std::vector<TemporalFeatureRow> temporal_rows;
 };
 

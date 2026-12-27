@@ -2,6 +2,8 @@ import { RawJsonDetails } from "./RawJsonDetails";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { WORKFLOW_VARIANTS, APP_IMF_NOISE, appWorkflowForm, plainDiscoveryError, workflowRunLabel, completeWorkflowDiscovery, completeWorkflowDiscoveryBlob, runWorkflowDiscovery, workflowModelFile, workflowNet, workflowReplayKey, workflowReportBlob, type WorkflowFamily, type WorkflowVariant, type WorkflowForm, type WorkflowRun } from "../workflow-discovery";
 import type { MineraExport } from "../types";
+import { TOO_MANY_STEPS_HELP } from "../pending-models";
+import { CommonStepsOffer } from "./CommonStepsOffer";
 import { requestLogQuerySchema, downloadQueryBlob, type LogQuerySchema } from "../log-query";
 import { ocelPreparedCsv } from "../ocel-preparation";
 import { nativeJson } from "../native-json";
@@ -40,7 +42,7 @@ export function WorkflowDiscovery({ family, variant, data, available, mining, on
  // Results first; the discovery settings (variant, fields, thresholds) fold below them, open only when no
  // log source can be mined.
  return <>
-  {pending&&<p role="status">Discovering… <button className="btn-ghost" onClick={()=>{request.current?.abort();request.current=null;setPending(false);}}>Cancel discovery request</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}
+  {pending&&<p role="status">Discovering… <button className="btn-ghost" onClick={()=>{request.current?.abort();request.current=null;setPending(false);}}>Cancel discovery request</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}{error?.includes(TOO_MANY_STEPS_HELP)&&<CommonStepsOffer data={data}/>}
   {run&&!pending&&run.value.variant!==form.variant&&<StaleRunNotice family={family} shown={run.value.variant} selected={form.variant} canDiscover={!!schema&&!mining} onDiscover={()=>void start()}/>}
   {run&&<WorkflowInspection key={sequence.current} run={run} label={runLabel} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout}/>}
   {!run&&!pending&&(savedView!==undefined?savedView&&<SavedNotice family={family} selected={form.variant} canDiscover={available} failed={error!==null}>{savedView}</SavedNotice>:<SavedWorkflow family={family} data={data}/>)}

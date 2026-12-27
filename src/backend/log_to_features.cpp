@@ -3239,6 +3239,32 @@ LogToFeaturesResult read_features(const EventLog& source, const LogToFeaturesOpt
   return out;
 }
 
+// Which features stay when only `most` of the "@value" ones do: those most
+// cases have, the first of equals. An attribute's number always stays.
+std::vector<char> common_features(const std::vector<std::string>& names, const std::vector<std::size_t>& cases,
+                                  std::size_t most) {
+  std::vector<char> kept(names.size(), 1);
+  std::vector<std::size_t> order;
+  for (std::size_t i = 0; i < names.size(); ++i)
+    if (names[i].find('@') != std::string::npos) order.push_back(i);
+  std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return cases[a] > cases[b]; });
+  for (std::size_t i = most; i < order.size(); ++i) kept[order[i]] = 0;
+  return kept;
+}
+
+// Takes out the names that are not kept; how many there were.
+std::size_t keep_names(std::vector<std::string>& names, const std::vector<char>& kept) {
+  std::size_t to = 0;
+  for (std::size_t i = 0; i < names.size(); ++i)
+    if (kept[i]) {
+      if (to != i) names[to] = std::move(names[i]);
+      ++to;
+    }
+  const auto gone = names.size() - to;
+  names.resize(to);
+  return gone;
+}
+
 // Round NQ: a case profile of a log with frame columns, its frame read a
 // block of cases at a time on up to four threads: the attributes are inferred
 // from what each block tells of its columns, then the blocks' cases are read
@@ -3297,6 +3323,7 @@ class BlockFeatures {
   }
 
  private:
+  static constexpr std::size_t kGone = std::numeric_limits<std::size_t>::max();
   static constexpr std::size_t kMostCases = 4096;  // a block of more would share its work among threads
 
   // What the cells of a column are in a block, as frame_set_numeric tells
@@ -3508,6 +3535,26 @@ class BlockFeatures {
     }
   }
 
+  // One block's features. With common_features each case keeps only those it
+  // has: of tens of thousands, a few dozen.
+  struct Part : LogToFeaturesResult {
+    std::vector<std::vector<std::pair<std::uint32_t, double>>> held;
+    std::vector<std::size_t> cases;  // that have each feature
+    void hold() {
+      cases.assign(feature_names.size(), 0);
+      held.resize(trace_numbers.size());
+      for (std::size_t t = 0; t < trace_numbers.size(); ++t) {
+        auto& row = trace_numbers[t];
+        for (std::size_t i = 0; i < row.size(); ++i)
+          if (row[i] != 0.0) {
+            held[t].emplace_back(static_cast<std::uint32_t>(i), row[i]);
+            ++cases[i];
+          }
+        std::vector<double>().swap(row);
+      }
+    }
+  };
+
   // Every block's features, their names put together kind by kind.
   std::optional<LogToFeaturesResult> joined(const ProfileAttributes& given) const {
     const auto blocks = starts_.size() - 1;
@@ -3516,11 +3563,12 @@ class BlockFeatures {
     keys.insert(options_.activity_key);
     auto options = options_;
     options.let_go = {};
-    std::vector<LogToFeaturesResult> parts(blocks);
+    std::vector<Part> parts(blocks);
     std::vector<std::vector<std::size_t>> ends(blocks);
     over_blocks([&](std::size_t b) {
       const auto frame = block(starts_[b], starts_[b + 1], &keys);
-      parts[b] = read_features(frame, options, &given, &ends[b]);
+      static_cast<LogToFeaturesResult&>(parts[b]) = read_features(frame, options, &given, &ends[b]);
+      if (options_.common_features) parts[b].hold();
     });
     // Each kind's names are sorted, except for the numbers' own, which are
     // the same in every block.
@@ -3558,14 +3606,36 @@ class BlockFeatures {
     // Two kinds may share a name; the whole log's reading knows which counts.
     if (std::set<std::string_view>(out.feature_names.begin(), out.feature_names.end()).size() != out.feature_names.size())
       return std::nullopt;
-    const auto width = out.feature_names.size();
-    if (options_.memory_budget && width * sizeof(double) * log_.traces.size() > options_.memory_budget)
-      throw std::invalid_argument(options_.over_budget);
+    auto width = out.feature_names.size();
+    const auto over = [&] {
+      return options_.memory_budget && width * sizeof(double) * log_.traces.size() > options_.memory_budget;
+    };
+    std::vector<char> kept(width, 1);
+    if (options_.common_features && (width > options_.most_features || over())) {
+      std::vector<std::size_t> cases(width, 0);
+      for (std::size_t b = 0; b < blocks; ++b)
+        for (std::size_t i = 0; i < place[b].size(); ++i) cases[place[b][i]] += parts[b].cases[i];
+      kept = common_features(out.feature_names, cases, options_.common_features);
+      out.rarer_left_out = keep_names(out.feature_names, kept);
+      width = out.feature_names.size();
+      std::vector<std::size_t> moved(kept.size(), kGone);
+      for (std::size_t i = 0, to = 0; i < kept.size(); ++i)
+        if (kept[i]) moved[i] = to++;
+      for (auto& own : place)
+        for (auto& at : own) at = moved[at];
+    }
+    if (over()) throw std::invalid_argument(options_.over_budget);
     out.trace_numbers.resize(log_.traces.size());
     over_blocks([&](std::size_t b) {
       for (std::size_t t = starts_[b]; t < starts_[b + 1]; ++t) {
-        auto& own = parts[b].trace_numbers[t - starts_[b]];
         std::vector<double> row(width, 0.0);
+        if (options_.common_features) {
+          for (const auto& [i, value] : parts[b].held[t - starts_[b]])
+            if (place[b][i] != kGone) row[place[b][i]] = value;
+          out.trace_numbers[t] = std::move(row);
+          continue;
+        }
+        auto& own = parts[b].trace_numbers[t - starts_[b]];
         for (std::size_t i = 0; i < own.size(); ++i) row[place[b][i]] = own[i];
         std::vector<double>().swap(own);
         out.trace_numbers[t] = std::move(row);
@@ -3610,7 +3680,24 @@ LogToFeaturesResult log_to_features(const EventLog& source, const LogToFeaturesO
         options.memory_budget)
       throw std::invalid_argument(options.over_budget);
   }
-  return read_features(source, options);
+  auto result = read_features(source, options);
+  const auto width = result.feature_names.size();
+  if (options.common_features && options.numbers_only && options.variant == LogToFeaturesVariant::TRACE_BASED &&
+      width > options.most_features) {
+    std::vector<std::size_t> cases(width, 0);
+    for (const auto& row : result.trace_numbers)
+      for (std::size_t i = 0; i < row.size(); ++i) cases[i] += row[i] != 0.0;
+    const auto kept = common_features(result.feature_names, cases, options.common_features);
+    result.rarer_left_out = keep_names(result.feature_names, kept);
+    for (auto& row : result.trace_numbers) {
+      std::size_t to = 0;
+      for (std::size_t i = 0; i < row.size(); ++i)
+        if (kept[i]) row[to++] = row[i];
+      row.resize(to);
+      row.shrink_to_fit();
+    }
+  }
+  return result;
 }
 
 }  // namespace minera

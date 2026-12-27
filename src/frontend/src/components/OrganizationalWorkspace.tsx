@@ -145,6 +145,9 @@ function OrganizationalField({control, value, onChange}: {control: Organizationa
 }
 /** What to do about a refusal that names a server parameter. */
 export function organizationalErrorText(message: string): string {
+  // Round ON: a field the log lacks (the resource, where it names nobody) was a bare "KeyError: 'resource'".
+  const missing = /^KeyError: ['"](.*)['"]$/.exec(message.trim());
+  if (missing) return `This log has no “${missing[1]}” field. Name the field to use in the form above${/^(org:)?resource$/.test(missing[1]) ? ", if one says who did the work" : ""}.`;
   if (/resource_profiles_activity: required for selected metric/.test(message))
     return 'This metric is about one activity: enter its name under "Profile activity" and run again.';
   return message;

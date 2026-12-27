@@ -198,11 +198,11 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   const unfinished = shown.map((_, group) => early[group] || inOrder && (running[group] >= UNFINISHED * cases[group] && running[group] > 0 || coming[group] > 0 && coming[group] >= TO_COME * cases[group]));
   const finished = (values: ArrayLike<number>) => { let sum = values[every]; for (let group = 0; group < every; group++) if (unfinished[group]) sum -= values[group]; return sum; };
   const finishedTimed = finished(timed);
-  const against = (group: number, sum: ArrayLike<number>, squares: ArrayLike<number>) => {
-    const own = unfinished[group] ? 0 : 1, others = finishedTimed - own * timed[group], rest = finished(sum) - own * sum[group];
+  const against = (group: number, sum: ArrayLike<number>, squares: ArrayLike<number>, over = finished(sum), overSquares = finished(squares)) => {
+    const own = unfinished[group] ? 0 : 1, others = finishedTimed - own * timed[group], rest = over - own * sum[group];
     return {
       gap: timed[group] && others ? sum[group] / timed[group] - rest / others : NaN,
-      apart: own === 1 && meansDiffer(sum[group], squares[group], timed[group], rest, finished(squares) - squares[group], others, errors),
+      apart: own === 1 && meansDiffer(sum[group], squares[group], timed[group], rest, overSquares - squares[group], others, errors),
     };
   };
   // Where the groups differ most, weighed by their cases.
@@ -219,8 +219,10 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   const picked = new Set([...commonest.filter((step) => telling.has(step)), ...commonest.filter((step) => !telling.has(step))].slice(0, ENDS_SHOWN)), ends = everyEnd.length > 1 ? commonest.filter((step) => picked.has(step)) : [];
   const endCounts = (group: number): EndCounts => ({ over: over[group], cases: ends.map((step) => endedWith[group][step]) });
   const sums = figures.map((item) => item.sum), squares = figures.map((item) => item.squares);
+  // Round ON: what the finished groups have of each entry is added up once, not anew for every group (17,000 paths, 12 months).
+  const ofFinished = ranked.map((entry) => [finished(entry.sum), finished(entry.squares)] as const);
   const rows = shown.map((group, index): OverviewRow => {
-    const parts = ranked.map((entry) => against(index, entry.sum, entry.squares));
+    const parts = ranked.map((entry, at) => against(index, entry.sum, entry.squares, ...ofFinished[at]));
     return {
       name: group.name, id: group.id, cases: cases[index], timed: timed[index], median: figures[index].median, mean: figures[index].mean, p90: figures[index].p90, ...against(index, sums, squares),
       perCase: Float64Array.from(added, (entry) => timed[index] ? entry.sum[index] / timed[index] : NaN), gaps: Float64Array.from(parts, (part) => part.gap), notable: parts.map((part) => part.apart),

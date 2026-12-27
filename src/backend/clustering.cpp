@@ -1550,11 +1550,13 @@ ProfileClusteringFeatures read_profile_clustering_features(
   feature_options.memory_budget = options.memory_budget;
   feature_options.over_budget = "profile clustering: memory bound exceeded (" + std::to_string(log.traces.size()) +
                                 " cases, " + std::to_string(log.event_count()) + " events)";
+  feature_options.common_features = options.common_features;
   auto features = log_to_features(log, feature_options);
   if (features.feature_names.size() > options.max_features)
     throw std::invalid_argument("profile clustering: feature bound exceeded");
   ProfileClusteringFeatures result;
   result.extracted = features.feature_names.size();
+  result.rarer = features.rarer_left_out;
   if (options.skip_identifiers) {
     drop_identifier_features(features, result.identifiers);
     drop_gapped_features(features, result.gapped);
@@ -1591,7 +1593,7 @@ ProfileClusteringFeatures read_profile_clustering_features(
 ProfileClusteringResult cluster_profile_features(const ProfileClusteringFeatures& features,
                                                  const ProfileClusteringOptions& options,
                                                  const ReferenceProfileClusteringOptions& kmeans) {
-  const auto& [names, rows, identifiers, gapped, extracted] = features;
+  const auto& [names, rows, identifiers, gapped, extracted, rarer] = features;
   if (extracted > options.max_features)
     throw std::invalid_argument("profile clustering: feature bound exceeded");
   const auto fitted = packed_kmeans_labels(rows, kmeans);
@@ -1636,6 +1638,7 @@ ProfileClusteringResult cluster_profile_features(const ProfileClusteringFeatures
       (options.scale_numeric ? "; numeric attributes rescaled to 0..1" : "") +
       (identifiers.empty() ? std::string() : "; identifier columns left out: " + join_names(identifiers)) +
       (gapped.empty() ? std::string() : "; columns with gaps left out: " + join_names(gapped)) +
+      (rarer == 0 ? std::string() : "; rarer features left out: " + std::to_string(rarer)) +
       (fitted.tie_dependent ? "; a decision sat on a distance tie, which the reference "
                               "breaks by its BLAS rounding" : "");
   return result;
@@ -1658,6 +1661,7 @@ std::string profile_features_key(const ProfileClusteringOptions& options) {
   for (const bool flag : {options.include_activity_representation, options.include_succession_representation,
                           options.standard_keys, options.scale_numeric, options.skip_identifiers})
     key += flag ? '1' : '0';
+  text(std::to_string(options.common_features));
   list(options.trace_string_attributes);
   list(options.event_string_attributes);
   list(options.trace_numeric_attributes);

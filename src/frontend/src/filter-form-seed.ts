@@ -43,6 +43,8 @@ export interface FilterFormSeed {
   attributeConditions?: AttributeCondition[];
   /** Round LM-C56: the time from one step to another (from Timing or a search). */
   stepSpan?: StepSpan;
+  /** Round ON: only this many of the most common steps. */
+  maxActivities?: string;
   timeFrom?: string;
   timeTo?: string;
   timeMode?: NonNullable<FilterOptions["timeMode"]>;
@@ -135,6 +137,8 @@ export function filterFormSeed(applied: Options): { seed: FilterFormSeed; carrie
   if (applied.variantMinCoverage !== undefined) seed.variantMinCoverage = percent(take("variantMinCoverage"));
   if (applied.variantMaxCoverage !== undefined) seed.variantMaxCoverage = percent(take("variantMaxCoverage"));
   if (applied.variantPercentage !== undefined) seed.variantPercentage = percent(take("variantPercentage"));
+
+  if (applied.maxActivities !== undefined && applied.topActivitiesAttributeKey === undefined) seed.maxActivities = count(take("maxActivities"));
 
   const start = single(applied.startActivities);
   if (start !== undefined) {

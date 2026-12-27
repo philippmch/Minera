@@ -156,6 +156,8 @@ export function describeFilters(filters: FilterOptions): string[] {
       ? `${keep ? "only the variant" : "without the variant"} ${f.admittedVariantLists[0].join(" → ") || "(no events)"}`
       : `${keep ? "only" : "without"} ${count(f.admittedVariantLists.length)} variants`);
   }
+  // Round ON: offered where a log has too many different steps for a model.
+  if (f.maxActivities !== undefined && f.topActivitiesAttributeKey === undefined) phrases.push(`only the ${count(f.maxActivities)} most common steps`);
   if (f.removeActivities?.length) phrases.push(`${names(f.removeActivities, "activities")} dropped`);
   if (f.removeResources?.length) phrases.push(`${names(f.removeResources, "resources")} dropped`);
   if (f.removeLifecycles?.length) phrases.push(`${names(f.removeLifecycles, "transitions")} events dropped`);
@@ -220,7 +222,7 @@ export function describeFilters(filters: FilterOptions): string[] {
   if (f.maxCases) phrases.push(`the first ${count(f.maxCases)} cases`);
   // Everything else the bar can set counts once each.
   const rest: unknown[] = [
-    f.variantMinCoverage, f.variantMaxCoverage, f.variantPercentage, f.maxActivities,
+    f.variantMinCoverage, f.variantMaxCoverage, f.variantPercentage, f.topActivitiesAttributeKey === undefined ? undefined : f.maxActivities,
     f.relativeAttributeStake, f.attributeOccurrenceMin,
     f.admittedVariants?.length, f.prefixActivity, f.suffixActivity, f.activitySplit?.length,
     f.repetitionValue, f.consecutiveGroupingActivityKey && f.consecutiveGrouping, f.timestampGrouping, f.segmentPrefixActivity, f.segmentSuffixActivity,

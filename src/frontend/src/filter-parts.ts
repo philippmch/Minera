@@ -17,7 +17,7 @@ const FAMILIES: readonly (readonly Key[])[] = [
   ["minLength"], ["maxLength"], ["startActivities", "startActivitiesPositive"], ["endActivities", "endActivitiesPositive"],
   ["attributeKey", "attributeMode", "keepAttributeValues", "removeAttributeValues", "attributeActivity", "attributeValuesText"],
   ["attributeConditions"], ["stepSpan"], ["admittedVariantLists", "admittedVariantsPositive"],
-  ["removeActivities"], ["removeResources"], ["removeLifecycles"], ["activityWithLifecycle"],
+  ["maxActivities", "topActivitiesAttributeKey"], ["removeActivities"], ["removeResources"], ["removeLifecycles"], ["activityWithLifecycle"],
   ["renameActivities"], ["renameResources"], ["renameValues"],
   ["caseAttributeKey", "keepCaseAttributeValues", "removeCaseAttributeValues", "caseAttributeValuesText"],
   ["keepCaseIds", "keepCaseIdsText"], ["removeCaseIds", "removeCaseIdsText"],

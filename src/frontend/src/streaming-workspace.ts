@@ -1,3 +1,4 @@
+import { fileSha256 } from "./file-digest";
 import type { MineraExport } from "./types";
 import { streamingDfgQuery, streamingFootprintsQuery, streamingTemporalQuery, streamingTbrQuery } from "./api";
 import { backendFetch } from "./backend-fetch";
@@ -125,12 +126,14 @@ export function validStreamingResult(value: unknown, form: StreamingForm): value
     if (!prefixGuard(value.prefix) || !Array.isArray(value.terminated_cases)) return false;
     const prefix = value.prefix as StreamingFootprintsResult | StreamingTbrResult;
     if (form.method === "tbr" && (prefix as StreamingTbrResult).variant !== value.variant) return false;
-    const prefixIds = Array.isArray(prefix.cases) ? prefix.cases.map(c => c.case_id) : Object.keys(prefix.cases);
+    const prefixIds = new Set(Array.isArray(prefix.cases) ? prefix.cases.map(c => c.case_id) : Object.keys(prefix.cases));
+    const prefixCases = Array.isArray(prefix.cases) ? prefix.cases.length : prefixIds.size;
     const terminated = value.terminated_cases;
-    if (terminated.length !== prefixIds.length ||
-      new Set(terminated.map(entry => record(entry) ? entry.case_id : undefined)).size !== prefixIds.length ||
+    // Round ON: 600,000 cases were looked for in a list of as many.
+    if (terminated.length !== prefixCases || prefixIds.size !== prefixCases ||
+      new Set(terminated.map(entry => record(entry) ? entry.case_id : undefined)).size !== prefixCases ||
       !terminated.every(entry =>
-      record(entry) && prefixIds.includes(entry.case_id as string) && typeof entry.is_fit === "boolean" &&
+      record(entry) && prefixIds.has(entry.case_id as string) && typeof entry.is_fit === "boolean" &&
       // Termination counts are the reference's signed sums.
       (form.method !== "tbr" || (Number.isSafeInteger(entry.missing) && Number.isSafeInteger(entry.remaining) &&
         Array.isArray(entry.marking) && entry.marking.every(count))))) return false;
@@ -218,9 +221,7 @@ export async function requestStreamingWorkflow(
   const files: ["log" | "model", File][] = [["log", log]];
   if (form.method === "tbr"||form.method==="declare") files.push(["model", model!]);
   for (const [role, file] of files) {
-    const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-    sources.push({ role, name: file.name, size: file.size,
-      sha256: [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, "0")).join("") });
+    sources.push({ role, name: file.name, size: file.size, sha256: await fileSha256(file) });
   }
   signal?.throwIfAborted();
   const body = new FormData(); body.append("log", log, log.name);

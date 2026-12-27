@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–OM (2026-11-05 to 2026-12-26, cloud container)
+## Review-fix loop, rounds T–ON (2026-11-05 to 2026-12-27, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,37 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round ON, the hundred-twelfth usability round: big tables with unquoted separators open much sooner, a log of 1,500 different steps can be worked with, and Event streams take logs above a million events
+(big logs/speed/memory line, on LM-C229). C++ and frontend.
+
+Three new kinds of big logs, every view opened on each: a shop's orders (600,000 cases, 1.4 million events, nobody named), a plant's production orders (1 million rows, a note with semicolons in it and no quotes around it), service tickets whose steps are typed freely (120,000 cases, 1,502 different steps). Most views answered within 4 s. What did not, OM's app and the new one in Chrome, four cores, one run each:
+
+| | before | now |
+|---|---|---|
+| production orders: the picker of the columns; the cases listed | after 9.2 s; 26.5 to 30.7 s | 6.1 s; 19.9 s |
+| 1,502 steps: Process models, Conformance | "too many steps", filter the log | the same, and a button that keeps the 50 most common ones (82% of the events): their models after 11 s |
+| 1,502 steps: Clustering | refused, more memory than the server may take | groups after 4.3 s |
+| 1,502 steps: the map opens with | 285 boxes, unreadable | the 50 most common steps (above 100 steps; the slider goes to all) |
+| 1,502 steps: page still while "In short" is found; report | 2.4 s; 1.6 s | 0.5 s; 0.8 s |
+| Event streams, 1.4 million events | refused above 1,000,000 | taken after 10.5 s, checked in 5.4 to 7.0 s (page still for 1.1 to 2.2 s) |
+| Find batches where nobody is named | 4 s and 63 MB for "this log does not say who did what" | said at once |
+
+**How.**
+- *Tables with unquoted separators* (`csv-mended.ts`). Which cells of a row with too many belong together was tried at every place with all of the row's cells looked at each time; the cells before and after a place are added up now. The whole file was also put together twice, before and after the choice of the columns; the second takes the first one's result (`fileMended`, kept with the file). `csv-padded.ts` looked for blanks around values beyond the last named column too, where only the rest of such a text stands ("tolerance; released"), and had the file written anew once more.
+- *Common features* (`LogToFeaturesOptions::common_features`, request `profile_common_features=N`; the page sends 500). 1,500 steps have 40,000 ways from one to the next, nearly all in a handful of cases. Where a log has more than 2,000 features, or they would not fit the memory, the N steps, ways and values that most cases have are compared, and the numbers of the attributes always. Each block of cases keeps only what is not 0, so the full table is never written. The view says how many were left out.
+- *The common steps* (`CommonStepsOffer.tsx`): the button sets the filter `maxActivities`, which existed without a name. It has a chip of its own ("only the 50 most common steps"), is shown in the form and can be undone.
+- *Page stops*: ways into a step were read through once for each step before it (`waitsByWay`); sums over all finished groups anew for each group (`group-overview.ts`); the report's map is tried with one step fewer until it fits its page, now on the variants through the 40 steps in question (`withCommonVariants`, from 5,000 variants on).
+- *Event streams* take the log in answers of a million rows and write its CSV 50,000 rows at a time; its hash comes from the helper thread; the check of the answer looked for each case in a list of all.
+
+**Answers that differ.** Clustering of a log with more than 2,000 features, from the page only: without the parameter the route answers as before. In four made-up logs of 1,200 steps with three planted kinds of cases the 500 put 97, 35, 99 and 37% of the cases with their own kind, all features 66, 53, 66 and 37%: better where kinds are clear, not everywhere. The map opens with fewer steps above 100 different ones.
+
+Checked: ctest 927 of 927, vitest 14,808 of 14,808, the replay of 2,673 recorded answers unchanged; 700 made-up tables, 155 of them mended, put together the same by the old and the new way; the button, its filter and Undo in Chrome.
+
+Tests: `test_review_on.cpp` (the kept features against those picked from the whole table, tables and XES, in blocks and at once; the memory budget), `test_server_review_on.cpp`, `usability-on.test.ts`. `usability-og.test.ts` has the map's new number.
+Harness: `round-on.tgz` (README.on; generators of the three logs, what the page does in its long stops).
+
+Leads for OO, biggest first: the production orders still take 20 s until the cases are listed, 6 of them before the picker; Event streams: the answer of 600,000 cases is read on the page's thread (0.9 s of the 2.2 s stop); the report's map still stops the page for 0.8 s with 87,000 variants; "Find batches" on logs with people is unchanged (2.8 s for 25,000 people). From OM: the Inductive tool page 9 s on 60,000 claims; the DFG of a table (advanced) 7.4 s; "Check this model" on the hospital's log 11.6 s; the decision rules of the Heuristics model there say nothing; Compare's "Show in the report" 3.2 s; the map stops the page when a big log's models arrive. OL's leads stand.
 
 Round OM, the hundred-eleventh usability round: Behavior answers at once on cases of hundreds of steps and says something there, and lists of thousands of people no longer stop the page
 (big logs/speed/memory line, on LM-C227). C++ and frontend.

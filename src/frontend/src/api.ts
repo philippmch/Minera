@@ -3533,6 +3533,7 @@ export function profileClusteringQuery(options: ProfileClusteringOptions = {}): 
     ["profile_max_iterations", options.profile_max_iterations, 100000],
     ["profile_max_traces", options.profile_max_traces, 1000000],
     ["profile_max_features", options.profile_max_features, 100000],
+    ["profile_common_features", options.profile_common_features, 100000],
   ] as const;
   for (const [name, value, limit] of positive) {
     if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0 || value > limit))
@@ -3546,6 +3547,7 @@ export function profileClusteringQuery(options: ProfileClusteringOptions = {}): 
     profile_activity_attribute: options.profile_activity_attribute,
     profile_variant: options.profile_variant,
     profile_cluster_count: options.profile_cluster_count === undefined ? undefined : String(options.profile_cluster_count),
+    profile_common_features: options.profile_common_features === undefined ? undefined : String(options.profile_common_features),
     profile_event_numeric_attributes: profileAttributeList(options.profile_event_numeric_attributes, "profile_event_numeric_attributes"),
     profile_event_string_attributes: profileAttributeList(options.profile_event_string_attributes, "profile_event_string_attributes"),
     profile_feature_names: profileAttributeList(options.profile_feature_names, "profile_feature_names"),

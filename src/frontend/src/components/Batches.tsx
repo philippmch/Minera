@@ -185,6 +185,8 @@ export function Batches({ data, sourceId, wanted, onFind, busy }: { data: Minera
   const request = useRef<AbortController | null>(null);
   const found = batchesOf(data), looking = run?.data === data && !run.error && !found;
   const error = run?.data === data ? run.error : undefined;
+  // Round ON: a log whose events name nobody is told so at once (600,000 cases: after 4 s and 63 MB of "batches" of nobody).
+  const nobody = !found && data.resources?.resources.length === 0;
   const find = () => {
     if (!sourceId) return;
     request.current?.abort();
@@ -197,7 +199,7 @@ export function Batches({ data, sourceId, wanted, onFind, busy }: { data: Minera
     );
   };
   useEffect(() => {
-    if (wanted && !found && !busy) find();
+    if (wanted && !found && !busy && !nobody) find();
     return () => { request.current?.abort(); request.current = null; };
     // Once per view of the log.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -221,7 +223,7 @@ export function Batches({ data, sourceId, wanted, onFind, busy }: { data: Minera
       {left > 0 && <p className="work-readout far-dates-line">{numberFormat.format(left)} batch{left === 1 ? " is" : "es are"} left out: {left === 1 ? "it is" : "they are"} dated far from all the other events, a date that usually stands for “no date yet”.</p>}
       {unnamed > 0 && analysis && analysis.groups.length > 0 && <p className="work-readout">{numberFormat.format(unnamed)} more {unnamed === 1 ? "is" : "are"} left out: the events do not say who did them.</p>}
       {!analysis ? (
-        sourceId ? (
+        sourceId && nobody ? <p className="empty-note">{NO_PEOPLE}</p> : sourceId ? (
           <div className="batches-find">
             <p className="empty-note">Batches are steps one person does for several cases in one go (several invoices sent at once, say). Looking for them takes a few seconds on a large log, so it runs on request.</p>
             <button className="btn-ghost" onClick={() => { onFind?.(); find(); }} disabled={busy || looking}>{looking ? "Looking for batches…" : "Find batches"}</button>

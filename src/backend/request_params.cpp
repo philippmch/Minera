@@ -6916,6 +6916,8 @@ ProfileClusteringOptions parse_profile_clustering_params(
   if (supplied("profile_skip_identifiers"))
     options.skip_identifiers = parse_boolean(require("profile_skip_identifiers"),
                                              "profile_skip_identifiers");
+  if (supplied("profile_common_features"))
+    options.common_features = parse_positive_size(require("profile_common_features"), "profile_common_features");
   return options;
 }
 

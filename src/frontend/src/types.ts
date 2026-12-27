@@ -491,6 +491,8 @@ export interface ProfileClusteringOptions {
   profile_scale_numeric?: boolean;
   /** Leave out numeric features that only number the rows or cases (@@index, a ticket number column). */
   profile_skip_identifiers?: boolean;
+  /** Where there are thousands of steps and ways between them: compare the cases by this many of them, those most cases have. */
+  profile_common_features?: number;
 }
 export interface ProfileClusteringResult {
   family: "PROFILE_CLUSTERING";

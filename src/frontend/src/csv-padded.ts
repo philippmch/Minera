@@ -57,14 +57,15 @@ export function paddedCells(name: string, sample: string, truncated: boolean): {
   // Split without regard to quotes after a blank: it is these that are looked for.
   const cells = records.map((record) => cellsOf(record, delimiter)), width = Math.max(...cells.map((row) => row.length));
   const commas = delimiter !== "," && ends;
+  // Titles can stand above the names.
+  const header = Math.max(0, cells.findIndex((row) => row.length > 1 && row.length >= width * 0.5));
   let all = commas;
-  for (let column = 0; column < width && !all; column++) {
+  // Round ON: what stands beyond the names is the rest of a text with a separator in it ("within tolerance; released").
+  for (let column = 0; column < cells[header].length && !all; column++) {
     let filled = 0, blanks = 0, quotes = 0;
     for (const row of cells.slice(1)) { const cell = row[column] ?? ""; if (!cell.trim()) continue; filled++; if (padded(cell)) blanks++; if (/^\s+"/.test(cell)) quotes++; }
     all = blanks > 0 && blanks >= 0.5 * filled || quotes > 0;
   }
-  // Titles can stand above the names.
-  const header = Math.max(0, cells.findIndex((row) => row.length > 1 && row.length >= width * 0.5));
   return all || cells[header].some(padded) ? { delimiter, all, names: records[header], commas } : null;
 }
 

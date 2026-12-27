@@ -3861,11 +3861,16 @@ function* waitsByWay(traces: readonly Trace[], before: ReadonlyMap<number, Times
       const own = from[place] = trace.events[other].activity;
       counts.set(own, (counts.get(own) ?? 0) + 1);
     } });
-    for (const [own, count] of counts) {
-      if (count < 2 * DURATION_CASES || count > ONLY_WAY * cases.length) continue;
-      const taken = (_: number, place: number) => from[place] === own, noted = { cases: cases.filter(taken), events: events!.filter(taken), times: times.filter(taken) };
-      found.set(`${own}>${step}`, { from: own, step, noted, all: ascending(noted.times) });
-    }
+    // Round ON: each case goes to its own way at once; a step that 1,500 others lead to was read through for each of them.
+    const ways = new Map<number, { noted: TimesOfCases; at: number }>();
+    for (const [own, count] of counts) if (count >= 2 * DURATION_CASES && count <= ONLY_WAY * cases.length) ways.set(own, { noted: { cases: new Int32Array(count), events: new Int32Array(count), times: new Float64Array(count) }, at: 0 });
+    if (!ways.size) continue;
+    yield* inChunks(cases.length, (first, last) => { for (let place = first; place < last; place++) {
+      const way = ways.get(from[place]);
+      if (!way) continue;
+      way.noted.cases[way.at] = cases[place]; way.noted.events![way.at] = events![place]; way.noted.times[way.at++] = times[place];
+    } });
+    for (const [own, { noted }] of ways) { found.set(`${own}>${step}`, { from: own, step, noted, all: ascending(noted.times) }); yield; }
   }
   return found;
 }
