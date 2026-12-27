@@ -17,7 +17,7 @@ const FAMILIES: readonly (readonly Key[])[] = [
   ["caseDurationMin", "caseDurationMax", "caseDurationWorkingSlots", "caseDurationWorkingDayHours", "caseDurationWorkingText", "caseDurationStartColumn", "caseDurationStartDayFirst"],
   ["minLength"], ["maxLength"], ["startActivities", "startActivitiesPositive"], ["endActivities", "endActivitiesPositive"],
   ["attributeKey", "attributeMode", "keepAttributeValues", "removeAttributeValues", "attributeActivity", "attributeValuesText"],
-  ["attributeConditions"], ["caseConditions"], ["stepSpan"], ["admittedVariantLists", "admittedVariantsPositive"],
+  ["attributeConditions"], ["caseConditions"], ["stepConditions"], ["stepSpan"], ["admittedVariantLists", "admittedVariantsPositive"],
   ["maxActivities", "topActivitiesAttributeKey"], ["removeActivities"], ["removeResources"], ["removeLifecycles"], ["activityWithLifecycle"],
   ["renameActivities"], ["renameResources"], ["renameValues"], ["addedColumns"],
   ["caseAttributeKey", "keepCaseAttributeValues", "removeCaseAttributeValues", "caseAttributeValuesText"],
@@ -29,7 +29,7 @@ const FAMILIES: readonly (readonly Key[])[] = [
   ["betweenStart", "betweenEnd"], ["maxCases"],
 ];
 /** Lists whose entries are said one by one, each a filter of its own. */
-const EACH: ReadonlySet<Key> = new Set<Key>(["attributeConditions", "caseConditions", "keepDirectlyFollows", "removeDirectlyFollows", "keepEventuallyFollows", "removeEventuallyFollows"]);
+const EACH: ReadonlySet<Key> = new Set<Key>(["attributeConditions", "caseConditions", "stepConditions", "keepDirectlyFollows", "removeDirectlyFollows", "keepEventuallyFollows", "removeEventuallyFollows"]);
 
 export interface FilterPart {
   /** What the filter says ("cases with “Escalated”"). */

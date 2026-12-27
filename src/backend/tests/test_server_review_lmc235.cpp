@@ -154,6 +154,15 @@ int main(int argc, char** argv) {
   const auto of_steps = mine(columns("[" + kPart + "]"));
   expect("they are the steps' own attributes", has(of_steps, R"("key": "Part", "events": 200)"), describe(of_steps));
 
+  // Round LM-C240: only the steps that count: neither a second approval nor the order placed.
+  Items some = columns("[" + kPart + "]");
+  some.push_back({"step_conditions_json", R"([["1","not","repeated"],["2","is","value","Part","","rest"]])", "", ""});
+  const auto left = post("/api/filter-count", some);
+  const auto mined_left = mine(some);
+  expect("the steps that count, and those by each condition alone",
+         number(left, "cases") == 60 && number(left, "events") == 120 && has(left, R"("step_conditions":[180,140])"), describe(left));
+  expect("the same mined", number(mined_left, "event_count") == 120, describe(mined_left));
+
   const auto refused = [&](const std::string& what, const std::string& rows) {
     const auto answer = post("/api/own-columns", columns(rows));
     expect(what, answer && answer->status == 400 && has(answer, "\"error\""), describe(answer));

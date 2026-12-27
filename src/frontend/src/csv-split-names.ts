@@ -9,6 +9,27 @@ import { fileRewrittenInPieces } from "./csv-date-time";
 const FIRST = /^(?:(?:user|employee|agent|staff|person)[ _-]?)?(?:first|given|fore)[ _-]?name$|^vorname$|^prénom$|^prenom$|^nombre$|^voornaam$|^fornavn$|^förnamn$/i;
 const LAST = /^(?:(?:user|employee|agent|staff|person)[ _-]?)?(?:last|family|sur)[ _-]?name$|^nachname$|^nom$|^apellidos?$|^achternaam$|^etternavn$|^efternavn$|^efternamn$/i;
 
+/**
+ * Round LM-C240: the other half of a name where the cases are people by one of the two ("Nom" beside "Prénom", "Student Last Name" beside
+ * "Student First Name") and one half stands for several of them; two Wolfs were one patient.
+ */
+export function otherHalfOfName(names: readonly string[], rows: readonly (readonly string[])[], column: string): string | null {
+  const half = (name: string): [string, RegExp] | null => {
+    const [, whose = "", own] = /^(?:(patient|student|client|customer|member|candidate|applicant|participant|guest|contact)(?:'?s)?[ _-]+)?(.+)$/i.exec(name.trim()) ?? [];
+    return own === undefined ? null : LAST.test(own) ? [whose.toLowerCase(), FIRST] : FIRST.test(own) ? [whose.toLowerCase(), LAST] : null;
+  };
+  const mine = half(column), at = names.indexOf(column);
+  if (!mine || at < 0) return null;
+  const other = names.findIndex((name, index) => { const its = index === at ? null : half(name); return its !== null && its[0] === mine[0] && its[1] !== mine[1]; });
+  if (other < 0) return null;
+  const halves = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const one = (row[at] ?? "").trim(), two = (row[other] ?? "").trim();
+    if (one && two) halves.set(one, (halves.get(one) ?? new Set()).add(two));
+  }
+  return [...halves.values()].some((others) => others.size > 1) ? names[other] : null;
+}
+
 const read = new WeakMap<File, string>();
 export function keepSplitNames(from: File, to: File): void { const found = read.get(from); if (found) read.set(to, found); }
 /** What is said of a table read so, or null. */

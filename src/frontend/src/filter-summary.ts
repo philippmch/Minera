@@ -151,6 +151,8 @@ export function describeFilters(filters: FilterOptions): string[] {
   // Round LM-C55: more columns' values on whole cases, as the attribute filter on whole cases reads.
   for (const condition of f.attributeConditions ?? []) phrases.push(...conditionPhrases(condition));
   for (const line of f.caseConditions ?? []) if (line.length) phrases.push(`cases where ${line.map(caseConditionWords).join(" or ")}`);
+  // Round LM-C240: the steps that count.
+  for (const line of f.stepConditions ?? []) if (line.length) phrases.push(`only steps where ${line.map((condition) => stepConditionWords(condition).replace(/^the step is (?=done )/, "it is ")).join(" or ")}`);
   if (f.stepSpan) phrases.push(stepSpanPhrase(f.stepSpan));
   if (f.admittedVariantLists?.length) {
     const keep = f.admittedVariantsPositive !== false;

@@ -246,6 +246,7 @@ export function hasActiveFilters(filters: FilterOptions): boolean {
       filters.attributeConditions?.length ||
       filters.stepSpan ||
       filters.caseConditions?.length ||
+      filters.stepConditions?.length ||
       filters.tracePatterns?.length ||
       filters.admittedVariants?.length ||
       filters.admittedVariantLists?.length ||

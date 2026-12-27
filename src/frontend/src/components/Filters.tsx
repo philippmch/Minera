@@ -959,6 +959,8 @@ export function Filters({
   const [conditions, setConditions] = useState<AttributeCondition[]>([]);
   // Round LM-C233: lines that must all be true of a case, one condition of each line being enough.
   const [conditionLines, setConditionLines] = useState<ConditionDraft[][]>([]);
+  // Round LM-C240: and those of the steps that count.
+  const [stepLines, setStepLines] = useState<ConditionDraft[][]>([]);
   // Attribute filter: one key, its dropped values, and whether dropping acts
   // on events or whole cases. Values start all-selected, like the chips above.
   const [attributeKey, setAttributeKey] = useState("");
@@ -1597,6 +1599,7 @@ export function Filters({
         : null);
 
   const { lines: caseLines, places: linePlaces } = draftLines(conditionLines, linesSchedule);
+  const { lines: keptSteps, places: stepPlaces } = draftLines(stepLines, linesSchedule);
 
   // What the form asks for, handed to `send`: applied, or counted before it is.
   const gather = (send: (options: FilterOptions & MinerOptions) => void) => {
@@ -1713,6 +1716,7 @@ export function Filters({
       removeHandovers: leftHandovers.length ? leftHandovers : undefined,
       attributeConditions: conditions.length ? conditions : undefined,
       caseConditions: caseLines.length ? caseLines : undefined,
+      stepConditions: keptSteps.length ? keptSteps : undefined,
       stepSpan: spanFrom && spanTo ? {
         from: spanFrom, to: spanTo,
         ...(spanMin.trim() ? { min: durationSeconds(spanMin, spanUnit, spanSchedule?.dayHours) } : {}),
@@ -2131,6 +2135,7 @@ export function Filters({
     setLeftHandovers([]);
     setConditions([]);
     setConditionLines([]);
+    setStepLines([]);
     setSpanFrom(""); setSpanTo(""); setSpanMin(""); setSpanMax(""); setSpanUnit("days"); setSpanRemove(false);
     setAttributeKey("");
     setRemovedValues(new Set());
@@ -2222,6 +2227,7 @@ export function Filters({
       const text = seed.caseConditions.flat().find((condition) => condition.workingText !== undefined)?.workingText;
       if (text !== undefined && text !== workingSetting.text) setWorkingSetting({ ...workingSetting, text });
     }
+    if (seed.stepConditions !== undefined) setStepLines(seed.stepConditions.map((line) => line.map(conditionDraft)));
     if (seed.stepSpan) {
       // The search's "> 2d" is a millisecond over 2 days: shown as 2 days.
       const span = seed.stepSpan, whole = (value: number | undefined) => value === undefined ? undefined : Math.abs(value - Math.round(value)) < 0.01 ? Math.round(value) : value;
@@ -2480,6 +2486,7 @@ export function Filters({
   const dirty =
     conditions.length > 0 ||
     conditionLines.length > 0 ||
+    stepLines.length > 0 ||
     topVariants !== "" ||
     maxActivities !== "" ||
     topActivitiesAttributeKey !== "" ||
@@ -2641,7 +2648,7 @@ export function Filters({
     minimumSelfDistanceCaseIdKey.trim() !== "" ||
     batchVariant !== "log" && batchEventIdAttribute.trim() !== "" || overlap;
   // Round LM-C233: what the panel's filters would keep, counted as they are set.
-  const counting = open && onCount && !mining && (unapplied || caseLines.length > 0);
+  const counting = open && onCount && !mining && (unapplied || caseLines.length > 0 || keptSteps.length > 0);
   let wanted: (FilterOptions & MinerOptions) | null = null;
   if (counting) gather((options) => { wanted = options; });
   const counted = useFilterCount(onCount, wanted);
@@ -2905,6 +2912,10 @@ export function Filters({
           <CaseConditions lines={conditionLines} onChange={(next) => { setConditionLines(next); setUnapplied(true); }} activities={activities} columns={columns} numeric={numericColumns} dated={datedColumns} phases={phases}
             schedule={linesSchedule} counts={counted?.conditions ? Object.fromEntries(linePlaces.map((place, at) => [place, counted.conditions[at]])) : {}}
             hours={<input type="text" aria-label="Working hours for the conditions" value={workingSetting.text} placeholder="Mon-Fri 09:00-17:00" onChange={(e) => setWorkingSetting({ ...workingSetting, text: e.target.value })} />} />
+
+          <div className="filters-subhead">Only some of the steps</div>
+          <CaseConditions each lines={stepLines} onChange={(next) => { setStepLines(next); setUnapplied(true); }} activities={activities} columns={columns} numeric={numericColumns} dated={datedColumns}
+            schedule={linesSchedule} counts={counted?.steps ? Object.fromEntries(stepPlaces.map((place, at) => [place, counted.steps![at]])) : {}} hours={null} />
 
           <div className="filters-subhead">Variants</div>
           {variantLists.length > 0 && (

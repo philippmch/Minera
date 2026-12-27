@@ -1,0 +1,50 @@
+// Round LM-C240: two kinds of lists whose rows are somebody's, though no column is named as their case.
+import { splitDateTimeColumns } from "./csv-date-time";
+
+const folded = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase().replace(/[\s_-]+/g, " ").trim();
+const cells = (rows: readonly string[][], index: number) => rows.map((row) => (row[index] ?? "").trim());
+
+const EMPLOYEE = /^(?:employee|staff(?: member)?|team member|worker|mitarbeiter(?:in)?|arbeitnehmer|medewerker|employe|empleado|dipendente)(?: name)?$/;
+const BREAK_OR_HOURS = /(?:^|[^a-z])(?:break|breaks|pause|pausen|pauze)(?:[^a-z]|$)|^(?:total|paid|worked|net) (?:hours|time)$|^(?:arbeitszeit|gesamtstunden|sollstunden|iststunden)$/;
+/** What somebody worked at or as in a shift, the surest first. */
+const WORKED_AS: readonly RegExp[] = [/^(?:area|bereich|arbeitsbereich|afdeling)$/, /^(?:position|role|job|job title|rolle|funktion|tatigkeit)$/, /^(?:department|team|abteilung)$/, /^(?:location|site|standort|filiale)$/];
+
+/**
+ * A timesheet (Deputy, Planday, Homebase): a row for each shift with its start, its end and its break. The way to follow is each
+ * employee's from shift to shift. It opened with the shops for cases and "Approved" for their steps.
+ */
+export function shiftColumns(names: readonly string[], rows: readonly string[][]): { employee: string; worked: string } | null {
+  if (rows.length < 10 || !names.some((name) => BREAK_OR_HOURS.test(folded(name)))) return null;
+  const at = names.findIndex((name) => EMPLOYEE.test(folded(name)));
+  if (at < 0 || !splitDateTimeColumns(names, rows)?.start) return null;
+  const people = cells(rows, at), known = new Set(people);
+  if (known.size < 2 || known.size * 2 > rows.length) return null;
+  for (const words of WORKED_AS) {
+    const worked = names.findIndex((name, index) => index !== at && words.test(folded(name))), told = worked < 0 ? [] : cells(rows, worked);
+    if (told.filter(Boolean).length >= 0.9 * rows.length && new Set(told).size > 1 && new Set(told).size <= 40) return { employee: names[at], worked: names[worked] };
+  }
+  return null;
+}
+
+const COMPANY = /^(?:(?:prospect|lead|contact) )?(?:account|company|organi[sz]ation|firma|unternehmen)(?: name)?$/;
+/** Whom sales wrote to or called, an address before a name, which two may share. */
+const PROSPECT: readonly RegExp[] = [/^(?:prospect|lead|contact|person|recipient)(?: ?id| email(?: address)?| e mail)$/, /^(?:prospect|lead|contact)(?: name)?$/];
+
+/**
+ * What sales did (Outreach, Salesloft): "Prospect Email" beside "Account". Each prospect is written to in a sequence of their own, and
+ * several of one company at once: the companies were the cases.
+ */
+export function prospectBeside(names: readonly string[], rows: readonly string[][], caseColumn: string | undefined): string | undefined {
+  const at = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
+  if (at < 0 || rows.length < 10 || !COMPANY.test(folded(caseColumn!))) return undefined;
+  const companies = new Set(cells(rows, at)).size;
+  for (const words of PROSPECT) {
+    const found = names.find((name, index) => {
+      if (index === at || !words.test(folded(name))) return false;
+      const told = cells(rows, index), people = new Set(told).size;
+      return told.every(Boolean) && people >= companies && people * 1.5 <= rows.length;
+    });
+    if (found) return found;
+  }
+  return undefined;
+}

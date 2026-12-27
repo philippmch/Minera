@@ -566,6 +566,15 @@ struct LogFilterOptions {
   // traces, after the renames.
   std::vector<std::vector<CaseCondition>> case_conditions;
 
+  // Round LM-C240: which steps count. A step stays when one condition of each
+  // group is true of it, asked of the step as if it were the only one of its
+  // case (see OwnColumn::each_step), with those beside it as the log has them;
+  // the events of one step, its start and its completion, stay or go together,
+  // by what the last of them says. A case left without a step goes too. The
+  // steps go after the renames and the reader's own columns and before every
+  // other filter, which sees the cases as they are then.
+  std::vector<std::vector<CaseCondition>> step_conditions;
+
   // Trace-pattern filtering. Any admitted pattern may match. A positive
   // filter keeps matching traces; a negative filter keeps non-matching ones.
   // Patterns are judged after the ordinary event projection and before the
@@ -727,7 +736,7 @@ struct LogFilterOptions {
            !remove_eventually_follows.empty() ||
            !keep_handovers.empty() || !remove_handovers.empty() ||
            !attribute_conditions.empty() || step_span.has_value() ||
-           !case_conditions.empty() ||
+           !case_conditions.empty() || !step_conditions.empty() ||
            !trace_patterns.empty() ||
            !admitted_variants.empty() ||
            min_case_duration_seconds.has_value() ||
@@ -800,6 +809,12 @@ struct LogFilterOptions {
 // the one looked at.
 [[nodiscard]] bool looks_beside(const CaseCondition& condition);
 [[nodiscard]] bool looks_beside(const OwnColumn& column);
+
+// Round LM-C240: for each condition of LogFilterOptions::step_conditions, in
+// their order, how many events of `log` stay by it alone. Throws
+// std::invalid_argument for one that cannot be asked.
+[[nodiscard]] std::vector<std::size_t> events_meeting(const EventLog& log,
+                                                      const std::vector<std::vector<CaseCondition>>& groups);
 
 // Round LM-C235: the value `column` has for a case, as the attribute it adds
 // (its key the column's name); nullopt where it has none. Throws

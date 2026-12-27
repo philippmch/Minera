@@ -10,10 +10,12 @@ export interface FilterCount {
   totalEvents: number;
   /** The cases that meet each condition by itself, in the order they are sent. */
   conditions: number[];
+  /** Round LM-C240: the events that stay by each condition on steps alone. */
+  steps?: number[];
 }
 
 /** Null where the server does not count them (a filter that changes the events of a very big log). */
-export async function countFiltered(filters: FilterOptions & ExactFilterControls, signal?: AbortSignal): Promise<{ whole: FilterCount | null; conditions: number[] }> {
+export async function countFiltered(filters: FilterOptions & ExactFilterControls, signal?: AbortSignal): Promise<{ whole: FilterCount | null; conditions: number[]; steps?: number[] }> {
   // Settings given as exact JSON may travel as files of their own, which a count does not read.
   if (hasExactFilters(filters)) return { whole: null, conditions: [] };
   const form = new FormData();
@@ -22,10 +24,10 @@ export async function countFiltered(filters: FilterOptions & ExactFilterControls
   for (const [name, value] of mineFormEntries(filters)) form.append(name, value);
   const response = await backendFetch("/api/filter-count", { method: "POST", body: form, signal });
   await throwIfBackendError(response);
-  const body = await response.json() as { counted: boolean; cases?: number; events?: number; total_cases?: number; total_events?: number; conditions?: number[] };
-  const conditions = body.conditions ?? [];
-  if (!body.counted) return { whole: null, conditions };
-  return { whole: { cases: body.cases ?? 0, events: body.events ?? 0, totalCases: body.total_cases ?? 0, totalEvents: body.total_events ?? 0, conditions }, conditions };
+  const body = await response.json() as { counted: boolean; cases?: number; events?: number; total_cases?: number; total_events?: number; conditions?: number[]; step_conditions?: number[] };
+  const conditions = body.conditions ?? [], steps = body.step_conditions?.length ? { steps: body.step_conditions } : {};
+  if (!body.counted) return { whole: null, conditions, ...steps };
+  return { whole: { cases: body.cases ?? 0, events: body.events ?? 0, totalCases: body.total_cases ?? 0, totalEvents: body.total_events ?? 0, conditions, ...steps }, conditions, ...steps };
 }
 
 const count = (value: number) => value.toLocaleString("en-US");

@@ -896,10 +896,10 @@ export function EventLogView({ data, onDropSteps, onKeepPeriod, onNearSpan, avai
     const kinds = new Map<string, "end" | "start" | "stopped">();
     for (const id of endings?.open?.start?.ids ?? []) kinds.set(id, "start");
     if (mostStop(endings?.stopped)) return kinds;
-    for (const id of endings?.stopped?.ids ?? []) kinds.set(id, "stopped");
+    if (!stoppedFiltered) for (const id of endings?.stopped?.ids ?? []) kinds.set(id, "stopped");
     for (const id of endings?.open?.end?.ids ?? []) kinds.set(id, "end");
     return kinds;
-  }, [endings]);
+  }, [endings, stoppedFiltered]);
   const runningIdsRef = useRef(runningIds);
   runningIdsRef.current = runningIds;
 

@@ -46,6 +46,7 @@ export interface FilterFormSeed {
   stepSpan?: StepSpan;
   /** Round LM-C233: conditions combined. */
   caseConditions?: CaseCondition[][];
+  stepConditions?: CaseCondition[][];
   /** Round ON: only this many of the most common steps. */
   maxActivities?: string;
   timeFrom?: string;
@@ -213,7 +214,7 @@ export function filterFormSeed(applied: Options): { seed: FilterFormSeed; carrie
   }
   if (applied.caseAttributeKey && !applied.caseAttributeValuesText && (applied.keepCaseAttributeValues?.length || applied.removeCaseAttributeValues?.length))
     picked(`case:${take("caseAttributeKey")!}`, take("keepCaseAttributeValues"), take("removeCaseAttributeValues"));
-  if (applied.caseConditions !== undefined) seed.caseConditions = take("caseConditions")?.map((line) => line.map((condition) => ({ ...condition })));
+  for (const key of ["caseConditions", "stepConditions"] as const) if (applied[key] !== undefined) seed[key] = take(key)?.map((line) => line.map((condition) => ({ ...condition })));
   if (applied.stepSpan !== undefined) { const span = take("stepSpan"); if (span) seed.stepSpan = { ...span }; }
 
   if (applied.timeFrom !== undefined || applied.timeTo !== undefined) {

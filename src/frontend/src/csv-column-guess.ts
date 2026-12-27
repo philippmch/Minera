@@ -12,6 +12,7 @@ import {statusTimes} from "./csv-status-times";
 import {stepDurationColumns} from "./csv-step-duration";
 import {shortBeside} from "./csv-said-in-short";
 import {stepBeside} from "./csv-step-beside";
+import {prospectBeside, shiftColumns} from "./csv-shifts-and-prospects";
 import {sampleEndColumn} from "./step-durations";
 
 const MONTH_NAME = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
@@ -132,7 +133,7 @@ export const anotherEachRow = (rows: readonly string[][], index: number) => {
   return values.length >= 20 && new Set(values).size > values.length * 0.9;
 };
 /** What came of a step, not which it was ("Access Granted", "FAILED"). */
-const RESULT = /^(?:(?:access|entry|login|request)[ _-]?)?(?:granted|denied|allowed|refused|rejected|success(?:ful)?|succeeded|failed|failure|fail|ok|nok|error|passed|pass|valid|invalid)$/i;
+const RESULT = /^(?:(?:access|entry|login|request)[ _-]?)?(?:granted|denied|allowed|refused|rejected|declined|success(?:ful)?|succeeded|failed|failure|fail|ok|nok|error|passed|pass|valid|invalid)$/i;
 /** Whether a column says of ten rows or more how each went, and nothing else. */
 export const tellsResults = (rows: readonly string[][], index: number) => rows.length >= 10 && rows.every(row => RESULT.test((row[index] ?? "").trim()));
 /** Computers and programs a step ran on ("Hostname", "runner_name"), never the step where another column could be. */
@@ -738,6 +739,10 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Who the mail went to did not send it, whatever other column names them, too.
     if (guess.resourceColumn && (guess.resourceColumn === mails.recipient || within(rows, names.indexOf(mails.recipient), names.indexOf(guess.resourceColumn)))) delete guess.resourceColumn;
   }
+  // Round LM-C240: nor the companies of the people sales wrote to, nor the shops of a timesheet.
+  if (!suggested.caseColumn) guess.caseColumn = prospectBeside(names, rows, guess.caseColumn) ?? guess.caseColumn;
+  const shifts = suggested.caseColumn ? null : shiftColumns(names, rows);
+  if (shifts) { guess.caseColumn = shifts.employee; guess.activityColumn = shifts.worked; if (guess.resourceColumn === shifts.employee) delete guess.resourceColumn; }
   // Round OT: a learning record (xAPI) says "who", "verb", "object": the verb is what was done, and each question of a course was a step of its own.
   const told = names.some(name => /^object[._ ]?(?:id|definition)/i.test(name)) && names.some(name => /^actor[._ ]/i.test(name)) ? ["verb.display", "verb_display", "verb.id", "verb_id"].flatMap(name => columns.filter(column => column.name.toLowerCase() === name && column.filled >= rows.length * 0.9 && column.distinct > 1))[0] : undefined;
   if (told && !suggested.activityColumn) guess.activityColumn = told.name;
@@ -1071,9 +1076,11 @@ export function kindBeside(names: readonly string[], rows: readonly string[][], 
     const event = STATUS_NAME.test(folded(names[status] ?? "").replace(/^.*\./, "")) ? names.findIndex((name, index) => index !== status && index !== caseIndex && /^(?:(?:event|webhook)[ _.]?)?(?:type|name|topic|event)$/.test(folded(name).trim()) && namesEvents(rows, index)) : -1;
     return event >= 0 && movesOf(rows, event, caseIndex) > movesOf(rows, status, caseIndex) && saysAll(rows, event, status) ? names[event] : undefined;
   }
-  if (!mostlyOne(rows, status)) return undefined;
+  // Round LM-C240: where the status only says how each went ("success", "declined" of a payment), any kinds that differ within the cases do ("purchase", "refund").
+  const results = tellsResults(rows, status);
+  if (!results && !mostlyOne(rows, status)) return undefined;
   const moves = (index: number) => movesOf(rows, index, caseIndex);
-  const own = moves(status);
+  const own = results ? 0 : moves(status);
   return names.find((name, index) => index !== status && index !== caseIndex && KIND_NAME.test(folded(name)) && new Set(rows.map(row => row[index] ?? "")).size <= rows.length * 0.5 && moves(index) > 2 * own);
 }
 

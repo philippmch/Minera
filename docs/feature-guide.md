@@ -845,11 +845,24 @@ by a case that never comes to it; `"visits"` how often it comes to it (both
 bounds empty: at all; `"2"` and up: it comes back); `"last"` that it is in it at
 its last step.
 
+Which steps count (**Only some of the steps** in the panel): `step_conditions_json`
+has the same rows, asked of each step by itself. A step stays when, of every
+line, at least one row is true of it; the others are taken out of their cases,
+and a case left without any goes too. `["1","not","value","org:resource","","System"]`
+leaves out what a robot did, `["1","is","number","Amount","","100",""]` bookings
+under 100, and `["1","not","repeated"]` every step done before in its case. The
+rows of a column for every step that look at the step before or after
+(`"beside"`, `"alike"`, `"unlike"`, see `own_columns_json` below) go too, and
+see the cases as they are in the log. A step's start and completion stay or go
+together, by what the last of them says. The steps go before every other filter,
+so lengths, durations, variants and conditions on cases are those of the steps
+left.
+
 `POST /api/filter-count` takes the same filter fields and answers how many cases
 and events of the open log they would keep, without applying them, and how many
 cases meet each of these rows by itself:
-`{"counted":true,"cases":312,"events":1840,"total_cases":1434,"total_events":8577,"conditions":[320,41]}`.
-It answers `"counted":false` where the count would need a copy of a log of more
+`{"counted":true,"cases":312,"events":1840,"total_cases":1434,"total_events":8577,"conditions":[320,41],"step_conditions":[]}`;
+`"step_conditions"` is how many events stay by each row on the steps alone. It answers `"counted":false` where the count would need a copy of a log of more
 than 600,000 events (for example `max_cases` there).
 
 A column of one's own can be added to the open log (**Add a column…** on the

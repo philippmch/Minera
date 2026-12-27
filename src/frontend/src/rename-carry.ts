@@ -99,14 +99,14 @@ export function filtersWithRenames<T extends FilterOptions>(filters: T, next: Re
       };
     });
   }
-  if (filters.caseConditions?.length) {
+  for (const family of ["caseConditions", "stepConditions"] as const) if (filters[family]?.length) {
     // Round LM-C233: a line that cannot follow goes as a whole: without one of its conditions it would keep other cases.
-    const kept = filters.caseConditions.flatMap((line): CaseCondition[][] => {
+    const kept = filters[family]!.flatMap((line): CaseCondition[][] => {
       const followed = line.map(conditionFollows);
-      if (followed.includes(null)) { if (!lost.includes("caseConditions")) lost.push("caseConditions"); return []; }
+      if (followed.includes(null)) { if (!lost.includes(family)) lost.push(family); return []; }
       return [followed as CaseCondition[]];
     });
-    put("caseConditions", kept.length ? kept : undefined);
+    put(family, kept.length ? kept : undefined);
   }
   if (filters.admittedVariantLists?.length) {
     const kept = filters.admittedVariantLists.map((variant) => variant.map(one));
@@ -117,7 +117,7 @@ export function filtersWithRenames<T extends FilterOptions>(filters: T, next: Re
     const kept = filters[key]!.map((text) => text.split(",").map((name) => one(name.trim())));
     if (kept.some((parts) => parts.includes(null))) lost.push(key); else put(key, kept.map((parts, at) => parts.every((name, place) => name === filters[key]![at].split(",")[place].trim()) ? filters[key]![at] : parts.join(",")));
   }
-  for (const key of lost) if (key !== "attributeConditions" && key !== "caseConditions") put(key, undefined);
+  for (const key of lost) if (key !== "attributeConditions" && key !== "caseConditions" && key !== "stepConditions") put(key, undefined);
   return { filters: out as T, lost };
 }
 

@@ -96,7 +96,7 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
     // Round LM-C56: the two steps of the time between them.
     f.stepSpan?.from, f.stepSpan?.to,
     // Round LM-C233: the steps the combined conditions name.
-    ...(f.caseConditions ?? []).flat().flatMap(conditionSteps),
+    ...[...f.caseConditions ?? [], ...f.stepConditions ?? []].flat().flatMap(conditionSteps),
     // Round LM-C235: and those the reader's own columns are worked out from.
     ...(f.addedColumns ?? []).flatMap(columnSteps),
   ];
@@ -117,7 +117,7 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
     if (condition.keep?.length && condition.key === "org:resource" && log.resources.length && condition.keep.every((name) => !resources.has(name))) keepsNothing = true;
   }
   // Round LM-C233: a line of which every condition asks for a step or a person this log lacks.
-  for (const line of f.caseConditions ?? []) {
+  for (const line of [...f.caseConditions ?? [], ...f.stepConditions ?? []]) {
     const people = line.filter(({ kind, key }) => kind === "value" && key === "org:resource");
     if (log.resources.length) for (const { values = [] } of people) for (const name of values) if (!resources.has(name)) unknownResources.add(name);
     const never = ({ kind, not, step, other, key, values = [], min, max, moment, against }: CaseCondition) => {

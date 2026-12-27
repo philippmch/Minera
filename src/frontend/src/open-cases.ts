@@ -82,10 +82,12 @@ export const STOPPED_CASES_TEXT = "cases that stop early";
  * Whether the filters already keep or leave out the cases that stop early.
  * The note is then not shown again: without them the waits that tell how
  * long cases usually take to go on shift, and a few more cases would read
- * as stopping early after each Leave out.
+ * as stopping early after each Leave out. Round LM-C240: nor where only some
+ * of the steps count: a case ends with "Solve" as somebody else's "Close" was
+ * taken out, not as it stopped there.
  */
-export function stoppedCasesFiltered(filters: { keepCaseIdsText?: string; removeCaseIdsText?: string } | null | undefined): boolean {
-  return [filters?.keepCaseIdsText, filters?.removeCaseIdsText].some((text) => !!text && text.includes(STOPPED_CASES_TEXT.replace(/^cases /u, "")));
+export function stoppedCasesFiltered(filters: { keepCaseIdsText?: string; removeCaseIdsText?: string; stepConditions?: readonly unknown[]; keepResources?: readonly string[]; removeResources?: readonly string[] } | null | undefined): boolean {
+  return Boolean(filters?.stepConditions?.length || filters?.keepResources?.length || filters?.removeResources?.length) || [filters?.keepCaseIdsText, filters?.removeCaseIdsText].some((text) => !!text && text.includes(STOPPED_CASES_TEXT.replace(/^cases /u, "")));
 }
 
 /** Round LM-C24: the cases that stop early, at a step most cases go on from, long before the log ends. */

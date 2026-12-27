@@ -64,10 +64,27 @@ function movedTo(names: readonly string[], rows: readonly string[][], at: number
   }).sort((a, b) => b.changed - a.changed).find(({ changed }) => changed > 0)?.name;
 }
 
+/**
+ * Round LM-C240: a service desk's actions ("Outcome": "Private Note", "Email User", "Resolve") beside the status each left the ticket in
+ * ("New Status"), which stays "In Progress" through several of them.
+ */
+const LEFT_IN = /^(?:new|to|resulting|current)[ _-](?:status|state)$/, ACTED = /^(?:action[ _-]?)?(?:outcome|action|activity)(?:[ _-]?name)?$/;
+function outcomeBeside(names: readonly string[], rows: readonly string[][], at: number, caseIndex: number): string | undefined {
+  if (!LEFT_IN.test(folded(names[at]).trim())) return undefined;
+  const states = new Set(rows.map((row) => row[at] ?? "")).size, own = changes(rows, at, caseIndex);
+  return names.find((name, index) => {
+    if (index === at || index === caseIndex || !ACTED.test(folded(name).trim())) return false;
+    const acts = new Set(rows.map((row) => (row[index] ?? "").trim()));
+    return !acts.has("") && acts.size > states && acts.size <= Math.min(40, rows.length * 0.3) && changes(rows, index, caseIndex) >= own;
+  });
+}
+
 /** The column that tells the steps better than `activity`, which is empty or says what was decided at them; undefined where `activity` will do. */
 export function stepBeside(names: readonly string[], rows: readonly string[][], activity: string | undefined, caseColumn: string | undefined): string | undefined {
   const at = activity === undefined ? -1 : names.indexOf(activity), caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
   if (at >= 0 && caseIndex >= 0 && rows.length >= 10 && !DECIDED.test(folded(activity!)) && rows.every((row) => VERDICT.test((row[at] ?? "").trim()))) return decidedAt(names, rows, at, caseIndex);
+  const outcome = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? outcomeBeside(names, rows, at, caseIndex) : undefined;
+  if (outcome) return outcome;
   const state = at >= 0 && caseIndex >= 0 && rows.length >= 10 && rows.every((row) => DONE_TO_ROW.test((row[at] ?? "").trim())) ? stateOf(names, rows, caseIndex) : undefined;
   if (state) return state;
   const step = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? movedTo(names, rows, at, caseIndex) : undefined;

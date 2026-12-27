@@ -327,7 +327,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
 /** Round LM-C74: the date columns of one of several tables opened together, each a step or not (see step-tables.ts). */
 export const tableDates = (names: readonly string[], rows: readonly string[][]): Pick<MilestoneColumns, "dates" | "dayFirst"> => sampledColumns(names, rows);
 
-const FIRST_FOUND = /^(?:date )?first (?:detected|discovered|seen|found|observed)(?: (?:at|on|date|time|datetime))?$/, FIXED = /^(?:(?:date|last|date last) )?(?:fixed|remediated|mitigated)(?: (?:at|on|date|time|datetime))?$/;
+const FIRST_FOUND = /^(?:date )?first (?:detected|discovered|introduced|seen|found|observed)(?: (?:at|on|date|time|datetime))?$/, FIXED = /^(?:(?:date|last|date last) )?(?:fixed|remediated|mitigated|resolved)(?: (?:at|on|date|time|datetime))?$/;
 /**
  * Round LM-C238: a scanner's list of what is wrong with each computer (Qualys, Tenable: "First Detected", "Last Detected", "Date Last
  * Fixed"): each row is one finding, from when it was found to when it was put right. It opened with the computers for cases and

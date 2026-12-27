@@ -10,7 +10,7 @@ import { phaseSteps } from "../phase-conditions";
 import type { Phase } from "../phases";
 import type { FilterColumn } from "./ColumnValueFilter";
 
-type Counted = { whole: FilterCount | null; conditions: number[] };
+type Counted = { whole: FilterCount | null; conditions: number[]; steps?: number[] };
 type Counter = (options: FilterOptions & MinerOptions, signal: AbortSignal) => Promise<Counted | null>;
 
 /** Typing goes on for as long as this before the cases are counted. */
@@ -107,7 +107,9 @@ export function CaseConditions({ lines, onChange, activities, columns, numeric, 
   </select>;
   const working = lines.some((line) => line.some((draft) => isLong(draft.about) && isWorkingUnit(draft.unit)));
   return <div className="case-conditions">
-    {hint && <small className="filters-hint">{lines.length ? "A case is kept when every line is true of it. In a line with “or”, one of its conditions is enough."
+    {hint && each && <small className="filters-hint">{lines.length ? "A step stays when every line is true of it; the others are taken out of their cases. In a line with “or”, one of its conditions is enough."
+      : "Take steps out of the cases: those a robot did, those done a second time, those of another team, bookings under an amount."}</small>}
+    {hint && !each && <small className="filters-hint">{lines.length ? "A case is kept when every line is true of it. In a line with “or”, one of its conditions is enough."
       : "Ask for several things at once, with “and” and “or”: a step done twice, an amount over a limit, more than three days from one step to another, delivered after the promised date."}</small>}
     {lines.map((line, at) => <div key={at} className="case-condition-line" role="group" aria-label={`Line ${at + 1} of the conditions`}>
       {at > 0 && <span className="case-condition-and">and</span>}
@@ -172,7 +174,7 @@ export function CaseConditions({ lines, onChange, activities, columns, numeric, 
           {key !== null && (draft.relation === "is" || draft.relation === "not") && <Picks key={key} names={column?.values ?? []} complete={Boolean(column && column.distinct <= column.values.length)} picked={draft.values} label={`Value of ${column?.label ?? key}`} onChange={(values) => set({ values })} />}
           {key !== null && (draft.relation === "contains" || draft.relation === "not contains") && <input type="text" aria-label="Text" value={draft.text} onChange={(event) => set({ text: event.target.value })} />}
           {key !== null && !each && !key.startsWith("case:") && !timed && !compared && stepPick("On which step", draft.step, (step) => set({ step }), "on any step")}
-          <span className="case-condition-met" role="status">{"lacks" in read ? draft.about ? `Left out until complete: ${read.lacks}` : "" : met === undefined ? "" : `${met.toLocaleString("en-US")} case${met === 1 ? "" : "s"}`}</span>
+          <span className="case-condition-met" role="status">{"lacks" in read ? draft.about ? `Left out until complete: ${read.lacks}` : "" : met === undefined ? "" : `${met.toLocaleString("en-US")} ${each ? "event" : "case"}${met === 1 ? "" : "s"}`}</span>
           <button type="button" className="case-condition-off" aria-label="Remove this condition" title="Remove this condition" onClick={() => put(at, place, null)}>×</button>
         </div>;
       })}

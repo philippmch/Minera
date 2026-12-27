@@ -9,6 +9,7 @@ import { csvCell, joinedCaseId } from "./csv-cells";
 import { machineNamed } from "./csv-column-guess";
 import { fileRewrittenInPieces, looksLikeDateOnly } from "./csv-date-time";
 import { mailColumns } from "./csv-mailings";
+import { otherHalfOfName } from "./csv-split-names";
 import { comesBack, readComings, type VisitColumns } from "./csv-visits";
 
 /** Columns beside the first that can be read with it. */
@@ -75,6 +76,8 @@ export async function guessedCaseBeside(file: File, delimiter: string, names: re
   // What became of one newsletter at one reader.
   const mails = mailColumns(names, rows);
   if (mails && mails.recipient === caseColumn) return mails.mailing;
+  const other = otherHalfOfName(names, rows, caseColumn!);
+  if (other) return other;
   const thing = machineNamed(caseColumn!) || comesBack(caseColumn!) || /(^|[^a-z])(charge ?point|charger|evse|station|line|linie|unit|terminal|pump|press|oven|tank)([^a-z]|$)/.test(plain(caseColumn!).replace(/[_-]/g, " "));
   const cell = (row: readonly string[], at: number) => (row[at] ?? "").trim(), times = new Set([columns.time, columns.start ?? []].flat());
   const daily = RUNS_DAILY.test(plain(caseColumn!)), dayOf = (name: string, at: number) => (daily || DAY_OF.test(plain(name))) && rows.every((row) => !cell(row, at) || looksLikeDateOnly(cell(row, at)));

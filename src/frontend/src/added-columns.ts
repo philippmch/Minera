@@ -135,7 +135,7 @@ export function withColumnChanged<T extends FilterOptions>(filters: T, name: str
     }) };
     for (const family of KEYS) if (out[family.key]) (out as Record<string, unknown>)[family.key] = key(out[family.key] as string);
     if (out.attributeConditions) out.attributeConditions = out.attributeConditions.map((own): AttributeCondition => ({ ...own, key: key(own.key) }));
-    if (out.caseConditions) out.caseConditions = out.caseConditions.map((line) => line.map(condition));
+    for (const family of ["caseConditions", "stepConditions"] as const) if (out[family]) out[family] = out[family]!.map((line) => line.map(condition));
     return { filters: out as T, also: 0 };
   }
   const gone = new Set([name]);
@@ -150,7 +150,7 @@ export function withColumnChanged<T extends FilterOptions>(filters: T, name: str
   const of = (key: string) => gone.has(bareColumn(key));
   for (const { key, rest } of KEYS) if (out[key] && of(out[key] as string)) { also++; for (const part of [key, ...rest]) delete out[part]; }
   if (out.attributeConditions) { const kept = out.attributeConditions.filter(({ key }) => !of(key)); also += out.attributeConditions.length - kept.length; put("attributeConditions", kept); }
-  if (out.caseConditions) { const kept = out.caseConditions.filter((line) => !line.some((condition) => namesOf(condition).some((source) => gone.has(source)))); also += out.caseConditions.length - kept.length; put("caseConditions", kept); }
+  for (const family of ["caseConditions", "stepConditions"] as const) if (out[family]) { const kept = out[family]!.filter((line) => !line.some((condition) => namesOf(condition).some((source) => gone.has(source)))); also += out[family]!.length - kept.length; put(family, kept); }
   return { filters: out as T, also };
 }
 

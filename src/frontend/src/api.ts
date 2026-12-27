@@ -413,6 +413,8 @@ export interface FilterOptions extends LtlFilterOptions {
   stepSpan?: StepSpan;
   /** Round LM-C233: lines of conditions; a case must meet one condition of every line. */
   caseConditions?: CaseCondition[][];
+  /** Round LM-C240: which steps count: a step stays when of every line one condition is true of it (as of a column for every step, see added-columns.ts); a case left without any goes too. */
+  stepConditions?: CaseCondition[][];
   removeHandovers?: [string, string][];
   /** Exact/prefix/suffix/infix activity patterns; `...` matches any span. */
   tracePatterns?: string[];
@@ -939,6 +941,7 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
     if (rows.length) add("attribute_conditions_json", JSON.stringify(rows));
   }
   if (options.caseConditions?.length) add("case_conditions_json", JSON.stringify(caseConditionRows(options.caseConditions)));
+  if (options.stepConditions?.length) add("step_conditions_json", JSON.stringify(caseConditionRows(options.stepConditions)));
   if (options.stepSpan?.from && options.stepSpan.to) {
     const span = options.stepSpan;
     add("step_span_from", span.from);

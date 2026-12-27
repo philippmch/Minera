@@ -2090,6 +2090,7 @@ std::vector<char> variant_pass_keeps(const std::vector<const Trace*>& traces,
 }
 
 EventLog with_own_columns(EventLog log, const std::vector<OwnColumn>& columns);
+EventLog with_steps_meeting(EventLog log, const std::vector<std::vector<CaseCondition>>& groups);
 
 EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const LogFilterOptions& options) {
   std::optional<EventLog> sampled;
@@ -2109,6 +2110,9 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
   if (!options.own_columns.empty())
     sampled = owned && !sampled ? with_own_columns(std::move(*owned), options.own_columns)
                                 : with_own_columns(sampled ? std::move(*sampled) : input, options.own_columns);
+  if (!options.step_conditions.empty())
+    sampled = owned && !sampled ? with_steps_meeting(std::move(*owned), options.step_conditions)
+                                : with_steps_meeting(sampled ? std::move(*sampled) : input, options.step_conditions);
   const EventLog& log = sampled ? *sampled : input;
   EventLog* const movable_log = sampled ? &*sampled : owned;
   const auto keep = to_set(options.keep_activities);
@@ -2711,8 +2715,9 @@ StepTest step_condition_test(const CaseCondition& condition);
 // log. The start and the completion of a step are the same one.
 struct StepOrder {
   static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+  // `last`: the event the step ends with.
   struct Place {
-    std::size_t before = kNone, after = kNone, turn = 1, place = 1;
+    std::size_t before = kNone, after = kNone, turn = 1, place = 1, last = kNone;
   };
   std::vector<Place> places;  // one per event
 
@@ -2731,7 +2736,7 @@ struct StepOrder {
     std::unordered_map<std::string_view, std::size_t> turns;
     if (!starts || !completes) {
       for (std::size_t e = 0; e < count; ++e)
-        places[e] = {e ? e - 1 : kNone, e + 1 < count ? e + 1 : kNone, ++turns[trace.events[e].activity], e + 1};
+        places[e] = {e ? e - 1 : kNone, e + 1 < count ? e + 1 : kNone, ++turns[trace.events[e].activity], e + 1, e};
       return;
     }
     // The event each step begins and ends with; where neither is told (it was
@@ -2765,7 +2770,7 @@ struct StepOrder {
     for (std::size_t e = count; e-- > 0;) next[e] = steps[step_of[e]].begin == e ? e : next[e + 1];
     for (std::size_t e = 0; e < count; ++e) {
       const auto& step = steps[step_of[e]];
-      places[e] = {step.before, next[step.end + 1], step.turn, step_of[e] + 1};
+      places[e] = {step.before, next[step.end + 1], step.turn, step_of[e] + 1, step.end};
     }
   }
 
@@ -2848,6 +2853,7 @@ LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions option
   options.attribute_key = found_in(options.attribute_key);
   for (auto& condition : options.attribute_conditions) condition.key = found_in(condition.key);
   find_columns(options.case_conditions);
+  find_columns(options.step_conditions);
   const bool step_column = is_on_steps(options.case_attribute_key);
   if (!options.case_attribute_key.empty() && (step_column || !is_own(options.case_attribute_key)) &&
       (!options.keep_case_attribute_values.empty() || !options.remove_case_attribute_values.empty()) &&
@@ -3437,7 +3443,67 @@ EventLog with_own_columns(EventLog log, const std::vector<OwnColumn>& columns) {
   return log;
 }
 
+// Which events of a case stay by `test`, which is asked of each step at the last
+// of its events. `kept` has a place for every event.
+template <typename Test>
+void mark_steps(Trace& trace, const Test& test, std::vector<char>& kept) {
+  const StepOrder order(trace);
+  kept.assign(trace.events.size(), 0);
+  step_by_step(trace, [&](Trace& alone, const std::vector<Event>& events, std::size_t at) {
+    if (order.places[at].last == at) kept[at] = test(alone, order.beside(events, alone.events.front(), at)) ? 1 : 0;
+  });
+  for (std::size_t at = 0; at < kept.size(); ++at) kept[at] = kept[order.places[at].last];
+}
+
+// Round LM-C240: the steps that count (see LogFilterOptions::step_conditions).
+EventLog with_steps_meeting(EventLog log, const std::vector<std::vector<CaseCondition>>& groups) {
+  const auto tests = condition_tests<StepTest>(groups, step_condition_test);
+  std::vector<char> left(log.traces.size(), 1);
+  detail::in_parallel_parts(log.traces.size(), 1024, [&](std::size_t begin, std::size_t end) {
+    std::vector<char> kept;
+    for (std::size_t t = begin; t < end; ++t) {
+      auto& events = log.traces[t].events;
+      mark_steps(log.traces[t], [&](const Trace& alone, const StepsBeside& beside) { return meets_case_conditions(tests, alone, beside); }, kept);
+      std::size_t to = 0;
+      for (std::size_t from = 0; from < events.size(); ++from) {
+        if (!kept[from]) continue;
+        if (to != from) events[to] = std::move(events[from]);
+        ++to;
+      }
+      events.resize(to);
+      left[t] = to > 0 ? 1 : 0;
+    }
+  });
+  std::size_t to = 0;
+  for (std::size_t from = 0; from < log.traces.size(); ++from) {
+    if (!left[from]) continue;
+    if (to != from) log.traces[to] = std::move(log.traces[from]);
+    ++to;
+  }
+  log.traces.resize(to);
+  return log;
+}
+
 }  // namespace
+
+std::vector<std::size_t> events_meeting(const EventLog& log, const std::vector<std::vector<CaseCondition>>& groups) {
+  std::vector<StepTest> tests;
+  for (const auto& group : condition_tests<StepTest>(groups, step_condition_test)) tests.insert(tests.end(), group.begin(), group.end());
+  std::vector<std::atomic<std::size_t>> met(tests.size());
+  detail::in_parallel_parts(log.traces.size(), 1024, [&](std::size_t begin, std::size_t end) {
+    std::vector<char> kept;
+    std::vector<std::size_t> part(tests.size(), 0);
+    for (std::size_t t = begin; t < end; ++t) {
+      Trace trace = log.traces[t];
+      for (std::size_t c = 0; c < tests.size(); ++c) {
+        mark_steps(trace, tests[c], kept);
+        part[c] += static_cast<std::size_t>(std::count(kept.begin(), kept.end(), 1));
+      }
+    }
+    for (std::size_t c = 0; c < tests.size(); ++c) met[c] += part[c];
+  });
+  return {met.begin(), met.end()};
+}
 
 void each_step_alone(Trace& trace, const std::function<void(Trace&)>& each) {
   step_by_step(trace, [&](Trace& alone, const std::vector<Event>&, std::size_t) { each(alone); });

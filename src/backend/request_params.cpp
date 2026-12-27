@@ -1234,6 +1234,26 @@ std::vector<std::vector<CaseCondition>> parse_case_conditions_json(std::string_v
   return read_case_condition_rows(rows, "case_conditions_json");
 }
 
+// The rows of step_conditions_json: as case_conditions_json has them, asked of
+// each step by itself.
+std::vector<std::vector<CaseCondition>> parse_step_conditions_json(std::string_view text) {
+  constexpr const char* kName = "step_conditions_json";
+  std::vector<std::vector<std::string>> rows;
+  try {
+    rows = parse_admitted_variants_json(text);
+  } catch (const std::invalid_argument&) {
+    throw std::invalid_argument(std::string(kName) + ": expected a JSON array of [group, \"is\" or \"not\", kind, ...] arrays");
+  }
+  auto groups = read_case_condition_rows(rows, kName, true);
+  try {
+    // On no log at all: whether each can be asked.
+    (void)events_meeting(EventLog{}, groups);
+  } catch (const std::invalid_argument& error) {
+    throw std::invalid_argument(std::string(kName) + ": " + error.what());
+  }
+  return groups;
+}
+
 // The rows of own_columns_json (see parse_mine_params).
 std::vector<OwnColumn> parse_own_columns_json(std::string_view text) {
   constexpr const char* kName = "own_columns_json";
@@ -3001,6 +3021,12 @@ MineParams parse_mine_params(const FieldLookup& field,
   //   ["5","is","follows","Paid","Sent","directly" or "later"]
   if (const auto value = trim_text(field("case_conditions_json")); !value.empty()) {
     params.filter.case_conditions = parse_case_conditions_json(value);
+  }
+  // Round LM-C240: which steps count, in the same groups, each asked of a step
+  // by itself and of those beside it ("repeated", "beside", "alike"):
+  //   ["1","not","value","org:resource","","System"], ["2","not","repeated"]
+  if (const auto value = trim_text(field("step_conditions_json")); !value.empty()) {
+    params.filter.step_conditions = parse_step_conditions_json(value);
   }
   // Round LM-C56: the time from one step to another ("Triage to Resolved
   // over 2 days"), kept or left out; bounds in seconds, working time with

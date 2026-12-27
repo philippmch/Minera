@@ -29,11 +29,13 @@ bool filters_case_by_case(minera::LogFilterOptions rest) {
   rest.rename_resources.clear();
   rest.rename_values.clear();
   rest.own_columns.clear();
+  rest.step_conditions.clear();
   return !rest.any() || minera::whole_case_filter(rest);
 }
 
 // {"counted":true,"cases":..,"events":..,"total_cases":..,"total_events":..,
-//  "conditions":[cases that meet it by itself, for each condition in turn]}
+//  "conditions":[cases that meet it by itself, for each condition in turn],
+//  "step_conditions":[events that stay by it alone, likewise]}
 // or {"counted":false,...} where the answer would take a copy that is too large.
 void handle_filter_count(const httplib::Request& request, httplib::Response& response) {
   try {
@@ -112,8 +114,8 @@ void handle_filter_count(const httplib::Request& request, httplib::Response& res
     poll();
 
     // Each condition by itself, so that the one that leaves nothing is seen.
-    std::string alone;
-    if (!wanted.case_conditions.empty() && (!renamed || total_events <= kFilterCountCopyLimit)) {
+    std::string alone, steps_alone;
+    if ((!wanted.case_conditions.empty() || !wanted.step_conditions.empty()) && (!renamed || total_events <= kFilterCountCopyLimit)) {
       std::optional<minera::EventLog> under_new_names;
       if (renamed) {
         minera::LogFilterOptions names;
@@ -137,10 +139,15 @@ void handle_filter_count(const httplib::Request& request, httplib::Response& res
           poll();
           alone += (alone.empty() ? "" : ",") + std::to_string(met.load());
         }
+      if (!wanted.step_conditions.empty()) {
+        for (const auto met : minera::events_meeting(under_new_names ? *under_new_names : *log, wanted.step_conditions))
+          steps_alone += (steps_alone.empty() ? "" : ",") + std::to_string(met);
+        poll();
+      }
     }
     std::string body = counted ? "{\"counted\":true,\"cases\":" + std::to_string(cases) + ",\"events\":" + std::to_string(events)
                                : std::string("{\"counted\":false");
-    response.set_content(body + totals + ",\"conditions\":[" + alone + "]}", "application/json");
+    response.set_content(body + totals + ",\"conditions\":[" + alone + "],\"step_conditions\":[" + steps_alone + "]}", "application/json");
   } catch (const std::exception& error) {
     response.status = 400;
     response.set_content(error_json(error.what()), "application/json");
