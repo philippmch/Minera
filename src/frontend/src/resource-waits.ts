@@ -19,13 +19,16 @@ import { inChunks, sharedSlices, type Slices } from "./slices";
 import { middleOf } from "./timing-overview";
 import { ascending, inOrder } from "./sorted";
 import { namedWithUnit } from "./unit-words";
+import { waitSteps } from "./waiting-steps";
 
 /**
  * Calls `visit` for every piece of a finished case's time, with the place of the event it ends with, and how much of it the
  * case waited for that step to start. Round LM-C174: all of it where the log knows no starts; NaN for the step a case
  * starts with, which nothing waits for. A recovery room was said to keep patients waiting for as long as it looked after them.
+ * Round OQ: all of it too where the step is a wait by its name, "Waiting for doctor" from 14:05 to 15:20.
  */
-export function* caseWaitPieces({ offsets, ends, starts, ids }: FlatCases, running: Uint8Array, measure: SpanMeasure, visit: (event: number, seconds: number, waited: number) => void): Slices<void> {
+export function* caseWaitPieces({ offsets, steps, names, ends, starts, ids }: FlatCases, running: Uint8Array, measure: SpanMeasure, visit: (event: number, seconds: number, waited: number) => void): Slices<void> {
+  const waits = starts && waitSteps(names);
   yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
     if (running[index]) continue;
     let until = NaN;
@@ -35,7 +38,7 @@ export function* caseWaitPieces({ offsets, ends, starts, ids }: FlatCases, runni
       const first = Number.isNaN(until);
       if (first) { until = starts && starts[at] < end ? starts[at] : end; if (until === end) continue; }
       const seconds = Math.max(0, measure(until, Math.max(until, end)));
-      visit(at, seconds, first ? NaN : starts && starts[at] < end ? Math.min(seconds, starts[at] > until ? Math.max(0, measure(until, starts[at])) : 0) : seconds);
+      visit(at, seconds, waits && waits[steps[at]] ? seconds : first ? NaN : starts && starts[at] < end ? Math.min(seconds, starts[at] > until ? Math.max(0, measure(until, starts[at])) : 0) : seconds);
       until = Math.max(until, end);
     }
   } });

@@ -186,15 +186,15 @@ Json parse(const std::string& body) {
 
 using Items = httplib::MultipartFormDataItems;
 
-// 40 cases that each take some of 60 different steps, in order but for a few.
-std::string csv() {
+// Cases that each take some of 60 different steps, in order but for a few.
+std::string csv(int cases) {
   std::string text = "case_id,activity,timestamp\n";
   std::uint64_t state = 20261222;
   const auto next = [&](std::uint32_t bound) {
     state = state * 6364136223846793005ull + 1442695040888963407ull;
     return static_cast<std::uint32_t>((state >> 33) % bound);
   };
-  for (int c = 0; c < 40; ++c) {
+  for (int c = 0; c < cases; ++c) {
     std::vector<int> steps;
     for (int s = 0; s < 60; ++s)
       if (next(3) != 0) steps.push_back(s);
@@ -262,7 +262,20 @@ Json by_rows(const Json& value) {
     }
     expect("a column of " + key + " fills the rows", values.size() == list.items.size(), std::to_string(values.size()));
     values.resize(list.items.size());
-    for (std::size_t row = 0; row < values.size(); ++row) list.items[row].members.emplace_back(key, values[row]);
+    // Round OQ: a column "stats.mean" is the "mean" of the row's record "stats".
+    const auto dot = key.find('.');
+    for (std::size_t row = 0; row < values.size(); ++row) {
+      auto& members = list.items[row].members;
+      if (dot == std::string::npos) {
+        members.emplace_back(key, values[row]);
+        continue;
+      }
+      if (members.empty() || members.back().first != key.substr(0, dot)) {
+        members.emplace_back(key.substr(0, dot), Json{});
+        members.back().second.kind = Json::Kind::kObject;
+      }
+      members.back().second.members.emplace_back(key.substr(dot + 1), values[row]);
+    }
   }
   return list;
 }
@@ -287,8 +300,7 @@ int main(int argc, char** argv) {
     std::cerr << "usage: " << argv[0] << " <minera_server>\n";
     return 2;
   }
-  const auto log = csv();
-  const auto mine = [&](const Server& server, bool compact) {
+  const auto mine = [&](const Server& server, bool compact, const std::string& log) {
     httplib::Client client("127.0.0.1", server.port);
     client.set_read_timeout(240, 0);
     Items items = {{"log", log, "mp.csv", "application/octet-stream"},
@@ -300,7 +312,9 @@ int main(int argc, char** argv) {
     return client.Post("/api/mine", items);
   };
   const auto server = start(argv[1], {});
-  const auto full_response = mine(server, false), compact_response = mine(server, true);
+  const auto log = csv(40), many = csv(90);
+  const auto full_response = mine(server, false, log), compact_response = mine(server, true, log);
+  const auto full_many = mine(server, false, many), compact_many = mine(server, true, many);
   stop(server);
   const auto ok = [](const httplib::Result& r) { return r && r->status == 200; };
   expect("two answers", ok(full_response) && ok(compact_response), describe(full_response) + " / " + describe(compact_response));
@@ -338,6 +352,17 @@ int main(int argc, char** argv) {
     }
     expect("the answer is far smaller", compact_response->body.size() * 2 < full_response->body.size(),
            std::to_string(compact_response->body.size()) + " vs " + std::to_string(full_response->body.size()));
+  }
+  // Round OQ: the steps that follow each other, their times and the variants
+  // come by columns too, from 64 on.
+  expect("two more answers", ok(full_many) && ok(compact_many), describe(full_many) + " / " + describe(compact_many));
+  if (ok(full_many) && ok(compact_many)) {
+    const auto full = parse(full_many->body), compact = parse(compact_many->body);
+    int columns = 0;
+    for (const char* key : {"edges", "variants", "performance"}) compare(key, full[key], compact[key], columns);
+    expect("all three by columns", columns == 3 && full["variants"].items.size() == 90, std::to_string(columns));
+    expect("each path with its times", full["variants"].items.front()["duration"]["mean"].kind == Json::Kind::kNumber,
+           dump(full["variants"].items.front()).substr(0, 300));
   }
   if (g_failures) {
     std::cerr << g_failures << " check(s) failed\n";

@@ -1,6 +1,7 @@
 // The app's statistics as tables to copy or save (round LM-C13): the same
 // figures the panels show, every row of them, with durations in hours and
 // shares as fractions (sheet-export.ts writes them as percentages).
+import { stepShareHeader } from "./waiting-steps";
 import type { TargetColumn } from "./case-target";
 import type { ResourceWork } from "./resource-work";
 import { endsText, type OwnerEnds } from "./owner-cases";
@@ -245,7 +246,7 @@ export function stepDurationTable(steps: readonly StepDuration[], working: boole
   const unit = working ? "working hours" : "hours", held = steps.some((step) => step.held);
   return {
     name: "Steps",
-    columns: [{ header: "Step" }, { header: "Times", kind: "count" }, { header: `Median (${unit})`, kind: "hours" }, { header: `Mean (${unit})`, kind: "hours" }, { header: "Share of all work", kind: "percent" },
+    columns: [{ header: "Step" }, { header: "Times", kind: "count" }, { header: `Median (${unit})`, kind: "hours" }, { header: `Mean (${unit})`, kind: "hours" }, { header: stepShareHeader(steps), kind: "percent" },
       ...(held ? [{ header: "On hold", kind: "percent" as const }] : []), ...(why ? [{ header: why.rows >= steps.length ? "What it depends on" : `What it depends on (the first ${why.rows} steps)` }] : [])],
     rows: steps.map((step, index) => [step.activity, step.count, hours(step.median), hours(step.mean), step.share, ...(held ? [(step.held ?? 0) / step.total] : []), ...(why ? [index < why.rows ? why.text(index) : null] : [])]),
   };

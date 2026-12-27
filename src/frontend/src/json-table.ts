@@ -564,11 +564,11 @@ async function* fileLines(file: Blob, signal?: AbortSignal): AsyncGenerator<[str
   }
 }
 
-/** JSON Lines whose records hold dated lists are read whole up to this size (MongoDB's export of orders with their payments). */
+/** JSON Lines whose records hold dated lists are read whole up to this size (MongoDB's export of orders with their payments); round OQ: those of a service known by its records (GitHub's events) as any other JSON. */
 const NESTED_LINES_LIMIT = 128 << 20;
 
 async function jsonLinesTable(file: File, signal?: AbortSignal): Promise<File | null> {
-  if (file.size <= NESTED_LINES_LIMIT) {
+  if (file.size <= JSON_DOCUMENT_LIMIT) {
     const items: Json[] = [];
     let whole = true, feed = false;
     for await (const [raw] of fileLines(file, signal)) {
@@ -576,7 +576,7 @@ async function jsonLinesTable(file: File, signal?: AbortSignal): Promise<File | 
       if (!line) continue;
       try { items.push(JSON.parse(line) as Json); } catch { whole = false; break; }
       // Told by the first records whether to go on.
-      if (items.length === 200 && !datedListKeys(items).length && !(feed = isJsonFeed(items))) { whole = false; break; }
+      if (items.length === 200 && !(feed = isJsonFeed(items)) && !(file.size <= NESTED_LINES_LIMIT && datedListKeys(items).length)) { whole = false; break; }
     }
     if (whole && (feed || datedListKeys(items).length || isJsonFeed(items))) return recordsTable(file, items, signal);
   }

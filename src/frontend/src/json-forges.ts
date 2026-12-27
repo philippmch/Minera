@@ -138,6 +138,8 @@ function githubIssueEvents(value: Json): JsonFeed | null {
 }
 
 const DELETED: Record<string, string> = { branch: "Branch deleted", tag: "Tag deleted" }, CREATED: Record<string, string> = { branch: "Branch created", tag: "Tag created", repository: "Repository created" };
+/** The events GitHub's API gives at most; a longer list was collected (GH Archive). */
+const LATEST = 300;
 /** GitHub's activity of a repository, a person or an organization. */
 function githubActivity(value: Json): JsonFeed | null {
   const found = under(value, "events");
@@ -154,7 +156,7 @@ function githubActivity(value: Json): JsonFeed | null {
         : type === "PullRequestEvent" ? `Pull request ${action === "closed" && inner(issue, "merged") === true ? "merged" : inWords(action).toLowerCase()}` : type === "IssuesEvent" ? `Issue ${inWords(action).toLowerCase()}` : `${inWords(type.replace(/Event$/, ""))}${action ? ` ${inWords(action).toLowerCase()}` : ""}`;
     return known({ case_id: number ? `${prefix(place(event))}#${number}` : `${prefix(place(event))}${ref}`.trim() || place(event), activity, timestamp: word(event.created_at), resource: person(event.actor), title: word(inner(issue, "title")), branch: ref, repository: place(event), commits: word(inner(payload, "size")), labels: names(inner(issue, "labels")) });
   });
-  return feed(records, found.path, `Read as GitHub's activity: a case is an issue or pull request, or the branch where there is none (${cases(records)} of them), a step what was done. GitHub hands out only its latest 300 events, so older cases begin in the middle.`);
+  return feed(records, found.path, `Read as GitHub's activity: a case is an issue or pull request, or the branch where there is none (${cases(records)} of them), a step what was done.${items.length > LATEST ? "" : ` GitHub hands out only its latest ${LATEST} events, so older cases begin in the middle.`}`);
 }
 
 const GITLAB_DONE: Record<string, string> = { "commented on": "Commented", accepted: "Merged", "pushed to": "Pushed", "pushed new": "Branch created" };

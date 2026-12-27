@@ -42,6 +42,28 @@ export function passedOnCases(traces: readonly Trace[]): number {
   return cases;
 }
 
+export interface PassedOn { from: string; to: string; count: number; }
+/**
+ * Round OQ: who goes on with a case after whom, over steps that name nobody: the call an agent sends back to the queue and
+ * another takes from it. The most frequent first.
+ */
+export function* passedOnSlices(traces: readonly Trace[]): Slices<PassedOn[]> {
+  const pairs = new Map<string, Map<string, number>>();
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+    let last: string | undefined;
+    for (const { resource } of traces[index].events) {
+      if (!resource) continue;
+      if (last !== undefined && last !== resource) {
+        let after = pairs.get(last);
+        if (!after) pairs.set(last, after = new Map());
+        after.set(resource, (after.get(resource) ?? 0) + 1);
+      }
+      last = resource;
+    }
+  } });
+  return [...pairs].flatMap(([from, after]) => [...after].map(([to, count]) => ({ from, to, count }))).sort((a, b) => b.count - a.count || (a.from < b.from ? -1 : a.from > b.from ? 1 : a.to < b.to ? -1 : 1));
+}
+
 /** Whether each case stays with one of several people: work is passed on, but only ever to oneself. Where the cases are known, none of them has two people. */
 export function oneOwnerLog(network: MineraExport["resources"] | null | undefined, traces: readonly Trace[] = []): boolean {
   return Boolean(network && network.resources?.length > 1 && network.handovers?.length > 0 && network.handovers.every(({ source, target }) => source === target)) && passedOnCases(traces) === 0;

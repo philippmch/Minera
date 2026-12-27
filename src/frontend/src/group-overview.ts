@@ -130,6 +130,8 @@ export interface GroupOverview {
 export const OVERVIEW_GROUPS = 40;
 /** Groups told in a sentence at most. */
 const STAND_OUTS = 4;
+/** Round OQ: times and waits looked at, those the groups differ most at. */
+const MOST_TIMES = 5000;
 /** Ends shown side by side at most, and told in a sentence. */
 const ENDS_SHOWN = 6, ENDS_TOLD = 2;
 /** A period reads short when this share of its cases is still running. */
@@ -149,9 +151,13 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   const durations: number[][] = Array.from({ length: every + 1 }, () => []), endedWith = Array.from({ length: held.byEnd ? 0 : every + 1 }, () => new Int32Array(count)), over = new Int32Array(every + 1);
   // Each case's time, for groups that share cases (see `besideThose`).
   const spans = new Float64Array(size).fill(NaN);
-  interface Entry { from: number | null; to: number; sum: Float64Array; squares: Float64Array; inCase: number; lastCase: number; part: TimePart; }
+  interface Entry { from: number | null; to: number; /** Of each group's cases, then of all, seconds spent on it in all, and their squares. */ sum: Float64Array; squares: Float64Array; part: TimePart; }
   const walk = yield* partedTimesWalk(table, measure);
-  const entries = new Map<number, Entry>(), touched: Entry[] = [], own: number[] = [];
+  // Round OQ: a website of 3,500 pages has 495,000 ways from one to the next: an entry's figures stand in lists all entries share, not in two of its own.
+  const width = every + 1, entries = new Map<number, number>(), keys: number[] = [], parts: TimePart[] = [], touched: number[] = [], own: number[] = [];
+  let entrySums = new Float64Array(64 * width), entrySquares = new Float64Array(64 * width), inCase = new Float64Array(64), lastCase = new Int32Array(64).fill(-1);
+  const grown = <T extends Float64Array | Int32Array>(list: T, into: T): T => { into.set(list); return into; };
+  const waitKey = (count + 1) * (count + 1);
   yield* inChunks(size, (lower, upper) => {
     for (let index = lower; index < upper; index++) {
       if (held.only && !held.only(index)) continue;
@@ -160,11 +166,16 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
       if (own.length > 1) overlap = true;
       own.push(every);
       const seconds = walk(index, (from, to, _shown, spent, part) => {
-        const key = ((part === "wait" ? count + 1 : 0) + (from ?? count)) * (count + 1) + to;
+        const key = (part === "wait" ? waitKey : 0) + (from ?? count) * (count + 1) + to;
         let entry = entries.get(key);
-        if (!entry) entries.set(key, entry = { from, to, sum: new Float64Array(every + 1), squares: new Float64Array(every + 1), inCase: 0, lastCase: -1, part });
-        if (entry.lastCase !== index) { entry.lastCase = index; entry.inCase = 0; touched.push(entry); }
-        entry.inCase += spent;
+        if (entry === undefined) {
+          entries.set(key, entry = keys.length);
+          keys.push(key);
+          parts.push(part);
+          if (entry === lastCase.length) { entrySums = grown(entrySums, new Float64Array(2 * entrySums.length)); entrySquares = grown(entrySquares, new Float64Array(2 * entrySquares.length)); inCase = grown(inCase, new Float64Array(2 * entry)); lastCase = grown(lastCase, new Int32Array(2 * entry).fill(-1)); }
+        }
+        if (lastCase[entry] !== index) { lastCase[entry] = index; inCase[entry] = 0; touched.push(entry); }
+        inCase[entry] += spent;
       });
       for (const group of own) {
         cases[group]++;
@@ -174,7 +185,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
         for (let place = 0; place < targets.length; place++) { const did = targets[place].met[index]; if (did === MET) kept[group][place].met++; else if (did === MISSED) kept[group][place].missed++; }
         for (let place = 0; place < rules.length; place++) { const did = rules[place].met[index]; if (did === MET) ruled[group][place].met++; else if (did === MISSED) ruled[group][place].missed++; }
         if (!Number.isNaN(seconds)) { durations[group].push(seconds); spans[index] = seconds; }
-        for (const entry of touched) { entry.sum[group] += entry.inCase; entry.squares[group] += entry.inCase * entry.inCase; }
+        for (const entry of touched) { entrySums[entry * width + group] += inCase[entry]; entrySquares[entry * width + group] += inCase[entry] * inCase[entry]; }
       }
       touched.length = 0;
     }
@@ -206,9 +217,21 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     };
   };
   // Where the groups differ most, weighed by their cases.
-  const spread = (entry: Entry) => { let total = 0; for (let group = 0; group < every; group++) if (timed[group]) total += Math.abs(entry.sum[group] - entry.sum[every] / timed[every] * timed[group]); return total; };
-  const all = [...entries.values()].filter((entry) => entry.sum[every] > 0).map((entry) => ({ entry, spread: spread(entry) }))
-    .sort((a, b) => b.spread - a.spread || b.entry.sum[every] - a.entry.sum[every]).map(({ entry }) => entry);
+  const spreads = new Float64Array(keys.length);
+  yield* inChunks(keys.length, (from, to) => { for (let entry = from; entry < to; entry++) {
+    const at = entry * width, average = entrySums[at + every] / timed[every];
+    let total = 0;
+    for (let group = 0; group < every; group++) if (timed[group]) total += Math.abs(entrySums[at + group] - average * timed[group]);
+    spreads[entry] = total;
+  } });
+  const spent = (entry: number) => entrySums[entry * width + every], those = [...keys.keys()].filter((entry) => spent(entry) > 0);
+  // Round OQ: the first few thousand of them hold all that sets groups apart: each group was held against the others at every one of 495,000, for 7 s.
+  const least = those.length > MOST_TIMES ? ascending(those.map((entry) => spreads[entry]))[those.length - MOST_TIMES] : 0;
+  yield;
+  const all = those.filter((entry) => spreads[entry] >= least).sort((a, b) => spreads[b] - spreads[a] || spent(b) - spent(a)).slice(0, MOST_TIMES).map((entry): Entry => {
+    const at = entry * width, key = keys[entry] % waitKey, from = Math.floor(key / (count + 1));
+    return { from: from === count ? null : from, to: key % (count + 1), sum: entrySums.slice(at, at + width), squares: entrySquares.slice(at, at + width), part: parts[entry] };
+  });
   const added = all.filter(({ part }) => part !== "wait"), waits = all.filter(({ part }) => part === "wait"), ranked = [...added, ...waits];
   yield;
   // Round LM-C122: how the cases of each end, but where more of them still run than of the others: what ends quickly came first there.

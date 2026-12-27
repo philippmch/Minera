@@ -17502,6 +17502,40 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OQ, the hundred-fifteenth usability round: a log with thousands of different steps shows what stands out in two thirds of the time, bank, course and GitHub exports open with the right columns, and steps that are waits by their name no longer count as work
+(big logs/speed/memory line, on LM-C234). C++ and frontend.
+
+Six new kinds of big logs, opened as a person would: a website's visits over 3,504 pages (200,000 cases, 1.26 million events), a bank's movements (12,000 accounts, 1.3 million rows, German numbers), a Moodle course's log (438,000 rows), GitHub's events collected over two months (500,203 JSON lines, 144 MB), a hospital's movements with start and end (170,000 cases, 1.56 million), a warehouse's tasks (1.15 million); and OP's hotline calls again. In Chrome with the real server, four cores, one run each; "before" is OP's app:
+
+| | before | now |
+|---|---|---|
+| 3,504 pages: all of "In short" | after 34.6 s | 21.9 to 23.6 s |
+| the same, longest stops of the page | 7.3 s; 2.6 s | 1.0 s; 0.9 s |
+| the same, answer of the server; memory of the page | 118 MB; 2.8 GB | 34 MB; 2.0 GB |
+| GitHub's events | 200,215 of 500,203 rows left out, a case per pull request alone | all rows read as GitHub's activity: 130,000 issues and pull requests, listed after 7.7 s (one stop of 1.5 s) |
+| bank | times are the "Value date" | the "Booking date" |
+| Moodle | a case is an IP address | a case is a student |
+
+Every view of the bank's, the course's, the hospital's and the hotline's log opens within 5 s (Clustering 2 to 4, Query 1 to 2.5, the others mostly under 2).
+
+**How.**
+- *Groups compared over many ways* (`groupOverviewSlices` in `group-overview.ts`). The time an average case spends on each way from one step to another was kept in a list for each group and looked at for all 495,125 ways at once. The sums stand in arrays that grow together, are gone through in pieces, and only the 5,000 ways on which the groups differ most are looked at further. The sheet "Where the time goes" has no more rows than those.
+- *Lists by columns* (`json_export.cpp`, `compact-analysis.ts`). What follows what, its times and the paths are written by columns from 64 rows on where the page asks for them so (`case_results_by_reference`), as the long lists of rules since round MP. A column "stats.mean" is the field "mean" of a row's record "stats". Without the parameter the answer is the same as before.
+
+**Answers that differ.**
+- *Columns proposed.* A table with a column of accounts, cards or meters sorted by day is judged by rows further on too (by its first day alone each account had one booking date); where the rows' cases would be IP addresses and a column names people who come back, the case is the person.
+- *GitHub's events above 128 MB* are recognised as below it (up to 512 MB), and only a list of up to 300 is said to be GitHub's latest 300.
+- *Steps that are waits by their name* (`waiting-steps.ts`: "Waiting", "Waiting for doctor", "Hold", "In queue", also in eight other languages). Their time counts as waiting: of the hotline's calls "52% is work on them and 48% waiting" instead of "100% is work"; "Cases wait longest in …" stands beside what takes the most work; the column of the steps' shares is "Share of the steps' time" there.
+- *Calls passed on.* Where people take over from each other only over a step that names nobody, Resources lists who goes on after whom, unless no two of them meet more than twice (`passedOnSlices`).
+- *Silly findings.* A date that is written anew on each step no longer makes cases "take longer" ("Cases with Booking date in June 2024 take longer: typically 326 days, the others 142": who is there for long is there in June), nor does a step that all but 2% of its cases take several times.
+
+Checked: ctest 931 of 931, vitest 14,964 of 14,964 and the replay of 2,673 recorded answers unchanged, all with LM-C234; vitest 14,989 of 14,989 again on LM-C235, with the server tests near both changes, and 11,867 tests near them on LM-C236 (page only). In Chrome: the six logs with the final code, their reports read.
+
+Tests: `usability-oq.test.ts`; `test_server_review_mp.cpp` has the new lists by columns too.
+Harness: `round-oq.tgz` (README.oq; generator of the six logs, the whole report's text, function totals of page and helpers in one).
+
+Leads for OR, biggest first: the bank's "Cases by attribute" stands after 16 s though the cases are there after 7: the helper thread counts columns of 82,687 and 1,041,392 different amounts for 6 s (`countedSlices`; numbers that are nearly all different could be counted as numbers, not as texts); on 3,504 pages five stops of 0.7 to 1.0 s are left (`endStepSlices`, `overviewPeriods`, `markRunning`, the answer's 34 MB); GitHub's records are put together in one go (1.5 s); Clustering 2 to 4 s, Query 1 to 2.5 s. OP's other leads stand: `fileWithFirstStages` goes through a change history twice more on the page (about 1.3 s); databases take 4 to 7 s on the page's thread; production orders 20 s until the cases are listed; Event streams' check stops the page for 1.1 to 2.2 s.
+
 Round OP, the hundred-fourteenth usability round: a website's clicks open with the kinds of its pages as steps, whatever many addresses there are, a log with too many different steps says so instead of taking the browser tab with it, and numbers of customers and calls passed on are no longer read wrongly
 (big logs/speed/memory line, on LM-C233). C++ and frontend.
 

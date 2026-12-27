@@ -2810,6 +2810,11 @@ void write_duration_stats(std::ostream& out, const DurationStats& stats) {
   out << '}';
 }
 
+// The same number as a value of a list written by columns.
+auto seconds_of(double seconds) {
+  return [seconds](std::ostream& out) { write_duration_seconds(out, seconds); };
+}
+
 // The replay decoration of the embedded Petri net: transition and place
 // indices match the "petri_net" object it sits next to.
 void write_model_decoration(std::ostream& out,
@@ -3605,15 +3610,26 @@ void write_performance(std::ostream& out, const PerformanceMetrics& performance)
   write_duration_stats(out, performance.case_duration);
   out << ", \"case_arrival\": ";
   write_duration_stats(out, performance.case_arrival);
-  out << ", \"edges\": [";
+  out << ", \"edges\": ";
   const auto& edges = performance.edges;
-  for (std::size_t i = 0; i < edges.size(); ++i) {
-    out << "{\"source\": " << edges[i].source
-        << ", \"target\": " << edges[i].target << ", \"stats\": ";
-    write_duration_stats(out, edges[i].stats);
-    out << '}' << (i + 1 < edges.size() ? ", " : "");
+  if (lists_by_columns() && edges.size() >= detail::JsonRecordList::kColumnsFrom) {
+    detail::JsonRecordList list(out, true, edges.size(),
+                                {"source", "target", "stats.count", "stats.total", "stats.mean",
+                                 "stats.median", "stats.min", "stats.max"});
+    for (const auto& [source, target, stats] : edges)
+      list.row(source, target, stats.count, seconds_of(stats.total), seconds_of(stats.mean),
+               seconds_of(stats.median), seconds_of(stats.min), seconds_of(stats.max));
+    list.finish();
+  } else {
+    out << '[';
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+      out << "{\"source\": " << edges[i].source
+          << ", \"target\": " << edges[i].target << ", \"stats\": ";
+      write_duration_stats(out, edges[i].stats);
+      out << '}' << (i + 1 < edges.size() ? ", " : "");
+    }
+    out << ']';
   }
-  out << ']';
   if (!performance.edges_error.empty()) {
     out << ", \"edges_error\": ";
     write_json_string(out, performance.edges_error);
@@ -5926,40 +5942,64 @@ void write_analysis_json(std::ostream& out,
   if (overview) {
     out << ",\n";
 
-    out << "  \"edges\": [\n";
+    out << "  \"edges\": ";
+    // Round OQ: by columns too when asked for; a website of 3,500 pages has
+    // half a million ways from one to the next, and its answer was 118 MB.
     const auto& edges = graph.edges();
-    for (std::size_t i = 0; i < edges.size(); ++i) {
-      out << "    {\"source\": " << edges[i].source
-          << ", \"target\": " << edges[i].target
-          << ", \"count\": " << edges[i].count << '}'
-          << (i + 1 < edges.size() ? "," : "") << '\n';
-    }
-    out << "  ],\n";
+    detail::JsonRecordList edge_list(out, lists_by_columns(), edges.size(),
+                                     {"source", "target", "count"}, true);
+    for (const auto& edge : edges) edge_list.row(edge.source, edge.target, edge.count);
+    edge_list.finish();
+    out << ",\n";
 
-    out << "  \"variants\": [\n";
-    for (std::size_t i = 0; i < variant_order.size(); ++i) {
-      const auto idx = variant_order[i];
-      out << "    {\"activities\": [";
+    const auto variant_activities = [&](std::ostream& to, std::size_t idx) {
+      to << '[';
       if (idx != empty_variant_index) {
         const auto& activities = variants[idx].activities;
         for (std::size_t j = 0; j < activities.size(); ++j) {
-          out << *graph.activity_id(activities[j])
-              << (j + 1 < activities.size() ? ", " : "");
+          to << *graph.activity_id(activities[j])
+             << (j + 1 < activities.size() ? ", " : "");
         }
       }
-      out << "], \"count\": " << variant_count(idx);
-      if (variant_durations != nullptr) {
-        if (idx == empty_variant_index) {
-          out << ", \"duration\": ";
-          write_duration_stats(out, DurationStats{});
-        } else if (idx < variant_durations->size()) {
-          out << ", \"duration\": ";
-          write_duration_stats(out, (*variant_durations)[idx]);
-        }
+      to << ']';
+    };
+    if (lists_by_columns() && variant_durations != nullptr &&
+        variant_order.size() >= detail::JsonRecordList::kColumnsFrom &&
+        std::ranges::all_of(variant_order, [&](std::size_t idx) {
+          return idx == empty_variant_index || idx < variant_durations->size();
+        })) {
+      out << "  \"variants\": ";
+      detail::JsonRecordList list(out, true, variant_order.size(),
+                                  {"activities", "count", "duration.count", "duration.total",
+                                   "duration.mean", "duration.median", "duration.min", "duration.max"});
+      const DurationStats none{};
+      for (const auto idx : variant_order) {
+        const auto& stats = idx == empty_variant_index ? none : (*variant_durations)[idx];
+        list.row([&](std::ostream& to) { variant_activities(to, idx); }, variant_count(idx),
+                 stats.count, seconds_of(stats.total), seconds_of(stats.mean), seconds_of(stats.median),
+                 seconds_of(stats.min), seconds_of(stats.max));
       }
-      out << '}' << (i + 1 < variant_order.size() ? "," : "") << '\n';
+      list.finish();
+    } else {
+      out << "  \"variants\": [\n";
+      for (std::size_t i = 0; i < variant_order.size(); ++i) {
+        const auto idx = variant_order[i];
+        out << "    {\"activities\": ";
+        variant_activities(out, idx);
+        out << ", \"count\": " << variant_count(idx);
+        if (variant_durations != nullptr) {
+          if (idx == empty_variant_index) {
+            out << ", \"duration\": ";
+            write_duration_stats(out, DurationStats{});
+          } else if (idx < variant_durations->size()) {
+            out << ", \"duration\": ";
+            write_duration_stats(out, (*variant_durations)[idx]);
+          }
+        }
+        out << '}' << (i + 1 < variant_order.size() ? "," : "") << '\n';
+      }
+      out << "  ]";
     }
-    out << "  ]";
   }
 
   if (temporal_profile != nullptr) {

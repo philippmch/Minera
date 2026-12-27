@@ -24,7 +24,7 @@ import type { BreakdownFilterRequest } from "../attribute-breakdown";
 import type { Trace } from "../types";
 import { sessionResourceKey, type NetworkTieCases } from "../social-network-options";
 import { Advanced } from "./ui";
-import { endsText, oneOwnerLog, ownerCaseSlices, passedOnCases } from "../owner-cases";
+import { endsText, oneOwnerLog, ownerCaseSlices, passedOnCases, passedOnSlices } from "../owner-cases";
 import { TableExport } from "./TableExport";
 import { handoverTable, resourceTable } from "../stat-tables";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
@@ -100,6 +100,8 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   const ends = owned?.ends ?? null;
   // Round OP: people take over from each other, with a step between them that names nobody.
   const passedOn = useMemo(() => network?.handovers?.every(({ source, target }) => source === target) ? passedOnCases(traces) : 0, [network, traces]);
+  // Round OQ: and who takes over from whom, across that step.
+  const across = useSliced(() => passedOn > 0 ? passedOnSlices(traces) : known(null), [passedOn, traces], !(data.event_count >= SLICED_EVENTS));
   const [order, setOrder] = useState<"events" | "cases" | "time" | "waits">("events");
   const byEvents = useMemo(() => (network?.resources ?? []).map((resource, id) => ({ ...resource, id })).sort((a, b) => b.event_count - a.event_count), [network]);
   const maxEvents = byEvents[0]?.event_count ?? 1;
@@ -114,6 +116,9 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   const shownHandovers = useMemo(() => withSelf ? handovers : handovers.filter((h) => !h.self), [handovers, withSelf]);
   const resourceRows = useRowsShown(resources, SHOWN, { noun: "resources", text: (resource) => resource.name });
   const handoverRows = useRowsShown(shownHandovers, SHOWN, { noun: "handovers", text: (handover) => `${handover.from} → ${handover.to}` });
+  // Where 2,000 agents take calls from one queue, whom a call comes to next is chance: no two of them more than twice.
+  const tellsAcross = Boolean(across?.length && (across.length <= SHOWN || across[0].count > 2));
+  const acrossRows = useRowsShown(across ?? [], SHOWN, { noun: "pairs of people", text: (pair) => `${pair.from} → ${pair.to}` });
   if (!network || network.resources.length === 0) {
     return (
       <div className="layout-resources"><section className="panel map-panel reveal resources-empty">
@@ -239,7 +244,18 @@ export function Resources({ data, available = false, mining = false, fileBase, o
         </div>
         {selfCount > 0 && <label className="query-check"><input type="checkbox" checked={withSelf} onChange={(event) => setWithSelf(event.target.checked)} /> Include work a resource passes to itself</label>}
         {handoverRows.find}
-        {shownHandovers.length === 0 ? (
+        {shownHandovers.length === 0 && across && tellsAcross ? <>
+          <p className="query-intro">{numberFormat.format(passedOn)} {passedOn === 1 ? "case has" : "cases have"} more than one person, but always with a step in between that names nobody. Who goes on with a case after whom:</p>
+          {acrossRows.find}
+          <div className="activity-table-scroll"><table className="activity-table passed-on">
+            <thead><tr><th>From → To</th><th className="num">Count</th><th className="bar-col"></th></tr></thead>
+            <tbody>{acrossRows.shown.map(({ from, to, count }) => <tr key={`${from}>${to}`}>
+              <td>{from} <span className="trail-sep">→</span> {to}</td><td className="num">{numberFormat.format(count)}</td>
+              <td className="bar-col"><div className="freq-bar"><i style={{ width: `${((count / across[0].count) * 100).toFixed(1)}%` }} /></div></td>
+            </tr>)}</tbody>
+          </table></div>
+          {acrossRows.more}
+        </> : shownHandovers.length === 0 ? (
           <div className="model-empty">
             {oneOwner ? "Each case stays with one person from start to end, so nothing is handed over."
               : passedOn > 0 ? `${numberFormat.format(passedOn)} ${passedOn === 1 ? "case has" : "cases have"} more than one person, but always with a step in between that names nobody. Only steps that follow each other directly count as a handover.` : "No handovers — every case stays with a single resource."}

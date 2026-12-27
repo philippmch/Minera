@@ -277,6 +277,8 @@ const SAP_STATUS = /^(stat|statu|jstat|estat)$/;
 /** Round LM-C108: what a workflow engine calls its steps (jBPM's "nodeName" beside "nodeType", round LM-C114: Camunda 8's "flowNodeName" beside "flowNodeId"), no computer. */
 const FLOW_NODE = /^(?:flow[ _]?)?node[ _]?(name|label)$/i, FLOW_NODE_BESIDE = /^(?:flow[ _]?)?node[ _]?(type|(?:instance[ _]?)?id|instance[ _]?key)$/i;
 const flowNode = (name: string, names: readonly string[]) => FLOW_NODE.test(name.trim()) && names.some(other => FLOW_NODE_BESIDE.test(other.trim()));
+/** Round OQ: an address of the internet, in either form. */
+const IP_ADDRESS = /^(?:\d{1,3}(?:\.\d{1,3}){3}|(?=.*::|(?:.*:){7})[0-9a-f:.]+)$/i;
 // Round LM-C105: "STC_EFF_DT" of a claims file, "ts_ms" and "event_ts_utc" of a log's messages.
 const TIME_HINT = /^clock$|time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|created|updated|(^|[^a-z])at$|(^|[^a-z])(ts|dt|dttm|dts)([^a-z](ms|us|ns|s|sec|secs|millis|utc|gmt|local))?$/;
 // Round LM-C67: "Time Out", "outtime", "Departure", "Date exited" beside when it was entered.
@@ -676,6 +678,12 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const steps = columns.find(column => column.name === guess.activityColumn);
     if (login && steps && !guess.caseColumn && login.distinct >= 5 && login.filled >= rows.length * 0.9 && login.distinct * 1.5 <= login.filled &&
       new Set(rows.map(row => JSON.stringify([row[login.index], row[steps.index]]))).size >= rows.length * 0.98) { guess.caseColumn = login.name; delete guess.resourceColumn; }
+  }
+  // Round OQ: a course's log (Moodle: "Time", "User full name", …, "IP address") tells of its students, not of the addresses they came from.
+  const address = suggested.caseColumn ? undefined : columns.find(column => column.name === guess.caseColumn);
+  if (address && rows.filter(row => IP_ADDRESS.test((row[address.index] ?? "").trim())).length >= address.filled * 0.9) {
+    const [user] = columns.filter(column => column !== address && personNamed(column.name) && column.distinct >= 5 && column.filled >= rows.length * 0.9 && column.distinct * 1.5 <= column.filled).sort((a, b) => b.filled - a.filled || a.index - b.index);
+    if (user) { guess.caseColumn = user.name; if (guess.resourceColumn === user.name) delete guess.resourceColumn; }
   }
   // Round LM-C216: a hospital's tables name the patient and the stay ("subject_id" beside "hadm_id" and "stay_id"): two stays, years apart,
   // are two ways through the house.

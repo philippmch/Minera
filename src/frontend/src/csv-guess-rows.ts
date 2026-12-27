@@ -17,11 +17,14 @@ const ALONE = 0.7, AGAIN = 0.6;
 
 const values = (rows: readonly (readonly string[])[], at: number) => rows.map((row) => (row[at] ?? "").trim());
 
+/** Round OQ: whose movements a bank's or a utility's table lists: by its first day alone each account had one booking date, so "Value date" was when things happened. */
+const ACCOUNT = /(^|[^a-z])(account|konto|kontonummer|iban|card|meter|compte|cuenta|conto|rekening)([^a-z]|$)/i;
+
 /** Columns named like a case, or what a case is about, whose values hardly come back in these rows. */
 export function lonelyCases(names: readonly string[], rows: readonly (readonly string[])[]): number[] {
   if (rows.length < FIRST_ROWS) return [];
   return names.flatMap((name, at) => {
-    if (!caseNamed(name) && !subjectNamed(name) || personNamed(name)) return [];
+    if (!caseNamed(name) && !subjectNamed(name) && !ACCOUNT.test(name) || personNamed(name)) return [];
     const filled = values(rows, at).filter(Boolean);
     return filled.length >= rows.length * 0.9 && new Set(filled).size > filled.length * ALONE ? [at] : [];
   });

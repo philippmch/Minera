@@ -2665,6 +2665,8 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   const valueWords = (row: AttributeValueRow) => row.band ? bandWords(row.label) : row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`;
   for (const entry of breakdowns) {
     yield;
+    // Round OQ: nor a date written anew on each step (a payment's "Value date" beside its "Booking date"): the longer an account is open, the more months it has one in.
+    if (entry.dates && entry.level === "event" && !entry.perCase) continue;
     // Round LM-C21: a column only some cases carry (one value per case, every value listed) is read
     // against the other cases that carry it.
     let base = all;
@@ -4258,6 +4260,8 @@ export const withoutOnesOfValues = (steps: readonly StepStandOut[], values: read
 /** Round LM-C178: the part of the cases through a step that must end with it for the line to be told of those that end so. */
 const NEARLY_ALL_END = 0.9;
 
+/** Round OQ: the part of a step's cases that must take it once only for the others to be told of as taking longer. */
+const ONCE_ONLY = 0.02;
 /** Round LM-C22: two case sets this alike (shared over either's size) are one finding. */
 const SAME_STEP_CASES = 0.9;
 
@@ -4325,7 +4329,8 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
   }
   for (const [step, members] of again) {
     const base = through.get(step)!;
-    if (members.length < DURATION_CASES || base.length - members.length < DURATION_CASES) continue;
+    // Round OQ: 11,918 of 11,989 accounts have more than one "Transfer in"; the 71 others were opened in the last weeks.
+    if (members.length < DURATION_CASES || base.length - members.length < Math.max(DURATION_CASES, ONCE_ONLY * base.length)) continue;
     const baseSorted = sortedOf(base), part = sortedOf(members);
     const compared = apart(baseSorted, part, looked) ? compareMedians(baseSorted, part, false) : null;
     if (compared) found.push({ step, kind: "again", label: `${name(step)} more than once`, ...compared, ...(base.length < timed.length ? { among: `with ${name(step)}` } : {}), ids: [], members, base });

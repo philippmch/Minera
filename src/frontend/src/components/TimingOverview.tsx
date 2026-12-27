@@ -58,6 +58,7 @@ import { PhasesButton, PhaseTimes } from "./Phases";
 import { PHASE_FIGURE, phaseSheets, phaseStaySlices, setPhases, tablesWithPhases, usePhases } from "../phases";
 import { ownTablesOf, setOwnTables } from "../own-tables";
 import { eventsOf } from "../lean-cases";
+import { stepShareHeader } from "../waiting-steps";
 
 const count = (n: number) => n.toLocaleString("en-US");
 const NO_DURATIONS: readonly CaseDuration[] = [], NO_WAITS: readonly WaitingStep[] = [];
@@ -277,7 +278,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     {steps && steps.durations.length > 0 && <>
       <h3>How long each step takes</h3>
       <p className="query-intro">From the start of a step to its end ({startText(steps.source)}), ranked by the time all cases together spend on it. {busyText(steps.busyShare, steps.heldShare)}</p>
-      <div className="query-table-wrap"><table className="activity-table timing-step-durations"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>Share of all work</th>{held && <th title="How much of the time between start and end the step was suspended">On hold</th>}{canWhy && <th><span className="visually-hidden">What it depends on</span></th>}</tr></thead>
+      <div className="query-table-wrap"><table className="activity-table timing-step-durations"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>{stepShareHeader(steps.durations)}</th>{held && <th title="How much of the time between start and end the step was suspended">On hold</th>}{canWhy && <th><span className="visually-hidden">What it depends on</span></th>}</tr></thead>
         <tbody>{steps.durations.slice(0, 8).map(d => { const key = `step\u0000${d.activity}`; return <Fragment key={key}>
           <tr><td>{d.activity}{onFilter && <button type="button" className="btn-ghost timing-rename-toggle" disabled={busy} aria-expanded={renaming === d.activity} aria-label={`Rename or merge “${d.activity}”`}
             title="Give the step another name, or another step's name to merge the two (every view and download then uses it)" onClick={() => setRenaming(renaming === d.activity ? null : d.activity)}>Rename…</button>}</td><td>{count(d.count)}</td><td title={`${Math.round(d.median)} s`}>{shown(d.median)}</td><td title={`${Math.round(d.mean)} s`}>{shown(d.mean)}</td><td>{Math.round(d.share * 100)}%</td>

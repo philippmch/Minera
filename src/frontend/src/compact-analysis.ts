@@ -15,6 +15,8 @@
 //   {"rows": n, "columns": {"source": [...], "support": {"runs": [1, n]}}}
 // a column of repeated values as runs, value and length in turn. A log of
 // 500 different steps answered with 143 MB before, 20 since.
+// Since round OQ the steps that follow each other, their times and the variants
+// are too; a column "stats.mean" is the field "mean" of a record "stats".
 // expandCompactAnalysis puts the referenced items back in place (rules and
 // paths shared, not copied) right after the answer is read, so every view
 // reads the usual shape.
@@ -97,7 +99,7 @@ export function expandCompactAnalysis(value: unknown): void {
  * for such a list. json_export.cpp writes them (JsonRecordList).
  */
 const COLUMN_LISTS = [
-  "temporal_profile", "eventually_follows", "declare_deviation_rules", "transition_system.transitions",
+  "edges", "variants", "performance.edges", "temporal_profile", "eventually_follows", "declare_deviation_rules", "transition_system.transitions",
   "declare.*", "log_skeleton.*", "footprints.discovery.*.*", "conformance.*.footprints.*",
   "heuristics_net.*", "heuristics_net.classic_public_fields.*", "heuristics_net.plusplus_public_fields.*",
   "resources.handovers",
@@ -153,12 +155,22 @@ function columnRows(value: Record<string, unknown>): Record<string, unknown>[] |
   }
   const records: Record<string, unknown>[] = new Array(rows);
   // Every record gets its keys in one order, so that they share one shape.
+  const parts = keys.map((key) => { const dot = key.indexOf("."); return dot < 0 ? null : key.slice(0, dot); });
+  const fields = keys.map((key, k) => parts[k] === null ? key : key.slice(parts[k]!.length + 1));
   for (let row = 0; row < rows; ++row) {
     const item: Record<string, unknown> = {};
-    for (let k = 0; k < keys.length; ++k) item[keys[k]] = lists[k][row];
+    for (let k = 0; k < keys.length;) {
+      const part = parts[k];
+      if (part === null) { item[fields[k]] = lists[k][row]; ++k; continue; }
+      const inner: Record<string, unknown> = item[part] = {};
+      for (; k < keys.length && parts[k] === part; ++k) inner[fields[k]] = lists[k][row];
+    }
     records[row] = item;
   }
-  for (const [row, key, digits] of integers) keepNativeInteger(records[row], key, digits);
+  for (const [row, key, digits] of integers) {
+    const k = keys.indexOf(key), part = parts[k];
+    keepNativeInteger(part === null ? records[row] : records[row][part] as Record<string, unknown>, fields[k], digits);
+  }
   return records;
 }
 

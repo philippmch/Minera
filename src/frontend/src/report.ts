@@ -44,6 +44,7 @@ import { clockDay, sentenceTime, type LogClock } from "./log-clock";
 import type { FarCounts } from "./how-far";
 import { leaversNote, likelyEnd, measuresAnswers, mostStop, worstDropOff, type CaseEndings, type DropOff, type ReachedEnd, type StoppedCases } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
+import { isWaitingStep, stepShareHeader } from "./waiting-steps";
 import { largerJobsSentence, longestWaitedSentence, slowHandsSentences, workedSentence, type ResourceWaits } from "./resource-waits";
 import { handsNextSentence, type HandsNext } from "./hands-next";
 import type { StepDuration, StepWait } from "./step-durations";
@@ -512,7 +513,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   ]);
   // Round LM-C186: of patients who go from ward to ward it was told that the half hour between two wards is "18% of all the time
   // spent waiting", and not where they stay for days: where the steps themselves take nearly all of the time, that is told.
-  const [work] = f.stepDurations, spent = ([first]: readonly { total: number; share: number }[]) => first && first.share > 0 ? first.total / first.share : 0;
+  // Round OQ: a step that is a wait by its name ("Waiting for bed", "Hold") is not told of as work.
+  const waited = f.stepDurations.filter(({ activity }) => isWaitingStep(activity)), ofWork = waited.length ? f.stepDurations.filter((step) => !waited.includes(step)) : f.stepDurations;
+  const [work] = f.stepDurations, [mostWork] = ofWork, [mostWaited] = waited, spent = ([first]: readonly { total: number; share: number }[]) => first && first.share > 0 ? first.total / first.share : 0;
   const inSteps = !!work && !(work.held && work.held >= work.total / 2) && spent(f.stepDurations) >= IN_STEPS * spent(f.waits);
   if (inSteps) tell({ view: "timing", kind: "wait", part: "How long each step takes" }, ["Cases spend most time in ", { b: `“${work.activity}”` }, `: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take.`]);
   const asked = f.endings?.asked, [wait] = asked ? f.waits.filter(({ to }) => !asked.asked.includes(to)) : f.waits, onDays = f.weekTimes?.find((item): item is WeekFinding & { kind: "days" } => item.kind === "days" && !item.by && !item.where);
@@ -524,6 +527,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C93: a step that mostly rests is no work.
   if (inSteps) { /* told above */ }
   else if (work && work.held && work.held >= work.total / 2) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` is open longest: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take, but on hold for ${shareText(work.held, work.total)} of it.`]);
+  else if (mostWaited) {
+    const all = spent(f.stepDurations), working = all - waited.reduce((sum, { total }) => sum + total, 0);
+    tell({ view: "timing", kind: "wait" }, ["Cases wait longest in ", { b: `“${mostWaited.activity}”` }, `: ${typical(f, mostWaited)} each time, ${shareText(mostWaited.share, 1)} of the time all steps take.`]);
+    if (mostWork && working > 0) tell({ view: "timing", kind: "wait" }, [{ b: `“${mostWork.activity}”` }, ` takes the most work: ${typical(f, mostWork)} each time, ${shareText(mostWork.total, working)} of all the time worked.`]);
+  }
   // Round LM-C224: of an aircraft's turnaround only boarding says when it began and ended: that is no "most work, 100% of all the time worked".
   else if (work && f.stepDurations.length === 1 && Object.keys(data.activities).length > 1) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` takes ${typical(f, work)} each time. No other step says how long it takes.`]);
   else if (work) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
@@ -541,7 +549,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const team = slow && !then ? f.handsGroups?.find(({ step }) => step === holding[0].step) : undefined;
   if (!then && slow) tell({ view: "resources", ...farBehind }, team ? [...slow, handsGroupWords(team, holding[0].people.length)] : slow);
   // Round LM-C146: a surgeon whose operations take twice as long holds up no case of a week, but the theatre: held against the time all work.
-  const worked = f.stepDurations.reduce((sum, { total }) => sum + total, 0);
+  const worked = ofWork.reduce((sum, { total }) => sum + total, 0);
   // Round LM-C205: held against as many pieces, a quarter longer is enough: a press at 1.45 times the others' stood in the report alone, below that printing takes 2.6 minutes for every 100 sheets.
   const longerWork = (reason: StepDurationStandOut["reason"]) => apart(reason) >= (reason.same ? NOTABLY_LONGER : FAR_LONGER);
   const longWork = slowWorkers(f.stepsLonger ?? []).find(({ when, step, reason }) => !(when && f.weekTimes?.length) && longerWork(reason) && (reason.median - reason.othersMedian) * reason.times >= WORK_LOST * worked
@@ -821,7 +829,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const held = f.stepDurations.some((step) => step.held);
   if (f.stepDurations.length) waits.push(
     { kind: "subheading", text: "How long each step takes" },
-    { kind: "table", columns: [{ header: "Step" }, { header: "Times", right: true }, { header: "Typical", right: true }, { header: "Average", right: true }, { header: "Share of all work", right: true }, ...(held ? [{ header: "On hold", right: true }] : [])],
+    { kind: "table", columns: [{ header: "Step" }, { header: "Times", right: true }, { header: "Typical", right: true }, { header: "Average", right: true }, { header: stepShareHeader(f.stepDurations), right: true }, ...(held ? [{ header: "On hold", right: true }] : [])],
       rows: f.stepDurations.slice(0, ROWS).map((step) => [step.activity, count(step.count), duration(step.median), duration(step.mean), shareCell(step.share, 1), ...(held ? [step.held ? shareCell(step.held, step.total) : "–"] : [])]) });
   else if (even) waits.push({ kind: "text", text: ["The time is spread evenly: from each step to the next it is typically ", { b: duration(even.shortest) === duration(even.longest) ? duration(even.longest) : `${duration(even.shortest)} to ${duration(even.longest)}` }, ", and no step stands out."] });
   else if (f.stays?.length) waits.push(
