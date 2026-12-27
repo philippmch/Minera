@@ -332,7 +332,7 @@ function sourceOf(table: ParsedTable): Source {
 }
 
 /** The column of a table's steps, by its name. */
-const stepColumn = (names: readonly string[]): string | undefined => ["activity", "concept:name"].find((name) => names.includes(name)) ?? suggestCsvColumns(names).activityColumn;
+export const stepColumn = (names: readonly string[]): string | undefined => ["activity", "concept:name"].find((name) => names.includes(name)) ?? suggestCsvColumns(names).activityColumn;
 const STANDS_AT = /(status|state|stage|phase|zustand|stand|etat|estado|stato)$/;
 /** The rows of a table with cases of its own that are looked at to tell its steps by their values. */
 const LOOKED_AT = 5000;

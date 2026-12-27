@@ -242,12 +242,22 @@ const stepColumnsJob = tableJob("step columns", ({ delimiter, index, column, abo
   };
 });
 
+/** Whether the columns are an event log's own, "Case ID" and "Activity", with activities that come back. */
+function namesItsSteps(names: readonly string[], rows: ReadonlyArray<readonly string[]>): boolean {
+  const at = (pattern: RegExp) => names.findIndex((name) => pattern.test(name.trim())), activity = at(/^(activity|concept:name)$/i);
+  if (activity < 0 || at(/^(case[ _-]?id|case:concept:name)$/i) < 0) return false;
+  const said = rows.map((row) => (row[activity] ?? "").trim()).filter(Boolean), different = new Set(said).size;
+  return different > 1 && different * 3 <= said.length;
+}
+
 /** The table with a column of its texts' steps beside them, or null for one whose texts are steps as they are. */
 export async function fileWithStepTexts(file: File, sample: string, truncated: boolean): Promise<File | null> {
   const header = csvHeaderLine(sample);
   if (!header) return null;
   const lines = csvDataRows(sample, truncated, SAMPLE_ROWS), delimiter = delimiterForHeader(file.name, header, lines) ?? ",";
   const names = csvHeaderNames(header, delimiter), rows = lines.map((row) => csvHeaderNames(row, delimiter));
+  // Round LM-C228: a log that names its cases and activities has its steps; an issue's subject beside them is no step.
+  if (namesItsSteps(names, rows)) return null;
   const index = names.findIndex((name, at) => tellsSteps(name, rows.map((row) => (row[at] ?? "").trim()).filter(Boolean)));
   if (index < 0) { const naming = textsNaming(names, rows); return naming && await fileWithoutPersons(file, delimiter, names, naming); }
   // Every text decides what changes: a value may come back on the first rows only.

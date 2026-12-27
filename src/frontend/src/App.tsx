@@ -939,7 +939,8 @@ export default function App() {
       // Round LM-C104: a log's own download has the columns made of others already; its values are read as in any table, as
       // the file it came from can have the same column names.
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
-      const addColumns = downloaded ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers];
+      // Round LM-C228: a log read out of a program's tables has its steps; its texts are what the issues are about.
+      const addColumns = downloaded || (workbookNote(file) ?? combinedLogOf(file))?.program ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers];
       for (const read of [fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes, ...(downloaded ? [] : [fileWithRowZones])]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, read, sample, file.size > 1 << 16);
         if (!accepts()) return;
@@ -2428,8 +2429,9 @@ export default function App() {
       {source && !mining && shownTab === "log" && workbookNote(source.file) && (() => {
         // Round LM-C12: which sheets of a workbook opened, and the others one click away.
         const note = workbookNote(source.file)!;
-        const choices = [...(note.fileCases || note.opened.length > 12 ? [] : note.opened.length > 1 ? note.opened.map(name => ({name, label: `Open only “${name}”`})) : note.lookups ? [{name: note.opened[0], label: `Open “${note.opened[0]}” without the added columns`}] : []),
-          ...note.others.slice(0, 6).map(other => ({name: other.name, label: `Open “${other.name}” instead`}))];
+        const choices = [...(note.fileCases || !note.program && note.opened.length > 12 ? [] : note.opened.length > 1 ? (note.program?.main ?? note.opened).map(name => ({name, label: `Open only “${name}”`})) : note.lookups ? [{name: note.opened[0], label: `Open “${note.opened[0]}” without the added columns`}] : []),
+          // Round LM-C228: of a program's hundred tables those with its history are what may be wanted by itself.
+          ...(note.program ? [] : note.others.slice(0, 6)).map(other => ({name: other.name, label: `Open “${other.name}” instead`}))];
         return (
           <div className="lifecycle-steps-notice workbook-sheets-notice" role="status">
             <LongNote text={workbookNoteText(note)} />

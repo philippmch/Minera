@@ -27,6 +27,7 @@ import { rowHash } from "./row-hash";
 import { withElements } from "./xes-text";
 import { xmlEscape, xmlUnescape } from "./xes-starts";
 import { isProgramLogName, joinedProgramLogs } from "./program-log";
+import { programLogSlices, programNoteOf, programTablesOf, programText, type ProgramNote } from "./program-logs";
 import { inSlices } from "./slices";
 import { callsOf } from "./table-calls";
 import { isEventTable, ownStepColumn, stepTablesCsvSlices, stepTablesText, type StepTablesInfo } from "./step-tables";
@@ -65,6 +66,8 @@ export interface CombinedLog {
   from?: {column: string; names: readonly string[]; events?: boolean};
   /** Round LM-C128: files with nothing in them. */
   empty?: string[];
+  /** Round LM-C228: the files are the tables of a program known here. */
+  program?: ProgramNote;
 }
 
 const combined = new WeakMap<File, CombinedLog>();
@@ -199,6 +202,8 @@ async function joinedFiles(files: readonly File[], signal?: AbortSignal): Promis
     const joined = await jsonPartsLog(ordered, combinedName(ordered).replace(/\.csv$/, ""), !mode, signal);
     if (joined) return joined;
   }
+  const program = await programFiles(ordered, signal);
+  if (program) return program;
   let opened: File[] = [];
   for (const file of ordered) { opened.push(await filledTable(await openableLogFile(file, signal), signal)); signal?.throwIfAborted(); }
   const name = combinedName(ordered);
@@ -235,6 +240,37 @@ async function joinedFiles(files: readonly File[], signal?: AbortSignal): Promis
   const kinds = ordered.map((file, index) => `${file.name} (${isTable(opened[index].name) ? "a table" : isXes(opened[index].name) ? "an XES log" : "an object-centric or other log"})`);
   throw new Error(`these files cannot open as one log: ${kinds.join(", ")}. Several files open together when they are all tables (CSV, Excel, Parquet) or all XES logs.`);
 }
+
+/**
+ * Round LM-C228: the tables of Redmine, Jira, osTicket and the like, each saved as a file: read by what they mean
+ * (program-logs.ts). Null for any others.
+ */
+async function programFiles(given: readonly File[], signal?: AbortSignal): Promise<File | null> {
+  const tables = given.filter(file => isTable(file.name));
+  if (tables.length < 2) return null;
+  const heads: Array<{name: string; columns: string[]; file: File}> = [];
+  for (const file of tables) {
+    const sample = await file.slice(0, 1 << 16).text(), header = csvHeaderLine(sample).replace(/\s+$/, "").replace(/^\uFEFF/, "");
+    heads.push({name: file.name, columns: headerNames(file.name, header, sample), file});
+  }
+  const names = programTablesOf(heads);
+  if (!names || heads.reduce((sum, {name, file}) => sum + (names.includes(name) ? file.size : 0), 0) > PROGRAM_BYTES) return null;
+  const read = new Map<string, {records: string[]; delimiter: string}>();
+  for (const {name, file} of heads) {
+    if (!names.includes(name)) continue;
+    const records = csvRecords(await file.text(), false, Number.POSITIVE_INFINITY);
+    signal?.throwIfAborted();
+    read.set(name, {records: records.slice(1), delimiter: delimiterForHeader(name, records[0], records.slice(1, 21)) ?? ","});
+  }
+  const rows = function* (name: string) { const table = read.get(name); for (const record of table?.records ?? []) yield csvHeaderNames(record, table!.delimiter); };
+  const log = await inSlices(programLogSlices(heads.map(({name, columns}) => ({name, columns, count: read.get(name)?.records.length ?? 0, rows: () => rows(name)}))), signal);
+  if (!log) return null;
+  const file = new File(log.parts, combinedName([...log.main, ...log.used.filter(name => !log.main.includes(name))].map(name => given.find(file => file.name === name)!)), {type: "text/csv"});
+  combined.set(file, {files: log.used.map(name => ({name, rows: read.get(name)?.records.length ?? 0})), duplicates: 0, joinedCases: 0, kind: "table", program: programNoteOf(log), ...(log.used.length < given.length ? {left: given.filter(({name}) => !log.used.includes(name)).map(({name}) => name)} : {})});
+  return file;
+}
+/** Files of one program's tables that are read whole in the browser. */
+const PROGRAM_BYTES = 256 << 20;
 
 async function headsOf(tables: readonly File[]): Promise<Array<{header: string; names: string[]}>> {
   const heads: Array<{header: string; names: string[]}> = [];
@@ -673,6 +709,7 @@ function combinedText(log: CombinedLog, left: readonly string[]): string {
   const lookups = log.lookups && out.size ? {...log.lookups, added: log.lookups.added.map(table => ({...table, columns: table.columns.filter(name => !out.has(name))}))} : log.lookups;
   const added = lookups ? ` ${lookupNoticeText(lookups)}` : "";
   if (log.kind === "lines" || log.kind === "messages" || log.kind === "mails") return `This log was opened from ${log.files.length.toLocaleString("en-US")} files of ${log.kind === "lines" ? "one program" : log.kind}: ${log.files.slice(0, 8).map(file => file.name).join(", ")}${log.files.length > 8 ? ` and ${log.files.length - 8} more` : ""}.`;
+  if (log.program) return `These are the tables of ${log.program.program}. ${programText(log.program, log.files.map(file => file.name), "file")}${log.left?.length ? ` ${log.left.length > 8 ? `The other ${log.left.length} files` : log.left.join(", ")} ${log.left.length === 1 ? "is" : "are"} not needed for that.` : ""}`;
   if (log.steps) return `${stepTablesText(log.steps)}${added}`;
   if (log.lookups && log.files.length === 1) return `This log's events come from ${listed(log.files[0])}.${added}`;
   return `This log was opened from ${log.files.length} files, read in name order: ${files}.${log.union ? ` ${unionText(log.union)}` : ""}${log.fileCases ? ` ${log.fileCases}` : ""}${log.from ? ` Which file ${log.from.events ? "an event" : "a case"} is from (${log.from.names.slice(0, 3).map(name => `“${name}”`).join(", ")}${log.from.names.length > 3 ? ` and ${count(log.from.names.length - 3)} more` : ""}) is in “${log.from.column}”.` : ""}${versions}${kept}${joined}${added}${log.left ? ` Left out, as ${log.left.length === 1 ? "it holds" : "they hold"} something else: ${log.left.slice(0, 5).join(", ")}${log.left.length > 5 ? ` and ${log.left.length - 5} more` : ""}.` : ""}`;

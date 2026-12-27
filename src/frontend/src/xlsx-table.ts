@@ -5,6 +5,7 @@
 // reads. Date cells (numbers with a date format) become "YYYY-MM-DD HH:MM:SS".
 
 import { saysWhatRowsAre } from "./code-lists";
+import { programLogSlices, programNoteOf, type ProgramNote } from "./program-logs";
 import { monthDays, tabColumn, tableOfSheet, tablesOfSheet, weeksAsOne, type SheetLayoutNote } from "./sheet-layout";
 import { suggestCsvColumns } from "./app-logic";
 import { stepApart, unionPlan, type UnionNote } from "./csv-union";
@@ -21,7 +22,7 @@ import { readThrough, SharedStringReader, SheetReader, xmlText, type NumberShown
 import { archiveEntries, type ArchiveEntry } from "./zip-archive";
 import { repeatedRowsSlices, type HeldPart } from "./export-versions";
 import { eachFileACase, fileColumnName } from "./csv-file-cases";
-import { isEventTable, ownStepColumn, stepTablesCsvSlices, type StepTablesInfo } from "./step-tables";
+import { isEventTable, ownStepColumn, stepColumn, stepTablesCsvSlices, type StepTablesInfo } from "./step-tables";
 import { joinedRows, lookupInfo, lookupNames, planLookups, type LookupInfo, type ParsedTable } from "./lookup-join";
 
 const NOT_WORKBOOK = "the file is not a valid Excel workbook (.xlsx). Save the sheet as CSV (UTF-8) and open that file.";
@@ -204,6 +205,8 @@ export interface WorkbookTable {
   layout?: SheetLayoutNote;
   /** Round LM-C125: the lines under the tables that were left out ("Total 86396"). */
   closing?: string[];
+  /** Round LM-C228: the sheets are the tables of a program known here. */
+  program?: ProgramNote;
 }
 
 /** A sheet's rows with a value; asked for a dozen times while a table is chosen, and none of them changes the rows. */
@@ -317,6 +320,8 @@ const whole = ({ parts, ...table }: WorkbookTable): WholeTable => ({ csv: parts.
 /** Round LM-C63: the same for the sheets of any workbook (.xls, .ods, a web page's tables). */
 export const sheetsTable = (all: readonly WorkbookSheet[], sheet?: string, kind?: "sheet" | "table"): WholeTable => whole(wholly(sheetsTableSlices(all, sheet, kind)));
 export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string, kind: "sheet" | "table" = "sheet"): Slices<WorkbookTable> {
+  const program = sheet === undefined && kind === "sheet" ? yield* programSheets(all) : null;
+  if (program) return program;
   // Round LM-C119: a table that starts further in, with remarks beside it, or a block for each case.
   const layouts = new Map<string, SheetLayoutNote>();
   // Round LM-C120: a sheet a week of one plan; and two tables on one sheet, read as two sheets.
@@ -354,6 +359,13 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
   const days = found.find((note) => note.monthDays)?.monthDays, tables = found.find((note) => note.tables)?.tables, tabs = found.find((note) => note.tabs)?.tabs, looks = found.find((note) => note.looks)?.looks;
   const blocks = found.flatMap((note) => note.blocks ?? []), form = [...new Set(found.flatMap((note) => note.form ?? []))];
   return { ...read, layout: { beside: found.flatMap((note) => note.beside), ...(tables ? { tables } : {}), ...(days ? { monthDays: days } : {}), ...(tabs ? { tabs } : {}), ...(looks ? { looks } : {}), ...(swapped.length ? { swapped } : {}), ...(form.length ? { form } : {}), ...(blocks.length ? { blocks: { columns: blocks[0].columns, count: blocks.reduce((sum, item) => sum + item.count, 0) } } : {}) } };
+}
+/** Round LM-C228: a program's tables saved as the sheets of a workbook, read by what they mean; null for any others. */
+function* programSheets(all: readonly WorkbookSheet[]): Slices<WorkbookTable | null> {
+  const sheets = all.filter(({ rows }) => filled(rows).length > 0);
+  const log = yield* programLogSlices(sheets.map(({ name, rows }) => { const { header, body } = headerAndBody(rows); return { name, columns: header, count: body.length, rows: () => body }; }));
+  if (!log) return null;
+  return { parts: log.parts, opened: log.used, rows: log.rows, others: sheets.filter(({ name, hidden }) => !hidden && !log.used.includes(name)).map(sheetRowsOf), program: programNoteOf(log) };
 }
 const monthsOf = (header: string[], sheets: readonly WorkbookSheet[]) => monthDays(header, sheets.map((part) => ({ title: part.name, rows: headerAndBody(part.rows).body })));
 function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefined, kind: "sheet" | "table"): Slices<WorkbookTable> {
@@ -498,16 +510,23 @@ function tellsSteps(names: readonly string[], rows: readonly string[][], name = 
   const step = suggestCsvColumns(names).activityColumn === undefined ? ownStepColumn(names, rows) : undefined;
   return step !== undefined && !saysWhatRowsAre(name, step, others.map((other) => other.names));
 }
+/** Tables with a step each that are a log together, whatever another table of the same database tells of something else. */
+const MOST_OF_A_LOG = 3;
+const plainId = (name: string) => name.toLowerCase().replace(/[^\p{L}\d]/gu, "");
 /** Round LM-C74: a workbook of tables that each hold a step of the cases, none of them an event log (or one, `beside` the others). */
 function* stepSheets(sheets: readonly WorkbookSheet[], kind: string, beside = false, alone = false): Slices<WorkbookTable | null> {
   const parts = new Map<string, WorkbookSheet[]>();
   for (const sheet of sheets) { const key = headerKey(headerAndBody(sheet.rows).header); parts.set(key, [...parts.get(key) ?? [], sheet]); }
   if (parts.size < 2) return null;
   const tables = [...parts.values()].map((same): ParsedTable => ({ name: same.map((sheet) => sheet.name).join(", "), names: headerAndBody(same[0].rows).header.map((name) => name.trim()), rows: same.flatMap((sheet) => headerAndBody(sheet.rows).body) }));
-  if (!beside && tables.some((table) => tellsSteps(table.names, table.rows.slice(0, 5000), table.name, tables.filter((other) => other !== table)))) return null;
-  const made = yield* stepTablesCsvSlices(tables, alone);
+  const telling = beside ? [] : tables.filter((table) => tellsSteps(table.names, table.rows.slice(0, 5000), table.name, tables.filter((other) => other !== table)));
+  if (telling.length && (alone || tables.length < telling.length + MOST_OF_A_LOG)) return null;
+  const made = yield* stepTablesCsvSlices(telling.length ? tables.filter((table) => !telling.includes(table)) : tables, alone);
   if (!made || alone && !made.lookups && !made.info.named) return null;
-  const sheetName = (name: string) => `the ${kind} “${name}”`, unused = new Set(made.info.skipped.map((table) => table.name));
+  // Round LM-C228: a company's orders, shipments, invoices and payments are its log, though its stock went "in" and "out"
+  // and somebody logged in: those name no order. Such a table was opened by itself, with each order as a detail of it.
+  if (telling.length && !(made.info.tables.length >= MOST_OF_A_LOG && telling.every((table) => (stepColumn(table.names) === undefined || suggestCsvColumns(table.names).caseColumn === undefined) && !table.names.some((name) => plainId(name) === plainId(made.info.caseColumn))))) return null;
+  const sheetName = (name: string) => `the ${kind} “${name}”`, unused = new Set([...made.info.skipped, ...telling].map((table) => table.name));
   const others = [...parts.values()].filter((_, at) => unused.has(tables[at].name)).flat(), left = new Set(others);
   const steps = { ...made.info, skipped: [], ...(made.info.named ? { named: made.info.named.map((people) => ({ ...people, list: sheetName(people.list) })) } : {}), tables: made.info.tables.map((table) => ({ ...table, name: sheetName(table.name), ...(table.via ? { via: sheetName(table.via) } : {}) })) };
   const lookups = made.lookups && { ...made.lookups, added: made.lookups.added.map((added) => ({ ...added, name: sheetName(added.name), via: added.via && sheetName(added.via), ...(added.through ? { through: added.through.map(sheetName) } : {}) })) };

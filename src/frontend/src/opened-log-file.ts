@@ -13,6 +13,7 @@ import { archiveLogFiles, isBlankFile, isOpenMarker, isZipName } from "./zip-arc
 import { hl7LogFile, hl7Note, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-log";
 import { blankTableFile } from "./blank-table";
 import { isCalendarName, isMailName } from "./message-lines";
+import { programLogSlices, programNoteOf, programText, type ProgramNote } from "./program-logs";
 import { isProgramLogName, keepProgramLogNote, messageFileLog, programLogFile, programLogNote } from "./program-log";
 import { parquetCsv } from "./parquet-table";
 import { partText, rowsCsvSlices, sheetsTableSlices, workbookParts, type WorkbookSheet } from "./xlsx-table";
@@ -62,7 +63,7 @@ import { unionTells, unionText, type UnionNote } from "./csv-union";
 import { encodingPick, keepEncodingPick, likelyEncoding, pieceDecoder, readsGarbled, TWICE } from "./text-encoding";
 import { stepTablesText, type StepTablesInfo } from "./step-tables";
 import { DUMP_LIMIT, readDump } from "./sql-dump";
-import { countedTables, databaseSheets, isOcelDatabase, SQLITE_LIMIT, SqliteFile, type TableSource } from "./sqlite-tables";
+import { columnsOf, countedTables, databaseSheets, isOcelDatabase, SQLITE_LIMIT, SqliteFile, type TableSource } from "./sqlite-tables";
 import { databaseView, databaseViews, preparedLog, type DatabaseView } from "./sqlite-views";
 import { isJsonRecordsName, jsonPick, jsonPickFile, isObjectCentricFile, jsonRecordsTable, keepJsonTableNote, markObjectCentricFile, recordsTable } from "./json-table";
 import { isKnownXml, isModelXml, xmlDocumentSlices, XML_LIMIT, xmlText } from "./xml-records";
@@ -386,6 +387,14 @@ async function databaseLog(file: File, source: TableSource, signal?: AbortSignal
       return log;
     }
   }
+  // Round LM-C228: Redmine's, osTicket's or PrestaShop's tables by what they mean, not by how their columns are called.
+  const program = picked === undefined ? await inSlices(programLogSlices(source.tables.map((table) => ({ name: table.name, columns: columnsOf(table), get count() { return source.count(table); }, rows: () => source.rows(table) }))), signal) : null;
+  signal?.throwIfAborted();
+  if (program) {
+    const log = await csvFile(program.parts, `${file.name}.csv`, signal), { counted } = countedTables(source), read = (name: string) => program.used.includes(name);
+    workbookNotes.set(log, { workbook: file, opened: counted.filter(({ table }) => read(table.name)).map(({ name }) => name), rows: program.rows, others: counted.filter(({ table }) => !read(table.name)).map(({ name, rows }) => ({ name, rows })), picked: false, page: true, program: { ...programNoteOf(program), main: counted.filter(({ table }) => program.main.includes(table.name)).map(({ name }) => name) } });
+    return log;
+  }
   const found = await inSlices(databaseSheets(source, picked), signal);
   signal?.throwIfAborted();
   if (!found) return null;
@@ -561,7 +570,7 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     markSheetLayout(csv, table.layout);
     markClosing(csv, table.closing ?? []);
     if (table.others.length || table.opened.length > 1 || sheetPicks.has(file) || table.lookups)
-      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups, ...(table.union ? { union: table.union } : {}), ...(table.versions ? { versions: table.versions } : {}), ...(table.duplicates ? { duplicates: table.duplicates } : {}), ...(table.byFile !== undefined ? { fileCases: fileCasesText(csv)! } : {}), ...(table.steps ? { steps: table.steps } : {}), ...(found.page ? { page: true } : {}) });
+      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups, ...(table.program ? { program: table.program } : {}), ...(table.union ? { union: table.union } : {}), ...(table.versions ? { versions: table.versions } : {}), ...(table.duplicates ? { duplicates: table.duplicates } : {}), ...(table.byFile !== undefined ? { fileCases: fileCasesText(csv)! } : {}), ...(table.steps ? { steps: table.steps } : {}), ...(found.page ? { page: true } : {}) });
     return csv;
   }
   if (/\.parquet$/i.test(file.name)) {
@@ -639,6 +648,8 @@ export interface WorkbookNote {
   naming?: string[];
   /** Round LM-C83: columns of passwords and sign-in keys, which stay in the database. */
   secret?: string[];
+  /** Round LM-C228: the tables are those of a program known here, read by what they mean. */
+  program?: ProgramNote;
 }
 const workbookNotes = new WeakMap<File, WorkbookNote>();
 const sheetPicks = new WeakMap<File, string>();
@@ -675,6 +686,7 @@ const rowCount = (rows: number) => `${rows.toLocaleString("en-US")} row${rows ==
 /** "Opened the sheet “Events” of report.xlsx (1,200 rows). Its other sheet: “Info” (4 rows)." */
 export function workbookNoteText(note: WorkbookNote): string {
   const kind = note.page ? "table" : "sheet";
+  if (note.program) return `${note.workbook.name} holds the tables of ${note.program.program}. ${programText(note.program, note.opened, kind)}${note.others.length ? ` The other ${note.others.length === 1 ? kind : `${note.others.length} ${kind}s`} in it ${note.others.length === 1 ? "is" : "are"} not needed for that.` : ""}`;
   const shown = note.opened.length > 8 ? `${note.opened.slice(0, 3).map((name) => `“${name}”`).join(", ")} and ${note.opened.length - 3} more` : quoted(note.opened);
   const opened = note.view ? `Opened the view ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", an event log prepared in the database"}.` : note.steps ? stepTablesText(note.steps) : note.opened.length > 1
     ? `Opened the ${kind}s ${shown} of ${note.workbook.name} as one log (${rowCount(note.rows)})${note.union && unionTells(note.union) ? `. ${unionText(note.union, `${kind}s`)}` : ": they have the same columns."}`

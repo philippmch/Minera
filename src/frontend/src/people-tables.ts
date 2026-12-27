@@ -91,13 +91,15 @@ export function saidOfPeople(table: ParsedTable): ParsedTable {
 export function withNamesOfPeople(tables: readonly ParsedTable[]): { tables: ParsedTable[]; named: NamedPeople[] } {
   const named: NamedPeople[] = [];
   let out = [...tables];
-  for (const list of tables) {
-    const people = peopleList(list);
-    if (!people) continue;
+  // Round LM-C228: "employee_id" is a number of the employees, whoever else has numbers that low: a company's orders were
+  // sold by its customers' contacts. A column that names nobody's list is the staff's before it is a contact's.
+  const lists = tables.flatMap((list) => { const people = peopleList(list); return people ? [{ list, people }] : []; }), staff = ({ list }: { list: ParsedTable }) => STAFF.test(tableStem(plainName(list.name))) ? 0 : /contact$/.test(tableStem(plainName(list.name))) ? 2 : 1;
+  for (const { list, people } of lists.sort((a, b) => staff(a) - staff(b))) {
+    const theirs = (name: string) => !namesTheKey(name, people.keyName, list) && lists.some((other) => other.list !== list && namesTheKey(name, other.people.keyName, other.list));
     const columns = new Set<string>();
     out = out.map((table) => {
       if (table.records || table.name === list.name) return table;
-      const at = columnsOfPeople(table.names, table.rows, list, people, true);
+      const at = columnsOfPeople(table.names, table.rows, list, people, true).filter((index) => !theirs(table.names[index]));
       if (!at.length) return table;
       const names = table.names.map((name, index) => { const who = whoseName(name); return at.includes(index) && !table.names.some((other, place) => place !== index && folded(other) === folded(who)) ? who : name; });
       for (const index of at) columns.add(table.names[index].trim());
