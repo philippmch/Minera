@@ -43,6 +43,7 @@ import {shortenedIds, shortenedIdsText} from "../csv-short-ids";
 import {repeatedColumnsText, type RepeatedColumn} from "../csv-repeated";
 import {dateStepColumns, daysOfRows, fileWithMilestoneSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, namesOwnRows, stepByColumns, stepUnits, type MilestoneColumns} from "../csv-milestones";
 import {caseBesideText, fileWithJoinedCase, guessedCaseBeside, MOST_BESIDE} from "../csv-case-join";
+import {versionAuthor, versionTime} from "../record-versions";
 import {EACH_ROW, filledInBy, fileWithRowNumbers, measuresOnly} from "../csv-each-row";
 import {casesByPause, comesBack, EACH_DAY, fileWithVisits, guessedVisits, likelyPause, newCaseText, PAUSES, READ_AHEAD, readComings, WHOLE_TABLE} from "../csv-visits";
 import {columnNamesProblem, fileWithColumnNames, numberedColumns} from "../csv-headerless";
@@ -186,6 +187,11 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
     const user = names.indexOf(picked.resourceColumn);
     if (rows.filter(row => (row[user] ?? "").trim() !== "").length >= rows.length * 0.95) { picked.caseColumn = picked.resourceColumn; delete picked.resourceColumn; }
   }
+  // Round LM-C229: a version of a record holds from "ValidFrom" on; nobody worked on it until "ValidTo".
+  picked.timestampColumn = versionTime(names, picked) ?? picked.timestampColumn;
+  if (picked.timestampColumn === undefined) delete picked.timestampColumn;
+  const author = versionAuthor(names, picked);
+  if (author) picked.resourceColumn = author;
   return picked;
 }
 /**

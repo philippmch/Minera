@@ -6,8 +6,9 @@
 // shop's order had the steps "Order history: Date add" and "Date upd": when an issue moved to which status stands two tables
 // further on, by number. Where the tables of such a program are there, they are told by their columns, and each issue, order
 // or ticket is a case with the steps the program itself shows in its history.
-import { asStep, holds, Log, moment, seconds, spoken, tableName, Tables, type Get, type ProgramTable, type Reader } from "./program-tables";
-import { recordHistory } from "./record-histories";
+import { ASSIGNED, asStep, CUSTOMER, holds, Log, moment, seconds, spoken, tableName, Tables, type Get, type ProgramTable, type Reader } from "./program-tables";
+import { MORE_READERS } from "./program-readers";
+import { recordHistories, severalOf } from "./record-histories";
 import { wholly, type Slices } from "./slices";
 
 export interface ProgramNote {
@@ -20,7 +21,11 @@ export interface ProgramNote {
   main: string[];
   /** The table that says what the steps' numbers mean, where it is not there: "issue_statuses". */
   unnamed?: string;
+  /** Round LM-C229: the other processes in the same tables, "purchase orders" beside the sales orders read. */
+  also?: ProcessKind[];
 }
+/** What the cases of a process are, by the name it is asked for and as many of them are called. */
+export interface ProcessKind { kind: string; many: string; }
 export interface ProgramLog extends ProgramNote {
   /** The log as CSV, piece by piece, and its rows. */
   parts: string[];
@@ -32,8 +37,6 @@ export interface ProgramLog extends ProgramNote {
 /** Rows of the tables read; more are left to the ways that write a log out piece by piece. */
 const MOST_ROWS = 3_000_000;
 
-const ASSIGNED = "Assigned";
-
 /** A shop's orders with a history of numbered states, each named in every language of the shop: PrestaShop's and OpenCart's. */
 function* shopHistory(tables: Tables, log: Log, history: string, names: string, order: string, state: string, language: string, at: string, own: string | undefined, who: (get: Get) => string): Slices<void> {
   const said = new Map<string, Map<string, string>>();
@@ -41,6 +44,8 @@ function* shopHistory(tables: Tables, log: Log, history: string, names: string, 
   const shown = said.get(own ?? "") ?? said.get([...said.keys()].sort((a, b) => Number(a) - Number(b))[0] ?? "");
   yield* tables.each(history, (get) => log.add(get(order), shown?.get(get(state)) ?? `State ${get(state)}`, get(at), who(get)));
 }
+
+const ODOO: ReadonlyArray<readonly [table: string, model: string, made: string, noun: string]> = [["sale_order", "sale.order", "Quotation created", "sales order"], ["purchase_order", "purchase.order", "Request for quotation created", "purchase order"], ["helpdesk_ticket", "helpdesk.ticket", "Ticket created", "ticket"], ["crm_lead", "crm.lead", "Lead created", "lead"], ["project_task", "project.task", "Task created", "task"], ["maintenance_request", "maintenance.request", "Request created", "maintenance request"], ["account_move", "account.move", "Invoice created", "invoice"]];
 
 const READERS: readonly Reader[] = [
   {
@@ -341,14 +346,15 @@ const READERS: readonly Reader[] = [
       for (const [id, step, own, world, who] of notes) log.add(id, step, clock(own, world), who === "WooCommerce" ? "" : who);
     },
   },
-  {
-    program: "Odoo", told: "Each document is a case; its steps are when it was made and the stages it came to.",
+  // Round LM-C229: each of what it keeps by itself, so that the purchases beside the sales can be read as well.
+  ...ODOO.map(([table, model, made, noun]): Reader => ({
+    program: "Odoo", told: `Each ${noun} is a case; its steps are when it was made and the stages it came to.`,
     about: ["Partner", "Responsible", "Team", "Amount"],
-    needs: [["mail_message", "id", "res_id", "model", "date"], ["mail_tracking_value", "mail_message_id", "new_value_char"]],
-    read: odoo,
-  },
+    needs: [["mail_message", "id", "res_id", "model", "date"], ["mail_tracking_value", "mail_message_id", "new_value_char"], [table, "id", "create_date"]],
+    read: (tables, log) => odoo(tables, log, table, model, made),
+  })),
   ...([["opportunities", "sales_stage", "Opportunity", ["Lead source", "Type", "Amount", "Expected close"], ["lead_source", "opportunity_type", "amount", "date_closed"]], ["cases", "status", "Case", ["Priority", "Type"], ["priority", "type"]], ["leads", "status", "Lead", ["Lead source"], ["lead_source"]]] as const).map(([table, stage, noun, heads, columns]): Reader => ({
-    program: "SuiteCRM or SugarCRM", told: `Each ${noun.toLowerCase()} is a case; its steps are when it was entered and the ${stage === "status" ? "statuses" : "stages"} it came to.`,
+    program: "SuiteCRM or SugarCRM", told: `Each ${noun === "Case" ? "support case" : noun.toLowerCase()} is a case; its steps are when it was entered and the ${stage === "status" ? "statuses" : "stages"} it came to.`,
     about: ["Name", "Account", "Industry", "Assigned to", ...heads],
     needs: [[table, "id", stage, "date_entered"], [`${table}_audit`, "parent_id", "field_name", "after_value_string", "date_created"]],
     *read(tables, log) {
@@ -368,18 +374,15 @@ const READERS: readonly Reader[] = [
     needs: [["act_hi_actinst", "id_", "proc_inst_id_", "act_id_", "act_type_", "start_time_"], [["act_hi_procinst"], "proc_inst_id_", "start_time_"]],
     read: engine,
   },
+  ...MORE_READERS,
 ];
 
-const CUSTOMER = "Customer";
 /** "Order status changed from Processing to Completed.", in the languages of most shops. */
 const MOVED = /(?:from|von|de|da|van|från|fra|z)\s+\S.*?\s+(?:to|auf|zu|in|à|a|para|naar|till|til|na)\s+(\S[^.]*?)(?:\s+(?:geändert|gewijzigd|ge[äa]ndert|gewechselt|umgestellt|ændret|endret|ändrats))?\s*\.\s*$/iu;
 
-/** What Odoo keeps of a sale, a purchase, a lead, a ticket or a task: its stages stand in the messages below it. */
-function* odoo(tables: Tables, log: Log): Slices<void> {
-  const KINDS: ReadonlyArray<readonly [table: string, model: string, made: string]> = [["sale_order", "sale.order", "Quotation created"], ["purchase_order", "purchase.order", "Request for quotation created"], ["helpdesk_ticket", "helpdesk.ticket", "Ticket created"], ["crm_lead", "crm.lead", "Lead created"], ["project_task", "project.task", "Task created"], ["maintenance_request", "maintenance.request", "Request created"], ["account_move", "account.move", "Invoice created"]];
-  const kind = KINDS.find(([table]) => tables.has(table, "id", "create_date"));
-  if (!kind) return;
-  const [table, model, made] = kind, partners = yield* tables.names("res_partner", "id", "name"), users = yield* tables.names("res_users", "id", "partner_id"), teams = yield* tables.names(["crm_team", "helpdesk_team"], "id", "name"), fields = yield* tables.names("ir_model_fields", "id", "name");
+/** What Odoo keeps of one of these: its stages stand in the messages below it. */
+function* odoo(tables: Tables, log: Log, table: string, model: string, made: string): Slices<void> {
+  const partners = yield* tables.names("res_partner", "id", "name"), users = yield* tables.names("res_users", "id", "partner_id"), teams = yield* tables.names(["crm_team", "helpdesk_team"], "id", "name"), fields = yield* tables.names("ir_model_fields", "id", "name");
   const user = (id: string) => partners.get(users.get(id) ?? "") ?? id, named = new Map<string, string>();
   yield* tables.each(table, (get) => {
     log.open(get("id"), spoken(get("name")), [partners.get(get("partner_id")), user(get("user_id") || get("invoice_user_id")), teams.get(get("team_id")), get("amount_total") || get("expected_revenue")]);
@@ -437,30 +440,31 @@ function* engine(tables: Tables, log: Log): Slices<void> {
   for (const [id, one] of log.cases) one.about.push(...shown.map((name) => values.get(id)?.get(name) ?? ""));
 }
 
-/** The reader whose tables are all there, and those tables. */
-function readerOf(tables: readonly ProgramTable[]): { reader: Reader; tables: Tables } | null {
-  const byName = new Map<string, ProgramTable>();
+interface FoundReader { reader: Reader; tables: Tables; }
+/** The readers of one program whose tables are all there, and those tables: more than one where it keeps several processes. */
+function readersOf(tables: readonly ProgramTable[]): FoundReader[] {
+  const all: FoundReader[] = [], byName = new Map<string, ProgramTable>();
   for (const table of tables) byName.set(tableName(table.name), table);
   for (const reader of READERS) {
+    if (all.length && all[0].reader.program !== reader.program) continue;
     const [[names, ...columns]] = reader.needs;
-    for (const [name, table] of byName) for (const own of typeof names === "string" ? [names] : names) {
+    search: for (const [name, table] of byName) for (const own of typeof names === "string" ? [names] : names) {
       const prefix = name.endsWith(own) ? name.slice(0, name.length - own.length) : null;
       if (prefix === null || prefix && !/[_.]$/.test(prefix) || !holds(table, columns)) continue;
       const found = new Tables(byName, prefix);
-      if (reader.needs.every(([other, ...has]) => found.has(other, ...has))) return { reader, tables: found };
+      if (reader.needs.every(([other, ...has]) => found.has(other, ...has))) { all.push({ reader, tables: found }); break search; }
     }
   }
-  return null;
+  return all;
 }
-/** The names of the tables that are read where they are those of a program known here, by their names and columns alone; null elsewhere. */
-export function programTablesOf(tables: readonly Pick<ProgramTable, "name" | "columns">[]): string[] | null {
+/** The names of the tables that are read where they are those of a program known here, by their names and columns alone; null elsewhere. With `firstOnly`, those of the process read first. */
+export function programTablesOf(tables: readonly Pick<ProgramTable, "name" | "columns">[], firstOnly = false): string[] | null {
   if (tables.length < 2) return null;
-  const empty = tables.map(({ name, columns }) => ({ name, columns, count: 0, rows: () => [] })), found = readerOf(empty);
+  const empty = tables.map(({ name, columns }) => ({ name, columns, count: 0, rows: () => [] })), found = readersOf(empty);
   // Whose history an application keeps, and so what that points to, its rows tell.
-  if (!found) return recordHistory(empty) ? tables.map(({ name }) => name) : null;
+  if (!found.length) return recordHistories(empty).length ? tables.map(({ name }) => name) : null;
   // Read through without a row, it says which tables it asks for.
-  wholly(found.reader.read(found.tables, new Log([...found.reader.about])));
-  return found.tables.usedNames();
+  return [...new Set((firstOnly ? found.slice(0, 1) : found).flatMap(({ reader, tables: own }) => { wholly(reader.read(own, new Log([...reader.about]))); return own.usedNames(); }))];
 }
 
 const cell = (text: string) => /[",\r\n]/.test(text) || text !== text.trim() ? `"${text.replace(/"/g, '""')}"` : text;
@@ -468,36 +472,75 @@ const ISO = /^\d{4}-\d\d-\d\d([ T]\d\d:\d\d|$)/;
 /** Cases a log needs for the program's own reading to count: fewer hold no process. */
 const FEWEST_CASES = 2;
 
-/** The log of a program's tables; null where they are not those of one known here, or hold no history. */
-export function* programLogSlices(tables: readonly ProgramTable[]): Slices<ProgramLog | null> {
+/** Rows up to which another process of the same tables is read through to know that it is one; above, its tables' rows tell. */
+const QUICKLY_READ = 200_000;
+const needed = ({ reader, tables }: FoundReader): number[] => reader.needs.map(([names]) => tables.find(names)?.count ?? 0);
+/** "sales order" and "sales orders", as "Each sales order is a case" says it. */
+function kindOfReader({ told }: Reader): ProcessKind {
+  const kind = (/^Each (.+?) is a case/.exec(told)?.[1] ?? "case").toLowerCase();
+  return { kind, many: severalOf(kind) };
+}
+
+/** The log of a program's tables, of the kind of case asked for or the first it has; null where they are not those of one known here, or hold no history. */
+export function* programLogSlices(tables: readonly ProgramTable[], kind?: string): Slices<ProgramLog | null> {
   if (tables.length < 2) return null;
-  const found = readerOf(tables);
-  if (found && found.reader.needs.reduce((sum, [names]) => sum + (found.tables.find(names)?.count ?? 0), 0) <= MOST_ROWS) {
+  const first = <T,>(items: readonly T[], is: (item: T) => boolean) => [...items.filter(is), ...items.filter((item) => !is(item))];
+  const readers = readersOf(tables).filter((found) => needed(found).reduce((sum, count) => sum + count, 0) <= MOST_ROWS), order = first(readers, ({ reader }) => kindOfReader(reader).kind === kind);
+  for (const found of order) {
     const { reader } = found, log = new Log([...reader.about]);
     yield* reader.read(found.tables, log);
     const main = reader.needs.flatMap(([names, ...columns]) => { if (columns.includes("name")) return []; const table = found.tables.find(names); return table ? [table.name] : []; }), unnamed = reader.steps && !found.tables.has(reader.steps) ? found.tables.called(reader.steps) : undefined;
     const written = yield* writtenLog(log, { program: reader.program, told: reader.told, main, ...(unnamed ? { unnamed } : {}), used: found.tables.usedNames() });
-    if (written) return written;
+    if (!written) continue;
+    const also: ProcessKind[] = [];
+    for (const other of readers) {
+      if (other === found) continue;
+      const counts = needed(other);
+      if (counts.includes(0)) continue;
+      if (counts.reduce((sum, count) => sum + count, 0) <= QUICKLY_READ) {
+        const tried = new Log([...other.reader.about]);
+        yield* other.reader.read(other.tables, tried);
+        if (!holdsProcess(tried)) continue;
+      }
+      also.push(kindOfReader(other.reader));
+    }
+    return also.length ? { ...written, also } : written;
   }
-  const kept = recordHistory(tables);
-  if (!kept || kept.history.count > MOST_ROWS) return null;
-  const read = yield* kept.read();
-  return read && (yield* writtenLog(read.log, { program: kept.program, told: read.told, main: read.main, used: read.used }));
+  const histories = recordHistories(tables).filter(({ history }) => history.count <= MOST_ROWS);
+  for (const wanted of kind === undefined ? [undefined] : [kind, undefined]) for (const kept of histories) {
+    const read = yield* kept.read(wanted), written = read && (yield* writtenLog(read.log, { program: kept.program, told: read.told, main: read.main, used: read.used }));
+    if (!read || !written) continue;
+    // Several kinds of records in one history, or a history for each.
+    const also = new Map(read.others.map((other) => [other.kind, other]));
+    for (const other of histories) {
+      if (other === kept || other.history.count > QUICKLY_READ) continue;
+      const beside = yield* other.read();
+      if (beside && beside.kind.kind !== read.kind.kind && holdsProcess(beside.log)) for (const one of [beside.kind, ...beside.others]) also.set(one.kind, one);
+    }
+    return also.size ? { ...written, also: [...also.values()] } : written;
+  }
+  return null;
+}
+
+/** Whether a log has cases, and one of more than a step: else the history was left out of the copy, or never kept. */
+function holdsProcess(log: Log): boolean {
+  let cases = 0, longer = false;
+  for (const { steps } of log.cases.values()) { if (steps.length) cases++; if (steps.length > 1) longer = true; }
+  return longer && cases >= FEWEST_CASES;
 }
 
 /** A log's cases as CSV; null where they hold no process. */
 function* writtenLog(log: Log, about: Omit<ProgramLog, "cases" | "parts" | "rows">): Slices<ProgramLog | null> {
+  if (!holdsProcess(log)) return null;
   const cases = [...log.cases.values()].filter(({ steps }) => steps.length > 0);
-  // Every case one step long: the history was left out of the copy, or never kept.
-  if (cases.length < FEWEST_CASES || !cases.some(({ steps }) => steps.length > 1)) return null;
-  const started = cases.some(({ steps }) => steps.some(({ start }) => start)), kept = log.about.map((_, at) => cases.some(({ label, about }) => about[at] && about[at] !== label));
-  const names = ["Case ID", "Activity", ...(started ? ["Start Timestamp"] : []), "Timestamp", "Resource", ...log.about.filter((_, at) => kept[at])];
+  const started = cases.some(({ steps }) => steps.some(({ start }) => start)), detailed = log.detail !== "" && cases.some(({ steps }) => steps.some(({ detail }) => detail)), kept = log.about.map((_, at) => cases.some(({ label, about }) => about[at] && about[at] !== label));
+  const names = ["Case ID", "Activity", ...(started ? ["Start Timestamp"] : []), "Timestamp", "Resource", ...(detailed ? [log.detail] : []), ...log.about.filter((_, at) => kept[at])];
   const parts = [`${names.map(cell).join(",")}\n`];
   let lines: string[] = [], rows = 0;
   for (const { label, about, steps } of cases) {
     if (steps.every(({ time, start }) => ISO.test(start || time))) steps.sort((a, b) => { const x = a.start || a.time, y = b.start || b.time; return x < y ? -1 : x > y ? 1 : a.order - b.order; });
     const own = about.filter((_, at) => kept[at]).map((value) => `,${cell(value.replace(/\s+/g, " "))}`).join("");
-    for (const { step, time, who, start } of steps) lines.push(`${cell(label)},${cell(step)},${started ? `${cell(start || time)},` : ""}${cell(time)},${cell(who)}${own}`);
+    for (const { step, time, who, start, detail } of steps) lines.push(`${cell(label)},${cell(step)},${started ? `${cell(start || time)},` : ""}${cell(time)},${cell(who)}${detailed ? `,${cell(detail.replace(/\s+/g, " "))}` : ""}${own}`);
     rows += steps.length;
     if (lines.length >= 5000) { parts.push(`${lines.join("\n")}\n`); lines = []; yield; }
   }
@@ -507,7 +550,12 @@ function* writtenLog(log: Log, about: Omit<ProgramLog, "cases" | "parts" | "rows
 
 const quoted = (names: readonly string[]) => names.length < 2 ? names.map((name) => `“${name}”`).join("") : `${names.slice(0, -1).map((name) => `“${name}”`).join(", ")} and “${names[names.length - 1]}”`;
 /** What a program's tables were read as, after what says where they are from ("shop.db holds the tables of PrestaShop."). */
-export const programText = ({ told, unnamed }: ProgramNote, used: readonly string[], kind = "table"): string =>
-  `${told} Read from the ${kind}${used.length === 1 ? "" : "s"} ${quoted(used)}.${unnamed ? ` The names of its numbered steps are in the table “${unnamed}”: open that together with ${used.length === 1 ? "it" : "them"} to see them.` : ""}`;
+export const programText = ({ told, unnamed, also }: ProgramNote, used: readonly string[], kind = "table"): string =>
+  `${told}${also?.length ? ` The ${listOf(also.map(({ many }) => many))} in ${kind === "file" ? "them" : "it"} can be opened instead.` : ""} Read from the ${kind}${used.length === 1 ? "" : "s"} ${quoted(used)}.${unnamed ? ` The names of its numbered steps are in the table “${unnamed}”: open that together with ${used.length === 1 ? "it" : "them"} to see them.` : ""}`;
+const listOf = (names: readonly string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 /** What is kept of a program's log beside its rows. */
-export const programNoteOf = ({ program, told, cases, main, unnamed }: ProgramLog): ProgramNote => ({ program, told, cases, main, ...(unnamed ? { unnamed } : {}) });
+export const programNoteOf = ({ program, told, cases, main, unnamed, also }: ProgramLog): ProgramNote => ({ program, told, cases, main, ...(unnamed ? { unnamed } : {}), ...(also ? { also } : {}) });
+/** Round LM-C229: another process of a program's tables, as what is picked in them; no sheet or table is called so. */
+const PICKED = "process: ";
+export const processPick = (kind: string): string => PICKED + kind;
+export const pickedProcess = (pick: string | undefined): string | undefined => pick?.startsWith(PICKED) ? pick.slice(PICKED.length) : undefined;

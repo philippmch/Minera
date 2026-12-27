@@ -195,9 +195,27 @@ export function flattenRecord(record: JsonObject, out: Map<string, string> = new
   return out;
 }
 
+/**
+ * Round LM-C229: a change a database sends out holds the record it changed: Debezium's {"before", "after", "op", "ts_ms", "source"}
+ * (also under "payload"), Maxwell's {"table", "type", "data", "old"}, AWS DMS's {"data", "metadata"}. Its fields are the row's, with
+ * what was done, when and in which table under the names Debezium gives them ("__op", "__ts_ms", "__table"); null for anything else.
+ */
+function changedRecord(item: JsonObject): JsonObject | null {
+  const { payload, before, after, op, source, data, metadata, type } = item;
+  if (isObject(payload) && Object.keys(item).every((key) => key === "payload" || key === "schema")) return changedRecord(payload);
+  if (typeof op === "string" && /^[crudt]$/.test(op) && "ts_ms" in item && (isObject(after) || isObject(before))) {
+    return { ...(isObject(after) ? after : before as JsonObject), __op: op, __ts_ms: isObject(source) && source.ts_ms ? source.ts_ms : item.ts_ms, ...(isObject(source) && source.table !== undefined ? { __table: source.table } : {}) };
+  }
+  if (typeof type === "string" && /^(?:insert|update|delete)$/i.test(type) && isObject(data) && typeof item.table === "string" && "ts" in item) return { ...data, __op: type, __ts: item.ts, __table: item.table };
+  if (isObject(metadata) && isObject(data) && typeof metadata.operation === "string" && metadata.timestamp !== undefined) return { ...data, __op: metadata.operation, __ts: metadata.timestamp, ...(metadata["table-name"] !== undefined ? { __table: metadata["table-name"] } : {}) };
+  return null;
+}
+
 /** An Elasticsearch hit holds its record under _source. */
 export function recordOf(item: Json): JsonObject | null {
   if (!isObject(item)) return null;
+  const changed = changedRecord(item);
+  if (changed) return changed;
   // Round LM-C98: and one of GraphQL's edges its record under node.
   if (isObject(item.node) && Object.keys(item).every((key) => key === "node" || key === "cursor")) return recordOf(item.node);
   // Round LM-C99: or every record is under the name of what it is ({"event": {…}}, Chargebee's and Zuora's lists).

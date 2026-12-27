@@ -7,9 +7,11 @@
 // "created" and "updated", or could not be opened at all. Here each record is a case, and its steps are the states it came
 // to: the changes of its status, with who made them, and what the record's own table and those it points to say of it.
 import { asStep, Log, moment, tableName, Tables, type Get, type ProgramTable } from "./program-tables";
+import { cellRecord } from "./csv-json-cells";
 import type { Slices } from "./slices";
 
-export interface RecordHistory { program: string; history: ProgramTable; read(): Slices<{ told: string; log: Log; main: string[]; used: string[] } | null>; }
+export interface RecordHistory { program: string; history: ProgramTable; /** Its log, of the kind of record named or of the one whose status changes most, and the other kinds in it. */ read(kind?: string): Slices<RecordLog | null>; }
+interface RecordLog { told: string; log: Log; main: string[]; used: string[]; kind: { kind: string; many: string }; others: Array<{ kind: string; many: string }>; }
 
 /** One change of a record: what each of its fields was and is. */
 interface Change { type: string; id: string; time: string; who: string; kind: "made" | "changed" | "gone"; fields: Fields; order: number; }
@@ -43,6 +45,8 @@ function fieldsOf(value: string): Map<string, unknown> {
   if (!value.trim().startsWith("{")) return yamlFields(value);
   try { return new Map(Object.entries(JSON.parse(value) as Record<string, unknown>)); } catch { return new Map(); }
 }
+/** The same of JSON or of PostgreSQL's own key/value text. */
+const rowFields = (value: string): Map<string, unknown> => new Map(Object.entries(cellRecord(value) ?? {}));
 const pairs = (value: string): Fields => new Map([...fieldsOf(value)].map(([field, said]) => [field, pairOf(said)]));
 /** What was and what is, each a piece of its own. */
 function between(before: ReadonlyMap<string, unknown>, after: ReadonlyMap<string, unknown>): Fields {
@@ -50,7 +54,7 @@ function between(before: ReadonlyMap<string, unknown>, after: ReadonlyMap<string
   for (const [field, said] of after) { const was = text(before.get(field)), is = text(said); if (was !== is) found.set(field, [was, is]); }
   return found;
 }
-const kindOf = (word: string): Change["kind"] => /^(create|created|0|\+|add|insert|inserted)$/i.test(word) ? "made" : /^(destroy|destroyed|delete|deleted|2|-)$/i.test(word) ? "gone" : "changed";
+const kindOf = (word: string): Change["kind"] => /^(create|created|0|\+|add|i|insert|inserted)$/i.test(word) ? "made" : /^(destroy|destroyed|d|delete|deleted|2|-)$/i.test(word) ? "gone" : "changed";
 
 function* eachChange(tables: Tables, history: ProgramTable, change: (get: Get) => Omit<Change, "order">): Slices<Change[]> {
   const found: Change[] = [];
@@ -131,6 +135,22 @@ const KEEPINGS: readonly Keeping[] = [
       return yield* fromStates(tables, history, new Set(["id", "rev", "revtype", "revend", "revend_tstmp"]), tableName(history.name).replace(/_aud$/, ""), (get) => ({ id: get("id"), time: moment(at.get(get("rev")) ?? ""), who: by.get(get("rev")) ?? "", kind: kindOf(get("revtype")) }));
     },
   },
+  // Round LM-C229: what a PostgreSQL database notes by itself, whatever writes to it.
+  {
+    program: "a Supabase database with audited tables", columns: ["record_id", "op", "ts", "table_name", "record", "old_record"],
+    changes: (tables, history) => eachChange(tables, history, (get) => {
+      const is = fieldsOf(get("record")), was = fieldsOf(get("old_record"));
+      return { type: oneOf(get("table_name")), id: text(is.get("id") ?? was.get("id")) || get("record_id"), time: get("ts"), who: get("auth_uid"), kind: kindOf(get("op")), fields: between(was, is) };
+    }),
+  },
+  {
+    program: "a PostgreSQL database with an audit trigger", columns: ["table_name", "action_tstamp_tx", "action", "row_data", "changed_fields"],
+    changes: (tables, history) => eachChange(tables, history, (get) => {
+      // The row as it was, and what a change made of it; a new one as it is.
+      const row = rowFields(get("row_data")), kind = kindOf(get("action")), changed = rowFields(get("changed_fields"));
+      return { type: oneOf(get("table_name")), id: text(row.get("id")), time: get("action_tstamp_stm") || get("action_tstamp_tx"), who: get("session_user_name"), kind, fields: kind === "made" ? between(new Map(), row) : between(row, changed) };
+    }),
+  },
 ];
 /** The state a record is in today, where its last change does not say which that is. */
 const NOW = "\u0000now";
@@ -143,6 +163,12 @@ const MOST_ABOUT = 30, LONGEST = 100;
 
 const snake = (name: string) => name.replace(/^.*(?:\\|::|\.|\/)/, "").replace(/([a-z\d])([A-Z])/g, "$1_$2").toLowerCase();
 const plurals = (name: string) => [name, `${name}s`, `${name}es`, name.replace(/y$/, "ies"), ...(name.endsWith("person") ? [name.replace(/person$/, "people")] : [])];
+/** "sales orders" of "sales order". */
+export const severalOf = (one: string): string => one.replace(/([^aeiou])y$/, "$1ie").replace(/(ss|sh|ch|x)$/, "$1e").replace(/$/, "s");
+/** What a kind of record is called: "purchase_request" and Django's "purchasing_purchaserequest", without its application's part. */
+const recordWord = (keeping: Keeping, noun: string): string => words(/Django/.test(keeping.program) ? noun.replace(/^[a-z\d]+_(?=.)/, "") : noun);
+/** "purchase_orders" as what one row of it is. */
+const oneOf = (name: string) => name.replace(/ies$/i, "y").replace(/(ss|sh|ch|x)es$/i, "$1").replace(/([^suie])s$|(e)s$/i, "$1$2");
 const words = (name: string) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/_/g, " ").trim().toLowerCase();
 const heading = (name: string) => { const said = words(name.replace(/_?id$/i, "") || name); return said.charAt(0).toUpperCase() + said.slice(1); };
 /** "under_review" as a step: "Under review"; "IN_PROGRESS" likewise. */
@@ -169,21 +195,21 @@ function* peopleOf(tables: Tables): Slices<Map<string, string>> {
   return new Map();
 }
 
-/** The history kept in one of the tables, or null where none keeps one. */
-export function recordHistory(tables: readonly ProgramTable[]): RecordHistory | null {
+/** The histories kept in the tables, the longest first. */
+export function recordHistories(tables: readonly ProgramTable[]): RecordHistory[] {
   const byName = new Map(tables.map((table) => [tableName(table.name), table])), keeps = (keeping: Keeping) => tables.filter((table) => {
     const names = new Set(table.columns.map((name) => name.trim().toLowerCase()));
     return keeping.columns.every((column) => names.has(column)) && (!keeping.name || keeping.name.test(tableName(table.name)));
   });
   for (const keeping of KEEPINGS) {
     // Of several records' histories, each a table of its own, the longest with a status.
-    const kept = keeps(keeping), history = kept.filter((table) => kept.length === 1 || table.columns.some((name) => STATUS.test(name))).sort((a, b) => b.count - a.count)[0];
-    if (history) return { program: keeping.program, history, read: () => readHistory(new Tables(byName, ""), keeping, history) };
+    const kept = keeps(keeping), histories = kept.filter((table) => kept.length === 1 || table.columns.some((name) => STATUS.test(name))).sort((a, b) => b.count - a.count);
+    if (histories.length) return histories.map((history) => ({ program: keeping.program, history, read: (kind) => readHistory(new Tables(byName, ""), keeping, history, kind) }));
   }
-  return null;
+  return [];
 }
 
-function* readHistory(tables: Tables, keeping: Keeping, history: ProgramTable): Slices<{ told: string; log: Log; main: string[]; used: string[] } | null> {
+function* readHistory(tables: Tables, keeping: Keeping, history: ProgramTable, wanted?: string): Slices<RecordLog | null> {
   const changes = yield* keeping.changes(tables, history);
   yield;
   // The kind of record whose status changes most often, and that field.
@@ -195,11 +221,12 @@ function* readHistory(tables: Tables, keeping: Keeping, history: ProgramTable): 
     if (kind === "changed") one.times++;
     one.states.add(to);
   }
-  const main = [...moves.values()].filter(({ times, states }) => times > 1 && states.size > 1).sort((a, b) => b.times - a.times)[0];
+  const processes = [...moves.values()].filter(({ times, states }) => times > 1 && states.size > 1).sort((a, b) => b.times - a.times), kindOfRecord = (of: string) => { const kind = recordWord(keeping, snake(of)); return { kind, many: severalOf(kind) }; };
+  const main = wanted === undefined ? processes[0] : processes.find((one) => kindOfRecord(one.type).kind === wanted);
   if (!main) return null;
   const { type, field } = main, noun = snake(type), record = tableOf(tables, noun), people = yield* peopleOf(tables), person = (id: string) => people.get(id) ?? id;
   // Django puts the name of the application's part before it: "purchasing_request".
-  const singular = words(/Django/.test(keeping.program) ? noun.replace(/^[a-z\d]+_(?=.)/, "") : record ? plurals(noun).includes(tableName(record.name)) || tableName(record.name).endsWith(`_${noun}`) ? noun : tableName(record.name) : noun);
+  const singular = /Django/.test(keeping.program) ? recordWord(keeping, noun) : words(record ? plurals(noun).includes(tableName(record.name)) || tableName(record.name).endsWith(`_${noun}`) ? noun : tableName(record.name) : noun);
   // "status_id" is a number whose word stands in a table of its own.
   const states = /_id$/i.test(field) ? yield* namesIn(tables, tableOf(tables, field.replace(/_id$/i, "").toLowerCase()) ?? tableOf(tables, `${noun}_${field.replace(/_id$/i, "").toLowerCase()}`)) : null;
   const state = (value: string) => states?.has(value) ? stateName(states.get(value)!) : /^\d+$/.test(value) ? `${heading(field)} ${value}` : stateName(value);
@@ -228,5 +255,6 @@ function* readHistory(tables: Tables, keeping: Keeping, history: ProgramTable): 
     const step = kind === "made" ? `${asStep(singular)} created` : kind === "gone" ? `${asStep(singular)} deleted` : to && moved![0] !== to ? state(to) : handed ? "Assigned" : "";
     log.add(id, step, time, person(who), "", order);
   }
-  return { told: `Each ${singular} is a case; its steps are when it was created and each change of its “${words(field.replace(/_id$/i, ""))}”.`, log, main: [...(record ? [record.name] : []), history.name], used: tables.usedNames() };
+  const kind = kindOfRecord(type), others = [...new Set(processes.map((one) => one.type))].map(kindOfRecord).filter((one) => one.kind !== kind.kind);
+  return { kind, others, told: `Each ${singular} is a case; its steps are when it was created and each change of its “${words(field.replace(/_id$/i, ""))}”.`, log, main: [...(record ? [record.name] : []), history.name], used: tables.usedNames() };
 }

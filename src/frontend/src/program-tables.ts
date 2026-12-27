@@ -4,8 +4,11 @@ import type { Slices } from "./slices";
 /** A table as whatever holds it gives it: a database's, a CSV file or a sheet. */
 export interface ProgramTable { name: string; columns: readonly string[]; count: number; rows(): Iterable<readonly string[]>; }
 export type Get = (column: string) => string;
-export interface Step { step: string; time: string; who: string; start: string; order: number; }
+export interface Step { step: string; time: string; who: string; start: string; order: number; /** What `Log.detail` says of this one. */ detail: string; }
 export interface Case { label: string; about: string[]; steps: Step[]; }
+
+/** The steps and persons that several programs share. */
+export const ASSIGNED = "Assigned", CUSTOMER = "Customer", FROM_CUSTOMER = "Message from customer", REPLY = "Reply", INTERNAL = "Internal note";
 
 const two = (n: number) => String(n).padStart(2, "0");
 /** A time as written; seconds, thousandths or millionths since 1970 as a date; nothing for a date that says there is none. */
@@ -73,12 +76,14 @@ export const holds = (table: ProgramTable, columns: readonly string[]) => { cons
 /** The cases and their steps as they are read. */
 export class Log {
   readonly cases = new Map<string, Case>();
+  /** Round LM-C229: a column told of each step by itself: which quiz, given to whom. */
+  detail = "";
   constructor(readonly about: readonly string[]) {}
   open(id: string, label: string, about: readonly (string | undefined)[] = []): void { this.cases.set(id, { label: label || id, about: about.map((value) => value ?? ""), steps: [] }); }
   has(id: string): boolean { return this.cases.has(id); }
-  add(id: string, step: string, time: string, who = "", start = "", order = 0): void {
+  add(id: string, step: string, time: string, who = "", start = "", order = 0, detail = ""): void {
     const at = moment(time), from = moment(start);
-    if (step && (at || from)) this.cases.get(id)?.steps.push({ step, time: at, who, start: from, order });
+    if (step && (at || from)) this.cases.get(id)?.steps.push({ step, time: at, who, start: from, order, detail });
   }
 }
 

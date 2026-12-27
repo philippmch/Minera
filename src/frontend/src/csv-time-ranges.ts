@@ -111,7 +111,8 @@ export async function fileWithTimeRanges(file: File, sample: string, truncated: 
     while (values.length <= at) values.push("");
     return values.flatMap((value, place) => place !== at ? [value] : index ? split(value) : columns).map(cell).join(delimiter);
   }).join("\n") + "\n");
-  const example = rows.map((row) => row[at] ?? "").find((value) => range(value)?.to)!;
+  // Round LM-C229: every version of the first 400 records may still hold, with no end yet: ["2025-05-01 08:32:01+00",).
+  const given = rows.map((row) => row[at] ?? "").filter((value) => range(value)), example = given.find((value) => range(value)?.to) ?? given[0];
   read.set(table, { name: names[at], columns, example: [example, ...split(example)] });
   return table;
 }
@@ -119,5 +120,5 @@ export async function fileWithTimeRanges(file: File, sample: string, truncated: 
 /** What is said of a table read so, or null. */
 export function timeRangesText(file: File | null | undefined): string | null {
   const found = file && read.get(file);
-  return found ? `“${found.name}” holds a start and an end in one cell, so they are columns of their own, “${found.columns[0]}” and “${found.columns[1]}”: “${found.example[0]}” is read as ${found.example[1]} and ${found.example[2]}.` : null;
+  return found ? `“${found.name}” holds a start and an end in one cell, so they are columns of their own, “${found.columns[0]}” and “${found.columns[1]}”: “${found.example[0]}” is read as ${found.example[1]} and ${found.example[2] || "no end yet"}.` : null;
 }

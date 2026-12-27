@@ -140,16 +140,20 @@ export function* changesSlices(records: readonly string[], delimiter: string, at
 }
 
 /** The table with only the rows in which a case's step changes; `apart` is the file as picked, to go back to. */
-export async function fileWithChangesOnly(file: File, delimiter: string, columns: OrderColumns, apart: File): Promise<File> {
+export async function fileWithChangesOnly(file: File, delimiter: string, columns: OrderColumns, apart: File): Promise<File>;
+/** Round LM-C229: with what is said of the rows left out; null where every row changes its case's step. */
+export async function fileWithChangesOnly(file: File, delimiter: string, columns: OrderColumns, apart: File, text: (kept: number, all: number) => string): Promise<File | null>;
+export async function fileWithChangesOnly(file: File, delimiter: string, columns: OrderColumns, apart: File, text?: (kept: number, all: number) => string): Promise<File | null> {
   const records: string[] = [];
   let header = "";
   await forEachPieceOf(file, (text) => { const [first, ...rows] = csvRecords(text, false, Number.POSITIVE_INFINITY); header ||= first; for (const row of rows) records.push(row); });
   const names = csvHeaderNames(header, delimiter), { kept: rows, seen } = await inSlices(changesSlices(records, delimiter, { id: names.indexOf(columns.id), step: names.indexOf(columns.step), time: names.indexOf(columns.time) }));
+  if (text && rows.length === records.length) return null;
   // Round LM-C92: how long a case has been in its last state: Timing counts it apart, as it may not be over.
   const until = seen.size > 0 && !names.includes(SEEN_UNTIL), cell = (value: string) => value.includes(delimiter) ? `"${value}"` : value;
   const parts: string[] = [`${header}${until ? delimiter + SEEN_UNTIL : ""}\n`];
   for (let start = 0; start < rows.length; start += 20_000) parts.push(`${rows.slice(start, start + 20_000).map((row, at) => until ? row + delimiter.repeat(Math.max(1, seen.has(start + at) ? names.length - csvHeaderNames(row, delimiter).length + 1 : 1)) + cell(seen.get(start + at) ?? "") : row).join("\n")}\n`);
   const written = new File(parts, file.name, { type: file.type || "text/csv", lastModified: file.lastModified });
-  keepStepsTogether(written, { apart, text: `The table repeats each case's “${columns.step}” time after time; only the rows in which it changes are read (${rows.length.toLocaleString("en-US")} of ${records.length.toLocaleString("en-US")}).`, back: "Read every row" });
+  keepStepsTogether(written, { apart, text: text?.(rows.length, records.length) ?? `The table repeats each case's “${columns.step}” time after time; only the rows in which it changes are read (${rows.length.toLocaleString("en-US")} of ${records.length.toLocaleString("en-US")}).`, back: "Read every row" });
   return written;
 }

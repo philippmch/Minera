@@ -13,7 +13,7 @@ import { archiveLogFiles, isBlankFile, isOpenMarker, isZipName } from "./zip-arc
 import { hl7LogFile, hl7Note, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-log";
 import { blankTableFile } from "./blank-table";
 import { isCalendarName, isMailName } from "./message-lines";
-import { programLogSlices, programNoteOf, programText, type ProgramNote } from "./program-logs";
+import { pickedProcess, programLogSlices, programNoteOf, programText, type ProgramNote } from "./program-logs";
 import { isProgramLogName, keepProgramLogNote, messageFileLog, programLogFile, programLogNote } from "./program-log";
 import { parquetCsv } from "./parquet-table";
 import { partText, rowsCsvSlices, sheetsTableSlices, workbookParts, type WorkbookSheet } from "./xlsx-table";
@@ -388,14 +388,14 @@ async function databaseLog(file: File, source: TableSource, signal?: AbortSignal
     }
   }
   // Round LM-C228: Redmine's, osTicket's or PrestaShop's tables by what they mean, not by how their columns are called.
-  const program = picked === undefined ? await inSlices(programLogSlices(source.tables.map((table) => ({ name: table.name, columns: columnsOf(table), get count() { return source.count(table); }, rows: () => source.rows(table) }))), signal) : null;
+  const process = pickedProcess(picked), program = picked === undefined || process !== undefined ? await inSlices(programLogSlices(source.tables.map((table) => ({ name: table.name, columns: columnsOf(table), get count() { return source.count(table); }, rows: () => source.rows(table) })), process), signal) : null;
   signal?.throwIfAborted();
   if (program) {
     const log = await csvFile(program.parts, `${file.name}.csv`, signal), { counted } = countedTables(source), read = (name: string) => program.used.includes(name);
     workbookNotes.set(log, { workbook: file, opened: counted.filter(({ table }) => read(table.name)).map(({ name }) => name), rows: program.rows, others: counted.filter(({ table }) => !read(table.name)).map(({ name, rows }) => ({ name, rows })), picked: false, page: true, program: { ...programNoteOf(program), main: counted.filter(({ table }) => program.main.includes(table.name)).map(({ name }) => name) } });
     return log;
   }
-  const found = await inSlices(databaseSheets(source, picked), signal);
+  const found = await inSlices(databaseSheets(source, process === undefined ? picked : undefined), signal);
   signal?.throwIfAborted();
   if (!found) return null;
   const { sheets, large, others, naming, secret } = found, table = large ? { parts: large.parts, opened: [large.name], rows: large.rows, others: [] } : await inSlices(sheetsTableSlices(sheets, picked, "table"), signal);

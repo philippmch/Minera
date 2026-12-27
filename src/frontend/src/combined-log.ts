@@ -68,6 +68,8 @@ export interface CombinedLog {
   empty?: string[];
   /** Round LM-C228: the files are the tables of a program known here. */
   program?: ProgramNote;
+  /** Round LM-C229: the files given, where another process of the program's tables could be opened from them. */
+  given?: readonly File[];
 }
 
 const combined = new WeakMap<File, CombinedLog>();
@@ -253,8 +255,10 @@ async function programFiles(given: readonly File[], signal?: AbortSignal): Promi
     const sample = await file.slice(0, 1 << 16).text(), header = csvHeaderLine(sample).replace(/\s+$/, "").replace(/^\uFEFF/, "");
     heads.push({name: file.name, columns: headerNames(file.name, header, sample), file});
   }
-  const names = programTablesOf(heads);
-  if (!names || heads.reduce((sum, {name, file}) => sum + (names.includes(name) ? file.size : 0), 0) > PROGRAM_BYTES) return null;
+  const small = (names: string[] | null) => names && heads.reduce((sum, {name, file}) => sum + (names.includes(name) ? file.size : 0), 0) <= PROGRAM_BYTES ? names : null;
+  // Round LM-C229: with the tables of the program's other processes, where all of them can be read.
+  const names = small(programTablesOf(heads)) ?? small(programTablesOf(heads, true));
+  if (!names) return null;
   const read = new Map<string, {records: string[]; delimiter: string}>();
   for (const {name, file} of heads) {
     if (!names.includes(name)) continue;
@@ -263,11 +267,18 @@ async function programFiles(given: readonly File[], signal?: AbortSignal): Promi
     read.set(name, {records: records.slice(1), delimiter: delimiterForHeader(name, records[0], records.slice(1, 21)) ?? ","});
   }
   const rows = function* (name: string) { const table = read.get(name); for (const record of table?.records ?? []) yield csvHeaderNames(record, table!.delimiter); };
-  const log = await inSlices(programLogSlices(heads.map(({name, columns}) => ({name, columns, count: read.get(name)?.records.length ?? 0, rows: () => rows(name)}))), signal);
+  const log = await inSlices(programLogSlices(heads.map(({name, columns}) => ({name, columns, count: read.get(name)?.records.length ?? 0, rows: () => rows(name)})), given.map(file => processPicks.get(file)).find(kind => kind !== undefined)), signal);
   if (!log) return null;
   const file = new File(log.parts, combinedName([...log.main, ...log.used.filter(name => !log.main.includes(name))].map(name => given.find(file => file.name === name)!)), {type: "text/csv"});
-  combined.set(file, {files: log.used.map(name => ({name, rows: read.get(name)?.records.length ?? 0})), duplicates: 0, joinedCases: 0, kind: "table", program: programNoteOf(log), ...(log.used.length < given.length ? {left: given.filter(({name}) => !log.used.includes(name)).map(({name}) => name)} : {})});
+  combined.set(file, {files: log.used.map(name => ({name, rows: read.get(name)?.records.length ?? 0})), duplicates: 0, joinedCases: 0, kind: "table", program: programNoteOf(log), ...(log.also ? {given} : {}), ...(log.used.length < given.length ? {left: given.filter(({name}) => !log.used.includes(name)).map(({name}) => name)} : {})});
   return file;
+}
+const processPicks = new WeakMap<File, string>();
+/** Round LM-C229: the same files to open with another process of the program they are from. */
+export function processFiles(log: CombinedLog, kind: string): File {
+  const [first, ...rest] = log.given!, copy = new File([first], first.name, {type: first.type, lastModified: first.lastModified});
+  processPicks.set(copy, kind);
+  return combinedStandIn([copy, ...rest]);
 }
 /** Files of one program's tables that are read whole in the browser. */
 const PROGRAM_BYTES = 256 << 20;
@@ -709,7 +720,8 @@ function combinedText(log: CombinedLog, left: readonly string[]): string {
   const lookups = log.lookups && out.size ? {...log.lookups, added: log.lookups.added.map(table => ({...table, columns: table.columns.filter(name => !out.has(name))}))} : log.lookups;
   const added = lookups ? ` ${lookupNoticeText(lookups)}` : "";
   if (log.kind === "lines" || log.kind === "messages" || log.kind === "mails") return `This log was opened from ${log.files.length.toLocaleString("en-US")} files of ${log.kind === "lines" ? "one program" : log.kind}: ${log.files.slice(0, 8).map(file => file.name).join(", ")}${log.files.length > 8 ? ` and ${log.files.length - 8} more` : ""}.`;
-  if (log.program) return `These are the tables of ${log.program.program}. ${programText(log.program, log.files.map(file => file.name), "file")}${log.left?.length ? ` ${log.left.length > 8 ? `The other ${log.left.length} files` : log.left.join(", ")} ${log.left.length === 1 ? "is" : "are"} not needed for that.` : ""}`;
+  // The files are at hand until a reload; without them nothing else can be opened from them.
+  if (log.program) return `These are the tables of ${log.program.program}. ${programText(log.given ? log.program : {...log.program, also: undefined}, log.files.map(file => file.name), "file")}${log.left?.length ? ` ${log.left.length > 8 ? `The other ${log.left.length} files` : log.left.join(", ")} ${log.left.length === 1 ? "is" : "are"} not needed for that.` : ""}`;
   if (log.steps) return `${stepTablesText(log.steps)}${added}`;
   if (log.lookups && log.files.length === 1) return `This log's events come from ${listed(log.files[0])}.${added}`;
   return `This log was opened from ${log.files.length} files, read in name order: ${files}.${log.union ? ` ${unionText(log.union)}` : ""}${log.fileCases ? ` ${log.fileCases}` : ""}${log.from ? ` Which file ${log.from.events ? "an event" : "a case"} is from (${log.from.names.slice(0, 3).map(name => `“${name}”`).join(", ")}${log.from.names.length > 3 ? ` and ${count(log.from.names.length - 3)} more` : ""}) is in “${log.from.column}”.` : ""}${versions}${kept}${joined}${added}${log.left ? ` Left out, as ${log.left.length === 1 ? "it holds" : "they hold"} something else: ${log.left.slice(0, 5).join(", ")}${log.left.length > 5 ? ` and ${log.left.length - 5} more` : ""}.` : ""}`;

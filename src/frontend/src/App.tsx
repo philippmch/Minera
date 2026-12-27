@@ -115,7 +115,7 @@ import { PASTE_HELP, pastedFile, pastedLogFile, pasteIntoField } from "./pasted-
 import { fileCaseColumn } from "./csv-file-cases";
 import { CUT_OFF, xmlCutOff } from "./broken-files";
 import { rolesInFile } from "./column-paths";
-import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, eventsOnlyFile, standInFiles, type CombinedLog } from "./combined-log";
+import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, eventsOnlyFile, processFiles, standInFiles, type CombinedLog } from "./combined-log";
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest, type MapMode } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
@@ -123,6 +123,7 @@ import { hl7Note, hl7NoteText } from "./hl7-log";
 import { programLogBy, programLogNote, programLogNoteText, caseWord } from "./program-log";
 import { isObjectCentricFile, jsonPickFile, jsonTableNote, jsonTableNoteText } from "./json-table";
 import { mendedNote, mendedTable, MendedTable, mendedText, orMended, tableFaults, TOO_MANY_VALUES, tooManyValuesMessage } from "./csv-mended";
+import { processPick } from "./program-logs";
 import { filePick, fileWithPick, type FilePick, keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
 import { ReportView } from "./components/ReportView";
@@ -2429,7 +2430,10 @@ export default function App() {
       {source && !mining && shownTab === "log" && workbookNote(source.file) && (() => {
         // Round LM-C12: which sheets of a workbook opened, and the others one click away.
         const note = workbookNote(source.file)!;
-        const choices = [...(note.fileCases || !note.program && note.opened.length > 12 ? [] : note.opened.length > 1 ? (note.program?.main ?? note.opened).map(name => ({name, label: `Open only “${name}”`})) : note.lookups ? [{name: note.opened[0], label: `Open “${note.opened[0]}” without the added columns`}] : []),
+        const choices = [
+          // Round LM-C229: the purchases beside the sales of a program's tables.
+          ...(note.program?.also ?? []).slice(0, 6).map(({kind, many}) => ({name: processPick(kind), label: `Open the ${many} instead`})),
+          ...(note.fileCases || !note.program && note.opened.length > 12 ? [] : note.opened.length > 1 ? (note.program?.main ?? note.opened).map(name => ({name, label: `Open only “${name}”`})) : note.lookups ? [{name: note.opened[0], label: `Open “${note.opened[0]}” without the added columns`}] : []),
           // Round LM-C228: of a program's hundred tables those with its history are what may be wanted by itself.
           ...(note.program ? [] : note.others.slice(0, 6)).map(other => ({name: other.name, label: `Open “${other.name}” instead`}))];
         return (
@@ -2497,6 +2501,9 @@ export default function App() {
               Open {source.combined.eventFiles.length > 1 ? `the ${source.combined.eventFiles.length} parts of “${source.combined.lookups.events}”` : `“${source.combined.lookups.events}”`} without the added columns
             </button>
           </div> : null}
+          {source.combined.given && source.combined.program?.also?.length ? <div className="query-actions">{source.combined.program.also.slice(0, 6).map(({kind, many}) => (
+            <button key={kind} type="button" className="lifecycle-steps-action" onClick={() => loadFile(processFiles(source.combined!, kind))}>Open the {many} instead</button>
+          ))}</div> : null}
           {ownColumnsChoice && !ownColumnsChoice.error && !source.narrowed && ownColumnsChoice.whole === source.picked && ownColumnsChooser(ownColumnsChoice)}
         </div>
       )}

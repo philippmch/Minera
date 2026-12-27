@@ -740,6 +740,11 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   if (guess.activityColumn && guess.caseColumn) guess.activityColumn = kindBeside(names, rows, names.indexOf(guess.activityColumn), names.indexOf(guess.caseColumn)) ?? stepBeside(names, rows, guess.activityColumn, guess.caseColumn) ?? guess.activityColumn;
   // Round LM-C187: the stage a move went to, not the one it left.
   if (guess.activityColumn && guess.caseColumn) guess.activityColumn = wentOnTo(names, rows, guess.activityColumn, guess.caseColumn, guess.timestampColumn) ?? guess.activityColumn;
+  // Round LM-C229: what was entered on "date_entered" is the "value" beside it (the stages of HubSpot's deals), not the "source_id".
+  if (guess.activityColumn && guess.caseColumn && !surelyStep(guess.activityColumn) && /entered/i.test(guess.timestampColumn ?? "")) {
+    const entered = notDates().find(column => /^value$/i.test(column.name.trim()) && column.distinct > 1 && column.distinct <= Math.min(40, column.filled * 0.5));
+    if (entered) guess.activityColumn = entered.name;
+  }
   // Round LM-C144: the jobs of a pipeline ("job_name": "unit-tests") rather than the stage they belong to ("test").
   if (guess.activityColumn && guess.caseColumn && /^(?:stage|phase)(?:[ _-]?name)?$/.test(folded(guess.activityColumn).trim())) {
     const stage = columns.find(column => column.name === guess.activityColumn)!, caseIndex = names.indexOf(guess.caseColumn);

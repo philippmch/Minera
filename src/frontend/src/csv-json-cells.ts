@@ -146,6 +146,9 @@ export async function fileWithJsonCells(file: File, sample: string, truncated: b
   if (!found.length) return null;
   const audited = auditedRow(names, found);
   if (audited) found.splice(found.indexOf(audited.changes), 1);
+  // Round LM-C229: a row as it was ("old_record" beside "record") is the one before it again.
+  const named = (name: RegExp) => found.findIndex((index) => name.test(names[index].trim()));
+  if (named(/^(?:new[ _]?)?record$|^after$/i) >= 0 && named(/^old[ _]?record$|^before$/i) >= 0) found.splice(named(/^old[ _]?record$|^before$/i), 1);
   // A field that says what a column beside the record says already ("UserId" in both) is not read twice.
   const twice = new Map(found.map((index) => [index, new Set<string>()]));
   for (const index of found) {

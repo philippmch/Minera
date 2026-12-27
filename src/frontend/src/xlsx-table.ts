@@ -5,7 +5,7 @@
 // reads. Date cells (numbers with a date format) become "YYYY-MM-DD HH:MM:SS".
 
 import { saysWhatRowsAre } from "./code-lists";
-import { programLogSlices, programNoteOf, type ProgramNote } from "./program-logs";
+import { pickedProcess, programLogSlices, programNoteOf, type ProgramNote } from "./program-logs";
 import { monthDays, tabColumn, tableOfSheet, tablesOfSheet, weeksAsOne, type SheetLayoutNote } from "./sheet-layout";
 import { suggestCsvColumns } from "./app-logic";
 import { stepApart, unionPlan, type UnionNote } from "./csv-union";
@@ -320,8 +320,9 @@ const whole = ({ parts, ...table }: WorkbookTable): WholeTable => ({ csv: parts.
 /** Round LM-C63: the same for the sheets of any workbook (.xls, .ods, a web page's tables). */
 export const sheetsTable = (all: readonly WorkbookSheet[], sheet?: string, kind?: "sheet" | "table"): WholeTable => whole(wholly(sheetsTableSlices(all, sheet, kind)));
 export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string, kind: "sheet" | "table" = "sheet"): Slices<WorkbookTable> {
-  const program = sheet === undefined && kind === "sheet" ? yield* programSheets(all) : null;
+  const process = pickedProcess(sheet), program = (sheet === undefined || process !== undefined) && kind === "sheet" ? yield* programSheets(all, process) : null;
   if (program) return program;
+  if (process !== undefined) sheet = undefined;
   // Round LM-C119: a table that starts further in, with remarks beside it, or a block for each case.
   const layouts = new Map<string, SheetLayoutNote>();
   // Round LM-C120: a sheet a week of one plan; and two tables on one sheet, read as two sheets.
@@ -361,9 +362,9 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
   return { ...read, layout: { beside: found.flatMap((note) => note.beside), ...(tables ? { tables } : {}), ...(days ? { monthDays: days } : {}), ...(tabs ? { tabs } : {}), ...(looks ? { looks } : {}), ...(swapped.length ? { swapped } : {}), ...(form.length ? { form } : {}), ...(blocks.length ? { blocks: { columns: blocks[0].columns, count: blocks.reduce((sum, item) => sum + item.count, 0) } } : {}) } };
 }
 /** Round LM-C228: a program's tables saved as the sheets of a workbook, read by what they mean; null for any others. */
-function* programSheets(all: readonly WorkbookSheet[]): Slices<WorkbookTable | null> {
+function* programSheets(all: readonly WorkbookSheet[], process?: string): Slices<WorkbookTable | null> {
   const sheets = all.filter(({ rows }) => filled(rows).length > 0);
-  const log = yield* programLogSlices(sheets.map(({ name, rows }) => { const { header, body } = headerAndBody(rows); return { name, columns: header, count: body.length, rows: () => body }; }));
+  const log = yield* programLogSlices(sheets.map(({ name, rows }) => { const { header, body } = headerAndBody(rows); return { name, columns: header, count: body.length, rows: () => body }; }), process);
   if (!log) return null;
   return { parts: log.parts, opened: log.used, rows: log.rows, others: sheets.filter(({ name, hidden }) => !hidden && !log.used.includes(name)).map(sheetRowsOf), program: programNoteOf(log) };
 }

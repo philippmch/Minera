@@ -9,6 +9,8 @@ import {logColumnRoles} from "./components/LogColumnsLine";
 import {joinedFileChoice, rememberJoinedFile} from "./csv-activity-join";
 import {fileWithDatesRead} from "./csv-date-order";
 import {fileWithTimesRead, timeColumnRewrite} from "./csv-date-time";
+import {fileWithChangesOnly} from "./csv-snapshots";
+import {keepsVersions, versionsReadText} from "./record-versions";
 import {fileWithFirstStages} from "./csv-first-stages";
 import {fileOldestFirst, keepNewestFirst} from "./csv-newest-first";
 import {endsOpen, fileWithOpenEnds, openEndsText} from "./csv-open-ends";
@@ -133,6 +135,18 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
       if (choice) rememberJoinedFile(picked, choice);
       options = without(options);
       miningOptions = without(miningOptions);
+    }
+  }
+  // Round LM-C229: a table that keeps each version of a record says its state again whenever something else changed.
+  if (joinSteps && id && step && time && !lifecycle && !keepsEveryEvent(picked) && !stepsReadTogether(picked) && keepsVersions(names, rows, {id, step})) {
+    const changes = await fileWithChangesOnly(file, delimiter, {id, step, time}, picked, (kept, all) => versionsReadText(step, kept, all));
+    if (!live()) return null;
+    if (changes) {
+      const choice = joinedFileChoice(picked);
+      asPicked = picked;
+      if (miningOptions?.caseColumn) keepStepsTogether(changes, {...stepsReadTogether(changes)!, roles: Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn"] as const).flatMap(role => miningOptions![role] ? [[role, miningOptions![role]!]] : []))});
+      picked = file = keepLeftOutColumns(file, changes);
+      if (choice) rememberJoinedFile(picked, choice);
     }
   }
   // Round LM-C170: "order.totals.grandTotal" is "grandTotal" in the log; the file as picked keeps its own names.

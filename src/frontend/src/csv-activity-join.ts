@@ -73,6 +73,11 @@ const OLD_VALUE = /^(?:changes?[ _-]+)?(?:removed|from|from[ _-]?(?:string|value
 /** A field that holds a state: read alone first ("status", "Status", "state", "STAT", "stage", "phase"). */
 const STATE_FIELD = /^(?:status|state|stat|stage|phase|zustand|statut|estado)$/i;
 
+/** Round LM-C229: or written in one word, as HubSpot names its properties ("dealstage", "lifecyclestage"). */
+const WORD_STATE_FIELD = /^(?:deal|life ?cycle|ticket|lead|order|case|issue|contact)(?:status|stage|state)$/i;
+/** Round LM-C229: a history that tells what each field became and not what it was: HubSpot's "Property name", "Property value"; Fivetran's "field_name", "value". */
+const LONE_FIELD = /^(?:property|attribute|field)(?:[ _-]?(?:name|id|label))?$/i, LONE_VALUE = /^(?:(?:property|attribute|field)[ _-]?)?value$/i;
+
 /** Round LM-C67: or one named with the thing whose state it is ("Case Status", "StageName", "System.State"), where none is named so alone. */
 const OWN_STATE_FIELD = /^(?:[a-z]+[ _.-]){1,2}(?:status|state|stage)$|^stage[ _-]?name$/i;
 
@@ -115,6 +120,9 @@ export function changeLogColumns(names: readonly string[], rows: readonly string
     fieldAt = names.findIndex((name) => /^(?:mi_|metric[ _.]?)?definition(?:\.name)?$/i.test(name.trim()));
     valueAt = names.findIndex((name) => /^(?:mi_)?value$/i.test(name.trim()));
   }
+  const loneValue = names.findIndex((name) => LONE_VALUE.test(name.trim())), loneField = [LONE_FIELD, /^name$/i].map((pattern) => names.findIndex((name) => pattern.test(name.trim()))).find((at) => at >= 0) ?? -1;
+  const lone = valueAt < 0 && loneValue >= 0 && loneField >= 0;
+  if (lone) { fieldAt = loneField; valueAt = loneValue; }
   if (fieldAt < 0 || valueAt < 0) return null;
   const counts = new Map<string, number>();
   for (const row of rows) {
@@ -126,7 +134,9 @@ export function changeLogColumns(names: readonly string[], rows: readonly string
   if (!counts.size || counts.size > Math.max(3, filled * 0.5) || counts.size > 200) return null;
   const fields = [...counts].map(([name, count]) => ({ name, rows: count })).sort((a, b) => b.rows - a.rows || a.name.localeCompare(b.name));
   const old = names.find((name) => OLD_VALUE.test(name.trim())) ?? null;
-  const preferred = fields.find((field) => STATE_FIELD.test(field.name))?.name ?? fields.find((field) => OWN_STATE_FIELD.test(field.name))?.name ?? (measured ? fields.find((field) => /\b(?:state|status|stage)(?: duration)?$/i.test(field.name.trim()))?.name : undefined) ?? null;
+  const preferred = fields.find((field) => STATE_FIELD.test(field.name))?.name ?? fields.find((field) => OWN_STATE_FIELD.test(field.name))?.name ?? fields.find((field) => WORD_STATE_FIELD.test(field.name))?.name ?? (measured ? fields.find((field) => /\b(?:state|status|stage)(?: duration)?$/i.test(field.name.trim()))?.name : undefined) ?? null;
+  // Named so, it could be measurements ("name": "temperature"): a history of records has a field with their state.
+  if (lone && !preferred) return null;
   return { field: names[fieldAt], value: names[valueAt], old, fields, preferred };
 }
 
