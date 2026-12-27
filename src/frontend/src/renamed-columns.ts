@@ -4,7 +4,7 @@
 import type { AddedColumn } from "./added-columns";
 import type { AmountPick } from "./case-amounts";
 import type { CompareChoice } from "./case-groups";
-import type { TableSpec } from "./cross-table";
+import type { FigureSpec, TableSpec } from "./cross-table";
 
 /** The names given in the form: a column renamed and changed at once is still the same column, also on the way back (undo). */
 const given = new Set<string>();
@@ -34,8 +34,10 @@ export function followedColumnId(id: string, renamed: ReadonlyMap<string, string
 
 export function tablesWithColumns(tables: readonly TableSpec[], renamed: ReadonlyMap<string, string>): readonly TableSpec[] {
   const of = (id: string) => followedColumnId(id, renamed);
-  return tables.some(({ rows, columns, within }) => of(rows) !== rows || (columns && of(columns) !== columns) || (within && of(within) !== within))
-    ? tables.map((table) => ({ ...table, rows: of(table.rows), columns: table.columns && of(table.columns), ...(table.within ? { within: of(table.within) } : {}) })) : tables;
+  // A figure names a column alone, or how its numbers are read before it ("last case:Late by").
+  const figure = <T extends FigureSpec>(own: T): T => { if (own.of === undefined) return own; const parts = /^((?:last|added|in|out) )?(.*)$/su.exec(own.of)!, id = `${parts[1] ?? ""}${of(parts[2])}`; return id === own.of ? own : { ...own, of: id }; };
+  return tables.some((table) => of(table.rows) !== table.rows || (table.columns && of(table.columns) !== table.columns) || (table.within && of(table.within) !== table.within) || figure<FigureSpec>(table) !== table || table.more?.some((own) => figure(own) !== own))
+    ? tables.map((table) => ({ ...figure(table), rows: of(table.rows), columns: table.columns && of(table.columns), ...(table.within ? { within: of(table.within) } : {}), ...(table.more ? { more: table.more.map(figure) } : {}) })) : tables;
 }
 
 export function choiceWithColumns(choice: CompareChoice, renamed: ReadonlyMap<string, string>): CompareChoice {

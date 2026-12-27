@@ -91,7 +91,8 @@ describe("round LM-C181: a place of each step", () => {
     expect(column.label).toBe("Location");
     expect(Array.from(column.of.subarray(0, 3), (value) => column.values[value])).toEqual(traces[0].events.map(({ attributes }) => attributes!.Location));
     const columnsOf = (own: Trace[]) => wholly(stepColumnSlices(wholly(casesOfLogSlices(own, BAGS)))).map(({ label }) => label);
-    expect(columnsOf(bags(null, "Status"))).toEqual([]);
+    // Round LM-C242: what came of a step can be asked for in a table, and is marked so that nothing is found out by it.
+    expect(wholly(stepColumnSlices(wholly(casesOfLogSlices(bags(null, "Status"), BAGS)))).map(({ label, outcome }) => [label, outcome])).toEqual([["Status", true]]);
     expect(columnsOf(bags(null).map((one) => ({ ...one, events: one.events.map((event) => ({ ...event, resource: event.attributes!.Location! })) }) as Trace))).toEqual([]);
     expect(columnsOf(bags(null).map((one, index) => placedAt(one, "Pieces", ["1", String(index % 9), "2"])))).toEqual([]);
   });

@@ -3,12 +3,13 @@
 // has, so who did how much was not to be read from it.
 
 import type { CaseGroup, Grouping } from "./case-groups";
-import { firstPeriods, GROUP_NOTE, IN_GROUP, periodSlices, type Dimension, type Figure, type FigureSpec, type TableFacts, type TableSpec } from "./cross-table";
+import { stepAmounts, type CaseAmounts } from "./case-amounts";
+import { columnFigure, columnFigureItems, currenciesNote, figureColumns, firstPeriods, GROUP_NOTE, IN_GROUP, periodSlices, VALUE_FIGURE, valueDimensions, valueFigureSlices, type numberChoices, type Dimension, type Figure, type FigureSpec, type TableFacts, type TableSpec } from "./cross-table";
 import type { FlatCases } from "./flat-cases";
 import type { LogClock } from "./log-clock";
 import { isMadeUp } from "./made-up-day";
 import { inChunks, type Slices } from "./slices";
-import { stepColumnSlices } from "./step-columns";
+import { stepColumnSlices, stepNumberSlices } from "./step-columns";
 import { dayOf, hourOf, WEEKDAYS } from "./week-times";
 import { NO_VALUE } from "./case-columns";
 
@@ -90,16 +91,21 @@ export function stepMask({ names, steps }: FlatCases, name: string): Uint8Array 
   return own < 0 ? null : Uint8Array.from(steps, (step) => Number(step === own));
 }
 
+/** The columns with a number of its own for each step. */
+const ofSteps = (amounts: CaseAmounts | undefined) => [...stepAmounts(amounts).map(({ id, label, likely }) => ({ id, label, likely: likely !== null, sums: true })), ...(amounts?.others ?? []).filter(({ bySteps }) => bySteps).map(({ id, label, sums }) => ({ id, label, likely: sums, sums }))];
 /** The figures of a table of steps. */
-export function stepFigureChoices({ table: { starts, people } }: Pick<TableFacts, "table">, nested = false): { head: string; items: { id: string; label: string }[] }[] {
+export function stepFigureChoices({ table: { starts, people, amounts } }: Pick<TableFacts, "table">, nested = false, dimensions: readonly Dimension[] = []): { head: string; items: { id: string; label: string }[] }[] {
   return [
     { head: "Steps", items: [{ id: "steps", label: "Number of steps" }, { id: "ofRow", label: "Share of the row" }, { id: "ofColumn", label: "Share of the column" }, ...(nested ? [IN_GROUP] : []), { id: "perCase", label: "Steps per case" }] },
     { head: "How many different ones", items: [{ id: "inCases", label: "Cases with such a step" }, ...(people ? [{ id: "people", label: "People who did them" }] : [])] },
     { head: "Time", items: [{ id: "wait", label: "Typical time since the step before" }, ...(starts ? [{ id: "work", label: "Typical time a step takes" }, { id: "worked", label: "Time on the steps, added up" }] : [])] },
+    ...(ofSteps(amounts).length ? [{ head: "Amounts", items: columnFigureItems() }] : []),
+    ...(valueDimensions(dimensions).length ? [{ head: "Values", items: [{ id: VALUE_FIGURE, label: "Share with a value of a column…" }] }] : []),
   ];
 }
 
-export function* stepFigureSlices({ table, measure, working }: TableFacts, { caseOf }: StepSides, { show }: FigureSpec): Slices<Figure | null> {
+export function* stepFigureSlices({ table, measure, working }: TableFacts, { caseOf, dimensions }: StepSides, asked: FigureSpec): Slices<Figure | null> {
+  const { show } = asked;
   const { offsets, ends, starts, people } = table, size = ends.length, hoursOnly = working ? ", in working hours" : "";
   const begun = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : NaN;
   const each = function* (of: (index: number) => number): Slices<Float64Array> {
@@ -108,6 +114,11 @@ export function* stepFigureSlices({ table, measure, working }: TableFacts, { cas
     return values;
   };
   const work = () => each((index) => { const start = begun(index); return Number.isNaN(start) ? NaN : measure(start, ends[index]); });
+  if (figureColumns(show) === "numbers") {
+    const column = ofSteps(table.amounts).find(({ id }) => `added ${id}` === asked.of), values = column && (yield* stepNumberSlices(table, column.id.slice("event:".length)));
+    return values ? columnFigure(show, column.label, values, "step", currenciesNote(table.amounts!)) : null;
+  }
+  if (show === VALUE_FIGURE) return yield* valueFigureSlices(dimensions, asked, size, "step");
   switch (show) {
     case "steps": return { id: show, label: "Number of steps", title: "Number of steps", how: "cases", kind: "count" };
     case "ofRow": return { id: show, label: "Share of the row", title: "Share of the steps of each row", how: "ofRow", kind: "share" };
@@ -123,6 +134,9 @@ export function* stepFigureSlices({ table, measure, working }: TableFacts, { cas
   }
   return null;
 }
+
+/** Round LM-C242: the columns whose numbers can be added up step by step: the minutes each booked, the payments of a month. */
+export const stepNumberChoices = ({ amounts }: Pick<TableFacts["table"], "amounts">): ReturnType<typeof numberChoices> => ofSteps(amounts).map(({ id, ...column }) => ({ id: `added ${id}`, ...column }));
 
 /** The table of steps shown before anything is picked: how many each did, or how many there were of each, in each period. */
 export function firstStepTable(dimensions: readonly Dimension[]): TableSpec | null {

@@ -45,7 +45,7 @@ function* tableSlices(facts: TableFacts, dimensions: readonly Dimension[], steps
   // Where the cases are all alike by the rows, what was within them or across takes their place.
   const down = rows ?? within ?? columns, across = down === columns ? null : columns, inside = rows && within && within !== rows && within !== columns ? within : null, periods = spec.change && periodsIn(down, inside, across);
   for (const asked of figuresOf(spec)) {
-    const figure = yield* steps ? stepFigureSlices(facts, steps, asked) : figureSlices(facts, asked);
+    const figure = yield* steps ? stepFigureSlices(facts, steps, asked) : figureSlices(facts, asked, dimensions);
     if (!figure || !down) continue;
     const cross = yield* crossTableSlices(facts, down, across, figure, most, steps?.caseOf, { within: inside, ...(mask ? { only: { name: spec.only!, mask } } : {}) }), change = periods && tableChange(cross, periods, spec.change!);
     tables.push(change ? { ...cross, change } : cross);

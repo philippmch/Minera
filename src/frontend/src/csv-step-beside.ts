@@ -96,6 +96,18 @@ function passedThrough(names: readonly string[], rows: readonly string[][], at: 
   });
 }
 
+/** Round LM-C242: what was run on a computer (Jamf's "Policy Name") beside whether that went well ("Completed", "Failed"): each case was "Completed" five times. */
+const RAN = /^(?:policy|script|playbook|runbook|patch|package|command|software|configuration|job|automation)[ _-]name$/;
+const WENT = /^(?:completed?|succeeded|success(?:ful)?|done|ok|failed|failure|error|pending|running|retrying|cancell?ed|skipped)$/i;
+function whatRan(names: readonly string[], rows: readonly string[][], at: number, caseIndex: number): string | undefined {
+  if (!STANDS.test(folded(names[at]).trim()) || !rows.every((row) => WENT.test((row[at] ?? "").trim()))) return undefined;
+  return names.find((name, index) => {
+    if (index === at || index === caseIndex || !RAN.test(folded(name).trim())) return false;
+    const ran = new Set(rows.map((row) => (row[index] ?? "").trim()));
+    return !ran.has("") && ran.size > 1 && ran.size <= Math.max(3, rows.length * 0.3) && changes(rows, index, caseIndex) >= changes(rows, at, caseIndex);
+  });
+}
+
 /** The column that tells the steps better than `activity`, which is empty or says what was decided at them; undefined where `activity` will do. */
 export function stepBeside(names: readonly string[], rows: readonly string[][], activity: string | undefined, caseColumn: string | undefined): string | undefined {
   const at = activity === undefined ? -1 : names.indexOf(activity), caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
@@ -104,6 +116,8 @@ export function stepBeside(names: readonly string[], rows: readonly string[][], 
   if (outcome) return outcome;
   const passed = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? passedThrough(names, rows, at, caseIndex) : undefined;
   if (passed) return passed;
+  const ran = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? whatRan(names, rows, at, caseIndex) : undefined;
+  if (ran) return ran;
   const state = at >= 0 && caseIndex >= 0 && rows.length >= 10 && rows.every((row) => DONE_TO_ROW.test((row[at] ?? "").trim())) ? stateOf(names, rows, caseIndex) : undefined;
   if (state) return state;
   const step = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? movedTo(names, rows, at, caseIndex) : undefined;

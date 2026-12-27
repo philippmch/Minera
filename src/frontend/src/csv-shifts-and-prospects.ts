@@ -54,3 +54,24 @@ export function prospectBeside(names: readonly string[], rows: readonly string[]
   }
   return undefined;
 }
+
+const HOLDER = /^(?:project|board|workspace|space|folder|bucket)(?: ?(?:name|title))?$/, ITEM = /^(?:(?:task|to ?do|card|item|issue|document)(?: ?(?:name|title))?|title)$/, ITS_PAGE = /^(?:(?:task|card|item|app) )?(?:url|link|permalink)$/;
+/**
+ * Round LM-C242: what was done in a project (Basecamp's activity: "Action", "Title", "Project", "URL"): each to-do has its way, and a project
+ * of forty of them was one case. By its page where two of one title are different ones.
+ */
+export function itemBeside(names: readonly string[], rows: readonly string[][], caseColumn: string | undefined, activityColumn: string | undefined): string | undefined {
+  const at = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
+  if (at < 0 || rows.length < 10 || !HOLDER.test(folded(caseColumn!)) || activityColumn === undefined) return undefined;
+  const holders = new Set(cells(rows, at)).size;
+  const items = (words: RegExp) => names.flatMap((name, index) => {
+    if (index === at || name === activityColumn || !words.test(folded(name))) return [];
+    const told = cells(rows, index), known = new Set(told).size;
+    return told.every(Boolean) && known >= 2 * holders && known * 1.3 <= rows.length ? [{ name, told, known }] : [];
+  });
+  const [item] = items(ITEM), [page] = items(ITS_PAGE);
+  if (!item) return undefined;
+  if (page && page.known > item.known && new Set(page.told.map((value, row) => `${value}\u0000${item.told[row]}`)).size === page.known) return page.name;
+  // One title in two projects is two to-dos, which nothing here tells apart.
+  return new Set(item.told.map((value, row) => `${value}\u0000${rows[row][at]}`)).size <= item.known * 1.05 ? item.name : undefined;
+}

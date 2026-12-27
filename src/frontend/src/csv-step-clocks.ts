@@ -8,6 +8,7 @@
 // here, under the step's name, which is then read as a milestone like any other.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { fileRewrittenInPieces, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
+import { clockMilestones } from "./csv-milestones";
 
 const DAY_WORD = /(?:^|[\s_-])(?:date|datum|day|tag|fecha|data)(?=$|[\s_-])/iu, CLOCK_WORD = /(?:^|[\s_-])(?:time|zeit|uhrzeit|clock|hora|heure|tijd|ora)(?=$|[\s_-])/iu;
 /** The start and the end of one step, or two views of it, are read together elsewhere. */
@@ -30,7 +31,12 @@ export function stepClocks(names: readonly string[], rows: readonly (readonly st
     if (day < 0 || found.some((pair) => pair.day === day) || !all(clock, looksLikeTimeOfDay) || !all(day, (value) => looksLikeDateOnly(midnight(value)))) return;
     found.push({ name: stem, day, clock });
   });
-  return found.length > 1 && found.every(({ name }, at) => !names.some((other, own) => own !== found[at].day && other.trim().toLowerCase() === name.toLowerCase())) ? found : [];
+  if (found.length < 2 || !found.every(({ name }, at) => !names.some((other, own) => own !== found[at].day && other.trim().toLowerCase() === name.toLowerCase()))) return [];
+  // Round LM-C242: a restaurant's reservations (OpenTable) have "Visit Date", "Visit Time", "Created Date" and "Created Time", and "Seated Time" and
+  // "Done Time" on the day of the visit. Joined, the pairs left these without a day; the sheet is read whole, each time on its day.
+  const alone = names.some((_, at) => !found.some((pair) => pair.day === at || pair.clock === at) && cells(at).length >= Math.max(3, rows.length * 0.2) && all(at, looksLikeTimeOfDay));
+  const sheet = alone ? clockMilestones(names, rows.map((row) => [...row])) : null;
+  return sheet && found.every(({ clock }) => sheet.dates.some((date) => date.name === names[clock])) ? [] : found;
 }
 
 const read = new WeakMap<File, string[]>();

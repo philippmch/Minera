@@ -298,7 +298,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   const noted = { at: placeList(), done: placeList(), cases: placeList(), seconds: numberList() };
   // Waits and how long each step took (`from`: -1), with each who did it (`who`; -1: with everybody), and from the last of the people on those of each value of a column.
   const staff = people?.names.length ?? 0, kindsOf = kindColumns(columns, people?.names ?? []).filter(({ values, tells }) => tells && values.length <= MOST_KINDS), valued = kindsOf.flatMap((column) => column.values.map((_, value) => ({ column, value })));
-  const spent = new Map<number, Spent>(), marked = (yield* stepColumnSlices(table)).flatMap((column) => column.values.map((_, value) => ({ column, value }))), before = staff + valued.length, marksFrom = before + staff, everybody = marksFrom + marked.length + 1, keyOf = (from: number, step: number, who: number) => ((from + 1) * width + step) * everybody + who + 1;
+  const spent = new Map<number, Spent>(), marked = (yield* stepColumnSlices(table)).filter(({ outcome }) => !outcome).flatMap((column) => column.values.map((_, value) => ({ column, value }))), before = staff + valued.length, marksFrom = before + staff, everybody = marksFrom + marked.length + 1, keyOf = (from: number, step: number, who: number) => ((from + 1) * width + step) * everybody + who + 1;
   // Round NW: found by a table of their places where that is not too large; a Map was asked twice for each event.
   const keys = (width + 1) * width * everybody, places = keys <= 4_000_000 ? new Int32Array(keys) : null, spots: (Spent | undefined)[] = [undefined];
   const add = (from: number, step: number, who: number, seconds: number) => {

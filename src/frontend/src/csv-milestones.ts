@@ -250,6 +250,23 @@ function madeAhead(names: readonly string[], rows: readonly string[][], dates: M
   return made[0].filled >= rows.length * 0.2 ? 1 : 0;
 }
 
+const SENT = /(?:^|[^a-z])sent(?:[^a-z]|$)/, VIEWED = /^(?:date |first )?(?:viewed|opened)(?:[ _](?:at|on|date|time))?$/;
+const BOOKED_ON = /^date[ _-](?:scheduled|booked)$/, BOOKED_BY = /^(?:scheduled|booked)[ _-]by$/;
+/**
+ * Round LM-C242: "Date Scheduled" beside "Scheduled By" (Acuity's appointments) is the day somebody booked, not one planned: it lies at or
+ * before every other date of its row. Tells how many more steps there are.
+ */
+function bookedOn(names: readonly string[], rows: readonly string[][], dates: MilestoneDate[], dayFirst: boolean): number {
+  const booked = dates.find((date) => date.why === "plan" && BOOKED_ON.test(plain(date.name).trim())), done = dates.filter((date) => date.step && !date.notes);
+  if (!booked || !done.length || !names.some((name) => BOOKED_BY.test(plain(name).trim()))) return 0;
+  const day = (row: readonly string[], date: MilestoneDate) => Math.floor(changeTime((row[names.indexOf(date.name)] ?? "").trim(), dayFirst) / DAY);
+  const both = rows.map((row) => [day(row, booked), Math.min(...done.map((date) => day(row, date)).filter(Number.isFinite))]).filter((pair) => pair.every(Number.isFinite));
+  if (both.length < rows.length * 0.5 || both.filter(([first, then]) => first <= then).length < both.length * 0.95) return 0;
+  booked.step = true;
+  delete booked.why;
+  return booked.filled >= rows.length * 0.2 ? 1 : 0;
+}
+
 /** Round LM-C119: "Ordered by" names whoever ordered, not an order. */
 const SIGNED_BY = /[_ ](by|von|door|par|por)$/i;
 
@@ -311,11 +328,18 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
     }
     if (same >= 0.9 * date.filled) { date.step = false; date.why = "same"; date.as = [...twins].sort((x, y) => y[1] - x[1])[0][0]; }
   }
+  // Round LM-C242: "Date viewed" of an offer or a contract beside "Date sent" (PandaDoc) is when whom it was sent to looked at it.
+  if (dates.some((date) => date.step && SENT.test(plain(date.name)))) for (const date of dates) if (date.why === "last" && date.filled && VIEWED.test(plain(date.name).trim())) {
+    date.step = true;
+    delete date.why;
+    if (date.filled >= rows.length * 0.2) common++;
+  }
   common -= saidAgain(names, rows, dates);
   const slashes = slashDatesDayFirst(dates.filter((date) => !date.notes).flatMap((date) => valuesOf(names.indexOf(date.name))));
   common -= notYet(names, rows, dates, slashes);
   common -= askedFor(names, rows, dates, slashes);
   common += madeAhead(names, rows, dates, slashes);
+  common += bookedOn(names, rows, dates, slashes);
   daysOfSteps(names, rows, dates, slashes);
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
     const values = valuesOf(names.indexOf(date.name));
@@ -409,7 +433,7 @@ const CLOCK_EDGE = /(^|[^a-z])(start|begin|beginn|end|ende|stop|from|von|to|bis)
  * dock's or the shift's sheet). The times are read as steps on the row's day, past midnight on the next one. A case is a
  * row's own id, or an id that comes back on other days (the flight number) with its day.
  */
-function clockMilestones(names: readonly string[], rows: readonly string[][]): MilestoneColumns | null {
+export function clockMilestones(names: readonly string[], rows: readonly string[][]): MilestoneColumns | null {
   const valuesOf = (index: number) => rows.map((row) => (row[index] ?? "").trim()).map((value) => NO_VALUE.test(value) ? "" : value);
   const share = (values: readonly string[], test: (value: string) => boolean) => { const filled = values.filter(Boolean); return filled.length >= Math.max(3, 0.2 * rows.length) && filled.filter(test).length >= 0.9 * filled.length; };
   const columns = names.map((name, index) => ({ name, index, values: valuesOf(index), planned: plannedColumnName(name) }));
@@ -731,7 +755,7 @@ export function stepNameOf(name: string): string {
   // Round LM-C62: "Created At (UTC)" and "Paid at" (GitLab, Shopify) read as "Created" and "Paid".
   // Round LM-C83: and what was done without the word that it is a date ("Approved Date", Salesforce's "Closed Date"); "Ship Date" stays.
   // Round LM-C91: "On Scene DtTm", "Arrival DateTime": no word of the step.
-  const trimmed = oneDateWord(zoneless(name)).replace(/(\S)\s+(?:dttm|datetime|timestamp)$/i, "$1").replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent|won|lost))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
+  const trimmed = oneDateWord(zoneless(name)).replace(/(\S)\s+(?:dttm|datetime|timestamp)$/i, "$1").replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent|won|lost|done))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
   if (/\s/.test(trimmed) || !/[_a-z]/.test(trimmed)) return trimmed;
   if (!/_|[a-z][A-Z]/.test(trimmed) && trimmed !== trimmed.toLowerCase()) return trimmed;
   const stem = stepStem(trimmed);

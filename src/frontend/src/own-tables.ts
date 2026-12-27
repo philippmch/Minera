@@ -10,12 +10,13 @@ const KEY = "minera.ownTables", OTHER_LOGS = 20;
 interface Stored { log: string; tables: readonly TableSpec[]; }
 
 export const sameTable = (x: TableSpec, y: TableSpec): boolean => tableKey(x) === tableKey(y);
-export const tableKey = ({ rows, columns, show, step, to, more = [], count, within, change, only }: TableSpec): string => JSON.stringify([rows, columns, show, step ?? "", to ?? "", count ?? "", within ?? "", change ?? "", only ?? "", ...(columns === null ? more.map((item) => [item.show, item.step ?? "", item.to ?? ""]) : [])]);
+const columnKey = ({ of, value }: FigureSpec) => of === undefined && value === undefined ? [] : [[of ?? "", value ?? ""]];
+export const tableKey = ({ rows, columns, show, step, to, of, value, more = [], count, within, change, only }: TableSpec): string => JSON.stringify([rows, columns, show, step ?? "", to ?? "", count ?? "", within ?? "", change ?? "", only ?? "", ...columnKey({ show, of, value }), ...(columns === null ? more.map((item) => [item.show, item.step ?? "", item.to ?? "", ...columnKey(item)]) : [])]);
 
 /** A stored figure, or none for what cannot be read as one. */
 function readFigure(value: unknown): FigureSpec[] {
-  const { show, step, to } = (typeof value === "object" && value !== null ? value : {}) as Partial<FigureSpec>;
-  return typeof show === "string" ? [{ show, ...(typeof step === "string" ? { step } : {}), ...(typeof to === "string" ? { to } : {}) }] : [];
+  const { show, step, to, of, value: held } = (typeof value === "object" && value !== null ? value : {}) as Partial<FigureSpec>;
+  return typeof show === "string" ? [{ show, ...(typeof step === "string" ? { step } : {}), ...(typeof to === "string" ? { to } : {}), ...(typeof of === "string" ? { of } : {}), ...(typeof held === "string" ? { value: held } : {}) }] : [];
 }
 
 /** A list of stored tables, without what cannot be read. */

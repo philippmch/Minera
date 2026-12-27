@@ -11,7 +11,7 @@
 
 import { PHASE_FIGURE, phaseStaySlices, type Phase } from "./phases";
 import type { SpanMeasure } from "./attribute-breakdown";
-import { amountCell, amountShort, amountText, type ChosenAmount } from "./case-amounts";
+import { amountCell, amountOptions, amountReading, amountShort, amountText, otherOptions, readingBy, type CaseAmounts, type ChosenAmount } from "./case-amounts";
 import { dayWords, everyGroup, HANDS, RULES, type CaseGroup, type CaseSpans, type Grouping } from "./case-groups";
 import { ruleKey, ruleWords, type RuleResult } from "./case-rules";
 import { stepsBetween } from "./case-table";
@@ -24,6 +24,7 @@ import { ascending } from "./sorted";
 import { shareText } from "./share-words";
 import { hours, type SheetCell, type SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
+import { caseNumberSlices } from "./step-columns";
 import { middleOf } from "./timing-overview";
 
 /** A figure as it is picked. */
@@ -32,6 +33,9 @@ export interface FigureSpec {
   /** The step (or the first of two) the figure is about. */
   step?: string;
   to?: string;
+  /** Round LM-C242: the column the figure is about: a reading of its numbers ("added event:Minutes"), or what the cases (steps) are told apart by, with the value whose share is asked for. */
+  of?: string;
+  value?: string;
 }
 
 /** What a table shows, as it is kept (own-tables.ts): the things its rows and columns stand for by their ids, and the figure in its cells. */
@@ -53,7 +57,7 @@ export interface TableSpec extends FigureSpec {
 /** Figures side by side at most. */
 export const MOST_FIGURES = 6;
 /** The figures of a table, the first one first. */
-export const figuresOf = ({ show, step, to, columns, more }: TableSpec): readonly FigureSpec[] => [{ show, ...(step ? { step } : {}), ...(to ? { to } : {}) }, ...(columns === null ? more ?? [] : [])];
+export const figuresOf = ({ show, step, to, of, value, columns, more }: TableSpec): readonly FigureSpec[] => [{ show, ...(step ? { step } : {}), ...(to ? { to } : {}), ...(of ? { of } : {}), ...(value !== undefined ? { value } : {}) }, ...(columns === null ? more ?? [] : [])];
 
 /** Something cases are told apart by, for the rows or the columns. */
 export interface Dimension {
@@ -251,6 +255,8 @@ export interface Figure {
   keys?: Int32Array;
   /** Said under the table. */
   note?: string;
+  /** Round LM-C242: it begins with a column's name, which keeps its capital. */
+  named?: true;
 }
 /** A figure that is a number of cases, or their share of others. */
 export const countsCases = ({ how }: Pick<Figure, "how">): boolean => how === "cases" || how === "ofRow" || how === "ofColumn" || how === "ofGroup";
@@ -274,8 +280,35 @@ export interface TableFacts {
 export const GROUP_NOTE = "Of a row that is under no other it is its share of all.";
 /** Round LM-C232: what a row within another holds of it. */
 export const IN_GROUP = { id: "ofGroup", label: "Share of the row it is under" };
+/** Round LM-C242: figures of a column picked beside them: its numbers added up, their average and the middle one, and the share with one of its values. */
+export const COLUMN_FIGURES = { sum: "Total of a column…", avg: "Average of a column…", mid: "Middle value of a column…" } as const, VALUE_FIGURE = "with";
+const isColumnFigure = (show: string): show is keyof typeof COLUMN_FIGURES => Object.hasOwn(COLUMN_FIGURES, show);
+export const columnFigureItems = () => Object.entries(COLUMN_FIGURES).map(([id, label]) => ({ id, label }));
+/** Which picks a figure asks for beside it: a column of numbers, or a column and one of its values. */
+export const figureColumns = (show: string): "numbers" | "value" | null => isColumnFigure(show) ? "numbers" : show === VALUE_FIGURE ? "value" : null;
+/** What a share "with a value" can be of: what tells the cases (steps) apart by values, not by periods; the steps gone through have a figure of their own. */
+export const valueDimensions = (dimensions: readonly Dimension[]): Dimension[] => dimensions.filter(({ id, inOrder, open, groups, placesOf }) => id !== "step" && !inOrder && !open && groups.length > 1 && Boolean(placesOf || groups[0].holds));
+
+/** The figure of a column's numbers, one a case (or step). `unit`: what has one. */
+export function columnFigure(show: string, label: string, values: Float64Array, unit: "case" | "step", note = ""): Figure {
+  const words = show === "sum" ? "total" : show === "avg" ? `average ${unit}` : `middle ${unit}`, title = `${label}, ${words}`;
+  return { id: show, label: title, title, how: show === "sum" ? "total" : show === "avg" ? "average" : "middle", kind: "amount", values, named: true,
+    ...(show === "mid" || note ? { note: [show === "mid" ? `Half of the ${unit}s of a cell with a number there have this much at most.` : "", note].filter(Boolean).join(" ") } : {}) };
+}
+export const currenciesNote = (amounts: CaseAmounts): string => amounts.currencies.length > 1 ? `The log holds ${amounts.currencies.length} currencies; amounts are taken as written, whatever theirs is.` : "";
+
+/** The share of the cases (steps) with one value of `dimension`; one no case of these has is none of them. */
+export function* valueFigureSlices(dimensions: readonly Dimension[], { of, value }: FigureSpec, size: number, unit: "case" | "step"): Slices<Figure | null> {
+  const dimension = dimensions.find(({ id }) => id === of);
+  if (!dimension || value === undefined) return null;
+  const { groups, placesOf, head, name } = dimension, place = groups.findIndex(({ id }) => id === value), group = groups[place], values = new Float64Array(size);
+  if (group) yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (placesOf) placesOf(index, (own) => { if (own === place) values[index] = 1; }); else if (group.holds(index)) values[index] = 1; });
+  const own = group?.name.words.replace(/^the /, "") ?? "", title = !group || head === COLUMNS ? `Share with ${name} “${group?.name.short ?? value}”` : `Share of ${unit === "case" || own.startsWith("cases ") ? own : `steps ${own}`}`;
+  return { id: VALUE_FIGURE, label: title, title, how: "share", kind: "share", values };
+}
+
 /** The figures to choose from, without their values; those about a step are given one apart. */
-export function figureChoices({ targets, rules, amount, phases = [] }: Pick<TableFacts, "targets" | "rules" | "amount" | "phases">, nested = false): { head: string; items: { id: string; label: string }[] }[] {
+export function figureChoices({ targets, rules, amount, phases = [], table }: Pick<TableFacts, "targets" | "rules" | "amount" | "phases"> & { table?: Pick<FlatCases, "amounts"> }, nested = false, dimensions: readonly Dimension[] = []): { head: string; items: { id: string; label: string }[] }[] {
   return [
     { head: "Cases", items: [{ id: "cases", label: "Number of cases" }, { id: "ofRow", label: "Share of the row" }, { id: "ofColumn", label: "Share of the column" }, ...(nested ? [IN_GROUP] : [])] },
     { head: "Time", items: [{ id: "median", label: "Typical duration (half finish within)" }, { id: "mean", label: "Average duration" }, { id: "between", label: "Typical time between two steps…" },
@@ -283,7 +316,8 @@ export function figureChoices({ targets, rules, amount, phases = [] }: Pick<Tabl
     { head: "Steps", items: [{ id: "through", label: "Share that goes through a step…" }, { id: "again", label: "Share that does a step more than once…" }, { id: "steps", label: "Steps in an average case" }] },
     ...(phases.length ? [{ head: "Phases", items: phases.map(({ name }) => ({ id: PHASE_FIGURE + name, label: `Typical time in the phase “${name}”` })) }] : []),
     ...(rules.length ? [{ head: "Rules", items: rules.map(({ rule }) => ({ id: `rule:${ruleKey(rule)}`, label: `Share that breaks: ${ruleWords(rule)}` })) }] : []),
-    ...(amount ? [{ head: "Amounts", items: [...(amount.difference ? [] : [{ id: "total", label: `${amount.label}, total` }]), { id: "each", label: `${amount.label}, average case` }] }] : []),
+    ...(amount || numberChoices(table?.amounts).length ? [{ head: "Amounts", items: [...(!amount || amount.difference ? [] : [{ id: "total", label: `${amount.label}, total` }]), ...(amount ? [{ id: "each", label: `${amount.label}, average case` }] : []), ...(numberChoices(table?.amounts).length ? columnFigureItems() : [])] }] : []),
+    ...(valueDimensions(dimensions).length ? [{ head: "Values", items: [{ id: VALUE_FIGURE, label: "Share with a value of a column…" }] }] : []),
   ];
 }
 
@@ -291,7 +325,8 @@ export function figureChoices({ targets, rules, amount, phases = [] }: Pick<Tabl
 export const figureSteps = (show: string): "one" | "two" | "any" | null => show === "between" ? "two" : show === "through" ? "one" : show === "again" ? "any" : null;
 
 /** The figure a table shows, with each case's value; null for one the log cannot tell (a rule taken back, a step that is gone). */
-export function* figureSlices(facts: TableFacts, { show, step, to }: FigureSpec): Slices<Figure | null> {
+export function* figureSlices(facts: TableFacts, asked: FigureSpec, dimensions: readonly Dimension[] = []): Slices<Figure | null> {
+  const { show, step, to } = asked;
   const { table, spans, measure, targets, rules, amount, working } = facts, { names, offsets, steps, ends } = table, size = table.ids.length;
   const hoursOnly = working ? ", in working hours" : "";
   const each = function* (of: (index: number, from: number, to: number) => number): Slices<Float64Array> {
@@ -305,6 +340,15 @@ export function* figureSlices(facts: TableFacts, { show, step, to }: FigureSpec)
     const title = `Typical time in the phase “${name}”${hoursOnly}`;
     return { id: show, label: title, title, how: "middle", kind: "time", values: (yield* phaseStaySlices(table, running, end, phases, measure)).values[at], note: "Of the cases that came to the phase and are no longer in it; half of them were in it for the time shown at most." };
   }
+  if (isColumnFigure(show)) {
+    const { amounts } = table, reading = readingBy(amounts, asked.of);
+    const other = otherOptions(amounts).find(({ key }) => key === asked.of), read = other && (yield* caseNumberSlices(table, other.column.id, other.how === "added"));
+    if (other && read) return columnFigure(show, other.column.label, read, "case", other.column.bySteps ? `“${other.column.label}” is ${other.how === "added" ? "all of a case added up" : "the last one of each case"}.` : "");
+    if (!amounts || !reading) return null;
+    const how = amountReading(amounts, reading);
+    return columnFigure(show, reading.label, reading.values, "case", [how && `“${reading.label}” is ${how}.`, currenciesNote(amounts)].filter(Boolean).join(" "));
+  }
+  if (show === VALUE_FIGURE) return yield* valueFigureSlices(dimensions, asked, size, "case");
   const kept = (met: ArrayLike<number>, counted: number) => Float64Array.from({ length: size }, (_, index) => met[index] === MET || met[index] === MISSED ? Number(met[index] === counted) : NaN);
   switch (show) {
     case "cases": return { id: show, label: "Number of cases", title: "Number of cases", how: "cases", kind: "count" };
@@ -566,12 +610,16 @@ export function shades(cross: CrossTable): number[][] {
 export const lowerFirst = (text: string) => /^[A-Z][a-z]/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
 /** "Number of cases by month started and Region", "Cases open at the end of each month, by Region". */
 export function tableTitle({ figure, figures, names: [rows, columns], open, nest, only, change }: Pick<CrossTable, "figure" | "figures" | "names" | "open" | "nest" | "only" | "change">): string {
-  const listed = figures?.map(({ label }, at) => at ? lowerFirst(label) : label), title = `${!listed ? figure.title : listed.length > 3 ? `${listed.slice(0, 2).join(", ")} and ${listed.length - 2} more figures` : `${listed.slice(0, -1).join(", ")} and ${listed.at(-1)!}`}${only === undefined ? "" : `, “${only}” only,`}`;
+  const listed = figures?.map(({ label, named }, at) => at && !named ? lowerFirst(label) : label), between = listed?.some((label) => label.includes(", ")) ? "; " : ", ", title = `${!listed ? figure.title : listed.length > 3 ? `${listed.slice(0, 2).join(between)} and ${listed.length - 2} more figures` : `${listed.slice(0, -1).join(between)}${between === "; " ? ";" : ""} and ${listed.at(-1)!}`}${only === undefined ? "" : `, “${only}” only,`}`;
   const against = change ? `, against ${change.words}` : "", and = (names: (string | null | undefined)[]) => { const own = names.filter(Boolean); return own.length > 2 ? `${own.slice(0, -1).join(", ")} and ${own.at(-1)}` : own.join(" and "); };
   if (!open) return `${title} by ${and([rows, nest?.name, columns])}${against}`;
   const other = and([open.side ? rows : columns, nest?.name]);
   return `${figures || figure.how !== "cases" ? `${title}, of the cases` : "Cases"} open at the end of each ${open.unit}${other ? `, by ${other}` : ""}${against}`;
 }
+
+/** The columns of numbers a table's figures can be of, by their keys. */
+export const numberChoices = (amounts: CaseAmounts | undefined): { id: string; label: string; likely: boolean; /** Whether adding them up says something. */ sums: boolean }[] => amounts ? [...amountOptions(amounts).map(({ column, how, words }) => ({ id: `${how} ${column.id}`, label: words, likely: column.likely === how, sums: !column.against })),
+  ...otherOptions(amounts).map(({ key, column, words }) => ({ id: key, label: words, likely: false, sums: column.sums }))] : [];
 
 export const rowsHead = ({ names, nest }: Pick<CrossTable, "names" | "nest">): string => `${upper(names[0])}${nest ? `, ${nest.name}` : ""}`;
 

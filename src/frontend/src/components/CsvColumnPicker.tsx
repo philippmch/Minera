@@ -2,6 +2,7 @@ import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import {MINE_AHEAD_FROM, type MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
+import {itemBeside} from "../csv-shifts-and-prospects";
 import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
@@ -168,6 +169,9 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   if (picked.activityColumn === undefined) delete picked.activityColumn;
   // Round LM-C82: ids Excel shortened look alike, so the status was taken for the case and the ids for the steps.
   if (picked.activityColumn && picked.caseColumn && !named.caseColumn && shortenedIds(names, rows).some(({column}) => column === picked.activityColumn)) [picked.caseColumn, picked.activityColumn] = [picked.activityColumn, picked.caseColumn];
+  // Round LM-C242: nor is a project the case where the log says which to-do of it each step was done to.
+  picked.caseColumn = itemBeside(names, rows, picked.caseColumn, picked.activityColumn) ?? picked.caseColumn;
+  if (picked.caseColumn === undefined) delete picked.caseColumn;
   // Round LM-C117: whom a request is about ("Employee") gives way to who did its steps ("Action By").
   picked.resourceColumn = doerBeside(names, rows, picked) ?? picked.resourceColumn ?? nameBeside(names, rows, picked) ?? machineBeside(names, rows, picked) ?? undefined;
   // Round LM-C210: nor is it the customer a case is of.

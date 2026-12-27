@@ -15,6 +15,7 @@ import { areYears } from "./number-bands";
 import { codedColumn, codedEvents, readColumns } from "./event-codes";
 import { cellAt, leanLog } from "./lean-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
+import { LIFECYCLE_COMPLETE, LIFECYCLE_START, findStartSource } from "./step-durations";
 import { readStored, writeStored } from "./storage";
 import { middleOf } from "./timing-overview";
 import type { Trace } from "./types";
@@ -52,6 +53,8 @@ export interface AmountColumn {
   sides?: AmountSides;
   /** A balance after each booking: a sum already, not one to add up. */
   running?: boolean;
+  /** Round LM-C242: each event's number is what its column says, with no other column to tell its side. */
+  alone?: true;
   /** Where the number differs along the way and several steps carry one. */
   steps?: AmountSteps;
   /** Round LM-C97: a difference of two of the others, each case's actual amount less what was planned; NaN where one is missing. */
@@ -66,6 +69,18 @@ export interface CaseAmounts {
   columns: readonly AmountColumn[];
   /** The currencies the log's currency column holds: several cannot be added up. */
   currencies: readonly string[];
+  /** Round LM-C242: columns of numbers that are no amounts to look for unasked, but can be asked for in a table of one's own. */
+  others?: readonly OtherNumbers[];
+}
+
+/** Minutes booked, a score, a rate: known by name only, its numbers are read where they are asked for. */
+export interface OtherNumbers {
+  id: string;
+  label: string;
+  /** Minutes add up; a score, a rate and a temperature do not. */
+  sums: boolean;
+  /** It differs along the way of a case: each step has its own. */
+  bySteps: boolean;
 }
 
 export interface ChosenAmount { id: string; how: AmountHow; label: string; values: Float64Array; /** Only what this step carries. */ step?: string; /** Actual less planned: not a sum of money anywhere. */ difference?: boolean; }
@@ -75,7 +90,7 @@ export interface AmountFigures { cases: number; total: number; median: number; m
 
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 /** Cases read to find the columns of numbers, spread over the log; numbers kept at most. */
-const SAMPLED = 400, COLUMNS = 8;
+const SAMPLED = 400, COLUMNS = 8, MOST_OTHERS = 20;
 
 /** "paymentAmount", "NET_VALUE", "Order value (EUR)" as words. */
 const wordsOf = (label: string) => label.replace(/^\w+:/u, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().split(/[^\p{L}%]+/u).filter(Boolean);
@@ -160,6 +175,19 @@ function differences(found: readonly { column: AmountColumn; kind: Kind }[]): { 
 
 type Kind = 0 | 1 | 2;
 const TIME = /^(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?|tage?|wochen?|monate?|jahre?|stunden|minuten|time|zeit)$/u;
+/** Round LM-C242: "Minutes", "Duration (min)", "time_spent_seconds", "Talk Time": how long something took, written as a number. */
+const LASTED = /^(?:hours?|hrs?|h|days?|nights?|minutes?|mins?|min|seconds?|secs?|sec|ms|millis|milliseconds|duration|dauer|stunden|std|minuten|sekunden|tage|time|zeit|\p{L}*(?:dauer|zeit|zeiten|minuten))$/u;
+/** A name of the day or the clock is none: "Day of week", "Start time", "Hour of the day", "Timestamp". */
+const CLOCK_NAMED = /(?:^| )(?:(?:hour|day|minute|week)s? of|(?:start|end|begin|finish|arrival|departure|unix|epoch|time|start|end|beginn|ende)(?: ?time| ?stamp| ?zeit)$|epoch)/u;
+/** Whether a column that is no amount holds numbers a table can be asked for, and whether they add up. */
+function otherNumbers(label: string): Pick<OtherNumbers, "sums"> | null {
+  const words = wordsOf(label), plain = words.join(" ");
+  if (words.some((word) => SAP_KEY.test(word)) || words.length > 1 && /^(?:is|has|was)$/u.test(words[0]) || CLOCK_NAMED.test(plain)) return null;
+  if (words.some((word) => NO_SUM.test(word) && !/^(?:min|per)$/u.test(word))) return { sums: false };
+  const own = wordsOf(label.replace(/[([].*$/u, "")), end = own[own.length - 1] ?? "";
+  if (LASTED.test(end) || words.length > own.length && LASTED.test(words[words.length - 1])) return { sums: true };
+  return /^(?:age|alter)$/u.test(end) ? { sums: false } : null;
+}
 /** What a name says there are so many of, by its words: ["pages"] of "Number of pages"; null for one that says so of nothing. */
 function countedThings(words: readonly string[]): readonly string[] | null {
   const [first = "", second = ""] = words;
@@ -223,7 +251,7 @@ interface Seen { level: "case" | "event"; key: string; filled: number; numbers: 
 /** Where an amount stands: a column, or two that are its sides, and how a case's or an event's cells read. */
 interface Source { id: string; level: "case" | "event"; key: string; kind: Kind; words: readonly string[]; read: (cells: Record<string, string | null | undefined>) => number; names?: AmountSides["names"]; /** What its column says, and nothing else. */ alone?: true }
 
-const numberIn = (value: string | null | undefined): number => { const text = value?.trim(); return text && NUMBER.test(text) ? Number(text) : NaN; };
+export const numberIn = (value: string | null | undefined): number => { const text = value?.trim(); return text && NUMBER.test(text) ? Number(text) : NaN; };
 /** "Gross (money in)", "Amount ($, money in)": one pair of brackets. */
 const sided = (label: string, words: string) => label.endsWith(")") ? `${label.slice(0, -1)}, ${words})` : `${label} (${words})`;
 const sideNames = (label: string, first: string, second: string, left = `${first} less ${second}`): AmountSides["names"] => ({ in: sided(label, first), out: sided(label, second), net: sided(label, left), left });
@@ -245,9 +273,10 @@ function sidePairs(columns: readonly Seen[]): [Seen, Seen][] {
 export function* caseAmountSlices(traces: readonly Trace[], activities: readonly string[] = []): Slices<CaseAmounts> {
   const size = traces.length, seen = new Map<string, Seen>();
   const money = new Map<string, { level: "case" | "event"; key: string }>(), skipped = new Set<string>();
+  const others = new Map<string, { level: "case" | "event"; key: string; sums: boolean; filled: number; numbers: number; values: Set<string>; before: string; of: number; varies: boolean }>();
   // Columns of two words at most that name a side ("S", "H"), by the words they hold.
   const words = new Map<string, { level: "case" | "event"; key: string; values: Map<string, string> } | null>();
-  const see = (level: "case" | "event", key: string, value: string | null | undefined) => {
+  const see = (level: "case" | "event", key: string, value: string | null | undefined, of: number) => {
     if (!filled(value) || key === "concept:name") return;
     const id = `${level}:${key}`;
     const side = words.get(id);
@@ -256,12 +285,26 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
       own.values.set(text.toLowerCase(), text);
       words.set(id, text.length <= 9 && own.values.size <= 2 ? own : null);
     }
+    const other = others.get(id);
+    if (other) {
+      const text = value.trim();
+      other.filled++;
+      if (NUMBER.test(text)) other.numbers++;
+      if (other.values.size < 2) other.values.add(text);
+      if (other.of === of && other.before !== text) other.varies = true;
+      other.before = text; other.of = of;
+      return;
+    }
     if (skipped.has(id)) return;
     let column = seen.get(id);
     if (!column) {
       if (wordsOf(key).some((word) => CURRENCY_NAME.test(word))) { money.set(id, { level, key }); skipped.add(id); return; }
       const kind = amountKind(key);
-      if (kind === null) { skipped.add(id); return; }
+      if (kind === null) {
+        const own = otherNumbers(key);
+        if (own) { others.set(id, { level, key, ...own, filled: 0, numbers: 0, values: new Set(), before: "", of: -1, varies: false }); see(level, key, value, of); } else skipped.add(id);
+        return;
+      }
       seen.set(id, column = { level, key, filled: 0, numbers: 0, kind });
     }
     column.filled++;
@@ -270,10 +313,10 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
   const step = Math.max(1, Math.floor(size / SAMPLED)), sampled: Record<string, string | null | undefined>[] = [];
   for (let index = 0; index < size; index += step) {
     const { attributes, events } = traces[index];
-    if (attributes) for (const key in attributes) see("case", key, attributes[key]);
+    if (attributes) for (const key in attributes) see("case", key, attributes[key], index);
     // Long cases by some of their events: a payment comes late, an amount first.
     const stride = Math.max(1, Math.floor(events.length / 40));
-    for (let at = 0; at < events.length; at += stride) { const own = events[at].attributes; if (own) { if (sampled.length < 5000) sampled.push(own); for (const key in own) see("event", key, own[key]); } }
+    for (let at = 0; at < events.length; at += stride) { const own = events[at].attributes; if (own) { if (sampled.length < 5000) sampled.push(own); for (const key in own) see("event", key, own[key], index); } }
   }
   yield;
   const numbers = [...seen].filter(([, column]) => column.numbers >= 0.95 * column.filled)
@@ -308,7 +351,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     sources.push({ ...plain, alone: undefined, read: (cells) => { const value = numberIn(cells[key]); return value && cells[side.key]?.trim().toLowerCase() === side.pair[1] ? -value : value; },
       names: sideNames(label, side.names[0], side.names[1]) });
   }
-  const found: { column: AmountColumn; kind: Kind }[] = [];
+  const found: { column: AmountColumn; kind: Kind }[] = [], startsApart = sources.some(({ level }) => level === "event") && findStartSource(traces)?.kind === "lifecycle";
   for (const { id, level, key, kind, words: own, read, names, alone } of sources.sort((a, b) => b.kind - a.kind).slice(0, COLUMNS)) {
     const last = new Float64Array(size).fill(NaN), sums = level === "event" ? new Float64Array(size).fill(NaN) : null;
     const came = new Float64Array(size).fill(NaN), went = new Float64Array(size).fill(NaN), up = new Float64Array(size).fill(NaN), down = new Float64Array(size).fill(NaN);
@@ -319,7 +362,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     const codes = kind === 0 ? new Map<number, number>() : null;
     let coded = codes !== null;
     const note = (value: number) => { if (values.size < 5000) values.add(value); if (!Number.isInteger(value)) whole = false; cells++; if (value > 0) above++; else if (value < 0) below++; };
-    const eventsOf = eventNumbers(traces, level === "event" && alone ? key : null, read);
+    const eachEvent = eventNumbers(traces, level === "event" && alone ? key : null, read), eventsOf = startsApart && level === "event" ? stepNumbers(traces, eachEvent) : eachEvent;
     const each = function* (visit: (value: number, index: number, activity: number) => void): Slices<void> {
       yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) eventsOf(index, (value, activity) => { if (!Number.isNaN(value)) visit(value, index, activity); }); });
     };
@@ -384,7 +427,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
       let at = 0;
       yield* each((value, index, activity) => { atSteps!.cases[at] = index; atSteps!.steps[at] = place.get(activity)!; atSteps!.values[at++] = value; });
     }
-    found.push({ kind, column: { id, label, last, added: varies ? sums : null, ...(running ? { running } : {}), likely: opposed || names && !sums ? "in" : sides ? "added" : likely, ...(sides ? { sides } : {}), ...(atSteps ? { steps: atSteps } : {}) } });
+    found.push({ kind, column: { id, label, last, added: varies ? sums : null, ...(running ? { running } : {}), ...(alone ? { alone } : {}), likely: opposed || names && !sums ? "in" : sides ? "added" : likely, ...(sides ? { sides } : {}), ...(atSteps ? { steps: atSteps } : {}) } });
   }
   const currencies = new Set<string>();
   for (const { level, key } of money.values()) {
@@ -398,9 +441,11 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
       }
     });
   }
+  const asked = [...others].filter(([, { level, key, filled, numbers, values }]) => numbers >= 0.95 * filled && values.size > 1 && (level === "case" || !others.has(`case:${key}`)))
+    .slice(0, MOST_OTHERS).map(([id, { level, key, sums, varies }]): OtherNumbers => ({ id, label: labelOf(key), sums, bySteps: level === "event" && varies }));
   // Of the amounts, the one that most cases carry: the invoice before the reminder fee.
   const carried = ({ last }: AmountColumn) => last.reduce((sum, value) => sum + (Number.isNaN(value) ? 0 : 1), 0);
-  return { columns: [...found.map((item) => ({ ...item, cases: carried(item.column) })).sort((a, b) => b.kind - a.kind || b.cases - a.cases), ...differences(found)].map(({ column }) => column), currencies: [...currencies].sort() };
+  return { columns: [...found.map((item) => ({ ...item, cases: carried(item.column) })).sort((a, b) => b.kind - a.kind || b.cases - a.cases), ...differences(found)].map(({ column }) => column), currencies: [...currencies].sort(), ...(asked.length ? { others: asked } : {}) };
 }
 
 /** Tells the number each event of a case has, NaN without, with its step, and returns how many events there are. Round NS: in a column whose values were numbered while the cases were read (`key`) each text is read once, and no event is looked at. */
@@ -414,6 +459,22 @@ export function eventNumbers(traces: readonly Trace[], key: string | null, read:
   if (!known) return (index, tell) => { const { events } = traces[index]; for (const event of events) tell(event.attributes ? read(event.attributes) : NaN, event.activity); return events.length; };
   const { starts, steps } = known, { codes, texts } = known.columns.get(key!)!, numbers = Float64Array.from([null, ...texts], numberIn);
   return (index, tell) => { for (let at = starts[index]; at < starts[index + 1]; at++) tell(numbers[codes[at]], steps[at]); return starts[index + 1] - starts[index]; };
+}
+
+/** Round LM-C242: the same of each step, where some have their start on a row of its own: what stands on both rows of a step is one number, that of its completion. */
+function stepNumbers(traces: readonly Trace[], eventsOf: ReturnType<typeof eventNumbers>): ReturnType<typeof eventNumbers> {
+  const values: number[] = [], of: number[] = [], begun = new Map<number, number[]>();
+  return (index, tell) => {
+    values.length = of.length = 0; begun.clear();
+    let count = eventsOf(index, (value, activity) => { values.push(value); of.push(activity); }), at = 0;
+    for (const { lifecycle = "complete" } of traces[index].events) {
+      const own = at++, waiting = begun.get(of[own]);
+      if (LIFECYCLE_START.test(lifecycle)) { if (waiting) waiting.push(own); else begun.set(of[own], [own]); }
+      else if (waiting?.length && LIFECYCLE_COMPLETE.test(lifecycle)) { const start = waiting.shift()!; if (!Number.isNaN(values[own])) { values[start] = NaN; count--; } }
+    }
+    for (let place = 0; place < values.length; place++) tell(values[place], of[place]);
+    return count;
+  };
 }
 
 const lastOf = (trace: Trace, key: string) => { for (let at = trace.events.length - 1; at >= 0; at--) { const value = cellAt(trace.events[at], key); if (filled(value)) return value; } return null; };
@@ -549,6 +610,20 @@ export function amountOptions({ columns }: CaseAmounts): { column: AmountColumn;
     return added ? [option("last", `${label}: the last one of each case`), ...(column.running ? [] : sides ? net : [option("added", `${label}: all of a case added up`)])] : [option("last", label), ...net];
   });
 }
+
+/** Round LM-C242: one reading of a column by its key ("added event:Minutes"), as a table's figure names it; null for one the log has not. */
+export const readingKey = ({ column, how }: { column: Pick<AmountColumn, "id">; how: AmountHow }): string => `${how} ${column.id}`;
+export function readingBy(amounts: CaseAmounts | undefined, key: string | undefined): (ChosenAmount & { column: AmountColumn }) | null {
+  const found = amounts && key ? amountOptions(amounts).find((option) => readingKey(option) === key) : undefined;
+  return found ? { ...take(found.column, found.how), column: found.column } : null;
+}
+/** The readings of the numbers that are no amounts, by the same keys. */
+export const otherOptions = (amounts: CaseAmounts | undefined): { key: string; column: OtherNumbers; how: AmountHow; words: string }[] => (amounts?.others ?? []).flatMap((column) => {
+  const option = (how: AmountHow, words: string) => ({ key: readingKey({ column, how }), column, how, words });
+  return column.bySteps ? [...(column.sums ? [option("added", `${column.label}: all of a case added up`)] : []), option("last", `${column.label}: the last one of each case`)] : [option("last", column.label)];
+});
+/** The columns whose numbers belong to the steps, not to their case: minutes booked, the amount of each payment. */
+export const stepAmounts = (amounts: CaseAmounts | undefined): readonly AmountColumn[] => amounts?.columns.filter(({ id, added, alone, running, against }) => id.startsWith("event:") && added && alone && !running && !against) ?? [];
 
 /** "Amount, all of a case added up": said once where a column changes within its cases, so that nobody takes one reading for the other. */
 export function amountReading(amounts: CaseAmounts, amount: ChosenAmount): string {

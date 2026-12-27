@@ -5,8 +5,8 @@ import { changeText, changeWords, periodsBack, periodsIn } from "../cross-change
 import { drawnBars, drawnFigures } from "../cross-nest";
 import type { PickedCell } from "../compared-cell";
 import { crossBars } from "../cross-bars";
-import { firstStepTable, stepCaseWords, stepFigureChoices, stepMask } from "../cross-steps";
-import { cellText, countsCases, crossSheets, dimensionName, fewIn, figureAt, figureChoices, figuresOf, figureSteps, firstTable, isAll, isOther, lowerFirst, MOST_FIGURES, readsShort, rowsHead, shades, showsAll, tableNotes, tableTitle, type CrossTable, type Dimension, type FigureSpec, type TableSpec } from "../cross-table";
+import { firstStepTable, stepCaseWords, stepFigureChoices, stepMask, stepNumberChoices } from "../cross-steps";
+import { cellText, countsCases, crossSheets, dimensionName, fewIn, figureAt, figureChoices, figureColumns, figuresOf, figureSteps, numberChoices, valueDimensions, firstTable, isAll, isOther, lowerFirst, MOST_FIGURES, readsShort, rowsHead, shades, showsAll, tableNotes, tableTitle, type CrossTable, type Dimension, type FigureSpec, type TableSpec } from "../cross-table";
 import type { FlatCases } from "../flat-cases";
 import { axisName } from "../period-chart";
 import { exportBaseName } from "../log-csv";
@@ -73,13 +73,26 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
     const { rows, columns, count: counts, within, change, only } = { ...spec, ...part };
     show({ rows, columns, ...first, ...(columns === null && more.length ? { more } : {}), ...(counts ? { count: counts } : {}), ...(within ? { within } : {}), ...(change ? { change } : {}), ...(only ? { only } : {}) });
   };
+  // Round LM-C242: a column for a figure of its own: numbers to add up, or one of whose values the share is.
+  const numbersFor = (figure: string) => (flat ? bySteps ? stepNumberChoices(flat) : numberChoices(flat.amounts) : []).filter(({ sums }) => figure !== "sum" || sums);
+  const valued = valueDimensions(dimensions ?? []);
+  /** A column whose values are not the rows or columns already, with few of them, and the value fewest have: how many are refused, not how many are not. */
+  const valueFor = (id?: string, value?: string): Pick<FigureSpec, "of" | "value"> => {
+    const other = valued.filter((item) => ![spec?.rows, spec?.columns, spec?.within].includes(item.id)), pool = other.length ? other : valued;
+    const own = valued.find((item) => item.id === id) ?? pool.find(({ id: end }) => end === "end") ?? pool.find(({ groups, head }) => head === "Columns of the log" && groups.length <= 8) ?? pool[0];
+    if (!own) return {};
+    return { of: own.id, value: own.groups.some((group) => group.id === value) ? value : [...own.groups].sort((a, b) => (a.cases ?? 0) - (b.cases ?? 0))[own.groups.length > 8 ? own.groups.length - 1 : 0].id };
+  };
   // A figure about a step opens with one that tells cases apart, so there is something to see at once.
   const figureFor = (figure: string, now?: FigureSpec): FigureSpec => {
     const wants = bySteps ? null : figureSteps(figure), path = (data.variants[0]?.activities ?? []).map((id) => steps[id]);
     const telling = () => { const half = traces.length / 2, through = dimensions?.find(({ id }) => id === "step")?.groups ?? []; return [...through].sort((a, b) => Math.abs((a.cases ?? 0) - half) - Math.abs((b.cases ?? 0) - half))[0]?.id.replace(/^through:/, "") ?? steps[0]; };
+    const asks = figureColumns(figure), numbers = numbersFor(figure);
+    if (asks === "numbers") return { show: figure, of: numbers.find(({ id }) => id === now?.of)?.id ?? (numbers.find(({ id, likely }) => likely && !list.some((own) => own.show === figure && own.of === id)) ?? numbers.find(({ id }) => !list.some((own) => own.show === figure && own.of === id)) ?? numbers[0])?.id };
+    if (asks === "value") return { show: figure, ...valueFor(now?.of ?? undefined, now?.value) };
     return { show: figure, ...(wants === "one" ? { step: now?.step ?? telling() } : wants === "two" ? { step: now?.step ?? path[0] ?? steps[0], to: now?.to ?? [...path].reverse().find((step) => step !== (now?.step ?? path[0])) ?? steps[1] } : {}) };
   };
-  const figures = !facts ? [] : bySteps ? stepFigureChoices(facts, Boolean(spec?.within)) : figureChoices(facts, Boolean(spec?.within)), offered = figures.flatMap(({ items }) => items.map(({ id }) => id));
+  const figures = !facts ? [] : bySteps ? stepFigureChoices(facts, Boolean(spec?.within), dimensions ?? []) : figureChoices(facts, Boolean(spec?.within), dimensions ?? []), offered = figures.flatMap(({ items }) => items.map(({ id }) => id));
   // What is asked for most often beside the figures there are.
   const next = [...(bySteps ? ["steps", "inCases", "people", "wait", "worked", "work", "perCase"] : ["cases", "median", ...offered.filter((id) => id.startsWith("target:")), "total", ...offered.filter((id) => id.startsWith("rule:")), "steps", "mean", "again"])].find((id) => offered.includes(id) && !list.some((figure) => figure.show === id)) ?? offered[0];
   const countBy = (steps: boolean) => { const known = [...others.current].find((table) => (table.count === "steps") === steps); show(known ?? { rows: "", columns: null, show: steps ? "steps" : "cases", ...(steps ? { count: "steps" as const } : {}) }); };
@@ -88,6 +101,7 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
   const known = (id: string) => dimensions?.some((item) => item.id === id);
   const stepSelect = (label: string, value: string | undefined, pick: (step: string) => void, any?: string) => <label className="filters-field"><span className="filters-label">{label}</span>
     <select value={value ?? ""} onChange={(event) => pick(event.target.value)}>{any && <option value="">{any}</option>}{value && !steps.includes(value) && <option value={value}>{value} (not among these cases)</option>}{steps.map((step) => <option key={step} value={step}>{step}</option>)}</select></label>;
+  const valuesOf = (id: string | undefined) => valued.find((item) => item.id === id)?.groups ?? [];
   const found = (id: string | null | undefined) => dimensions?.find((item) => item.id === id), periods = spec && periodsIn(found(spec.rows), found(spec.within), found(spec.columns)), changes = (["before", "year"] as const).filter((own) => periods && (spec?.change === own || periodsBack(periods, own) && !(own === "year" && periods.period!.unit === "year")));
   /** Only the steps of one name: they are not told apart by it. */
   const pickOnly = (only: string) => { if (!spec) return; const other = [spec.columns, "step:who", ...(dimensions ?? []).map(({ id }) => id)].find((id) => id && id !== "step:name" && known(id))!; change({ only: only || undefined, ...(only ? { ...(spec.rows === "step:name" ? { rows: other } : {}), ...(spec.columns === "step:name" || spec.rows === "step:name" && spec.columns === other ? { columns: null } : {}), ...(spec.within === "step:name" ? { within: undefined } : {}) } : {}) }); };
@@ -111,7 +125,7 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
           <label className="filters-field"><span className="filters-label">A column for each</span>
             <select value={spec?.columns ?? ""} disabled={!dimensions} onChange={(event) => change({ columns: event.target.value || null })}>
               <option value="">nothing (figures only)</option>{spec && gone(spec.columns)}{dimensions && <Dimensions dimensions={dimensions} leaveOut={[spec?.rows, spec?.within, ...named]} />}</select></label>
-          {(list.length ? list : [null]).map((figure, at) => { const asks = figure && !bySteps && figureSteps(figure.show), set = (own: FigureSpec) => setFigures(list.map((other, place) => place === at ? own : other)); return <Fragment key={at}>
+          {(list.length ? list : [null]).map((figure, at) => { const asks = figure && !bySteps && figureSteps(figure.show), picks = figure && figureColumns(figure.show), set = (own: FigureSpec) => setFigures(list.map((other, place) => place === at ? own : other)); return <Fragment key={at}>
             <label className="filters-field"><span className="filters-label">{list.length > 1 ? `Figure ${at + 1}` : "In each cell"}</span>
               <select value={figure?.show ?? ""} disabled={!facts} onChange={(event) => set(figureFor(event.target.value, figure ?? undefined))}>
                 {!figure && <option value="">…</option>}
@@ -120,6 +134,12 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
             {figure && asks === "two" && stepSelect("From", figure.step, (step) => set({ ...figure, step }))}
             {figure && asks === "two" && stepSelect("To", figure.to, (to) => set({ ...figure, to }))}
             {figure && asks && asks !== "two" && stepSelect("Step", figure.step, (step) => { const { step: _, ...rest } = figure; set(step ? { ...rest, step } : rest); }, asks === "any" ? "any step" : undefined)}
+            {figure && picks === "numbers" && <label className="filters-field"><span className="filters-label">Of the column</span>
+              <select value={figure.of ?? ""} onChange={(event) => set({ ...figure, of: event.target.value })}>{!numbersFor(figure.show).some(({ id }) => id === figure.of) && <option value={figure.of ?? ""}>(no longer in the log)</option>}{numbersFor(figure.show).map(({ id, label }) => <option key={id} value={id}>{label}</option>)}</select></label>}
+            {figure && picks === "value" && <><label className="filters-field"><span className="filters-label">Of the column</span>
+              <select value={figure.of ?? ""} onChange={(event) => set({ show: figure.show, ...valueFor(event.target.value) })}>{!valued.some(({ id }) => id === figure.of) && <option value={figure.of ?? ""}>{dimensionName(figure.of ?? "", dimensions ?? [])} (one for all these cases)</option>}<Dimensions dimensions={valued} /></select></label>
+              <label className="filters-field"><span className="filters-label">With the value</span>
+              <select value={figure.value ?? ""} onChange={(event) => set({ ...figure, value: event.target.value })}>{valuesOf(figure.of).every(({ id }) => id !== figure.value) && <option value={figure.value ?? ""}>{figure.value} (not among these cases)</option>}{valuesOf(figure.of).map(({ id, name: { short } }) => <option key={id} value={id}>{short}</option>)}</select></label></>}
             {list.length > 1 && <button type="button" className="btn-ghost cross-swap" title="Take this figure out of the table" aria-label={`Take out figure ${at + 1}`} onClick={() => setFigures(list.filter((_, place) => place !== at))}>×</button>}
           </Fragment>; })}
           {spec && facts && list.length < MOST_FIGURES && <button type="button" className="btn-ghost cross-swap" title={spec.columns === null ? "Another figure of the same rows, in a column beside it" : `Figures side by side for each row, such as the number and how long they take, instead of the columns`} onClick={() => setFigures([...(list.length === 1 && list[0].show === "ofRow" ? [figureFor(bySteps ? "steps" : "cases")] : list), figureFor(next)], { columns: null })}>Add a figure</button>}
@@ -154,7 +174,11 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
 }
 
 function keptName(table: TableSpec, dimensions: readonly Dimension[], figures: ReturnType<typeof figureChoices>): string {
-  const named = figuresOf(table).map(({ show, step, to }) => { const label = figures.flatMap(({ items }) => items).find(({ id }) => id === show)?.label.replace("…", "").replace(/ \(.*\)$/, "") ?? "Table"; return `${label}${step ? ` (${step}${to ? ` to ${to}` : ""})` : ""}`; });
+  const named = figuresOf(table).map(({ show, step, to, of, value }) => {
+    const asks = figureColumns(show), column = of?.replace(/^(?:last|added|in|out) /, "").replace(/^(?:case|event|step):/, "") ?? "";
+    if (asks === "numbers") return `${show === "sum" ? "Total" : show === "avg" ? "Average" : "Middle value"} of ${column}`;
+    if (asks === "value") return `Share with ${dimensionName(of ?? "", dimensions)} “${dimensions.find(({ id }) => id === of)?.groups.find(({ id }) => id === value)?.name.short ?? value}”`;
+ const label = figures.flatMap(({ items }) => items).find(({ id }) => id === show)?.label.replace("…", "").replace(/ \(.*\)$/, "") ?? "Table"; return `${label}${step ? ` (${step}${to ? ` to ${to}` : ""})` : ""}`; });
   const by = [table.rows, table.within, table.columns].filter((id) => typeof id === "string").map((id) => dimensionName(id, dimensions));
   return `${named.length > 2 ? `${named[0]} and ${named.length - 1} more figures` : [named[0], ...named.slice(1).map(lowerFirst)].join(" and ")}${table.only ? `, “${table.only}” only,` : ""} by ${by.length > 2 ? `${by.slice(0, -1).join(", ")} and ${by.at(-1)}` : by.join(" and ")}${table.change ? ", with the change" : ""}`;
 }

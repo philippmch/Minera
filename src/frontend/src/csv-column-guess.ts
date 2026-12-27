@@ -315,7 +315,8 @@ const END_HINT = /(^|[^a-z])closed([^a-z]|$)|(^|[^a-z])atd$|(^|[^a-z])(afgerond|
 // Round LM-C101: "CRS_DEP_TIME", the timetable's of US flights. Round LM-C235: "Basic fin. date" and "Eckendtermin" of an SAP order.
 // Round LM-C239: when an invoice is to be paid or an order is wanted, as other languages say it ("Fälligkeitsdatum", "Gewenste leverdatum", "Förfallodatum", "Échéance").
 // Round LM-C241: the "Streefdatum" of a Dutch ticket, and the dates of the sprint a story is in ("Iteration Start"), which are nothing done to it.
-const PLANNED_HINT = /streefdatum|(?:^|[^a-z])(?:iteration|sprint)[ _-](?:start|end|begin|finish)|(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|expected|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu|^sched[ .]|^bas(?:ic|\.)?[ _]?(?:start|fin)|^eck(?:start|end)|^g[ls]trp$|^req(?:uired|\.)?[ _](?:start|end)|fallig|faellig|gewunscht|wunsch(?:datum|termin|liefer)|gewenste?[ _]|vervaldat|forfall|echeance|scadenza|vencim/;
+// Round LM-C242: "completeAfterTime" and "completeBeforeTime", the window a delivery is promised in (Onfleet).
+const PLANNED_HINT = /streefdatum|(?:^|[^a-z])(?:complete|deliver|arrive|pick ?up|ship)[ _-]?(?:after|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:iteration|sprint)[ _-](?:start|end|begin|finish)|(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|expected|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu|^sched[ .]|^bas(?:ic|\.)?[ _]?(?:start|fin)|^eck(?:start|end)|^g[ls]trp$|^req(?:uired|\.)?[ _](?:start|end)|fallig|faellig|gewunscht|wunsch(?:datum|termin|liefer)|gewenste?[ _]|vervaldat|forfall|echeance|scadenza|vencim/;
 // Round LM-C68: names of a kind of happening ("history_type", "Segment Type", "ACTION_CODE"): surer than "name" alone.
 // Round LM-C145: a warehouse's "Work type" beside the "Location" it was done at (Dynamics 365).
 // Round LM-C132: "Encounter Type" beside the "Form" filled in (OpenMRS).
@@ -782,6 +783,12 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
       const moving = dated.slice(1).find(column => !perCase(column) && column.name !== guess.caseColumn);
       if (moving) guess.timestampColumn = moving.name;
     }
+    // Round LM-C242: a table with a row each time an incident changed (Microsoft Sentinel) says "ClosedTime" on the last of them only. All others
+    // were left out; the time each row was written at stands beside it.
+    else if (dated[0].filled < rows.length * 0.5) {
+      const always = dated.find(column => column.filled >= rows.length * 0.95 && column.name !== guess.caseColumn && !hinted(column.name, PLANNED_HINT) && movesWithin(rows, caseIndex, column.index));
+      if (always) guess.timestampColumn = always.name;
+    }
   }
   // Round LM-C140: the same where the case is only known by now, as in a log sorted by time.
   if (!same && !history && known && guess.activityColumn === known.name && guess.caseColumn && guess.caseColumn !== known.name && neverMoves(rows, known.index, names.indexOf(guess.caseColumn))) { same = known; delete guess.activityColumn; }
@@ -1131,6 +1138,19 @@ export function caseLevelDate(rows: readonly string[][], caseIndex: number, inde
     seen.set(key, seen.get(key)! + 1);
   }
   return [...seen.values()].filter(count => count >= 2).length >= 2;
+}
+
+/** Whether a column has another value on most rows of a case than on the row before, in cases of several rows. */
+function movesWithin(rows: readonly string[][], caseIndex: number, index: number): boolean {
+  const last = new Map<string, string>();
+  let next = 0, moved = 0;
+  for (const row of rows) {
+    const key = (row[caseIndex] ?? "").trim(), value = (row[index] ?? "").trim(), before = last.get(key);
+    if (!key) continue;
+    if (before !== undefined) { next++; if (before !== value) moved++; }
+    last.set(key, value);
+  }
+  return next >= rows.length * 0.2 && moved >= next * 0.8;
 }
 
 /** Round LM-C148: the other column of the same name ("Date (2)" beside "Date", as namesApart calls it) where only that one changes within the cases, else the column itself. */

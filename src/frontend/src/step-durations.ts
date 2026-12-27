@@ -44,8 +44,8 @@ export function startNamed(name: string): boolean {
 const TAKEN_ON = /^(?:task[ _-]?)?(?:accepted|claimed|taken|picked[ _-]?up)[ _-]?(?:time|date|at|on|timestamp|date[ _-]?time)$/i;
 /** Whether a column may hold when the step of its own row began. */
 export const stepStartNamed = (name: string): boolean => startNamed(name) || TAKEN_ON.test(name.trim());
-const LIFECYCLE_START = /^start$/i;
-const LIFECYCLE_COMPLETE = /^(complete|completed|end|finish|finished)$/i;
+export const LIFECYCLE_START = /^start$/i;
+export const LIFECYCLE_COMPLETE = /^(complete|completed|end|finish|finished)$/i;
 
 // Round LM-C183: "05-01-2026 03.56", as Danish and Finnish files have the hour: unread here, the order of day and month was not
 // seen from the column, and from the thirteenth on the starts of a log's steps were lost.
