@@ -12,9 +12,11 @@ import { CellRows } from "./csv-cells";
 import { guessCsvRoles } from "./csv-column-guess";
 import { forEachPieceOf } from "./csv-date-time";
 import { milestoneColumns } from "./csv-milestones";
-import { rowHash } from "./row-hash";
+import { rowHash, RowHashes } from "./row-hash";
+import { markOf, marksJob } from "./row-marks";
 import type { Slices } from "./slices";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
+import { eachPieceBy, helped } from "./table-work";
 
 /** The parts of an export under one header, and what their first rows hold. */
 interface Part { names: readonly string[]; rows: readonly (readonly string[])[]; /** The places of columns this part has not. */ lacks?: ReadonlySet<number> }
@@ -35,7 +37,11 @@ export interface CaseVersions {
 }
 
 /** Rows to go through: a file is read piece by piece, a sheet's are at hand. */
-interface Asked<P extends Part> { part: P; columns: readonly number[]; visit: (cell: (at: number) => string, whole: () => string, row: number) => void }
+interface Asked<P extends Part> {
+  part: P; columns: readonly number[]; visit: (cell: (at: number) => string, whole: () => string, row: number) => void;
+  /** Round OO: takes what `markOf` says of each row (four numbers a row) in place of `visit`, where helpers read the file. */
+  marks?: (marks: Float64Array) => void;
+}
 type Asking<P extends Part, T> = Generator<Asked<P>, T, void>;
 
 /** How much of what a case did in one part another must have to be a later version of it: when something was done, and what (a step may have been renamed since). */
@@ -93,8 +99,12 @@ function sharedCases(ids: readonly (readonly number[])[]): Map<number, number[]>
   return shared;
 }
 
-/** Each row of a file with the cells asked for. */
-async function eachRow({ part: { file, delimiter }, columns, visit }: Asked<ExportPart>, signal?: AbortSignal): Promise<void> {
+/** Each row of a file with the cells asked for. `all`: the size of all the files. */
+async function eachRow({ part: { file, delimiter }, columns, visit, marks }: Asked<ExportPart>, all: number, signal?: AbortSignal): Promise<void> {
+  if (marks && helped(file, all)) {
+    await eachPieceBy(file, marksJob, { delimiter, columns }, (found) => { signal?.throwIfAborted(); marks(found); }, all);
+    return;
+  }
   const order = [...columns].sort((a, b) => a - b), place = columns.map((column) => order.indexOf(column));
   let row = 0;
   await forEachPieceOf(file, (text) => {
@@ -155,13 +165,11 @@ export function goesOn(fewer: readonly { step: string | number; time: string | n
 /** Event tables: a case's rows beside those the other part has of it. */
 function* eventVersions<P extends Part>(parts: readonly P[], roles: readonly number[]): Asking<P, CaseVersions | null> {
   const marks = parts.map(() => ({ id: [] as number[], step: [] as number[], time: [] as number[], all: [] as number[] }));
-  for (const [index, part] of parts.entries()) yield { part, columns: roles, visit: (cell, whole) => {
-    const own = marks[index], time = cell(2);
-    own.id.push(rowHash(cell(0)));
-    own.time.push(rowHash(time));
-    own.step.push(rowHash(`${time}\u0001${cell(1)}`));
-    own.all.push(rowHash(whole()));
-  } };
+  for (const [index, part] of parts.entries()) {
+    const own = marks[index], add = (id: number, time: number, step: number, all: number) => { own.id.push(id); own.time.push(time); own.step.push(step); own.all.push(all); };
+    yield { part, columns: roles, visit: (cell, whole) => add(...markOf(cell(0), cell(1), cell(2), whole())),
+      marks: (found) => { for (let at = 0; at < found.length; at += 4) add(found[at], found[at + 1], found[at + 2], found[at + 3]); } };
+  }
   const shared = sharedCases(marks.map(({ id }) => id));
   if (!shared.size) return null;
   const rowsOf = marks.map(({ id }) => {
@@ -178,7 +186,7 @@ function* eventVersions<P extends Part>(parts: readonly P[], roles: readonly num
   }, apart);
   const drop = parts.map(() => new Set<number>()), again = new Set<number>(), replacing = new Map<string, Replacing>();
   const replace = (id: number, old: number, by: number) => replacing.set(`${id} ${old} ${by}`, { old, oldRows: rowsOf[old].get(id)!, by, byRows: rowsOf[by].get(id)! });
-  if (apart.length) yield* windowVersions(parts, roles, marks, apart, (part, row, by) => { const id = marks[part].id[row]; drop[part].add(row); again.add(id); replace(id, part, by); });
+  if (apart.length && sameSteps(marks, shared)) yield* windowVersions(parts, roles, marks, apart, (part, row, by) => { const id = marks[part].id[row]; drop[part].add(row); again.add(id); replace(id, part, by); });
   let cases = again.size;
   for (const [id, pairs] of found) {
     let any = false;
@@ -193,6 +201,21 @@ function* eventVersions<P extends Part>(parts: readonly P[], roles: readonly num
   }
   const grown = [...replacing.values()].some(({ oldRows, byRows }) => byRows.length > oldRows.length);
   return cases ? { drop, cases, grown, fill: yield* keptCells(parts, [...replacing.values()], (part, row) => marks[part].step[row]) } : null;
+}
+
+/**
+ * Round OO: whether two parts hold the same step of a case, which exports of one time do. The claims of twelve months, each
+ * month in a file of its own, were compared file by file, 66 times over, to find that they do not.
+ */
+function sameSteps(marks: readonly { id: number[]; step: number[] }[], shared: ReadonlyMap<number, unknown>): boolean {
+  const before = new RowHashes(), none = rowHash("");
+  return marks.some(({ id, step }, part) => {
+    // A row's case and step in one number: two that meet by chance only have the rows looked at after all.
+    const own = id.flatMap((one, row) => one === none || shared.has(one) ? [one + step[row]] : []);
+    if (part && own.some((key) => before.has(key))) return true;
+    for (const key of own) before.add(key);
+    return false;
+  });
 }
 
 /** Of the rows from the time both parts cover, those each must have of the other's; and the rows, and their share, each must have outside it. */
@@ -285,10 +308,10 @@ function rolesOf(parts: readonly Part[]): { caseAt: number; dates: number[] } | 
 
 /** The rows of cases that a later one of `parts` has as they are by then, or null where no two of them are such exports. */
 export async function caseVersions(parts: readonly ExportPart[], signal?: AbortSignal): Promise<CaseVersions | null> {
-  const work = versionsOf(parts);
+  const work = versionsOf(parts), all = parts.reduce((sum, { file }) => sum + file.size, 0);
   for (let step = work.next(); ; step = work.next()) {
     if (step.done) return step.value;
-    await eachRow(step.value, signal);
+    await eachRow(step.value, all, signal);
   }
 }
 

@@ -537,10 +537,11 @@ class Columns {
 /** Round LM-C223: the names before each dot of a column ("a" and "a.b" of "a.b.c"). */
 function nests(name: string, into: Set<string>): void { for (let dot = name.indexOf("."); dot > 0; dot = name.indexOf(".", dot + 1)) into.add(name.slice(0, dot)); }
 
-/** Each line of a JSON Lines file, as text with its line number, read piece by piece. */
+/** Each line of a JSON Lines file, as text with its line number, read piece by piece. Round OO: with turns for the page, which stood still for two seconds over 85 MB. */
 async function* fileLines(file: Blob, signal?: AbortSignal): AsyncGenerator<[string, number]> {
   const reader = file.stream().pipeThrough(new TextDecoderStream()).getReader();
   let rest = "", number = 0;
+  const turn = turnTaker(signal);
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -552,6 +553,8 @@ async function* fileLines(file: Blob, signal?: AbortSignal): AsyncGenerator<[str
         number += 1;
         yield [text.slice(start, end), number];
         start = end + 1;
+        const pause = turn();
+        if (pause) await pause;
       }
       rest = text.slice(start);
     }
@@ -602,6 +605,7 @@ async function* arrayElements(file: Blob, signal?: AbortSignal): AsyncGenerator<
   const reader = file.stream().pipeThrough(new TextDecoderStream()).getReader();
   let depth = 0, inString = false, escaped = false, started = false;
   let pending = "";
+  const turn = turnTaker(signal);
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -634,6 +638,8 @@ async function* arrayElements(file: Blob, signal?: AbortSignal): AsyncGenerator<
           from = index + 1;
           if (text) yield JSON.parse(text) as Json;
           if (depth === 0) return;
+          const pause = turn();
+          if (pause) await pause;
         }
       }
       if (started) pending += value.slice(from);

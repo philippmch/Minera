@@ -17,9 +17,13 @@ import { changeTime, laterTime, slashDatesDayFirst } from "./csv-activity-join";
 import { measuresOnly, rowsWithDates } from "./csv-each-row";
 import { caseNamed, personNamed, looksLikeDate, perOne, plannedColumnName, subjectNamed, surelyStep, whoseCase } from "./csv-column-guess";
 import { anyUnixTimeText, clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay, BIRTH_NAME, EXPIRY_NAME } from "./csv-date-time";
+import { CellRows } from "./csv-cells";
 import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
 import { DATE_WORD, isStageDate, nameWords, oneDateWord, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
+import { rowHash } from "./row-hash";
+import { ownPart, tableJob } from "./table-jobs";
+import { eachPieceBy, fileJoinedBy, fileRewrittenBy, helped } from "./table-work";
 
 /** The picker's Activity and Timestamp choices for "each date column is a step" (never a column's name). */
 export const MILESTONE_ACTIVITY = "\u0000steps from date columns";
@@ -895,7 +899,9 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   /** The steps already written for each case ("case\0step\0date"): a case of several rows (an order's lines) gets each step at each date once. */
   seen = new Set<string>(),
   /** Round LM-C194: with `ownRows`, how many rows were read as another case of a name there was. */
-  counted: { again: number } = { again: 0 }): string {
+  counted: { again: number } = { again: 0 },
+  /** Round OO: with the cases that have a single row, whose steps need no comparing. */
+  single?: ReadonlySet<string>): string {
   const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
   if (!records.length) return text;
   const header = csvHeaderNames(records[0], delimiter);
@@ -991,10 +997,10 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
         // Round LM-C62: at the same time, a step that ended then goes before a moment (HubSpot's close date is the end of its last stage).
         .sort((a, b) => a.time - b.time || Number(b.start !== undefined) - Number(a.start !== undefined) || place[a.order] - place[b.order])
       : filled.map((item) => ({ ...item, as: item.text }));
+    const sole = single?.has(id) === true && filled.every((item) => !item.note);
     for (const item of ordered) {
-      const key = `${id}\u0000${item.order}\u0000${item.as}${item.start ? `\u0000${item.start}` : ""}${item.note ? `\u0000${item.note.who}\u0000${item.note.text}` : ""}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const key = sole ? "" : `${id}\u0000${item.order}\u0000${item.as}${item.start ? `\u0000${item.start}` : ""}${item.note ? `\u0000${item.note.who}\u0000${item.note.text}` : ""}`;
+      if (!sole) { if (seen.has(key)) continue; seen.add(key); }
       // Round LM-C60: who did the step, from its own column ("opened_by"); a step without one, the resource picked.
       const from = byAt ? byAt[item.order] : -1;
       const who = !byAt ? null : from >= 0 && from === stepAt[item.order] ? item.note?.who ?? "" : (values[from >= 0 ? from : otherAt] ?? "").trim();
@@ -1004,9 +1010,58 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   return lines.join("\n") + "\n";
 }
 
-/** The file as one row per step (see withMilestoneSteps), rewritten in pieces. */
-export function fileWithMilestoneSteps(file: File, delimiter: string, plan: MilestonePlan, counted?: { again: number }): Promise<File> {
-  const seen = new Set<string>();
+/** Round OO: the cases a piece of the table has rows of, as hashes, each once. */
+const caseIdsJob = tableJob("milestone cases", ({ delimiter, column }: { delimiter: string; column: string }) => (piece) => {
+  const at = csvHeaderNames(csvRecords(piece, false, 1)[0] ?? "", delimiter).indexOf(column), rows = new CellRows(piece, delimiter, [at]), ids = new Set<number>();
+  rows.next();
+  while (rows.next()) ids.add(rowHash((rows.cell(0) ?? "").trim()));
+  return Float64Array.from(ids);
+});
+const milestoneStepsJob = tableJob("milestone steps", ({ delimiter, plan }: { delimiter: string; plan: MilestonePlan }) => (piece) => {
+  const at = csvHeaderNames(csvRecords(piece, false, 1)[0] ?? "", delimiter).indexOf(plan.caseColumn), rows = new CellRows(piece, delimiter, [at]), met = new Set<string>(), single = new Set<string>();
+  rows.next();
+  while (rows.next()) { const id = (rows.cell(0) ?? "").trim(); if (met.has(id)) single.delete(id); else { met.add(id); single.add(id); } }
+  return withMilestoneSteps(piece, delimiter, plan, undefined, undefined, single);
+});
+/** The steps of a piece, and, as they stand, the rows of the cases that other pieces have rows of too: turn about, each under its header. */
+const milestonePartsJob = tableJob("milestone parts", ({ delimiter, plan, apart }: { delimiter: string; plan: MilestonePlan; apart: ReadonlySet<number> }) => (piece) => {
+  const [header, ...records] = csvRecords(piece, false, Number.POSITIVE_INFINITY), at = csvHeaderNames(header ?? "", delimiter).indexOf(plan.caseColumn), seen = new Set<string>(), parts: string[] = [];
+  let run = [header ?? ""], out = false;
+  const end = () => {
+    const text = run.join("\n");
+    parts.push(out ? text : withMilestoneSteps(text, delimiter, plan, seen));
+    out = !out;
+    run = [header];
+  };
+  for (const record of records) {
+    if (apart.has(rowHash((csvHeaderNames(record, delimiter)[at] ?? "").trim())) !== out) end();
+    run.push(record);
+  }
+  end();
+  return parts;
+});
+/** Of the cases, the part with rows in several pieces up to which only their rows are left to the page. */
+const FEW_APART = 0.1;
+
+/**
+ * The file as one row per step (see withMilestoneSteps), rewritten in pieces. Round OO: by helpers where the file is
+ * large. A step a case has at one time on several rows is written once, so the rows of a case with some in another piece
+ * (an order's lines at the end of a piece) are written here, one after the other.
+ */
+export async function fileWithMilestoneSteps(file: File, delimiter: string, plan: MilestonePlan, counted?: { again: number }): Promise<File> {
+  const seen = new Set<string>(), line = helped(file) && !plan.ownRows && !plan.caseDay ? csvRecords(await file.slice(0, 1 << 16).text(), false, 1)[0] ?? "" : "";
+  if (csvHeaderNames(line, delimiter).includes(plan.caseColumn)) {
+    const met = new Set<number>(), apart = new Set<number>();
+    await eachPieceBy(file, caseIdsJob, { delimiter, column: plan.caseColumn }, (ids) => {
+      for (const id of ids) if (met.has(id)) apart.add(id); else met.add(id);
+      return apart.size <= Math.max(1000, met.size * FEW_APART);
+    });
+    if (!apart.size) return fileRewrittenBy(file, milestoneStepsJob, { delimiter, plan });
+    if (apart.size <= Math.max(1000, met.size * FEW_APART)) {
+      return fileJoinedBy(file, milestonePartsJob, { delimiter, plan, apart }, (parts) =>
+        parts.map((part, at) => ownPart(at % 2 ? withMilestoneSteps(part, delimiter, plan, seen) : part, at === 0)).join(""));
+    }
+  }
   return fileRewrittenInPieces(file, (text) => withMilestoneSteps(text, delimiter, plan, seen, counted));
 }
 

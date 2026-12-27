@@ -1,8 +1,11 @@
 // Round NF: a helper thread of table-work.ts. The modules whose jobs it does are imported for them.
+import "./csv-activity-join";
 import "./csv-amounts";
 import "./csv-date-order";
 import "./csv-date-time";
+import "./csv-milestones";
 import "./csv-step-texts";
+import "./row-marks";
 import { helperAnswers } from "./table-jobs";
 
 const thread = globalThis as unknown as { postMessage(message: unknown, handedOver: Transferable[]): void; onmessage: ((event: MessageEvent) => void) | null };

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–ON (2026-11-05 to 2026-12-27, cloud container)
+## Review-fix loop, rounds T–OO (2026-11-05 to 2026-12-27, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,35 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round OO, the hundred-thirteenth usability round: big files that are no plain list of events open sooner and leave the page free meanwhile, and a value is no longer told as slow only because most cases have none
+(big logs/speed/memory line, on LM-C230). Frontend only.
+
+What people have is often not one row an event. Eight such files were opened as a person would: 300,000 orders with a date for each step (57 MB), a change history of 1.7 million field changes (112 MB), a year of claims in twelve monthly exports opened together (116 MB), a tracker's JSON lines (378,445 records), long texts in the rows (372 MB), times with zones, and a Redmine database as SQLite and as SQL. All opened with sensible results, but the page's own thread worked for up to 8 s before anything was sent. ON's app and the new one in Chrome with the real server, four cores, two or three runs each:
+
+| | before | now |
+|---|---|---|
+| orders with a date per step: from the click to the log sent; cases listed | 4.7 to 4.9 s; 12.8 to 14.0 s | 2.1 s; 8.8 to 9.4 s |
+| the same, page still while it is read | 14 to 18 stops of 0.4 to 0.5 s | 3 to 6 of 0.4 s |
+| twelve monthly exports: sent; cases listed | 8.4 to 9.3 s; 15.0 to 16.1 s | 4.2 to 4.6 s; 10.1 to 11.5 s |
+| the same, longest stop | 1.3 to 1.5 s | 0.5 to 0.6 s |
+| change history: from the click to the log sent; cases listed | 7.5 to 8.9 s; 13.3 to 15.3 s | 5.5 to 6.5 s; 10.7 to 13.3 s |
+| JSON lines, longest stop | 1.5 to 1.6 s | 0.4 s (as long to open) |
+
+**How.** The helper threads of round NF (`table-work.ts`) do more of it, with the same answers.
+- *A date per step* (`csv-milestones.ts`). A step that a case has at one time on several rows is written once, so the pieces of a file cannot be written without each other. A first pass finds the cases with rows in several pieces: where there are none each helper writes its pieces, where they are few (up to a tenth) the page writes only their rows, between those of the helpers (`fileJoinedBy`), else it is done as before. Cases of a single row need no comparing.
+- *Exports opened together* (`combined-log.ts`, `export-versions.ts`, `row-marks.ts`). Rows are hashed by the helpers; a piece none of whose rows is left out or changed goes on as it is. Whether a later export has the same cases further on was asked for each two of twelve files; it is asked only where two of them share a step of a case (`sameSteps`). `tablesByFile` read all files to learn that none of them is a single case; the first rows tell.
+- *Change histories* (`csv-activity-join.ts`): read once by helpers, which send the changes of the other fields as numbers; what the fields held at each change is told on the page. "2025-02-18 10:00:00" is read digit by digit.
+- *JSON lines* (`json-table.ts`): turns for the page between records, also for a list too large to be parsed whole.
+
+**Answers that differ.** "Longer or shorter cases" of a column that changes within cases and that some cases have no value of. "assignee “Felix Kovacs” on “Open”: typically 6 days, the others 2.8" stood first for the change history, and the same of every assignee: a history says who has an issue only once that changes, so only issues opened again have one there. A value is held against the cases that have one (`casesWithValue` on a step, `casesHolding` in the whole case) where the column knows several; the line says so ("the other cases with an assignee on “Open”"). Left are two assignees and a sprint that are a tenth slower.
+
+Checked: vitest 14,859 of 14,859 with LM-C230 (the tests near the change again with LM-C231, which touches other files of the page); what is sent to the server for the orders, the history, the twelve months and the JSON lines is the same byte for byte as before; 36 rounds of made-up tables (each an order list, a change history, two to four exports and JSON lines; quotes, line breaks, short rows, blank ids, odd times, three separators) are written the same by the old and the new code; the new sentences in Chrome.
+
+Tests: `usability-oo.test.ts` (alone and by helpers for each kind, the page's turns, the comparison).
+Harness: `round-oo.tgz` (README.oo; generators of the files, what is sent as hashes, old code against new).
+
+Leads for OP, biggest first: the waits between steps ("assignee “Ines Schulz” on “In Review”: typically 19 hours, the other cases 16") still have the cases without a value among the others; the change history is gone through twice more on the page for the stage each case began with (`fileWithFirstStages`, about 1.3 s) and its pieces are put together there; databases take 4 to 7 s on the page's thread before they are sent; "In short" is there 6 to 9 s after the cases of 1.7 million events. ON's leads stand: production orders 20 s until the cases are listed, Event streams' check stops the page for 1.1 to 2.2 s, the report's map 0.8 s with 87,000 variants; and OM's.
 
 Round ON, the hundred-twelfth usability round: big tables with unquoted separators open much sooner, a log of 1,500 different steps can be worked with, and Event streams take logs above a million events
 (big logs/speed/memory line, on LM-C229). C++ and frontend.

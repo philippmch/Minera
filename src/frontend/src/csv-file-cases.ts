@@ -98,6 +98,8 @@ const quoted = (value: string, delimiter: string) => value.includes(delimiter) |
 
 /** The largest tables read for this: a file a case is a small one. */
 const LARGEST = 16 << 20;
+/** The rows of each file that tell, and the text they are looked for in first. */
+const TOLD_BY = 499, HEAD_BYTES = 1 << 18;
 
 /**
  * The tables, all with the same header, each with its file's name before every row, where each file is a case; null
@@ -106,6 +108,17 @@ const LARGEST = 16 << 20;
 export async function tablesByFile(tables: readonly File[], named: readonly string[],
   columnFor: (names: readonly string[], files: { name: string; rows: string[][] }[]) => string | null = (names, files) => files.length >= FEWEST && eachFileACase(names, files) ? fileColumnName(names) : null): Promise<{ files: File[]; column: string } | null> {
   if (tables.length < 2 || tables.some((table) => table.size > LARGEST)) return null;
+  // Round OO: told by the first rows of each, before all of them are read: the months of a large log are no such files.
+  const heads: Array<{ names: string[]; rows: string[][] }> = [];
+  for (const table of tables) {
+    const headed = await headedTable(table), text = await headed.slice(0, HEAD_BYTES).text(), records = csvRecords(text, headed.size > HEAD_BYTES, TOLD_BY + 1);
+    // Long rows: all of it is read, as below.
+    if (records.length <= TOLD_BY && headed.size > HEAD_BYTES) { heads.length = 0; break; }
+    if (!records.length) return null;
+    const delimiter = delimiterForHeader(table.name, csvHeaderLine(text), records.slice(1, 21)) ?? ",";
+    heads.push({ names: csvHeaderNames(records[0], delimiter), rows: records.slice(1).map((record) => [...csvHeaderNames(record, delimiter)]) });
+  }
+  if (heads.length && (heads.some(({ names }) => names.join("\u0001") !== heads[0].names.join("\u0001")) || columnFor(heads[0].names, heads.map(({ rows }, at) => ({ name: named[at], rows }))) === null)) return null;
   const read: Array<{ records: string[]; delimiter: string; names: string[] }> = [];
   for (const table of tables) {
     const text = await (await headedTable(table)).text(), header = csvHeaderLine(text), delimiter = header ? delimiterForHeader(table.name, header, csvDataRows(text, false, 20)) ?? "," : ",";
@@ -115,7 +128,7 @@ export async function tablesByFile(tables: readonly File[], named: readonly stri
   }
   const names = read[0].names;
   if (read.some((table) => table.names.join("\u0001") !== names.join("\u0001"))) return null;
-  const column = columnFor(names, read.map((table, at) => ({ name: named[at], rows: table.records.slice(1, 500).map((record) => [...csvHeaderNames(record, table.delimiter)]) })));
+  const column = columnFor(names, read.map((table, at) => ({ name: named[at], rows: table.records.slice(1, TOLD_BY + 1).map((record) => [...csvHeaderNames(record, table.delimiter)]) })));
   if (column === null) return null;
   return { column, files: read.map(({ records, delimiter }, at) => new File([records.map((record, row) => `${quoted(row ? fileCaseName(named[at]) : column, delimiter)}${delimiter}${record}`).join("\n"), "\n"], tables[at].name, { type: tables[at].type })) };
 }

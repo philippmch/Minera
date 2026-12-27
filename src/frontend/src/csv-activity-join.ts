@@ -17,6 +17,9 @@ import { looseTimeText } from "./loose-times";
 import type { StepDurationChoice } from "./csv-step-duration";
 import { csvHeaderNames, csvRecords } from "./app-logic";
 import { fileRewrittenInPieces, forEachPieceOf, writtenTimeText } from "./csv-date-time";
+import { nextTurn } from "./slices";
+import { tableJob } from "./table-jobs";
+import { eachPieceBy, fileRewrittenBy, helped, writtenFile } from "./table-work";
 
 /** How the activity is taken from two columns, and which rows are read. */
 export interface ActivityJoin {
@@ -168,52 +171,90 @@ const field = (value: string, delimiter: string) => value.includes(delimiter) ||
  */
 export function withJoinedActivity(text: string, delimiter: string, join: ActivityJoin, history?: FieldHistory, firstRow = 0, onRows?: (next: number) => void,
   /** Round LM-C58: fields read as "field changed" (wideFields). */ wide?: ReadonlySet<string>): string {
-  const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
-  if (!records.length) return text;
-  const header = csvHeaderNames(records[0], delimiter);
-  const at = (name: string) => {
-    const index = header.indexOf(name);
-    if (index < 0) throw new Error(`The file has no "${name}" column.`);
-    return index;
-  };
-  const first = at(join.first), second = at(join.second);
-  const carried = history?.fields ?? [];
-  const only = join.only?.trim();
-  const also = new Set(only === undefined ? [] : join.also ?? []);
-  // Round LM-C58: one field read alone leaves out its field column (the same name on every row) and its new values
-  // (the activity now): both came back as columns of their own in Cases by attribute.
-  const shown = (values: string[]) => only === undefined ? values : values.filter((_, index) => index !== first && index !== second);
-  const lines = [[...shown(header), join.name, ...carried.map((item) => item.column)].map((value) => field(value, delimiter)).join(delimiter)];
-  const columns = history?.at(header);
-  let row = firstRow;
-  for (let index = 1; index < records.length; index += 1) {
-    const values = csvHeaderNames(records[index], delimiter);
-    if (values.length === 1 && values[0].trim() === "") continue;
-    const here = row++;
-    const name = (values[first] ?? "").trim();
-    if (only !== undefined && name !== only && !also.has(name)) continue;
-    const activity = only !== undefined ? name === only ? (values[second] ?? "").trim() : wide?.has(name) ? `${name} changed` : joinedActivity(name, values[second] ?? "", join.separator)
-      : wide?.has((values[first] ?? "").trim()) ? `${(values[first] ?? "").trim()} changed`
-      : joinedActivity(values[first] ?? "", values[second] ?? "", join.separator);
-    while (values.length < header.length) values.push("");
-    values.length = header.length;
-    const written = [...shown(values), activity];
-    if (history && columns && carried.length) {
-      const id = (values[columns.case] ?? "").trim();
-      written.push(...history.valuesAt(id, history.timeOf(values, columns.times), here));
-    }
-    lines.push(written.map((value) => field(value, delimiter)).join(delimiter));
-  }
-  onRows?.(row);
+  const piece = rowsOf(text, delimiter);
+  if (!piece) return text;
+  const { header, rows } = piece, carried = history?.fields.length ? history.at(header) : undefined, lines = [joinedHeader(header, delimiter, join, history?.fields)];
+  joinedRows(piece, delimiter, join, wide, (line, values, at) => {
+    lines.push(carried ? line + carriedCells(history!.valuesAt((values[carried.case] ?? "").trim(), history!.timeOf(values, carried.times), firstRow + at), delimiter) : line);
+  });
+  onRows?.(firstRow + rows.length);
   return lines.join("\n") + "\n";
 }
 
-/** The file with the joined activity column (see withJoinedActivity), rewritten in pieces; with `carry`, read twice. */
+interface Rows { header: string[]; rows: string[][] }
+/** The rows of a piece, without blank ones; null for no text. */
+function rowsOf(text: string, delimiter: string): Rows | null {
+  const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
+  if (!records.length) return null;
+  const rows: string[][] = [];
+  for (let index = 1; index < records.length; index += 1) {
+    const values = csvHeaderNames(records[index], delimiter);
+    if (values.length > 1 || values[0].trim() !== "") rows.push(values);
+  }
+  return { header: csvHeaderNames(records[0], delimiter), rows };
+}
+
+const joinedColumns = (header: readonly string[], join: ActivityJoin) => [join.first, join.second].map((name) => {
+  const index = header.indexOf(name);
+  if (index < 0) throw new Error(`The file has no "${name}" column.`);
+  return index;
+});
+// Round LM-C58: one field read alone leaves out its field column (the same name on every row) and its new values
+// (the activity now): both came back as columns of their own in Cases by attribute.
+const shownCells = (values: readonly string[], join: ActivityJoin, first: number, second: number) => join.only === undefined ? values : values.filter((_, index) => index !== first && index !== second);
+const carriedCells = (values: readonly string[], delimiter: string) => values.map((value) => delimiter + field(value, delimiter)).join("");
+
+function joinedHeader(header: readonly string[], delimiter: string, join: ActivityJoin, carried: FieldHistory["fields"] = []): string {
+  const [first, second] = joinedColumns(header, join);
+  return [...shownCells(header, join, first, second), join.name, ...carried.map((item) => item.column)].map((value) => field(value, delimiter)).join(delimiter);
+}
+
+/** Each row that stays as it is written, but for the fields carried to it: `visit` gets its cells and its place among the rows too. */
+function joinedRows({ header, rows }: Rows, delimiter: string, join: ActivityJoin, wide: ReadonlySet<string> | undefined, visit: (line: string, values: string[], at: number) => void): void {
+  const [first, second] = joinedColumns(header, join), only = join.only?.trim();
+  const also = new Set(only === undefined ? [] : join.also ?? []);
+  rows.forEach((values, at) => {
+    const name = (values[first] ?? "").trim();
+    if (only !== undefined && name !== only && !also.has(name)) return;
+    const activity = only !== undefined && name === only ? (values[second] ?? "").trim() : wide?.has(name) ? `${name} changed` : joinedActivity(name, values[second] ?? "", join.separator);
+    while (values.length < header.length) values.push("");
+    values.length = header.length;
+    visit([...shownCells(values, join, first, second), activity].map((value) => field(value, delimiter)).join(delimiter), values, at);
+  });
+}
+
+const joinedJob = tableJob("joined activity", ({ delimiter, join, wide }: { delimiter: string; join: ActivityJoin; wide?: ReadonlySet<string> }) => (piece) => withJoinedActivity(piece, delimiter, join, undefined, 0, undefined, wide));
+
+/** A piece of a change history: the changes of the other fields, and the rows that stay but for the fields carried to them: the case, time and place of each. */
+interface HistoryPiece { changes: PieceChanges; header: string; lines: string[]; ids: string[]; times: Float64Array; places: Int32Array }
+const historyJob = tableJob("change history", ({ delimiter, join, wide }: { delimiter: string; join: ActivityJoin; wide?: ReadonlySet<string> }) => (piece): HistoryPiece => {
+  const rows = rowsOf(piece, delimiter)!, history = new FieldHistory(join), changes = history.changesIn(rows), at = history.at(rows.header);
+  const lines: string[] = [], ids: string[] = [], times: number[] = [], places: number[] = [];
+  joinedRows(rows, delimiter, join, wide, (line, values, place) => { lines.push(line); ids.push((values[at.case] ?? "").trim()); times.push(history.timeOf(values, at.times)); places.push(place); });
+  return { changes, header: joinedHeader(rows.header, delimiter, join), lines, ids, times: Float64Array.from(times), places: Int32Array.from(places) };
+});
+
+/** The file with the joined activity column (see withJoinedActivity), rewritten in pieces; with `carry`, gone through twice. */
 export async function fileWithJoinedActivity(file: File, delimiter: string, join: ActivityJoin): Promise<File> {
   // Every field, or (round LM-C59) one field with others beside it: a field of many values reads as "field changed".
   const wide = join.history && (join.only === undefined || join.also?.length) ? await wideFields(file, delimiter, join) : undefined;
-  if (join.only === undefined || !join.carry) return fileRewrittenInPieces(file, (text) => withJoinedActivity(text, delimiter, join, undefined, 0, undefined, wide));
+  if (join.only === undefined || !join.carry) return fileRewrittenBy(file, joinedJob, { delimiter, join, wide });
   const history = new FieldHistory(join);
+  if (helped(file)) {
+    // Round OO: the rows are read by helpers, once. What the changes of a case come to is told here, once all are known.
+    const pieces: Array<HistoryPiece & { from: number }> = [], parts: Blob[] = [], texts: string[] = [];
+    await eachPieceBy(file, historyJob, { delimiter, join, wide }, (piece) => { pieces.push({ ...piece, from: history.rows }); history.take(piece.changes); });
+    history.settle();
+    for (const { header, lines, ids, times, places, from } of pieces) {
+      const carried = history.fields.length > 0, own = carried ? lines.map((line, at) => line + carriedCells(history.valuesAt(ids[at], times[at], from + places[at]), delimiter)) : lines;
+      if (!texts.length) own.unshift(header + carriedCells(history.fields.map(({ column }) => column), delimiter));
+      const text = own.length ? own.join("\n") + "\n" : "";
+      parts.push(new Blob([text]));
+      texts.push(text);
+      await nextTurn();
+    }
+    return writtenFile(file, file.name, parts, texts);
+  }
   await forEachPieceOf(file, (text) => history.read(text, delimiter));
   history.settle();
   let row = 0;
@@ -223,22 +264,25 @@ export async function fileWithJoinedActivity(file: File, delimiter: string, join
 /** Round LM-C58: a field with more different new values than this reads as "field changed" when every field is read. */
 export const WIDE_FIELD = 20;
 
+const wideJob = tableJob("wide fields", ({ delimiter, first, second }: { delimiter: string; first: string; second: string }) => (piece) => {
+  const { header, rows } = rowsOf(piece, delimiter) ?? { header: [], rows: [] }, fieldAt = header.indexOf(first), valueAt = header.indexOf(second), values = new Map<string, Set<string>>();
+  if (fieldAt < 0 || valueAt < 0) return values;
+  for (const row of rows) {
+    const field = (row[fieldAt] ?? "").trim();
+    if (!field) continue;
+    let seen = values.get(field);
+    if (!seen) values.set(field, seen = new Set());
+    if (seen.size <= WIDE_FIELD) seen.add((row[valueAt] ?? "").trim());
+  }
+  return values;
+});
 /** The fields of a change history with more than WIDE_FIELD different new values (the whole file read once). */
-export async function wideFields(file: File, delimiter: string, join: Pick<ActivityJoin, "first" | "second">): Promise<Set<string>> {
+export async function wideFields(file: File, delimiter: string, { first, second }: Pick<ActivityJoin, "first" | "second">): Promise<Set<string>> {
   const values = new Map<string, Set<string>>();
-  await forEachPieceOf(file, (text) => {
-    const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
-    if (!records.length) return;
-    const header = csvHeaderNames(records[0], delimiter);
-    const fieldAt = header.indexOf(join.first), valueAt = header.indexOf(join.second);
-    if (fieldAt < 0 || valueAt < 0) return;
-    for (let index = 1; index < records.length; index += 1) {
-      const row = csvHeaderNames(records[index], delimiter);
-      const field = (row[fieldAt] ?? "").trim();
-      if (!field) continue;
-      let seen = values.get(field);
-      if (!seen) values.set(field, seen = new Set());
-      if (seen.size <= WIDE_FIELD) seen.add((row[valueAt] ?? "").trim());
+  await eachPieceBy(file, wideJob, { delimiter, first, second }, (found) => {
+    for (const [field, own] of found) {
+      const seen = values.get(field);
+      if (!seen) values.set(field, own); else for (const value of own) if (seen.size <= WIDE_FIELD) seen.add(value);
     }
   });
   return new Set([...values].filter(([, seen]) => seen.size > WIDE_FIELD).map(([field]) => field));
@@ -272,6 +316,15 @@ const MONTH_FIRST_TIME = /^([a-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})(?:[ T,]+(\d{1
 const hourOf = (hour: number, half: string | undefined) => half ? hour % 12 + (/^p/i.test(half) ? 12 : 0) : hour;
 const fullYear = (text: string) => text.length === 2 ? Number(text) + (Number(text) < 70 ? 2000 : 1900) : Number(text);
 
+/** Round OO: "2025-02-18 10:00:00", as most tables write it, read digit by digit in a fraction of the time ISO_TIME takes; NaN for any other text. */
+function plainTime(text: string): number {
+  if (text.length !== 19 || text.charCodeAt(4) !== 45 || text.charCodeAt(7) !== 45 || text.charCodeAt(13) !== 58 || text.charCodeAt(16) !== 58) return Number.NaN;
+  const between = text.charCodeAt(10);
+  if (between !== 32 && between !== 84) return Number.NaN;
+  const two = (at: number) => { const a = text.charCodeAt(at) - 48, b = text.charCodeAt(at + 1) - 48; return a >= 0 && a <= 9 && b >= 0 && b <= 9 ? a * 10 + b : Number.NaN; };
+  return Date.UTC(two(0) * 100 + two(2), two(5) - 1, two(8), two(11), two(14), two(17));
+}
+
 /**
  * Round LM-C58: a change's time in ms, to order the changes of one case (a wall time read as UTC, an offset applied);
  * NaN for text it does not read.
@@ -279,6 +332,8 @@ const fullYear = (text: string) => text.length === 2 ? Number(text) + (Number(te
 export function changeTime(text: string, dayFirst = false): number {
   const value = text.trim();
   if (!value) return Number.NaN;
+  const plain = plainTime(value);
+  if (!Number.isNaN(plain)) return plain;
   let match = ISO_TIME.exec(value);
   if (match) {
     const [, y, mo, d, h, mi, s, f, zone] = match;
@@ -353,6 +408,9 @@ const CARRIED_FIELDS = 12;
 const LONG_TEXT = 60;
 
 interface FieldChange { time: number; row: number; old: string; value: string }
+/** Round OO: the changes in a piece of the file as it goes from a helper to the page: for each its row and the places of its case, field, old and new value among `texts`. */
+interface PieceChanges { header: string[]; rows: number; texts: string[]; untimed: ReadonlySet<string>; changes: Int32Array; times: Float64Array }
+const CHANGE = 5;
 
 /**
  * Round LM-C58: every change of every field of a change history, by case, to give each change of the field read
@@ -388,32 +446,47 @@ export class FieldHistory {
     return changeTime(`${date} ${time}`, carry.dayFirst);
   }
 
+  /** The rows read so far. */
+  get rows(): number { return this.row; }
+
   /** Pass one: a piece of the file (header first). */
   read(text: string, delimiter: string): void {
-    const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
-    if (!records.length) return;
-    const header = csvHeaderNames(records[0], delimiter);
-    this.header ??= header;
-    const at = this.columns(header);
-    if (at.field < 0 || at.value < 0 || at.case < 0 || at.times.some((index) => index < 0)) return;
-    for (let index = 1; index < records.length; index += 1) {
-      const values = csvHeaderNames(records[index], delimiter);
-      if (values.length === 1 && values[0].trim() === "") continue;
-      const row = this.row++;
+    const rows = rowsOf(text, delimiter);
+    if (rows) this.take(this.changesIn(rows));
+  }
+
+  /** What a piece says of the other fields, and of the cases some of whose times do not read. */
+  changesIn({ header, rows }: Rows): PieceChanges {
+    const at = this.columns(header), texts: string[] = [], known = new Map<string, number>(), changes: number[] = [], times: number[] = [], untimed = new Set<string>();
+    const found = { header, rows: rows.length, texts, untimed, changes: new Int32Array(0), times: new Float64Array(0) };
+    if (at.field < 0 || at.value < 0 || at.case < 0 || at.times.some((index) => index < 0)) return { ...found, rows: 0 };
+    const place = (text: string) => { let own = known.get(text); if (own === undefined) { known.set(text, own = texts.length); texts.push(text); } return own; };
+    rows.forEach((values, row) => {
       const id = (values[at.case] ?? "").trim(), field = (values[at.field] ?? "").trim();
       const time = this.timeOf(values, at.times);
-      if (Number.isNaN(time)) this.untimed.add(id);
-      if (!field || field === this.join.only) continue;
-      const value = (values[at.value] ?? "").trim();
+      if (Number.isNaN(time)) untimed.add(id);
+      if (!field || field === this.join.only) return;
+      changes.push(row, place(id), place(field), place(at.old >= 0 ? (values[at.old] ?? "").trim() : ""), place((values[at.value] ?? "").trim()));
+      times.push(time);
+    });
+    return { ...found, changes: Int32Array.from(changes), times: Float64Array.from(times) };
+  }
+
+  /** Adds what was found in the next piece. */
+  take({ header, rows, texts, untimed, changes, times }: PieceChanges): void {
+    this.header ??= header;
+    for (const id of untimed) this.untimed.add(id);
+    for (let at = 0, change = 0; at < changes.length; at += CHANGE, change++) {
+      const id = texts[changes[at + 1]], field = texts[changes[at + 2]], value = texts[changes[at + 4]];
       let byField = this.changes.get(id);
       if (!byField) this.changes.set(id, byField = new Map());
       let list = byField.get(field);
       if (!list) byField.set(field, list = []);
-      list.push({ time, row, old: at.old >= 0 ? (values[at.old] ?? "").trim() : "", value });
-      const total = this.totals.get(field) ?? { rows: 0, length: 0 };
-      total.rows += 1; total.length += value.length;
-      this.totals.set(field, total);
+      list.push({ time: times[change], row: this.row + changes[at], old: texts[changes[at + 3]], value });
+      const total = this.totals.get(field);
+      if (total) { total.rows += 1; total.length += value.length; } else this.totals.set(field, { rows: 1, length: value.length });
     }
+    this.row += rows;
   }
 
   /** After pass one: each case's changes in time order (file order for an untimed case), and the fields carried. */

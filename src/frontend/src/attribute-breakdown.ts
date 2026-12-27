@@ -2656,20 +2656,23 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
         base = inOrder(merged);
       }
     }
+    // Round OO: nor of one that changes within cases and that some have no value of (an assignee in a change history, there once it was changed).
+    if (!alone && base === all && entry.level === "event" && !entry.perCase && !entry.list && entry.cases < traces.length && entry.values.filter((row) => !saysNothing(row.value)).length > 1) base = yield* casesHolding(traces, entry.key, durationsOf);
     for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, rowDurations.get(row), row, base, `with ${withArticle(entry.key)}`);
   }
   // Each step of a column that changes within cases (which team did Approve), in one pass over the events.
   const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period && !entry.list).map((entry) => entry.key));
-  const { byKey, withStep } = yield* stepDurations(traces, varying, measure);
+  const counted = yield* stepDurations(traces, varying, measure), valuedOnly = yield* casesWithValue(traces, counted, durationsOf), { byKey, withStep } = counted;
   for (const [key, bySteps] of byKey) for (const [step, values] of bySteps) {
     yield;
     if (values.size > BREAKDOWN_VALUES * 4) continue;
     const name = activities[step] ?? `step ${step + 1}`;
     // Round LM-C21: against the other cases with the step (all of them when every case has it).
     const stepCases = withStep.get(step);
-    const base = stepCases && stepCases.length < all.length ? ascending(stepCases) : all;
+    // Round OO: and with a value of the column there, where only some have one.
+    const valued = valuedOnly.get(key)?.get(step), base = valued ?? (stepCases && stepCases.length < all.length ? ascending(stepCases) : all);
     for (const [value, durations] of [...values].sort((a, b) => b[1].length - a[1].length).slice(0, BREAKDOWN_VALUES)) {
-      consider(key, "event", step, `${key} “${value}” on “${name}”`, value, ascending(durations), stepRow(value, durations.length), base, `with “${name}”`);
+      consider(key, "event", step, `${key} “${value}” on “${name}”`, value, ascending(durations), stepRow(value, durations.length), base, `with ${valued ? `${withArticle(key)} on ` : ""}“${name}”`);
     }
   }
   // Round LM-C186: a case of a single step takes no time, and one side being mostly of those says how far its cases get, not how
@@ -3256,6 +3259,52 @@ function* stepDurations(traces: readonly Trace[], keys: ReadonlySet<string>, mea
     }
   } });
   return { byKey: result, withStep };
+}
+
+/**
+ * Round OO: the durations, in order, of the cases that have a value of a column on a step, by column and step, where others
+ * come to the step without one. A change history says who an issue was assigned to only once that was changed, so at the
+ * first "Open" none has an assignee: "assignee “Felix Kovacs” on “Open”: 6 days, the others 2.8" was told of every
+ * assignee, as only issues opened again have one there. Not of a column of one value: the others are those without.
+ */
+function* casesWithValue(traces: readonly Trace[], { byKey, withStep }: StepDurations, durations: readonly (number | null)[]): Slices<Map<string, Map<number, Float64Array>>> {
+  const asked = new Map<string, Map<number, { list: ReturnType<typeof numberList>; last: number }>>();
+  for (const [key, bySteps] of byKey) for (const [step, values] of bySteps) {
+    if (values.size > BREAKDOWN_VALUES * 4) continue;
+    let telling = 0, held = 0;
+    for (const [value, own] of values) if (!saysNothing(value)) { telling++; held += own.length; }
+    if (telling < 2 || held >= (withStep.get(step)?.length ?? 0)) continue;
+    let steps = asked.get(key);
+    if (!steps) asked.set(key, steps = new Map());
+    steps.set(step, { list: numberList(), last: -1 });
+  }
+  const found = new Map<string, Map<number, Float64Array>>();
+  for (const [key, steps] of asked) {
+    yield;
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+      const took = durations[index];
+      if (took === null) continue;
+      for (const event of traces[index].events) {
+        const at = steps.get(event.activity);
+        if (!at || at.last === index || saysNothing(cellAt(event, key) ?? "")) continue;
+        at.last = index;
+        at.list.push(took);
+      }
+    } });
+    found.set(key, new Map([...steps].map(([step, { list }]) => [step, inOrder(list.all())])));
+  }
+  return found;
+}
+
+/** Round OO: the durations, in order, of the cases that have a value of the column at any of their events. */
+function* casesHolding(traces: readonly Trace[], key: string, durations: readonly (number | null)[]): Slices<Float64Array> {
+  const list = numberList();
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+    const took = durations[index];
+    if (took === null) continue;
+    for (const event of traces[index].events) if (!saysNothing(cellAt(event, key) ?? "")) { list.push(took); break; }
+  } });
+  return inOrder(list.all());
 }
 
 const withAlso = (item: { label: string; also?: string[] }) => item.also ? `${item.label} (also ${item.also.join(", ")})` : item.label;

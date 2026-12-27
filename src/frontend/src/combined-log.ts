@@ -6,7 +6,6 @@
 // runs across files becomes one case.
 import { saysWhatRowsAre } from "./code-lists";
 import { csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, csvDataRows, suggestCsvColumns } from "./app-logic";
-import { completeRecordsEnd } from "./csv-date-time";
 import { withNumberedColumns } from "./csv-headerless";
 import { withoutPreamble } from "./csv-preamble";
 import { closingOf, markClosing, withoutClosing } from "./csv-closing";
@@ -16,14 +15,17 @@ import { LOOKUP_LIMIT, headedTable, joinedTableFile, markOwnColumns, namesTheKey
 import { fileWithNumberedSteps, keepNumberedSteps } from "./csv-numbered-steps";
 import { fileWithStepsDown, keepStepsAcross } from "./csv-across";
 import { fileWithFilledDown, filledDownColumns, keepFilledDown } from "./csv-filled-down";
-import { gunzipFile, openableLogFile } from "./opened-log-file";
+import { keepText } from "./file-text";
+import { gunzipFile, markUtf8, openableLogFile } from "./opened-log-file";
 import { isHl7Name } from "./hl7-log";
 import { isMailName, joinedMails } from "./message-lines";
 import { isJsonPartName, joinedJsonParts, pathOf } from "./json-parts";
 import { nameJsonSource } from "./json-table";
 import { fileCaseName, fileCasesText, fileColumnName, markFileCases, ownParts, tablesByFile } from "./csv-file-cases";
 import { keepSheetLayout, markSheetLayout, periodName, sheetLayoutText, stepTab, tabColumn } from "./sheet-layout";
-import { rowHash } from "./row-hash";
+import { rowHash, RowHashes } from "./row-hash";
+import { rowsJob } from "./row-marks";
+import { eachPieceBy } from "./table-work";
 import { withElements } from "./xes-text";
 import { xmlEscape, xmlUnescape } from "./xes-starts";
 import { isProgramLogName, joinedProgramLogs } from "./program-log";
@@ -328,7 +330,7 @@ function filesColumn(given: readonly File[], read: readonly ExportPart[]): { col
 
 /** `whole`: each file holds cases of the process, not a case, or a step, of its own; `named`: its name may say more of them. */
 async function combinedTables(given: readonly File[], opened: readonly File[], name: string, signal?: AbortSignal, whole = true, named = whole): Promise<File> {
-  const parts: string[] = [], seen = new Set<number>(), info: CombinedLog = {files: [], duplicates: 0, joinedCases: 0, kind: "table"};
+  const parts: BlobPart[] = [], texts: string[] = [], seen = new RowHashes(), info: CombinedLog = {files: [], duplicates: 0, joinedCases: 0, kind: "table"};
   // Round LM-C87: a row of a file with more or fewer columns is the same row where the columns both have say so.
   const shared = new Map<number, number>();
   let first: {name: string; header: string; names: string[]} | null = null;
@@ -340,7 +342,7 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
     if (preamble) { file = preamble.file; sample = await file.slice(0, 1 << 16).text(); }
     const header = csvHeaderLine(sample).replace(/\s+$/, "");
     const names = headerNames(given[index].name, header, sample);
-    if (!first) { first = {name: given[index].name, header, names}; parts.push(header, "\n"); }
+    if (!first) first = {name: given[index].name, header, names};
     else if (header !== first.header) throw new Error(columnsDiffer(first, {name: given[index].name, names}));
     const rows = csvDataRows(sample, file.size > 1 << 16), delimiter = delimiterForHeader(given[index].name, header, rows) ?? ",";
     read.push({file, names, delimiter, rows: rows.map(row => csvHeaderNames(row, delimiter)), lacks: partColumns(opened[index])?.lacks});
@@ -351,11 +353,13 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
   if (versions) info.versions = versions.cases;
   if (versions?.fill.some(rows => rows.size)) info.filled = true;
   const from = named && !versions ? filesColumn(given, read) : null, width = read[0].names.length;
-  if (from) parts[0] = `${read[0].names.map(name => cell(name, read[0].delimiter)).join(read[0].delimiter)}${read[0].delimiter}${cell(from.column, read[0].delimiter)}`;
+  const put = (text: string) => { if (text) { parts.push(new Blob([text])); texts.push(text); } };
+  put(`${from ? `${read[0].names.map(name => cell(name, read[0].delimiter)).join(read[0].delimiter)}${read[0].delimiter}${cell(from.column, read[0].delimiter)}` : first!.header}\n`);
+  const all = read.reduce((sum, {file}) => sum + file.size, 0);
   for (let index = 0; index < opened.length; index += 1) {
     const {file, delimiter} = read[index], drop = versions?.drop[index], fill = versions?.fill[index];
     // Only rows an earlier file held are left out: a file's own repeated rows are its data.
-    let rows = 0, skippedHeader = false, carry = "";
+    let rows = 0;
     const own: number[] = [], columns = partColumns(opened[index]), ownShared: number[] = [];
     // A row that ends early, or has separators to spare, still has its file under the file's name.
     const wide = (record: string) => {
@@ -363,13 +367,19 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
       const values = csvHeaderNames(record, delimiter);
       return Array.from({length: Math.max(width, 1)}, (_, at) => cell(values[at] ?? "", delimiter)).join(delimiter);
     };
-    const take = (text: string) => {
+    await eachPieceBy(file, rowsJob, null, ({text, hashes}) => {
+      signal?.throwIfAborted();
+      // Nothing of the piece is left out or written anew: it goes on as it is.
+      if (!columns && !from && !drop?.size && !fill?.size && !hashes.some(hash => seen.has(hash))) {
+        rows += hashes.length;
+        for (const hash of hashes) own.push(hash);
+        put(text);
+        return;
+      }
       const kept: string[] = [];
-      for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY)) {
-        if (!skippedHeader) { skippedHeader = true; continue; }
-        rows += 1;
-        if (drop?.has(rows - 1)) continue;
-        const hash = rowHash(record);
+      for (const [at, record] of csvRecords(text, false, Number.POSITIVE_INFINITY).entries()) {
+        const row = rows++, hash = hashes[at];
+        if (drop?.has(row)) continue;
         if (seen.has(hash)) { info.duplicates += 1; continue; }
         if (columns) {
           const values = csvHeaderNames(record, columns.delimiter), common = rowHash(columns.common.map(at => values[at] ?? "").join("\u0001")), set = shared.get(common);
@@ -377,7 +387,7 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
           ownShared.push(common);
         }
         own.push(hash);
-        const cells = fill?.get(rows - 1);
+        const cells = fill?.get(row);
         if (from) { kept.push(`${wide(record)}${delimiter}${cell(from.names[index], delimiter)}`); continue; }
         if (!cells) { kept.push(record); continue; }
         // Round LM-C154: what only an earlier export says of the case, in a column this one no longer has.
@@ -385,26 +395,15 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
         for (const [at, text] of cells) { while (values.length <= at) values.push(""); values[at] = text; }
         kept.push(values.map(value => cell(value, delimiter)).join(delimiter));
       }
-      if (kept.length) parts.push(kept.join("\n"), "\n");
-    };
-    const reader = file.stream().pipeThrough(new TextDecoderStream()).getReader();
-    for (;;) {
-      const {done, value} = await reader.read();
-      if (done) break;
-      signal?.throwIfAborted();
-      carry += value;
-      if (carry.length < 1 << 22) continue;
-      const end = completeRecordsEnd(carry);
-      if (!end) continue;
-      take(carry.slice(0, end));
-      carry = carry.slice(end);
-    }
-    take(carry);
-    for (const hash of own) seen.add(hash);
+      if (kept.length) put(`${kept.join("\n")}\n`);
+    }, all);
+    // No file comes after the last one.
+    if (index < opened.length - 1) for (const hash of own) seen.add(hash);
     for (const hash of ownShared) shared.set(hash, columns!.set);
     info.files.push({name: given[index].name, rows});
   }
-  const result = new File(parts, name, {type: name.endsWith(".tsv") ? "text/tab-separated-values" : "text/csv"});
+  const result = markUtf8(new File(parts, name, {type: name.endsWith(".tsv") ? "text/tab-separated-values" : "text/csv"}));
+  keepText(result, texts);
   combined.set(result, info);
   if (from) markSheetLayout(result, {beside: [], tabs: {column: from.column, names: from.names, files: true}});
   markClosing(result, opened.flatMap(closingOf));

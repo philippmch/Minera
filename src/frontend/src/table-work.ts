@@ -47,14 +47,17 @@ function letGo(): void {
   for (const { thread, asked } of ended) { thread.terminate(); for (const answer of asked.values()) answer(undefined); }
 }
 
+/** Whether helpers will read the file: a second pass that only tells how to share the work is worth it then. `all`: how much there is to read, of a file that is one of several. */
+export const helped = (file: Blob, all = file.size): boolean => start !== null && Math.min(MOST_HELPERS, cores - 1) > 1 && all >= fewest;
+
 /** The helpers for a file, started where there are none; none for a small file or where they would only take turns with the page. */
-function hired(file: Blob): readonly Helper[] {
+function hired(file: Blob, all?: number): readonly Helper[] {
+  if (!helped(file, all)) return [];
   const count = Math.min(MOST_HELPERS, cores - 1);
-  if (!start || count < 2 || file.size < fewest) return [];
   clearTimeout(idle);
   try {
     while (helpers.length < count) {
-      const thread = start(), helper: Helper = { thread, asked: new Map() };
+      const thread = start!(), helper: Helper = { thread, asked: new Map() };
       thread.onmessage = ({ data }: MessageEvent) => {
         const { pass, at, answer } = data as Answered, key = `${pass}/${at}`, take = helper.asked.get(key);
         helper.asked.delete(key);
@@ -74,10 +77,10 @@ function hired(file: Blob): readonly Helper[] {
 }
 
 /** Hands every piece to `begin`'s job and the answers to `take`, in the file's order; `take` ends the pass by answering false. */
-async function answersOf<Plan, Answer>(file: File, job: TableJob<Plan, Answer>, plan: Plan, writes: boolean, take: (answer: { value: Answer } | Written, at: number) => unknown): Promise<void> {
+async function answersOf<Plan, Answer>(file: File, job: TableJob<Plan, Answer>, plan: Plan, writes: boolean, take: (answer: { value: Answer } | Written, at: number) => unknown, all?: number): Promise<void> {
   let own: ((piece: string) => Answer) | undefined;
   const here = (piece: string) => (own ??= job.begin(plan))(piece);
-  const crew = hired(file);
+  const crew = hired(file, all);
   if (!crew.length) { let at = 0; await forEachPieceOf(file, (piece) => take({ value: here(piece) }, at++)); return; }
   const pass = ++passes, asked: { piece: string; answer: Promise<Answered["answer"]> }[] = [];
   let handed = 0, taken = 0, goes = true;
@@ -108,9 +111,9 @@ async function answersOf<Plan, Answer>(file: File, job: TableJob<Plan, Answer>, 
   }
 }
 
-/** What `job` finds in each piece of the file, in order; `take` ends the pass by answering false. */
-export const eachPieceBy = <Plan, Answer>(file: File, job: TableJob<Plan, Answer>, plan: Plan, take: (answer: Answer) => unknown): Promise<void> =>
-  answersOf(file, job, plan, false, (answer) => take((answer as { value: Answer }).value));
+/** What `job` finds in each piece of the file, in order; `take` ends the pass by answering false. `all` as for `helped`. */
+export const eachPieceBy = <Plan, Answer>(file: File, job: TableJob<Plan, Answer>, plan: Plan, take: (answer: Answer) => unknown, all?: number): Promise<void> =>
+  answersOf(file, job, plan, false, (answer) => take((answer as { value: Answer }).value), all);
 
 /** The file as `job` writes each of its pieces; the header it writes is kept once (as fileRewrittenInPieces does). */
 export async function fileRewrittenBy<Plan>(file: File, job: TableJob<Plan, string>, plan: Plan, name = file.name): Promise<File> {
@@ -120,6 +123,22 @@ export async function fileRewrittenBy<Plan>(file: File, job: TableJob<Plan, stri
     parts.push(new Blob(["bytes" in answer ? answer.bytes : text]));
     texts.push(text);
   });
+  return writtenFile(file, name, parts, texts);
+}
+
+/** Round OO: the file as the page puts together (`join`) what `job` finds in each of its pieces, each under the header. */
+export async function fileJoinedBy<Plan, Answer>(file: File, job: TableJob<Plan, Answer>, plan: Plan, join: (answer: Answer) => string, name = file.name): Promise<File> {
+  const parts: Blob[] = [], texts: string[] = [];
+  await eachPieceBy(file, job, plan, (answer) => {
+    const text = ownPart(join(answer), !texts.length);
+    parts.push(new Blob([text]));
+    texts.push(text);
+  });
+  return writtenFile(file, name, parts, texts);
+}
+
+/** The file made of `file`'s rewritten parts; their text is kept for whoever reads it next. */
+export function writtenFile(file: File, name: string, parts: Blob[], texts: string[]): File {
   const result = markUtf8(new File(parts, name, { type: file.type || "text/csv", lastModified: file.lastModified }));
   keepText(result, texts);
   return result;
