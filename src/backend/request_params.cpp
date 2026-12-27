@@ -1056,6 +1056,101 @@ std::vector<std::int64_t> take_days_off(std::string& value, std::string_view nam
   return days;
 }
 
+// The rows of case_conditions_json (see parse_mine_params).
+std::vector<std::vector<CaseCondition>> parse_case_conditions_json(std::string_view text) {
+  constexpr const char* kName = "case_conditions_json";
+  const auto refuse = [&](const std::string& why) { return std::invalid_argument(std::string(kName) + ": " + why); };
+  std::vector<std::vector<std::string>> rows;
+  try {
+    rows = parse_admitted_variants_json(text);
+  } catch (const std::invalid_argument&) {
+    throw refuse("expected a JSON array of [group, \"is\" or \"not\", kind, ...] arrays");
+  }
+  using Kind = CaseCondition::Kind;
+  std::vector<std::vector<CaseCondition>> groups;
+  std::string group;
+  for (const auto& row : rows) {
+    if (row.size() < 4 || (row[1] != "is" && row[1] != "not"))
+      throw refuse("a condition is [group, \"is\" or \"not\", kind, ...]");
+    const auto& kind = row[2];
+    const auto at = [&](std::size_t index) { return index < row.size() ? row[index] : std::string(); };
+    const auto most = [&](std::size_t size) {
+      if (row.size() > size) throw refuse("too many entries for \"" + kind + "\"");
+    };
+    const auto bound = [&](std::size_t index) -> std::optional<double> {
+      const auto written = trim_text(at(index));
+      if (written.empty()) return std::nullopt;
+      return parse_finite_double(written, kName);
+    };
+    const auto slots = [&](std::size_t index, CaseCondition& condition) {
+      auto written = trim_text(at(index));
+      if (written.empty()) return;
+      condition.working_days_off = take_days_off(written, kName);
+      for (const auto& slot : parse_business_hour_slots(written, kName))
+        condition.working_slots.emplace_back(slot.start_seconds, slot.end_seconds);
+    };
+    CaseCondition condition;
+    condition.negated = row[1] == "not";
+    if (kind == "step") {
+      most(6);
+      condition.kind = Kind::step;
+      condition.step = at(3);
+      condition.min = bound(4);
+      condition.max = bound(5);
+    } else if (kind == "value" || kind == "text" || kind == "blank") {
+      condition.kind = kind == "value" ? Kind::value : kind == "text" ? Kind::text : Kind::blank;
+      if (kind != "value") most(kind == "text" ? 6 : 5);
+      condition.key = at(3);
+      condition.step = at(4);
+      if (row.size() > 5) condition.values.assign(row.begin() + 5, row.end());
+    } else if (kind == "number") {
+      most(7);
+      condition.kind = Kind::number;
+      condition.key = at(3);
+      condition.step = at(4);
+      condition.min = bound(5);
+      condition.max = bound(6);
+    } else if (kind == "duration") {
+      most(8);
+      condition.kind = Kind::duration;
+      condition.min = bound(3);
+      condition.max = bound(4);
+      slots(5, condition);
+      condition.key = at(6);
+      condition.start_day_first = at(7) == "true";
+    } else if (kind == "span") {
+      most(8);
+      condition.kind = Kind::span;
+      condition.step = at(3);
+      condition.other = at(4);
+      condition.min = bound(5);
+      condition.max = bound(6);
+      slots(7, condition);
+    } else if (kind == "first" || kind == "last") {
+      condition.kind = kind == "first" ? Kind::first : Kind::last;
+      condition.values.assign(row.begin() + 3, row.end());
+    } else if (kind == "follows") {
+      most(6);
+      condition.kind = Kind::follows;
+      condition.step = at(3);
+      condition.other = at(4);
+      if (at(5) != "directly" && at(5) != "later") throw refuse("\"follows\" takes directly or later");
+      condition.directly = at(5) == "directly";
+    } else {
+      throw refuse("unknown kind of condition \"" + kind + "\"");
+    }
+    try {
+      (void)case_condition_test(condition);
+    } catch (const std::invalid_argument& error) {
+      throw refuse(error.what());
+    }
+    if (groups.empty() || row[0] != group) groups.emplace_back();
+    group = row[0];
+    groups.back().push_back(std::move(condition));
+  }
+  return groups;
+}
+
 std::uint64_t parse_strict_u64(std::string_view value, std::string_view name) {
   std::uint64_t parsed = 0;
   const auto result = std::from_chars(value.data(), value.data() + value.size(), parsed);
@@ -2691,6 +2786,20 @@ MineParams parse_mine_params(const FieldLookup& field,
       values.assign(std::make_move_iterator(row.begin() + 3), std::make_move_iterator(row.end()));
       params.filter.attribute_conditions.push_back(std::move(condition));
     }
+  }
+  // Round LM-C233: conditions on whole cases in groups, each as [group, "is" or
+  // "not", kind, ...] with what its kind takes; the conditions of a group stand
+  // together, and one of them has to be met:
+  //   ["1","is","step","Approve","2",""]            done at least twice
+  //   ["1","is","value","Region","","Nord","West"]  (column, step or "", values)
+  //   ["2","is","text","Note","","refund"], ["2","is","blank","Order no",""]
+  //   ["2","is","number","Amount","","10000",""]    (column, step, from, to)
+  //   ["3","is","duration","864000","","slots","start column","day first"]
+  //   ["3","is","span","Triage","Resolved","86400","","slots"]
+  //   ["4","not","first","Phone call"], ["4","is","last","Paid","Closed"]
+  //   ["5","is","follows","Paid","Sent","directly" or "later"]
+  if (const auto value = trim_text(field("case_conditions_json")); !value.empty()) {
+    params.filter.case_conditions = parse_case_conditions_json(value);
   }
   // Round LM-C56: the time from one step to another ("Triage to Resolved
   // over 2 days"), kept or left out; bounds in seconds, working time with

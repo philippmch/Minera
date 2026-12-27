@@ -19,6 +19,7 @@ import { eventsIn, firstStamp, leanLog, LeanTrace, stepsIn, tellTexts, testedOnc
 import { timeLike, wallInputText, wallInputWithOffset, type LogClock } from "./log-clock";
 import { wallClockMs } from "./sheet-export";
 import type { FilterOptions } from "./api";
+import { JUST_BESIDE, type CaseCondition } from "./case-conditions";
 
 export type QueryColumn =
   | { kind: "case-id" } | { kind: "activity" } | { kind: "resource" } | { kind: "duration" } | { kind: "events" }
@@ -611,17 +612,71 @@ function columnLevel(key: string, traces: readonly Trace[]): "case" | "event" | 
   return onCase ? "case" : onEvent ? "event" : null;
 }
 
+/** Whether the server reads the values of a column as the numbers they are here ("1.234,50" is one here only). */
+function sameNumbers(column: QueryColumn, context: SearchFilterContext): boolean {
+  let same = true, any = false;
+  tellValues(context.traces, column, (value) => {
+    if (!same || !value?.trim()) return;
+    const here = queryNumber(value), there = Number(value);
+    if (here === null ? Number.isFinite(there) : here !== there) same = false;
+    any ||= here !== null;
+  });
+  return same && any;
+}
+
+/**
+ * Round LM-C233: a term as a condition of its own ("Amount > 1000", a word in a column of texts, several terms left out
+ * at once), for what the other filters cannot say; null for one that no condition says. `negate`: the cases it finds go.
+ */
+function termCondition(term: QueryTerm, negate: boolean, context: SearchFilterContext): CaseCondition | null {
+  if (term.kind !== "column") return null;
+  const { column, op } = term, not = negate !== (op === "!="), side = not ? { not: true } : {};
+  if (column.kind === "duration") {
+    if (context.working || term.number === null || term.number < 0 || op === "!=") return null;
+    return { kind: "duration", ...side, ...(op === "<" || op === "<=" ? { max: term.number } : { min: term.number }) };
+  }
+  if (column.kind === "between") {
+    const from = stepNumber(context.activities, column.from), to = stepNumber(context.activities, column.to);
+    if (context.working || from < 0 || to < 0 || term.number === null || term.number < 0 || op === "!=" || (op === "<" && term.number === 0)) return null;
+    const bound = op === "<" ? { max: term.number - 0.001 } : op === "<=" ? { max: term.number } : { min: op === ">" ? term.number + 0.001 : term.number };
+    return { kind: "span", ...side, step: context.activities[from], other: context.activities[to], ...bound };
+  }
+  if (column.kind !== "attribute" && column.kind !== "activity" && column.kind !== "resource") return null;
+  let key = "org:resource";
+  if (column.kind === "attribute") {
+    const level = columnLevel(column.key, context.traces);
+    if (level === null || level === "both") return null;
+    key = level === "case" ? `case:${column.key}` : column.key;
+  }
+  if (op === ":" || op === "=" || op === "!=") {
+    if (!term.whole && (op === "!=" || term.number !== null)) return null;
+    const lower = term.value.toLowerCase(), values = term.whole ? spellings(column, lower, context) : containing(column, lower, context);
+    if (!values.length) return null;
+    if (column.kind === "activity") return values.length === 1 ? { kind: "step", ...side, step: values[0] } : null;
+    return values.length <= PART_VALUES ? { kind: "value", ...side, key, values } : { kind: "text", ...side, key, values: [term.value] };
+  }
+  if (column.kind !== "attribute" || term.number === null || !sameNumbers(column, context)) return null;
+  const bound = op === ">" ? { min: term.number + JUST_BESIDE } : op === ">=" ? { min: term.number } : op === "<" ? { max: term.number - JUST_BESIDE } : { max: term.number };
+  return { kind: "number", ...side, key, ...bound };
+}
+
 const FLIPPED: Partial<Record<QueryOp, QueryOp>> = { ">": "<=", ">=": "<", "<": ">=", "<=": ">", ":": "<", "=": "<" };
 
 /**
  * The filters (on top of `applied`) that keep (or leave out) the cases a search finds, when every term of it is one
- * the filters say themselves; null when the cases must go by id. Leave out takes one term only (leaving out cases
- * that meet two terms at once is no single filter).
+ * the filters say themselves; null when the cases must go by id.
  */
 export function searchFilters(applied: FilterOptions | null | undefined, parsed: ParsedCaseQuery, keep: boolean, context: SearchFilterContext): FilterOptions | null {
   const { terms } = parsed;
-  if (!terms.length || parsed.unknown.length || (!keep && terms.length !== 1)) return null;
+  if (!terms.length || parsed.unknown.length) return null;
   const out: FilterOptions = { ...(applied ?? {}) };
+  const alsoKept = (line: (CaseCondition | null)[]): boolean => {
+    if (line.includes(null)) return false;
+    out.caseConditions = [...out.caseConditions ?? [], line as CaseCondition[]];
+    return true;
+  };
+  // Round LM-C233: without the cases that meet all of several terms stay those that fail one of them.
+  if (!keep && terms.length !== 1) return alsoKept(terms.map((term) => termCondition(term, !term.not, context))) ? out : null;
   let attributeFree = !out.attributeKey && !out.keepAttributeValues?.length && !out.removeAttributeValues?.length;
   let caseFree = !out.caseAttributeKey && !out.keepCaseAttributeValues?.length && !out.removeCaseAttributeValues?.length;
   const durationFree = out.caseDurationMin === undefined && out.caseDurationMax === undefined && !out.caseDurationWorkingSlots;
@@ -638,12 +693,19 @@ export function searchFilters(applied: FilterOptions | null | undefined, parsed:
     // The cases the term finds are left out, or the term itself says "not".
     const negate = term.not !== !keep;
     if (kind === "attribute" || kind === "activity" || kind === "resource") {
-      if (term.op !== ":" && term.op !== "=" && term.op !== "!=") return null;
+      if (term.op !== ":" && term.op !== "=" && term.op !== "!=") {
+        if (!alsoKept([termCondition(term, negate, context)])) return null;
+        continue;
+      }
       // Round LM-C57: a part of a value ("Category: wi", "Priority: p") is the values holding it, each named in the
       // filter ("Wi-Fi"; "P1", "P2", "P3", "P4"), as long as they are few enough to read.
       if (!term.whole && (term.op === "!=" || term.number !== null)) return null;
       const values = term.whole ? spellings(term.column, term.value.toLowerCase(), context) : containing(term.column, term.value.toLowerCase(), context);
-      if (!values.length || values.length > PART_VALUES) return null;
+      if (!values.length) return null;
+      if (values.length > PART_VALUES) {
+        if (!alsoKept([termCondition(term, negate, context)])) return null;
+        continue;
+      }
       // Keep the cases with the value, or leave them out.
       const withValue = (term.op !== "!=") !== negate;
       let level: "case" | "event";

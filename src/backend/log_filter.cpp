@@ -426,6 +426,77 @@ bool meets_conditions(const Trace& trace, const std::vector<AttributeMatcher>& c
   return true;
 }
 
+// Round LM-C233: the letters of the Latin, Greek and Cyrillic alphabets in
+// lower case, for texts looked for whatever the case of their letters.
+std::string lower_text(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (std::size_t at = 0; at < text.size(); ++at) {
+    const auto lead = static_cast<unsigned char>(text[at]);
+    if (lead < 0x80) {
+      out += lead >= 'A' && lead <= 'Z' ? static_cast<char>(lead + ('a' - 'A')) : text[at];
+      continue;
+    }
+    if (lead < 0xC3 || lead > 0xD4 || at + 1 >= text.size() ||
+        (static_cast<unsigned char>(text[at + 1]) & 0xC0) != 0x80) {
+      out += text[at];
+      continue;
+    }
+    unsigned code = (lead & 0x1Fu) << 6 | (static_cast<unsigned char>(text[++at]) & 0x3Fu);
+    if ((code >= 0xC0 && code <= 0xDE && code != 0xD7) || (code >= 0x391 && code <= 0x3A9) ||
+        (code >= 0x410 && code <= 0x42F)) {
+      code += 0x20;
+    } else if (code >= 0x400 && code <= 0x40F) {
+      code += 0x50;
+    } else if (code >= 0x100 && code <= 0x17F && code != 0x130 && code != 0x131 && code != 0x178) {
+      // Pairs of a capital and its small letter, the capital first.
+      const bool odd_first = (code >= 0x139 && code <= 0x148) || (code >= 0x179 && code <= 0x17E);
+      if (code != 0x138 && code != 0x149 && code != 0x17F && (code % 2 == 1) == odd_first) ++code;
+    }
+    out += static_cast<char>(0xC0u | code >> 6);
+    out += static_cast<char>(0x80u | (code & 0x3Fu));
+  }
+  return out;
+}
+
+// How often a case does a step. Where its events tell of a start and a
+// completion the completions are the times it was done, else the starts.
+std::size_t times_done(const Trace& trace, const std::string& step) {
+  std::size_t all = 0, completed = 0, started = 0;
+  for (const auto& event : trace.events) {
+    if (event.activity != step) continue;
+    ++all;
+    if (event.lifecycle.empty()) continue;
+    const auto lifecycle = lower_text(event.lifecycle);
+    if (lifecycle == "complete") ++completed;
+    else if (lifecycle == "start") ++started;
+  }
+  return completed ? completed : started ? started : all;
+}
+
+bool within_bounds(double value, const std::optional<double>& min, const std::optional<double>& max) {
+  return (!min || value >= *min) && (!max || value <= *max);
+}
+
+std::vector<std::vector<std::function<bool(const Trace&)>>> case_condition_tests(
+    const std::vector<std::vector<CaseCondition>>& groups) {
+  std::vector<std::vector<std::function<bool(const Trace&)>>> tests;
+  tests.reserve(groups.size());
+  for (const auto& group : groups) {
+    if (group.empty()) throw std::invalid_argument("case conditions: a group needs a condition");
+    auto& row = tests.emplace_back();
+    for (const auto& condition : group) row.push_back(case_condition_test(condition));
+  }
+  return tests;
+}
+
+bool meets_case_conditions(const Trace& trace,
+                           const std::vector<std::vector<std::function<bool(const Trace&)>>>& groups) {
+  return std::all_of(groups.begin(), groups.end(), [&](const auto& group) {
+    return std::any_of(group.begin(), group.end(), [&](const auto& test) { return test(trace); });
+  });
+}
+
 // Round LM-C46: the handovers asked about, one key per (from, to) pair.
 std::unordered_set<std::string> handover_keys(
     const std::vector<std::pair<std::string, std::string>>& pairs) {
@@ -1930,6 +2001,7 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
   const auto keep_handovers = handover_keys(options.keep_handovers);
   const auto remove_handovers = handover_keys(options.remove_handovers);
   const auto conditions = condition_matchers(options.attribute_conditions);
+  const auto case_conditions = case_condition_tests(options.case_conditions);
   validate_step_span(options.step_span);
   const AttributeMatcher* event_attribute =
       attribute.active() && options.attribute_mode == AttributeFilterMode::events
@@ -2184,6 +2256,7 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
     }
     if (!meets_conditions(projected, conditions)) continue;
     if (!meets_step_span(projected, options.step_span)) continue;
+    if (!meets_case_conditions(projected, case_conditions)) continue;
 
     if (!options.rework_activity.empty()) {
       std::uint64_t occurrences = 0;
@@ -2382,6 +2455,9 @@ std::string column_found(const EventLog& log, const std::string& key) {
 LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions options) {
   options.attribute_key = column_found(log, options.attribute_key);
   for (auto& condition : options.attribute_conditions) condition.key = column_found(log, condition.key);
+  for (auto& group : options.case_conditions)
+    for (auto& condition : group)
+      if (condition.kind != CaseCondition::Kind::duration) condition.key = column_found(log, condition.key);
   if (!options.case_attribute_key.empty() &&
       (!options.keep_case_attribute_values.empty() || !options.remove_case_attribute_values.empty()) &&
       !column_on_cases(log, options.case_attribute_key)) {
@@ -2411,6 +2487,113 @@ LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions option
   return options;
 }
 
+std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condition) {
+  using Kind = CaseCondition::Kind;
+  const auto refuse = [](const std::string& why) -> std::invalid_argument {
+    return std::invalid_argument("case condition: " + why);
+  };
+  for (const auto& bound : {condition.min, condition.max})
+    if (bound && !std::isfinite(*bound)) throw refuse("bounds must be finite");
+  if (condition.min && condition.max && *condition.min > *condition.max)
+    throw refuse("the minimum must not exceed the maximum");
+  const bool about_column = condition.kind == Kind::value || condition.kind == Kind::text ||
+                            condition.kind == Kind::blank || condition.kind == Kind::number;
+  if (about_column && condition.key.empty()) throw refuse("a column is needed");
+  if ((condition.kind == Kind::value || condition.kind == Kind::first || condition.kind == Kind::last) &&
+      condition.values.empty())
+    throw refuse("values are needed");
+  if ((condition.kind == Kind::step || condition.kind == Kind::span || condition.kind == Kind::follows) &&
+      condition.step.empty())
+    throw refuse("a step is needed");
+  if ((condition.kind == Kind::span || condition.kind == Kind::follows) && condition.other.empty())
+    throw refuse("both steps are needed");
+  if ((condition.kind == Kind::number || condition.kind == Kind::duration) && !condition.min && !condition.max)
+    throw refuse("a bound is needed");
+
+  // Whether `meets` holds for the cell of some event the condition reads.
+  const auto some_cell = [step = condition.step, key = condition.key](const Trace& trace, const auto& meets) {
+    for (const auto& event : trace.events) {
+      if (!step.empty() && event.activity != step) continue;
+      const auto* cell = dataframe_cell::row_value(trace, event, key);
+      if (cell != nullptr && meets(*cell)) return true;
+    }
+    return false;
+  };
+  std::function<bool(const Trace&)> test;
+  switch (condition.kind) {
+    case Kind::step:
+      test = [step = condition.step, min = condition.min, max = condition.max](const Trace& trace) {
+        const auto times = static_cast<double>(times_done(trace, step));
+        // "Is done" where no number is asked for.
+        return min || max ? within_bounds(times, min, max) : times > 0;
+      };
+      break;
+    case Kind::value:
+      test = [some_cell, values = to_set(condition.values)](const Trace& trace) {
+        return some_cell(trace, [&](const std::string& cell) { return values.find(cell) != values.end(); });
+      };
+      break;
+    case Kind::text: {
+      if (condition.values.size() != 1 || condition.values.front().empty()) throw refuse("a text is needed");
+      test = [some_cell, text = lower_text(condition.values.front())](const Trace& trace) {
+        return some_cell(trace, [&](const std::string& cell) { return lower_text(cell).find(text) != std::string::npos; });
+      };
+      break;
+    }
+    case Kind::blank:
+      test = [some_cell](const Trace& trace) {
+        return !some_cell(trace, [](const std::string& cell) {
+          return cell.find_first_not_of(" \t\r\n") != std::string::npos;
+        });
+      };
+      break;
+    case Kind::number:
+      test = [some_cell, min = condition.min, max = condition.max](const Trace& trace) {
+        return some_cell(trace, [&](const std::string& cell) {
+          const auto value = number_of(&cell);
+          return value && within_bounds(*value, min, max);
+        });
+      };
+      break;
+    case Kind::duration: {
+      const CasePerformanceFilterOptions bounds{condition.min, condition.max, condition.working_slots,
+                                                condition.key, condition.start_day_first, condition.working_days_off};
+      validate_case_performance_options(bounds);
+      test = [bounds](const Trace& trace) { return case_duration_matches(trace, bounds); };
+      break;
+    }
+    case Kind::span: {
+      StepSpanFilter span;
+      span.from = condition.step;
+      span.to = condition.other;
+      span.min_seconds = condition.min;
+      span.max_seconds = condition.max;
+      span.working_slots = condition.working_slots;
+      span.working_days_off = condition.working_days_off;
+      validate_step_span(span);
+      test = [span = std::optional<StepSpanFilter>(std::move(span))](const Trace& trace) {
+        return meets_step_span(trace, span);
+      };
+      break;
+    }
+    case Kind::first:
+    case Kind::last:
+      test = [values = to_set(condition.values), first = condition.kind == Kind::first](const Trace& trace) {
+        if (trace.events.empty()) return false;
+        return values.find((first ? trace.events.front() : trace.events.back()).activity) != values.end();
+      };
+      break;
+    case Kind::follows:
+      test = [pairs = std::vector<ActivityPair>{ActivityPair{condition.step, condition.other}},
+              directly = condition.directly](const Trace& trace) {
+        return directly ? has_directly_follows(trace, pairs) : has_eventually_follows(trace, pairs);
+      };
+      break;
+  }
+  if (!condition.negated) return test;
+  return [test = std::move(test)](const Trace& trace) { return !test(trace); };
+}
+
 std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& options) {
   // Every filter but the whole-case ones, which filter_event_log_from tests
   // first on each case as it stands (no projection, events time frame or
@@ -2426,6 +2609,7 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
   rest.remove_handovers.clear();
   rest.attribute_conditions.clear();
   rest.step_span.reset();
+  rest.case_conditions.clear();
   // A time frame read on whole cases (not cutting events) is one more test of the case as it stands.
   const bool by_time = (!options.time_from.empty() || !options.time_to.empty()) && options.time_mode != TimeFilterMode::events;
   double time_from = 0, time_to = 0;
@@ -2492,6 +2676,7 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
     TimeFilterMode time_mode = TimeFilterMode::events;
     double time_from = 0, time_to = 0;
     std::optional<StepSpanFilter> step_span;
+    std::vector<std::vector<std::function<bool(const Trace&)>>> case_conditions;
     std::optional<CasePerformanceFilterOptions> case_performance;
     std::size_t min_length = 0, max_length = 0;
     std::unordered_set<std::string> starts, ends;
@@ -2504,10 +2689,12 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
   };
   std::unordered_set<std::string> keep_handovers, remove_handovers;
   std::vector<AttributeMatcher> conditions;
+  std::vector<std::vector<std::function<bool(const Trace&)>>> case_conditions;
   try {
     keep_handovers = handover_keys(options.keep_handovers);
     remove_handovers = handover_keys(options.remove_handovers);
     conditions = condition_matchers(options.attribute_conditions);
+    case_conditions = case_condition_tests(options.case_conditions);
     validate_step_span(options.step_span);
   } catch (const std::invalid_argument&) {
     return {};  // refused by the filter itself
@@ -2519,7 +2706,7 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
       AttributeMatcher{by_attribute ? options.attribute_key : std::string(), to_set(options.keep_attribute_values),
                        to_set(options.remove_attribute_values), by_attribute ? options.attribute_activity : std::string()},
       by_attribute, std::move(keep_handovers), std::move(remove_handovers), std::move(conditions),
-      by_time, options.time_mode, time_from, time_to, options.step_span,
+      by_time, options.time_mode, time_from, time_to, options.step_span, std::move(case_conditions),
       case_performance.min_duration_seconds || case_performance.max_duration_seconds
           ? std::optional<CasePerformanceFilterOptions>(case_performance) : std::nullopt,
       options.min_length, options.max_length, to_set(options.start_activities), to_set(options.end_activities),
@@ -2537,6 +2724,7 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
     if (!meets_conditions(trace, test->conditions)) return false;
     if (test->by_time && !trace_in_time_frame(trace, test->time_mode, test->time_from, test->time_to)) return false;
     if (!meets_step_span(trace, test->step_span)) return false;
+    if (!meets_case_conditions(trace, test->case_conditions)) return false;
     // As the first pass reads them on a case no filter changed.
     if (test->case_performance && !case_duration_matches(trace, *test->case_performance)) return false;
     if (!test->admitted_variants.empty() &&
@@ -2585,6 +2773,7 @@ LogFilterOptions without_decided_values(LogFilterOptions options) {
     options.attribute_activity.clear();
   }
   options.attribute_conditions.clear();
+  options.case_conditions.clear();
   return options;
 }
 

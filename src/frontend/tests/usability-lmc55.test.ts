@@ -68,6 +68,14 @@ function kept(filters: FilterOptions): string[] {
     if (filters.caseDurationMax !== undefined && seconds > filters.caseDurationMax) return false;
     if (filters.minLength && trace.events.length < filters.minLength) return false;
     if (filters.maxLength && trace.events.length > filters.maxLength) return false;
+    // Round LM-C233: lines of conditions, one of each line being enough.
+    for (const line of filters.caseConditions ?? []) if (!line.some(({ kind, not, step, key = "", values = [], min = -Infinity, max = Infinity }) => {
+      const cells = key.startsWith("case:") ? [trace.attributes?.[key.slice(5)] ?? ""] : trace.events.map((event) => valueOf(event, key) ?? "");
+      const met = kind === "step" ? trace.events.some((event) => names[event.activity] === step) : kind === "duration" ? seconds >= min && seconds <= max
+        : kind === "value" ? cells.some((value) => values.includes(value)) : null;
+      if (met === null) throw new Error(`no test of ${kind}`);
+      return met !== Boolean(not);
+    })) return false;
     return true;
   }).map((trace) => trace.case_id).sort();
 }
@@ -92,8 +100,9 @@ describe("a search kept or left out as the filters themselves (round LM-C55)", (
       expect(kept(keep!), query).toEqual(found(query));
       const all = traces.map((trace) => trace.case_id).sort();
       const leave = searchFilters(null, parse(query), false, context);
-      // Leaving out the cases with exactly 4 events is no single filter.
-      if (parse(query).terms.length === 1 && query !== "Events: 4") {
+      // Leaving out the cases with exactly 4 events is no single filter. Round LM-C233: several terms at once are a line
+      // of conditions, where each term can be one.
+      if (query !== "Events: 4" && (parse(query).terms.length === 1 || !query.includes("Events"))) {
         expect(leave, query).not.toBeNull();
         expect(kept(leave!), query).toEqual(all.filter((id) => !found(query).includes(id)));
       } else expect(leave, query).toBeNull();

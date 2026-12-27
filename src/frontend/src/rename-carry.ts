@@ -3,6 +3,7 @@
 // taking a merge off left the filters set on the merged step looking for a name the log no longer had. The other
 // filters now follow the names: a step by its new name, a merged one by the steps it was made of.
 import type { AttributeCondition, FilterOptions } from "./api";
+import type { CaseCondition } from "./case-conditions";
 import { columnRenames, renameMap, type StepRenames } from "./step-names";
 
 type Renames = Pick<FilterOptions, "renameActivities" | "renameResources" | "renameValues">;
@@ -74,6 +75,20 @@ export function filtersWithRenames<T extends FilterOptions>(filters: T, next: Re
     });
     put("attributeConditions", kept.length ? kept : undefined);
   }
+  if (filters.caseConditions?.length) {
+    // Round LM-C233: a line that cannot follow goes as a whole: without one of its conditions it would keep other cases.
+    const kept = filters.caseConditions.flatMap((line): CaseCondition[][] => {
+      const followed = line.map((condition): CaseCondition | null => {
+        const first = condition.step ? one(condition.step) : undefined, second = condition.other ? one(condition.other) : undefined;
+        if (first === null || second === null) return null;
+        const follower = condition.kind === "first" || condition.kind === "last" ? step : condition.kind === "value" ? inColumn(condition.key) : null;
+        return { ...condition, ...(first ? { step: first } : {}), ...(second ? { other: second } : {}), ...(follower && condition.values ? { values: list(condition.values, follower) } : {}) };
+      });
+      if (followed.includes(null)) { if (!lost.includes("caseConditions")) lost.push("caseConditions"); return []; }
+      return [followed as CaseCondition[]];
+    });
+    put("caseConditions", kept.length ? kept : undefined);
+  }
   if (filters.admittedVariantLists?.length) {
     const kept = filters.admittedVariantLists.map((variant) => variant.map(one));
     if (kept.some((variant) => variant.includes(null))) { lost.push("admittedVariantLists"); put("admittedVariantsPositive", undefined); } else put("admittedVariantLists", kept as string[][]);
@@ -83,7 +98,7 @@ export function filtersWithRenames<T extends FilterOptions>(filters: T, next: Re
     const kept = filters[key]!.map((text) => text.split(",").map((name) => one(name.trim())));
     if (kept.some((parts) => parts.includes(null))) lost.push(key); else put(key, kept.map((parts, at) => parts.every((name, place) => name === filters[key]![at].split(",")[place].trim()) ? filters[key]![at] : parts.join(",")));
   }
-  for (const key of lost) if (key !== "attributeConditions") put(key, undefined);
+  for (const key of lost) if (key !== "attributeConditions" && key !== "caseConditions") put(key, undefined);
   return { filters: out as T, lost };
 }
 

@@ -162,6 +162,7 @@ import { helpersDone } from "./finding-help";
 import { comingTraces, loadedTraces, loadTraces, retainTraces, traceFacts, traceLoad, useHasTimestamps } from "./mine-traces";
 import type { Trace } from "./types";
 import { networkTieText, type NetworkTieCases } from "./social-network-options";
+import { countFiltered } from "./filter-count";
 import { durationStartColumn, needsStartColumn, type DurationStartColumn, withDurationStart, likelyStartColumn } from "./start-durations";
 import { ActivityTable } from "./components/ActivityTable";
 import { Landing, MiningStatusBar } from "./components/Landing";
@@ -1459,24 +1460,32 @@ export default function App() {
   // Round LM-C42: a path's wait bounds likewise count to the next step's start.
   const durationStarts = useRef(new Map<string, DurationStartColumn | null>());
   const historyLog = source ? `${source.sha256}\u0000${source.file.name}\u0000${sourceLoadSerial}` : "";
+  const sourceId = source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : "";
+  const readDurationStart = (id: string, shown: MineraExport) => loadTraces(shown).then(() => {
+    const traces = loadedTraces(traceLoad(shown));
+    const column = durationStartColumn(traces);
+    if (traces.length) durationStarts.current.set(id, column);
+    return column;
+  }, () => null);
   const applyFilters = (filters: FilterOptions & MinerOptions, step?: "undo" | "redo") => {
     if (!source) return;
-    const id = `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}`;
-    const known = durationStarts.current.get(id);
+    const known = durationStarts.current.get(sourceId);
     if (!needsStartColumn(filters) || known !== undefined || !data) {
       applyFiltersNow(withDurationStart(filters, known ?? null), step);
       return;
     }
     // Stop, or another log opened meanwhile, invalidates the ticket.
-    const shown = data, ticket = sourceGate.current.issue();
+    const ticket = sourceGate.current.issue();
     setMining(true); setError(null);
     setMiningLabel(`Reading when each step started in ${shownLogName(source.file.name)}…`);
-    loadTraces(shown).then(() => {
-      const traces = loadedTraces(traceLoad(shown));
-      const column = durationStartColumn(traces);
-      if (traces.length) durationStarts.current.set(id, column);
-      return column;
-    }, () => null).then((column) => { if (sourceGate.current.accepts(ticket)) applyFiltersNow(withDurationStart(filters, column), step); });
+    readDurationStart(sourceId, data).then((column) => { if (sourceGate.current.accepts(ticket)) applyFiltersNow(withDurationStart(filters, column), step); });
+  };
+  // Round LM-C233: what the Filters panel asks for, counted as it would be applied.
+  const countFilters = async (filters: FilterOptions & MinerOptions, signal: AbortSignal) => {
+    const followed = formFiltersFollowing(filters, appliedFilters ?? {}, ownNames());
+    const known = durationStarts.current.get(sourceId);
+    const column = !needsStartColumn(followed) ? null : known !== undefined ? known : data ? await readDurationStart(sourceId, data) : null;
+    return signal.aborted ? null : countFiltered(withDurationStart(followed, column), signal);
   };
   const applyFiltersNow = (filters: FilterOptions & MinerOptions, step?: "undo" | "redo") => {
     if (!source) return;
@@ -2605,6 +2614,7 @@ export default function App() {
           active={filtersActive}
           mining={mining}
           onApply={(filters) => applyFilters(formFiltersFollowing(filters, appliedFilters ?? {}, ownNames()))}
+          onCount={countFilters}
           onExactEdit={cancelSourceLoad}
           summary={source.totalCases !== undefined && data && appliedFilters
             ? {shown: data.trace_count, total: source.totalCases, phrases: describeFilters(appliedFilters), parts: filterParts(appliedFilters, ownNames())} : undefined}

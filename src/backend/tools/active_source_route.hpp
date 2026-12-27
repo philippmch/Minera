@@ -409,6 +409,30 @@ std::string import_reuse_key(bool xes, bool allow_legacy_csv_log, bool xes_legac
   return key;
 }
 
+// The filters of a request on a log it gives up, in their order: `filter` (its
+// columns named as the log holds them), then the segment, path and LTL ones.
+minera::EventLog requested_filters_applied(minera::EventLog&& original, const minera::MineParams& params,
+                                           minera::LogFilterOptions filter, bool match_shown_values) {
+  if (match_shown_values && filter.attribute_value_repetition && !filter.attribute_value_repetition->value.empty()) {
+    auto& repetition = *filter.attribute_value_repetition;
+    const auto& named = repetition.attribute_key;
+    const std::string key = named == "activity" || named == "concept:name" ? std::string() : named;
+    repetition.value = shown_values::as_cell_text(repetition.value, shown_values::cell_texts(original, key));
+  }
+  auto log = filter.any() ? minera::filter_event_log(std::move(original), filter) : std::move(original);
+  if (params.segment_enabled && params.segment) log = minera::filter_segments(log, *params.segment);
+  if (params.path_enabled && params.path) log = minera::filter_adjacent_path(log, *params.path);
+  if (params.ltl_enabled && params.ltl) {
+    auto ltl = *params.ltl;
+    if (match_shown_values) {
+      const auto texts = shown_values::cell_texts(log, ltl.attribute_key);
+      for (auto& value : ltl.attribute_values) value = shown_values::as_cell_text(value, texts);
+    }
+    log = minera::filter_ltl_event_log(log, ltl);
+  }
+  return log;
+}
+
 // `reuse` offers a source an earlier read built (see ReusableImport): taken
 // when it holds the same bytes under the same name and read controls.
 // `imported` receives the unfiltered source this call read or reused, with
@@ -589,24 +613,7 @@ minera::ActiveEventSource prepare_active_event_source(
       const bool shown = active_source_field(request, "match_shown_values") == "true";
       auto filter = variants_decided ? minera::without_variant_pass(wanted) : wanted;
       if (keeps_case || variants_decided) filter = minera::without_decided_values(std::move(filter));
-      if (shown && filter.attribute_value_repetition && !filter.attribute_value_repetition->value.empty()) {
-        auto& repetition = *filter.attribute_value_repetition;
-        const auto& named = repetition.attribute_key;
-        const std::string key = named == "activity" || named == "concept:name" ? std::string() : named;
-        repetition.value = shown_values::as_cell_text(repetition.value, shown_values::cell_texts(original, key));
-      }
-      auto log = filter.any() ? minera::filter_event_log(std::move(original), filter) : std::move(original);
-      if (params.segment_enabled && params.segment) log = minera::filter_segments(log, *params.segment);
-      if (params.path_enabled && params.path) log = minera::filter_adjacent_path(log, *params.path);
-      if (params.ltl_enabled && params.ltl) {
-        auto ltl = *params.ltl;
-        if (shown) {
-          const auto texts = shown_values::cell_texts(log, ltl.attribute_key);
-          for (auto& value : ltl.attribute_values) value = shown_values::as_cell_text(value, texts);
-        }
-        log = minera::filter_ltl_event_log(log, ltl);
-      }
-      return log;
+      return requested_filters_applied(std::move(original), params, std::move(filter), shown);
     }, referenced,
     keeps_case,
     // Round MH: and the app's "Most common variants" (or a coverage) only

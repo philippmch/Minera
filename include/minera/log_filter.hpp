@@ -223,6 +223,51 @@ struct StepSpanFilter {
   std::vector<std::int64_t> working_days_off;
 };
 
+// Round LM-C233: one thing a case is asked, to be combined with others (see
+// LogFilterOptions::case_conditions).
+struct CaseCondition {
+  enum class Kind {
+    // `step` is done between `min` and `max` times (a step recorded with its
+    // start and its completion counts once for the two).
+    step,
+    // Some event (on `step` alone when given) has one of `values` in `key`,
+    // read as the attribute filter reads it in traces mode.
+    value,
+    // Some event (on `step` when given) has `values[0]` in the text of `key`,
+    // whatever the case of its letters.
+    text,
+    // No event (on `step` when given) has a value in `key`.
+    blank,
+    // Some event (on `step` when given) has a number from `min` to `max` in
+    // `key`, both included.
+    number,
+    // The case takes `min` to `max` seconds, as the case duration bounds
+    // count them (`working_slots`, and a step-start column in `key`).
+    duration,
+    // From `step` to `other` it takes `min` to `max` seconds, as
+    // StepSpanFilter counts them; without bounds it reaches both.
+    span,
+    // The case's first, or last, step is one of `values`.
+    first,
+    last,
+    // `other` comes right after `step`, or (not `directly`) anywhere later.
+    follows,
+  };
+  Kind kind = Kind::step;
+  // Met by the cases that do not meet it otherwise.
+  bool negated = false;
+  std::string step;
+  std::string other;
+  std::string key;
+  std::vector<std::string> values;
+  std::optional<double> min;
+  std::optional<double> max;
+  bool directly = false;
+  bool start_day_first = false;
+  std::vector<std::pair<double, double>> working_slots;
+  std::vector<std::int64_t> working_days_off;
+};
+
 struct LogFilterOptions {
   // Time-range bounds as ISO-8601 timestamps (a bare date reads as midnight
   // UTC); an empty string leaves that side unbounded. Both bounds are
@@ -358,6 +403,12 @@ struct LogFilterOptions {
   // filter of its own rather than case ids. Judged on the projected traces,
   // after the renames.
   std::optional<StepSpanFilter> step_span;
+
+  // Round LM-C233: conditions on whole cases, in groups: a case is kept when
+  // it meets at least one condition of every group ("Amount from 10,000 or
+  // Customer VIP" and "Reopened at least twice"). Judged on the projected
+  // traces, after the renames.
+  std::vector<std::vector<CaseCondition>> case_conditions;
 
   // Trace-pattern filtering. Any admitted pattern may match. A positive
   // filter keeps matching traces; a negative filter keeps non-matching ones.
@@ -513,6 +564,7 @@ struct LogFilterOptions {
            !remove_eventually_follows.empty() ||
            !keep_handovers.empty() || !remove_handovers.empty() ||
            !attribute_conditions.empty() || step_span.has_value() ||
+           !case_conditions.empty() ||
            !trace_patterns.empty() ||
            !admitted_variants.empty() ||
            min_case_duration_seconds.has_value() ||
@@ -574,6 +626,10 @@ struct LogFilterOptions {
 // others come out of it unchanged. Empty when any other filter is set, or the
 // options are ones filter_event_log refuses (it then answers as before).
 [[nodiscard]] std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& options);
+
+// Round LM-C233: a test of one case by one condition. Throws
+// std::invalid_argument for a condition that lacks what its kind needs.
+[[nodiscard]] std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condition);
 
 // Round MH: the variant filters (top variants, coverage, frequency, share)
 // decided on a log's cases before any is copied. When every other filter set

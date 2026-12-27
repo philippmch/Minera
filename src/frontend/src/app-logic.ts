@@ -242,6 +242,7 @@ export function hasActiveFilters(filters: FilterOptions): boolean {
       filters.removeHandovers?.length ||
       filters.attributeConditions?.length ||
       filters.stepSpan ||
+      filters.caseConditions?.length ||
       filters.tracePatterns?.length ||
       filters.admittedVariants?.length ||
       filters.admittedVariantLists?.length ||

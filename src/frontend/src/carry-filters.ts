@@ -6,6 +6,7 @@
 // names what would match nothing in it (an activity it does not have, a time
 // frame outside its dates).
 import { renamedSteps } from "./step-names";
+import { conditionSteps, type CaseCondition } from "./case-conditions";
 import type { FilterOptions, MinerOptions } from "./api";
 import { setupPhrases, type CarriedSetup } from "./log-setups";
 import { describeFilters, timeFrameWords } from "./filter-summary";
@@ -91,6 +92,8 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
     ...(f.attributeConditions ?? []).flatMap((condition) => [...(condition.key === "concept:name" ? [...condition.keep ?? [], ...condition.remove ?? []] : []), condition.activity]),
     // Round LM-C56: the two steps of the time between them.
     f.stepSpan?.from, f.stepSpan?.to,
+    // Round LM-C233: the steps the combined conditions name.
+    ...(f.caseConditions ?? []).flat().flatMap(conditionSteps),
   ];
   if (!f.activityWithLifecycle && log.activities.length)
     for (const [from] of f.renameActivities ?? []) if (!log.activities.includes(from)) unknownActivities.add(from);
@@ -107,6 +110,20 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
     if (condition.key === "org:resource" && log.resources.length) for (const name of [...condition.keep ?? [], ...condition.remove ?? []]) if (!resources.has(name)) unknownResources.add(name);
     if (condition.keep?.length && condition.key === "concept:name" && !f.activityWithLifecycle && log.activities.length && condition.keep.every((name) => !activities.has(name))) keepsNothing = true;
     if (condition.keep?.length && condition.key === "org:resource" && log.resources.length && condition.keep.every((name) => !resources.has(name))) keepsNothing = true;
+  }
+  // Round LM-C233: a line of which every condition asks for a step or a person this log lacks.
+  for (const line of f.caseConditions ?? []) {
+    const people = line.filter(({ kind, key }) => kind === "value" && key === "org:resource");
+    if (log.resources.length) for (const { values = [] } of people) for (const name of values) if (!resources.has(name)) unknownResources.add(name);
+    const never = ({ kind, not, step, other, key, values = [], min, max }: CaseCondition) => {
+      const steps = log.activities.length > 0 && !f.activityWithLifecycle;
+      if (not) return false;
+      if (steps && step && !activities.has(step)) return kind === "step" ? min === undefined ? max === undefined : min > 0 : kind !== "blank";
+      if (steps && other && !activities.has(other)) return true;
+      if (steps && (kind === "first" || kind === "last")) return values.every((name) => !activities.has(name));
+      return kind === "value" && key === "org:resource" && log.resources.length > 0 && values.every((name) => !resources.has(name));
+    };
+    if (line.length && line.every(never)) keepsNothing = true;
   }
   if (!f.activityWithLifecycle && log.activities.length && f.stepSpan && !f.stepSpan.remove && (!activities.has(f.stepSpan.from) || !activities.has(f.stepSpan.to))) keepsNothing = true;
   if (!f.activityWithLifecycle && log.activities.length && f.keepActivities?.length && f.keepActivities.every((name) => !activities.has(name))) keepsNothing = true;

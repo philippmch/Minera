@@ -101,7 +101,8 @@ describe("dates in words (round LM-C57)", () => {
     expect(searchFilters(null, parse("Category != wi"), true, context)).toBeNull();
     const many = Array.from({ length: PART_VALUES + 1 }, (_, i) => ticket(`M${i}`, `Code ${i}`, "2025-01-01T00:00:00", "2025-01-02T00:00:00"));
     const manyValues = columnValues(many, names);
-    expect(searchFilters(null, parseCaseQuery("Category: code", queryColumnNames(many), manyValues), true, { traces: many, activities: names, working: false })).toBeNull();
+    // Round LM-C233: more of them than that are cases whose value contains it.
+    expect(searchFilters(null, parseCaseQuery("Category: code", queryColumnNames(many), manyValues), true, { traces: many, activities: names, working: false })).toEqual({ caseConditions: [[{ kind: "text", key: "Category", values: ["code"] }]] });
   });
 });
 

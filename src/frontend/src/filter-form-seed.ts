@@ -3,7 +3,8 @@
 // can show are seeded; the rest are carried and sent along with the form's
 // own options, so applying the form never silently drops them.
 import type { AttributeCondition, FilterOptions, MinerOptions, StepSpan } from "./api";
-import type { DurationUnit } from "./components/Filters";
+import type { DurationUnit } from "./duration-units";
+import type { CaseCondition } from "./case-conditions";
 import { hasActiveMinerOptions } from "./app-logic";
 import { withCondition } from "./attribute-breakdown";
 
@@ -43,6 +44,8 @@ export interface FilterFormSeed {
   attributeConditions?: AttributeCondition[];
   /** Round LM-C56: the time from one step to another (from Timing or a search). */
   stepSpan?: StepSpan;
+  /** Round LM-C233: conditions combined. */
+  caseConditions?: CaseCondition[][];
   /** Round ON: only this many of the most common steps. */
   maxActivities?: string;
   timeFrom?: string;
@@ -210,6 +213,7 @@ export function filterFormSeed(applied: Options): { seed: FilterFormSeed; carrie
   }
   if (applied.caseAttributeKey && !applied.caseAttributeValuesText && (applied.keepCaseAttributeValues?.length || applied.removeCaseAttributeValues?.length))
     picked(`case:${take("caseAttributeKey")!}`, take("keepCaseAttributeValues"), take("removeCaseAttributeValues"));
+  if (applied.caseConditions !== undefined) seed.caseConditions = take("caseConditions")?.map((line) => line.map((condition) => ({ ...condition })));
   if (applied.stepSpan !== undefined) { const span = take("stepSpan"); if (span) seed.stepSpan = { ...span }; }
 
   if (applied.timeFrom !== undefined || applied.timeTo !== undefined) {

@@ -1,3 +1,4 @@
+import { caseConditionRows, type CaseCondition } from "./case-conditions";
 import { expandAlignmentReferences } from "./alignment-references";
 import {appendNativeMultipartField} from "./native-multipart";
 import {hasExactFilters,exactFilterFields,appendExactFilterFiles,readExactFilterResponse,OwnedExactFilterResult,type ExactFilterControls} from "./exact-filter-controls";
@@ -406,6 +407,8 @@ export interface FilterOptions extends LtlFilterOptions {
   attributeConditions?: AttributeCondition[];
   /** Round LM-C56: the time from one step to another, kept or left out. */
   stepSpan?: StepSpan;
+  /** Round LM-C233: lines of conditions; a case must meet one condition of every line. */
+  caseConditions?: CaseCondition[][];
   removeHandovers?: [string, string][];
   /** Exact/prefix/suffix/infix activity patterns; `...` matches any span. */
   tracePatterns?: string[];
@@ -930,6 +933,7 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
     }
     if (rows.length) add("attribute_conditions_json", JSON.stringify(rows));
   }
+  if (options.caseConditions?.length) add("case_conditions_json", JSON.stringify(caseConditionRows(options.caseConditions)));
   if (options.stepSpan?.from && options.stepSpan.to) {
     const span = options.stepSpan;
     add("step_span_from", span.from);

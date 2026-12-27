@@ -2,6 +2,11 @@ import { wholePeriods, type WholePeriod } from "../whole-periods";
 import { numericAttributes } from "../numeric-attributes";
 import { businessHoursField } from "../business-hours";
 import { useWorkingHours, workingFilterSchedule } from "../working-hours";
+import { DURATION_UNITS, durationSeconds, isWorkingUnit, type DurationUnit } from "../duration-units";
+export { DURATION_UNITS, durationSeconds, isWorkingUnit, type DurationUnit } from "../duration-units";
+import { conditionDraft, draftLines, type ConditionDraft, type DraftSchedule } from "../condition-drafts";
+import { filterCountWords, type FilterCount } from "../filter-count";
+import { CaseConditions, useFilterCount } from "./CaseConditions";
 import {ExactLiteralInput} from "./OriginalLtlFilter";
 import { FilterChips } from "./FilterChips";
 import { describeFilters, shownCasesText } from "../filter-summary";
@@ -188,6 +193,8 @@ interface FiltersProps {
   active: boolean;
   mining: boolean;
   onApply: (options: FilterOptions & MinerOptions) => void;
+  /** Round LM-C233: counts what these options would keep, before they are applied. */
+  onCount?: (options: FilterOptions & MinerOptions, signal: AbortSignal) => Promise<{ whole: FilterCount | null; conditions: number[] } | null>;
   onExactEdit?: () => void;
   /** Lifecycle chips dropped when the bar mounts (set by the one-event-per-step notice). */
   initialRemovedLifecycles?: string[];
@@ -388,26 +395,6 @@ export function pathValidationMessage(input: {
 }
 
 /** Complete-case duration bounds use zero as the implicit lower bound. */
-/**
- * The units the case-duration bounds are typed in. Round LM-C10: working
- * hours and working days count only the working-hours schedule (the one the
- * Timing view and the Process map use), each time on the log's own clock.
- */
-export const DURATION_UNITS = ["seconds", "minutes", "hours", "days", "weeks", "working hours", "working days"] as const;
-export type DurationUnit = (typeof DURATION_UNITS)[number];
-const DURATION_UNIT_SECONDS: Record<DurationUnit, number> = {
-  seconds: 1, minutes: 60, hours: 3600, days: 86400, weeks: 604800, "working hours": 3600, "working days": 8 * 3600,
-};
-
-export const isWorkingUnit = (unit: DurationUnit): boolean => unit === "working hours" || unit === "working days";
-
-/** A bound typed in `unit` as the seconds the backend filters by (a working day of `dayHours`). */
-export function durationSeconds(value: string, unit: DurationUnit, dayHours = 8): number {
-  const seconds = Number(value) * (unit === "working days" ? dayHours * 3600 : DURATION_UNIT_SECONDS[unit]);
-  // 0.1 hours is 360 s, not 360.00000000000006.
-  return Number.isFinite(seconds) ? Math.round(seconds * 1e6) / 1e6 : seconds;
-}
-
 /** What a click on an activity chip does. */
 export type ActivityChipMode = "drop" | "keep_cases" | "remove_cases";
 
@@ -821,6 +808,7 @@ export function Filters({
   active,
   mining,
   onApply,
+  onCount,
   onExactEdit,
   initialRemovedLifecycles,
   initialActivityWithLifecycle,
@@ -964,6 +952,8 @@ export function Filters({
   const [leftHandovers, setLeftHandovers] = useState<[string, string][]>([]);
   // Round LM-C55: more columns' values on whole cases (a search of two columns, a second column kept).
   const [conditions, setConditions] = useState<AttributeCondition[]>([]);
+  // Round LM-C233: lines that must all be true of a case, one condition of each line being enough.
+  const [conditionLines, setConditionLines] = useState<ConditionDraft[][]>([]);
   // Attribute filter: one key, its dropped values, and whether dropping acts
   // on events or whole cases. Values start all-selected, like the chips above.
   const [attributeKey, setAttributeKey] = useState("");
@@ -1339,6 +1329,9 @@ export function Filters({
   const numericChoice = numericChoices.find((a) => a.key === numericAttributeKey);
   const numericListed = numericAttributeKey && !numericChoice ? [...numericChoices.map((a) => a.key), numericAttributeKey] : numericChoices.map((a) => a.key);
 
+  // Round LM-C233: the columns a number can be asked of, a case's own as conditions name them.
+  const numericColumns = useMemo(() => new Set([...numericAttributes(attributes).map(({ key }) => key), ...numericAttributes(caseAttributes).map(({ key }) => `case:${key}`)]), [attributes, caseAttributes]);
+
   const pickCaseAttributeKey = (key: string) => {
     setCaseAttributeKey(key);
     setRemovedCaseValues(new Set());
@@ -1488,6 +1481,8 @@ export function Filters({
     max: caseDurationMax,
   }) ?? ((caseDurationMin.trim() || caseDurationMax.trim()) && durationWorking && "error" in durationWorking
     ? `Working hours: ${durationWorking.error}` : null) ?? spanValidationError;
+  const linesWorking = workingFilterSchedule(workingSetting);
+  const linesSchedule: DraftSchedule = "error" in linesWorking ? linesWorking : { ...linesWorking, text: workingSetting.text };
   const pathWorking = isWorkingUnit(pathWaitUnit) ? workingFilterSchedule(workingSetting) : null;
   const pathSchedule = pathWorking && !("error" in pathWorking) ? pathWorking : null;
   const pathBounded = Boolean(pathPredecessor && pathSuccessor && (pathMinPerformance.trim() || pathMaxPerformance.trim()));
@@ -1590,7 +1585,10 @@ export function Filters({
         ? "Declare activity attribute must not be empty."
         : null);
 
-  const apply = () => {
+  const { lines: caseLines, places: linePlaces } = draftLines(conditionLines, linesSchedule);
+
+  // What the form asks for, handed to `send`: applied, or counted before it is.
+  const gather = (send: (options: FilterOptions & MinerOptions) => void) => {
     if (temporalValidationError || ltlValidationError || segmentValidationError ||
         pathValidationError || pathWorkingError || caseDurationValidationError || activityCaseValidationError ||
         caseSelectionValidationError ||
@@ -1636,7 +1634,7 @@ export function Filters({
         : undefined;
     const declareAutoSelectionActive =
       declareMinSupportRatio.trim() === "" && declareMinConfidenceRatio.trim() === "";
-    const emit = (options:FilterOptions & MinerOptions) => {if(heuristicFullExact)for(const key of Object.keys(options))if(key.startsWith("heuristic")&&!key.startsWith("heuristic_")||["dependencyThreshold","andThreshold","minEdgeFrequency"].includes(key))delete (options as Record<string,unknown>)[key];onApply(withCarriedOptions(options, carried));setOpen(false);revealSummary();};
+    const emit = (options:FilterOptions & MinerOptions) => {if(heuristicFullExact)for(const key of Object.keys(options))if(key.startsWith("heuristic")&&!key.startsWith("heuristic_")||["dependencyThreshold","andThreshold","minEdgeFrequency"].includes(key))delete (options as Record<string,unknown>)[key];send(withCarriedOptions(options, carried));};
     emit({
       ...exactOptions,
       topVariants: toInt(topVariants),
@@ -1703,6 +1701,7 @@ export function Filters({
       keepHandovers: keptHandovers.length ? keptHandovers : undefined,
       removeHandovers: leftHandovers.length ? leftHandovers : undefined,
       attributeConditions: conditions.length ? conditions : undefined,
+      caseConditions: caseLines.length ? caseLines : undefined,
       stepSpan: spanFrom && spanTo ? {
         from: spanFrom, to: spanTo,
         ...(spanMin.trim() ? { min: durationSeconds(spanMin, spanUnit, spanSchedule?.dayHours) } : {}),
@@ -2051,6 +2050,7 @@ export function Filters({
       overlapStrict: overlap && overlapStrict ? true : undefined,
     });
   };
+  const apply = () => gather((options) => { onApply(options); setOpen(false); revealSummary(); });
 
   // Every log filter back to its default; the miner and analysis settings stay.
   const resetLogFilterFields = () => {
@@ -2119,6 +2119,7 @@ export function Filters({
     setKeptHandovers([]);
     setLeftHandovers([]);
     setConditions([]);
+    setConditionLines([]);
     setSpanFrom(""); setSpanTo(""); setSpanMin(""); setSpanMax(""); setSpanUnit("days"); setSpanRemove(false);
     setAttributeKey("");
     setRemovedValues(new Set());
@@ -2205,6 +2206,11 @@ export function Filters({
     if (seed.keepHandovers !== undefined) setKeptHandovers(seed.keepHandovers);
     if (seed.removeHandovers !== undefined) setLeftHandovers(seed.removeHandovers);
     if (seed.attributeConditions !== undefined) setConditions(seed.attributeConditions);
+    if (seed.caseConditions !== undefined) {
+      setConditionLines(seed.caseConditions.map((line) => line.map(conditionDraft)));
+      const text = seed.caseConditions.flat().find((condition) => condition.workingText !== undefined)?.workingText;
+      if (text !== undefined && text !== workingSetting.text) setWorkingSetting({ ...workingSetting, text });
+    }
     if (seed.stepSpan) {
       // The search's "> 2d" is a millisecond over 2 days: shown as 2 days.
       const span = seed.stepSpan, whole = (value: number | undefined) => value === undefined ? undefined : Math.abs(value - Math.round(value)) < 0.01 ? Math.round(value) : value;
@@ -2462,6 +2468,7 @@ export function Filters({
 
   const dirty =
     conditions.length > 0 ||
+    conditionLines.length > 0 ||
     topVariants !== "" ||
     maxActivities !== "" ||
     topActivitiesAttributeKey !== "" ||
@@ -2622,6 +2629,11 @@ export function Filters({
     minimumSelfDistanceActivityKey.trim() !== "" ||
     minimumSelfDistanceCaseIdKey.trim() !== "" ||
     batchVariant !== "log" && batchEventIdAttribute.trim() !== "" || overlap;
+  // Round LM-C233: what the panel's filters would keep, counted as they are set.
+  const counting = open && onCount && !mining && (unapplied || caseLines.length > 0);
+  let wanted: (FilterOptions & MinerOptions) | null = null;
+  if (counting) gather((options) => { wanted = options; });
+  const counted = useFilterCount(onCount, wanted);
   const formDirty = dirty || powlDirty || tokenReplayDirty || logSkeletonDirty ||
     declareDirty || footprintsDirty || dfgDirty || correlationDirty || temporalDirty || ltlDirty;
 
@@ -2777,6 +2789,11 @@ export function Filters({
               </label>
             </div>
           )}
+
+          <div className="filters-subhead">Conditions combined</div>
+          <CaseConditions lines={conditionLines} onChange={(next) => { setConditionLines(next); setUnapplied(true); }} activities={activities} columns={columns} numeric={numericColumns}
+            schedule={linesSchedule} counts={counted?.conditions ? Object.fromEntries(linePlaces.map((place, at) => [place, counted.conditions[at]])) : {}}
+            hours={<input type="text" aria-label="Working hours for the conditions" value={workingSetting.text} placeholder="Mon-Fri 09:00-17:00" onChange={(e) => setWorkingSetting({ ...workingSetting, text: e.target.value })} />} />
 
           <div className="filters-subhead">Variants</div>
           {variantLists.length > 0 && (
@@ -5118,7 +5135,7 @@ export function Filters({
             >
               Reset
             </button>
-            {unapplied && <span className="filters-unapplied" role="status">Your changes are not applied yet.</span>}
+            {unapplied && <span className="filters-unapplied" role="status">{counted?.whole ? `${filterCountWords(counted.whole)}, not applied yet.` : "Your changes are not applied yet."}</span>}
           </div>
         </div>
       )}

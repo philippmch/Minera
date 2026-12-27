@@ -12,6 +12,7 @@ import type { DurationStats, Trace } from "./types";
 import { durationStats, statsOfPaths } from "./working-hours";
 import { hiddenKey, inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { edgeKey } from "./layout";
+import type { CaseCondition } from "./case-conditions";
 import { stepsIn } from "./lean-cases";
 
 const calendar = new WeakMap<readonly Trace[], DurationStats | null>();
@@ -47,6 +48,7 @@ type DurationFilters = {
   pathPredecessor?: string; pathSuccessor?: string; pathTimestampAttribute?: string;
   pathMinPerformance?: number; pathMaxPerformance?: number;
   pathStartColumn?: string; pathStartDayFirst?: boolean;
+  caseConditions?: CaseCondition[][];
 };
 
 /** Whether these filters bound the case duration (so they need the log's step-start column). */
@@ -62,7 +64,7 @@ export function boundsPathWait(filters: DurationFilters): boolean {
 
 /** Round LM-C42: whether these filters measure anything a step-start column changes (a case's duration, a path's wait). */
 export function needsStartColumn(filters: DurationFilters): boolean {
-  return boundsCaseDuration(filters) || boundsPathWait(filters);
+  return boundsCaseDuration(filters) || boundsPathWait(filters) || Boolean(filters.caseConditions?.some((line) => line.some(({ kind }) => kind === "duration")));
 }
 
 /**
@@ -75,6 +77,12 @@ export function needsStartColumn(filters: DurationFilters): boolean {
  */
 export function withDurationStart<T extends DurationFilters>(filters: T, column: DurationStartColumn | null): T {
   const { caseDurationStartColumn: _key, caseDurationStartDayFirst: _dayFirst, pathStartColumn: _path, pathStartDayFirst: _pathDayFirst, ...rest } = filters;
+  // Round LM-C233: a duration among the combined conditions the same way.
+  if (rest.caseConditions) rest.caseConditions = rest.caseConditions.map((line) => line.map((condition) => {
+    if (condition.kind !== "duration") return condition;
+    const { startColumn: _start, startDayFirst: _first, ...bare } = condition;
+    return column ? { ...bare, startColumn: column.key, ...(column.dayFirst ? { startDayFirst: true } : {}) } : bare;
+  }));
   if (!column) return rest as T;
   const dayFirst = column.dayFirst;
   return {

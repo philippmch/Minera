@@ -5,6 +5,7 @@
 import { renamesPhrase, valueRenamesPhrase } from "./step-names";
 import { wallInputText } from "./log-clock";
 import { MADE_UP_DAY } from "./made-up-day";
+import { besideNumber, type CaseCondition } from "./case-conditions";
 import { type AttributeCondition, type FilterOptions, type StepSpan } from "./api";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -149,6 +150,7 @@ export function describeFilters(filters: FilterOptions): string[] {
   }
   // Round LM-C55: more columns' values on whole cases, as the attribute filter on whole cases reads.
   for (const condition of f.attributeConditions ?? []) phrases.push(...conditionPhrases(condition));
+  for (const line of f.caseConditions ?? []) if (line.length) phrases.push(`cases where ${line.map(caseConditionWords).join(" or ")}`);
   if (f.stepSpan) phrases.push(stepSpanPhrase(f.stepSpan));
   if (f.admittedVariantLists?.length) {
     const keep = f.admittedVariantsPositive !== false;
@@ -267,6 +269,32 @@ export function stepSpanPhrase(span: StepSpan): string {
 
 /** Round LM-C61: the words of values kept from Cases by attribute: a period ("in March 2025"), an item of lists ("holding “urgent”"). */
 const inText = (text: string) => text.startsWith("holding ") ? text : `in ${text}`;
+
+/** Round LM-C233: one of the combined conditions in words: "“Approve” is done at least 2 times", "Amount is at least 10,000". */
+export function caseConditionWords(condition: CaseCondition): string {
+  const { kind, not, min, max } = condition, quoted = (values: readonly string[]) => values.length <= 3 ? values.map((value) => `“${value}”`).join(" or ") : `one of ${count(values.length)} values`;
+  const span = (size: (value: number) => string, exactly = "") => min !== undefined && max !== undefined ? min === max ? exactly + size(min) : `${size(min)} to ${size(max)}`
+    : min !== undefined ? `at least ${size(min)}` : `at most ${size(max ?? 0)}`;
+  const bounded = min !== undefined || max !== undefined;
+  const number = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 6 });
+  const over = max === undefined ? besideNumber(min) : null, under = min === undefined ? besideNumber(max, true) : null;
+  const time = (seconds: number) => condition.workingSlots ? workingDuration(seconds, condition.workingDayHours ?? 8) : plainDuration(seconds);
+  const step = `“${condition.step ?? ""}”`, values = condition.values ?? [];
+  if (kind === "step") {
+    if (!bounded) return `${step} is ${not ? "not " : ""}done`;
+    return `${step} is ${not ? "not " : ""}done ${span(number, "exactly ")} time${(max ?? min) === 1 ? "" : "s"}`;
+  }
+  if (kind === "first" || kind === "last") return `the ${kind} step is ${not ? "not " : ""}${values.length <= 3 ? quoted(values) : `one of ${count(values.length)} steps`}`;
+  if (kind === "follows") return `${step} is ${not ? condition.directly ? "not directly" : "never" : condition.directly ? "directly" : "later"} followed by “${condition.other ?? ""}”`;
+  if (kind === "duration") return `the case ${not ? min !== undefined && max !== undefined ? `does not take ${span(time)}` : min !== undefined ? `takes less than ${time(min)}` : `takes more than ${time(max ?? 0)}` : `takes ${span(time)}`}${condition.startColumn ? " from the first step's start" : ""}`;
+  if (kind === "span") return bounded ? `${step} to “${condition.other ?? ""}” ${not ? "does not take" : "takes"} ${span(time)}` : `“${condition.other ?? ""}” ${not ? "never comes" : "comes"} after ${step}`;
+  const column = (condition.key ?? "").replace(/^case:(?=.)/, ""), on = condition.step ? ` on ${step}` : "";
+  if (kind === "blank") return `${column} is ${not ? "filled in" : "empty"}${on}`;
+  if (kind === "text") return `${column} ${not ? "does not contain" : "contains"} ${quoted(values)}${on}`;
+  if (kind === "number") return `${column} is ${not ? "not " : ""}${over !== null ? `more than ${number(over)}` : under !== null ? `less than ${number(under)}` : span(number)}${on}`;
+  if (condition.key === "org:resource") return condition.step ? `${quoted(values)} ${not ? "did not do" : "did"} ${step}` : `${quoted(values)} ${not ? "did not work" : "worked"} on it`;
+  return `${column} is ${not ? "not " : ""}${quoted(values)}${on}`;
+}
 
 export function conditionPhrases(condition: AttributeCondition): string[] {
   const out: string[] = [];

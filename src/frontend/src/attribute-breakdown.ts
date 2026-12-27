@@ -22,6 +22,7 @@ import { columnsByPage, helpedColumns } from "./finding-help";
 import { cleanRenames, lookalikeSteps } from "./step-names";
 import { clockWall, eventInstants, logClock, roomForTimes, type LogClock } from "./log-clock";
 import type { FilterOptions } from "./api";
+import { conditionColumns } from "./case-conditions";
 import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
@@ -1824,7 +1825,7 @@ function partFilters(applied: FilterOptions | null, { keep, row, shown }: Breakd
   if (given.length !== ids.size || !given.every(({ case_id }) => ids.has(case_id))) return null;
   let filters: FilterOptions = { ...applied };
   for (const part of parts) {
-    const held = [filters.attributeKey, filters.caseAttributeKey, filters.numericAttributeKey, ...(filters.attributeConditions ?? []).map(({ key }) => key)];
+    const held = [filters.attributeKey, filters.caseAttributeKey, filters.numericAttributeKey, ...(filters.attributeConditions ?? []).map(({ key }) => key), ...conditionColumns(filters.caseConditions)];
     if (held.includes(part.key) || held.includes(`case:${part.key}`) || part.row.band && filters.numericAttributeKey) return null;
     filters = breakdownFilters(filters, { ...part, keep, shown }).filters;
   }

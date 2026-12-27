@@ -586,7 +586,9 @@ head or tail cut (each case reduced to everything up to the first occurrence
 of an activity, or from it on), a between cut (each case reduced to its
 stretches from one activity to another), a subset of activities or resources,
 an event attribute's values (dropping the matching events, or whole cases
-with a match), or a case attribute's values (dropping whole cases); every
+with a match), a case attribute's values (dropping whole cases), or conditions
+combined with "and" and "or" (a step done at least twice, or an amount over a
+limit); while they are set, the panel says how many cases they would keep; every
 view — log, graph, model, conformance, and resources — updates together.
 
 For frontend development, run the Vite dev server alongside the backend; it
@@ -806,6 +808,27 @@ seconds from Monday 00:00, and days off behind them: `32400-61200,118800-147600
 except 2025-12-25,2025-12-26`); the app's Timing
 view keeps a band of it and the Event log's search sends "Triage → Resolved >
 2d" that way.
+
+Conditions on whole cases can be combined with "and" and "or" (**Conditions
+combined** in the panel): `case_conditions_json` is a list of rows
+`[line, "is" | "not", kind, ...]`. A case is kept when, of every line, at least
+one row is true of it; the rows of a line stand together. The kinds:
+`["1","is","step","Approve","2",""]` (done at least 2 times; both bounds empty:
+done at all), `["1","is","value","Region","","Nord","West"]` (a column, the step
+it is read on or `""`, its values; `case:` in front of a case's own attribute),
+`"text"` (the same with one text the value contains), `"blank"` (column and
+step), `["1","is","number","Amount","","10000",""]`,
+`["1","is","duration","864000","","","",""]` (seconds, working slots, the column
+of the steps' starts, whether its dates begin with the day),
+`["1","is","span","Triage","Resolved","","86400",""]`, `"first"` and `"last"`
+(steps), and `["1","is","follows","Paid","Sent","directly"]` (or `"later"`).
+
+`POST /api/filter-count` takes the same filter fields and answers how many cases
+and events of the open log they would keep, without applying them, and how many
+cases meet each of these rows by itself:
+`{"counted":true,"cases":312,"events":1840,"total_cases":1434,"total_events":8577,"conditions":[320,41]}`.
+It answers `"counted":false` where the count would need a copy of a log of more
+than 600,000 events (for example `max_cases` there).
 
 Select `--inductive-variant imf` and pass `--noise-threshold <f>` (0–1) to run
 the Inductive Miner's infrequent variant; a threshold of `0` retains all

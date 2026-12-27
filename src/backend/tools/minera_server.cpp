@@ -6153,6 +6153,7 @@ bool msd_key_is_text_copy(const httplib::Request& request) {
 #include "active_source_mining.hpp"
 #include "traces_route.hpp"
 #include "step_times_route.hpp"
+#include "filter_count_route.hpp"
 
 // Round ME: results an answer was written from, let go on the thread that
 // returns free memory after an answer is sent, before it does so (BPIC
@@ -22568,6 +22569,7 @@ int main(int argc, char** argv) {
   api_get(server, "/api/active-source-file", handle_active_source_file);
   api_get(server, "/api/traces", handle_traces);
   api_get(server, "/api/step-times", handle_step_times);
+  api_post(server, "/api/filter-count", handle_filter_count);
   api_post(server, "/api/ocel/discover", ocel_log_route(handle_ocel_discovery));
   api_post(server, "/api/ocel/split", ocel_log_route(handle_ocel_split));
   api_post(server, "/api/ocel/enrich", ocel_log_route(handle_ocel_enrichment));
