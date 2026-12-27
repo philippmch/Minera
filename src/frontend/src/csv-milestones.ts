@@ -13,8 +13,8 @@
 // attribute can still tell met from missed due dates.
 
 import { csvHeaderNames, csvRecords, suggestCsvColumns } from "./app-logic";
-import { changeTime, laterTime, slashDatesDayFirst } from "./csv-activity-join";
-import { measuresOnly, rowsWithDates } from "./csv-each-row";
+import { changeTime, laterTime, plainTime, slashDatesDayFirst } from "./csv-activity-join";
+import { firstRows, measuresOnly, rowsAreRides, rowsWithDates, withRowNumbers } from "./csv-each-row";
 import { caseNamed, personNamed, looksLikeDate, perOne, plannedColumnName, subjectNamed, surelyStep, whoseCase } from "./csv-column-guess";
 import { anyUnixTimeText, clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay, BIRTH_NAME, EXPIRY_NAME } from "./csv-date-time";
 import { sageColumns } from "./csv-sage";
@@ -350,7 +350,7 @@ export function dateStepColumns(names: readonly string[], rows: readonly string[
   const { dates, dayFirst, common, fillers } = sampledColumns(names, rows);
   if (foundAndFixed(dates)) return { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), likely: true, eachRow: true };
   if (common < 2) return null;
-  const eachRow = rowsWithDates(names, rows, dates.filter((date) => date.step && !date.notes).map((date) => date.name), dayFirst);
+  const steps = dates.filter((date) => date.step && !date.notes).map((date) => date.name), eachRow = rowsWithDates(names, rows, steps, dayFirst) || rowsAreRides(names, rows, steps, dayFirst);
   return { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), ...(eachRow ? { likely: true, eachRow } : datesAlongRows(names, rows, dates, dayFirst) ? { likely: true } : {}) };
 }
 
@@ -917,6 +917,104 @@ const cell = (value: string, delimiter: string) => value.includes(delimiter) || 
 /** What is known of the rows read as cases of their own (`withMilestoneSteps`). */
 export interface RowsAgain { again: number; begun?: Map<string, Map<number, number>>; /** Rows without any date, which no step comes of. */ undated?: number; }
 
+/** What the lines of a row are written with: the places of its columns (`withMilestoneSteps`). */
+interface PlainRowPlan {
+  width: number; kept: readonly number[]; steps: readonly number[]; startOf: ReadonlyMap<number, number>; startOrders: ReadonlySet<number>;
+  by: readonly number[] | null; other: number; starts: boolean; texts: boolean; place: readonly number[]; dayOnly: ReadonlySet<number>; dayFirst: boolean;
+  /** The steps' names as cells. */
+  names: readonly string[];
+  dateIn: (value: string, column: number) => string;
+}
+/** A row read by `plainRows`: `write` adds its lines, only those `first` lets through where it is given. */
+interface PlainRow { cell(column: number): string; write(lines: string[], first: ((order: number, text: string, start: string) => boolean) | null): void }
+
+/**
+ * Round OU: the rows most tables are made of, no cell in quotes and no notes in the dates' place, written without taking them
+ * apart: the cells beside the steps are copied as they stand, only the dates are read. Every row of a million was split into
+ * twenty cells and put together again. Null for any other row; the same lines to the last character.
+ */
+function plainRows(delimiter: string, plan: PlainRowPlan): (record: string) => PlainRow | null {
+  const { width, steps, startOf, names, place } = plan, ends = new Int32Array(width);
+  // Columns that stand side by side are copied together.
+  const runs: { from: number; to: number }[] = [];
+  for (const column of plan.kept) { const last = runs[runs.length - 1]; if (last && last.to === column - 1) last.to = column; else runs.push({ from: column, to: column }); }
+  const orders = steps.map((_, order) => order).filter((order) => !plan.startOrders.has(order));
+  const found: number[] = [], texts: string[] = [], starts: string[] = [], times: number[] = [];
+  let record = "";
+  const cellAt = (column: number) => record.slice(column ? ends[column - 1] + 1 : 0, ends[column]);
+  const row: PlainRow = {
+    cell: cellAt,
+    write(lines, first) {
+      let rest = "";
+      for (const { from, to } of runs) rest += record.slice(from ? ends[from - 1] + 1 : 0, ends[to]) + delimiter;
+      for (const at of found) {
+        const order = orders[at], text = texts[at], start = starts[at];
+        if (first && !first(order, text, start)) continue;
+        let line = rest + names[order] + delimiter + text;
+        if (plan.starts) line += delimiter + start;
+        if (plan.by) {
+          const from = plan.by[order], column = from >= 0 ? from : plan.other;
+          line += delimiter + (from >= 0 && from === steps[order] || column < 0 ? "" : cellAt(column).trim());
+        }
+        lines.push(plan.texts ? line + delimiter : line);
+      }
+    },
+  };
+  return (next) => {
+    if (next.includes('"')) return null;
+    record = next;
+    for (let column = 0, from = 0; column < width; column++) {
+      const end = next.indexOf(delimiter, from);
+      if (end < 0) { if (column < width - 1) return null; ends[column] = next.length; break; }
+      ends[column] = end;
+      from = end + 1;
+    }
+    found.length = 0;
+    let read = true, days = 0;
+    for (let at = 0; at < orders.length; at++) {
+      const order = orders[at], begun = startOf.get(order), raw = cellAt(steps[order]);
+      let text = raw, time = fullTime(raw, plan.dayFirst), start = "";
+      if (Number.isNaN(time)) {
+        text = raw && plan.dateIn(raw, steps[order]);
+        if (text && begun === undefined && (text.length > LONGEST_DATE || datedNotes(text).length)) return null;
+        if (text) time = changeTime(text, plan.dayFirst);
+      }
+      if (begun !== undefined) {
+        start = plan.dateIn(cellAt(begun), begun);
+        // Not ended yet: it stands at its start.
+        if (!text && start) { text = start; start = ""; time = changeTime(text, plan.dayFirst); }
+      }
+      texts[at] = text; starts[at] = start; times[at] = time;
+      if (!text) continue;
+      if (Number.isNaN(time)) read = false;
+      if (plan.dayOnly.has(order) && !start) days++;
+      found.push(at);
+    }
+    // Days beside times are placed among them, and a row without any date is counted, as every other row is.
+    if (!found.length || days && days < found.length) return null;
+    if (read) for (let at = 1; at < found.length; at++) {
+      // Few steps, mostly in their order. At the same time, one that ended then goes before a moment.
+      const own = found[at];
+      let to = at;
+      for (; to > 0; to--) {
+        const other = found[to - 1], later = times[other] - times[own] || Number(!!starts[own]) - Number(!!starts[other]) || place[orders[other]] - place[orders[own]];
+        if (later <= 0) break;
+        found[to] = other;
+      }
+      found[to] = own;
+    }
+    return row;
+  };
+}
+/** A longer text in a date's place is looked through for notes with the rest of its row. */
+const LONGEST_DATE = 40;
+/** The time of a date written in full (`plainTime`), in a year that no system fills in for want of a date; NaN for any other text. */
+function fullTime(text: string, dayFirst: boolean): number {
+  const time = plainTime(text, dayFirst);
+  return time >= FIRST_FULL && time < LAST_FULL ? time : Number.NaN;
+}
+const FIRST_FULL = Date.UTC(1971, 0), LAST_FULL = Date.UTC(2099, 0);
+
 /**
  * Round LM-C59: the CSV text as one row per step: each row of the table once for every step column it has a date in,
  * the column's name as the step and the date as its time, in time order (a tie, or a date that does not read, in the
@@ -928,7 +1026,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   /** Round LM-C194: with `ownRows`, how many rows were read as another case of a name there was; and the cases of each name by when they begin. */
   counted: RowsAgain = { again: 0 },
   /** Round OO: with the cases that have a single row, whose steps need no comparing. */
-  single?: ReadonlySet<string>,
+  single?: Pick<ReadonlySet<string>, "has">,
   /** Round OR: with `caseDay`, which case of its day each row is, 0 for one that came before. */
   places?: Int32Array): string {
   const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
@@ -955,7 +1053,19 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const said = new Set(plan.said?.map((name) => plan.steps.indexOf(name)));
   const farAt = new Set(plan.far?.map((name) => header.indexOf(name)));
   const dateIn = (value: string | undefined, column: number) => { const text = (value ?? "").trim(); return NO_VALUE.test(text) || text && !farAt.has(column) && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? (/^1\d{12}$/.test(text) ? anyUnixTimeText(text) ?? text : text); };
+  const plainLines = plan.ownRows || caseDayAt >= 0 || dayAt || header.length < 2 || header.some((name, at) => header.indexOf(name) !== at) ? null
+    : plainRows(delimiter, { width: header.length, kept, steps: stepAt, startOf, startOrders, by: byAt, other: otherAt, starts: !!plan.startName, texts: !!plan.textName, place, dayOnly, dayFirst: plan.dayFirst,
+      names: named.map((name) => cell(name, delimiter)), dateIn });
   for (let index = 1; index < records.length; index += 1) {
+    const plainRow = plainLines?.(records[index]);
+    if (plainRow) {
+      const id = caseAt < 0 ? "" : plainRow.cell(caseAt).trim();
+      plainRow.write(lines, places !== undefined || single?.has(id) === true ? null : (order, text, start) => {
+        const key = `${id}\u0000${order}\u0000${text}${start ? `\u0000${start}` : ""}`;
+        return !seen.has(key) && !!seen.add(key);
+      });
+      continue;
+    }
     const values = csvHeaderNames(records[index], delimiter);
     if (values.length === 1 && values[0].trim() === "") continue;
     let id = caseAt >= 0 ? `${(values[caseAt] ?? "").trim()}${caseDayAt >= 0 ? ` ${(values[caseDayAt] ?? "").trim()}` : ""}` : "";
@@ -1048,7 +1158,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
 }
 
 /** A piece written as `withMilestoneSteps` does, with how many of its rows have no date. */
-function toldSteps(piece: string, delimiter: string, plan: MilestonePlan, single?: ReadonlySet<string>, places?: Int32Array): Told {
+function toldSteps(piece: string, delimiter: string, plan: MilestonePlan, single?: Pick<ReadonlySet<string>, "has">, places?: Int32Array): Told {
   const counted: RowsAgain = { again: 0 }, text = withMilestoneSteps(piece, delimiter, plan, undefined, counted, single, places);
   return { text, told: counted.undated ?? 0 };
 }
@@ -1077,6 +1187,10 @@ const rowsOfDaysJob = tableJob("milestone days", ({ delimiter, plan }: { delimit
 });
 const milestoneDaysJob = tableJob("milestone day steps", ({ delimiter, plan, places }: { delimiter: string; plan: MilestonePlan; places: readonly Int32Array[] }) => (piece, at) =>
   toldSteps(piece, delimiter, plan, undefined, places[at]));
+const EVERY = { has: () => true };
+/** Round OU: the steps of a table whose rows are the cases, numbered as `withRowNumbers` does: in one go, as no row has to do with another. */
+const numberedStepsJob = tableJob("numbered steps", ({ delimiter, plan, first }: { delimiter: string; plan: MilestonePlan; first: readonly number[] }) => (piece, at) =>
+  toldSteps(withRowNumbers(piece, delimiter, plan.caseColumn, first[at]), delimiter, plan, EVERY));
 /** The steps of a piece, and, as they stand, the rows of the cases that other pieces have rows of too: turn about, each under its header. */
 const milestonePartsJob = tableJob("milestone parts", ({ delimiter, plan, apart }: { delimiter: string; plan: MilestonePlan; apart: ReadonlySet<number> }) => (piece) => {
   const [header, ...records] = csvRecords(piece, false, Number.POSITIVE_INFINITY), at = csvHeaderNames(header ?? "", delimiter).indexOf(plan.caseColumn), seen = new Set<string>(), parts: string[] = [], counted: RowsAgain = { again: 0 };
@@ -1137,6 +1251,10 @@ export async function fileWithMilestoneSteps(file: File, delimiter: string, plan
   }
   return fileRewrittenInPieces(file, (text) => withMilestoneSteps(text, delimiter, plan, seen, counted));
 }
+
+/** Round OU: the same for a table whose rows are the cases; `plan`'s case column is the one their numbers get (`rowColumnOf`). */
+export const fileWithNumberedSteps = async (file: File, delimiter: string, plan: MilestonePlan, counted: RowsAgain = { again: 0 }): Promise<File> =>
+  fileRewrittenBy(file, numberedStepsJob, { delimiter, plan, first: await firstRows(file, delimiter) }, file.name, (undated) => { counted.undated = (counted.undated ?? 0) + undated; });
 
 /** What the picker says of the table read as steps. */
 export function milestoneText(columns: MilestoneColumns, steps: readonly string[],

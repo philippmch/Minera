@@ -6,8 +6,9 @@
 // Each row is a case of its own here, called by its place in the table.
 import { csvHeaderLine, csvHeaderNames, csvRecords } from "./app-logic";
 import { caseNamed, looksLikeDate, subjectNamed, surelyStep } from "./csv-column-guess";
-import { fileRewrittenInPieces } from "./csv-date-time";
 import { changeTime } from "./csv-activity-join";
+import { tableJob } from "./table-jobs";
+import { eachPieceBy, fileRewrittenBy } from "./table-work";
 
 /** As the case column: none, each row of the table is a case. */
 export const EACH_ROW = "\u0000row";
@@ -115,6 +116,30 @@ export function rowsWithDates(names: readonly string[], rows: readonly (readonly
   return next >= rows.length && forth >= next * 0.9;
 }
 
+/** Round OU: from where to where a cab, a hired bike or car went, or how long something was lent. */
+const RIDE = [
+  [/pick[ -]?up/, /drop[ -]?off/], [/(?:trip|ride|rental|journey|hire)[ -]?(?:start|begin)|(?:start|begin)[a-z]*[ -](?:trip|ride|rental|journey|hire)/, /(?:trip|ride|rental|journey|hire)[ -]?(?:end|stop|finish)|(?:end|stop|finish)[a-z]*[ -](?:trip|ride|rental|journey|hire)/],
+  [/check(?:ed)?[ -]?out|borrowed|issued?|lent|loaned/, /return(?:ed)?|check(?:ed)?[ -]?in/],
+] as const;
+/** What several rows of one ride would have in common: not where it went, by whose cab or at which rate. */
+const OF_ONE = /order|book|reserv|trip|ride|rental|loan|transaction|ticket|request|case|contract|auftrag|buchung|fahrt/;
+/**
+ * Round OU: whether each row is one ride, and no column calls it ("tpep_pickup_datetime", "tpep_dropoff_datetime" of a city's cabs): its
+ * cases were the 263 quarters of the city, 4,000 rides each. Two dates are enough under such names, the later one never before the other.
+ */
+export function rowsAreRides(names: readonly string[], rows: readonly (readonly string[])[], steps: readonly string[], dayFirst: boolean): boolean {
+  if (rows.length < 5 || steps.length !== 2) return false;
+  const [from, to] = steps.map((name) => words(name).replace(/_/g, " ")), at = steps.map((name) => names.indexOf(name));
+  if (!RIDE.some(([begin, end]) => begin.test(from) && end.test(to))) return false;
+  if (names.some((name, index) => {
+    if (steps.includes(name)) return false;
+    const values = cellsOf(rows, index), different = new Set(values).size;
+    return values.length >= rows.length * 0.5 && !looksLikeDate(values[0]) && (different > 1 && surelyStep(name) && !SAYS_HOW.test(words(name).trim()) || caseNamed(name) && OF_ONE.test(words(name)) && different < values.length && !numberComesAgain(rows, index, at, dayFirst));
+  })) return false;
+  const times = rows.map((row) => at.map((index) => changeTime((row[index] ?? "").trim(), dayFirst))).filter((pair) => pair.every(Number.isFinite));
+  return times.length >= rows.length * 0.5 && times.filter(([first, last]) => last >= first).length >= times.length * 0.95;
+}
+
 /** The column a table gets for the number of each row. */
 export function rowColumnName(names: readonly string[]): string {
   const taken = new Set(names.map((name) => name.trim().toLowerCase()));
@@ -124,15 +149,43 @@ export function rowColumnName(names: readonly string[]): string {
   return `Row ${next}`;
 }
 
-/** The table with a column more: "Row 1", "Row 2" and so on from the first row below the header. */
+/** Whether no cell of a record holds anything (";;;"). */
+const emptyRow = (record: string, delimiter: string): boolean => {
+  let at = 0;
+  while (at < record.length && (record[at] === delimiter || record[at] === " ")) at++;
+  return at === record.length || /["\s]/.test(record[at]) && csvHeaderNames(record, delimiter).every((cell) => cell.trim() === "");
+};
+/** How many cells a record has. */
+const cellCount = (record: string, delimiter: string): number => {
+  if (record.includes('"')) return csvHeaderNames(record, delimiter).length;
+  let count = 1;
+  for (let at = record.indexOf(delimiter); at >= 0; at = record.indexOf(delimiter, at + 1)) count++;
+  return count;
+};
+/** A piece of the table with the column more, its first row being number `next`. */
+export function withRowNumbers(text: string, delimiter: string, column: string, next: number): string {
+  const [header, ...records] = csvRecords(text, false, Number.POSITIVE_INFINITY);
+  if (header === undefined) return "\n";
+  const width = cellCount(header, delimiter), lines = [`${header}${delimiter}${column}`];
+  // A row cut short keeps the new column in its place.
+  for (const record of records) lines.push(emptyRow(record, delimiter) ? record : `${record}${delimiter.repeat(Math.max(1, width - cellCount(record, delimiter) + 1))}Row ${next++}`);
+  return lines.join("\n") + "\n";
+}
+const rowCountJob = tableJob("row count", ({ delimiter }: { delimiter: string }) => (piece) => csvRecords(piece, false, Number.POSITIVE_INFINITY).reduce((count, record, at) => at && !emptyRow(record, delimiter) ? count + 1 : count, 0));
+const rowNumbersJob = tableJob("row numbers", ({ delimiter, column, first }: { delimiter: string; column: string; first: readonly number[] }) => (piece, at) => withRowNumbers(piece, delimiter, column, first[at]));
+/** Round OU: the number of the first row of each piece of the file, for helpers that each number a piece. */
+export async function firstRows(file: File, delimiter: string): Promise<number[]> {
+  const first: number[] = [];
+  let next = 1;
+  await eachPieceBy(file, rowCountJob, { delimiter }, (count) => { first.push(next); next += count; });
+  return first;
+}
+
+/** What the column of the row numbers is called in a file. */
+export const rowColumnOf = async (file: File, delimiter: string): Promise<string> => rowColumnName(csvHeaderNames(csvHeaderLine(await file.slice(0, 1 << 16).text()) ?? "", delimiter));
+
+/** The table with a column more: "Row 1", "Row 2" and so on from the first row below the header. Round OU: by helpers where the file is large. */
 export async function fileWithRowNumbers(file: File, delimiter: string): Promise<{ file: File; column: string }> {
-  const names = csvHeaderNames(csvHeaderLine(await file.slice(0, 1 << 16).text()) ?? "", delimiter), column = rowColumnName(names);
-  let row = 0;
-  const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, at) => {
-    const cells = csvHeaderNames(record, delimiter);
-    if (at && cells.every((cell) => cell.trim() === "")) return record;
-    // A row cut short keeps the new column in its place.
-    return `${record}${delimiter.repeat(Math.max(1, at ? names.length - cells.length + 1 : 1))}${at ? `Row ${++row}` : column}`;
-  }).join("\n") + "\n");
-  return { file: written, column };
+  const column = await rowColumnOf(file, delimiter);
+  return { file: await fileRewrittenBy(file, rowNumbersJob, { delimiter, column, first: await firstRows(file, delimiter) }), column };
 }

@@ -112,7 +112,7 @@ function withoutNames(names: Names): (step: string) => string {
     // "Order denied. Signed by …" is "Order denied", "Summons issued as to …" is "Summons issued".
     // "… Hall served on 03/04" begins a sentence with one.
     const left = `${out}${step.slice(at)}`.replace(/(?<=[.;]\s+)\p{Lu}[^.;]*/gu, (sentence) => { const end = nameEnd(sentence, 0); return names.known.has(sentence.slice(0, end)) ? `${WHO}${sentence.slice(end)}` : sentence; });
-    return left.replace(new RegExp(`(?:[,;.]?\\s+(?:(?:signed|filed|entered|submitted|as)\\s+)*(?:${BY}|${TOWARDS})\\s+…[…\\s.,;]*)+$`, "iu"), "").replace(/(?:\s*[,;.]\s*(?:signed|filed|entered|submitted)|\s+as)+$/i, "").replace(/…(?:[\s.,;]*…)+/g, WHO).trim() || step;
+    return left.replace(new RegExp(`(?:[,;.]?\\s+(?:(?:signed|filed|entered|submitted|as)\\s+)*(?:${BY}|${TOWARDS})\\s+…[…\\s.,;]*)+$`, "iu"), "").replace(/(?:\s*[,;.]\s*(?:signed|filed|entered|submitted)|\s+as)+$/i, "").replace(/…(?:[\s.,;]*…)+/g, WHO).replace(/…\.(?=\s+\p{Ll})/gu, WHO).trim() || step;
   };
 }
 

@@ -23,10 +23,10 @@ class PairCounts {
     if (dense_) counts_.assign(n * n, 0);
     else grow(std::size_t{1} << 16);
   }
-  void add(std::size_t source, std::size_t target) {
+  void add(std::size_t source, std::size_t target, std::uint64_t times = 1) {
     const std::size_t pair = source * n_ + target;
     if (dense_) {
-      ++counts_[pair];
+      counts_[pair] += times;
       return;
     }
     const std::size_t slot = slot_of(pair + 1);
@@ -34,12 +34,12 @@ class PairCounts {
       if (++used_ * 2 > keys_.size()) {
         --used_;
         grow(keys_.size() * 2);
-        add(source, target);
+        add(source, target, times);
         return;
       }
       keys_[slot] = pair + 1;
     }
-    ++counts_[slot];
+    counts_[slot] += times;
   }
   std::vector<EventuallyFollowsEdge> edges() const {
     std::vector<EventuallyFollowsEdge> edges;
@@ -86,6 +86,65 @@ class PairCounts {
   int shift_ = 64;
   std::vector<std::size_t> keys_;
   std::vector<std::uint64_t> counts_;
+};
+
+// Counts which activities stand behind each one of a case: behind the i-th,
+// those from after[i] on (more than i; the next one on where `after` is
+// empty). Round OU: a case can have thousands of events, a sensor's or a
+// machine's, and its pairs one by one (29 million for 7,600 events) took 14 s
+// for 120 cases. Its activities are few: gone through from the end, with how
+// often each has been met, a case costs its events times its activities.
+class CasePairs {
+ public:
+  CasePairs(PairCounts& counts, std::size_t activities) : counts_(counts), own_(activities, kNone) {}
+  void add(const std::vector<std::size_t>& ids, const std::vector<std::size_t>& after = {}) {
+    const auto from = [&](std::size_t i) { return after.empty() ? i + 1 : after[i]; };
+    if (ids.size() >= kLongCase) {
+      met_.clear();
+      for (const auto id : ids)
+        if (own_[id] == kNone) {
+          own_[id] = met_.size();
+          met_.push_back(id);
+        }
+      const bool few = met_.size() * 4 <= ids.size();
+      if (few) sweep(ids, after);
+      for (const auto id : met_) own_[id] = kNone;
+      if (few) return;
+    }
+    for (std::size_t i = 0; i < ids.size(); ++i)
+      for (std::size_t j = from(i); j < ids.size(); ++j) counts_.add(ids[i], ids[j]);
+  }
+
+ private:
+  static constexpr std::size_t kNone = static_cast<std::size_t>(-1), kLongCase = 64;
+  void sweep(const std::vector<std::size_t>& ids, const std::vector<std::size_t>& after) {
+    const std::size_t kinds = met_.size();
+    behind_.assign(kinds, 0);
+    pairs_.assign(kinds * kinds, 0);
+    order_.clear();
+    if (!after.empty()) {
+      // Those with the fewest events behind them first.
+      order_.resize(ids.size());
+      for (std::size_t i = 0; i < ids.size(); ++i) order_[i] = i;
+      std::sort(order_.begin(), order_.end(),
+                [&](std::size_t left, std::size_t right) { return after[left] > after[right]; });
+    }
+    std::size_t counted = ids.size();
+    for (std::size_t at = 0; at < ids.size(); ++at) {
+      const std::size_t i = after.empty() ? ids.size() - 1 - at : order_[at];
+      for (const std::size_t first = after.empty() ? i + 1 : after[i]; counted > first;)
+        ++behind_[own_[ids[--counted]]];
+      std::uint64_t* const row = pairs_.data() + own_[ids[i]] * kinds;
+      for (std::size_t kind = 0; kind < kinds; ++kind) row[kind] += behind_[kind];
+    }
+    for (std::size_t source = 0; source < kinds; ++source)
+      for (std::size_t target = 0; target < kinds; ++target)
+        if (const auto times = pairs_[source * kinds + target]) counts_.add(met_[source], met_[target], times);
+  }
+  PairCounts& counts_;
+  // An activity's number within the case, and the activities by that number.
+  std::vector<std::size_t> own_, met_, order_;
+  std::vector<std::uint64_t> behind_, pairs_;
 };
 
 // An instant as (UTC seconds, nanoseconds). A CSV upload's cells keep their
@@ -140,6 +199,7 @@ std::vector<EventuallyFollowsEdge> discover_eventually_follows(
     const EventuallyFollowsOptions& options) {
   const std::size_t n = graph.activities().size();
   PairCounts counts(n);
+  CasePairs pairs(counts, n);
 
   // A completion attribute other than the event time selects the interval
   // semantics with the event time as the start, as the reference's default
@@ -163,6 +223,7 @@ std::vector<EventuallyFollowsEdge> discover_eventually_follows(
     // compared at their nanoseconds (observed black-box).
     const bool exact = log.dataframe_columns && log.dataframe_columns->csv_text;
     std::vector<Interval> events;
+    std::vector<std::size_t> ids, after;
     for (const auto& trace : log.traces) {
       events.clear();
       events.reserve(trace.events.size());
@@ -177,11 +238,18 @@ std::vector<EventuallyFollowsEdge> discover_eventually_follows(
                        [](const Interval& left, const Interval& right) {
                          return left.start < right.start;
                        });
+      ids.clear();
+      after.clear();
       for (std::size_t i = 0; i < events.size(); ++i) {
-        for (std::size_t j = i + 1; j < events.size(); ++j) {
-          if (events[j].start >= events[i].end) counts.add(events[i].id, events[j].id);
-        }
+        ids.push_back(events[i].id);
+        // In the order of their starts: from the first that starts no
+        // earlier than this one ends, all of them.
+        after.push_back(static_cast<std::size_t>(
+            std::partition_point(events.begin() + static_cast<std::ptrdiff_t>(i) + 1, events.end(),
+                                 [&](const Interval& later) { return later.start < events[i].end; }) -
+            events.begin()));
       }
+      pairs.add(ids, after);
     }
     return counts.edges();
   }
@@ -223,9 +291,7 @@ std::vector<EventuallyFollowsEdge> discover_eventually_follows(
                        });
       for (std::size_t i = 0; i < timed.size(); ++i) ids[i] = timed[i].id;
     }
-    for (std::size_t i = 0; i < ids.size(); ++i) {
-      for (std::size_t j = i + 1; j < ids.size(); ++j) counts.add(ids[i], ids[j]);
-    }
+    pairs.add(ids);
   }
   return counts.edges();
 }

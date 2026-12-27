@@ -244,7 +244,9 @@ const LONGEST_DATE = 36;
 /** Round LM-C70: an SAP day ("20250304", "20250304.0" where a column with gaps was read as numbers) as "2025-03-04"; other text as it is. */
 const compactDay = (text: string): string => {
   const match = /^((?:19|20)\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:\.0)?$/u.exec(text);
-  return match ? `${match[1]}-${match[2]}-${match[3]}` : text;
+  if (match) return `${match[1]}-${match[2]}-${match[3]}`;
+  // Round OU: a month alone ("2053-08", when a loan ends) is its first day: each was a value of its own.
+  return /^(?:19|20)\d\d-(?:0[1-9]|1[0-2])$/.test(text) ? `${text}-01` : text;
 };
 /** Round LM-C70: and dates as people write them ("Fr, 14.03.2025", "3. Februar 2025", "14/03/2025 17h00"). */
 export const readsAsDate = (value: string): boolean => {
@@ -770,11 +772,11 @@ const FIRST_DAY = 19_000_101, LAST_DAY = 20_991_231, DAYS = 0.9;
 /**
  * Round OR: a column of a big log with more numbers than are numbered, by the numbers themselves: a million different balances
  * were a million texts in a list, looked up for each event, for five ranges in the end. Null for one that says something
- * else than how much: the same through each case, days, a number that only goes up.
+ * else than how much: the same through each case, days, a number that only goes up or counts down.
  */
 function countAmounts(key: string, { values, decimals }: NumbersOfEvents, { starts, width }: Pick<EventNumbers, "starts" | "width">): Column | null {
   const once = new Float64Array(values.length);
-  let events = 0, cases = 0, size = 0, varies = false, rises = true;
+  let events = 0, cases = 0, size = 0, varies = false, rises = true, falls = true;
   for (let index = 0; index + 1 < starts.length; index++) {
     const from = size;
     for (let at = starts[index], before = -Infinity; at < starts[index + 1]; at++) {
@@ -782,6 +784,7 @@ function countAmounts(key: string, { values, decimals }: NumbersOfEvents, { star
       if (Number.isNaN(value)) continue;
       events++;
       if (!(value > before)) rises = false;
+      if (value !== before - 1 && before !== -Infinity) falls = false;
       once[size++] = before = value;
     }
     if (size === from) continue;
@@ -793,7 +796,7 @@ function countAmounts(key: string, { values, decimals }: NumbersOfEvents, { star
     if (kept > 1) varies = true;
     size = from + kept;
   }
-  if (!varies || rises) return null;
+  if (!varies || rises || falls) return null;
   const all = once.subarray(0, size).sort(), held: [number, number][] = [];
   let whole = true, days = 0;
   for (let at = 0; at < all.length;) {
@@ -816,12 +819,21 @@ function saysStep(codes: Uint16Array, steps: Int32Array, width: number, distinct
   for (let at = 0; at < codes.length; at++) if (codes[at]) { const step = steps[at]; if (own[step] === 0) { own[step] = codes[at]; found++; } else if (own[step] !== codes[at]) return false; }
   return found === distinct;
 }
-/** The numbers of each case only go up. */
+/**
+ * The numbers of each case only go up. Round OU: or count down one by one ("Remaining months" of a loan, a row a month): the loans
+ * with few left took longest, as more of their months were over.
+ */
 function rises(codes: Uint16Array, starts: Int32Array, texts: readonly string[]): boolean {
   if (!texts.every((text) => NUMBER.test(text))) return false;
   const numbers = Float64Array.from(texts, Number);
-  for (let index = 0; index + 1 < starts.length; index++) for (let at = starts[index], before = -Infinity; at < starts[index + 1]; at++) if (codes[at]) { const number = numbers[codes[at] - 1]; if (!(number > before)) return false; before = number; }
-  return true;
+  let up = true, down = true;
+  for (let index = 0; (up || down) && index + 1 < starts.length; index++) for (let at = starts[index], before = -Infinity; at < starts[index + 1]; at++) if (codes[at]) {
+    const number = numbers[codes[at] - 1];
+    if (!(number > before)) up = false;
+    if (number !== before - 1 && before !== -Infinity) down = false;
+    before = number;
+  }
+  return up || down;
 }
 
 /** The columns read by their names: `keys`, or all of them and those of the cases. */
@@ -840,7 +852,7 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
     /** Round LM-C36: so far every value is its event's own date or time of day (see echoesTime). */
     echo: boolean;
     /** Round LM-C69: so far each step always has the same value (its code), and a case's numbers only rise (a row's number). */
-    byStep: Map<number, string> | null; rises: boolean; lastNumber: number;
+    byStep: Map<number, string> | null; rises: boolean; /** Round OU: or count down one by one. */ falls: boolean; lastNumber: number;
     /** Round NJ: its values are too many to list, and only how many there are is still counted (`whole`: so far each is a whole number). Round NL: `told`: by the server, unless it speaks of other events. */
     apart: { texts: DifferentTexts; told: ColumnCount | null; whole: boolean } | null;
     /** The number of values at which it is looked whether they are; Infinity once it was. */
@@ -852,7 +864,7 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
   const coded = activity === undefined && !keys ? eventsOf(traces) : 0;
   let room = MOST_CODED;
   const caseColumns = new Map<string, Column>(), eventColumns = new Map<string, Column>();
-  const newColumn = (level: "case" | "event", key: string): Column => ({ level, key, values: new Map(), cases: 0, events: 0, varies: false, caseIndex: -1, caseFirst: "", changing: 0, changed: -1, lastValue: "", lastTally: null, echo: level === "event", byStep: level === "event" ? new Map() : null, rises: level === "event", lastNumber: NaN, apart: null, codes: level === "event" && coded > 0 && (room -= coded) >= 0 ? new Uint16Array(coded) : null, lookAt: level === "event" && only === undefined && activity === undefined && !lists ? Math.max(FEWEST_APART, Math.floor(traces.length / 2) + 1) : Infinity });
+  const newColumn = (level: "case" | "event", key: string): Column => ({ level, key, values: new Map(), cases: 0, events: 0, varies: false, caseIndex: -1, caseFirst: "", changing: 0, changed: -1, lastValue: "", lastTally: null, echo: level === "event", byStep: level === "event" ? new Map() : null, rises: level === "event", falls: level === "event", lastNumber: NaN, apart: null, codes: level === "event" && coded > 0 && (room -= coded) >= 0 ? new Uint16Array(coded) : null, lookAt: level === "event" && only === undefined && activity === undefined && !lists ? Math.max(FEWEST_APART, Math.floor(traces.length / 2) + 1) : Infinity });
   const count = (target: Column, value: string, index: number, events: number) => {
     let tally = target.lastTally !== null && target.lastValue === value ? target.lastTally : target.values.get(value);
     if (!tally) target.values.set(value, tally = { cases: 0, events: 0, lastCase: -1, code: target.values.size + 1 });
@@ -897,9 +909,10 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
       const own = target.byStep.get(event.activity);
       if (own === undefined) target.byStep.set(event.activity, value); else if (own !== value) target.byStep = null;
     }
-    if (target.rises) {
+    if (target.rises || target.falls) {
       const number = NUMBER.test(value) ? Number(value) : NaN;
       if (Number.isNaN(number) || (target.caseIndex === index && !(number > target.lastNumber))) target.rises = false;
+      if (Number.isNaN(number) || target.caseIndex === index && number !== target.lastNumber - 1) target.falls = false;
       target.lastNumber = number;
     }
     if (target.caseIndex !== index) { target.caseIndex = index; target.caseFirst = value; target.cases += 1; }
@@ -967,7 +980,7 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
       }
     }
   } });
-  if (owner && !eventColumns.has(OWNER_KEY) && (activity !== undefined || owner.codes && isOwnColumn(owner, [...caseColumns.values(), ...eventColumns.values()]))) { owner.echo = false; owner.byStep = null; owner.rises = false; eventColumns.set(OWNER_KEY, owner); }
+  if (owner && !eventColumns.has(OWNER_KEY) && (activity !== undefined || owner.codes && isOwnColumn(owner, [...caseColumns.values(), ...eventColumns.values()]))) { owner.echo = false; owner.byStep = null; owner.rises = owner.falls = false; eventColumns.set(OWNER_KEY, owner); }
   const apartOnes = [...eventColumns.values()].filter(({ apart }) => apart), untold = apartOnes.filter(({ apart, events }) => apart!.told && apart!.told.events !== events);
   if (untold.length) {
     for (const { apart } of untold) apart!.told = null;
@@ -998,8 +1011,8 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
     return hardlyChanges(changing, cases, Array.from(values.values(), (tally) => tally.cases), begins);
   };
   return [...caseColumns.values(), ...eventColumns.values()].map((column) => {
-    const { level, key, values, cases, events, varies, echo, byStep, rises, apart } = column, distinct = differentOf(column);
-    const ofStep = varies && (byStep !== null && distinct > 1 && events > 2 * byStep.size && byStep.size === distinct || rises);
+    const { level, key, values, cases, events, varies, echo, byStep, rises, falls, apart } = column, distinct = differentOf(column);
+    const ofStep = varies && (byStep !== null && distinct > 1 && events > 2 * byStep.size && byStep.size === distinct || rises || falls);
     return { level, key, values, cases, events, varies: varies && (ofStep || apart !== null || !onlySeldom(column)), echo, ofStep, apart: apart && { distinct, whole: apart.whole }, codes: level === "event" ? codes.get(key) ?? null : null, byCase: null };
   });
 }

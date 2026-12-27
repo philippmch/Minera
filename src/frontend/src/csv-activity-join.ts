@@ -316,13 +316,47 @@ const MONTH_FIRST_TIME = /^([a-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})(?:[ T,]+(\d{1
 const hourOf = (hour: number, half: string | undefined) => half ? hour % 12 + (/^p/i.test(half) ? 12 : 0) : hour;
 const fullYear = (text: string) => text.length === 2 ? Number(text) + (Number(text) < 70 ? 2000 : 1900) : Number(text);
 
-/** Round OO: "2025-02-18 10:00:00", as most tables write it, read digit by digit in a fraction of the time ISO_TIME takes; NaN for any other text. */
-function plainTime(text: string): number {
-  if (text.length !== 19 || text.charCodeAt(4) !== 45 || text.charCodeAt(7) !== 45 || text.charCodeAt(13) !== 58 || text.charCodeAt(16) !== 58) return Number.NaN;
+/** Two digits of a text as a number; NaN where they are none. */
+const twoDigits = (text: string, at: number): number => {
+  const a = text.charCodeAt(at) - 48, b = text.charCodeAt(at + 1) - 48;
+  return a >= 0 && a <= 9 && b >= 0 && b <= 9 ? a * 10 + b : Number.NaN;
+};
+/**
+ * Round OO: "2025-02-18 10:00:00", as most tables write it, read digit by digit in a fraction of the time ISO_TIME takes; NaN for
+ * any other text. Round OU: with thousandths behind it too, and "02/18/2025 10:00:00 PM", "18.02.2025 10:00" and their days.
+ */
+export function plainTime(text: string, dayFirst = false): number {
+  const { length } = text;
+  if (length < 10 || length > 23) return Number.NaN;
+  const mark = text.charCodeAt(2);
+  if (mark === 47 || mark === 46 || mark === 45) {
+    if (text.charCodeAt(5) !== mark) return Number.NaN;
+    const first = twoDigits(text, 0), second = twoDigits(text, 3), year = twoDigits(text, 6) * 100 + twoDigits(text, 8), days = dayFirst || mark !== 47;
+    let hour = 0, minute = 0, second60 = 0;
+    if (length > 10) {
+      if (text.charCodeAt(10) !== 32 || text.charCodeAt(13) !== 58) return Number.NaN;
+      hour = twoDigits(text, 11);
+      minute = twoDigits(text, 14);
+      let end = 16;
+      if (text.charCodeAt(16) === 58) { second60 = twoDigits(text, 17); end = 19; }
+      if (length === end + 3) {
+        const half = text.charCodeAt(end + 1) | 32, m = text.charCodeAt(end + 2) | 32;
+        if (text.charCodeAt(end) !== 32 || half !== 97 && half !== 112 || m !== 109) return Number.NaN;
+        hour = hour % 12 + (half === 112 ? 12 : 0);
+      } else if (length !== end) return Number.NaN;
+    }
+    return Date.UTC(year, (days ? second : first) - 1, days ? first : second, hour, minute, second60);
+  }
+  if (length !== 19 && length !== 23 || text.charCodeAt(4) !== 45 || text.charCodeAt(7) !== 45 || text.charCodeAt(13) !== 58 || text.charCodeAt(16) !== 58) return Number.NaN;
   const between = text.charCodeAt(10);
   if (between !== 32 && between !== 84) return Number.NaN;
-  const two = (at: number) => { const a = text.charCodeAt(at) - 48, b = text.charCodeAt(at + 1) - 48; return a >= 0 && a <= 9 && b >= 0 && b <= 9 ? a * 10 + b : Number.NaN; };
-  return Date.UTC(two(0) * 100 + two(2), two(5) - 1, two(8), two(11), two(14), two(17));
+  let thousandths = 0;
+  if (length === 23) {
+    if (text.charCodeAt(19) !== 46) return Number.NaN;
+    const last = text.charCodeAt(22) - 48;
+    thousandths = last >= 0 && last <= 9 ? twoDigits(text, 20) * 10 + last : Number.NaN;
+  }
+  return Date.UTC(twoDigits(text, 0) * 100 + twoDigits(text, 2), twoDigits(text, 5) - 1, twoDigits(text, 8), twoDigits(text, 11), twoDigits(text, 14), twoDigits(text, 17), thousandths);
 }
 
 /**
@@ -332,7 +366,7 @@ function plainTime(text: string): number {
 export function changeTime(text: string, dayFirst = false): number {
   const value = text.trim();
   if (!value) return Number.NaN;
-  const plain = plainTime(value);
+  const plain = plainTime(value, dayFirst);
   if (!Number.isNaN(plain)) return plain;
   let match = ISO_TIME.exec(value);
   if (match) {

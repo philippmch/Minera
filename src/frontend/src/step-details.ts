@@ -32,6 +32,8 @@ export interface StepDetails {
 const LOOKED = 1_500, FEWEST = 10;
 /** And events: some logs have a hundred cases of ten thousand each. */
 const MOST_READ = 200_000;
+/** Round OU: a column that says the same all through this share of the cases tells the cases apart, not their steps: a loan's servicer beside "0", "1", "2" months behind. */
+const OF_CASES = 0.9;
 /** What a column says of a step that changes: the state it changed to. */
 const STATE = /(^|[^a-z])(?:status|state|substatus|stage|phase|zustand|etat|estado|stato|stav|tila)([^a-z]|$)/;
 /** Nor what it was before. */
@@ -43,7 +45,7 @@ const SEVERAL = 0.1, MEANINGS = 30, ONE_MEANING = 0.97;
 /** More steps than this are no help to anybody. */
 const MOST_STEPS = 1_500;
 
-interface Tally { /** Events by step and by what the column says. */ said: Map<number, Map<string, number>>; /** By step: a case's further events of it, and those that say something else than the one before. */ again: Map<number, number>; another: Map<number, number>; /** Cases' steps with one meaning, and all of them. */ one: number; own: number; }
+interface Tally { /** Events by step and by what the column says. */ said: Map<number, Map<string, number>>; /** By step: a case's further events of it, and those that say something else than the one before. */ again: Map<number, number>; another: Map<number, number>; /** Cases' steps with one meaning, and all of them. */ one: number; own: number; /** Cases it is in, and those it says one thing all through. */ cases: number; same: number; }
 
 const detailsOf = sharedSlices<StepDetails | null>();
 export const stepDetailSlices = (traces: readonly Trace[], names: readonly string[]): Slices<StepDetails | null> => detailsOf(traces, [], () => findDetails(traces, names));
@@ -60,18 +62,18 @@ function* findDetails(traces: readonly Trace[], names: readonly string[]): Slice
   const columns = new Map<string, Tally>(), events = new Map<number, number>(), cases = new Map<number, number>(), repeated = new Map<number, number>();
   const more = <Key,>(map: Map<Key, number>, key: Key, by = 1) => map.set(key, (map.get(key) ?? 0) + by);
   yield* spreadCases(traces.length, eventsOf(traces) / Math.max(1, traces.length), { cases: LOOKED, events: MOST_READ }, (index) => {
-    const times = new Map<number, number>(), before = new Map<string, Map<number, string>>(), mixed = new Map<string, Set<number>>();
+    const times = new Map<number, number>(), before = new Map<string, Map<number, string>>(), first = new Map<string, string>(), changes = new Set<string>(), mixed = new Map<string, Set<number>>();
     for (const { activity, attributes } of traces[index].events) {
       more(events, activity); more(times, activity);
       for (const key in attributes) {
         const text = attributes[key]?.trim();
         if (!text || !wanted(key)) continue;
         let tally = columns.get(key);
-        if (!tally) columns.set(key, tally = { said: new Map(), again: new Map(), another: new Map(), one: 0, own: 0 });
+        if (!tally) columns.set(key, tally = { said: new Map(), again: new Map(), another: new Map(), one: 0, own: 0, cases: 0, same: 0 });
         let of = tally.said.get(activity), last = before.get(key);
         if (!of) tally.said.set(activity, of = new Map());
         more(of, text);
-        if (!last) before.set(key, last = new Map());
+        if (!last) { before.set(key, last = new Map()); first.set(key, text); } else if (first.get(key) !== text) changes.add(key);
         const was = last.get(activity);
         if (was !== undefined) {
           more(tally.again, activity);
@@ -81,10 +83,11 @@ function* findDetails(traces: readonly Trace[], names: readonly string[]): Slice
       }
     }
     for (const [step, count] of times) { more(cases, step); if (count > 1) more(repeated, step); }
-    for (const [key, last] of before) { const tally = columns.get(key)!; tally.own += last.size; tally.one += last.size - (mixed.get(key)?.size ?? 0); }
+    for (const [key, last] of before) { const tally = columns.get(key)!; if (times.size > 1) { tally.cases++; if (!changes.has(key)) tally.same++; } tally.own += last.size; tally.one += last.size - (mixed.get(key)?.size ?? 0); }
   });
   const found: { details: StepDetails; events: number }[] = [];
-  for (const [column, { said, again, another, one, own }] of columns) {
+  for (const [column, { said, again, another, one, own, cases: held, same }] of columns) {
+    if (held > 0 && same >= OF_CASES * held) continue;
     const all = [...said.values()].flatMap((of) => [...of.keys()]);
     if (!holdsWords([...new Set(all)])) continue;
     const named = (step: number) => [...said.get(step)!.values()].reduce((sum, count) => sum + count, 0);

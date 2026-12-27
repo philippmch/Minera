@@ -20,6 +20,7 @@ import {datePartsText, fileWithDateParts} from "./csv-date-parts";
 import {datevText, fileOfDatev} from "./csv-datev";
 import {fileWithOutline, outlineText} from "./csv-outline";
 import {fileWithWholeNames, splitNamesText} from "./csv-split-names";
+import {fileWithMailDomains, mailDomainsText} from "./mail-domains";
 import {fileWithStatusesSet, statusRowsText} from "./csv-status-rows";
 import {fileWithRelativeTimes, relativeTimesText} from "./csv-relative-times";
 import {fileWithRunNumbers, runColumn, runNumbersText} from "./csv-run-numbers";
@@ -973,7 +974,7 @@ export default function App() {
       // the file it came from can have the same column names.
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
       // Round LM-C228: a log read out of a program's tables has its steps; its texts are what the issues are about.
-      const addColumns = downloaded || (workbookNote(file) ?? combinedLogOf(file))?.program ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers, fileWithWholeNames];
+      const addColumns = downloaded || (workbookNote(file) ?? combinedLogOf(file))?.program ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers, fileWithWholeNames, fileWithMailDomains];
       for (const read of [...(downloaded ? [] : [fileWithOutline, fileWithStatusesSet]), fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes, ...(downloaded ? [] : [fileWithRowZones])]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, read, sample, file.size > 1 << 16);
         if (!accepts()) return;
@@ -2476,6 +2477,9 @@ export default function App() {
         )}
         {timeRangesText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{timeRangesText(source.file)}</p></div>
+        )}
+        {mailDomainsText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{mailDomainsText(source.file)}</p></div>
         )}
         {oldDatesText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{oldDatesText(source.file)}</p></div>

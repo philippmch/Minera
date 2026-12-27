@@ -168,11 +168,18 @@ function placeOfDay(date: Date): MonthPlace {
 
 const inside = ({ from, length, unit }: WeekWindow, at: number) => (at - from + PLACES[unit]) % PLACES[unit] < length;
 
+/** Round OU: whether a log has one day a month at most, as a lender's or a controller's monthly tables have: which weekday that is says nothing. */
+function isMonthly(ends: ArrayLike<number>, first: number, last: number): boolean {
+  const most = (last - first) / (28 * DAY) + 1, met = new Set<number>();
+  for (let at = 0; at < ends.length; at++) if (!Number.isNaN(ends[at]) && met.add(ends[at]).size > most) return false;
+  return met.size > 2;
+}
+
 /** Which of the two can be told from a log's times: not the hour of dates without one, nor the weekday of made-up days or of a few weeks. */
 export function weekUnits({ ends }: Pick<FlatCases, "ends">, clock: LogClock): readonly ("hour" | "day")[] {
   let first = Infinity, last = -Infinity, midnight = 0, all = 0;
   for (const time of ends) if (!Number.isNaN(time)) { all++; if (time < first) first = time; if (time > last) last = time; if ((time + clockOffset(clock, time) * 60_000) % DAY === 0) midnight++; }
-  if (!all || isMadeUp(first, last)) return [];
+  if (!all || isMadeUp(first, last) || isMonthly(ends, first, last)) return [];
   return [...(last - first >= 5 * DAY && midnight < 0.3 * all ? ["hour" as const] : []), ...(last - first >= 28 * DAY ? ["day" as const] : [])];
 }
 
@@ -180,7 +187,7 @@ export function weekUnits({ ends }: Pick<FlatCases, "ends">, clock: LogClock): r
 export function hasMonths({ ends }: Pick<FlatCases, "ends">): boolean {
   let first = Infinity, last = -Infinity;
   for (const time of ends) { if (time < first) first = time; if (time > last) last = time; }
-  return last - first > 125 * DAY && !isMadeUp(first, last);
+  return last - first > 125 * DAY && !isMadeUp(first, last) && !isMonthly(ends, first, last);
 }
 
 /** The least of `length` hours or days in a row, as a share of all. */

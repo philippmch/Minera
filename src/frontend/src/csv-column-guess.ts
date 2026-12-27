@@ -2,6 +2,7 @@ import { stepMark } from "./csv-step-marks";
 import {looksLikeLooseTime} from "./loose-times";
 import { sageColumns } from "./csv-sage";
 import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-logic";
+import {isDomainColumn} from "./mail-domains";
 import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn, writtenTimeText} from "./csv-date-time";
 import {zonedTimeText} from "./zoned-times";
 import {changeLogColumns, oldValueColumn} from "./csv-activity-join";
@@ -104,7 +105,7 @@ const SAID_YES = /^(?:yes|no|true|false|y|n|ja|nein|j|nee|oui|non|s[iíì]|sim|n
 /** Round LM-C222: a firm that runs a network, a line or a tour ("DONOR_OPERATOR": where a telephone number comes from) is nobody who did a step. */
 const FIRM_OPERATOR = /(^|[^a-z])(?:donor|recipient|losing|gaining|network|mobile|telecom|roaming|tour|ferry|airline|charge[ _-]?point|charging)[ _-]?operator([^a-z]|$)/;
 /** Whether a column is named for a person ("Clerk", "opened_by"). */
-export const personNamed = (name: string) => !hinted(name, FIRM_OPERATOR) && !BOUGHT.test(folded(name).trim()) && !hinted(name, NOT_THEM) && (hinted(name, TRADE) || hinted(name, PROFESSION) || hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD) || hinted(name, PERSON_ABROAD) || hinted(name, PERSON_CALLED) || hinted(name, CARE_PERSON) || ASKS_WHO.test(folded(name).trim()) || CUT_SHORT.test(folded(name).trim()));
+export const personNamed = (name: string) => !/(^|[^a-z])domain$/.test(folded(name).trim()) && !hinted(name, FIRM_OPERATOR) && !BOUGHT.test(folded(name).trim()) && !hinted(name, NOT_THEM) && (hinted(name, TRADE) || hinted(name, PROFESSION) || hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD) || hinted(name, PERSON_ABROAD) || hinted(name, PERSON_CALLED) || hinted(name, CARE_PERSON) || ASKS_WHO.test(folded(name).trim()) || CUT_SHORT.test(folded(name).trim()));
 /** What a customer is to a company. */
 const CUSTOMER_KIND = /^(?:(?:new|returning|existing|registered|annual|day|monthly|casual|single|free|paid|premium|business|private) )?(?:member|non[- ]?member|casual|customer|subscriber|guest|visitor|registered|unregistered|anonymous|rider|pass ?holder|tourist)s?$/;
 /** Round OR: "member_casual" (member, casual) or "usertype" (Subscriber, Customer) of a bike hire says what kind of customer rode, not who did it: "Case owner casual" was told to take longer than the others who do it. */
@@ -156,7 +157,7 @@ const MILESTONE_WORD = /(^|[^a-z])(?:milestone|meilenstein|jalon|hito|mijlpaal)(
 /** Round LM-C143: "URN", the unique reference number of British offices. */
 /** Round LM-C195: not "Redakteurin". */
 /** Round LM-C118: "N° retour", "Nº pedido", "№ заказа", "Numéro de colis". Round LM-C110: "Submittal #" is an id's name too. Round LM-C108: also "WONUM" of Maximo's work orders (the "ASSETNUM" worked on, which comes back in others, was the case). */
-const CASE_HINT = /case|(?:^|_)(?:lod|ord|shp|wko|trl)num$|^pidm$|[a-z]{4}s?ordre(?:nr|nummer)?$|(?:execution|correlation|linked)id$|fall|vorgang|(?<!red|char)akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|urn|nr|no|cislo|numer|broj|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|numero|[a-z]{4}nr\.?$|(^|[^a-z])n[°º]|№|\w ?#\s*$/;
+const CASE_HINT = /case|(?:^|_)(?:lod|ord|shp|wko|trl)num$|^pidm$|[a-z]{4}s?ordre(?:nr|nummer)?$|(?:execution|correlation|linked)id$|fall|vorgang|(?<!red|char)akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|identifier|urn|nr|no|cislo|numer|broj|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|numero|[a-z]{4}nr\.?$|(^|[^a-z])n[°º]|№|\w ?#\s*$/;
 /** Round LM-C109: an id of what documents belong to ("Auftragskennung", "Order Ref"). */
 const WHOLE_CASE = /(case|fall|vorgangs?|akten?|orders?|auftrags?|ticket|zaak|caso|dossier|projekt|project|deal|subscription|abonnement|contract|vertrags?)[ _-]?(id|nr|no|key|ref|number|nummer|code|kennung|zeichen)([^a-z]|$)/;
 /** Round LM-C216: "Benefit per order", "Umsatz pro Auftrag": an amount, for each of what it names. */
@@ -504,6 +505,15 @@ export function wholeCase(names: readonly string[], rows: readonly string[][], n
   return wholes.find(name => { const cells = values(names.indexOf(name)), distinct = new Set(cells).size; return cells.length >= rows.length * 0.9 && distinct > 1 && distinct <= cells.length * 0.6; });
 }
 
+/** Round OU: the states of the United States, Canada's provinces and Australia's states. */
+const STATES = new Set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR GU VI AS MP AB BC MB NB NL NS NT NU ON PE QC SK YT NSW QLD SA TAS VIC ACT".split(" "));
+/** A "state" in which somebody lives or something stands ("CA", "TX"), not what became of it. */
+const stateOfCountry = (name: string, rows: readonly string[][], index: number) => {
+  if (!/(^|[^a-z])state([ _-]?(?:code|cd|abbr))?$/.test(folded(name).trim())) return false;
+  const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean);
+  return values.length >= 3 && values.filter(value => STATES.has(value)).length >= values.length * 0.95;
+};
+
 /**
  * Case, activity, timestamp and resource columns for a header the usual names do not cover: the name-based suggestion
  * where it has one, else what the sampled values look like. The timestamp is the column whose values read as dates
@@ -513,6 +523,16 @@ export function wholeCase(names: readonly string[], rows: readonly string[][], n
  * though a text with an id in it comes back now and then (Moodle's "The user with id '3' viewed the course …").
  */
 export function guessCsvRoles(names: readonly string[], rows: readonly string[][], sentences?: string): CsvRoleColumns {
+  // Round OU: a loan's "STATE" was its step: 60,000 loans that went from Texas to Texas. It is read as the region it is.
+  // Nor does the domain of an address (mail-domains.ts) say which case or step a row is of.
+  const domains = names.flatMap((name, index) => isDomainColumn(name, names) ? [index] : []);
+  if (domains.length) { const own = <T,>(row: readonly T[]) => row.filter((_, index) => !domains.includes(index)); return guessCsvRoles(own(names), rows.map(own), sentences); }
+  const places = names.map((name, index) => stateOfCountry(name, rows, index) ? `region ${index}` : name);
+  if (places.every((name, index) => name === names[index]) || places.some((name, index) => name !== names[index] && names.includes(name))) return guessRoles(names, rows, sentences);
+  return Object.fromEntries(Object.entries(guessRoles(places, rows, sentences)).map(([role, name]) => [role, name === undefined ? name : names[places.indexOf(name)] ?? name]));
+}
+
+function guessRoles(names: readonly string[], rows: readonly string[][], sentences?: string): CsvRoleColumns {
   const suggested = withoutOther(withoutHollow(suggestCsvColumns(names), names, rows), names, rows);
   const guess: CsvRoleColumns = {...suggested, ...sageColumns(names, rows)};
   const native = (candidates: string[]) => candidates.find(name => names.includes(name));
@@ -795,8 +815,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C133: so is a text whose name says nothing of a step (a warehouse's "TO_LOCN" beside "TRAN_TYPE" 300).
     const kindCode = (best: ColumnProfile | undefined) => best && (eachItsOwn(best) && score(best) < 2 || score(best) <= 1 && notDates().some(column => column.numbers > column.filled * 0.5 && hinted(column.name, EVENT_KIND) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)))) ? notDates().find(column => column.numbers > column.filled * 0.5 && column.distinct > 1 && column.distinct <= Math.min(60, column.filled * 0.2) && !URGENCY.test(folded(column.name).trim()) && hinted(column.name, KIND_CODE) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index))) : undefined;
     // Round LM-C146: so is one that never changes within its case ("Partner" beside the "Document Type" 850, 855, 856 of an exchange).
+    // Round OU: whatever its name ends with ("SERVICER_NAME" beside the "CURRENT_LOAN_DELINQUENCY_STATUS" 0, 1, 2 of a loan's months).
     // Round LM-C148: and beside any text whose name says nothing of a step ("Plant" beside the "Status" 100, 200, 300 of an order).
-    const kindWithin = (best: ColumnProfile | undefined) => best && (perCase.has(best) ? score(best) < 2 : score(best) <= 1 && !stepNamed(best.name)) ? notDates().find(column => column.numbers > column.filled * 0.5 && column.filled >= rows.length * 0.9 && column.distinct > 1 && column.distinct <= Math.min(40, column.filled * 0.3) && !URGENCY.test(folded(column.name).trim()) && (KIND_OF_CASE.test(folded(column.name).trim()) || hinted(column.name, KIND_CODE)) && !hinted(column.name, AMOUNT_NAME) && !caseLevelDate(rows, caseIndex, column.index)) : undefined;
+    const kindWithin = (best: ColumnProfile | undefined) => best && (perCase.has(best) ? score(best) < 2 || !surelyStep(best.name) : score(best) <= 1 && !stepNamed(best.name)) ? notDates().find(column => column.numbers > column.filled * 0.5 && column.filled >= rows.length * 0.9 && column.distinct > 1 && column.distinct <= Math.min(40, column.filled * 0.3) && !URGENCY.test(folded(column.name).trim()) && (KIND_OF_CASE.test(folded(column.name).trim()) || hinted(column.name, KIND_CODE)) && !hinted(column.name, AMOUNT_NAME) && !caseLevelDate(rows, caseIndex, column.index)) : undefined;
     const perCase = new Set(caseIndex < 0 ? [] : labels.filter(column => caseLevelDate(rows, caseIndex, column.index)));
     const ordered = [...labels].sort((a, b) => Number(perCase.has(a)) - Number(perCase.has(b)) || score(b) - score(a) || begins(b) - begins(a) || b.meanLength - a.meanLength || a.index - b.index);
     // Nothing but people or free text beside a step column that never changes: that column after all.

@@ -17,9 +17,9 @@ const camelApart = (name: string) => oneDateWord(name).replace(/([a-z\u00e0-\u00
 
 /** The words of a column's name: "sys_created_on" -> sys, created, on; "CreatedDate" -> created, date; "Ship Date" -> ship, date. */
 export const nameWords = (name: string): string[] => camelApart(name).split(/[\s_\-.]+/).map(plain).filter(Boolean);
-/** The words that only say the column holds a date or a time ("_at", "Date", "am", "Datum"), and system prefixes. */
+/** The words that only say the column holds a date or a time ("_at", "Date", "am", "Datum"), and system prefixes. Round OU: and New York's cabs' ("tpep_pickup_datetime"). */
 export const DATE_WORD = /^(at|on|date|dt|tm|dttm|time|ts|timestamp|datetime|datum|am|um|zeit|zeitpunkt|le|fecha|data)$/;
-export const PREFIX_WORD = /^(sys|u|x)$/;
+export const PREFIX_WORD = /^(sys|u|x|[tl]pep)$/;
 
 /** The words that name a step's start, and those that name its end, in matching kinds ("Station 1 In" goes with "Station 1 Out"). */
 const EDGES: ReadonlyArray<{ start: RegExp; end: RegExp }> = [

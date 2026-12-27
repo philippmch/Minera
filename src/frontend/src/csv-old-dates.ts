@@ -4,6 +4,7 @@
 // and both write ten to six in the morning as "55000", without its zero. Windows counts 100 ns from 1601 on, .NET from
 // year 1 on, Epic leaves the colon out of "9/28/2025 1431", and in Thailand the year is 2568. None of these columns was
 // known as a time, or the log opened in the year 2568; the columns are now written as dates before anything else reads them.
+// Round OU: nor were months alone ("022024", "202402", "Feb 2024"), as lenders' and controllers' monthly tables have them.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { looksLikeDate } from "./csv-column-guess";
 import { fileRewrittenInPieces, looksLikeDateOnly } from "./csv-date-time";
@@ -12,7 +13,7 @@ import { spanName } from "./csv-durations";
 import { localDates, persianDate, type LocalDates } from "./local-dates";
 import { looksLikeLooseTime, monthOf } from "./loose-times";
 
-export type OldDate = "century" | "julian" | "filetime" | "ticks" | "no-colon" | "buddhist" | "clock" | "persian" | "time-first" | "local" | "marked";
+export type OldDate = "century" | "julian" | "filetime" | "ticks" | "no-colon" | "buddhist" | "clock" | "persian" | "time-first" | "local" | "marked" | "month" | "other-month";
 export interface OldDateColumn { at: number; kind: OldDate; /** Round LM-C131: of "local", the language and how it is read. */ local?: LocalDates }
 
 const DATE_NAME = /dat(?:e|um|a)?s?(?:[^a-z]|$)|date|datum|fecha|dato(?:[^a-z]|$)|(?:^|[^a-z])(?:dt|day|tag)(?:[^a-z]|$)|(?:upmj|trdj|dgj|drqj|addj|ivd)$/i;
@@ -21,6 +22,11 @@ const SPAN_NAME = /delay|elapsed|durat|dauer|spent|worked|minutes|hours|total|su
 const MOMENT_NAME = /time|date|stamp|ticks|zeit|datum|created|modified|updated|changed|occurred|logged|when|(?:^|[_ a-z])(?:at|on)$/i;
 const ID_NAME = /(?:^|[^a-z])(?:id|key|no|nr|number)$|[a-z]I[Dd]$/;
 
+/** Round OU: which month a row is of. */
+const MONTH_NAME = /(?:^|[^a-z])(?:month|period|monat|periode|berichtsmonat|mois|mes|mese|maand|as ?of|ym|yyyymm|mmyyyy)(?:[^a-z]|$)|year ?month|month ?(?:year|end)|monthly/;
+
+const spacedName = (name: string) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase();
+
 const two = (value: number) => String(value).padStart(2, "0");
 const day = (year: number, month: number, date: number): string | null => {
   const at = new Date(Date.UTC(year, month - 1, date));
@@ -28,6 +34,13 @@ const day = (year: number, month: number, date: number): string | null => {
 };
 /** Ticks of 100 ns since the epoch, as a date and a time. */
 const moment = (ticks: bigint): string => new Date(Number(ticks / 10_000n)).toISOString().replace("T", " ").replace(/(?:\.000)?Z$/, "");
+
+/** Round OU: the first day of the month "022024", "2024-02", "Feb 2024" or "Feb-24". */
+function firstOfMonth(value: string): string | null {
+  const last = /^(0[1-9]|1[0-2])[./ -]?((?:19|20)\d\d)$/.exec(value), first = last ? null : /^((?:19|20)\d\d)[./ M-]?(0[1-9]|1[0-2])$/.exec(value), named = last ?? first ? null : /^(\p{L}{3,9})\.?[ '/-]*((?:19|20)?\d\d)$/u.exec(value);
+  if (named) { const month = monthOf(named[1]); return month ? day(Number(named[2]) + (named[2].length === 2 ? 2000 : 0), month, 1) : null; }
+  return last ? day(Number(last[2]), Number(last[1]), 1) : first && day(Number(first[1]), Number(first[2]), 1);
+}
 
 const READ: Record<Exclude<OldDate, "local">, (value: string) => string | null> = {
   century: (value) => { const found = /^([01])(\d\d)(\d\d)(\d\d)(?:\.0+)?$/.exec(value); return found && day(1900 + 100 * Number(found[1]) + Number(found[2]), Number(found[3]), Number(found[4])); },
@@ -54,6 +67,8 @@ const READ: Record<Exclude<OldDate, "local">, (value: string) => string | null> 
     return found && date ? date + value.slice(found[0].length).replace(/^,/, "").replace(/ *(?:น\.?)$/, "") : null;
   },
   persian: persianDate,
+  month: firstOfMonth,
+  "other-month": (value) => firstOfMonth(value)?.slice(0, 7) ?? null,
   // Round LM-C133: "08:57:29 CET 2025-03-03", as Automation Anywhere's audit log has it.
   "time-first": (value) => { const found = /^(\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?: ?[AP]M)?)(?: ([A-Z]{3,5}|[+-]\d\d:?\d\d))?,? (\d{4}-\d\d?-\d\d?|\d\d?([/.-])\d\d?\4\d{4})$/i.exec(value); return found && `${found[3]} ${found[1]}${found[2] ? ` ${found[2]}` : ""}`; },
   // Round LM-C135: "03-Mar-25 A", as Primavera marks the dates that are no longer a plan, and "03-Mar-25*" one that is held.
@@ -97,6 +112,15 @@ export function oldDateColumns(names: readonly string[], rows: readonly (readonl
     if (reads("julian") && values.some((value) => Number(value.slice(2, 4)) > 12 || Number(value.slice(2, 4)) < 1 || Number(value.slice(4, 6)) > 31 || Number(value.slice(4, 6)) < 1)) return [{ at, kind: "julian" }];
     return [];
   });
+  // Round OU: months say when only where no column says it better.
+  if (!all.length && !names.some((_, at) => cells[at].length >= rows.length * 0.2 && most(cells[at], looksLikeDate))) {
+    const months = names.flatMap((name, at): OldDateColumn[] => MONTH_NAME.test(spacedName(name)) && !SPAN_NAME.test(name) && cells[at].length >= rows.length * 0.9 && new Set(cells[at]).size > 1 && most(cells[at], (value) => READ.month(value) !== null) ? [{ at, kind: "month" }] : []);
+    // The others ("Maturity date" 082053, a loan's "Zero balance effective date") stay months, written "2053-08": as numbers they went from 12,024 to 122,053, and none of them is when the row is of.
+    if (months.length) return [...months.slice(0, 1), ...names.flatMap((name, at): OldDateColumn[] => {
+      const values = cells[at].filter((value) => !EMPTY.test(value));
+      return at !== months[0].at && !SPAN_NAME.test(name) && !ID_NAME.test(name) && (DATE_NAME.test(name) || MONTH_NAME.test(spacedName(name))) && values.length > 0 && values.every((value) => READ.month(value) !== null) ? [{ at, kind: "other-month" }] : [];
+    })];
+  }
   const days = all.some(({ kind }) => kind === "century" || kind === "julian") || names.some((_, at) => most(cells[at], (value) => looksLikeDateOnly(midnightDay(value) ?? value)));
   if (!days) return all;
   // "80512" for twelve past eight: a clock that lost its zero. Four digits at most are hours and minutes, which csv-day-clocks reads.
@@ -143,6 +167,8 @@ const HOW: Record<OldDate, string> = {
   persian: "dates of the Persian calendar",
   "time-first": "times with the time of day ahead of the date",
   local: "dates",
+  month: "months, each read as its first day",
+  "other-month": "months",
 };
 /** What is said of a table read so, or null. */
 export function oldDatesText(file: File | null | undefined): string | null {

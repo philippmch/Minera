@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–OS (2026-11-05 to 2026-12-27, cloud container)
+## Review-fix loop, rounds T–OU (2026-11-05 to 2026-12-27, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,46 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round OU, the hundred-nineteenth usability round: cab rides, a lender's months, court dockets and newsletters open with the right columns, a table with a date per step is written two to four times faster, and cases of thousands of events no longer wait for one count
+(big logs/speed/memory line, on LM-C239). C++ (`eventually_follows.cpp`) and frontend.
+
+Seven new kinds of big logs, opened as a person would: a mortgage lender's monthly file (1.07 million rows without a word on what they are), a month of a city's cab rides (1.1 million, no id at all), food deliveries (1.1 million events), a smart home's states (913,000 events of 120 devices), court dockets (552,000 entries told in sentences), operations with ten times each (250,000, German) and a library's loans (650,000); and OT's bike trips, service requests, fire calls and newsletter again. In Chrome with the real server, four cores, one after the other; "before" is OT's app:
+
+| | before | now |
+|---|---|---|
+| cab rides: cases; all of "In short" | a case is a quarter of the city; nothing after 60 s | a ride: 20.4 s; 34.9 s |
+| lender's months | refused: "STATE" was the step and no column the time | opens, "In short" after 11.8 s, the lender's one bad group told |
+| smart home: overview shown | 17 s | 3 s |
+| bike trips: "Cases by attribute"; all of "In short" | 24.4 s; 35.4 s | 21.8 s; 32.4 s |
+| operations: the same | 11.9 s; 17.2 s | 10.6 s; 16.1 s |
+| fire calls: the same | 18.6 s; 33.0 s | 17.2 s; 32.2 s |
+| newsletter: the same | 13.3 s; 20.9 s | 14.7 s; 23.3 s, with a column more (the mail provider) |
+
+**New.**
+- *Rows that are rides* (`rowsAreRides` in `csv-each-row.ts`): where two dates are a pickup and a dropoff, a trip's start and end, or a checkout and a return, and no column calls the ride, each row is a case. A quarter of the city was the case before.
+- *Months* (`csv-old-dates.ts`): "092023", "202309", "2023-09" and "Sep 2023" under a name that says month or period are read as the first day of the month where no other column has a date. The other columns of months ("MATURITY_DATE" 082053) stay months, written "2053-08", and are broken down as dates are.
+- *A "STATE" that holds TX, CA and OH* is a place, not what became of the row (`stateOfCountry` in `csv-column-guess.ts`); "identifier" names a case; and a column of codes 0, 1, 2 called a status goes ahead of a text that is the same all through each case (SERVICER_NAME).
+- *The domain of an e-mail address* (`mail-domains.ts`) stands beside it where the addresses lie at 2 to 60 domains: "20% of the cases with EmailAddress domain “oldmail.example” end with “Bounce”, 2% of the others" is now told, OT's lead.
+
+**How.**
+- *A row per date* (`plainRows` in `csv-milestones.ts`): of a row without quotes and notes the cells beside the dates are copied as they stand and only the dates are read, without taking the row apart. `plainTime` (`csv-activity-join.ts`) reads the usual ways to write a time digit by digit: also with thousandths, "02/18/2025 10:00:00 PM" and "18.02.2025 10:00". 8 MB of each log: cab rides 371 -> 138 ms, bikes 175 -> 68, operations 509 -> 159, fire calls 370 -> 98.
+- *The numbers of rows* ("Row 1") are given by the helpers (`fileWithRowNumbers`), and where the rows are the cases together with their steps in one go (`fileWithNumberedSteps`): one pass to count the rows of each piece, one to write.
+- *Which steps come after which* (`CasePairs` in `eventually_follows.cpp`): every pair of a case's events was counted, 29 million for a device with 7,600. A case of 64 events or more with few different steps is gone through once from its end, with how often each step was met. The same counts, also with starts and ends.
+
+**Answers that differ.**
+- "One code stands for different steps" is no longer said of a column that is the same all through a case (`OF_CASES` in `step-details.ts`).
+- A log with one day a month at most has no weekdays and no ends of months to tell of (`isMonthly` in `week-times.ts`).
+- A number that counts down one by one through each case ("Remaining months") is no reason for a long one, as one that only goes up was none (`rises` in `attribute-breakdown.ts`).
+- "SUMMONS Returned Executed. … served" and "…. served" ("Acme Corp.") are one step.
+- "Tpep pickup" is "Pickup".
+
+Checked: with LM-C239 vitest 15,095 of 15,095, tsc, ctest 937 of 937; after the rebase onto LM-C240 tsc and the 2,531 page tests near the change; replay of the 2,673 recorded answers unchanged. 225,000 small random tables come out of the old and the new way of writing a row per date the same, and 4.5 million random texts as the same time. The Event log's whole text on service requests and deliveries is the same as OT's.
+
+Tests: `usability-ou.test.ts`, `test_review_ou.cpp`.
+Harness: `round-ou.tgz` (README.ou; generator of the seven logs, `fuzzms.ts` for old against new steps, `ms.ts` for their time, `srvt.sh` and `pmp.sh` for the server's stages and stacks).
+
+Leads for OV, biggest first: the server still takes 8 to 9 s for the 2.2 million rows of bikes and cab rides, 5 s of it reading them (four threads, then about 2 s in one: ordering the rows and building the cases in `import_csv_event_data_impl`); the page needs another 10 s from the cases to the table and 13 s more to all of "In short" at 1.1 million cases; a smart home's sensors ("19.3") are steps, where only that something was measured is one; a table whose cases are names that come again (`ownRows`, the library) is written by the page alone; the fire department's one slow battalion at night is not told; "ZERO_BALANCE_EFFECTIVE_DATE in Q3 2024 to Q1 2026 take longer" says only when a case ended; the mailing's "33% of the cases started in Jun 2025 were ones with ListID “301”"; OT's and OR's other leads stand.
 
 Round OT, the hundred-eighteenth usability round: newsletters, trades, learning platforms and trains open with the right columns, the Event log of a learning platform no longer stops with an error, large JSON Lines files are read by several threads, bike trips and service requests have their table 6 seconds sooner, and a step can be read with its status in XES logs too
 (big logs/speed/memory line, on LM-C238). Frontend only.

@@ -36,6 +36,7 @@ import {datePartsText} from "../csv-date-parts";
 import {datevText} from "../csv-datev";
 import {outlineText} from "../csv-outline";
 import {splitNamesText} from "../csv-split-names";
+import {mailDomainsText} from "../mail-domains";
 import {statusRowsText} from "../csv-status-rows";
 import {relativeTimesText} from "../csv-relative-times";
 import {clockTimesText} from "../csv-clock-times";
@@ -45,10 +46,10 @@ import {fileCaseColumn, fileCasesText} from "../csv-file-cases";
 import {stepTexts, stepTextsText} from "../csv-step-texts";
 import {shortenedIds, shortenedIdsText} from "../csv-short-ids";
 import {repeatedColumnsText, type RepeatedColumn} from "../csv-repeated";
-import {dateStepColumns, daysOfRows, fileWithMilestoneSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, namesOwnRows, stepByColumns, stepUnits, type MilestoneColumns, type RowsAgain} from "../csv-milestones";
+import {dateStepColumns, daysOfRows, fileWithMilestoneSteps, fileWithNumberedSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, namesOwnRows, stepByColumns, stepUnits, type MilestoneColumns, type RowsAgain} from "../csv-milestones";
 import {caseBesideText, fileWithJoinedCase, guessedCaseBeside, MOST_BESIDE} from "../csv-case-join";
 import {versionAuthor, versionTime} from "../record-versions";
-import {EACH_ROW, filledInBy, fileWithRowNumbers, measuresOnly} from "../csv-each-row";
+import {EACH_ROW, filledInBy, fileWithRowNumbers, measuresOnly, rowColumnOf} from "../csv-each-row";
 import {casesByPause, comesBack, EACH_DAY, fileWithVisits, guessedVisits, likelyPause, newCaseText, PAUSES, READ_AHEAD, readComings, WHOLE_TABLE} from "../csv-visits";
 import {columnNamesProblem, fileWithColumnNames, numberedColumns} from "../csv-headerless";
 import {stepPairs} from "../csv-step-pairs";
@@ -631,7 +632,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     if (asIs) return {file, options: outcome.options};
     let opened = file, options = outcome.options, names = preview.names, caseColumn = picked.caseColumn;
     if (eachRow) {
-      const made = await fileWithRowNumbers(file, preview.delimiter ?? ",");
+      // Round OU: the steps of the rows are written with their numbers in one go.
+      const made = stepsFromDates && milestones ? {file, column: await rowColumnOf(file, preview.delimiter ?? ",")} : await fileWithRowNumbers(file, preview.delimiter ?? ",");
       opened = made.file; caseColumn = made.column; names = [...names, made.column]; options = {...options, caseColumn};
     }
     if (caseWith.length && caseColumn) {
@@ -645,7 +647,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       if (named && plan.names) plan.names = plan.names.map(name => columnNames[name]?.trim() || name);
       const counted: RowsAgain = {again: 0};
       if (ownRows) plan.ownRows = true;
-      opened = await fileWithMilestoneSteps(opened, preview.delimiter ?? ",", plan, counted);
+      opened = await (eachRow ? fileWithNumberedSteps : fileWithMilestoneSteps)(opened, preview.delimiter ?? ",", plan, counted);
       rememberJoinedFile(opened, {file, roles: picked, ...beside, steps: plan.steps, stepBy: usedBy, stepsApart: apart, ...(counted.again ? {namesAgain: counted.again} : {}), ...(counted.undated ? {undated: counted.undated} : {}), ...(nameRows && namesTogether ? {namesTogether} : {})});
       return withNames(opened, {...options, ...(plan.caseName ? {caseColumn: plan.caseName} : {}), activityColumn: plan.stepName, timestampColumn: plan.timeName, ...(plan.resourceName ? {resourceColumn: plan.resourceName} : {})});
     }
@@ -720,6 +722,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {versionsText(file) && <p className="filters-hint">{versionsText(file)}</p>}
     {timeRangesText(file) && <p className="filters-hint">{timeRangesText(file)}</p>}
     {rowZonesText(file) && <p className="filters-hint">{rowZonesText(file)}</p>}
+    {mailDomainsText(file) && <p className="filters-hint">{mailDomainsText(file)}</p>}
     {oldDatesText(file) && <p className="filters-hint">{oldDatesText(file)}</p>}
     {dayClocksText(file) && <p className="filters-hint">{dayClocksText(file)}</p>}
     {unknownMarksText(file) && <p className="filters-hint">{unknownMarksText(file)}</p>}
