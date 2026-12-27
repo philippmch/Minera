@@ -1596,6 +1596,15 @@ if(MINERA_BUILD_TESTS)
   target_compile_options(minera_review_lmc233_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_lmc233_tests COMMAND minera_review_lmc233_tests)
 
+  # Round LM-C234: two things of one case held against each other (a step against a date, column against column).
+  add_executable(minera_review_lmc234_tests
+    src/backend/tests/test_review_lmc234.cpp
+  )
+  target_link_libraries(minera_review_lmc234_tests PRIVATE minera::core)
+  target_compile_features(minera_review_lmc234_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_lmc234_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_lmc234_tests COMMAND minera_review_lmc234_tests)
+
   add_executable(minera_review_lu_tests
     src/backend/tests/test_review_lu.cpp
   )

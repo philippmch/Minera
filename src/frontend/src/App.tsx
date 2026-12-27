@@ -17,6 +17,8 @@ import { fileWithTimeRanges, timeRangesText } from "./csv-time-ranges";
 import { fileWithRowZones, fileWithRowZonesTurned, keptZones, rememberZones, rowZonesOf, rowZonesText } from "./csv-row-zones";
 import { FIRST_ROWS, rowsToGuessBy } from "./csv-guess-rows";
 import {datePartsText, fileWithDateParts} from "./csv-date-parts";
+import {datevText, fileOfDatev} from "./csv-datev";
+import {fileWithOutline, outlineText} from "./csv-outline";
 import {fileWithRelativeTimes, relativeTimesText} from "./csv-relative-times";
 import {fileWithRunNumbers, runColumn, runNumbersText} from "./csv-run-numbers";
 import {clockTimesText, fileWithClockTimes} from "./csv-clock-times";
@@ -882,6 +884,14 @@ export default function App() {
       const textSample = /\.txt$/i.test(file.name) ? await file.slice(0, 1 << 16).text() : null;
       // Round OI: an object-centric CSV is no table of cases.
       let sample = isObjectCentricFile(file) ? null : textSample !== null ? /^\s*</.test(textSample) ? null : textSample : isDelimitedTextName(file.name) && !tableRows ? await file.slice(0, 1 << 16).text() : null;
+      // Round LM-C234: DATEV's first line is about the file, and says the year of every date in it.
+      const bookings = sample === null || written ? null : await readApart.current.once(file, fileOfDatev, sample, file.size > 1 << 16);
+      if (!accepts()) return;
+      if (bookings) {
+        file = opened = keepLeftOutColumns(file, bookings);
+        sample = await file.slice(0, 1 << 16).text();
+        if (!accepts()) return;
+      }
       // Round LM-C119: a sheet laid out for people and saved as text: remarks beside its table, a block for each case.
       const laidOut = sample === null || written || miningOptions?.miningInputFormat === "table" ? null : await fileOfTablesApart(file, sample) ?? await fileOfSheetTable(file, sample, file.size > 1 << 16);
       if (!accepts()) return;
@@ -948,7 +958,7 @@ export default function App() {
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
       // Round LM-C228: a log read out of a program's tables has its steps; its texts are what the issues are about.
       const addColumns = downloaded || (workbookNote(file) ?? combinedLogOf(file))?.program ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers];
-      for (const read of [fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes, ...(downloaded ? [] : [fileWithRowZones])]) {
+      for (const read of [...(downloaded ? [] : [fileWithOutline]), fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes, ...(downloaded ? [] : [fileWithRowZones])]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, read, sample, file.size > 1 << 16);
         if (!accepts()) return;
         if (!apart) continue;
@@ -2385,6 +2395,9 @@ export default function App() {
         {datePartsText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{datePartsText(source.file)}</p></div>
         )}
+        {(datevText(source.file) ?? outlineText(source.file)) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{datevText(source.file) ?? outlineText(source.file)}</p></div>
+        )}
         {dittosText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{dittosText(source.file)}</p></div>
         )}
@@ -2679,7 +2692,7 @@ export default function App() {
           {/* Round LM-C65: the map as the Process map view draws it now. */}
           <ReportView key={cacheGeneration.current} data={data} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail)}
             viewNote={reportMapNote(mapPaths, mapActivities, data.activities)} fonts={fontsReady} filters={filterWords} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
-            logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} />
+            logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} onShowTables={() => selectView("tables")} />
         </main>
       )}
       {shownTab === "rules" && !crowded && (

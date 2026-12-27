@@ -7,6 +7,7 @@
 import { saysWhatRowsAre } from "./code-lists";
 import { csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, csvDataRows, suggestCsvColumns } from "./app-logic";
 import { withNumberedColumns } from "./csv-headerless";
+import { fileOfDatev } from "./csv-datev";
 import { withoutPreamble } from "./csv-preamble";
 import { closingOf, markClosing, withoutClosing } from "./csv-closing";
 import { guessCsvRoles, surelyStep } from "./csv-column-guess";
@@ -130,7 +131,10 @@ function columnsDiffer(first: {name: string; names: string[]}, other: {name: str
  */
 async function filledTable(file: File, signal?: AbortSignal): Promise<File> {
   if (!isTable(file.name)) return file;
-  const sample = await file.slice(0, 1 << 16).text(), preamble = withoutPreamble(file, sample, file.size > 1 << 16);
+  const sample = await file.slice(0, 1 << 16).text(), bookings = await fileOfDatev(file, sample);
+  // Round LM-C234: each month's bookings of DATEV with the year its own first line says.
+  if (bookings) return filledTable(bookings, signal);
+  const preamble = withoutPreamble(file, sample, file.size > 1 << 16);
   // Round LM-C72: parts of an extract without column names (their first events differ) share numbered ones.
   // Round LM-C125: each month's report closes with its own sum.
   const table = preamble?.file ?? file, closed = await withoutClosing(table, preamble ? await table.slice(0, 1 << 16).text() : sample), rows = closed?.file ?? file;

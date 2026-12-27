@@ -1136,6 +1136,41 @@ std::vector<std::vector<CaseCondition>> parse_case_conditions_json(std::string_v
       condition.other = at(4);
       if (at(5) != "directly" && at(5) != "later") throw refuse("\"follows\" takes directly or later");
       condition.directly = at(5) == "directly";
+    } else if (kind == "gap") {
+      most(9);
+      condition.kind = Kind::gap;
+      const auto moment = [&](std::size_t index) {
+        CaseMoment read;
+        const auto what = at(index);
+        if (what == "column") read.kind = CaseMoment::Kind::column;
+        else if (what == "step") read.kind = CaseMoment::Kind::step;
+        else if (what == "start") read.kind = CaseMoment::Kind::start;
+        else if (what == "end") read.kind = CaseMoment::Kind::end;
+        else if (what == "date") read.kind = CaseMoment::Kind::date;
+        else throw refuse("a moment is a column, step, start, end or date");
+        read.name = at(index + 1);
+        return read;
+      };
+      condition.moment = moment(3);
+      condition.against = moment(5);
+      condition.min = bound(7);
+      condition.max = bound(8);
+    } else if (kind == "difference" || kind == "same" || kind == "differ") {
+      condition.kind = kind == "difference" ? Kind::difference : kind == "same" ? Kind::same : Kind::differ;
+      most(kind == "difference" ? 9 : 7);
+      condition.key = at(3);
+      condition.step = at(4);
+      condition.other_key = at(5);
+      condition.other = at(6);
+      condition.min = bound(7);
+      condition.max = bound(8);
+    } else if (kind == "distinct") {
+      most(7);
+      condition.kind = Kind::distinct;
+      condition.key = at(3);
+      condition.step = at(4);
+      condition.min = bound(5);
+      condition.max = bound(6);
     } else {
       throw refuse("unknown kind of condition \"" + kind + "\"");
     }

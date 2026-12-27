@@ -156,7 +156,8 @@ const dayOfWeek = (iso: string | null | undefined) => iso ? new Date(`${iso.slic
 
 /** Whether the text is a time written loosely, one the CSV reader does not read (or a plain one with a month by name). */
 export function looksLikeLooseTime(value: string): boolean {
-  return /\d[.:hH]\d\d|\d{4}|^令和/.test(value) && looseTime(value) !== null;
+  // Round LM-C234: "Fri 3/7/25", as Microsoft Project writes a day: its weekday says that it is one.
+  return /\d[.:hH]\d\d|\d{4}|^令和|^\p{L}{2,12}\.?,? \d{1,2}([-/.])\d{1,2}\1\d{2}$/u.test(value) && looseTime(value) !== null;
 }
 
 /** The time as ISO text, or null: a numeric date is read day-first or month-first as the column says. */

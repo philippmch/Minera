@@ -76,6 +76,31 @@ I0074 Partially delivered
 I0076 Deletion flag set
 I0321 Goods movement posted`);
 
+/** Round LM-C234: what a lead did or got, in the activity log of Marketo. */
+const MARKETO = table(`
+1 Visit web page
+2 Fill out form
+3 Click link
+6 Send email
+7 Email delivered
+8 Email bounced
+9 Unsubscribe email
+10 Open email
+11 Click email
+12 New lead
+13 Change data value
+21 Convert lead
+22 Change score
+24 Add to list
+25 Remove from list
+27 Email bounced soft
+32 Merge leads
+34 Add to opportunity
+35 Remove from opportunity
+36 Update opportunity
+46 Interesting moment
+104 Change status in program`);
+
 /** Transactions (TCODE). */
 const TRANSACTIONS = table(`
 ME51N Create purchase requisition
@@ -278,12 +303,13 @@ export function sapStepWords(column: string): ((code: string) => string) | undef
 }
 
 /** Each table with the names its column goes by; null: its codes are told by themselves. */
-const TABLES: readonly { what: string; column: RegExp | null; words: ReadonlyMap<string, string> }[] = [
+const TABLES: readonly { what: string; column: RegExp | null; words: ReadonlyMap<string, string>; /** A code that must be among the steps: a list of 1, 2 and 3 can be anybody's. */ with?: string }[] = [
   { what: "SAP transactions", column: null, words: TRANSACTIONS },
   { what: "SAP order statuses", column: null, words: STATUSES },
   { what: "SAP movement types", column: /^bwart$|movement[ _-]?type|bewegungsart/i, words: MOVEMENTS },
   { what: "SAP history types", column: /^vgabe$/i, words: ORDER_HISTORY },
   { what: "SAP history categories", column: /^bewtp$/i, words: HISTORY_CATEGORIES },
+  { what: "activity types of Marketo", column: /^activity ?type ?id$/i, words: MARKETO, with: "12" },
 ];
 
 export interface CodedSteps {
@@ -298,7 +324,8 @@ export interface CodedSteps {
 /** The steps' codes in words, when at least half of the steps are codes known here; `column` is the one they came from. */
 export function codedSteps(names: readonly string[], column: string | undefined): CodedSteps | null {
   const taken = new Set(names);
-  for (const { what, column: named, words } of TABLES) {
+  for (const { what, column: named, words, with: sure } of TABLES) {
+    if (sure && !taken.has(sure)) continue;
     if (named && !(column !== undefined && named.test(column.trim()))) continue;
     const known = names.flatMap((name) => { const word = words.get(name.trim().toUpperCase()); return word && !taken.has(word) ? [{ names: [name], target: word, others: 0 }] : []; });
     if (!known.length || 2 * known.length < names.length) continue;

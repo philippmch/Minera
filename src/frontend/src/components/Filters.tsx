@@ -4,6 +4,7 @@ import { businessHoursField } from "../business-hours";
 import { useWorkingHours, workingFilterSchedule } from "../working-hours";
 import { DURATION_UNITS, durationSeconds, isWorkingUnit, type DurationUnit } from "../duration-units";
 export { DURATION_UNITS, durationSeconds, isWorkingUnit, type DurationUnit } from "../duration-units";
+import { holdsDates } from "../case-conditions";
 import { conditionDraft, draftLines, type ConditionDraft, type DraftSchedule } from "../condition-drafts";
 import { filterCountWords, type FilterCount } from "../filter-count";
 import { CaseConditions, useFilterCount } from "./CaseConditions";
@@ -1332,6 +1333,12 @@ export function Filters({
   // Round LM-C233: the columns a number can be asked of, a case's own as conditions name them.
   const numericColumns = useMemo(() => new Set([...numericAttributes(attributes).map(({ key }) => key), ...numericAttributes(caseAttributes).map(({ key }) => `case:${key}`)]), [attributes, caseAttributes]);
 
+  // Round LM-C234: and those that hold dates (a due date), to hold a step's time against.
+  const datedColumns = useMemo(() => {
+    const dated = (listed: typeof attributes | typeof caseAttributes, level: string) => listed.filter(({ values }) => holdsDates(values.map(({ value }) => value))).map(({ key }) => level + key);
+    return new Set([...dated(attributes, ""), ...dated(caseAttributes, "case:")]);
+  }, [attributes, caseAttributes]);
+
   const pickCaseAttributeKey = (key: string) => {
     setCaseAttributeKey(key);
     setRemovedCaseValues(new Set());
@@ -2637,6 +2644,130 @@ export function Filters({
   const formDirty = dirty || powlDirty || tokenReplayDirty || logSkeletonDirty ||
     declareDirty || footprintsDirty || dfgDirty || correlationDirty || temporalDirty || ltlDirty;
 
+  // "Conditions combined" asks these two questions as well, so their own fields wait under "More log filters"
+  // unless a filter that is applied uses them.
+  const numberFieldsUsed = Boolean(initialFilters?.numericAttributeKey), spanFieldsUsed = Boolean(initialFilters?.stepSpan);
+  const numberFields = (
+    <>
+      {numericListed.length > 0 && (
+        <div className="filters-row">
+          <label className="filters-field">
+            <span>Column of numbers</span>
+            <select
+              value={numericAttributeKey}
+              onChange={(e) => setNumericAttributeKey(e.target.value)}
+            >
+              <option value="">off</option>
+              {numericListed.map((key) => (
+                <option key={key} value={key}>
+                  {key}
+                </option>
+              ))}
+            </select>
+          </label>
+          {numericAttributeKey && <label className="filters-field">
+            <span>The range applies to</span>
+            <select
+              value={numericAttributeMode}
+              onChange={(e) =>
+                setNumericAttributeMode(e.target.value as AttributeFilterMode)
+              }
+            >
+              <option value="events">matching events</option>
+              <option value="traces">whole cases with a match</option>
+            </select>
+          </label>}
+          {numericAttributeKey && <label className="filters-field">
+            <span>Numbers to keep</span>
+            <select
+              value={numericAttributePositive ? "keep" : "remove"}
+              onChange={(e) => setNumericAttributePositive(e.target.value === "keep")}
+            >
+              <option value="keep">those in the range</option>
+              <option value="remove">those outside it</option>
+            </select>
+          </label>}
+        </div>
+      )}
+      {numericAttributeKey && (
+        <div className="filters-row">
+          <label className="filters-field">
+            <span>From</span>
+            <input
+              type="number"
+              step="any"
+              placeholder={numericChoice ? numericChoice.values.length >= numericChoice.distinct_values ? `unbounded (lowest ${numericChoice.min})` : `unbounded (e.g. ${numericChoice.min})` : "unbounded"}
+              value={numericAttributeMin}
+              onChange={(e) => setNumericAttributeMin(e.target.value)}
+            />
+          </label>
+          <label className="filters-field">
+            <span>To</span>
+            <input
+              type="number"
+              step="any"
+              placeholder={numericChoice ? numericChoice.values.length >= numericChoice.distinct_values ? `unbounded (highest ${numericChoice.max})` : `unbounded (e.g. ${numericChoice.max})` : "unbounded"}
+              value={numericAttributeMax}
+              onChange={(e) => setNumericAttributeMax(e.target.value)}
+            />
+          </label>
+        </div>
+      )}
+    </>
+  );
+  const spanFields = (
+    <>
+      <div className="filters-subhead">Time from one step to another</div>
+      <small className="filters-hint">From the first time a case reached the first step to the first time it reached the second after it, as the Timing view and the Event log's search measure it.</small>
+      <div className="filters-row step-span-filter">
+        <label className="filters-field">
+          <span>From step</span>
+          <select aria-label="Time between steps: from" value={spanFrom} onChange={(e) => setSpanFrom(e.target.value)}>
+            <option value="">off</option>
+            {activities.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+        <label className="filters-field">
+          <span>To step</span>
+          <select aria-label="Time between steps: to" value={spanTo} onChange={(e) => setSpanTo(e.target.value)}>
+            <option value="">off</option>
+            {activities.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+        <label className="filters-field">
+          <span>Taking at least</span>
+          <input type="number" min={0} step="any" placeholder="0" value={spanMin} onChange={(e) => setSpanMin(e.target.value)} />
+        </label>
+        <label className="filters-field">
+          <span>Taking at most</span>
+          <input type="number" min={0} step="any" placeholder="no limit" value={spanMax} onChange={(e) => setSpanMax(e.target.value)} />
+        </label>
+        <label className="filters-field">
+          <span>In</span>
+          <select aria-label="Unit of the time between steps" value={spanUnit} onChange={(e) => setSpanUnit(e.target.value as DurationUnit)}>
+            {DURATION_UNITS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+          </select>
+        </label>
+        <label className="filters-field">
+          <span>These cases</span>
+          <select aria-label="Keep or leave out the cases" value={spanRemove ? "remove" : "keep"} onChange={(e) => setSpanRemove(e.target.value === "remove")}>
+            <option value="keep">keep</option>
+            <option value="remove">leave out</option>
+          </select>
+        </label>
+        {isWorkingUnit(spanUnit) && <label className="filters-field case-duration-working">
+          <span>Working hours</span>
+          <input type="text" aria-label="Working hours for the time between steps" value={workingSetting.text} placeholder="Mon-Fri 09:00-17:00"
+            onChange={(e) => setWorkingSetting({ ...workingSetting, text: e.target.value })} />
+          <small className="filters-hint business-hours-note" role={spanWorking && "error" in spanWorking ? "alert" : undefined}>
+            {spanWorking && "error" in spanWorking ? spanWorking.error
+              : `Counts ${spanSchedule?.words ?? ""} between the two steps, each time on the log's own clock${spanSchedule ? `; a working day is ${Math.round(spanSchedule.dayHours * 10) / 10} h` : ""}.`}
+          </small>
+        </label>}
+      </div>
+    </>
+  );
+
   return (
     <section ref={root} className="filters reveal" onChangeCapture={()=>{if(ltlExactActive||heuristicExact.mode!=="omitted")onExactEdit?.();}}>
       <div className="filters-bar">
@@ -2722,76 +2853,13 @@ export function Filters({
 
           {timeMode === "events" && (timeFrom || timeTo) && <small className="filters-hint">A case that runs over the ends of the window loses its events outside it, and reads shorter than it was. To see cases whole, keep the <button type="button" className="link-button" onClick={() => setTimeMode("traces_starting")}>cases started in it</button>.</small>}
 
-          {(columns.length > 0 || numericListed.length > 0 || conditions.length > 0) && <div className="filters-subhead">Cases with certain values</div>}
+          {(columns.length > 0 || numberFieldsUsed || conditions.length > 0) && <div className="filters-subhead">Cases with certain values</div>}
           <ColumnValueFilter columns={columns} conditions={conditions} onChange={(next) => { setConditions(next); setUnapplied(true); }} />
           <ConditionFilterList conditions={conditions} onChange={setConditions} />
-          {numericListed.length > 0 && (
-            <div className="filters-row">
-              <label className="filters-field">
-                <span>Column of numbers</span>
-                <select
-                  value={numericAttributeKey}
-                  onChange={(e) => setNumericAttributeKey(e.target.value)}
-                >
-                  <option value="">off</option>
-                  {numericListed.map((key) => (
-                    <option key={key} value={key}>
-                      {key}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {numericAttributeKey && <label className="filters-field">
-                <span>The range applies to</span>
-                <select
-                  value={numericAttributeMode}
-                  onChange={(e) =>
-                    setNumericAttributeMode(e.target.value as AttributeFilterMode)
-                  }
-                >
-                  <option value="events">matching events</option>
-                  <option value="traces">whole cases with a match</option>
-                </select>
-              </label>}
-              {numericAttributeKey && <label className="filters-field">
-                <span>Numbers to keep</span>
-                <select
-                  value={numericAttributePositive ? "keep" : "remove"}
-                  onChange={(e) => setNumericAttributePositive(e.target.value === "keep")}
-                >
-                  <option value="keep">those in the range</option>
-                  <option value="remove">those outside it</option>
-                </select>
-              </label>}
-            </div>
-          )}
-          {numericAttributeKey && (
-            <div className="filters-row">
-              <label className="filters-field">
-                <span>From</span>
-                <input
-                  type="number"
-                  step="any"
-                  placeholder={numericChoice ? numericChoice.values.length >= numericChoice.distinct_values ? `unbounded (lowest ${numericChoice.min})` : `unbounded (e.g. ${numericChoice.min})` : "unbounded"}
-                  value={numericAttributeMin}
-                  onChange={(e) => setNumericAttributeMin(e.target.value)}
-                />
-              </label>
-              <label className="filters-field">
-                <span>To</span>
-                <input
-                  type="number"
-                  step="any"
-                  placeholder={numericChoice ? numericChoice.values.length >= numericChoice.distinct_values ? `unbounded (highest ${numericChoice.max})` : `unbounded (e.g. ${numericChoice.max})` : "unbounded"}
-                  value={numericAttributeMax}
-                  onChange={(e) => setNumericAttributeMax(e.target.value)}
-                />
-              </label>
-            </div>
-          )}
+          {numberFieldsUsed && numberFields}
 
           <div className="filters-subhead">Conditions combined</div>
-          <CaseConditions lines={conditionLines} onChange={(next) => { setConditionLines(next); setUnapplied(true); }} activities={activities} columns={columns} numeric={numericColumns}
+          <CaseConditions lines={conditionLines} onChange={(next) => { setConditionLines(next); setUnapplied(true); }} activities={activities} columns={columns} numeric={numericColumns} dated={datedColumns}
             schedule={linesSchedule} counts={counted?.conditions ? Object.fromEntries(linePlaces.map((place, at) => [place, counted.conditions[at]])) : {}}
             hours={<input type="text" aria-label="Working hours for the conditions" value={workingSetting.text} placeholder="Mon-Fri 09:00-17:00" onChange={(e) => setWorkingSetting({ ...workingSetting, text: e.target.value })} />} />
 
@@ -2905,54 +2973,7 @@ export function Filters({
             </label>
           </div>
 
-          <div className="filters-subhead">Time from one step to another</div>
-          <small className="filters-hint">From the first time a case reached the first step to the first time it reached the second after it, as the Timing view and the Event log's search measure it.</small>
-          <div className="filters-row step-span-filter">
-            <label className="filters-field">
-              <span>From step</span>
-              <select aria-label="Time between steps: from" value={spanFrom} onChange={(e) => setSpanFrom(e.target.value)}>
-                <option value="">off</option>
-                {activities.map((name) => <option key={name} value={name}>{name}</option>)}
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>To step</span>
-              <select aria-label="Time between steps: to" value={spanTo} onChange={(e) => setSpanTo(e.target.value)}>
-                <option value="">off</option>
-                {activities.map((name) => <option key={name} value={name}>{name}</option>)}
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>Taking at least</span>
-              <input type="number" min={0} step="any" placeholder="0" value={spanMin} onChange={(e) => setSpanMin(e.target.value)} />
-            </label>
-            <label className="filters-field">
-              <span>Taking at most</span>
-              <input type="number" min={0} step="any" placeholder="no limit" value={spanMax} onChange={(e) => setSpanMax(e.target.value)} />
-            </label>
-            <label className="filters-field">
-              <span>In</span>
-              <select aria-label="Unit of the time between steps" value={spanUnit} onChange={(e) => setSpanUnit(e.target.value as DurationUnit)}>
-                {DURATION_UNITS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>These cases</span>
-              <select aria-label="Keep or leave out the cases" value={spanRemove ? "remove" : "keep"} onChange={(e) => setSpanRemove(e.target.value === "remove")}>
-                <option value="keep">keep</option>
-                <option value="remove">leave out</option>
-              </select>
-            </label>
-            {isWorkingUnit(spanUnit) && <label className="filters-field case-duration-working">
-              <span>Working hours</span>
-              <input type="text" aria-label="Working hours for the time between steps" value={workingSetting.text} placeholder="Mon-Fri 09:00-17:00"
-                onChange={(e) => setWorkingSetting({ ...workingSetting, text: e.target.value })} />
-              <small className="filters-hint business-hours-note" role={spanWorking && "error" in spanWorking ? "alert" : undefined}>
-                {spanWorking && "error" in spanWorking ? spanWorking.error
-                  : `Counts ${spanSchedule?.words ?? ""} between the two steps, each time on the log's own clock${spanSchedule ? `; a working day is ${Math.round(spanSchedule.dayHours * 10) / 10} h` : ""}.`}
-              </small>
-            </label>}
-          </div>
+          {spanFieldsUsed && spanFields}
 
           <div className="filters-subhead">Start and end</div>
           <div className="filters-row">
@@ -3065,8 +3086,11 @@ export function Filters({
             </div>
           )}
 
-          <Advanced className="filters-more" title="More log filters" hint="Drop events by attribute, variant shares, activity frequency, case samples, trace patterns, rework, cuts, splits, segments, paths and LTL">
+          <Advanced className="filters-more" title="More log filters" hint="A range of numbers, time between two steps, dropping events by attribute, variant shares, activity frequency, case samples, trace patterns, rework, cuts, splits, segments, paths and LTL">
           <div className="filters-more-body">
+          {!numberFieldsUsed && numericListed.length > 0 && <div className="filters-subhead">Numbers in a range</div>}
+          {!numberFieldsUsed && numberFields}
+          {!spanFieldsUsed && spanFields}
           {(attributes.length > 0 || caseAttributes.length > 0) && <div className="filters-subhead">Drop by attribute</div>}
           {attributes.length > 0 && (
             <>

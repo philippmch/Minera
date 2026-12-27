@@ -692,6 +692,53 @@ bool read_digits(std::string_view text, std::size_t& at, std::size_t min,
   return count >= min;
 }
 
+// What follows a date ("", " 14:10", "T14:10:05.2", ", 2:10 PM"); false for
+// anything else.
+bool read_time_of_day(std::string_view text, std::size_t at, int& hour, int& minute, int& second) {
+  if (at < text.size()) {
+    const std::size_t gap = at;
+    while (at < text.size() && (text[at] == ' ' || text[at] == 'T' || text[at] == ','))
+      ++at;
+    if (at == gap) return false;
+    if (!read_digits(text, at, 1, 2, hour) || at >= text.size() || text[at] != ':')
+      return false;
+    ++at;
+    if (!read_digits(text, at, 2, 2, minute)) return false;
+    if (at < text.size() && text[at] == ':') {
+      ++at;
+      if (!read_digits(text, at, 2, 2, second)) return false;
+      if (at < text.size() && (text[at] == '.' || text[at] == ',')) {
+        ++at;
+        int ignored = 0;
+        if (!read_digits(text, at, 1, 64, ignored)) return false;
+      }
+    }
+    while (at < text.size() && text[at] == ' ') ++at;
+    if (at < text.size()) {
+      const char marker = text[at];
+      if (marker != 'a' && marker != 'A' && marker != 'p' && marker != 'P')
+        return false;
+      ++at;
+      if (at < text.size() && text[at] == '.') ++at;
+      if (at < text.size() && (text[at] == 'm' || text[at] == 'M')) ++at;
+      if (at < text.size() && text[at] == '.') ++at;
+      if (at != text.size() || hour > 12) return false;
+      hour = hour % 12 + (marker == 'p' || marker == 'P' ? 12 : 0);
+    }
+  }
+  return true;
+}
+
+// Fields as wall-clock seconds (a day past the month's end runs on into the
+// next, 24:00 is the next midnight).
+std::optional<double> fields_wall(int year, int month, int day, int hour, int minute, int second) {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return std::nullopt;
+  if (minute > 59 || second > 59 || hour > 24 || (hour == 24 && (minute || second)))
+    return std::nullopt;
+  const std::int64_t days = civil_days(year, static_cast<unsigned>(month), 1) + day - 1;
+  return static_cast<double>(days * 86400 + hour * 3600 + minute * 60 + second);
+}
+
 // A numeric date other than year-first ("05.03.2024 14:10", "3/5/2024 2:10
 // PM", "05-03-24"), as wall-clock seconds; the app's parseStartTime rules (a
 // day past the month's end runs on into the next, 24:00 is the next midnight).
@@ -709,43 +756,9 @@ std::optional<double> numeric_date_wall(std::string_view text, bool day_first) {
   if (!read_digits(text, at, 2, 4, y) || at - year_at == 3) return std::nullopt;
   if (at - year_at == 2) y += y < 70 ? 2000 : 1900;
   int hour = 0, minute = 0, second = 0;
-  if (at < text.size()) {
-    const std::size_t gap = at;
-    while (at < text.size() && (text[at] == ' ' || text[at] == 'T' || text[at] == ','))
-      ++at;
-    if (at == gap) return std::nullopt;
-    if (!read_digits(text, at, 1, 2, hour) || at >= text.size() || text[at] != ':')
-      return std::nullopt;
-    ++at;
-    if (!read_digits(text, at, 2, 2, minute)) return std::nullopt;
-    if (at < text.size() && text[at] == ':') {
-      ++at;
-      if (!read_digits(text, at, 2, 2, second)) return std::nullopt;
-      if (at < text.size() && (text[at] == '.' || text[at] == ',')) {
-        ++at;
-        int ignored = 0;
-        if (!read_digits(text, at, 1, 64, ignored)) return std::nullopt;
-      }
-    }
-    while (at < text.size() && text[at] == ' ') ++at;
-    if (at < text.size()) {
-      const char marker = text[at];
-      if (marker != 'a' && marker != 'A' && marker != 'p' && marker != 'P')
-        return std::nullopt;
-      ++at;
-      if (at < text.size() && text[at] == '.') ++at;
-      if (at < text.size() && (text[at] == 'm' || text[at] == 'M')) ++at;
-      if (at < text.size() && text[at] == '.') ++at;
-      if (at != text.size() || hour > 12) return std::nullopt;
-      hour = hour % 12 + (marker == 'p' || marker == 'P' ? 12 : 0);
-    }
-  }
+  if (!read_time_of_day(text, at, hour, minute, second)) return std::nullopt;
   const int day = day_first ? a : b, month = day_first ? b : a;
-  if (month < 1 || month > 12 || day < 1 || day > 31) return std::nullopt;
-  if (minute > 59 || second > 59 || hour > 24 || (hour == 24 && (minute || second)))
-    return std::nullopt;
-  const std::int64_t days = civil_days(y, static_cast<unsigned>(month), 1) + day - 1;
-  return static_cast<double>(days * 86400 + hour * 3600 + minute * 60 + second);
+  return fields_wall(y, month, day, hour, minute, second);
 }
 
 std::string_view trimmed(std::string_view text) {
@@ -753,6 +766,19 @@ std::string_view trimmed(std::string_view text) {
   while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r'))
     text.remove_suffix(1);
   return text;
+}
+
+// "2024-03-23 13:55:10", also without the seconds, with or without an offset.
+std::optional<ParsedExactTimestamp> parse_year_first(std::string_view cell) {
+  auto parsed = parse_timestamp_exact(cell);
+  if (!parsed && cell.size() >= 16 && cell[4] == '-' && cell[13] == ':' &&
+      (cell.size() == 16 || cell[16] != ':')) {
+    std::string with_seconds(cell.substr(0, 16));
+    with_seconds += ":00";
+    with_seconds += cell.substr(16);
+    parsed = parse_timestamp_exact(with_seconds);
+  }
+  return parsed;
 }
 
 // A step's start cell on the clock of its own event: a time with an offset is
@@ -765,20 +791,107 @@ std::optional<ClockPoint> step_start_point(std::string_view cell, bool day_first
   const double own_offset = own.timezone_aware ? own.offset_minutes * 60.0 : 0.0;
   if (const auto wall = numeric_date_wall(cell, day_first))
     return ClockPoint{*wall - own_offset, *wall};
-  auto parsed = parse_timestamp_exact(cell);
-  if (!parsed && cell.size() >= 16 && cell[4] == '-' && cell[13] == ':' &&
-      (cell.size() == 16 || cell[16] != ':')) {
-    // "2024-03-23 13:55" (no seconds), with or without an offset after it.
-    std::string with_seconds(cell.substr(0, 16));
-    with_seconds += ":00";
-    with_seconds += cell.substr(16);
-    parsed = parse_timestamp_exact(with_seconds);
-  }
+  const auto parsed = parse_year_first(cell);
   if (!parsed) return std::nullopt;
   const double instant =
       static_cast<double>(parsed->seconds) + parsed->nanoseconds * 1e-9;
   if (parsed->timezone_aware) return ClockPoint{instant, instant + own_offset};
   return ClockPoint{instant - own_offset, instant};
+}
+
+// Round LM-C234: a moment as it is written: the wall clock's seconds from
+// `from` to `to` (a date alone is its whole day), and the instant where the
+// moment has one (an event's time, a date with its offset).
+struct WrittenMoment {
+  double from = 0.0;
+  double to = 0.0;
+  std::optional<double> instant;
+};
+constexpr double kDaySeconds = 86400.0;
+
+// Midnight written out is how many exports write a date alone.
+WrittenMoment written_on(double wall) {
+  if (std::floor(wall / kDaySeconds) * kDaySeconds == wall)
+    return {wall, wall + kDaySeconds - 1e-3, std::nullopt};
+  return {wall, wall, std::nullopt};
+}
+
+// Whether a day stands for none, as systems fill one in ("9999-12-31"); the
+// app's isFillerDay.
+bool is_filler_day(double wall) {
+  const auto day = static_cast<std::int64_t>(std::floor(wall / kDaySeconds));
+  const auto on = [&](std::int64_t year, unsigned month, unsigned date) { return day == civil_days(year, month, date); };
+  return day < civil_days(1902, 1, 1) || day >= civil_days(2300, 1, 1) || on(1970, 1, 1) || on(2100, 1, 1) ||
+         on(2200, 1, 1) || on(2099, 12, 31) || on(2100, 12, 31) || on(2199, 12, 31) || on(2299, 12, 31);
+}
+
+// A date with its month by name ("20/Feb/25 2:10 PM", "20 February 2025",
+// "Feb 20, 2025"), as wall-clock seconds.
+std::optional<double> named_month_wall(std::string_view text) {
+  constexpr std::string_view kMonths = "janfebmaraprmayjunjulaugsepoctnovdec";
+  std::size_t at = 0;
+  int day = 0, year = 0, month = 0;
+  const auto letter = [&](std::size_t place) {
+    return place < text.size() && ((text[place] | 0x20) >= 'a' && (text[place] | 0x20) <= 'z');
+  };
+  const auto read_month = [&] {
+    if (!letter(at) || !letter(at + 1) || !letter(at + 2)) return false;
+    const std::string name{static_cast<char>(text[at] | 0x20), static_cast<char>(text[at + 1] | 0x20),
+                           static_cast<char>(text[at + 2] | 0x20)};
+    const auto found = kMonths.find(name);
+    if (found == std::string_view::npos || found % 3 != 0) return false;
+    month = static_cast<int>(found / 3) + 1;
+    while (letter(at)) ++at;
+    if (at < text.size() && text[at] == '.') ++at;
+    return true;
+  };
+  const auto separator = [&] {
+    return at < text.size() && (text[at] == '-' || text[at] == '/' || text[at] == ' ') ? (++at, true) : false;
+  };
+  if (letter(0)) {
+    if (!read_month() || at >= text.size() || text[at++] != ' ' || !read_digits(text, at, 1, 2, day)) return std::nullopt;
+    if (at < text.size() && text[at] == ',') ++at;
+    if (at >= text.size() || text[at++] != ' ' || !read_digits(text, at, 4, 4, year)) return std::nullopt;
+  } else {
+    if (!read_digits(text, at, 1, 2, day) || !separator() || !read_month() || !separator()) return std::nullopt;
+    const auto year_at = at;
+    if (!read_digits(text, at, 2, 4, year) || at - year_at == 3) return std::nullopt;
+    if (at - year_at == 2) year += year < 70 ? 2000 : 1900;
+  }
+  int hour = 0, minute = 0, second = 0;
+  if (!read_time_of_day(text, at, hour, minute, second)) return std::nullopt;
+  return fields_wall(year, month, day, hour, minute, second);
+}
+
+std::optional<WrittenMoment> written_moment(std::string_view cell, bool day_first) {
+  cell = trimmed(cell);
+  if (cell.size() < 6) return std::nullopt;
+  std::string spelled;
+  if (cell.size() == 8 && std::all_of(cell.begin(), cell.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+    // An SAP day ("20250304").
+    spelled = std::string(cell.substr(0, 4)) + "-" + std::string(cell.substr(4, 2)) + "-" + std::string(cell.substr(6));
+    cell = spelled;
+  }
+  std::optional<WrittenMoment> read;
+  if (const auto wall = numeric_date_wall(cell, day_first || cell.substr(0, 3).find('.') != std::string_view::npos)) {
+    read = written_on(*wall);
+  } else if (const auto named = named_month_wall(cell)) {
+    read = written_on(*named);
+  } else if (const auto parsed = parse_year_first(cell)) {
+    const auto point = clock_point(*parsed);
+    read = parsed->timezone_aware ? WrittenMoment{point.wall, point.wall, point.instant} : written_on(point.wall);
+  }
+  if (read && is_filler_day(read->from)) return std::nullopt;
+  return read;
+}
+
+// Seconds from `b` to `a` (see CaseCondition::Kind::gap).
+double seconds_after(const WrittenMoment& a, const WrittenMoment& b) {
+  if (a.instant && b.instant) return *a.instant - *b.instant;
+  if (a.to > a.from && b.to > b.from) return a.from - b.from;
+  if (a.from > b.to) return a.from - b.to;
+  if (a.to < b.from) return a.to - b.from;
+  return 0.0;
 }
 
 }  // namespace
@@ -2452,12 +2565,117 @@ std::string column_found(const EventLog& log, const std::string& key) {
 
 }  // namespace
 
+namespace {
+
+// The last value a case has in a column, on `step` alone when given.
+const std::string* last_filled(const Trace& trace, const std::string& key, const std::string& step) {
+  for (auto event = trace.events.rbegin(); event != trace.events.rend(); ++event) {
+    if (!step.empty() && event->activity != step) continue;
+    const auto* cell = dataframe_cell::row_value(trace, *event, key);
+    if (cell != nullptr && !trimmed(*cell).empty()) return cell;
+  }
+  return nullptr;
+}
+
+// The values of a column on a step; without one the last value of the case.
+std::vector<const std::string*> values_on(const Trace& trace, const std::string& key, const std::string& step) {
+  std::vector<const std::string*> values;
+  if (step.empty()) {
+    if (const auto* last = last_filled(trace, key, step)) values.push_back(last);
+    return values;
+  }
+  for (const auto& event : trace.events) {
+    if (event.activity != step) continue;
+    const auto* cell = dataframe_cell::row_value(trace, event, key);
+    if (cell != nullptr && !trimmed(*cell).empty()) values.push_back(cell);
+  }
+  return values;
+}
+
+bool same_value(const std::string& a, const std::string& b) {
+  if (trimmed(a) == trimmed(b)) return true;
+  const auto first = number_of(&a), second = number_of(&b);
+  return first && second && *first == *second;
+}
+
+// The event a moment is the time of; none for a column's date or a given one.
+const Event* event_of_moment(const Trace& trace, const CaseMoment& moment) {
+  if (trace.events.empty()) return nullptr;
+  if (moment.kind == CaseMoment::Kind::start) return &trace.events.front();
+  if (moment.kind == CaseMoment::Kind::end) return &trace.events.back();
+  if (moment.kind != CaseMoment::Kind::step) return nullptr;
+  const Event* last = nullptr;
+  double last_at = 0.0;
+  for (const auto& event : trace.events) {
+    if (event.activity != moment.name) continue;
+    const auto at = parse_timestamp_exact(event.timestamp);
+    if (!at) continue;
+    const auto instant = clock_point(*at).instant;
+    if (last && instant < last_at) continue;
+    last = &event;
+    last_at = instant;
+  }
+  return last;
+}
+
+// `own`: the moment's event; `beside`: that of the moment it is held against.
+std::optional<WrittenMoment> moment_of(const Trace& trace, const CaseMoment& moment, const Event* own,
+                                       const Event* beside, const std::optional<WrittenMoment>& given) {
+  if (moment.kind == CaseMoment::Kind::date) return given;
+  if (moment.kind == CaseMoment::Kind::column) {
+    if (beside) {
+      const auto* cell = dataframe_cell::row_value(trace, *beside, moment.name);
+      if (cell != nullptr)
+        if (const auto read = written_moment(*cell, moment.day_first)) return read;
+    }
+    const auto* cell = last_filled(trace, moment.name, {});
+    return cell ? written_moment(*cell, moment.day_first) : std::nullopt;
+  }
+  if (!own) return std::nullopt;
+  const auto at = parse_timestamp_exact(own->timestamp);
+  if (!at) return std::nullopt;
+  const auto point = clock_point(*at);
+  return WrittenMoment{point.wall, point.wall, point.instant};
+}
+
+// Whether the dates of a column are written day first ("31/12/2024"): some
+// first number is past 12. A column of other dates is not read to its end.
+bool column_day_first(const EventLog& log, const std::string& key) {
+  constexpr std::size_t kLooked = 2000;
+  std::size_t filled = 0, slashed = 0;
+  for (const auto& trace : log.traces) {
+    const auto* cell = last_filled(trace, key, {});
+    if (!cell) continue;
+    const auto text = trimmed(*cell);
+    std::size_t at = 0;
+    int first = 0, second = 0;
+    if (read_digits(text, at, 1, 2, first) && at < text.size() && (text[at] == '/' || text[at] == '-') &&
+        read_digits(text, ++at, 1, 2, second)) {
+      if (first > 12) return true;
+      if (second > 12) return false;
+      ++slashed;
+    }
+    if (++filled >= kLooked && slashed == 0) return false;
+  }
+  return false;
+}
+
+}  // namespace
+
 LogFilterOptions with_columns_found(const EventLog& log, LogFilterOptions options) {
   options.attribute_key = column_found(log, options.attribute_key);
   for (auto& condition : options.attribute_conditions) condition.key = column_found(log, condition.key);
   for (auto& group : options.case_conditions)
-    for (auto& condition : group)
+    for (auto& condition : group) {
       if (condition.kind != CaseCondition::Kind::duration) condition.key = column_found(log, condition.key);
+      condition.other_key = column_found(log, condition.other_key);
+      if (condition.kind != CaseCondition::Kind::gap) continue;
+      for (auto* moment : {&condition.moment, &condition.against}) {
+        if (moment->kind != CaseMoment::Kind::column) continue;
+        moment->name = column_found(log, moment->name);
+        moment->day_first = moment->day_first || column_day_first(log, moment->name);
+      }
+    }
   if (!options.case_attribute_key.empty() &&
       (!options.keep_case_attribute_values.empty() || !options.remove_case_attribute_values.empty()) &&
       !column_on_cases(log, options.case_attribute_key)) {
@@ -2497,7 +2715,8 @@ std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condi
   if (condition.min && condition.max && *condition.min > *condition.max)
     throw refuse("the minimum must not exceed the maximum");
   const bool about_column = condition.kind == Kind::value || condition.kind == Kind::text ||
-                            condition.kind == Kind::blank || condition.kind == Kind::number;
+                            condition.kind == Kind::blank || condition.kind == Kind::number ||
+                            condition.kind == Kind::distinct;
   if (about_column && condition.key.empty()) throw refuse("a column is needed");
   if ((condition.kind == Kind::value || condition.kind == Kind::first || condition.kind == Kind::last) &&
       condition.values.empty())
@@ -2507,8 +2726,15 @@ std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condi
     throw refuse("a step is needed");
   if ((condition.kind == Kind::span || condition.kind == Kind::follows) && condition.other.empty())
     throw refuse("both steps are needed");
-  if ((condition.kind == Kind::number || condition.kind == Kind::duration) && !condition.min && !condition.max)
+  if ((condition.kind == Kind::number || condition.kind == Kind::duration || condition.kind == Kind::gap ||
+       condition.kind == Kind::difference || condition.kind == Kind::distinct) &&
+      !condition.min && !condition.max)
     throw refuse("a bound is needed");
+  if (condition.kind == Kind::difference || condition.kind == Kind::same || condition.kind == Kind::differ) {
+    if (condition.key.empty() || condition.other_key.empty()) throw refuse("two columns are needed");
+    if (condition.key == condition.other_key && condition.step == condition.other)
+      throw refuse("two different columns, or two steps, are needed");
+  }
 
   // Whether `meets` holds for the cell of some event the condition reads.
   const auto some_cell = [step = condition.step, key = condition.key](const Trace& trace, const auto& meets) {
@@ -2587,6 +2813,62 @@ std::function<bool(const Trace&)> case_condition_test(const CaseCondition& condi
       test = [pairs = std::vector<ActivityPair>{ActivityPair{condition.step, condition.other}},
               directly = condition.directly](const Trace& trace) {
         return directly ? has_directly_follows(trace, pairs) : has_eventually_follows(trace, pairs);
+      };
+      break;
+    case Kind::gap: {
+      std::optional<WrittenMoment> given;
+      for (const auto* moment : {&condition.moment, &condition.against}) {
+        if (moment->kind == CaseMoment::Kind::date) {
+          given = written_moment(moment->name, moment->day_first);
+          if (!given) throw refuse("\"" + moment->name + "\" is no date");
+        } else if (moment->name.empty() &&
+                   (moment->kind == CaseMoment::Kind::column || moment->kind == CaseMoment::Kind::step)) {
+          throw refuse("a column or a step is needed");
+        }
+      }
+      if (condition.moment.kind == CaseMoment::Kind::date && condition.against.kind == CaseMoment::Kind::date)
+        throw refuse("a moment of the case is needed");
+      test = [given, a = condition.moment, b = condition.against, min = condition.min,
+              max = condition.max](const Trace& trace) {
+        const auto* at_a = event_of_moment(trace, a);
+        const auto* at_b = event_of_moment(trace, b);
+        const auto first = moment_of(trace, a, at_a, at_b, given);
+        if (!first) return false;
+        const auto second = moment_of(trace, b, at_b, at_a, given);
+        return second && within_bounds(seconds_after(*first, *second), min, max);
+      };
+      break;
+    }
+    case Kind::difference:
+      test = [a = condition.key, on_a = condition.step, b = condition.other_key, on_b = condition.other,
+              min = condition.min, max = condition.max](const Trace& trace) {
+        const auto first = last_filled(trace, a, on_a), second = last_filled(trace, b, on_b);
+        const auto less = first ? number_of(first) : std::nullopt, than = second ? number_of(second) : std::nullopt;
+        // 100.3 less 100.1 is 0.2, not 0.20000000000000284.
+        return less && than && within_bounds(std::round((*less - *than) * 1e6) / 1e6, min, max);
+      };
+      break;
+    case Kind::same:
+    case Kind::differ:
+      test = [a = condition.key, on_a = condition.step, b = condition.other_key, on_b = condition.other,
+              same = condition.kind == Kind::same](const Trace& trace) {
+        const auto first = values_on(trace, a, on_a), second = values_on(trace, b, on_b);
+        if (first.empty() || second.empty()) return false;
+        return same == std::any_of(first.begin(), first.end(), [&](const std::string* value) {
+                 return std::any_of(second.begin(), second.end(),
+                                    [&](const std::string* other) { return same_value(*value, *other); });
+               });
+      };
+      break;
+    case Kind::distinct:
+      test = [some_cell, min = condition.min, max = condition.max](const Trace& trace) {
+        std::vector<std::string_view> seen;
+        some_cell(trace, [&](const std::string& cell) {
+          const auto value = trimmed(cell);
+          if (!value.empty() && std::find(seen.begin(), seen.end(), value) == seen.end()) seen.push_back(value);
+          return false;
+        });
+        return within_bounds(static_cast<double>(seen.size()), min, max);
       };
       break;
   }

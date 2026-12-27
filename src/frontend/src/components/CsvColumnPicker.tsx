@@ -33,6 +33,8 @@ import { rowZonesText } from "../csv-row-zones";
 import { whoseName } from "../people-tables";
 import { FIRST_ROWS, personFurtherOn, rowsToGuessBy } from "../csv-guess-rows";
 import {datePartsText} from "../csv-date-parts";
+import {datevText} from "../csv-datev";
+import {outlineText} from "../csv-outline";
 import {relativeTimesText} from "../csv-relative-times";
 import {clockTimesText} from "../csv-clock-times";
 import {writtenChangesText} from "../csv-written-changes";
@@ -710,6 +712,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {runNumbersText(file) && <p className="filters-hint">{runNumbersText(file)}</p>}
     {relativeTimesText(file) && <p className="filters-hint">{relativeTimesText(file)}</p>}
     {datePartsText(file) && <p className="filters-hint">{datePartsText(file)}</p>}
+    {(datevText(file) ?? outlineText(file)) && <p className="filters-hint">{datevText(file) ?? outlineText(file)}</p>}
     {dittosText(file) && <p className="filters-hint">{dittosText(file)}</p>}
     {plainDigitsText(file) && <p className="filters-hint">{plainDigitsText(file)}</p>}
     {versionsText(file) && <p className="filters-hint">{versionsText(file)}</p>}

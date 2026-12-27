@@ -22,7 +22,7 @@ import { columnsByPage, helpedColumns } from "./finding-help";
 import { cleanRenames, lookalikeSteps } from "./step-names";
 import { clockWall, eventInstants, logClock, roomForTimes, type LogClock } from "./log-clock";
 import type { FilterOptions } from "./api";
-import { conditionColumns } from "./case-conditions";
+import { APART, conditionColumns, holdsDates, type CaseCondition } from "./case-conditions";
 import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
@@ -69,7 +69,11 @@ export interface AttributeValueRow {
    * after their due date), sent by id; `text` names them ("cases that ended
    * after their Due date").
    */
-  picked?: { ids: string[]; text: string };
+  picked?: {
+    ids: string[]; text: string;
+    /** Round LM-C234: what is true of the very same cases and of no other, as a rule the filters know: a saved filter set and the next log can use it, ids they cannot. */
+    rule?: CaseCondition;
+  };
   /** Round LM-C17: how long past their date the picked cases typically ended (median, seconds). */
   lateBy?: number | null;
   /** Cases with the value at least once. */
@@ -1558,17 +1562,23 @@ export function dueDateRows(traces: readonly Trace[], entry: Pick<AttributeBreak
   });
   if (dated === 0 || before > dated / 2) return null;
   const key = entry.key, name = `“${stepName}”`;
+  // The server reads these dates as they are read here; "03/04/2025" alone could be another day to it, where the filtered
+  // cases do not show which of the two is the day.
+  const written = texts.filter((text): text is string => Boolean(text)), readable = holdsDates(written, 1) && (dayFirst || !written.some((text) => /^\d{1,2}\/\d{1,2}\//u.test(text)) || written.some((text) => /^\d{1,2}\/(?:1[3-9]|2\d|3[01])\//u.test(text)));
+  const rule = (index: number): CaseCondition | null => !readable || index > 1 ? null : {
+    kind: "gap", moment: step === null ? { kind: "end" } : { kind: "step", name: stepName }, against: { kind: "column", name: entry.level === "case" ? `case:${key}` : key }, ...(index === 1 ? { min: APART } : { max: 0 }),
+  };
   const words: Array<[string, string, string]> = step === null
     ? [["by", `Ended by their ${key}`, `cases that ended by their ${key}`], ["after", `Ended after their ${key}`, `cases that ended after their ${key}`]]
     : [["step-by", `${name} by their ${key}`, `cases with ${name} by their ${key}`], ["step-after", `${name} after their ${key}`, `cases with ${name} after their ${key}`], ["step-without", `Without ${name}`, `cases without ${name}`]];
   return words.flatMap(([value, label, text], index) => {
     const found = groups[index];
     if (index === 2 && found.ids.length === 0) return [];
-    const sorted = found.durations.sort((a, b) => a - b);
+    const sorted = found.durations.sort((a, b) => a - b), said = rule(index);
     return [{
       label, value, cases: found.ids.length, events: found.events,
       median: median(sorted), mean: sorted.length ? sorted.reduce((sum, item) => sum + item, 0) / sorted.length : null,
-      picked: { ids: found.ids, text },
+      picked: { ids: found.ids, text, ...(said ? { rule: said } : {}) },
       lateBy: index === 1 ? median(found.late.sort((a, b) => a - b)) : null,
     }];
   });
@@ -1812,6 +1822,11 @@ export function breakdownFilters(applied: FilterOptions | null, request: Breakdo
   // saved filter set and the next log keep (case ids belong to this log).
   if (!request.row.band && !request.row.period) return { filters: withCondition(applied ?? {}, where, request.row.item ? request.row.item.members : request.row.values ?? [request.row.value], request.keep), replaces: null };
   // Round LM-C17: the filter for this kind of value already holds another column: the shown cases go by id.
+  // Round LM-C234: a range as one more condition (it went by id beside another column of numbers).
+  if (request.row.band) {
+    const { min, max } = bandLimits(request.row.band, request.row.label);
+    if (min !== undefined || max !== undefined) return slotFilters(applied, { ...request, row: { ...request.row, picked: { ids: [], text: "", rule: { kind: "number", key: where.key, ...(where.activity ? { step: where.activity } : {}), ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) } } } });
+  }
   const ids = requestCaseIds(request.shown, request);
   return slotFilters(applied, { ...request, row: { ...request.row, picked: { ids, text: requestText(request) } } });
 }
@@ -1886,6 +1901,10 @@ function slotFilters(applied: FilterOptions | null, request: BreakdownFilterRequ
   // Round LM-C17: cases picked from the cases themselves go by id. The cases shown already
   // follow a kept list, so a new one replaces it; left-out ones join those left out before.
   if (row.picked) {
+    if (row.picked.rule) {
+      const line = [keep ? row.picked.rule : { ...row.picked.rule, not: true }], lines = base.caseConditions ?? [], said = JSON.stringify(line);
+      return { filters: { ...base, caseConditions: lines.some((other) => JSON.stringify(other) === said) ? lines : [...lines, line] }, replaces: null };
+    }
     // The cases shown already follow a kept list: the new one is part of it, and its words join the old ones.
     const before = base.keepCaseIds?.length ? base.keepCaseIdsText : null;
     if (keep) return { filters: { ...base, keepCaseIds: row.picked.ids, keepCaseIdsText: before === null ? row.picked.text : before ? `${before}, ${row.picked.text.replace(/^cases /u, "")}` : undefined }, replaces: null };

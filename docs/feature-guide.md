@@ -822,6 +822,17 @@ step), `["1","is","number","Amount","","10000",""]`,
 of the steps' starts, whether its dates begin with the day),
 `["1","is","span","Triage","Resolved","","86400",""]`, `"first"` and `"last"`
 (steps), and `["1","is","follows","Paid","Sent","directly"]` (or `"later"`).
+Others hold two things of a case against each other:
+`["1","is","gap","step","Deliver","column","Promised date","0.001",""]` (the
+seconds from the second moment to the first, here more than none: delivered
+late; a moment is a `"step"`, a `"column"` of dates, `"start"`, `"end"` or a
+`"date"` such as `2025-06-01`, and a date without a time is its whole day),
+`["1","is","difference","Invoiced","","Ordered","","0.01",""]` (one column of
+numbers less another, each with the step it is read on or `""`),
+`["1","is","same","org:resource","Order","org:resource","Approve"]` (or
+`"differ"`), and `["1","is","distinct","org:resource","","4",""]` (how many
+different values a column has in the case). A case that lacks one of the two
+meets none of these.
 
 `POST /api/filter-count` takes the same filter fields and answers how many cases
 and events of the open log they would keep, without applying them, and how many

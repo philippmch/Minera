@@ -1,11 +1,16 @@
 // Round LM-C233: the conditions of case-conditions.ts while they are put together in the Filters panel.
-import { besideNumber, JUST_BESIDE, type CaseCondition } from "./case-conditions";
+import { APART, besideNumber, JUST_BESIDE, type CaseCondition, type CaseMoment } from "./case-conditions";
 import { durationSeconds, isWorkingUnit, type DurationUnit } from "./duration-units";
 import { boundsInUnit } from "./filter-form-seed";
 
 /** What a condition's bounds are typed as. */
 export type BoundRelation = "least" | "most" | "between" | "exactly";
-export type ConditionRelation = BoundRelation | "more" | "less" | "done" | "not done" | "is" | "not" | "contains" | "not contains" | "empty" | "filled" | "later" | "directly" | "not later" | "not directly";
+export type ConditionRelation = BoundRelation | "more" | "less" | "done" | "not done" | "is" | "not" | "contains" | "not contains" | "empty" | "filled" | "later" | "directly" | "not later" | "not directly"
+  | TimeRelation | ColumnRelation | "many" | "few";
+/** Round LM-C234: a date or a step's time against another. */
+export type TimeRelation = "after" | "not after" | "before" | "not before" | "later by" | "earlier by";
+/** Round LM-C234: a column against another one of the case. */
+export type ColumnRelation = "above column" | "below column" | "same column" | "other column";
 
 /** A condition as the panel holds it while it is being put together. */
 export interface ConditionDraft {
@@ -21,32 +26,58 @@ export interface ConditionDraft {
   min: string;
   max: string;
   unit: DurationUnit;
+  /** Round LM-C234: what it is held against: "column:" and a key, "step:" and a step, "start", "end", or "" for the date typed. */
+  than: string;
+  date: string;
 }
 
 const BOUNDS: readonly [ConditionRelation, string][] = [["least", "at least"], ["most", "at most"], ["between", "between"], ["exactly", "exactly"]];
 const COLUMN = "column:";
 export const columnOf = (about: string): string | null => about.startsWith(COLUMN) ? about.slice(COLUMN.length) : null;
 export const aboutColumn = (key: string): string => COLUMN + key;
+const STEP = "step:";
+export const thanStep = (step: string): string => STEP + step;
+
+const TIMES: readonly [TimeRelation, string][] = [["after", "is after"], ["before", "is before"], ["not after", "is on or before"], ["not before", "is on or after"], ["later by", "is later by at least"], ["earlier by", "is earlier by at least"]];
+export const isTimeRelation = (relation: ConditionRelation): relation is TimeRelation => TIMES.some(([known]) => known === relation);
+const COLUMNS: readonly [ColumnRelation, string][] = [["above column", "is more than the column"], ["below column", "is less than the column"], ["same column", "is the same as the column"], ["other column", "is not the same as the column"]];
+export const isColumnRelation = (relation: ConditionRelation): relation is ColumnRelation => COLUMNS.some(([known]) => known === relation);
+const PEOPLE = "org:resource";
+/** What is said of a step's time, and of the start and the end of a case. */
+const isMoment = (about: string) => about === "moment" || about === "start" || about === "end";
+
+/** What a column holds: numbers, dates, or neither; and whether there is another one to hold it against. */
+export interface ColumnKind { numeric?: boolean; dated?: boolean; others?: boolean }
 
 /** What can be said about a step, a time or a column, the first of them the one it begins with. */
-export function relationsFor(about: string, numeric: boolean): readonly [ConditionRelation, string][] {
+export function relationsFor(about: string, { numeric, dated, others }: ColumnKind = {}): readonly [ConditionRelation, string][] {
+  if (isMoment(about)) return TIMES;
+  if (about === "people") return [["same column", "are done by the same person"], ["other column", "are done by different people"]];
   if (about === "step") return [["done", "is done"], ["not done", "is not done"], ["least", "is done at least"], ["most", "is done at most"], ["exactly", "is done exactly"], ["between", "is done between"]];
   if (about === "first" || about === "last") return [["is", "is"], ["not", "is not"]];
   if (about === "follows") return [["later", "is later followed by"], ["directly", "is directly followed by"], ["not later", "is never followed by"], ["not directly", "is not directly followed by"]];
   if (about === "duration" || about === "span") return BOUNDS.slice(0, 3);
   const words: [ConditionRelation, string][] = [["is", "is"], ["not", "is not"], ["contains", "contains"], ["not contains", "does not contain"], ["empty", "is empty"], ["filled", "is filled in"]];
-  return numeric ? [["more", "is more than"], ["less", "is less than"], ...BOUNDS.map(([relation, text]): [ConditionRelation, string] => [relation, `is ${text}`]), ...words] : words;
+  // A case's own column has one value; who worked on it is asked with "Two steps" where two are held against each other.
+  const several: [ConditionRelation, string][] = about === aboutColumn(PEOPLE) ? [["many", "are at least"], ["few", "are at most"]] : about.startsWith(`${COLUMN}case:`) ? [] : [["many", "has at least"], ["few", "has at most"]];
+  const against = others && about !== aboutColumn(PEOPLE) ? COLUMNS.filter(([relation]) => dated ? false : numeric || relation === "same column" || relation === "other column") : [];
+  return [
+    ...dated ? TIMES : [],
+    ...numeric && !dated ? [["more", "is more than"], ["less", "is less than"], ...BOUNDS.map(([relation, text]): [ConditionRelation, string] => [relation, `is ${text}`])] as [ConditionRelation, string][] : [],
+    ...words, ...against, ...several,
+  ];
 }
 
-export const newDraft = (): ConditionDraft => ({ about: "", relation: "is", step: "", other: "", values: [], text: "", min: "", max: "", unit: "days" });
+export const newDraft = (): ConditionDraft => ({ about: "", relation: "is", step: "", other: "", values: [], text: "", min: "", max: "", unit: "days", than: "", date: "" });
 
 /** The draft turned to another subject; what fits the new one stays. */
-export function draftAbout(draft: ConditionDraft, about: string, numeric: boolean): ConditionDraft {
-  const relations = relationsFor(about, numeric), stepped = (kind: string) => kind === "step" || kind === "span" || kind === "follows";
+export function draftAbout(draft: ConditionDraft, about: string, column: ColumnKind = {}): ConditionDraft {
+  const relations = relationsFor(about, column), stepped = (kind: string) => ["step", "span", "follows", "moment", "people"].includes(kind), timed = isTimeRelation(draft.relation) && isTimeRelation(relations[0][0]);
   return {
     ...newDraft(), about, unit: draft.unit,
     relation: draft.about && relations.some(([relation]) => relation === draft.relation) ? draft.relation : relations[0][0],
     ...(stepped(draft.about) && stepped(about) ? { step: draft.step, other: draft.other } : {}),
+    ...(timed ? { than: draft.than === about ? "" : draft.than, date: draft.date, min: draft.min } : {}),
     ...(["first", "last"].includes(draft.about) && ["first", "last"].includes(about) ? { values: draft.values } : {}),
   };
 }
@@ -59,6 +90,22 @@ const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 export function draftCondition(draft: ConditionDraft, schedule: DraftSchedule): { condition: CaseCondition } | { lacks: string } {
   const { about, relation, step, other, values } = draft, key = columnOf(about), unmet = draft.not ? { not: true } : {};
   if (!about) return { lacks: "choose what it is about" };
+  if (about === "people") {
+    if (!step || !other) return { lacks: "pick both steps" };
+    if (step === other) return { lacks: "pick two different steps" };
+    return { condition: { kind: relation === "other column" ? "differ" : "same", key: PEOPLE, step, otherKey: PEOPLE, other } };
+  }
+  if (isTimeRelation(relation)) return timeCondition(draft, relation);
+  if (isColumnRelation(relation)) {
+    const than = columnOf(draft.than);
+    if (!than) return { lacks: "pick the column to compare with" };
+    if (relation === "same column" || relation === "other column") return { condition: { kind: relation === "same column" ? "same" : "differ", key: key!, otherKey: than } };
+    return { condition: { kind: "difference", key: key!, otherKey: than, ...(relation === "above column" ? { min: JUST_BESIDE } : { max: -JUST_BESIDE }) } };
+  }
+  if (relation === "many" || relation === "few") {
+    if (!/^\d+$/.test(draft.min.trim())) return { lacks: "type a whole number" };
+    return { condition: { kind: "distinct", key: key!, ...(step ? { step } : {}), ...(relation === "many" ? { min: Number(draft.min) } : { max: Number(draft.min) }) } };
+  }
   if (relation === "more" || relation === "less") {
     if (!NUMBER.test(draft.min.trim())) return { lacks: "type a number" };
     const beside = Number(draft.min);
@@ -100,6 +147,24 @@ export function draftCondition(draft: ConditionDraft, schedule: DraftSchedule): 
   return values.length ? { condition: { kind: "value", ...(relation === "not" ? { not: true } : {}), ...column, values } } : { lacks: "pick a value" };
 }
 
+/** Round LM-C234: a step's time, a date or the start or end of a case held against another. */
+function timeCondition(draft: ConditionDraft, relation: TimeRelation): { condition: CaseCondition } | { lacks: string } {
+  const { about, step, than } = draft, key = columnOf(about);
+  if (about === "moment" && !step) return { lacks: "pick a step" };
+  const moment: CaseMoment = about === "moment" ? { kind: "step", name: step } : key === null ? { kind: about as "start" | "end" } : { kind: "column", name: key };
+  const column = columnOf(than);
+  const against: CaseMoment = column !== null ? { kind: "column", name: column } : than.startsWith(STEP) ? { kind: "step", name: than.slice(STEP.length) }
+    : than ? { kind: than as "start" | "end" } : { kind: "date", name: draft.date };
+  if (relation === "later by" || relation === "earlier by") {
+    const apart = isWorkingUnit(draft.unit) ? NaN : durationSeconds(draft.min.trim() || "x", draft.unit);
+    if (!(apart > 0)) return { lacks: "type how much" };
+    if (against.kind === "date" && !against.name) return { lacks: "pick a date or a column" };
+    return { condition: { kind: "gap", moment, against, ...(relation === "later by" ? { min: apart } : { max: -apart }) } };
+  }
+  if (against.kind === "date" && !against.name) return { lacks: "pick a date or a column" };
+  return { condition: { kind: "gap", moment, against, ...(relation === "after" ? { min: APART } : relation === "before" ? { max: -APART } : relation === "not before" ? { min: 0 } : { max: 0 }) } };
+}
+
 /** A condition as the panel shows it again. */
 export function conditionDraft(condition: CaseCondition): ConditionDraft {
   const { kind, not, step = "", other = "", key = "", values = [], min, max } = condition, bounded = min !== undefined || max !== undefined;
@@ -113,7 +178,21 @@ export function conditionDraft(condition: CaseCondition): ConditionDraft {
     const shown = boundsInUnit([min, max], condition.workingSlots ? condition.workingDayHours ?? 8 : undefined);
     return { ...base, about: kind, step, other, relation: bounds === "exactly" ? "between" : bounds, min: shown.shown(min), max: shown.shown(max), unit: shown.unit };
   }
+  if (kind === "gap") {
+    const { moment, against } = condition, bound = min ?? max ?? 0;
+    const relation: TimeRelation = bound === APART ? "after" : bound === -APART ? "before" : bound === 0 ? min === undefined ? "not after" : "not before" : min !== undefined ? "later by" : "earlier by";
+    const shown = relation === "later by" || relation === "earlier by" ? boundsInUnit([Math.abs(bound)]) : null;
+    return {
+      ...base, relation, about: moment?.kind === "step" ? "moment" : moment?.kind === "column" ? aboutColumn(moment.name ?? "") : moment?.kind ?? "end", ...(moment?.kind === "step" ? { step: moment.name ?? "" } : {}),
+      than: against?.kind === "column" ? aboutColumn(against.name ?? "") : against?.kind === "step" ? thanStep(against.name ?? "") : against?.kind === "date" ? "" : against?.kind ?? "", date: against?.kind === "date" ? against.name ?? "" : "",
+      ...(shown ? { min: shown.shown(Math.abs(bound)), unit: shown.unit } : {}),
+    };
+  }
+  if ((kind === "same" || kind === "differ") && step && other) return { ...base, about: "people", step, other, relation: kind === "same" ? "same column" : "other column" };
   const about = aboutColumn(key);
+  if (kind === "same" || kind === "differ" || kind === "difference")
+    return { ...base, about, than: aboutColumn(condition.otherKey ?? ""), relation: kind === "same" ? "same column" : kind === "differ" ? "other column" : min !== undefined ? "above column" : "below column" };
+  if (kind === "distinct") return { ...base, about, step, relation: min !== undefined ? "many" : "few", min: typed(min ?? max) };
   const over = kind === "number" && max === undefined ? besideNumber(min) : null, under = kind === "number" && min === undefined ? besideNumber(max, true) : null;
   if (over !== null || under !== null) return { ...base, about, step, relation: over !== null ? "more" : "less", min: String(over ?? under) };
   if (kind === "number") return { ...base, about, step, relation: bounds, min: typed(min), max: typed(max) };

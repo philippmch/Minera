@@ -169,12 +169,12 @@ describe("a condition while it is put together", () => {
   });
 
   it("keeps the steps picked when it turns to another question about steps", () => {
-    const span = draftAbout(draft({ about: "follows", step: "A", other: "B", relation: "later" }), "span", false);
+    const span = draftAbout(draft({ about: "follows", step: "A", other: "B", relation: "later" }), "span");
     expect(span).toMatchObject({ about: "span", step: "A", other: "B", relation: "least" });
-    expect(draftAbout(span, "column:Amount", true)).toMatchObject({ step: "", other: "", relation: "least" });
-    expect(draftAbout(draft({ about: "column:A", relation: "contains", text: "x" }), "column:B", false)).toMatchObject({ relation: "contains", text: "" });
-    expect(relationsFor("column:Amount", true)[0][1]).toBe("is more than");
-    expect(relationsFor("column:Region", false).map(([relation]) => relation)).not.toContain("least");
+    expect(draftAbout(span, "column:Amount", { numeric: true })).toMatchObject({ step: "", other: "", relation: "least" });
+    expect(draftAbout(draft({ about: "column:A", relation: "contains", text: "x" }), "column:B")).toMatchObject({ relation: "contains", text: "" });
+    expect(relationsFor("column:Amount", { numeric: true })[0][1]).toBe("is more than");
+    expect(relationsFor("column:Region").map(([relation]) => relation)).not.toContain("least");
   });
 
   it("is left out until it is complete, and its count is found again", () => {

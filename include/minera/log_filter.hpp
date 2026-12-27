@@ -223,6 +223,27 @@ struct StepSpanFilter {
   std::vector<std::int64_t> working_days_off;
 };
 
+// Round LM-C234: a moment of a case that another is held against.
+struct CaseMoment {
+  enum class Kind {
+    // The date in the column `name`: beside a step's time the one of that
+    // step where it has one, else the last one the case has.
+    column,
+    // When `name` was done, the last time.
+    step,
+    // The case's first event, and its last.
+    start,
+    end,
+    // `name` itself, a written date.
+    date,
+  };
+  Kind kind = Kind::column;
+  std::string name;
+  // "3/4/2025" in the column is 3 April (with_columns_found reads it off the
+  // log; dates with dots are always written so).
+  bool day_first = false;
+};
+
 // Round LM-C233: one thing a case is asked, to be combined with others (see
 // LogFilterOptions::case_conditions).
 struct CaseCondition {
@@ -252,6 +273,19 @@ struct CaseCondition {
     last,
     // `other` comes right after `step`, or (not `directly`) anywhere later.
     follows,
+    // Round LM-C234: `moment` lies `min` to `max` seconds after `against`
+    // (less than 0: before it). A date without a time of day is that whole
+    // day: what falls on it is 0 from it, and between two such dates count
+    // the days. Not met by a case that lacks either.
+    gap,
+    // `key` less `other_key`, both numbers, is from `min` to `max`.
+    difference,
+    // `key` has the same value as `other_key`, or another one; not met by a
+    // case that lacks either.
+    same,
+    differ,
+    // `min` to `max` different values in `key` (on `step` when given).
+    distinct,
   };
   Kind kind = Kind::step;
   // Met by the cases that do not meet it otherwise.
@@ -266,6 +300,12 @@ struct CaseCondition {
   bool start_day_first = false;
   std::vector<std::pair<double, double>> working_slots;
   std::vector<std::int64_t> working_days_off;
+  // The second column of `difference`, `same` and `differ`. Of each column
+  // the values on its step count (`step`, and `other` for this one), without
+  // one the last value the case has.
+  std::string other_key;
+  CaseMoment moment;
+  CaseMoment against;
 };
 
 struct LogFilterOptions {

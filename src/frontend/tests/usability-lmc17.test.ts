@@ -123,12 +123,19 @@ describe("A date column as each case's deadline (round LM-C17)", () => {
     expect(dueDateRows(starts, { key: "Due date", level: "case", perCase: true, dates: true })).toBeNull();
     expect(dueDateRows(starts, { key: "Due date", level: "event", perCase: false, dates: true })).toBeNull();
   });
-  it("keeps or leaves out the picked cases by id, in words", () => {
+  it("keeps or leaves out the picked cases by what is true of them, else by id, in words", () => {
     const traces = dueLog([
       ["1", "2024-03-01T09:00:00Z", "2024-03-20T09:00:00Z", "2024-03-14"],
       ["2", "2024-03-01T09:00:00Z", "2024-03-02T09:00:00Z", "2024-03-14"],
     ]);
-    const [, late] = dueDateRows(traces, { key: "Due date", level: "case", perCase: true, dates: true })!;
+    const [, ended] = dueDateRows(traces, { key: "Due date", level: "case", perCase: true, dates: true })!;
+    // Round LM-C234: the filters can say it themselves, for the next log too.
+    const asRule = breakdownFilters({ topVariants: 4 }, { key: "Due date", level: "case", keep: true, row: ended }).filters;
+    expect(asRule).toEqual({ topVariants: 4, caseConditions: [[{ kind: "gap", moment: { kind: "end" }, against: { kind: "column", name: "case:Due date" }, min: 0.001 }]] });
+    expect(breakdownFilters(asRule, { key: "Due date", level: "case", keep: true, row: ended }).filters).toEqual(asRule);
+    expect(describeFilters(asRule)).toContain("cases where the case ends after Due date");
+    expect(describeFilters(breakdownFilters(null, { key: "Due date", level: "case", keep: false, row: ended }).filters)).toEqual(["cases where the case does not end after Due date"]);
+    const late = { ...ended, picked: { ids: ended.picked!.ids, text: ended.picked!.text } };
     const kept = breakdownFilters({ topVariants: 4 }, { key: "Due date", level: "case", keep: true, row: late });
     expect(kept.filters).toEqual({ topVariants: 4, keepCaseIds: ["1"], keepCaseIdsText: "cases that ended after their Due date" });
     expect(describeFilters(kept.filters)).toContain("only cases that ended after their Due date (1)");

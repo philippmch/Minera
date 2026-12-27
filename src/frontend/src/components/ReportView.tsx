@@ -73,7 +73,7 @@ function printReport(report: Report) {
 }
 
 /** Round LM-C65: the log's main findings as one document, to print, send or edit further. */
-export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, busy = false, filtered = false, wholeId, titleBefore = null }: {
+export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, busy = false, filtered = false, wholeId, titleBefore = null, onShowTables }: {
   data: MineraExport;
   /** The process map as its view shows it. */
   layout: GraphLayout | null;
@@ -93,6 +93,8 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   /** Keep only the events of a time frame (leaves out dates far from all the others). */
   onKeepPeriod?: (from: string, to: string, mode: TimeFilterMode) => void;
   busy?: boolean;
+  /** Opens the Tables view, where a table of one's own is made and added to the report. */
+  onShowTables?: () => void;
 }) {
   const load = useTraces(data);
   const traces = loadedTraces(load), ready = load.status === "ready";
@@ -169,6 +171,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
               <input type="checkbox" checked={viewMap} onChange={() => setViewMap(!viewMap)} /> Map as set on the Process map view</label>}
           </fieldset>
         )}
+        {sections && !own && onShowTables && <p className="filters-hint">A table of your own, such as cases by month and region, can go into the report too: make it in <button type="button" className="link-button" onClick={onShowTables}>Tables</button> and choose “Keep it in the report” there.</p>}
         <div className="query-actions">
           <button type="button" className="btn-open" disabled={!report || Boolean(state?.busy)} onClick={() => void write("docx")} title="A Word document (.docx) with headings, tables and pictures, to edit or paste from">{state?.busy === "docx" ? "Writing…" : "Download for Word"}</button>
           <button type="button" className="btn-ghost" disabled={!report || Boolean(state?.busy)} onClick={() => void write("pptx")} title="A presentation (.pptx) with a slide for each part of the report: its tables, lists and titles can be edited">{state?.busy === "pptx" ? "Writing…" : "Download for PowerPoint"}</button>

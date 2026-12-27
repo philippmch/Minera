@@ -44,6 +44,8 @@ import { keepTimeRanges } from "./csv-time-ranges";
 import { keepRowZones } from "./csv-row-zones";
 import { keepDateOrder } from "./csv-date-order";
 import { keepDateParts } from "./csv-date-parts";
+import { keepDatev } from "./csv-datev";
+import { keepOutline } from "./csv-outline";
 import { keepRelativeTimes } from "./csv-relative-times";
 import { keepWrittenChanges } from "./csv-written-changes";
 import { keepRunNumbers } from "./csv-run-numbers";
@@ -720,6 +722,8 @@ export function keepSourceNotes(from: File, to: File): File {
   keepWrittenChanges(from, to);
   keepClockTimes(from, to);
   keepDateParts(from, to);
+  keepDatev(from, to);
+  keepOutline(from, to);
   keepDayClocks(from, to);
   keepOldDates(from, to);
   keepPlainDigits(from, to);
@@ -774,6 +778,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepWrittenChanges(from, to);
   keepClockTimes(from, to);
   keepDateParts(from, to);
+  keepDatev(from, to);
+  keepOutline(from, to);
   keepDayClocks(from, to);
   keepOldDates(from, to);
   keepPlainDigits(from, to);

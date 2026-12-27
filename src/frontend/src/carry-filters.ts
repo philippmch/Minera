@@ -115,9 +115,11 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
   for (const line of f.caseConditions ?? []) {
     const people = line.filter(({ kind, key }) => kind === "value" && key === "org:resource");
     if (log.resources.length) for (const { values = [] } of people) for (const name of values) if (!resources.has(name)) unknownResources.add(name);
-    const never = ({ kind, not, step, other, key, values = [], min, max }: CaseCondition) => {
+    const never = ({ kind, not, step, other, key, values = [], min, max, moment, against }: CaseCondition) => {
       const steps = log.activities.length > 0 && !f.activityWithLifecycle;
       if (not) return false;
+      if (steps && [moment, against].some((of) => of?.kind === "step" && !activities.has(of.name ?? ""))) return true;
+      if (kind === "distinct" && !min) return false;
       if (steps && step && !activities.has(step)) return kind === "step" ? min === undefined ? max === undefined : min > 0 : kind !== "blank";
       if (steps && other && !activities.has(other)) return true;
       if (steps && (kind === "first" || kind === "last")) return values.every((name) => !activities.has(name));

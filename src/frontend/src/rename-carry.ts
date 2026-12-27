@@ -81,8 +81,11 @@ export function filtersWithRenames<T extends FilterOptions>(filters: T, next: Re
       const followed = line.map((condition): CaseCondition | null => {
         const first = condition.step ? one(condition.step) : undefined, second = condition.other ? one(condition.other) : undefined;
         if (first === null || second === null) return null;
+        // Round LM-C234: the steps whose times are held against each other or a date.
+        const [moment, against] = [condition.moment, condition.against].map((of) => { const name = of?.kind === "step" && of.name ? one(of.name) : undefined; return name === null ? null : name === undefined ? of : { ...of!, name }; });
+        if (moment === null || against === null) return null;
         const follower = condition.kind === "first" || condition.kind === "last" ? step : condition.kind === "value" ? inColumn(condition.key) : null;
-        return { ...condition, ...(first ? { step: first } : {}), ...(second ? { other: second } : {}), ...(follower && condition.values ? { values: list(condition.values, follower) } : {}) };
+        return { ...condition, ...(first ? { step: first } : {}), ...(second ? { other: second } : {}), ...(moment ? { moment } : {}), ...(against ? { against } : {}), ...(follower && condition.values ? { values: list(condition.values, follower) } : {}) };
       });
       if (followed.includes(null)) { if (!lost.includes("caseConditions")) lost.push("caseConditions"); return []; }
       return [followed as CaseCondition[]];

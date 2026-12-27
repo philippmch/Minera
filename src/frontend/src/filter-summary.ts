@@ -5,7 +5,7 @@
 import { renamesPhrase, valueRenamesPhrase } from "./step-names";
 import { wallInputText } from "./log-clock";
 import { MADE_UP_DAY } from "./made-up-day";
-import { besideNumber, type CaseCondition } from "./case-conditions";
+import { besideNumber, type CaseCondition, type CaseMoment } from "./case-conditions";
 import { type AttributeCondition, type FilterOptions, type StepSpan } from "./api";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -270,6 +270,22 @@ export function stepSpanPhrase(span: StepSpan): string {
 /** Round LM-C61: the words of values kept from Cases by attribute: a period ("in March 2025"), an item of lists ("holding “urgent”"). */
 const inText = (text: string) => text.startsWith("holding ") ? text : `in ${text}`;
 
+/** A column as a condition names it, in quotes where its name would run into the words around it ("Decide before"). */
+const conditionColumn = (key: string | undefined) => {
+  const name = (key ?? "").replace(/^case:(?=.)/, "");
+  return /(?:^|\W)(?:by|before|after|on|until|till|is|bis|le|del?)$/i.test(name) ? `“${name}”` : name;
+};
+
+/** Round LM-C234: "“Deliver” is done after Promised date", "the case ends at least 2 days before 2025-03-31". */
+function gapWords({ moment, against, min, max, not }: CaseCondition): string {
+  const size = (seconds: number) => plainDuration(Math.abs(seconds)), near = (value: number | undefined) => value !== undefined && Math.abs(value) <= 0.001;
+  const named = (of: CaseMoment | undefined, first: boolean) => of?.kind === "step" ? first ? `“${of.name ?? ""}” is ${not ? "not " : ""}done` : `“${of.name ?? ""}”` : of?.kind === "column" ? `${conditionColumn(of.name)}${first ? not ? " is not" : " is" : ""}`
+    : of?.kind === "start" || of?.kind === "end" ? first ? `the case ${not ? `does not ${of.kind}` : `${of.kind}s`}` : `its ${of.kind}` : of?.name ?? "";
+  const apart = min !== undefined && max !== undefined ? near(min) && near(max) ? "at the same time as" : `${min < 0 ? `${size(min)} before` : size(min)} to ${size(max)} ${max < 0 ? "before" : "after"}`
+    : min !== undefined ? min === 0 ? "on or after" : near(min) ? "after" : min > 0 ? `at least ${size(min)} after` : `at most ${size(min)} before` : (max ?? 0) === 0 ? "on or before" : near(max) ? "before" : max! < 0 ? `at least ${size(max!)} before` : `at most ${size(max!)} after`;
+  return `${named(moment, true)} ${apart} ${named(against, false)}`;
+}
+
 /** Round LM-C233: one of the combined conditions in words: "“Approve” is done at least 2 times", "Amount is at least 10,000". */
 export function caseConditionWords(condition: CaseCondition): string {
   const { kind, not, min, max } = condition, quoted = (values: readonly string[]) => values.length <= 3 ? values.map((value) => `“${value}”`).join(" or ") : `one of ${count(values.length)} values`;
@@ -288,7 +304,15 @@ export function caseConditionWords(condition: CaseCondition): string {
   if (kind === "follows") return `${step} is ${not ? condition.directly ? "not directly" : "never" : condition.directly ? "directly" : "later"} followed by “${condition.other ?? ""}”`;
   if (kind === "duration") return `the case ${not ? min !== undefined && max !== undefined ? `does not take ${span(time)}` : min !== undefined ? `takes less than ${time(min)}` : `takes more than ${time(max ?? 0)}` : `takes ${span(time)}`}${condition.startColumn ? " from the first step's start" : ""}`;
   if (kind === "span") return bounded ? `${step} to “${condition.other ?? ""}” ${not ? "does not take" : "takes"} ${span(time)}` : `“${condition.other ?? ""}” ${not ? "never comes" : "comes"} after ${step}`;
-  const column = (condition.key ?? "").replace(/^case:(?=.)/, ""), on = condition.step ? ` on ${step}` : "";
+  if (kind === "gap") return gapWords(condition);
+  if ((kind === "same" || kind === "differ") && condition.key === "org:resource") return `${step} and “${condition.other ?? ""}” are ${not ? "not " : ""}done by ${kind === "same" ? "the same person" : "different people"}`;
+  const column = conditionColumn(condition.key), on = condition.step ? ` on ${step}` : "", than = `${conditionColumn(condition.otherKey)}${condition.other ? ` on “${condition.other}”` : ""}`;
+  if (kind === "same" || kind === "differ") return `${column}${on} is ${Boolean(not) !== (kind === "differ") ? "not " : ""}the same as ${than}`;
+  if (kind === "difference") return `${column}${on} is ${not ? "not " : ""}${min !== undefined && max !== undefined ? `${span(number)} more than` : min !== undefined ? Math.abs(min) <= 1e-6 ? min === 0 ? "at least" : "more than" : `at least ${number(min)} more than` : Math.abs(max ?? 0) <= 1e-6 ? max === 0 ? "at most" : "less than" : `at least ${number(Math.abs(max!))} less than`} ${than}`;
+  if (kind === "distinct") {
+    const many = span(count, "exactly "), one = (max ?? min) === 1;
+    return condition.key === "org:resource" ? `${not ? "not " : ""}${many} ${one ? "person works" : "people work"} on ${condition.step ? step : "it"}` : `${column} has ${not ? "not " : ""}${many} different value${one ? "" : "s"}${on}`;
+  }
   if (kind === "blank") return `${column} is ${not ? "filled in" : "empty"}${on}`;
   if (kind === "text") return `${column} ${not ? "does not contain" : "contains"} ${quoted(values)}${on}`;
   if (kind === "number") return `${column} is ${not ? "not " : ""}${over !== null ? `more than ${number(over)}` : under !== null ? `less than ${number(under)}` : span(number)}${on}`;
