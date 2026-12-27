@@ -76,7 +76,7 @@ function profile(names: readonly string[], rows: readonly string[][]): ColumnPro
 
 const folded = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().normalize("NFC").replace(/ł/g, "l");
 /** Round LM-C80: words written together ("listAfter") are looked at apart as well. */
-const hinted = (name: string, pattern: RegExp) => pattern.test(folded(name)) || /[a-z\d][A-Z]/.test(name) && pattern.test(folded(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")));
+export const hinted = (name: string, pattern: RegExp) => pattern.test(folded(name)) || /[a-z\d][A-Z]/.test(name) && pattern.test(folded(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")));
 /** Round LM-C134: people called for their profession ("Mechaniker", "Underwriter", "Perito"), as offices head the column. */
 const PROFESSION = /(^|[^a-z])(?:editor|manager|keeper|producer|(?:copy)?writer|journalist|designer|illustrator|photographer|cook|chef|curator|restorer|redakteur|redakteurin|grafiker|grafikerin|fotograf|fotografin|koch|kochin|restaurator|restauratorin|mechaniker|mechanic|apotheker|pharmacist|anwalt|(?:ae|a)nwaltin|rechtsanwalt|lawyer|attorney|solicitor|paralegal|notar|berater|beraterin|consultant|advisor|adviser|underwriter|coordinator|koordinator|analyst|analista|analyste|inspecteur|inspectrice|ingenieur|engineer|perito|operario|relator|liquidator[ei]?|liquidatrice|impiegat[oa]|vet|veterinarian|veterinari[oa]|tier(?:ae|a)rzt|tier(?:ae|a)rztin|fee[ _-]?earner|linguist|translator|(?:u|ue)bersetzer|traducteur|traductrice|(?:cellar|dock|stage|farm|deck|stable)[ _-]?hand|laborant|laborantin|prufer|pruferin|gutachter|bibliothekar|librarian|teacher|lehrer|tutor|trainer|instructor|kassierer|verkaufer|installateur|elektriker|electrician|plumber|fitter|picker|packer|packerin|kommissionierer|disponent|vyridil[a]?|abogado|avocat|avvocato|advocaat|notaire|notario|conseiller|adviseur|consulente|tecnicien|mecanicien|meccanico|mecanico|caseworker|case[ _-]?worker|processor|usr)([^a-z]|$)/;
 /**
@@ -171,6 +171,9 @@ const KIND_OF_CASE = /(?:type|typ|kind|status|state|category|kategorie|class|kla
 const PLACE_NUMBER = /(^|[^a-z])(?:line|linie|row|zeile|pos|position|step|schritt|seq|sequence|attempt|version|rev|revision|page|seite|site|station|machine|maschine|room|raum|bed|gate|phone|telefon|tel|fax|zip|postal)[ _-]?(?:no|nr|num|number|nummer)$/;
 /** Round LM-C118: "Chargé de dossier", "Gestionnaire du dossier" are people. */
 const IN_CHARGE = /^(?:charge[e]? d|gestionnaire d|responsable d|gestor[a]? d|responsabile d)/;
+/** Round OS: who or what serves many, one after the other (a shop, a charging station, a cash machine), and the id of one dealing with it. */
+const WHERE_DONE = /(^|[^a-z])(?:merchant|shop|store|branch|outlet|restaurant|kiosk|terminal|atm|pos|station|dock|charge[ _-]?(?:point|box|r)|charging[ _-]?(?:point|station)|evse|locker|machine|device|vehicle|scooter|bike|car|haendler|handler|filiale|ladepunkt|ladesaule|automat|gerat|fahrzeug)(?:[ _-]?(?:id|no|nr|number|nummer|key|code|ref))?$/;
+const DEALING_ID = /(^|[^a-z])(?:transaction|transaktions?|payment|session|charging|rental|ride|trip|checkout|sale|visit|ladevorgangs?|zahlungs?|fahrt|miet)[ _-]?(?:id|no|nr|number|nummer|key|ref|reference|referenz)$/;
 /** Round LM-C216: a patient's stay in a hospital. */
 const STAY_ID = /^(?:hadm|hospital[ _-]?admission|admission|encounter|stay|hospitalization|aufnahme|aufenthalts?|episode)[ _-]?(?:id|no|nr|number|nummer|key)$/;
 /** Whose case it is: a patient has an appointment, not the other way round. */
@@ -698,6 +701,13 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const of = names.indexOf(guess.caseColumn), stay = columns.find(column => STAY_ID.test(folded(column.name).trim()) && column.filled >= rows.length * 0.95 && column.distinct * 1.5 <= column.filled && column.distinct >= new Set(rows.map(row => row[of] ?? "")).size && within(rows, column.index, of));
     if (stay && !Object.values(guess).includes(stay.name)) guess.caseColumn = stay.name;
   }
+  // Round OS: nor is the shop, the charging station or the cash machine a case beside the payments and charging sessions made there ("merchant_id"
+  // and "transaction_id" of 1,800 shops and 200,000 payments): in the first rows of a big file nearly every one of either comes once.
+  if (guess.caseColumn && !suggested.caseColumn && hinted(guess.caseColumn, WHERE_DONE)) {
+    const of = names.indexOf(guess.caseColumn), places = new Set(rows.map(row => row[of] ?? "")).size;
+    const done = columns.find(column => column.index !== of && column.together && hinted(column.name, DEALING_ID) && column.filled >= rows.length * 0.9 && column.distinct * 1.5 <= column.filled && column.distinct >= places && within(rows, column.index, of));
+    if (done && !Object.values(guess).includes(done.name)) guess.caseColumn = done.name;
+  }
   // Round LM-C12: a date that stays the same through each case ("Created" beside "Changed" in a ticket export, an
   // order date beside the step times) is the case's, not the events': taken first by its name, it opened every case
   // with a duration of 0 s and its steps in file order. Another date column that changes within the cases wins.
@@ -888,7 +898,7 @@ function stepMarksColumn(names: readonly string[], rows: readonly string[][], ac
 
 /** A step written as a code: a number, up to three capitals, or capitals with digits ("10", "E", "A04", "ME-21"). */
 export const STEP_CODE = /^(?:\d+|[A-Z]{1,3}|(?=.*\d)[A-Z0-9._-]{1,10})$/;
-const CODE_TEXT_HINT = /name|text|txt|desc|label|title|bezeichnung|beschreibung|benennung|omschrijving|naam|libelle|(^|[^a-z])nom([^a-z]|$)|nombre|meaning/;
+export const CODE_TEXT_HINT = /name|text|txt|desc|label|title|bezeichnung|beschreibung|benennung|omschrijving|naam|libelle|(^|[^a-z])nom([^a-z]|$)|nombre|meaning/;
 
 /**
  * Round LM-C66: the column that says in words what the activity column's codes stand for ("Step" 10, 20, 30 beside "Step

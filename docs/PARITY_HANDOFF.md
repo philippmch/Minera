@@ -17502,6 +17502,44 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OS, the hundred-seventeenth usability round: card payments and charging sessions open with the right case, a step that comes with another status each time can be read with it, step codes get the words the log has for them, mail servers' and Zeek's logs open, and the page no longer stands still over a few cases of thousands of events
+(big logs/speed/memory line, on LM-C237). Frontend only.
+
+Six new kinds of big logs, opened as a person would: a phone app's events with their properties as JSON (1.1 million), a year of train stops (990,990, German), an Exchange server's message tracking (634,485 lines), a laboratory's tests, card payments (1.05 million), the messages of charging stations (1.16 million); and OR's service requests, bike trips, flights, pipelines and chip factory again. In Chrome with the real server, four cores:
+
+| | before | now |
+|---|---|---|
+| card payments | a case is a shop: 1,800 of 580 events each, stops of the page up to 0.9 s | a payment: 230,000, "In short" after 13.7 s, no stop |
+| charging stations | a case is a station: 900, stops up to 0.95 s | a session: 130,000, "In short" after 9.4 s, no stop |
+| message tracking | refused: "its lines share no order" | opens, a case per message |
+| train stops, longest stops of the page | 2.8 s, 1.1 s | 0.5 s, 0.4 s |
+| train stops, all of "In short" | 23.0 s | 19.7 s |
+| service requests: "Cases by attribute"; all of "In short" | 26.5 s; 40.5 s | 24.1 s; 35.7 s |
+| bike trips: the same (two runs) | 25.6 to 27.1 s; 38.1 to 41.0 s | 24.5 to 27.3 s; 35.7 to 39.3 s |
+
+**New.**
+- *A step read with its status* (`step-details.ts`, `StepDetailsNotice.tsx`). "StatusNotification" comes four times a session, each time with another "status": the Event log and the process map say so and offer to read it with it ("StatusNotification: Faulted"). Only then was found what the log was made to hold: 12% of the sessions at one vendor's stations have a fault, 2% of the others. For steps that come several times in two fifths of their cases at least, where another state stands four times of five and the column is called a status, state, stage or phase (not an old one).
+- *Codes that mean several things*, in the same notice: "1010" is "Dry Etch Poly" on one route and "Ash Poly" on another, and was one step. Read with "OPER_DESC" they are 720 steps instead of 260.
+- *Codes that mean one thing each* (`step-words.ts`): where another column says what each code means, the line that asked for a list of names offers those words.
+- *Logs with "#Fields:"* (`fields-log.ts`): Exchange's message tracking and Zeek's logs open as tables, also several days' files joined.
+
+**How.**
+- *The case of a payment* (`WHERE_DONE`, `DEALING_ID` in `csv-column-guess.ts`). In the first rows of a big file nearly every shop and every payment comes once, so that the shop, which says more of the other columns, was taken. Where a shop, station, terminal or machine would be the case and a payment, session, rental or trip stands in rows together within it, that is the case.
+- *Few cases of thousands of events* (`spreadCases` in `slices.ts`). What is found out on 2,000 cases read all of a train number's 5,400 events, 182 times and without a turn for the page. About 200,000 events are read now, and at most 10,000 between two turns.
+- *Columns with another text in nearly every case* (`countTexts`) are only counted once 5,000 different ones are seen, where the server has told how many there are.
+
+**Answers that differ.**
+- "48% of the cases with product id “7707” end with “purchase”, 24% of the others" is gone: a case looks at several of 9,000 products, and the more it does, the likelier it buys (`fewOfMany` in `case-groups.ts`).
+- "Cases with PRIORITY “1” that get to the end take less time: typically 26.6 days, the others 75.4 days" is told in "In short": a difference of an eighth among more cases stood in its place, and was too small to be told there (`mainDifference`).
+- Cases with a value of a column of more than a hundred (the batch a payment was settled in) are held against those that have one, not against declined payments.
+
+Checked: vitest 15,036 of 15,036 and tsc, on LM-C237. The Event log's whole text on service requests, flights, pipelines, bike trips and the laboratory is the same as OR's, on the app's events and the chip factory but for what is named above. No C++ changed.
+
+Tests: `usability-os.test.ts`.
+Harness: `round-os.tgz` (README.os; generator of the six logs, `when.js` for when each section stands, `click.js` presses a notice's button and keeps the text after it).
+
+Leads for OT, biggest first: bike trips and service requests still take 24 to 27 s until the table stands (the page writes the table with a case per row for 8 s, the server reads it for 5 s; `numberLimitSlices` 1.6 s, `caseGapSlices` 1.1 s); the train stops open with the train's number as the case and offer to split it, where "Betriebstag" and "Zugnummer" together name the case; the step's status is offered for tables only, not for XES or JSON logs; with 720 steps the chip factory's "In short" stood 50 s after the notice's button was pressed (with another log opening beside it); OR's other leads stand (3,504 steps, `ownRows` tables, GitHub's records in one go, "script_failure … end with docker image").
+
 Round OR, the hundred-sixteenth usability round: big logs with amounts, many columns or a date per step show their columns and what stands out in a half to four fifths of the time, the page no longer stands still when a million cases are sorted, and rows left out for want of a date are told
 (big logs/speed/memory line, on LM-C237). Frontend only.
 

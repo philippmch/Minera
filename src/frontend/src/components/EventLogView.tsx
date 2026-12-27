@@ -33,6 +33,8 @@ import { CodedStepsNote, LookalikeStepsNote, OtherWordsNote, RenamedStepsNote } 
 import { otherWordsSlices } from "../other-words";
 import { renamedMidwaySlices } from "../renamed-midway";
 import type { LookalikeSteps } from "../step-names";
+import { stepDetailSlices } from "../step-details";
+import { stepWordSlices } from "../step-words";
 import { dayDuration, longDuration, workingDuration } from "../timing-overview";
 import { businessHoursText, parseBusinessHours } from "../business-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
@@ -869,6 +871,9 @@ export function EventLogView({ data, onDropSteps, onKeepPeriod, onNearSpan, avai
   // Round LM-C152: the times read once for all that asks for them.
   const otherWords = useSliced(function* () { return load.status === "ready" && onMergeSteps ? yield* otherWordsSlices(yield* casesOfLogSlices(traces, activityNames)) : null; }, [load.status, traces, activityNames, !onMergeSteps], small);
   const renamed = useSliced(function* () { return load.status === "ready" && onMergeSteps ? yield* renamedMidwaySlices(yield* casesOfLogSlices(traces, activityNames)) : null; }, [load.status, traces, activityNames, !onMergeSteps], small);
+  const stepWords = useSliced(() => load.status === "ready" && onMergeSteps ? stepWordSlices(traces, activityNames) : known(null), [load.status, traces, activityNames, !onMergeSteps], small);
+  // Round OS: codes that mean several things cannot be told by a list of words: StepDetailsNotice offers what helps there.
+  const mixedCodes = useSliced(() => load.status === "ready" && onMergeSteps ? stepDetailSlices(traces, activityNames) : known(null), [load.status, traces, activityNames, !onMergeSteps], small)?.steps === null;
   const carried = useSliced(function* () { return load.status === "ready" ? yield* carriedOverSlices(yield* caseSpanSlices(yield* casesOfLogSlices(traces, activityNames), calendarSeconds)) : null; }, [load.status, traces, activityNames], small);
   const manyRounds = useManyRounds(traces, activityNames, shownLogName(data.dataset), small);
   // Round LM-C65: dates years away from all the others, said first: they stretch everything below.
@@ -919,7 +924,7 @@ export function EventLogView({ data, onDropSteps, onKeepPeriod, onNearSpan, avai
         {!workingSetting.on && <small className="business-hours-note">Durations and waits below run on the calendar, nights and weekends included.</small>}
       </div>
     )}
-    <CodedStepsNote activities={data.activities} column={columnNames?.activity} onName={onMergeSteps} busy={busy} />
+    {!mixedCodes && <CodedStepsNote activities={data.activities} column={columnNames?.activity} words={stepWords} onName={onMergeSteps} busy={busy} />}
     <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} />
     {otherWords && <OtherWordsNote found={otherWords} names={activityNames} counts={new Map(data.activities.map(({ name, count }) => [name, count]))} onMerge={onMergeSteps} busy={busy} />}
     {renamed && <RenamedStepsNote renamed={renamed} names={activityNames} day={(time) => dayWords(clockDay(clock, time))} onMerge={onMergeSteps} busy={busy} />}

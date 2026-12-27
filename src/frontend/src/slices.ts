@@ -149,6 +149,23 @@ export function* inChunks(count: number, visit: (from: number, to: number) => vo
   }
 }
 
+/**
+ * Round OS: every so many of a log's cases, `visit`ed one by one, so that no more than about `events` of them are read: a
+ * train's number comes back each day of the year, and 182 cases of 5,400 events held the page for seconds where a few hundred
+ * short cases take none. `perCase`: how many events a case has on average.
+ */
+export function* spreadCases(count: number, perCase: number, { cases, events }: { cases: number; events: number }, visit: (index: number) => void): Slices<void> {
+  const every = spreadBy(count, perCase, { cases, events }), together = Math.max(1, Math.min(SLICE_CASES, Math.floor(SLICE_EVENTS / Math.max(1, perCase))));
+  let done = 0;
+  for (let index = 0; index < count; index += every) {
+    visit(index);
+    if (++done % together === 0) yield;
+  }
+}
+/** Which cases those are: every so many; twenty at least where there are as many, however long. */
+export const spreadBy = (count: number, perCase: number, { cases, events }: { cases: number; events: number }) => Math.max(1, Math.ceil(count / cases), Math.min(Math.ceil(count * perCase / events), Math.floor(count / 20)));
+const SLICE_EVENTS = 10_000;
+
 /** The answers `sharedSlices` keeps for one log, the latest first: calendar time and one schedule of working hours. */
 const SHARED_ANSWERS = 2;
 

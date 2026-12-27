@@ -169,7 +169,8 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
   const monthsOf = (side: (index: number) => number) => (end: number) => Boolean(when) && onlyOtherMonths(numbersOf(Float64Array, of, (way) => way === end ? 1 : 0), numbersOf(Int8Array, of, (_, index) => side(index)), when!.of);
   let looked = 0;
   for (const item of groupings) {
-    if (!item.column || item.lacking || saysOutcome(item.label)) continue;
+    // Round OS: "48% of the cases with product id 7707 end with a purchase, 24% of the others" is so of each of 9,000 products: more is looked at before one buys.
+    if (!item.column || item.lacking || item.fewOfMany || saysOutcome(item.label)) continue;
     const crossing = yield* crossed(item);
     if (crossing.several > SEVERAL * size) continue;
     if (periods.length && item.groups.some(({ period }) => period) && tellsWhenStarted(size, (index) => crossing.group[index], (index) => table.offsets[index] < table.offsets[index + 1] ? table.ends[table.offsets[index]] : NaN)) continue;

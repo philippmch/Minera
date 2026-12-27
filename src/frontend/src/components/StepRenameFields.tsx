@@ -5,6 +5,7 @@ import { useId, useMemo, useState } from "react";
 import { lookalikeSteps, renamedSteps, resourceSpelling, type LookalikeSteps } from "../step-names";
 import { codedSteps } from "../sap-codes";
 import { listedGroups, namesFromList, stepsAreCodes, withListedNames } from "../step-name-list";
+import type { StepWords } from "../step-words";
 import { numberFormat } from "../types";
 import type { AttributeCondition } from "../api";
 import { conditionPhrases } from "../filter-summary";
@@ -205,8 +206,10 @@ export function OtherWordsNote({ found, names, counts, onMerge, busy = false }: 
 }
 
 /** Round LM-C70: steps that are SAP's codes ("101", "ME21N"), with one click to call them by their words. */
-export function CodedStepsNote({ activities, column, onName, busy = false }: {
+export function CodedStepsNote({ activities, column, words = null, onName, busy = false }: {
   activities: readonly { name: string }[];
+  /** What another column of the log says the codes are. */
+  words?: StepWords | null;
   /** The column the steps came from ("BWART"). */
   column?: string;
   onName?: (groups: LookalikeSteps[]) => void; busy?: boolean;
@@ -215,6 +218,15 @@ export function CodedStepsNote({ activities, column, onName, busy = false }: {
   const steps = useMemo(() => activities.map((activity) => activity.name), [activities]), coded = codedSteps(steps, column);
   if (!onName || dismissed) return null;
   // Round LM-C134: codes nobody but their owner knows: the list that says what they mean can be pasted.
+  // Round OS: or the log has them in another column.
+  if (!coded && words) return <div className="lifecycle-steps-notice lookalike-steps-note reveal" role="note" aria-label="Steps written as codes">
+    <p><strong>The steps are codes, and “{cutName(words.column)}” says what they are</strong>: {words.named.slice(0, 4).map(([step, name]) => `“${step}” would be “${cutName(name)}”`).join(", ")}{words.named.length > 4 ? ` and ${numberFormat.format(words.named.length - 4)} more` : ""}.
+      {words.silent > 0 && ` ${words.silent === 1 ? "One step has" : `${numberFormat.format(words.silent)} steps have`} nothing there and keep${words.silent === 1 ? "s its code" : " their codes"}.`}</p>
+    <span className="carried-filters-actions">
+      <button type="button" className="lifecycle-steps-action" disabled={busy} title="Every view and download then uses the words; the filters hold them (Rename or merge steps), where each can be changed or removed" onClick={() => onName(listedGroups(words.named))}>Use the words</button>
+      <button type="button" className="btn-ghost" onClick={() => setDismissed(true)}>Keep the codes</button>
+    </span>
+  </div>;
   if (!coded) return !stepsAreCodes(steps) ? null : <div className="lifecycle-steps-notice lookalike-steps-note reveal" role="note" aria-label="Steps written as codes">
     <p><strong>The steps are codes</strong> ({steps.slice(0, 4).map((step) => `“${step}”`).join(", ")}{steps.length > 4 ? " …" : ""}). With a list of what they stand for, every view, download and report uses the words.</p>
     {listing ? <NameListForm steps={steps} kind="step" action="Use these names" busy={busy} onNames={(named) => onName(listedGroups(named))} onCancel={() => setListing(false)} />

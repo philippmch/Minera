@@ -6,6 +6,7 @@ import "./csv-date-time";
 import "./csv-milestones";
 import "./csv-step-texts";
 import "./row-marks";
+import "./step-details";
 import { helperAnswers } from "./table-jobs";
 
 const thread = globalThis as unknown as { postMessage(message: unknown, handedOver: Transferable[]): void; onmessage: ((event: MessageEvent) => void) | null };

@@ -256,7 +256,10 @@ const IN_STEPS = 5;
 /** Of the values that go with longer or shorter cases, the one that matters to most of the log's time. */
 export function mainDifference(items: readonly DurationStandOut[]): DurationStandOut | undefined {
   const weight = (item: DurationStandOut) => item.cases * Math.abs(item.median - item.othersMedian);
-  return items.reduce<DurationStandOut | undefined>((best, item) => best && weight(best) >= weight(item) ? best : item, undefined);
+  const heaviest = (among: readonly DurationStandOut[]) => among.reduce<DurationStandOut | undefined>((best, item) => best && weight(best) >= weight(item) ? best : item, undefined);
+  // Round OS: one in fourteen lots has priority 1 and takes 27 days instead of 75: nothing was said of it, as a third of the lots takes 63 days instead of 72 and weighs more.
+  const most = heaviest(items);
+  return most && apart(most) < NOTABLY_LONGER ? heaviest(items.filter((item) => apart(item) >= FAR_LONGER)) ?? most : most;
 }
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();

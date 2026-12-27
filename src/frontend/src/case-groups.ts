@@ -53,6 +53,8 @@ export interface Grouping {
   groups: readonly CaseGroup[];
   /** Round LM-C162: a column of numbers of their own (an order number), whose cases are only told apart by whether they have one. */
   lacking?: true;
+  /** Round OS: a column a case has several values of, most of them not among the groups: whoever looks at one of 9,000 products mostly looks at more of them. */
+  fewOfMany?: true;
   /** Round LM-C199: of how they end, the step that then closes them (closing-step.ts). */
   closing?: number;
   /** Round LM-C105: the group to begin with, where that is not the first. */
@@ -548,7 +550,7 @@ function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Group
     const row = (rowOf ??= rowsOfCases(traces, entry))[index];
     return row < 0 ? [] : alone[row];
   };
-  return groups.length ? { id: `${level}:${key}`, label: key, column: true, groups, placesOf: (index, into) => { for (const place of of(index)) into(place); } } : null;
+  return groups.length ? { id: `${level}:${key}`, label: key, column: true, groups, ...(level === "event" && !entry.perCase && (entry.more?.values ?? 0) > rows.length ? { fewOfMany: true as const } : {}), placesOf: (index, into) => { for (const place of of(index)) into(place); } } : null;
 }
 
 export interface GroupingsAsked {

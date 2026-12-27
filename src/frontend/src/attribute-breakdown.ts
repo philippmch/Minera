@@ -597,7 +597,7 @@ function* countedSlices(traces: readonly Trace[], options: BreakdownOptions): Sl
 /** The breakdowns from those numbers. */
 function* fromNumbers(numbers: ColumnNumbers, options: BreakdownOptions, traces: readonly Trace[]): Slices<AttributeBreakdown[]> {
   const { starts, spans, durations, amounts, counted } = numbers, columns: Column[] = [...counted];
-  for (const column of numbers.columns) { yield; columns.push(column.byCase ? countTexts(column, starts) : countCodes(column, numbers)); }
+  for (const column of numbers.columns) { yield; columns.push(column.byCase ? countTexts(column, starts, toldCount(traces, column.key)) : countCodes(column, numbers)); }
   return yield* brokenDownSlices(columns, { ...options, amounts, traces, size: spans.length, spans, durations, starts, numbers });
 }
 
@@ -669,10 +669,30 @@ function echoes(starts: Int32Array, textAt: (index: number, at: number) => strin
   return true;
 }
 
-/** A column with one text a case. */
-function countTexts(column: ColumnNumbers["columns"][number], starts: Int32Array): Column {
+/** Texts of a big log's column that tell what kind it is of, and the values a column has from which on it is asked. */
+const KIND_READ = 5_000, KIND_ASKED = 20_000;
+/**
+ * Round OS: whether a column of one text a case has too many to be shown by value, by the server's count of them: no numbers, dates
+ * or lists, of which something is told all the same. 400,000 addresses, places and links were each put in a list of all, for nothing
+ * but how many there are.
+ */
+function onlyCounted(byCase: CaseTexts, distinct: number, cases: number): boolean {
+  if (distinct < KIND_ASKED || distinct <= cases / 2) return false;
+  const every = Math.max(1, Math.floor(byCase.length / KIND_READ)), read = new Map<string, number>();
+  for (let index = 0; index < byCase.length; index += every) { const text = byCase[index]; if (text !== null) read.set(text, (read.get(text) ?? 0) + 1); }
+  const texts = [...read];
+  return texts.length > 0 && !texts.every(([text]) => NUMBER.test(text.trim())) && !mostRead(texts, readsAsDate, 0.5) && listSeparator(texts) === null;
+}
+
+/** A column with one text a case (`told`: how many different ones the server found). */
+function countTexts(column: ColumnNumbers["columns"][number], starts: Int32Array, told: ColumnCount | null = null): Column {
   const values = new Map<string, Tally>(), byCase = column.byCase!;
   let cases = 0, events = 0;
+  if (told && column.level === "event") {
+    for (let index = 0; index < byCase.length; index++) if (byCase[index] !== null) { cases++; events += starts[index + 1] - starts[index]; }
+    if (told.events === events && onlyCounted(byCase, told.distinct_values, cases)) return { ...column, values, cases, events, varies: false, ofStep: false, apart: { distinct: told.distinct_values, whole: false } };
+    cases = events = 0;
+  }
   for (let index = 0; index < byCase.length; index++) {
     const text = byCase[index];
     if (text === null) continue;
@@ -988,7 +1008,7 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
     const key = entry.key;
     if (entry.apart) {
       const { distinct, whole } = entry.apart;
-      built.push(() => ({ key, level: entry.level, perCase: false, dates: false, cases: entry.cases, events: entry.events, distinct, numeric: whole, values: [], more: null }));
+      built.push(() => ({ key, level: entry.level, perCase: !entry.varies, dates: false, cases: entry.cases, events: entry.events, distinct, numeric: whole, values: [], more: null }));
       continue;
     }
     if (entry.amounts) {
@@ -2773,7 +2793,8 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
       }
     }
     // Round OO: nor of one that changes within cases and that some have no value of (an assignee in a change history, there once it was changed).
-    if (!alone && base === all && entry.level === "event" && !entry.perCase && !entry.list && entry.cases < traces.length && entry.values.filter((row) => !saysNothing(row.value)).length > 1) base = yield* casesHolding(traces, entry.key, durationsOf);
+    // Round OS: nor of one with more values than are listed (the batch a payment was settled in: the others were declined, and none of theirs was).
+    if (!alone && base === all && entry.level === "event" && (!entry.perCase || entry.more) && !entry.list && entry.cases < traces.length && entry.values.filter((row) => !saysNothing(row.value)).length > 1) base = yield* casesHolding(traces, entry.key, durationsOf);
     for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, rowDurations.get(row), row, base, `with ${withArticle(entry.key)}`);
   }
   // Each step of a column that changes within cases (which team did Approve), in one pass over the events.

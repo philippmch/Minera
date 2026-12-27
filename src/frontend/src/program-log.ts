@@ -10,6 +10,7 @@
 // numbers and ids, as the step. The case is the id that most lines share.
 // A web server's access log has no such id: its cases are visits, the pages
 // one visitor opens without half an hour's pause.
+import { fieldsTable } from "./fields-log";
 import { pageStep, readPages } from "./page-steps";
 import { csvHeaderNames } from "./app-logic";
 import { jsonPick, jsonPickFile } from "./json-table";
@@ -599,6 +600,8 @@ export async function programLogFile(file: File, sure: boolean, signal?: AbortSi
   const head = await file.slice(0, SAMPLE_BYTES).text(), lines = head.split(/\r?\n/), known = new Map<string, string>();
   if (file.size > SAMPLE_BYTES) lines.pop();
   if (head.includes("\0")) { if (sure) throw new Error("this file is not a text log. Open a CSV, XES or OCEL file, or a program's log as text."); return null; }
+  const table = await fieldsTable(file, signal);
+  if (table) return table;
   const filled = lines.filter((line) => line.trim() !== "");
   const noted = sure ? null : notedText(filled.slice(0, 2000));
   const read = noted ? notedReader(noted, known) : filled.length > 1 ? readerOf(filled.slice(0, 2000), known, file.lastModified || Date.now()) ?? noteReader(filled.slice(0, 2000), known) : null;
