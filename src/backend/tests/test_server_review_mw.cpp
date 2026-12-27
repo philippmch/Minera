@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -229,29 +230,49 @@ int main(int argc, char** argv) {
     httplib::Client second("127.0.0.1", port);
     second.set_read_timeout(120, 0);
     httplib::Result ahead;
-    const auto running = [&](const std::string& id) {
-      for (int i = 0; i < 2000; ++i) {
-        const auto progress = client.Get("/api/mine-progress?request_id=" + id);
-        if (progress && progress->body.find("\"request_matches\":true") != std::string::npos) return true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    std::atomic<bool> done = false;
+    std::thread mining;
+    int next = 30;
+    // Mines `big` ahead and gives its request once it is seen running. A busy machine may be done with it before it is
+    // looked at (seen once on a macOS runner): then it is mined again.
+    const auto seen_running = [&]() -> std::string {
+      for (int attempt = 0; attempt < 10; ++attempt) {
+        const auto id = request_id(next++);
+        done = false;
+        mining = std::thread([&, id] {
+          ahead = second.Post("/api/mine", items(big, {{"mining_request_id", id}, {"mine_ahead", "true"}}));
+          done = true;
+        });
+        while (!done) {
+          const auto progress = client.Get("/api/mine-progress?request_id=" + id);
+          if (progress && progress->body.find("\"request_matches\":true") != std::string::npos) return id;
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        mining.join();
       }
-      return false;
+      return {};
     };
-    std::thread mining([&] { ahead = second.Post("/api/mine", items(big, {{"mining_request_id", request_id(30)}, {"mine_ahead", "true"}})); });
-    expect("it runs", running(request_id(30)), "no progress of it");
-    const auto taken = take(request_id(30), request_id(31));
-    mining.join();
-    expect("waited for", ahead && ahead->status == 200 && taken && taken->status == 200 && open_source(field(taken, "source_id")), describe(taken));
-    std::thread stopped([&] { ahead = second.Post("/api/mine", items(big, {{"mining_request_id", request_id(32)}, {"mine_ahead", "true"}})); });
-    expect("it runs again", running(request_id(32)), "no progress of it");
-    auto mined = mine(log, {});
-    const bool asked_to_wait = mined && mined->status == 503 && mined->body.find("\"canceling\":true") != std::string::npos;
-    for (int i = 0; i < 400 && mined && mined->status == 503; ++i) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(50));
-      mined = mine(log, {});
+    const auto first = seen_running();
+    expect("it runs", !first.empty(), "no progress of it");
+    if (!first.empty()) {
+      const auto taken = take(first, request_id(next++));
+      mining.join();
+      expect("waited for", ahead && ahead->status == 200 && taken && taken->status == 200 && open_source(field(taken, "source_id")), describe(taken));
     }
-    stopped.join();
-    expect("another mine stops it", asked_to_wait && mined && mined->status == 200 && ahead && ahead->status == 400, describe(ahead));
+    // The same for one that is done before the other mine is asked for.
+    bool stopped = false;
+    for (int attempt = 0; attempt < 5 && !stopped; ++attempt) {
+      if (seen_running().empty()) break;
+      auto mined = mine(log, {});
+      const bool asked_to_wait = mined && mined->status == 503 && mined->body.find("\"canceling\":true") != std::string::npos;
+      for (int i = 0; i < 400 && mined && mined->status == 503; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        mined = mine(log, {});
+      }
+      mining.join();
+      stopped = asked_to_wait && mined && mined->status == 200 && ahead && ahead->status == 400;
+    }
+    expect("another mine stops it", stopped, describe(ahead));
   }
 
   ::kill(server, SIGTERM);
