@@ -35,12 +35,18 @@ export class PlainNumbers {
       if (decimals === 0) return NaN;
       if (text.charCodeAt(at - 1) === ZERO) this.padded = true;
     }
-    if (digits + decimals > MOST_DIGITS || minus && whole === 0) return NaN;
+    if (minus && whole === 0) return NaN;
+    const long = digits + decimals > MOST_DIGITS ? this.long(text.slice(from, to)) : 0;
+    if (Number.isNaN(long)) return NaN;
     if (decimals < this.fewest) this.fewest = decimals;
     if (decimals > this.most) this.most = decimals;
+    if (long) return long;
     const value = decimals ? whole / TENS[decimals] : whole;
     return minus ? -value : value;
   }
+
+  /** Round OT: a number of more digits ("40.79542637216738", a latitude), where it is the text the number has; else NaN. */
+  private long(text: string): number { const value = Number(text); return String(value) === text ? value : NaN; }
 
   /** Whether each number read has one text only: all have as many decimals ("12.50"), or none has more than it needs ("12.5"). */
   get alike(): boolean { return !this.padded || this.fewest === this.most; }

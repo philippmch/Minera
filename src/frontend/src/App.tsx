@@ -265,7 +265,7 @@ import { xesWithStatusSteps } from "./xes-status-steps";
 import { xesStepWordsText, xesInUsualOrder, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
 import { CasePartsNotice } from "./components/CasePartsNotice";
 import { StepDetailsNotice } from "./components/StepDetailsNotice";
-import { fileWithStepDetails } from "./step-details";
+import { fileWithStepDetails, xesWithStepDetails } from "./step-details";
 import { IdsAgainNotice } from "./components/IdsAgainNotice";
 import { BurstsNotice, PauseSelect } from "./components/PauseNotice";
 import { fileWithPartsApart, xesWithPartsApart } from "./case-parts";
@@ -2665,8 +2665,11 @@ export default function App() {
           else void readRewritten((file, delimiter, id, apart) => fileWithPartsApart(file, delimiter, id, column, apart));
         }} />
       )}
-      {source && !mining && !columnChoice && !filtersActive && canReadTogether && !joinedFileChoice(source.picked)?.steps && ["log", "dfg"].includes(shownTab) && (
-        <StepDetailsNotice key={`details${cacheGeneration.current}`} data={data} log={shownLogName(source.file.name)} onApply={(found) => { void readRewritten((file, delimiter, _column, apart, {activityColumn}) => activityColumn ? fileWithStepDetails(file, delimiter, activityColumn, found, apart) : Promise.resolve(file)); }} />
+      {source && !mining && !columnChoice && !filtersActive && (canReadTogether && !joinedFileChoice(source.picked)?.steps || canReadXesTogether) && ["log", "dfg"].includes(shownTab) && (
+        <StepDetailsNotice key={`details${cacheGeneration.current}`} data={data} log={shownLogName(source.file.name)} onApply={(found) => {
+          if (canReadXesTogether) void readXesRewritten((file, apart) => xesWithStepDetails(file, found, apart));
+          else void readRewritten((file, delimiter, _column, apart, {activityColumn}) => activityColumn ? fileWithStepDetails(file, delimiter, activityColumn, found, apart) : Promise.resolve(file));
+        }} />
       )}
       {source && !mining && !columnChoice && !filtersActive && canReadTogether && !joinedFileChoice(source.picked) && ["log", "dfg"].includes(shownTab) && (
         <WrongColumnsNotice key={`columns${cacheGeneration.current}`} data={data} columns={sourceHeader ?? []} onRead={readColumnAs} onChoose={() => chooseColumnsAgain(logColumnRoles(sourceHeader ?? [], source.options))} />

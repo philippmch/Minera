@@ -143,6 +143,7 @@ function limitAt({ values, whole, from, did }: Read, order: Int32Array, cut: num
 
 /** The limits of the asked steps among some cases, given from the lowest number up. */
 function* limitsAmong(read: Read, order: Int32Array, asked: readonly number[], elsewhere = ELSEWHERE, few = false): Slices<Found[]> {
+  if (!asked.length) return [];
   const { values, from, did } = read, cases = order.length, place = placesOf(asked, read.went.most), through = new Float64Array(asked.length);
   yield* inChunks(cases, (start, to) => { for (let at = start; at < to; at++) for (let one = from[order[at]]; one < from[order[at] + 1]; one++) { const step = place[did[one]]; if (step >= 0) through[step]++; } });
   // Going up the numbers: how many of the cases below went through each step, and where the fewest are on the wrong side.
@@ -508,8 +509,10 @@ export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) =>
   if (cases < 2 * PARTED_CASES) return { limits: [], jump: null };
   const inLog = orderOf(numbers.subarray(0, cases)), values = Float64Array.from(inLog, (at) => numbers[at]);
   yield;
-  const read = yield* readInOrder(went, inLog.map((at) => known[at]), values, through, few), order = Int32Array.from(values, (_, at) => at);
-  const found = yield* limitsAmong(read, order, stepsOf(PARTED_CASES), ELSEWHERE, true), left = asked.filter((step) => !found.some((limit) => limit.step === step));
+  // Round OT: where every case goes through every step (a bike trip begins and ends) only the waits can jump, for which their steps are not read.
+  const parted = stepsOf(PARTED_CASES), inOrder = inLog.map((at) => known[at]);
+  const read = parted.length || asked.length ? yield* readInOrder(went, inOrder, values, through, few) : { values, from: new Int32Array(0), did: new Int32Array(0), starts: new Float64Array(0), whole: values.every((value) => Number.isInteger(value)), went, cases: inOrder, most: 0, few }, order = Int32Array.from(values, (_, at) => at);
+  const found = yield* limitsAmong(read, order, parted, ELSEWHERE, true), left = asked.filter((step) => !found.some((limit) => limit.step === step));
   if (left.length) found.push(...yield* movedLimits(read, order, left));
   found.sort((a, b) => b.parts - a.parts || through[b.step] - through[a.step]);
   const told = new Set<number>();
@@ -518,5 +521,5 @@ export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) =>
   if (limits.length) return { limits, jump: null };
   const share = asked.length ? yield* jumpAmong(read, order, asked) : null, wait = yield* waitJump(log, read, order);
   const jump = wait && wait.sure > (share?.sure ?? 0) ? wait : share;
-  return { limits, jump: (jump ?? (yield* jumpAfter(read, order, asked)))?.at ?? null };
+  return { limits, jump: (jump ?? (asked.length ? yield* jumpAfter(read, order, asked) : null))?.at ?? null };
 }

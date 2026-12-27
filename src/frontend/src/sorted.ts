@@ -44,24 +44,32 @@ function byDigits(values: ArrayLike<number>, places: boolean): { keys: Uint32Arr
   return { keys, order };
 }
 
-/** Round NW: amounts with cents as the whole numbers of cents they are, which sort as quickly as seconds do; null where one is no such number, or the list is short. */
-function inCents(values: ArrayLike<number>): Float64Array | null {
+/** Round NW: amounts with cents as the whole numbers of cents they are, which sort as quickly as seconds do; null where one is no such number, or the list is short. Round OT: and seconds with milliseconds. */
+function inUnits(values: ArrayLike<number>): { whole: Float64Array; unit: number } | null {
   const size = values.length;
   if (size < FEWEST) return null;
-  const cents = new Float64Array(size);
-  for (let at = 0; at < size; at++) {
-    const value = values[at], own = Math.round(value * 100);
-    if (!(own >= 0 && own < 2 ** 32) || own / 100 !== value) return null;
-    cents[at] = own;
+  const whole = new Float64Array(size);
+  for (const unit of [100, 1000]) {
+    let at = 0;
+    for (; at < size; at++) {
+      const value = values[at], own = Math.round(value * unit);
+      if (!(own >= 0 && own < 2 ** 32) || own / unit !== value) break;
+      whole[at] = own;
+    }
+    if (at === size) return { whole, unit };
   }
-  return cents;
+  return null;
 }
-const byCents = (values: ArrayLike<number>) => { const cents = inCents(values); return cents && byDigits(cents, true); };
+const byUnits = (values: ArrayLike<number>) => { const units = inUnits(values); return units && byDigits(units.whole, true); };
 
 /** Puts the numbers themselves in order, from the lowest up (NaN last). */
 export function inOrder(values: Float64Array): Float64Array {
   const digits = byDigits(values, false);
-  if (digits) values.set(digits.keys); else values.sort();
+  if (digits) { values.set(digits.keys); return values; }
+  const units = inUnits(values);
+  if (!units) return values.sort();
+  const { keys } = byDigits(units.whole, false)!;
+  for (let at = 0; at < keys.length; at++) values[at] = keys[at] / units.unit;
   return values;
 }
 /** The numbers from the lowest up, as a list of their own (NaN last). */
@@ -91,10 +99,34 @@ function withPlaces(values: ArrayLike<number>): { held: Float64Array; unit: numb
   return { held: held.sort(), unit };
 }
 
+/** Which half of a number comes first in memory. */
+const LITTLE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+/**
+ * Round OT: any other numbers (degrees of latitude, times to the millisecond) by the two halves of how they are held, the
+ * lower one first: what is held of positive numbers is in their order, of negative ones the other way round. Looking each
+ * of a million numbers up among the sorted ones took half a second. Null for a short list.
+ */
+function byHalves(values: ArrayLike<number>): Int32Array | null {
+  const size = values.length;
+  if (size < FEWEST) return null;
+  const held = new Float64Array(1), [low, high] = LITTLE ? [0, 1] : [1, 0], halves = new Uint32Array(held.buffer), lower = new Uint32Array(size), upper = new Uint32Array(size);
+  for (let at = 0; at < size; at++) {
+    held[0] = values[at] + 0;
+    const below = halves[high] >>> 31;
+    lower[at] = below ? ~halves[low] : halves[low];
+    upper[at] = below ? ~halves[high] : halves[high] | 2 ** 31;
+  }
+  const first = new Int32Array(byDigits(lower, true)!.order), { order } = byDigits(upper.map((_, at) => upper[first[at]]), true)!, places = new Int32Array(size);
+  for (let at = 0; at < size; at++) places[at] = first[order[at]];
+  return places;
+}
+
 /** The places of the numbers from the lowest up, equal ones as they stand. None may be NaN. */
 export function orderOf(values: ArrayLike<number>): Int32Array {
-  const digits = byDigits(values, true) ?? byCents(values);
+  const digits = byDigits(values, true) ?? byUnits(values);
   if (digits) return new Int32Array(digits.order);
+  const halves = byHalves(values);
+  if (halves) return halves;
   const order = new Int32Array(values.length), whole = withPlaces(values);
   if (whole) { for (let at = 0; at < order.length; at++) order[at] = whole.held[at] % whole.unit; return order; }
   const sorted = ascending(values), taken = new Int32Array(sorted.length);
@@ -104,12 +136,21 @@ export function orderOf(values: ArrayLike<number>): Int32Array {
 
 /** Each number's place in order, from 0 on; equal numbers share the middle of theirs. None may be NaN. */
 export function ranks(values: ArrayLike<number>): Float64Array {
-  const size = values.length, out = new Float64Array(size), digits = byDigits(values, true) ?? byCents(values);
+  const size = values.length, out = new Float64Array(size), digits = byDigits(values, true) ?? byUnits(values);
   if (digits) {
     const { keys, order } = digits;
     for (let from = 0, to = 0; from < size; from = to) {
       while (to < size && keys[to] === keys[from]) to++;
       for (let at = from; at < to; at++) out[order[at]] = (from + to - 1) / 2;
+    }
+    return out;
+  }
+  const halves = byHalves(values);
+  if (halves) {
+    for (let from = 0, to = 0; from < size; from = to) {
+      const value = values[halves[from]];
+      while (to < size && values[halves[to]] === value) to++;
+      for (let at = from; at < to; at++) out[halves[at]] = (from + to - 1) / 2;
     }
     return out;
   }

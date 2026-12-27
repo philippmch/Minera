@@ -223,6 +223,9 @@ export function sampleStartColumn(names: readonly string[], rows: readonly strin
   return (best as { name: string } | null)?.name ?? names.find((name) => name !== timestamp && !startNamed(name) && followOneAnother(names, rows, name, timestamp!, caseColumn)) ?? null;
 }
 
+/** Round OT: when a system wrote a record down ("stored" of a learning record beside its "timestamp") is not when its step ended. */
+const WRITTEN_DOWN = /^(?:stored|(?:record[ _-]?)?(?:ingest(?:ed|ion)|insert(?:ed|ion)?|index(?:ed)?|sync(?:ed|hroni[sz]ed)?|persisted|(?:dwh|etl)[ _-]?load(?:ed)?))(?:[ _-]?(?:at|on|date|time|ts|datetime|timestamp|d?tm?s?))*$/i;
+
 /**
  * Round LM-C39: the column whose step starts `start` holds, when `start` was
  * picked as the timestamp: "Beginn" beside "Ende" gives "Ende". Null when no
@@ -230,7 +233,7 @@ export function sampleStartColumn(names: readonly string[], rows: readonly strin
  */
 export function sampleEndColumn(names: readonly string[], rows: readonly string[][], start: string | undefined, caseColumn?: string): string | null {
   if (start === undefined) return null;
-  return names.find((name) => name !== start && name !== caseColumn && sampleStartColumn(names, rows, name, caseColumn) === start) ?? null;
+  return names.find((name) => name !== start && !WRITTEN_DOWN.test(name.trim()) && name !== caseColumn && sampleStartColumn(names, rows, name, caseColumn) === start) ?? null;
 }
 
 /**

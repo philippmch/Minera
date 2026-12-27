@@ -17502,6 +17502,48 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OT, the hundred-eighteenth usability round: newsletters, trades, learning platforms and trains open with the right columns, the Event log of a learning platform no longer stops with an error, large JSON Lines files are read by several threads, bike trips and service requests have their table 6 seconds sooner, and a step can be read with its status in XES logs too
+(big logs/speed/memory line, on LM-C238). Frontend only.
+
+Seven new kinds of big logs, opened as a person would: a fire department's calls (366,000 rows with a date per step), a learning platform's statements (xAPI, 785,000 lines of JSON, 586 MB), a mail service's sends, opens and clicks (1.08 million), charging stations' messages as JSON Lines (810,000) and as XES (405,000), an airport's bag scans (1.1 million) and orders with their executions (894,000); and OS's service requests, bike trips, train stops, chargers, laboratory and chip factory again. In Chrome with the real server, four cores, one after the other; "before" is OS's app:
+
+| | before | now |
+|---|---|---|
+| learning platform: columns shown | 25.1 s | 12.4 to 14.4 s |
+| learning platform: the Event log | "Something went wrong in this view" | cases after 22.5 s, "In short" after 27 s |
+| charging stations (JSON Lines, 156 MB): columns shown; cases; "In short" | 4.9 s; 10.3 s; 13.9 s | 2.5 s; 6.6 s; 9.2 s |
+| bike trips: "Cases by attribute"; all of "In short" | 28.5 s; 40.1 s | 22.4 s; 33.0 s |
+| service requests: the same | 30.0 s; 41.5 s | 24.2 s; 36.5 s |
+| newsletter | refused: the e-mail address was taken for the step | a case per mail, "In short" after 20.6 s |
+| trades | no column found for the time | opens, "In short" after 19 s |
+| train stops | a case is a train number: 182 of 5,400 stops | a train of one day, cases after 17 s |
+
+**New.**
+- *Newsletters* (`csv-mailings.ts`): a log of sends, opens, clicks and bounces goes by reader and mailing together. The first megabytes of such a file say "Sent" in every row, so rows from eight places of the file are looked at where the column named for the step never changes in the first ones (`rowsAllOver` in `csv-guess-rows.ts`).
+- *Trains, flights and trips* are one of their day: "Zugnummer" with "Betriebstag" (`RUNS_DAILY`, `DAY_OF` in `csv-case-join.ts`), also where the first rows are all of one day.
+- *Trades*: times as FIX messages write them ("20250203-08:12:00.123"), and a trader is who did it.
+- *Learning statements*: the verb is the step, and "stored" beside "timestamp" is no end of a step (`WRITTEN_DOWN` in `step-durations.ts`). Names from JSON with a point ("station.id") are read like those with a space.
+- *A step read with its status* is offered for XES logs too (`xesWithStepDetails`).
+
+**How.**
+- *The error* (`aboutAlike` in `attribute-breakdown.ts`): a case that does a step several times, each time with another value ("completed", then "passed"), counts with each of them, so the values held more times than there are cases, and a list of less than no length was asked for. Such values are no groups beside each other and stay as they are.
+- *JSON Lines* (`json-lines.ts`, `json-records.ts`): helper threads take 4 MB each, cut between two lines, and write their rows; the page puts the columns in one order, and parts that have them in another one are laid out again. A piece of `table-jobs.ts` may be a part of a file now, which the helper reads itself.
+- *The order of the cases* (`case-id-order.ts`): how an id begins is written as two whole numbers that are in the order of the ids, and those are sorted. 1.1 million ids in no order took 3.2 s before anything else was worked out, now 0.6 s.
+- *Numbers in order* (`sorted.ts`): any numbers, not only whole ones and amounts with cents, are sorted by their bits: the places of 1.1 million in 0.09 s instead of 0.5 s.
+- *Coordinates* (`countNumbers` in `attribute-breakdown.ts`, `plain-numbers.ts`): columns with one number a case are counted as numbers, also those of 16 and 17 digits: 3.1 s became 1.1 s in the service requests.
+- *Where every case goes through every step* (a bike trip begins and ends) no limit is looked for (`numberLimitSlices`); dates to the second are read, not looked up among all others (`caseDateSlices`).
+
+**Answers that differ.**
+- A train's or a flight's number is no amount ("Zugnummer of 7,000 or more", `NUMBER_OF_ONE` in `measures.ts`).
+- Nothing else: the Event log's whole text on bike trips, service requests, chargers, laboratory and chip factory is the same as OS's.
+
+Checked: vitest with LM-C238: 15,066 of 15,067 in the full run; the last one, OR's test of the numbers a column is read as, still held them to 15 digits, was adjusted and passed when run again. tsc; three of the logs once more in Chrome after the rebase. No C++ changed, so no ctest or replay.
+
+Tests: `usability-ot.test.ts`.
+Harness: `round-ot.tgz` (README.ot; generator of the seven logs, `roles.js` for the columns the picker takes, `reptxt.js` for the whole report's text, `capfile.js` saves the file the page sends).
+
+Leads for OU, biggest first: the server takes 9 to 10 s for the 2.2 million rows of the bike trips, about 1.5 s of it in one thread alone (building the cases in `import_csv_event_data_impl`, letting the rows go); the page writes the table with a row per date for 5 to 8 s and sends every column twice; the learning platform's file still takes 12 s until its columns are shown; the newsletter's bounces are 20% at one mail provider, which only the part of the address after "@" says, and nothing offers it; the fire department's one slow battalion at night is not told anywhere; "33% of the cases started in Jun 2025 were ones with ListID “301”" says only when a newsletter went out; the chip factory's "In short" 25 s; OR's other leads stand.
+
 Round OS, the hundred-seventeenth usability round: card payments and charging sessions open with the right case, a step that comes with another status each time can be read with it, step codes get the words the log has for them, mail servers' and Zeek's logs open, and the page no longer stands still over a few cases of thousands of events
 (big logs/speed/memory line, on LM-C237). Frontend only.
 

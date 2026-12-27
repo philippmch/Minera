@@ -16,6 +16,7 @@ import { stepsAreCodes } from "./step-name-list";
 import { tableJob } from "./table-jobs";
 import { fileRewrittenBy } from "./table-work";
 import type { Trace } from "./types";
+import { element, EVENT, rewrittenXes, valueOf, withValue } from "./xes-text";
 
 export interface StepDetails {
   column: string;
@@ -119,10 +120,26 @@ const detailsJob = tableJob("step details", ({ delimiter, activity, column, step
   };
 });
 
+/** What stands on the opened log, with the way back. */
+function keepDetails(written: File, { column, steps, example: { step, says } }: StepDetails, apart: File): void {
+  keepStepsTogether(written, { apart, back: "Keep the steps of the file", text: `${steps ? `${steps.length === 1 ? `“${step}” is` : `${steps.length} steps are`} read with ${steps.length === 1 ? "its" : "their"} “${column}”` : `The steps are read with their “${column}”`}, such as “${detailedStep(step, says[0], !steps)}”.` });
+}
+
 /** The table with those steps named with what the column says beside each. */
-export async function fileWithStepDetails(file: File, delimiter: string, activity: string, { column, steps, example }: StepDetails, apart: File): Promise<File> {
-  const written = await fileRewrittenBy(file, detailsJob, { delimiter, activity, column, steps });
-  const { step, says } = example, one = detailedStep(step, says[0], !steps);
-  keepStepsTogether(written, { apart, back: "Keep the steps of the file", text: `${steps ? `${steps.length === 1 ? `“${step}” is` : `${steps.length} steps are`} read with ${steps.length === 1 ? "its" : "their"} “${column}”` : `The steps are read with their “${column}”`}, such as “${one}”.` });
+export async function fileWithStepDetails(file: File, delimiter: string, activity: string, details: StepDetails, apart: File): Promise<File> {
+  const { column, steps } = details, written = await fileRewrittenBy(file, detailsJob, { delimiter, activity, column, steps });
+  keepDetails(written, details, apart);
   return written;
+}
+
+const NAME = element("concept:name");
+/** Round OT: the same for an XES log. */
+export async function xesWithStepDetails(file: File, details: StepDetails, apart: File): Promise<File> {
+  const read = details.steps && new Set(details.steps), key = element(details.column);
+  const log = await rewrittenXes(file, (trace) => trace.replace(EVENT, (event) => {
+    const name = valueOf(event, NAME).trim(), told = !name || read && !read.has(name) ? "" : valueOf(event, key).trim();
+    return told ? withValue(event, NAME, detailedStep(name, told, !read)) : event;
+  }));
+  keepDetails(log, details, apart);
+  return log;
 }

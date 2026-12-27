@@ -6,6 +6,7 @@
 // new case starts after a pause, of one user (machine, visitor) or of the table as a whole, or with each day. How long
 // a pause is long is read off the pauses themselves: a length hardly any of them has, with shorter ones within a case
 // and longer ones between two.
+import { mailColumns } from "./csv-mailings";
 import { csvHeaderLine, csvHeaderNames, csvRecords } from "./app-logic";
 import { joinedCaseId } from "./csv-cells";
 import { changeLogColumns } from "./csv-activity-join";
@@ -293,6 +294,8 @@ export interface VisitGuess { of: string | null; pause: number | undefined; comi
  */
 export async function guessedVisits(file: File, delimiter: string, names: readonly string[], rows: readonly string[][], roles: VisitGuess["roles"], columns: Omit<VisitColumns, "of"> | null,
   again: (names: readonly string[], rows: readonly string[][]) => VisitGuess["roles"]): Promise<VisitGuess | null> {
+  // Round OT: a mail is told by its reader and its mailing (guessedCaseBeside), not by pauses.
+  if (mailColumns(names, rows)) return null;
   if (columns && roles.caseColumn && roles.activityColumn && handedOut(names, rows, roles.caseColumn)) {
     const start = await readComings(await startOf(file, NUMBERS_AHEAD), delimiter, { ...columns, of: roles.caseColumn }, roles.activityColumn), pause = numbersStartOver(start);
     if (pause !== null) return { of: roles.caseColumn, pause, comings: start, roles: { ...roles }, again: true };

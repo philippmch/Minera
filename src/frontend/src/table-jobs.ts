@@ -12,7 +12,7 @@ export function tableJob<Plan, Answer>(name: string, begin: (plan: Plan) => (pie
   return job;
 }
 
-export type Asked = { pass: number; job: string; plan: unknown } | { pass: number; at: number; piece: string; writes: boolean } | { over: number };
+export type Asked = { pass: number; job: string; plan: unknown } | { pass: number; at: number; piece: string | Blob; writes: boolean } | { over: number };
 /** `text` and `bytes`: what a piece is written as, without the header but in the first one. No answer: the page does the piece itself. */
 export type Answered = { pass: number; at: number; answer?: { value: unknown } | { text: string; bytes: ArrayBuffer; told: number } };
 export type Written = Exclude<NonNullable<Answered["answer"]>, { value: unknown }>;
@@ -24,6 +24,9 @@ export const ownPart = (written: string, first: boolean) => first ? written : wr
 
 export const toldOf = (written: string | Told): Told => typeof written === "string" ? { text: written, told: 0 } : written;
 
+/** Round OT: the text of a piece given as a part of a file; a worker reads it at once. */
+const readHere = (piece: string | Blob): string => typeof piece === "string" ? piece : new (globalThis as unknown as { FileReaderSync: new () => { readAsText(part: Blob): string } }).FileReaderSync().readAsText(piece);
+
 /** What a helper does with each message: `reply` sends an answer back, with the buffers it hands over. */
 export function helperAnswers(reply: (answer: Answered, handedOver: ArrayBuffer[]) => void): (asked: unknown) => void {
   const passes = new Map<number, (piece: string, at: number) => unknown>(), encoder = new TextEncoder();
@@ -34,7 +37,7 @@ export function helperAnswers(reply: (answer: Answered, handedOver: ArrayBuffer[
     if ("job" in asked) { try { passes.set(asked.pass, jobs.get(asked.job)!.begin(asked.plan)); } catch { /* answered below */ } return; }
     const { pass, at, piece, writes } = asked;
     try {
-      const value = passes.get(pass)!(piece, at);
+      const value = passes.get(pass)!(readHere(piece), at);
       if (!writes) { reply({ pass, at, answer: { value } }, []); return; }
       const { text: written, told } = toldOf(value as string | Told), text = ownPart(written, at === 0), bytes = encoder.encode(text).buffer as ArrayBuffer;
       reply({ pass, at, answer: { text, bytes, told } }, [bytes]);

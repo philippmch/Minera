@@ -30,6 +30,8 @@ export type CaseDates = ReadonlyMap<string, CaseDate>;
 const SAMPLED = 400;
 /** A date that changes within more of the cases than this is one of their steps ("Planned end" of each). */
 const MOVED = 0.4;
+/** So many different ones are kept, however often they come back. */
+const MANY_DATES = 20_000;
 const ZONED = /\d:\d\d.*(?:Z|[+-]\d\d:?\d\d)$/;
 
 const filled = (value: string | null | undefined): value is string => value !== null && value !== undefined && value !== "";
@@ -81,13 +83,19 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
     });
     if (!dated || moved > MOVED * dated) continue;
     const dayFirst = dayFirstDates(texts), read = new Map<string, number>(), at = new Float64Array(size).fill(NaN);
-    let before = 0, known = 0, days = true;
+    let before = 0, known = 0, days = true, kept = true;
     yield* inChunks(size, (from, to) => {
       for (let index = from; index < to; index++) {
         const text = texts[index];
         if (text === null) continue;
-        let time = read.get(text);
-        if (time === undefined) { read.set(text, time = dateInstant(text, dayFirst, clock)); if (!Number.isNaN(time) && !endOfDay(clock, time)) days = false; }
+        let time = kept ? read.get(text) : undefined;
+        if (time === undefined) {
+          time = dateInstant(text, dayFirst, clock);
+          if (days && !Number.isNaN(time) && !endOfDay(clock, time)) days = false;
+          if (kept) read.set(text, time);
+          // Round OT: times to the second hardly come back: looking 400,000 of them up took four times as long as reading them.
+          if (read.size === MANY_DATES) kept = 2 * read.size <= known;
+        }
         if (Number.isNaN(time)) continue;
         at[index] = time; known++;
         if (time < firsts[index]) before++;

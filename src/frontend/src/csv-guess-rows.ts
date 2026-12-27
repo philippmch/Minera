@@ -6,7 +6,7 @@
 //
 // Round LM-C196: and a table sorted by case starts with a handful of cases where these are long (`longCases`).
 import { csvRecords, csvHeaderNames } from "./app-logic";
-import { caseNamed, looksLikeDate, partOfTimeNamed, personNamed, subjectNamed } from "./csv-column-guess";
+import { caseNamed, looksLikeDate, partOfTimeNamed, personNamed, subjectNamed, surelyStep } from "./csv-column-guess";
 import { looksLikeTimeOfDay } from "./csv-date-time";
 
 /** Rows looked at at first, and how much of the file is read where they are not enough. */
@@ -93,12 +93,47 @@ export function rowsOfLongCases(rows: readonly string[][], columns: readonly num
   return out;
 }
 
+/** Places further on in a file that are looked at, and how much of it at each; rows of cases that come back there that are enough to go by. */
+const PLACES = 8, EACH = 1 << 20, ENOUGH = 40;
+/**
+ * Round OT: the first two megabytes of a newsletter's log are 17,000 times "Sent": no recipient came back, "EventType" said the same in
+ * every row, and the e-mail address was taken for the step. Where the column named for the step never changes in the rows looked at, rows
+ * from all over the file tell what else it says: those of cases that come back where there are any.
+ */
+export const oneStepOnly = (names: readonly string[], rows: readonly (readonly string[])[]): boolean => rows.length >= FIRST_ROWS && names.some((name, at) => {
+  const first = (rows[0][at] ?? "").trim();
+  return first !== "" && surelyStep(name) && !looksLikeDate(first) && rows.every((row) => (row[at] ?? "").trim() === first);
+});
+async function rowsAllOver(file: File, names: readonly string[], delimiter: string): Promise<string[][] | null> {
+  const found = await Promise.all(Array.from({ length: PLACES }, async (_, place) => {
+    const from = Math.floor(file.size * place / PLACES), text = await file.slice(from, from + EACH).text();
+    // From one whole line to another; what stood in the middle of a quoted text has other columns.
+    return csvRecords(text.slice(text.indexOf("\n") + 1), true, Number.POSITIVE_INFINITY).map((record) => csvHeaderNames(record, delimiter)).filter((row) => row.length === names.length);
+  }));
+  const rows = found.flat();
+  let best: string[][] = [];
+  for (const [at, name] of names.entries()) {
+    if (!caseNamed(name) && !subjectNamed(name) || personNamed(name)) continue;
+    const counts = new Map<string, number>(), taken = new Set<string>();
+    for (const value of values(rows, at)) if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
+    if (counts.size < rows.length / 50) continue;
+    let sum = 0;
+    for (const [value, count] of counts) if (count > 1 && count < ROWS / 4 && sum < ROWS) { taken.add(value); sum += count; }
+    if (sum > best.length) best = rows.filter((row) => taken.has((row[at] ?? "").trim()));
+  }
+  const looked = best.length >= ENOUGH ? best.slice(0, 2 * ROWS) : found.flatMap((of) => of.slice(0, ROWS / PLACES));
+  return looked.length >= ENOUGH && !oneStepOnly(names, looked) ? looked : null;
+}
+
 /** The rows a table's columns are guessed by: its first ones, those of cases that come back later in the file, or some of more cases where the first ones are long. */
 export async function rowsToGuessBy(file: File, names: readonly string[], rows: string[][], delimiter: string): Promise<string[][]> {
   const lonely = lonelyCases(names, rows), long = lonely.length ? [] : longCases(names, rows);
-  if (!lonely.length && !long.length) return rows;
-  const more = csvRecords(await file.slice(0, MORE).text(), file.size > MORE, Number.POSITIVE_INFINITY).slice(1).map((record) => csvHeaderNames(record, delimiter));
-  return (lonely.length ? rowsOfCases(more, lonely) : rowsOfLongCases(more, long)) ?? rows;
+  let looked = rows;
+  if (lonely.length || long.length) {
+    const more = csvRecords(await file.slice(0, MORE).text(), file.size > MORE, Number.POSITIVE_INFINITY).slice(1).map((record) => csvHeaderNames(record, delimiter));
+    looked = (lonely.length ? rowsOfCases(more, lonely) : rowsOfLongCases(more, long)) ?? rows;
+  }
+  return file.size > MORE && oneStepOnly(names, looked) ? await rowsAllOver(file, names, delimiter) ?? looked : looked;
 }
 
 /** How many rows must name somebody, of those read further on. */

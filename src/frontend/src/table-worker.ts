@@ -5,6 +5,7 @@ import "./csv-date-order";
 import "./csv-date-time";
 import "./csv-milestones";
 import "./csv-step-texts";
+import "./json-lines";
 import "./row-marks";
 import "./step-details";
 import { helperAnswers } from "./table-jobs";

@@ -17,9 +17,11 @@ const spaced = (name: string) => name.replace(/^\w+:/u, "").replace(/(\p{Ll})(\p
 
 /** Whether the 0 of a column of numbers, each with its cases, stands for none given. */
 export function zeroIsUnset(name: string, numbers: readonly (readonly [value: number, cases: number])[]): boolean {
-  const zeros = numbers.reduce((sum, [value, cases]) => value === 0 ? sum + cases : sum, 0), others = numbers.filter(([value]) => value !== 0).sort((a, b) => a[0] - b[0]);
-  const words = spaced(name);
-  if (zeros < FEWEST || others.length < NUMBERS || !(HAS_ONE.test(words) || measureNamed(name)) || MAY_BE_NONE.test(words)) return false;
+  const zeros = numbers.reduce((sum, [value, cases]) => value === 0 ? sum + cases : sum, 0), words = spaced(name);
+  if (zeros < FEWEST || !(HAS_ONE.test(words) || measureNamed(name)) || MAY_BE_NONE.test(words)) return false;
+  // Round OT: put in order only where there are zeros: a big log has 400,000 different numbers in a column.
+  const others = numbers.filter(([value]) => value !== 0).sort((a, b) => a[0] - b[0]);
+  if (others.length < NUMBERS) return false;
   const cases = others.reduce((sum, [, own]) => sum + own, 0), at = (share: number) => { let passed = 0; for (const [value, own] of others) if ((passed += own) > share * cases) return value; return others[others.length - 1][0]; };
   return cases >= FEWEST && others[0][0] > 0 && at(0.02) >= NEAR_NONE * at(0.5);
 }

@@ -70,10 +70,10 @@ describe("a big log's amounts", () => {
 
   it("have one text each, or are not read as numbers", () => {
     const read = (...texts: string[]) => { const numbers = new PlainNumbers(), values = texts.map((text) => numbers.read(`x${text}y`, 1, text.length + 1)); return { values, alike: numbers.alike, texts: values.map((value) => plainText(value, numbers.decimals)) }; };
-    for (const texts of [["0", "7", "-12", "123456789012345"], ["0.00", "-0.05", "1234567890123.45", "10.10"], ["0.1", "-3", "17.25", "0.007"]]) expect(read(...texts)).toEqual({ values: texts.map(Number), alike: true, texts });
+    for (const texts of [["0", "7", "-12", "123456789012345"], ["0.00", "-0.05", "1234567890123.45", "10.10"], ["0.1", "-3", "17.25", "0.007"], ["1234567890123456"], ["0.1234567890123456"]]) expect(read(...texts)).toEqual({ values: texts.map(Number), alike: true, texts });
     expect(read("1.5", "1.50").alike).toBe(false);
     expect(read("5", "5.0").alike).toBe(false);
-    for (const text of ["", "-", "+3", "007", "-0", "-0.00", "1.", ".5", "1e5", "1,5", " 1", "1 ", "NaN", "1234567890123456", "0.1234567890123456", "1.2.3"]) expect(read(text).values, text).toEqual([NaN]);
+    for (const text of ["", "-", "+3", "007", "-0", "-0.00", "1.", ".5", "1e5", "1,5", " 1", "1 ", "NaN", "12345678901234567", "0.12345678901234567", "1.2.3"]) expect(read(text).values, text).toEqual([NaN]);
   });
 });
 

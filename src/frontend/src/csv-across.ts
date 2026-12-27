@@ -166,7 +166,8 @@ function pathCell(names: readonly string[], rows: readonly string[][]): PathCell
     const spoken = name.replace(/([\p{Ll}])(\p{Lu})/gu, "$1 $2").replace(/_/g, " ");
     if (!PATH_NAME.test(spoken) || PLACE_NAME.test(spoken)) continue;
     const values = filledCells(rows, at);
-    if (values.length < rows.length * 0.5) continue;
+    // Round OT: records written as JSON ("contextActivities" of xAPI's statements, "[{"id": …, "objectType": …}]") are no way through a process.
+    if (values.length < rows.length * 0.5 || values.some((value) => /^\[?\s*\{/.test(value))) continue;
     const separator = SEPARATORS.find((mark) => values.filter((value) => value.includes(mark)).length >= values.length * 0.6);
     if (!separator) continue;
     const parts = values.flatMap((value) => partsOf(value, separator)), kinds = new Set(parts);

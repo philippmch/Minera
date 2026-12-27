@@ -40,12 +40,12 @@ import { namesCases } from "./restarted-numbers";
 import { holdsCodes, holdsWords, namesVariants, sayTheSame } from "./column-doubles";
 import { casePartSlices, countsParts } from "./case-parts";
 import { inChunks, sharedOnce, sharedSlices, wholly, type Slices } from "./slices";
-import { plainText, type NumbersOfEvents } from "./plain-numbers";
+import { PlainNumbers, plainText, type NumbersOfEvents } from "./plain-numbers";
 import { numberList, type Numbers, numbersOf, placeList, type Places } from "./number-list";
 import { FEWEST_APART, type CaseTexts, type ReadColumns } from "./coded-cases";
 import { addCodes, caseStarts, codedColumn, codedEvents, keepCodes, keptCodes, MOST_CODED, MOST_CODES, readColumns, toldCount, type CodedColumn, type ColumnCount, type EventCodes } from "./event-codes";
 import { DifferentTexts } from "./row-hashes";
-import { ascending, inOrder, ranks } from "./sorted";
+import { ascending, inOrder, orderOf, ranks } from "./sorted";
 import { standIns, STANDING_TIMES, type Standing } from "./stand-ins";
 import { numbersInOrder, withNumbers, type InColumn, type OtherNumber, type Placed } from "./numbers-in-order";
 import { inHours, whereLongerSlices, whereLongerWords, type PlaceColumn, type PlacedTimes, type TimedFinding } from "./where-longer";
@@ -515,7 +515,7 @@ function isOwnColumn({ values, events, cases }: Pick<Column, "values" | "events"
   return true;
 }
 /** Whether two columns have the same values on as many cases each: the advisor of a loan who does all of its steps. */
-const sameTallies = (a: ReadonlyMap<string, { cases: number }>, b: ReadonlyMap<string, { cases: number }>): boolean => a.size === b.size && [...b].every(([value, { cases }]) => a.get(value)?.cases === cases);
+const sameTallies = (a: Tallies, b: Tallies): boolean => a.size === b.size && [...b].every(([value, { cases }]) => a.get(value)?.cases === cases);
 
 /** Round LM-C33: `attributeBreakdowns` in slices; round MV: every column of a log is counted once for the views that ask. */
 export function* attributeBreakdownSlices(traces: readonly Trace[], options: BreakdownOptions = {}): Slices<AttributeBreakdown[]> {
@@ -562,9 +562,21 @@ function hardlyChanges(changing: number, cases: number, holds: ArrayLike<number>
 const EVERY_ROW = 0.9;
 const WHOLE_NUMBER = /^[+-]?\d+$/u;
 
+/** Each different value, in the order they first come, and what holds it. */
+type Tallies = Pick<ReadonlyMap<string, Tally>, "size" | "get" | "keys"> & Iterable<[string, Tally]>;
+/** Round OT: those of numbers, looked up only where one is asked for. */
+class NumberTallies implements Tallies {
+  private known: Map<string, Tally> | null = null;
+  constructor(private readonly texts: readonly string[], private readonly tallies: readonly Tally[]) {}
+  get size(): number { return this.texts.length; }
+  get(text: string): Tally | undefined { return (this.known ??= new Map(this)).get(text); }
+  keys(): MapIterator<string> { return this.texts[Symbol.iterator](); }
+  *[Symbol.iterator](): MapIterator<[string, Tally]> { for (let at = 0; at < this.texts.length; at++) yield [this.texts[at], this.tallies[at]]; }
+}
+
 /** One column as it is counted. */
 interface Column {
-  level: "case" | "event"; key: string; values: Map<string, Tally>; cases: number; events: number; varies: boolean;
+  level: "case" | "event"; key: string; values: Tallies; cases: number; events: number; varies: boolean;
   /** Its events are all their event's own date or time of day (see echoesTime). */
   echo: boolean;
   /** Round LM-C69: each step always has the same value (its code), or a case's numbers only rise (a row's number). */
@@ -693,6 +705,8 @@ function countTexts(column: ColumnNumbers["columns"][number], starts: Int32Array
     if (told.events === events && onlyCounted(byCase, told.distinct_values, cases)) return { ...column, values, cases, events, varies: false, ofStep: false, apart: { distinct: told.distinct_values, whole: false } };
     cases = events = 0;
   }
+  const numbers = byCase.length >= KIND_ASKED ? countNumbers(byCase, starts) : null;
+  if (numbers) return { ...column, ...numbers, varies: false, ofStep: false, apart: null };
   for (let index = 0; index < byCase.length; index++) {
     const text = byCase[index];
     if (text === null) continue;
@@ -701,6 +715,34 @@ function countTexts(column: ColumnNumbers["columns"][number], starts: Int32Array
     if (tally) { tally.cases++; tally.events += own; } else values.set(text, { cases: 1, events: own });
   }
   return { ...column, values, cases, events, varies: false, ofStep: false, apart: null };
+}
+
+/**
+ * Round OT: the same of a big log's numbers, which are put in order instead of looked up as texts: the coordinates of
+ * 400,000 service requests took three seconds, most of it for four lists of nearly all different texts. Null where one is no
+ * plain number, or two texts may be the same number.
+ */
+function countNumbers(byCase: CaseTexts, starts: Int32Array): Pick<Column, "values" | "cases" | "events"> | null {
+  const plain = new PlainNumbers(), numbers = new Float64Array(byCase.length), places = new Int32Array(byCase.length);
+  let cases = 0, events = 0;
+  for (let index = 0; index < byCase.length; index++) {
+    const text = byCase[index];
+    if (text === null) continue;
+    const value = plain.read(text);
+    if (Number.isNaN(value)) return null;
+    numbers[cases] = value; places[cases++] = index;
+    events += starts[index + 1] - starts[index];
+  }
+  if (!cases || !plain.alike) return null;
+  const order = orderOf(numbers.subarray(0, cases)), firsts = new Int32Array(cases), tallies: Tally[] = [];
+  for (let at = 0; at < cases;) {
+    // Those of one number stand as they come.
+    const value = numbers[order[at]], first = order[at], tally = { cases: 0, events: 0 };
+    for (; at < cases && numbers[order[at]] === value; at++) { const index = places[order[at]]; tally.cases++; tally.events += starts[index + 1] - starts[index]; }
+    firsts[tallies.length] = first; tallies.push(tally);
+  }
+  const asTheyCome = orderOf(firsts.subarray(0, tallies.length)), values = new NumberTallies(Array.from(asTheyCome, (at) => byCase[places[firsts[at]]]!), Array.from(asTheyCome, (at) => tallies[at]));
+  return { values, cases, events };
 }
 
 /** A column whose events are numbered by its values. */
@@ -994,6 +1036,12 @@ function oneEach(before: ReadonlyMap<string, ReadonlyMap<number, number>>, read:
 
 interface BreakingDown extends BreakdownOptions, Pick<ColumnNumbers, "spans" | "durations"> { /** Cases. */ size: number; traces: readonly Trace[]; starts: Int32Array | null; numbers: EventNumbers | null; }
 
+/** The numbers of a column, each with its cases, from the lowest up. */
+function inNumberOrder(tallies: readonly (readonly [text: string, tally: Tally])[]): (readonly [value: number, cases: number])[] {
+  const numbers = numbersOf(Float64Array, tallies, ([text]) => Number(text));
+  return Array.from(orderOf(numbers), (at) => [numbers[at], tallies[at][1].cases] as const);
+}
+
 /** The columns' values put in rows, bands and periods, with how long their cases take. */
 function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, durations, starts, numbers, activity, measure = calendar, lists, amounts = null }: BreakingDown): Slices<AttributeBreakdown[]> {
   const valueOf = (entry: Column): (index: number) => string | null | undefined => entry.byCase ? (index) => entry.byCase![index] : entry.codes && starts ? (index) => codedValue({ ...entry.codes!, starts }, index) : (index) => valueInCase(traces![index], entry);
@@ -1046,7 +1094,7 @@ function* brokenDownSlices(columns: readonly Column[], { traces, size, spans, du
     if (list !== null) build = listItems(tallies.map(([value, tally]) => [value, tally.cases]), list, defer);
     else if (numeric && !idLike && (ranged || limits.length > 0 || jump !== null)) {
       const zeros = unset ? tallies.filter(([text]) => Number(text) === 0).map(([text]) => text) : null;
-      const bands = numberBands(tallies.map(([text, tally]) => [Number(text), tally.cases] as const).sort((a, b) => a[0] - b[0]), zeros, (size, bandOf) => defer(size, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null), [...new Set([...(jump === null ? [] : [jump]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b));
+      const bands = numberBands(inNumberOrder(tallies), zeros, (size, bandOf) => defer(size, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null), [...new Set([...(jump === null ? [] : [jump]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b));
       build = () => ({ values: bands(), more: null });
     } else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
     else if (!many) {
@@ -1372,7 +1420,8 @@ class GroupPass {
       };
     };
     // Round NR: where nearly every case has a value of its own, its group is worked out each time: to look for it among the others takes as long.
-    const own = byCase !== null && 2 * values.size > byCase.length;
+    // Round OT: or where it has many: one of 140,000 texts takes longer to find than a number its range.
+    const own = byCase !== null && (2 * values.size > byCase.length || values.size > KIND_ASKED);
     const takeTexts = byCase && function* (): Slices<void> {
       yield* inChunks(byCase.length, (from, to) => { for (let index = from; index < to; index++) {
         const text = byCase[index], events = starts[index + 1] - starts[index];
@@ -2696,6 +2745,13 @@ function without(all: Float64Array, part: Float64Array): Float64Array {
   return result;
 }
 
+/** Whether each of `part`, sorted, is one of `all` for itself. */
+function allWithin(all: Float64Array, part: Float64Array): boolean {
+  let j = 0;
+  for (let i = 0; i < all.length && j < part.length; i++) if (all[i] === part[j]) j++;
+  return j === part.length;
+}
+
 type Compared = { key: string; level: "case" | "event"; step: number | null; median: number; othersMedian: number };
 
 /**
@@ -2928,7 +2984,11 @@ function inARow<T extends Compared & { label: string; value: string; cases: numb
 
 /** Round LM-C215: of values, the one farthest from the others first, those that go with about the time of the first. How far it is from the cases with none of them counts: two slow suppliers stand among each other's "others". */
 function aboutAlike<T extends Compared>(own: readonly T[], all: Float64Array, timesOf: (item: T) => Float64Array): T[] {
-  const [lead] = own, away = lead.median - lead.othersMedian, rest = without(all, ascending(own.flatMap((item) => Array.from(timesOf(item)))));
+  const [lead] = own, parts = ascending(own.flatMap((item) => Array.from(timesOf(item))));
+  // Round OT: where a case does the step several times, each time with another value (a course "completed" and then "passed"), it is counted
+  // with each of them, and there are more times than cases: the values are no groups beside each other. (The view stopped with an error.)
+  if (!allWithin(all, parts)) return [lead];
+  const away = lead.median - lead.othersMedian, rest = without(all, parts);
   const apartBy = rest.length < DURATION_CASES ? Math.abs(away) : Math.max(Math.abs(away), Math.sign(away) * (lead.median - median(rest)!));
   return own.filter((item) => Math.abs(item.median - lead.median) <= ONE_RANGE * apartBy && Math.max(item.median, lead.median) <= AS_LONG_AS * Math.min(item.median, lead.median));
 }

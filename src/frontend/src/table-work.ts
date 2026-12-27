@@ -77,14 +77,14 @@ function hired(file: Blob, all?: number): readonly Helper[] {
 }
 
 /** Hands every piece to `begin`'s job and the answers to `take`, in the file's order; `take` ends the pass by answering false. */
-async function answersOf<Plan, Answer>(file: File, job: TableJob<Plan, Answer>, plan: Plan, writes: boolean, take: (answer: { value: Answer } | Written, at: number) => unknown, all?: number): Promise<void> {
+async function answersOf<Plan, Answer>(file: File, job: TableJob<Plan, Answer>, plan: Plan, writes: boolean, take: (answer: { value: Answer } | Written, at: number, piece: string | Blob) => unknown, all?: number, pieces: (visit: (piece: string | Blob) => unknown) => Promise<void> = (visit) => forEachPieceOf(file, visit)): Promise<void> {
   let own: ((piece: string, at: number) => Answer) | undefined;
-  const here = (piece: string, at: number) => (own ??= job.begin(plan))(piece, at);
+  const here = async (piece: string | Blob, at: number) => (own ??= job.begin(plan))(typeof piece === "string" ? piece : await piece.text(), at);
   const crew = hired(file, all);
-  if (!crew.length) { let at = 0; await forEachPieceOf(file, (piece) => take({ value: here(piece, at) }, at++)); return; }
-  const pass = ++passes, asked: { piece: string; answer: Promise<Answered["answer"]> }[] = [];
+  if (!crew.length) { let at = 0; await pieces(async (piece) => take({ value: await here(piece, at) }, at++, piece)); return; }
+  const pass = ++passes, asked: { piece: string | Blob; answer: Promise<Answered["answer"]> }[] = [];
   let handed = 0, taken = 0, goes = true;
-  const ask = (at: number, piece: string) => new Promise<Answered["answer"]>((resolve) => {
+  const ask = (at: number, piece: string | Blob) => new Promise<Answered["answer"]>((resolve) => {
     // The one with the least to do; one let go in the meantime answers nothing.
     const helper = crew.reduce((least, other) => other.asked.size < least.asked.size ? other : least);
     if (!helpers.includes(helper)) { resolve(undefined); return; }
@@ -93,12 +93,12 @@ async function answersOf<Plan, Answer>(file: File, job: TableJob<Plan, Answer>, 
   });
   const takeNext = async () => {
     const { piece, answer } = asked.shift()!, found = await answer;
-    goes = take(found as { value: Answer } | Written | undefined ?? { value: here(piece, taken) }, taken++) !== false;
+    goes = await take(found as { value: Answer } | Written | undefined ?? { value: await here(piece, taken) }, taken++, piece) !== false;
   };
   working++;
   try {
     for (const { thread } of crew) thread.postMessage({ pass, job: job.name, plan } satisfies Asked);
-    await forEachPieceOf(file, async (piece) => {
+    await pieces(async (piece) => {
       asked.push({ piece, answer: ask(handed++, piece) });
       // Two pieces for each: one in hand and one waiting.
       while (goes && asked.length >= crew.length * 2) await takeNext();
@@ -114,6 +114,12 @@ async function answersOf<Plan, Answer>(file: File, job: TableJob<Plan, Answer>, 
 /** What `job` finds in each piece of the file, in order; `take` ends the pass by answering false. `all` as for `helped`. */
 export const eachPieceBy = <Plan, Answer>(file: File, job: TableJob<Plan, Answer>, plan: Plan, take: (answer: Answer) => unknown, all?: number): Promise<void> =>
   answersOf(file, job, plan, false, (answer) => take((answer as { value: Answer }).value), all);
+
+/** Round OT: the same for pieces that are parts of a file, which the helpers read themselves; the page never holds their text. */
+export const eachPartBy = <Plan, Answer>(file: File, parts: Iterable<Blob> | AsyncIterable<Blob>, job: TableJob<Plan, Answer>, plan: Plan, take: (answer: Answer, part: Blob) => unknown): Promise<void> =>
+  answersOf(file, job, plan, false, (answer, _, part) => take((answer as { value: Answer }).value, part as Blob), undefined, async (visit) => {
+    for await (const part of parts) if (await visit(part) === false) return;
+  });
 
 /** The file as `job` writes each of its pieces; the header it writes is kept once (as fileRewrittenInPieces does). `tell`: the number told of each. */
 export async function fileRewrittenBy<Plan>(file: File, job: TableJob<Plan, string> | TableJob<Plan, Told>, plan: Plan, name = file.name, tell?: (told: number) => void): Promise<File> {

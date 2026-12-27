@@ -6,6 +6,7 @@ import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUni
 import {zonedTimeText} from "./zoned-times";
 import {changeLogColumns, oldValueColumn} from "./csv-activity-join";
 import {wentOnTo} from "./csv-first-stages";
+import {mailColumns} from "./csv-mailings";
 import {milestoneColumns} from "./csv-milestones";
 import {statusTimes} from "./csv-status-times";
 import {stepDurationColumns} from "./csv-step-duration";
@@ -28,7 +29,8 @@ const DATE_LIKE = [
   new RegExp(`^${MONTH_NAME}-\\d{1,2}-\\d{2,4}${CLOCK}$`, "i"),
   /^(?:19|20)\d{6}T\d{4}(?:\d{2}(?:\.\d+)?)?\s*(?:Z|GMT|UTC|[+-]\d{2}:?\d{2})?$/,
   // Round LM-C141: "20250203 08:12:00", whatever the column is called.
-  /^(?:19|20)\d{6} \d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/,
+  // Round OT: "20250203-08:12:00.123" of FIX messages.
+  /^(?:19|20)\d{6}[ -]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/,
   // Round LM-C139: "03MAR25" and "03MAR25 0812Z", as airlines and forwarders write a day.
   /^\d{1,2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:\d{2}|\d{4})(?:[ /]?\d{2}:?\d{2}Z?)?$/i,
 ];
@@ -90,7 +92,7 @@ const TRADE = new RegExp(`(?:^|[^a-z])(?:${[
   "freigeber|genehmiger|lagerist|lageristin|schwei(?:ss|ß)er|steuerberater|betreuer|betreuerin|kundenberater|kundenberaterin|(?:projekt|team|schicht|bau|gruppen|einsatz)leiter(?:in)?|vorarbeiter|kunden(?:dienst)?techniker|disponentin",
   "kierowca|magazynier|sprzedawca|doradca|specjalista|lekarz|kasjer|kontroler|handlowiec|konsultant|brygadzista|instruktor",
   "verkoper|inkoper|begeleider|saljare|chauffor|forare|tekniker|lakare|konsulent|sælger|chauffør|selger|sjafør|myyja|kuljettaja|asentaja|ridic|skladnik|prodejce|lekar|sofor|teknisyen|dan[iı][sş]man|doktor",
-  "welder|rider|surveyor|auditor|broker|developer|tester|coach|radiographer|midwife|dentist|therapist|porter|barista|waiter|waitress|baker|proofreader|estimator|foreman|crew|(?:shift|team|crew|squad) lead(?:er)?|operative|associate|(?:sales |service )?representative|receptionist|stylist|locksmith|carpenter|painter|roofer|gardener|cleaner|installer|paramedic|phlebotomist|physiotherapist|counsell?or",
+  "welder|rider|surveyor|auditor|broker|trader|developer|tester|coach|radiographer|midwife|dentist|therapist|porter|barista|waiter|waitress|baker|proofreader|estimator|foreman|crew|(?:shift|team|crew|squad) lead(?:er)?|operative|associate|(?:sales |service )?representative|receptionist|stylist|locksmith|carpenter|painter|roofer|gardener|cleaner|installer|paramedic|phlebotomist|physiotherapist|counsell?or",
   "timekeeper|investigator|detective|moderator|chemist|scientist|appraiser|actuary|merchandiser|notary",
 ].join("|")})(?:[ _-](?:name|id|nome|nombre|nom|navn|namn))?\\s*$`);
 /** Round LM-C207: an office, and what only has to do with a person: "Studio tecnico", "Driver type", "Manager approval required". */
@@ -172,8 +174,8 @@ const PLACE_NUMBER = /(^|[^a-z])(?:line|linie|row|zeile|pos|position|step|schrit
 /** Round LM-C118: "Chargé de dossier", "Gestionnaire du dossier" are people. */
 const IN_CHARGE = /^(?:charge[e]? d|gestionnaire d|responsable d|gestor[a]? d|responsabile d)/;
 /** Round OS: who or what serves many, one after the other (a shop, a charging station, a cash machine), and the id of one dealing with it. */
-const WHERE_DONE = /(^|[^a-z])(?:merchant|shop|store|branch|outlet|restaurant|kiosk|terminal|atm|pos|station|dock|charge[ _-]?(?:point|box|r)|charging[ _-]?(?:point|station)|evse|locker|machine|device|vehicle|scooter|bike|car|haendler|handler|filiale|ladepunkt|ladesaule|automat|gerat|fahrzeug)(?:[ _-]?(?:id|no|nr|number|nummer|key|code|ref))?$/;
-const DEALING_ID = /(^|[^a-z])(?:transaction|transaktions?|payment|session|charging|rental|ride|trip|checkout|sale|visit|ladevorgangs?|zahlungs?|fahrt|miet)[ _-]?(?:id|no|nr|number|nummer|key|ref|reference|referenz)$/;
+const WHERE_DONE = /(^|[^a-z])(?:merchant|shop|store|branch|outlet|restaurant|kiosk|terminal|atm|pos|station|dock|charge[ _-]?(?:point|box|r)|charging[ _-]?(?:point|station)|evse|locker|machine|device|vehicle|scooter|bike|car|haendler|handler|filiale|ladepunkt|ladesaule|automat|gerat|fahrzeug)(?:[ ._-]?(?:id|no|nr|number|nummer|key|code|ref))?$/;
+const DEALING_ID = /(^|[^a-z])(?:transaction|transaktions?|payment|session|charging|rental|ride|trip|checkout|sale|visit|ladevorgangs?|zahlungs?|fahrt|miet)[ ._-]?(?:id|no|nr|number|nummer|key|ref|reference|referenz)$/;
 /** Round LM-C216: a patient's stay in a hospital. */
 const STAY_ID = /^(?:hadm|hospital[ _-]?admission|admission|encounter|stay|hospitalization|aufnahme|aufenthalts?|episode)[ _-]?(?:id|no|nr|number|nummer|key)$/;
 /** Whose case it is: a patient has an appointment, not the other way round. */
@@ -724,6 +726,16 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const done = columns.find(column => column.index !== of && column.together && hinted(column.name, DEALING_ID) && column.filled >= rows.length * 0.9 && column.distinct * 1.5 <= column.filled && column.distinct >= places && within(rows, column.index, of));
     if (done && !Object.values(guess).includes(done.name)) guess.caseColumn = done.name;
   }
+  // Round OT: a newsletter's log goes by whom each mail went to (the picker reads the mailing with it), not by the newsletters.
+  const mails = suggested.caseColumn ? null : mailColumns(names, rows);
+  if (mails) {
+    guess.caseColumn = mails.recipient; guess.activityColumn = mails.step;
+    // Who the mail went to did not send it, whatever other column names them, too.
+    if (guess.resourceColumn && (guess.resourceColumn === mails.recipient || within(rows, names.indexOf(mails.recipient), names.indexOf(guess.resourceColumn)))) delete guess.resourceColumn;
+  }
+  // Round OT: a learning record (xAPI) says "who", "verb", "object": the verb is what was done, and each question of a course was a step of its own.
+  const told = names.some(name => /^object[._ ]?(?:id|definition)/i.test(name)) && names.some(name => /^actor[._ ]/i.test(name)) ? ["verb.display", "verb_display", "verb.id", "verb_id"].flatMap(name => columns.filter(column => column.name.toLowerCase() === name && column.filled >= rows.length * 0.9 && column.distinct > 1))[0] : undefined;
+  if (told && !suggested.activityColumn) guess.activityColumn = told.name;
   // Round LM-C12: a date that stays the same through each case ("Created" beside "Changed" in a ticket export, an
   // order date beside the step times) is the case's, not the events': taken first by its name, it opened every case
   // with a duration of 0 s and its steps in file order. Another date column that changes within the cases wins.
