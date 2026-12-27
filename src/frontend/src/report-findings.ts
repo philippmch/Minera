@@ -405,14 +405,22 @@ function pagePaths(data: MineraExport, all: boolean): { shown: Set<string>; tota
  * opens with, and in words what it leaves off. `build` lays a map out (tests pass a stand-in). Round LM-C108: in closer
  * rows where that keeps more of them (a permit's map ended at its reviews, without the decision).
  */
-export function pageMap(data: MineraExport, build: (data: MineraExport, hidden?: ReadonlySet<number>, gapY?: number) => GraphLayout = computeLayout): { layout: GraphLayout; note: string | null } {
+export function pageMap(data: MineraExport, build: (data: MineraExport, hidden?: ReadonlySet<number>, gapY?: number) => GraphLayout = computeLayout, page: { width: number; height: number } = PAGE_MAP): { layout: GraphLayout; note: string | null } {
   const total = data.activities.length, common = total > 40 ? withCommonVariants(data, 40) : data;
   for (let steps = Math.min(total, 40); ; steps--) {
-    const activities = activitiesAtDetail(common, (100 * steps) / total, "cases"), fits = ({ fit }: GraphLayout) => fit.w <= PAGE_MAP.width && fit.h <= PAGE_MAP.height;
+    const activities = activitiesAtDetail(common, (100 * steps) / total, "cases"), fits = ({ fit }: GraphLayout) => fit.w <= page.width && fit.h <= page.height;
     for (const all of steps === total ? [true, false] : [false]) {
       const paths = pagePaths(activities.data, all), drawn = withPaths(activities.data, paths.shown), wide = build(drawn, activities.hidden);
-      const layout = fits(wide) || wide.fit.w > PAGE_MAP.width ? wide : build(drawn, activities.hidden, PAGE_GAP);
+      const layout = fits(wide) || wide.fit.w > page.width ? wide : build(drawn, activities.hidden, PAGE_GAP);
       if (fits(layout) || steps <= FEWEST_STEPS && !(all && total > FEWEST_STEPS)) return { layout, note: reportMapNote(paths, activities, data.activities) };
     }
   }
+}
+
+/** Round LM-C230: on a slide a map is wide and low; smaller than this (px) its names can be read from a chair. */
+const SLIDE_MAP = { width: 1380, height: 725 }, MARGIN = 28;
+/** The map as a slide shows it: of fewer steps than a page holds, and without most of the empty edge around it. */
+export function slideMap(data: MineraExport): { layout: GraphLayout; note: string | null } {
+  const { layout, note } = pageMap(data, computeLayout, SLIDE_MAP), { x, y, w, h } = layout.fit;
+  return { note, layout: { ...layout, fit: { x: x + MARGIN, y: y + MARGIN, w: w - 2 * MARGIN, h: h - 2 * MARGIN } } };
 }

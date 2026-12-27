@@ -3,7 +3,9 @@
 // page, a printer and a Word document (as PNG, see pictureBytes) all show
 // them without the app's style sheet.
 
-import { oneLine } from "./display-label";
+import { cutName, oneLine } from "./display-label";
+import { chartMarks, type CrossChart } from "./cross-chart";
+import { fewIn, tickText, type Figure } from "./cross-table";
 import { placeMapLabels } from "./edge-labels";
 import { figureY, nameY, type GraphLayout } from "./layout";
 import { xmlEscape } from "./sheet-export";
@@ -119,6 +121,23 @@ export function periodsPicture(overview: GroupOverview, duration: (seconds: numb
     y = floor + 16;
   });
   return picture(width, y + 8, `Average duration by when cases started${targets.map((target) => `, and the share ${targetInLine(target)}`).join("")}`, parts.join(""));
+}
+
+/** Round LM-C230: a table of one's own over time. */
+export function crossPicture(chart: CrossChart, figure: Figure, title: string, duration: (seconds: number) => string): ReportPicture {
+  const width = 720, box = { left: 78, right: 712, top: 10, floor: 180 }, { bars, lines, ticks, zero, middle, named } = chartMarks(chart, box, 8, (cell) => fewIn(figure, cell)), { series, periods } = chart;
+  const parts = ticks.map(({ value, y }) => `<line x1="${box.left}" x2="${box.right}" y1="${at(y)}" y2="${at(y)}" stroke="${LINE}"/>` + text(box.left - 7, y + 4, tickText(figure, value, duration), `text-anchor="end" font-size="11" fill="${SOFT}"`));
+  for (const bar of bars) parts.push(`<rect x="${at(bar.x)}" y="${bar.y.toFixed(2)}" width="${at(bar.width)}" height="${Math.max(0.5, bar.height - (bar.height > 3 ? 0.8 : 0)).toFixed(2)}" fill="${series[bar.series].color}"${periods[bar.period].short ? ` fill-opacity="0.45"` : ""}/>`);
+  for (const { series: own, path, dots } of lines) parts.push(`<path d="${path}" fill="none" stroke="${series[own].color}" stroke-width="2"/>`, ...dots.map((dot) => `<circle cx="${at(dot.x)}" cy="${at(dot.y)}" r="3" fill="${series[own].color}"${dot.few || periods[dot.period].short ? ` fill-opacity="0.45"` : ""}/>`));
+  parts.push(`<line x1="${box.left}" x2="${box.right}" y1="${at(zero)}" y2="${at(zero)}" stroke="${INK}"/>`, ...named.map((period, index) => text(middle(period), box.floor + 16, axisName(periods[period].name, index), `text-anchor="middle" font-size="11" fill="${SOFT}"`)));
+  let y = box.floor + 38, x = box.left;
+  if (series.length > 1) for (const { name, color } of series) {
+    const words = cutName(oneLine(name), 60), wide = 16 + words.length * 6.3 + 18;
+    if (x > box.left && x + wide > box.right) { x = box.left; y += 17; }
+    parts.push(`<rect x="${at(x)}" y="${y - 9}" width="10" height="10" fill="${color}"/>`, text(x + 16, y, words, `font-size="11.5"`));
+    x += wide;
+  }
+  return picture(width, series.length > 1 ? y + 8 : box.floor + 24, `${title}, over time`, parts.join(""));
 }
 
 /** Round LM-C123: how the cases started in each period ended, a full bar a period. */

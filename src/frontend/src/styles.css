@@ -3553,3 +3553,28 @@ a.btn-ghost { text-decoration: none; }
   .compare-figures td.num { white-space: normal; }
   .compare-table :is(.compare-shares, .compare-gap, th[aria-label="Shares as bars"], th[aria-label="Difference as a bar"]) { display: none; }
 }
+/* Round LM-C230: tables of one's own. */
+.cross-swap { align-self: end; padding-inline: 12px; }
+.cross-kept .link-button { margin: 0 10px 0 4px; }
+.cross-kept .link-button[aria-current] { font-weight: 600; text-decoration: none; color: var(--ink); }
+.cross-line { fill: none; stroke-width: 2; }
+.cross-dot { stroke: var(--paper-raised, #fff); stroke-width: 1.5; }
+.cross-hair { pointer-events: none; }
+.cross-floor { stroke: var(--ink-70); }
+.cross-sort, .cross-cell { appearance: none; border: 0; background: none; padding: 0; margin: 0; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; text-align: inherit; cursor: pointer; }
+.cross-sort:hover, .cross-cell:hover { text-decoration: underline; }
+.cross-table td.num { padding: 0; }
+.cross-table td.num > .cross-cell { display: block; width: 100%; padding: 7px 10px; }
+.cross-table td.num, .cross-table th.num { min-width: 64px; }
+.cross-table td.num:not(:has(> .cross-cell)) { padding: 7px 10px; }
+.cross-table .cross-cell[aria-pressed="true"] { outline: 2px solid var(--copper); outline-offset: -2px; }
+.cross-table td.cross-few { color: var(--ink-70); font-style: italic; }
+.cross-table td.cross-all { font-weight: 600; border-left: 1px solid var(--line); }
+.cross-scroll { max-height: 75vh; overflow: auto; }
+.cross-scroll thead th { position: sticky; top: 0; z-index: 2; background: var(--paper); }
+.cross-scroll tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--paper); }
+.cross-scroll thead tr > :first-child { z-index: 3; }
+.cross-bar { position: sticky; bottom: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 18px; margin-top: 10px; padding: 10px 14px; background: var(--paper-raised, var(--paper)); border: 1px solid var(--copper); }
+.cross-bar p { margin: 0; }
+.cross-bar .query-actions { margin: 0; }
+.cross-table thead th { vertical-align: bottom; }

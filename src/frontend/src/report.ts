@@ -76,7 +76,7 @@ export type ReportBlock =
   | { kind: "table"; columns: ReportColumn[]; rows: string[][] }
   | ({ kind: "picture" } & ReportPicture);
 
-export type ReportSectionId = "summary" | "map" | "variants" | "durations" | "waits" | "rules" | "work" | "differences" | "ends" | "comparison" | "steps" | "resources";
+export type ReportSectionId = "summary" | "map" | "variants" | "durations" | "waits" | "rules" | "work" | "differences" | "ends" | "comparison" | "tables" | "steps" | "resources";
 
 export interface ReportSection { id: ReportSectionId; title: string; blocks: ReportBlock[]; }
 
@@ -98,6 +98,7 @@ export const REPORT_SECTIONS: readonly { id: ReportSectionId; title: string }[] 
   { id: "ends", title: "How cases end" },
   { id: "differences", title: "What cases differ by" },
   { id: "comparison", title: "Groups of cases compared" },
+  { id: "tables", title: "Your own tables" },
   { id: "work", title: "Work over time" },
   { id: "steps", title: "Steps" },
   { id: "resources", title: "Who does the work" },

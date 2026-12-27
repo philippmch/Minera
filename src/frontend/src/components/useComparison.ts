@@ -1,29 +1,25 @@
 import { useMemo } from "react";
 import { amountKey, chosenAmount } from "../case-amounts";
-import { attributeBreakdownSlices, logDateOnly, tellingColumns } from "../attribute-breakdown";
-import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupingSlices, groupNames, groupSides, EVERY, logGroups, LOGS, manyGroups, pickGroups, startingChoice, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
-import { ruleReady, ruleResultSlices, inTables, useCaseRules, type RuleResult } from "../case-rules";
-import { caseTargets, laterCaseSlices, runningCaseSlices, targetResultSlices, useCaseTargets, type TargetResult, type TargetSetting } from "../case-target";
+import { tellingColumns } from "../attribute-breakdown";
+import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupNames, groupSides, EVERY, logGroups, LOGS, manyGroups, pickGroups, startingChoice, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
+import { ruleResultSlices, inTables, type RuleResult } from "../case-rules";
+import { laterCaseSlices, runningCaseSlices, targetResultSlices, type TargetResult, type TargetSetting } from "../case-target";
 import { compareSlices, type Comparison, type GroupName, type Pair } from "../compare";
-import { casesOfLogSlices, flatSpan, joinLogSlices, otherLogs, togetherSlices, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
+import { flatSpan, joinLogSlices, otherLogs, togetherSlices, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
 import { endBoardSlices, withBoard } from "../how-they-end";
 import { groupOverviewSlices, type GroupOverview } from "../group-overview";
-import { clockDay, dataClock, type LogClock } from "../log-clock";
+import { clockDay, type LogClock } from "../log-clock";
 import { casePeriodSlices } from "../log-parts";
 import { missingInTable, missingValueSlices, type MissingValues } from "../missing-values";
-import { begunCaseSlices, caseEndingSlices } from "../open-cases";
+import { caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
-import { shownLogName } from "../opened-log-file";
 import { renamedMidwaySlices } from "../renamed-midway";
 import { sinceExportSlices, sinceHead, sinceRows, type SinceRow } from "../since-export";
 import { known, sharedSlices, SLICED_EVENTS, type Slices } from "../slices";
-import { handsGrouping, outsideAmong, systemsAmong, systemWorkSlices, useSystemMarks, type SystemWork } from "../system-work";
-import { calendarSeconds, dayDuration, longDuration, workingDuration, type Measure } from "../timing-overview";
 import type { MineraExport, Trace } from "../types";
-import { useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
-import { useAmountPicks } from "./AmountSelect";
+import type { WorkingSchedule } from "../working-hours";
+import { useGroupings } from "./useGroupings";
 import { useSliced } from "./useSliced";
-import { eventsOf } from "../lean-cases";
 
 export interface ComparisonState {
   clock: LogClock;
@@ -68,34 +64,13 @@ function* renamedIn(table: FlatCases): Slices<[string, string][]> { return (yiel
 /** What happened since the export `names[0]`, which ends on `day`; `names[1]` is the later one, and `shown` when it is the log open. */
 export interface SinceState { rows: readonly SinceRow[]; head: string; names: Pair<string>; day: string; shown: boolean; table: FlatCases; }
 
-/** The mark of each case in the log as opened: a filtered part of it starts later and has cases of its own under way then. */
-function begunOf(ids: readonly string[], { ids: every, begun }: FlatCases): Uint8Array {
-  const under = new Set(every.filter((_, index) => begun![index]));
-  return Uint8Array.from(ids, (id) => Number(under.has(id)));
-}
-
 /**
  * Round NA: what was found of a log's cases, for the next visit and for the report beside Compare: every group of a
- * grouping side by side, and two groups compared. How a time is put in words and the groups by who did the work are the
- * same objects each time for that.
+ * grouping side by side, and two groups compared.
  */
 /** The columns some cases have no value in, whichever groups are picked. */
 const missingIn = sharedSlices<MissingValues[]>();
 const overviewsOf = sharedSlices<{ value: { value: GroupOverview; label: string } | null }>(), comparisonsOf = sharedSlices<Comparison | null>();
-const inHours = new WeakMap<WorkingSchedule, (seconds: number) => string>(), handsOf = new WeakMap<SystemWork, Grouping | null>();
-const inDays = (seconds: number) => seconds === 0 ? "0 days" : dayDuration(seconds);
-function durationWords(schedule: WorkingSchedule | null, dateOnly: boolean): (seconds: number) => string {
-  if (!schedule) return dateOnly ? inDays : longDuration;
-  let words = inHours.get(schedule);
-  if (!words) inHours.set(schedule, words = (seconds) => workingDuration(seconds, schedule.dayHours));
-  return words;
-}
-function groupsByHands(work: SystemWork | null, activities: readonly string[]): Grouping | null {
-  if (!work) return null;
-  let groups = handsOf.get(work);
-  if (groups === undefined) handsOf.set(work, groups = handsGrouping(work, activities));
-  return groups;
-}
 
 /** Logs that overlap by less than this share of the earlier one's time follow each other: its last cases finish as the next begin. */
 const OVERLAP = 0.25;
@@ -113,41 +88,15 @@ function spanOf({ table, clock }: { table: FlatCases; clock: LogClock }): string
 export function useComparison({ data, traces, ready, filtered, wholeId, choice, lazy = false }: {
   data: MineraExport; traces: readonly Trace[]; ready: boolean; filtered: boolean; wholeId?: string; choice: CompareChoice; lazy?: boolean;
 }): ComparisonState {
-  const [working] = useWorkingHours();
-  const clock = useMemo(() => dataClock(data, traces), [data, traces]);
-  const dateOnly = useMemo(() => ready && logDateOnly(traces, clock), [ready, traces, clock]);
-  const schedule = useMemo(() => workingSchedule(working, clock), [working, clock]);
-  const measure: Measure = schedule?.measure ?? calendarSeconds;
-  const duration = durationWords(schedule, dateOnly);
-  const small = useMemo(() => eventsOf(traces) < SLICED_EVENTS, [traces]);
   const whole = filtered && ready ? wholeFlatCases(wholeId) : null;
   const rest = useMemo(() => whole ? filterSides(whole, traces) : null, [whole, traces]);
   const byFilter = rest !== null && (choice.by === "filter" || choice.by === null);
   const found = otherLogs(wholeId), others = useMemo(() => found, [found.map((log) => `${log.id}\u0000${log.filtered}`).join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
   const byLog = choice.by === LOGS && others.length > 0;
   const needed = ready && (lazy ? !byFilter && choice.by !== "filter" && (choice.by !== LOGS || byLog) : true);
-  const activities = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
-  const flat = useSliced(() => needed ? casesOfLogSlices(traces, activities) : known(null), [needed, traces, activities], small);
-  const breakdowns = useSliced(() => needed && !(lazy && byLog) ? attributeBreakdownSlices(traces, { measure }) : known(null), [needed, lazy && byLog, traces, measure], small);
-  // Round LM-C94: the amount added up for each group (its values are those of the table the groups are read from).
-  const amountPicks = useAmountPicks();
-  const name = shownLogName(data.dataset);
-  const [targetSettings, setTargets] = useCaseTargets(name);
-  const targets = useMemo(() => caseTargets(targetSettings, schedule), [targetSettings, schedule]);
-  // Round LM-C68: the cases still running when the log (as opened) ends: short so far, and no target missed yet.
-  const all = wholeFlatCases(wholeId), end = useMemo(() => filtered && all ? flatSpan(all)?.[1] ?? null : null, [filtered, all]);
-  const running = useSliced(() => flat ? runningCaseSlices(flat, end) : known(null), [flat, end], small);
-  const later = useSliced(() => flat ? laterCaseSlices(flat, end) : known(null), [flat, end], small);
-  const results = useSliced(() => flat && running ? targetResultSlices(flat, targets, measure, running, [{ until: flat.ids.length, end: end ?? flatSpan(flat)?.[1] ?? NaN }]) : known(null), [flat, running, targets, measure, end], small);
-  // Round LM-C110: the rules set on Rules, for the cases shown; a step missing from a case under way before the log starts is no breach.
-  const [allRules] = useCaseRules(name), rules = useMemo(() => allRules.filter(ruleReady), [allRules]), ruled = rules.length > 0, aside = byFilter || byLog;
-  const begun = useSliced(function* () { return flat && ruled ? filtered && all?.begun ? begunOf(flat.ids, all) : yield* begunCaseSlices(traces, activities) : null; }, [flat, ruled, filtered, all, traces, activities], small);
-  const ruleResults = useSliced(function* (): Slices<RuleResult[] | null> { return !flat || !running ? null : !ruled ? [] : begun && (yield* ruleResultSlices(traces, flat, running, rules, begun)); }, [flat, running, ruled, begun, rules, traces], small);
-  // Round LM-C112: the cases that went through without a person.
-  const [marks] = useSystemMarks(name), resources = useMemo(() => (data.resources?.resources ?? []).map((resource) => resource.name), [data.resources]), systems = useMemo(() => systemsAmong(resources, marks), [resources, marks]), outsiders = useMemo(() => outsideAmong(resources, marks), [resources, marks]);
-  const hands = useSliced(function* () { const work = flat && running && later && (systems.length || outsiders.length || marks[""]) ? yield* systemWorkSlices({ table: flat, running, later }, systems, marks[""] === true, clock, measure, outsiders) : null; return flat && running && later ? { grouping: groupsByHands(work, activities) } : null; }, [flat, running, later, systems, outsiders, marks, clock, measure, activities], small);
-  const groupings = useSliced(() => flat && breakdowns && results && ruleResults && hands && running ? groupingSlices(traces, flat, breakdowns, { measure, clock, duration, since: choice.since, targets: results, rules: ruleResults, hands: hands.grouping, running }) : known(null),
-    [traces, flat, breakdowns, results, ruleResults, hands, running, measure, clock, duration, choice.since], small);
+  const { clock, schedule, measure, duration, small, activities, flat, breakdowns, amountPicks, name, targetSettings, setTargets, targets, running, later, results, rules, ruled, ruleResults, groupings } =
+    useGroupings({ data, traces, ready, filtered, wholeId, needed, listed: !(lazy && byLog), since: choice.since });
+  const aside = byFilter || byLog;
   const logs = useMemo(() => flat && others.length ? logGroups({ name, table: flat, filtered, clock }, others) : null, [flat, others, name, filtered, clock]);
   const picked = useMemo(() => {
     if (byFilter) return null;

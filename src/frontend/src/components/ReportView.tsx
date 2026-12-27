@@ -7,8 +7,12 @@ import type { GraphLayout } from "../layout";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { firstSections, reportAbout, reportSections, REPORT_SECTIONS, type Report, type ReportFindings, type ReportSection, type ReportSectionId } from "../report";
 import { REPORT_CSS, reportBody, reportHtml } from "../report-html";
+import { crossSheets, tableTitle } from "../cross-table";
+import { ownTablesSection, SLIDE_PERIODS, withOwnTables } from "../own-tables-report";
+import { useOwnTables } from "../own-tables";
 import { reportDocx } from "../report-docx";
-import { pageMap, reportTableSlices } from "../report-findings";
+import { reportPptx } from "../report-pptx";
+import { pageMap, reportTableSlices, slideMap } from "../report-findings";
 import { keepReportWords, reportWords } from "../report-words";
 import { mapPicture, pictureBytes } from "../report-pictures";
 import { SLICED_EVENTS } from "../slices";
@@ -18,6 +22,7 @@ import { FarDatesNote } from "./FarDatesNote";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { useReportFindings } from "./useReportFindings";
+import { answerSlices, useCrossTables, useTables } from "./useTables";
 import { eventsOf } from "../lean-cases";
 
 /** The sections left out. Round LM-C76: kept in the browser, for every log: next month's report holds what this one does. */
@@ -108,7 +113,11 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const drawn = differs && viewMap ? layout : fitted?.layout ?? null, mapNote = differs && viewMap ? viewNote : fitted?.note ?? null;
   const map = useMemo(() => drawn && drawn.nodes.length > 0 ? mapPicture(drawn) : null, [drawn]);
   const { request, first, findings } = useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins: !small });
-  const sections = useMemo(() => findings ? reportSections(findings) : null, [findings]);
+  // Round LM-C230: the tables of one's own; nothing of them is worked out where none is kept.
+  const [ownTables] = useOwnTables(shownLogName(data.dataset)), tables = useTables({ data, traces, ready, filtered, wholeId, needed: ownTables.length > 0 });
+  const answers = useCrossTables(tables, ownTables, true), waiting = ownTables.length > 0 && !answers;
+  const own = useMemo(() => answers ? ownTablesSection(answers, tables.duration) : null, [answers, tables.duration]);
+  const sections = useMemo(() => findings && !waiting ? withOwnTables(reportSections(findings), own) : null, [findings, waiting, own]);
   const written = (from: ReportFindings, all: readonly ReportSection[]): Report => ({
     title: title?.trim() || `${name}: process report`, about: reportAbout(from, shownLogName(data.dataset), new Date()), notes,
     sections: all.filter((section) => !off.has(section.id)),
@@ -117,16 +126,22 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   // Round ND: what is known at once on a big log, while the rest is worked out.
   const begun = useMemo<Report | null>(() => first && !report ? written(first, firstSections(first)) : null, [first, report, title, notes, off, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
   const titleField = useRef<HTMLInputElement | null>(null);
-  const [state, setState] = useState<{ busy?: boolean; error?: string } | null>(null);
+  const [state, setState] = useState<{ busy?: "docx" | "pptx"; error?: string } | null>(null);
   const file = (title?.trim() || `${name} - process report`).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "process report"; // eslint-disable-line no-control-regex
-  const word = async () => {
+  /** Round LM-C230: a slide is wide and low: it shows a map of its own, unless the one set on the Process map was asked for. */
+  const forSlides = (): Report => {
+    const has = (part: ReportSectionId) => report!.sections.some(({ id }) => id === part), wide = findings && has("map") && !(differs && viewMap) && data.activities.length ? slideMap(data) : null;
+    const instead = [wide && reportSections({ ...findings!, map: mapPicture(wide.layout), mapNote: wide.note }).find(({ id }) => id === "map"), answers && ownTablesSection(answers, tables.duration, SLIDE_PERIODS)];
+    return { ...report!, sections: report!.sections.map((item) => instead.find((other) => other?.id === item.id) ?? item) };
+  };
+  const write = async (kind: "docx" | "pptx") => {
     if (!report) return;
-    setState({ busy: true });
+    setState({ busy: kind });
     try {
-      downloadBlob(await reportDocx(report, pictureBytes), `${file}.docx`);
+      downloadBlob(await (kind === "docx" ? reportDocx(report, pictureBytes) : reportPptx(forSlides(), pictureBytes)), `${file}.${kind}`);
       setState(null);
     } catch (cause) {
-      setState({ error: `Could not write the Word document: ${cause instanceof Error ? cause.message : String(cause)}` });
+      setState({ error: `Could not write the ${kind === "docx" ? "Word document" : "PowerPoint presentation"}: ${cause instanceof Error ? cause.message : String(cause)}` });
     }
   };
   return (
@@ -152,11 +167,16 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
           </fieldset>
         )}
         <div className="query-actions">
-          <button type="button" className="btn-open" disabled={!report || state?.busy} onClick={() => void word()} title="A Word document (.docx) with headings, tables and pictures, to edit or paste from">{state?.busy ? "Writing…" : "Download for Word"}</button>
+          <button type="button" className="btn-open" disabled={!report || Boolean(state?.busy)} onClick={() => void write("docx")} title="A Word document (.docx) with headings, tables and pictures, to edit or paste from">{state?.busy === "docx" ? "Writing…" : "Download for Word"}</button>
+          <button type="button" className="btn-ghost" disabled={!report || Boolean(state?.busy)} onClick={() => void write("pptx")} title="A presentation (.pptx) with a slide for each part of the report: its tables, lists and titles can be edited">{state?.busy === "pptx" ? "Writing…" : "Download for PowerPoint"}</button>
           <button type="button" className="btn-ghost" disabled={!report} onClick={() => report && printReport(report)} title="Opens the browser's print dialog, which also saves as PDF">Print or save as PDF</button>
           <button type="button" className="btn-ghost" disabled={!report} onClick={() => report && downloadBlob(new Blob([reportHtml(report)], { type: "text/html;charset=utf-8" }), `${file}.html`)} title="One file that opens in any browser">Download as web page</button>
           {findings && report && report.sections.length > 0 && <TableExport copy={false} names={{ excel: "Figures for Excel" }} file={`${file} - figures`} label="the figures behind the report, every row of them"
-            tables={() => reportTableSlices(request, findings, new Set(report.sections.map((section) => section.id)))} />}
+            tables={function* () {
+              const sheets = yield* reportTableSlices(request, findings, new Set(report.sections.map((section) => section.id)));
+              const all = own && !off.has("tables") ? yield* answerSlices(tables, ownTables) : null;
+              return [...sheets, ...(all ?? []).flatMap(({ cross }) => cross ? crossSheets(cross, tables.schedule !== null).slice(0, 1).map((sheet) => ({ ...sheet, name: tableTitle(cross) })) : [])];
+            }} />}
         </div>
         {state?.error && <p className="pnml-error" role="alert">{state.error}</p>}
       </section>
