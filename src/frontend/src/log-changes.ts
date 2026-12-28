@@ -4,6 +4,8 @@
 import { givenWith } from "./given-late";
 import { areUsualColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { handsText, withHandsSlices, type NewHands } from "./change-hands";
+import { tellsHowFarSlices } from "./as-soon";
+import { saysOutcome } from "./case-columns";
 import { busySpellCases, busySpellSlices, busySpellTold, type BusySpell } from "./busy-spells";
 import { calendarSeconds } from "./calendar-seconds";
 import type { CaseGroup } from "./case-groups";
@@ -113,6 +115,13 @@ function* underNewNames(cases: LogCases): Slices<LogCases> {
   return { ...cases, table: { ...cases.table, steps: cases.table.steps.map((step) => to.get(step) ?? step) } };
 }
 
+/** Round OX: the columns whose values say how far a case has come (as-soon.ts). */
+function* statusColumnsSlices(columns: readonly LogPart[], table: LogCases["table"]): Slices<ReadonlySet<string>> {
+  const found = new Set<string>();
+  for (const by of new Set(columns.map((part) => part.by))) if (saysOutcome(by.replace(/^(?:case|event):/, "")) && (yield* tellsHowFarSlices(columns.filter((part) => part.by === by).map(({ cases }) => cases), (index) => table.steps.subarray(table.offsets[index], table.offsets[index + 1])))) found.add(by);
+  return found;
+}
+
 /** The parts of the log a change may be in; those of its columns; and which of them are ranges of an amount. */
 function* changeParts(traces: readonly Trace[], { table }: LogCases, breakdowns: readonly AttributeBreakdown[], { of, periods }: CasePeriods, amount: ChosenAmount | null) {
   const parts = yield* withSameWorkSlices(yield* logPartSlices(yield* partGroupingSlices(traces, table, breakdowns), traces.length), table, of, periods.length);
@@ -135,8 +144,10 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   if (!when) return NONE;
   // Round LM-C166: `ended` holds the durations of the cases that did not leave off on the way, where cases do so all along it, and `timed` those cases only.
   const leavers = yield* leaverSlices(cases.table, cases.running), some = <T extends Int16Array | Float64Array>(values: T, none: number): T => leavers ? values.map((value: number, index: number) => leavers.left[index] ? none : value) as T : values;
-  const ended: CasePeriods = leavers ? { ...when, seconds: some(when.seconds, NaN) } : when, timed: CasePeriods = leavers ? { ...ended, of: some(when.of, -1) } : when, marked = leavers ? { ended: true as const } : {};
-  const { parts, columns, amounts, ofAmount } = yield* changeParts(traces, cases, breakdowns, when, amount);
+  const ended: CasePeriods = leavers ? { ...when, seconds: some(when.seconds, NaN) } : when, timed: CasePeriods = leavers ? { ...ended, of: some(when.of, -1), ended: true } : when, marked = leavers ? { ended: true as const } : {};
+  const all = yield* changeParts(traces, cases, breakdowns, when, amount), { amounts, ofAmount } = all;
+  // Round OX: the cases with "Open" are other ones on the next day: which there are more of is asked, what those with it do is not.
+  const status = yield* statusColumnsSlices(all.columns, cases.table), lasting = (part: LogPart) => !status.has(part.by), parts = all.parts.filter(lasting), columns = all.columns.filter(lasting);
   // Round LM-C115: where a step moved, whatever is timed from or to it, or to the one it passed, is timed otherwise since then: only its own new wait is news, once, of all of them.
   const order = yield* orderChangeSlices(cases, when), follows = ({ from, to }: CaseTime, since: number, part: boolean) => order.some(({ deed, at, moved }) => { const has = (step: number) => from === step || to === step; return deed.kind === "order" && Math.abs(at - since) <= 1 && (has(deed.step) || has(deed.then)) && (part || !has(moved!)); });
   const slower: PartChange[] = [], steps: ShareChange[] = [];
@@ -155,7 +166,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   if (leavers) steps.splice(0, steps.length, ...steps.filter((step) => !ends.some((end) => followsLeaving(step, end, leavers.steps))));
   const kinds: ShareChange[] = [];
   // Larger orders are told as what an order is worth; a column that says which step a case took ("approved by: system") is told as that step. Round LM-C137: of a part's cases as well.
-  for (const change of yield* kindChangeSlices(cases, columns.filter((part) => !ofAmount(part)), when)) if (!steps.some((step) => sameCases(step.behind, change.behind) || saysWhoseStep(change, step, (at) => { const by = columns.find(({ group }) => change.deed.kind === "of" && group === change.deed.group)?.by ?? ""; return by.startsWith("event:") && givenWith(traces, by.slice(6), at); }))) kinds.push(yield* shareTakesSlices(change, cases, ended));
+  for (const change of yield* kindChangeSlices(cases, all.columns.filter((part) => !ofAmount(part)), when, status)) if (!steps.some((step) => sameCases(step.behind, change.behind) || saysWhoseStep(change, step, (at) => { const by = all.columns.find(({ group }) => change.deed.kind === "of" && group === change.deed.group)?.by ?? ""; return by.startsWith("event:") && givenWith(traces, by.slice(6), at); }))) kinds.push(yield* shareTakesSlices(change, cases, ended));
   const found: LogChanges = yield* withHandsSlices(yield* withOriginsSlices({
     parts: slower, steps, kinds, ...(ends.length ? { ends } : {}), ...(order.length ? { order } : {}), ...(alone ? { alone: yield* shareTakesSlices(alone, cases, ended) } : {}), targets: [],
     // Where a person or team is slower is told of them; a step's own cases are what the step's change says.

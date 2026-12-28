@@ -7,6 +7,7 @@
 //
 // Amounts and waits have a few very large ones, which move an average by themselves. So the cases are compared by their
 // rank among all, and what is told is the middle one before and since.
+import { BEFORE, SINCE, timeHoldsSlices } from "./as-soon";
 import { handsText, type NewHands } from "./change-hands";
 import type { SpanMeasure } from "./attribute-breakdown";
 import type { ChosenAmount } from "./case-amounts";
@@ -119,6 +120,8 @@ class Spent {
   }
 }
 
+/** Round OX: the part of a log's cases that must spend time somewhere for it to be asked since when: of 300,000 permits a wait of 150 is not what changed. */
+const A_PART = 0.001;
 /**
  * The time each case spends at the places most time goes to. Round LM-C219: each time it comes there, on average: once more
  * tickets were reopened twice, "cases typically spend 20 hours between “Resolved” and “Reopened”, 17 before" said that
@@ -132,7 +135,7 @@ function* timeNumbers({ table, running }: Pick<LogCases, "table" | "running">, m
     place.sum += own;
     if (place.last !== index) { place.last = index; place.cases++; }
   }); });
-  const kept = [...spent.met].filter(([, place]) => place.cases >= SMALLEST && place.sum > 0).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, PLACES);
+  const kept = [...spent.met].filter(([, place]) => place.cases >= Math.max(SMALLEST, A_PART * size) && place.sum > 0).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, PLACES);
   kept.forEach(([, place], at) => { place.one = at; });
   const values = kept.map(([key]): CaseTime => { const from = Math.floor(key / (count + 1)); return { kind: "time", from: from === count ? null : from, to: key % (count + 1) }; });
   const total = kept.reduce((sum, [, place]) => sum + place.cases, 0), until = new Int32Array(size + 1), which = new Int32Array(total), numbers = new Float64Array(total), comings = new Uint32Array(total);
@@ -180,7 +183,7 @@ const less = (whole: Tally, own: Tally): Tally => { const without = (key: keyof 
 interface Candidate { one: number; part: LogPart | null; before: number[]; since: number[]; gap: number; weight: number; usable: number[]; settled: ReadonlySet<number>; rest: Tally | null; /** Only looked at as its part is known to differ: the standard errors of its change. */ asked?: number; }
 
 /** `among`: how many such lists of numbers are looked at in all; `follows`: whether a time that changed in a period, of a part of the cases or all, only follows from a step that moved; `least`: what a middle one must differ by. */
-function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of, recent }: CasePeriods, most: number, among = 1, follows?: (value: CaseTime, at: number, part: boolean) => boolean, least = 0): Slices<ValueChange[]> {
+function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of, recent }: CasePeriods, most: number, among = 1, follows?: (value: CaseTime, at: number, part: boolean) => boolean, least = 0, /** Round OX: whether a change is the cases' and not the end of the file's. */ holds?: (item: Pick<Candidate, "one" | "part" | "before" | "since">, gap: number) => Slices<boolean>): Slices<ValueChange[]> {
   const { values, until, which, numbers, ranks, open: openFrom, yet } = own, count = periods.length, size = of.length, found: ValueChange[] = [];
   if (!values.length) return found;
   const errorsOfAll = Math.max(ERRORS, errorsAmong(3 * among * values.length)), errorsOfPart = Math.max(PART_ERRORS, errorsAmong(3 * among * values.length * parts.length));
@@ -265,6 +268,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
     // A part that changed by itself moves the whole log a little: it is the part that is told; and where they all did, all of them.
     const same = candidates.filter((item) => item.one === first.one && Math.sign(item.gap) === Math.sign(first.gap));
     const best = clearest(same.filter((item) => item.rest && Math.sign(item.gap) * gapOf(item.rest, item) < 0.25 * Math.abs(item.gap))) ?? same.find((item) => !item.part) ?? first;
+    if (holds) { const middle = middles(best.one, best.part?.cases ?? null, null, [best.before, best.since]); if (!(yield* holds(best, middle[1] - middle[0]))) { candidates = candidates.filter((item) => item !== best); continue; } }
     const next = (a: CaseValue, b: CaseValue) => a.kind === "time" && b.kind === "time" && [b.from, b.to].some((step) => step !== null && (step === a.from || step === a.to));
     // A wait that is parted by a step in between now and then is several times: they are one finding. So is the wait for one step after either of two others, whose day is found less exactly on half the cases each.
     const sameWait = (a: CaseValue, b: CaseValue) => a.kind === "time" && b.kind === "time" && a.to === b.to;
@@ -322,10 +326,19 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
 }
 
 /** The places in the process where cases typically spend more or less time since some period, the clearest first. */
-export function* timeChangeSlices(cases: Pick<LogCases, "table" | "running">, parts: readonly LogPart[], when: CasePeriods, measure: SpanMeasure, follows?: (value: CaseTime, at: number, part: boolean) => boolean): Slices<ValueChange[]> {
+export function* timeChangeSlices(cases: Pick<LogCases, "table" | "running"> & Partial<Pick<LogCases, "end">>, parts: readonly LogPart[], when: CasePeriods, measure: SpanMeasure, follows?: (value: CaseTime, at: number, part: boolean) => boolean): Slices<ValueChange[]> {
   // Round LM-C115: four minutes less before an X-ray are no news of visits that take four hours.
   const took = when.seconds.filter((seconds) => !Number.isNaN(seconds)).sort();
-  return yield* valueChangesOf(yield* timeNumbers(cases, measure), cases.running, withRuns(parts), when, TIMES, 1, follows, took.length ? LEAST_PART * middleOf(took) : 0);
+  const numbers = yield* timeNumbers(cases, measure), size = cases.table.ids.length;
+  function* holds({ one, part, before, since }: Pick<Candidate, "one" | "part" | "before" | "since">, gap: number): Slices<boolean> {
+    if (gap >= 0) return true;
+    const { from, to } = numbers.values[one] as CaseTime, own = part && new Uint8Array(size), side = new Int8Array(when.periods.length).fill(-1);
+    if (own) for (const index of part.cases) own[index] = 1;
+    for (const at of before) side[at] = BEFORE;
+    for (const at of since) side[at] = SINCE;
+    return yield* timeHoldsSlices(gap, cases.table, (index) => when.of[index] >= 0 && (!own || own[index]) ? side[when.of[index]] : -1, cases.end, measure, from, to);
+  }
+  return yield* valueChangesOf(numbers, cases.running, withRuns(parts), when, TIMES, 1, follows, took.length ? LEAST_PART * middleOf(took) : 0, holds);
 }
 
 /** From this rank correlation on two amounts of a case are one finding ("Order value" and "Invoiced amount"). */

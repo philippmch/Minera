@@ -35,14 +35,14 @@ export const targetsOfLogSlices = ({ table, running, end }: LogCases, targets: r
   targetResultSlices(table, targets, measure, running, [{ until: table.ids.length, end }]);
 
 /** The months (quarters, years) the cases started in side by side, as the Compare view shows them; null for a log of one. */
-export function periodOverviewSlices(cases: Pick<LogCases, "table" | "running" | "later">, clock: LogClock, measure: SpanMeasure, targets: readonly TargetResult[] = []): Slices<GroupOverview | null> {
-  return periodsOf(cases.table, [cases.running, cases.later, clock, measure, ...targets], () => overviewPeriods(cases, clock, measure, targets));
+export function periodOverviewSlices(cases: Pick<LogCases, "table" | "running" | "later"> & Partial<Pick<LogCases, "end">>, clock: LogClock, measure: SpanMeasure, targets: readonly TargetResult[] = []): Slices<GroupOverview | null> {
+  return periodsOf(cases.table, [cases.running, cases.later, cases.end, clock, measure, ...targets], () => overviewPeriods(cases, clock, measure, targets));
 }
 const periodsOf = sharedSlices<GroupOverview | null>();
 
-function* overviewPeriods({ table, running, later }: Pick<LogCases, "table" | "running" | "later">, clock: LogClock, measure: SpanMeasure, targets: readonly TargetResult[]): Slices<GroupOverview | null> {
+function* overviewPeriods({ table, running, later, end }: Pick<LogCases, "table" | "running" | "later"> & Partial<Pick<LogCases, "end">>, clock: LogClock, measure: SpanMeasure, targets: readonly TargetResult[]): Slices<GroupOverview | null> {
   const spans = yield* caseSpanSlices(table, measure), grouping = yield* startGroupingSlices(spans, clock, null);
   yield;
   const periods = grouping ? everyGroup(grouping) : [];
-  return periods.length > 1 ? yield* groupOverviewSlices(table, periods, measure, true, { running, later, targets }) : null;
+  return periods.length > 1 ? yield* groupOverviewSlices(table, periods, measure, true, { running, later, targets, ...(end === undefined ? {} : { end }) }) : null;
 }

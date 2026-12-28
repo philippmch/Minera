@@ -36,8 +36,8 @@ interface Way { after: number; step: number; }
 interface Reached { when: CasePeriods; stands: Uint8Array; }
 
 /** `told`: what is said of these cases already: a step that is new, or gone, changes what comes after the one before it. */
-export function* onwardChangeSlices({ table: { names, offsets, steps, ids, ends }, running }: Pick<LogCases, "table" | "running">, parts: readonly LogPart[], when: CasePeriods, told: readonly ShareChange[], clock: LogClock | null = null): Slices<ShareChange[]> {
-  const size = ids.length, width = names.length, count = when.periods.length;
+export function* onwardChangeSlices({ table, running, end: made }: Pick<LogCases, "table" | "running"> & Partial<Pick<LogCases, "end">>, parts: readonly LogPart[], when: CasePeriods, told: readonly ShareChange[], clock: LogClock | null = null): Slices<ShareChange[]> {
+  const { names, offsets, steps, ids, ends } = table, size = ids.length, width = names.length, count = when.periods.length;
   if (width > MOST_STEPS) return [];
   const comes = new Int32Array(width), goes = new Int32Array(width * width), seen = new Int32Array(width).fill(-1), went = new Int32Array(width * width).fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
@@ -107,7 +107,7 @@ export function* onwardChangeSlices({ table: { names, offsets, steps, ids, ends 
     own.forEach((way, at) => { deedAt[way] = at; });
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = until[index]; at < until[index + 1] && !comesTo[index]; at++) if (did[at] === place) comesTo[index] = 1; });
     return yield* changesOf({
-      deeds: own.map((way): CaseDeed => ({ kind: "next", after, step: ways[way].step })), among: later ? ways.length : 2 * ways.length, ...(later ? { later } : {}),
+      deeds: own.map((way): CaseDeed => ({ kind: "next", after, step: ways[way].step })), among: later ? ways.length : 2 * ways.length, ...(later ? { later } : {}), soon: { table, end: made, ...(later ? {} : { from: after }) },
       counts: (index) => comesTo[index] === 1, open,
       visit: (index, does) => { for (let at = until[index]; at < until[index + 1]; at++) { const way = did[at] - asked.length; if (way >= 0 && deedAt[way] >= 0) does(deedAt[way]); } },
     }, parts, periods, 1, ERRORS);

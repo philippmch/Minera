@@ -24,7 +24,7 @@ import { measuredBy, workingHours, workingSchedule, type WorkingNow } from "./wo
 export type CasesJob = "snapshots" | "repeats" | "looks" | "unordered" | "bursts" | "rounds";
 /** Findings a helper can work out (`cases`: nothing yet, but what the others begin with); each with what it says in log-findings.ts, week-times.ts, late-outcomes.ts, resource-work.ts and resource-waits.ts. */
 /** Round OV: "columns1" and "columns2" are the halves of "columns". */
-export type FindingJob = "cases" | "columns" | "columns1" | "columns2" | "longer" | "through" | "waits" | "outcomes" | "combined" | "numbers" | "steps" | "week" | "late" | "queues" | "growing" | "people" | "hands" | "changes" | CasesJob;
+export type FindingJob = "cases" | "columns" | "columns1" | "columns2" | "longer" | "through" | "waits" | "outcomes" | "said" | "combined" | "numbers" | "steps" | "week" | "late" | "queues" | "growing" | "people" | "hands" | "changes" | CasesJob;
 
 /** What a finding depends on besides the cases, as it can be sent. */
 export interface FindingSettings {
@@ -83,7 +83,7 @@ const BY_CASES: readonly FindingJob[] = ["snapshots", "repeats", "looks", "unord
 /** Round OV: a log of this many events has its columns counted in two halves, by two helpers at once (halfOfColumnsSlices); a smaller one is done before that is worth its messages. */
 const HALVED = 300_000, HALVES: readonly FindingJob[] = ["columns1", "columns2"];
 /** What each helper does first; one without work takes the other's. Round NL: how long the steps take comes after what needs no columns: with their values numbered (event-codes.ts) it takes half as long. */
-const FIRST: readonly (readonly FindingJob[])[] = [["columns2", "cases", ...BY_CASES, "columns", "columns1", "week", "people", "hands", "through", "late", "queues", "growing", "steps", "longer", "outcomes", "combined"], ["columns", "columns1", "columns2", "changes", "combined", "outcomes", "waits", "longer", ...BY_CASES, "people", "hands", "through", "late", "queues", "growing"], ["changes", "week", "through", "late", "queues", "growing", "people", "hands", ...BY_CASES, "steps", "longer"]];
+const FIRST: readonly (readonly FindingJob[])[] = [["columns2", "cases", ...BY_CASES, "columns", "columns1", "week", "people", "hands", "through", "late", "queues", "growing", "steps", "longer", "outcomes", "said", "combined"], ["columns", "columns1", "columns2", "changes", "combined", "outcomes", "said", "waits", "longer", ...BY_CASES, "people", "hands", "through", "late", "queues", "growing"], ["changes", "week", "through", "late", "queues", "growing", "people", "hands", ...BY_CASES, "steps", "longer"]];
 /**
  * Round OB: what is found whatever is said of the log: with a step marked as an end or other working hours all
  * was found anew, also what cannot come out otherwise. Every finding goes by the steps' names, the log's span, its clock and the amounts picked.
@@ -96,7 +96,7 @@ const goesBy = ({ names, logSpan, hours, endMarks, picks }: FindingSettings, job
   JSON.stringify([names, logSpan, picks, WHATEVER[job]?.includes("hours") || hours, WHATEVER[job]?.includes("endMarks") || endMarks]);
 const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);
 /** What begins at once, and what goes by the columns and begins once they are counted. */
-const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "growing", "people", "hands"], AFTER_COLUMNS: readonly FindingJob[] = ["changes", "outcomes", "combined", "longer", "waits", "numbers"];
+const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "growing", "people", "hands"], AFTER_COLUMNS: readonly FindingJob[] = ["changes", "outcomes", "said", "combined", "longer", "waits", "numbers"];
 /** Those that go by the columns, or are found sooner with them. */
 const WITH_COLUMNS: readonly FindingJob[] = [...AFTER_COLUMNS, "steps"];
 

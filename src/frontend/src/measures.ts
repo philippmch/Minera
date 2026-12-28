@@ -38,6 +38,12 @@ const OF_IT = /(^|[^a-z])(?:age|time|duration|days?|hours?|minutes?|seconds?|wee
 const NUMBER_OF_ONE = /(?:nummer|number|numero)$/, FEWEST_NUMBERED = 50, FROM_ONE_ON = 100;
 
 /**
+ * Round OX: "Site" 114 of a trial, a hotel's "agent" 9, "Store no.": where or through whom, however few there are and wherever they begin.
+ * In ranges ("Site 110 – 114") the one site that answers four times as slowly was a fifth of its range, and told nowhere.
+ */
+const NUMBERED_PLACE = /(?:^|[^a-z])(?:site|store|shop|branch|warehouse|depot|plant|clinic|hospital|ward|office|terminal|machine|agent|agency|filiale|standort|werk|lager|maschine|agentur|praxis|klinik|magasin|agence|tienda|sucursal|negozio)(?:[ _-]?(?:id|no|nr|num|number|nummer|code)\.?)?$/;
+
+/**
  * Round OP: whether the whole numbers of a column are those of people or things that come back in other cases: a website's
  * "user_id", a hotline's "Customer number". Only numbers different in nearly every case were taken for ids, and "cases with
  * user id under 10,000" were said to take shorter.
@@ -45,6 +51,7 @@ const NUMBER_OF_ONE = /(?:nummer|number|numero)$/, FEWEST_NUMBERED = 50, FROM_ON
 export function numbersOfThings(name: string, numbers: readonly number[]): boolean {
   const own = name.replace(/^\w+:/u, "");
   if (numbers.length >= FEWEST_NUMBERED && NUMBER_OF_ONE.test(folded(own).trim()) && !measureNamed(own) && Math.min(...numbers.slice(0, SO_MANY_NUMBERED)) >= FROM_ONE_ON) return true;
+  if (numbers.length > 1 && NUMBERED_PLACE.test(folded(own).trim()) && !measureNamed(own)) return true;
   if (numbers.length < SO_MANY_NUMBERED || !(caseNamed(own) || personNamed(own) || subjectNamed(own) || SOMEBODY.test(folded(own))) || measureNamed(own) || OF_IT.test(folded(own))) return false;
   const sorted = [...numbers].sort((a, b) => a - b), at = (share: number) => sorted[Math.floor(share * (sorted.length - 1))];
   return sorted[0] >= 0 && at(0.99) < SKEWED * at(0.5);

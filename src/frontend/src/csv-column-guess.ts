@@ -281,7 +281,7 @@ const PERSON_ABROAD = /(^|[^a-z])(?:wykonal[a]?|wykonawca|(?:z)?realizowal[a]?|z
  * neither name was known.
  */
 const CARE_STEP = /(^|[^a-z])(ma(ß|ss)nahme|behandlung|leistung|prozedur|untersuchung|therapie|procedure|treatment|intervention|examination|soin|acte|tratamiento|procedimiento|trattamento|behandeling|verrichting|handling|what happened)([^a-z]|$)/;
-const CARE_PERSON = /(^|[^a-z])(care[ _-]?provider|personnel|rup|kurzel|instructeur|interviewer|arzt|(ae|a)rztin|behandler|pfleger|pflegekraft|therapeut|zustandig(er)?|verantwortlich(er)?|medecin|infirmier|infirmiere|medico|enfermera|enfermero|arts|verpleegkundige|dokter)([^a-z]|$)/;
+const CARE_PERSON = /(^|[^a-z])(care[ _-]?provider|(?:order|ordering|admit|admitting|attending|referring|rendering|prescribing|treating)[ _-]provider|personnel|rup|kurzel|instructeur|interviewer|arzt|(ae|a)rztin|behandler|pfleger|pflegekraft|therapeut|zustandig(er)?|verantwortlich(er)?|medecin|infirmier|infirmiere|medico|enfermera|enfermero|arts|verpleegkundige|dokter)([^a-z]|$)/;
 /** Round LM-C69: SAP's columns that say in a code what was done (a movement type, a transaction), read where no text does.
  * Round OV: the movement type before the transaction it was booked in ("MIGO" for every receipt and its return alike). */
 const SAP_STEP = /^(bwart|vgabe|bewtp|tcode)$/;
@@ -676,7 +676,8 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
   if (!guess.caseColumn) {
     // Repeats in runs (a case's events together) or at least repeats; the most different values among those.
     const comesBack = (column: ColumnProfile) => column.distinct < column.filled && column.distinct > 1 && !historyValues.has(column.name) && column.name !== sentences;
-    const plainly = notDates().filter(comesBack);
+    // Round OX: nor is the row before this one ("parent_id" of a wiki's page history, 0 for the first of each page): the first rows were one case.
+    const plainly = notDates().filter(column => comesBack(column) && !namesRowBefore(rows, column));
     // Round LM-C89: with nothing else to go by, an address under an id's name that comes back ("ObjectId" of an audit log: the document).
     // Round LM-C115: nor does a status or what it was before ("from_state" beside the "referenced_id" of Shopware's history, 32 hex digits).
     const likely = (column: ColumnProfile) => !personNamed(column.name) && !(KIND_OF_CASE.test(folded(column.name).trim()) && column.distinct <= 20) && !oldValueColumn(column.name);
@@ -937,6 +938,14 @@ export function ofItsCustomers(names: readonly string[], rows: readonly string[]
 }
 
 /** Whether each value of a column stands on one row, or on two of which one starts and the other ends a step. */
+const ROW_BEFORE = /(^|[^a-z])(?:parent|previous|prev|predecessor|preceding|prior)([^a-z]|$)/;
+/** Whether a column names the row before this one: another one on each row, and one value ("0", "-1") on those that have none. */
+function namesRowBefore(rows: readonly (readonly string[])[], {name, index}: Pick<ColumnProfile, "name" | "index">): boolean {
+  if (!ROW_BEFORE.test(folded(name).trim())) return false;
+  const values = rows.map(row => (row[index] ?? "").trim()).filter(value => value !== "" && !/^(?:0|-1|none|null)$/i.test(value));
+  return new Set(values).size >= values.length * 0.98;
+}
+
 /**
  * Round LM-C147: the column that names each case by its address ("Case URL", "Ticket link"). Addresses are never taken for a
  * case otherwise, so "Type of request" beside it was, and a log of 858 requests opened with 3 cases.

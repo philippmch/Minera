@@ -21,6 +21,7 @@ import { sageColumns } from "./csv-sage";
 import { CellRows } from "./csv-cells";
 import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
+import { statusDates } from "./csv-status-dates";
 import { DATE_WORD, isStageDate, nameWords, oneDateWord, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
 import { rowHash, RowHashes } from "./row-hash";
 import { ownPart, tableJob, type Told } from "./table-jobs";
@@ -48,6 +49,9 @@ export interface MilestoneDate {
   said?: boolean;
   /** Round LM-C71: the column holds times of day ("08:04"), on the day this other column names. */
   day?: string;
+  /** Round OX: the date is that of this status column, whose value is the step's name ("Current Status" beside "Current Status Date"), and the values another date of the row says already. */
+  status?: string;
+  told?: string[];
   /** Round LM-C62: its entries are work logged ("text;date;author;seconds", Jira's "Log Work"), each with the time it took. */
   work?: boolean;
 }
@@ -340,6 +344,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   common -= askedFor(names, rows, dates, slashes);
   common += madeAhead(names, rows, dates, slashes);
   common += bookedOn(names, rows, dates, slashes);
+  common += statusDates(names, rows, dates, slashes);
   daysOfSteps(names, rows, dates, slashes);
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
     const values = valuesOf(names.indexOf(date.name));
@@ -755,6 +760,9 @@ export function stepNameOf(name: string): string {
   // Round LM-C62: "Created At (UTC)" and "Paid at" (GitLab, Shopify) read as "Created" and "Paid".
   // Round LM-C83: and what was done without the word that it is a date ("Approved Date", Salesforce's "Closed Date"); "Ship Date" stays.
   // Round LM-C91: "On Scene DtTm", "Arrival DateTime": no word of the step.
+  // Round OX: "NOVIssuedDate" is "NOV issued", not "Novissued".
+  const [, short, rest] = /^([A-Z]{2,5})([A-Z][a-z]{2,}\w*)$/.exec(name.trim()) ?? [];
+  if (short && !DATE_WORD.test(plain(rest))) { const step = stepNameOf(rest); return `${short} ${step.charAt(0).toLowerCase()}${step.slice(1)}`; }
   const trimmed = oneDateWord(zoneless(name)).replace(/(\S)\s+(?:dttm|datetime|timestamp)$/i, "$1").replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent|won|lost|done))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
   if (/\s/.test(trimmed) || !/[_a-z]/.test(trimmed)) return trimmed;
   if (!/_|[a-z][A-Z]/.test(trimmed) && trimmed !== trimmed.toLowerCase()) return trimmed;
@@ -897,6 +905,8 @@ export interface MilestonePlan {
   said?: string[];
   /** Round LM-C194: a case whose name comes again on a row that begins at another time is another one: "Lena Haas (2)" (`namesOwnRows`). */
   ownRows?: boolean;
+  /** Round OX: of steps named by a status, its column and the values that are no step, in the order of `steps`. */
+  status?: Array<{ column: string; told: readonly string[] } | null>;
 }
 
 /** A column name the table does not have yet, from the candidates. */
@@ -909,6 +919,7 @@ const freeName = (names: readonly string[], candidates: readonly string[]): stri
   return `${candidates[0]} ${index}`;
 };
 
+const statusOfStep = (columns: MilestoneColumns, step: string) => { const date = columns.dates.find((item) => item.name === step); return date?.status === undefined ? null : { column: date.status, told: date.told ?? [] }; };
 const dayOfStep = (columns: MilestoneColumns, step: string) => columns.dates.find((date) => date.name === step)?.day ?? null;
 
 /** The plan for the picked step columns, and the case column picked. */
@@ -930,6 +941,7 @@ export function milestonePlan(names: readonly string[], columns: MilestoneColumn
   const texts = noted ? { textName: freeName([...names.filter((name) => !ordered.includes(name)), stepName, timeName], ["Entry text", "Step text"]) } : {};
   return { caseColumn, steps: ordered, dayFirst: columns.dayFirst, stepName, timeName, names: stepNames(ordered, pairs), ...own, ...starts, ...texts,
     ...(columns.dates.some((date) => date.said && ordered.includes(date.name)) ? { said: ordered.filter((step) => columns.dates.some((date) => date.said && date.name === step)) } : {}),
+    ...(ordered.some((step) => statusOfStep(columns, step)) ? { status: ordered.map((step) => statusOfStep(columns, step)) } : {}),
     ...(ordered.some((step) => dayOfStep(columns, step)) ? { days: ordered.map((step) => dayOfStep(columns, step)) } : {}),
     ...(columns.dates.some((date) => date.days && ordered.includes(date.name)) ? { dayOnly: ordered.filter((step) => columns.dates.some((date) => date.days && date.name === step)) } : {}),
     ...(columns.dates.some((date) => date.far && ordered.includes(date.name)) ? { far: ordered.filter((step) => columns.dates.some((date) => date.far && date.name === step)) } : {}),
@@ -947,6 +959,8 @@ interface PlainRowPlan {
   by: readonly number[] | null; other: number; starts: boolean; texts: boolean; place: readonly number[]; dayOnly: ReadonlySet<number>; dayFirst: boolean;
   /** The steps' names as cells. */
   names: readonly string[];
+  /** Round OX: the step's name in the row at hand, where a status names it; null where that is no step of its own. */
+  statusOf: ReadonlyMap<number, (status: string) => string | null>; statusAt: ReadonlyMap<number, number>;
   dateIn: (value: string, column: number) => string;
 }
 /** A row read by `plainRows`: `write` adds its lines, only those `first` lets through where it is given. */
@@ -958,7 +972,7 @@ interface PlainRow { cell(column: number): string; write(lines: string[], first:
  * twenty cells and put together again. Null for any other row; the same lines to the last character.
  */
 function plainRows(delimiter: string, plan: PlainRowPlan): (record: string) => PlainRow | null {
-  const { width, steps, startOf, names, place } = plan, ends = new Int32Array(width);
+  const { width, steps, startOf, names, place, statusOf, statusAt } = plan, ends = new Int32Array(width);
   // Columns that stand side by side are copied together.
   const runs: { from: number; to: number }[] = [];
   for (const column of plan.kept) { const last = runs[runs.length - 1]; if (last && last.to === column - 1) last.to = column; else runs.push({ from: column, to: column }); }
@@ -974,7 +988,8 @@ function plainRows(delimiter: string, plan: PlainRowPlan): (record: string) => P
       for (const at of found) {
         const order = orders[at], text = texts[at], start = starts[at];
         if (first && !first(order, text, start)) continue;
-        let line = rest + names[order] + delimiter + text;
+        const status = statusAt.get(order);
+        let line = rest + (status === undefined ? names[order] : statusOf.get(order)!(cellAt(status))) + delimiter + text;
         if (plan.starts) line += delimiter + start;
         if (plan.by) {
           const from = plan.by[order], column = from >= 0 ? from : plan.other;
@@ -996,7 +1011,7 @@ function plainRows(delimiter: string, plan: PlainRowPlan): (record: string) => P
     found.length = 0;
     let read = true, days = 0;
     for (let at = 0; at < orders.length; at++) {
-      const order = orders[at], begun = startOf.get(order), raw = cellAt(steps[order]);
+      const order = orders[at], begun = startOf.get(order), status = statusAt.get(order), raw = status !== undefined && statusOf.get(order)!(cellAt(status)) === null ? "" : cellAt(steps[order]);
       let text = raw, time = fullTime(raw, plan.dayFirst), start = "";
       if (Number.isNaN(time)) {
         text = raw && plan.dateIn(raw, steps[order]);
@@ -1073,13 +1088,19 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const lines = [[...kept.map((index) => header[index]), ...(plan.caseName ? [plan.caseName] : []), plan.stepName, plan.timeName, ...(plan.startName ? [plan.startName] : []), ...(byAt ? [plan.resourceName!] : []), ...(plan.textName ? [plan.textName] : [])].map((value) => cell(value, delimiter)).join(delimiter)];
   const named = plan.names ?? plan.steps, dayOnly = new Set(plan.dayOnly?.map((name) => plan.steps.indexOf(name)));
   // Round LM-C131: the day a case was created on goes before the steps of that day, also from the last column.
-  const place = plan.steps.map((name, order) => dayOnly.has(order) && FIRST_NAME.test(nameWords(name).join(" ")) ? order - plan.steps.length : order);
+  // Round OX: and the status a row has now after them.
+  const place = plan.steps.map((name, order) => plan.status?.[order] ? order + plan.steps.length : dayOnly.has(order) && FIRST_NAME.test(nameWords(name).join(" ")) ? order - plan.steps.length : order);
+  const statusAt = new Map((plan.status ?? []).flatMap((status, order) => status ? [[order, header.indexOf(status.column)] as const] : []));
+  const statusOf = new Map([...statusAt.keys()].map((order) => {
+    const told = new Set(plan.status![order]!.told);
+    return [order, (value: string) => { const status = value.trim(); return !status || told.has(status) ? null : cell(status, delimiter); }] as const;
+  }));
   const said = new Set(plan.said?.map((name) => plan.steps.indexOf(name)));
   const farAt = new Set(plan.far?.map((name) => header.indexOf(name)));
   const dateIn = (value: string | undefined, column: number) => { const text = (value ?? "").trim(); return NO_VALUE.test(text) || text && !farAt.has(column) && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? (/^1\d{12}$/.test(text) ? anyUnixTimeText(text) ?? text : text); };
   const plainLines = plan.ownRows || caseDayAt >= 0 || dayAt || header.length < 2 || header.some((name, at) => header.indexOf(name) !== at) ? null
     : plainRows(delimiter, { width: header.length, kept, steps: stepAt, startOf, startOrders, by: byAt, other: otherAt, starts: !!plan.startName, texts: !!plan.textName, place, dayOnly, dayFirst: plan.dayFirst,
-      names: named.map((name) => cell(name, delimiter)), dateIn });
+      names: named.map((name) => cell(name, delimiter)), statusOf, statusAt, dateIn });
   for (let index = 1; index < records.length; index += 1) {
     const plainRow = plainLines?.(records[index]);
     if (plainRow) {
@@ -1134,7 +1155,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
       });
     }
     const filled = stepAt.flatMap((column, order): Array<{ order: number; text: string; note?: DatedNote; start?: string }> => {
-      if (startOrders.has(order)) return [];
+      if (startOrders.has(order) || statusAt.has(order) && statusOf.get(order)!(values[statusAt.get(order)!] ?? "") === null) return [];
       const text = dateIn(values[column], column);
       const begun = startOf.get(order);
       if (begun !== undefined) {
@@ -1175,7 +1196,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
       // Round LM-C60: who did the step, from its own column ("opened_by"); a step without one, the resource picked.
       const from = byAt ? byAt[item.order] : -1;
       const who = !byAt ? null : from >= 0 && from === stepAt[item.order] ? item.note?.who ?? "" : (values[from >= 0 ? from : otherAt] ?? "").trim();
-      lines.push(`${rest}${kept.length ? delimiter : ""}${cell(item.note?.text && said.has(item.order) ? item.note.text : named[item.order], delimiter)}${delimiter}${cell(item.text, delimiter)}${plan.startName ? `${delimiter}${cell(item.start ?? "", delimiter)}` : ""}${who === null ? "" : `${delimiter}${cell(who, delimiter)}`}${plan.textName ? `${delimiter}${cell(item.note?.text ?? "", delimiter)}` : ""}`);
+      lines.push(`${rest}${kept.length ? delimiter : ""}${statusAt.has(item.order) ? statusOf.get(item.order)!(values[statusAt.get(item.order)!] ?? "") : cell(item.note?.text && said.has(item.order) ? item.note.text : named[item.order], delimiter)}${delimiter}${cell(item.text, delimiter)}${plan.startName ? `${delimiter}${cell(item.start ?? "", delimiter)}` : ""}${who === null ? "" : `${delimiter}${cell(who, delimiter)}`}${plan.textName ? `${delimiter}${cell(item.note?.text ?? "", delimiter)}` : ""}`);
     }
   }
   return lines.join("\n") + "\n";
@@ -1290,7 +1311,8 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   rowsAreCases = false): string {
   const quoted = (items: readonly string[]) => items.map((name) => `“${name}”`).join(", ");
   const units = stepUnits(steps, apart);
-  const listed = units.map((unit) => unit.start ? `“${unit.name}” from “${unit.start}” to “${unit.column}”` : unit.name === unit.column ? `“${unit.name}”` : `“${unit.name}” from “${unit.column}”`).join(", ");
+  const statusOf = (step: string) => columns.dates.find((date) => date.name === step)?.status;
+  const listed = units.map((unit) => statusOf(unit.column) ? `each “${statusOf(unit.column)}” from “${unit.column}”` : unit.start ? `“${unit.name}” from “${unit.start}” to “${unit.column}”` : unit.name === unit.column ? `“${unit.name}”` : `“${unit.name}” from “${unit.column}”`).join(", ");
   const dateOf = (step: string) => columns.dates.find((date) => date.name === step);
   const saying = steps.filter((step) => dateOf(step)?.said), noted = steps.filter((step) => dateOf(step)?.notes && !dateOf(step)?.work && !dateOf(step)?.said), worked = steps.filter((step) => dateOf(step)?.work);
   const own = units.map((unit) => { const by = stepBy[unit.column]; return !by ? "" : by === unit.column ? `each “${unit.name}” by its author` : `“${unit.name}” by “${by}”`; }).filter(Boolean);

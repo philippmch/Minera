@@ -777,7 +777,7 @@ const valueOf = ({ column, row }: { column: { entry: AttributeBreakdown }; row: 
 export const labelOf = (item: { column: { entry: AttributeBreakdown }; row: number }) => `${item.column.entry.key} ${valueOf(item)}`;
 
 /** "; also with “Enterprise” (66%) and “Public” (61%)", or nothing. */
-export const furtherValues = ({ more = [] }: OutcomeStandOut): string => more.map(({ label, held, cases }, at) => `${at === 0 ? `; also ${label.startsWith("in ") ? "" : "with "}` : at === more.length - 1 ? " and " : ", "}${label.replace(/^of /, "")} (${shareText(held, cases)})`).join("");
+export const furtherValues = ({ more = [] }: { more?: readonly { label: string; cases: number; held: number }[] }): string => more.map(({ label, held, cases }, at) => `${at === 0 ? `; also ${label.startsWith("in ") ? "" : "with "}` : at === more.length - 1 ? " and " : ", "}${label.replace(/^of /, "")} (${shareText(held, cases)})`).join("");
 
 /** The error of a difference of two shares, squared; a share of none or all is as unsure as one case would make it. */
 const errorOf = ({ cases, held, others, othersHeld }: OutcomeShares): number => [[held, cases], [othersHeld, others]].reduce((sum, [does, of]) => { const share = (does + 0.5) / (of + 1); return sum + share * (1 - share) / of; }, 0);
@@ -785,7 +785,7 @@ const errorOf = ({ cases, held, others, othersHeld }: OutcomeShares): number => 
 /** "; and 17% go through “Withdrawn”, 6% of the others", or nothing. */
 export const furtherStep = ({ further, cases, others }: OutcomeStandOut, activities: readonly string[]): string => further ? `; and ${shareOfCases(further.held, cases)} ${comesTo(activities, further)}, ${shareOfCases(further.othersHeld, others)} of the others` : "";
 /** "Above all with Trade “Plumbing”: 34%, the others there 9%. Elsewhere 10% and 9%.", or nothing. */
-export const whereWords = ({ within }: OutcomeStandOut): string => within ? within.by !== undefined ? `Above all ${within.label}: ${shareText(within.there.held, within.there.cases)}; elsewhere ${shareText(within.elsewhere.held, within.elsewhere.cases)}.` : `Above all with ${within.label}: ${shareText(within.there.held, within.there.cases)}, the others there ${shareText(within.there.othersHeld, within.there.others)}; elsewhere ${bothWays(shareText(within.elsewhere.held, within.elsewhere.cases), shareText(within.elsewhere.othersHeld, within.elsewhere.others))}.` : "";
+export const whereWords = ({ within }: Pick<OutcomeStandOut, "within">): string => within ? within.by !== undefined ? `Above all ${within.label}: ${shareText(within.there.held, within.there.cases)}; elsewhere ${shareText(within.elsewhere.held, within.elsewhere.cases)}.` : `Above all with ${within.label}: ${shareText(within.there.held, within.there.cases)}, the others there ${shareText(within.there.othersHeld, within.there.others)}; elsewhere ${bothWays(shareText(within.elsewhere.held, within.elsewhere.cases), shareText(within.elsewhere.othersHeld, within.elsewhere.others))}.` : "";
 
 /** Round LM-C213: "100% of the cases with Zahlart “Lastschrift” do “Zahlung eingegangen” before “1. Mahnung”" was of the 12% that are reminded at all: where many have not both steps it says of which it is told. */
 const MOST_HAVE_BOTH = 0.8;
@@ -796,9 +796,9 @@ export const outcomeSteps = (item: OutcomeStandOut, activities: readonly string[
 /** "go through “Hired”"; "do “Order sent” before “Approved”". */
 export const outcomeDeed = (item: OutcomeStandOut, activities: readonly string[]) => someHaveBoth(item) ? `do “${activities[item.step]}” first` : item.after ? `go on to ${outcomeSteps(item, activities)}` : item.before === undefined ? comesTo(activities, item) : `do “${activities[item.step]}” before “${activities[item.before]}”`;
 /** "24% go through “Hired”", and "6%" of the others. */
-export const outcomeShares = (item: OutcomeStandOut, starts = false): readonly [string, string] => { const { held, cases, othersHeld, others } = outcomeCounts(item); return [shareOfCases(held, cases, starts), shareOfCases(othersHeld, others)]; };
+export const outcomeShares = (item: OutcomeShares & Pick<OutcomeStandOut, "after">, starts = false): readonly [string, string] => { const { held, cases, othersHeld, others } = outcomeCounts(item); return [shareOfCases(held, cases, starts), shareOfCases(othersHeld, others)]; };
 /** Round LM-C145: the cases it is told of: those that come to the step they part after, or all. */
-export const outcomeCounts = (item: OutcomeStandOut): OutcomeShares => item.after ?? item;
+export const outcomeCounts = (item: OutcomeShares & Pick<OutcomeStandOut, "after">): OutcomeShares => item.after ?? item;
 /** " that come to “payment_failed”" behind "60% of the 268 cases", or nothing. */
 export const outcomeAmong = (item: OutcomeStandOut, activities: readonly string[]): string => someHaveBoth(item) ? ` that go through both “${activities[item.step]}” and “${activities[item.before!]}”` : item.after ? ` that come to “${activities[item.after.step]}”` : "";
 const beforeLimit = ({ was }: NonNullable<OutcomeStandOut["moved"]>) => was === null ? "no case did" : `the limit was ${was}`;

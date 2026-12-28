@@ -3,6 +3,7 @@
 // "Since October cases take a day longer" is where the search begins, not where it ends: it is one team's, one product's
 // or one customer's, and where that part is small the log as a whole shows nothing at all. Each part of the log is looked
 // at by itself here, beside all the other cases in the same time: what slowed them all down is no part's own.
+import { BEFORE, SINCE, spanHoldsSlices, type SideOf } from "./as-soon";
 import { handsText, type NewHands } from "./change-hands";
 import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
 import { partGroupingSlices, type CaseGroup } from "./case-groups";
@@ -54,7 +55,7 @@ const STILL = 0.25;
 interface Sums { timed: number[]; sums: number[]; squares: number[]; still: number[]; all: number[]; }
 
 /** The parts of the log whose cases take longer or shorter since some period while the others do not, the clearest first. */
-export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "running">, all: readonly LogPart[], { periods, of, seconds, recent }: CasePeriods): Slices<PartChange[]> {
+export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table" | "running"> & Partial<Pick<LogCases, "end">>, all: readonly LogPart[], { periods, of, seconds, recent, measure, ended }: CasePeriods): Slices<PartChange[]> {
   const size = table.ids.length, told = new Uint8Array(size), every = new Uint8Array(size), empty = (): Sums => ({ timed: periods.map(() => 0), sums: periods.map(() => 0), squares: periods.map(() => 0), still: periods.map(() => 0), all: periods.map(() => 0) });
   function* tally(members: Int32Array | null, out: Uint8Array): Slices<Sums> {
     const to = empty();
@@ -114,8 +115,24 @@ export function* partChangeSlices({ table, running }: Pick<LogCases, "table" | "
     const ownAll = found.length ? yield* tally(part.cases, every) : own, restAll = found.length ? without(whole, ownAll) : rest, counted = found.length ? usableOf(ownAll, restAll) : usable;
     const figures = held(ownAll, restAll, counted, start), [before, since] = figures.cases;
     if (found.length && !(Math.sign(figures.gap) === Math.sign(gap) && Math.sign(gap) * figures.beside < 0.75 * Math.abs(figures.gap) && figures.weight >= ERRORS && Math.abs(figures.gap) >= Math.max(Math.min(60, 0.2 * figures.mean[0]), 0.1 * figures.mean[0]) && meansDiffer(figures.sums[0], figures.squares[0], before, figures.sums[1], figures.squares[1], since, ERRORS))) return null;
+    // Round OX: nor of cases that are quicker only as the slow ones are not over yet.
+    if (figures.gap < 0 && measure && !(yield* quickerBy(figures.gap, part, counted, start, measure))) return null;
     const row = periods.map((period, at) => ({ name: period.name.short, cases: ownAll.timed[at], mean: ownAll.timed[at] ? ownAll.sums[at] / ownAll.timed[at] : NaN, usable: counted.includes(at) }));
     return { group: part.group, since: periods[start].name, from: periods[start].from ?? "", cases: figures.cases, mean: figures.mean, others: figures.others.mean, periods: row, at: start, ...(part.by === "step" ? { ofStep: true as const } : {}) };
+  }
+
+  /** Whether a part's cases take less since period `start` when those before it are read no further either (as-soon.ts). */
+  function* quickerBy(gap: number, { by, group: { id, given }, cases }: LogPart, counted: readonly number[], start: number, measure: SpanMeasure): Slices<boolean> {
+    const own = new Uint8Array(size), side = new Int8Array(periods.length).fill(-1), sideOf: SideOf = (index) => own[index] && of[index] >= 0 ? side[of[index]] : -1;
+    for (const index of cases) own[index] = 1;
+    for (const at of counted) side[at] = at >= start ? SINCE : BEFORE;
+    const step = by === "step" && given !== undefined ? given : null, times = id.startsWith("again:") ? 2 : 1;
+    return yield* spanHoldsSlices(gap, table, sideOf, end, measure, step === null && !ended ? undefined : (index, { offsets, steps }, cut) => {
+      if (ended && cut) return false;
+      let done = 0;
+      if (step !== null) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) done++;
+      return step === null || done >= times;
+    });
   }
 
   /**

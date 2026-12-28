@@ -17502,6 +17502,47 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OX, the hundred-twenty-second usability round: a file made before all its cases were over no longer says that cases have become quicker; columns that only say how far a case has come are no causes; what came of the cases is told where a column says it; and the number of a site is no amount
+(big logs/speed/memory line, on LM-C244). Frontend only.
+
+More public datasets made up after their columns (`gen_ox.py`): New York housing violations, a hospital's orders (POE), a wiki's page histories, consumer complaints, labor certifications (PERM), patents, course clicks, hard drives; and OW's permits, contracts, trial, claims, transfers and hotel again.
+
+| "In short" and the picker | before | now |
+|---|---|---|
+| housing violations | "Since Q2 2023 cases with Class “A” take 42.7 days less" (wrong: the later ones that take long are still open); "Cases with ViolationStatus “Close” take longer" | neither; the day a violation was closed is a step (`csv-status-dates.ts`) |
+| 40 logs without any change (`nullox.ts`) | 48 lines about changes, in 28 of them | 4, in 4 |
+| 40 logs where class A really became twice as quick | told in 31, partly by the same mistake | told in 20 |
+| permits | "Current Status" and such as causes | "Since Q2 2025 9% of the cases with … “Mission” have Current Status “filed”, 2% before" |
+| complaints; PERM | not told | "14% of the cases with … “Norda Bank” have Timely response? “No”", under 1% of the others; 28% of GLOBEX's are Denied, 4% of the others |
+| clinical trial | not told | "Cases with Site “114” typically wait 6.3 days …", the others 1.6 |
+| hospital's orders; wiki | what was done to the order as the step; the edit before as the case | what was ordered, and who gave it; the page |
+
+In Chrome with the real server, four cores, one after the other, "before" is OW's page; cases shown / all of "In short":
+
+| | before | now |
+|---|---|---|
+| housing (400,000 cases, now with the closing step in addition) | 18.0 s / 28.2 s | 18.4 s / 30.3 s |
+| permits (1.04 million events) | 12.7 s / 22.8 s | 12.4 s / 22.5 s |
+| contracts | 10.8 s / 21.0 s | 11.0 s / 20.3 s |
+| complaints | 9.7 s / 15.6 s | 10.3 s / 15.8 s |
+| trial | 2.8 s / 4.8 s | 2.7 s / 5.1 s |
+| PERM | 7.7 s / 11.7 s | 7.0 s / 11.0 s |
+
+Single runs, so differences below about half a second mean nothing. This round is about what is said, not about speed. Contracts' stop of 1.4 s did not come again with either page (270 ms at most).
+
+**New.**
+- *As soon after they began* (`as-soon.ts`): a change since a month is only told where it also holds when each case from before is cut to the follow-up time of a case since then, as if the file had been made as soon after it. Asked of durations, waits, shares, steps gone on to and parts (`part-changes.ts`, `share-changes.ts`, `onward-changes.ts`, `value-changes.ts`, `group-overview.ts`), and only for changes the end of a file can bring about. `STILL_THERE` (a third of the change) and `ERRORS` (3) were tried looser on 60 logs: hardly more real changes, more wrong ones.
+- *Columns that say how far a case has come* (`tellsHowFarSlices`, `howFar` in `attribute-breakdown.ts`): "ViolationStatus" is no cause and no part of a change. *Columns that count on* (`counts-on.ts`): "FILL NUMBER 2", modification numbers, visits; counted from 10 or less on by ones or tens, so article numbers are not.
+- *What came of the cases* (`said-outcomes.ts`, finding job `said`): whose cases have an outcome a column names, where no step says it. Up to two lines in "In short", a list "What came of the cases" in the report.
+- *Numbers of places* (`NUMBERED_PLACE` in `measures.ts`): site, agent, store, branch, machine. *A wait three times as long* is told where nothing else is said of what cases differ by (`farthest` in `report.ts`). A change of a wait must concern 0.1% of the cases.
+
+Checked: tsc, vitest 15,208 of 15,208 together with LM-C244. No C++ changed since OW, so no ctest or replay.
+
+Next round (OY), biggest first: a real change near the end of a file is told less often than it could be (20 of 40); combined changes are not told (additions in one district, class C in one borough), nor small gaps (one hotel agent's cancellations, 38% against 33%); a hard drive read each day is a case with a step for each day; the page's own 10 s and more to "In short" on a million events; about 1.4 of 6 s on one thread in `import_csv_event_data_impl`; OV's leads stand.
+
+Tests: `usability-ox.test.ts`, `usability-ox-ends.test.ts`.
+Harness: `round-ox.tgz` (README.ox; `gen_ox.py`, `gen_ow.py` with permits put right, `capx.sh` and `cap4.js` to record a page's answers of any size, `sh.ts` for "In short" without a browser, `nullox.ts` for logs without a change).
+
 Round OW, the hundred-twenty-first usability round: a shop's sales are read by customer, purchases and returns; an audit trail keeps its own actions as steps; contracts keep their award; and big tables are put together on several threads
 (big logs/speed/memory line, on LM-C243). C++ (`csv_event_log_importer.cpp`) and frontend.
 

@@ -31,6 +31,7 @@ import { queueMostWords, queueSentence, type QueueFinding } from "./queue-waits"
 import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
+import { saidOutcomeSentence, type SaidOutcome } from "./said-outcomes";
 import { slowHandsLines, slowOnlyThen, overlap, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
 import { otherNumbersWords } from "./numbers-in-order";
@@ -148,6 +149,8 @@ export interface ReportFindings {
   numbers?: readonly NumberStandOut[];
   /** Round LM-C117: the values whose cases go more or less often through a step, those they end with first. */
   outcomes?: readonly OutcomeStandOut[];
+  /** Round OX: what a column says came of the cases with a value (said-outcomes.ts). */
+  said?: readonly SaidOutcome[];
   /** Round LM-C118: after how long a wait the cases go on otherwise. */
   /** Round LM-C161: what goes with a missing value, and with two things only together. */
   combined?: readonly CombinedCause[];
@@ -662,6 +665,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (first && !leads) tellOutcome(first, ending ? "here" : placed(first));
   if (second) tellOutcome(second, onlyTheirs(second) ? placed(second) : "plain");
   if (third && !ending) tellOutcome(third, "here");
+  // Round OX: one bank answers late seven times as often, which is no step; of each column the clearest.
+  for (const item of (f.said ?? []).filter(({ column }, at, all) => all.findIndex((other) => other.column === column) === at).slice(0, 2)) {
+    const [own, others] = [item.held / item.cases, item.othersHeld / item.others], apart = Math.abs(own - others);
+    tell({ view: "log", kind: apart >= FAR_APART ? "plain" : apart >= MANY_TIMES_GAP && own >= MANY_TIMES * others ? "longer" : "here" }, saidOutcomeSentence(item));
+  }
   tellPairs(pairs.filter(laidOut));
   // Round LM-C138: and whose cases take two steps the other way round.
   // Round LM-C192: that half of the orders for services have their invoice before the goods receipt, and none of the others, was not among the log's first lines.
@@ -709,7 +717,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (besides) tell({ view: "log", kind: "here" }, numberSentence(besides));
   // Round LM-C196: a rule of the process is no news, but where nothing else is told of what cases differ by (58 grants, those of 50,000 or more to the board) it is what there is to say.
   const rule = f.outcomes?.find(({ limit, moved }) => limit && !moved);
-  if (rule && !items.some(({ at }) => at && (at.kind === "news" || at.kind === "longer" || at.kind === "plain" || at.kind === "here"))) tellOutcome(rule, "here");
+  const nothingDiffers = !items.some(({ at }) => at && (at.kind === "news" || at.kind === "longer" || at.kind === "plain" || at.kind === "here"));
+  if (rule && nothingDiffers) tellOutcome(rule, "here");
+  // Round OX: nor that one of a trial's forty sites takes six days to answer a query, the others less than two: little time of all, and all there was to say.
+  const farthest = rule || !nothingDiffers ? undefined : longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => item.median >= MANY_TIMES * item.othersMedian) }, 0, 0);
+  if (farthest) tell({ view: "log", kind: "here" }, ["Cases with ", { b: farthest.label }, ` typically wait ${duration(farthest.median)} ${waitFor(farthest, activityNames)}, the others ${duration(farthest.othersMedian)}.`]);
   // "over 99%" begins a sentence like any other word.
   return items.map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
 }
@@ -876,6 +888,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     const { cases, others: rest } = outcomeCounts(item), names = data.activities.map((activity) => activity.name);
     return [{ b: item.label }, `: ${share} of the ${counted(cases, "case")}${outcomeAmong(item, names)} ${outcomeDeed(item, names)}, ${others} of the ${count(rest)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
   }) });
+  if (f.said?.length) differences.push({ kind: "text", text: ["What came of the cases (those still running are not counted):"] }, { kind: "list", items: f.said.map(saidOutcomeSentence) });
   if (f.combined?.length) differences.push({ kind: "text", text: [`${combinedHead(f.combined)}:`] }, { kind: "list", items: f.combined.map((item) => causeSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.growing?.length) differences.push({ kind: "text", text: ["Ever more cases wait for some steps:"] }, { kind: "list", items: f.growing.map((item) => growingSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });

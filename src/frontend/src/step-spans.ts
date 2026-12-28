@@ -126,8 +126,9 @@ export function pairTimes(table: FlatCases, pairs: readonly StepPair[], measure:
  * Round LM-C107: the times of a case as `walkCaseTimes` gives them, but where steps go on side by side ("CT ordered", the
  * pulse, a lab result, "CT started") the time from the one a step waits for, not the pieces the others cut it into.
  */
-export function* caseTimesWalk(table: FlatCases, measure: SpanMeasure): Slices<(index: number, visit: (from: number | null, to: number, seconds: number) => void) => void> {
-  const pairs = yield* stepPairSlices(table), paired = new Set(pairs.map(({ to }) => to)), spans = pairs.length ? pairTimes(table, pairs, measure) : null;
+/** `like`: the log whose steps that go on side by side count, where `table` is a part of it. */
+export function* caseTimesWalk(table: FlatCases, measure: SpanMeasure, like = table): Slices<(index: number, visit: (from: number | null, to: number, seconds: number) => void) => void> {
+  const pairs = yield* stepPairSlices(like), paired = new Set(pairs.map(({ to }) => to)), spans = pairs.length ? pairTimes(table, pairs, measure) : null;
   return (index, visit) => {
     walkCaseTimes(table, index, measure, (from, to, _shown, own) => { if (from === null || !paired.has(to)) visit(from, to, own); });
     spans?.(index, (pair, seconds) => visit(pairs[pair].from, pairs[pair].to, seconds));

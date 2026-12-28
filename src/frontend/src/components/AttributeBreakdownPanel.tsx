@@ -12,7 +12,7 @@ import {
 import { NO_VALUE_GROUP } from "../case-groups";
 import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, withoutWaitParts, type CombinedCause } from "../combined-causes";
 import { tooManySteps } from "../finding-help";
-import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, reachByValueSlices } from "../log-findings";
+import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, saidSlices, reachByValueSlices } from "../log-findings";
 import { amountPerQuantity, numberLine, numberStandOutTable } from "../numbers-by-value";
 import { sameWords } from "../step-pace";
 import { paceSentence, stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
@@ -21,6 +21,7 @@ import { inSlices, known, SLICED_EVENTS, SlicesStopped, type Slices } from "../s
 import { otherNumbersWords } from "../numbers-in-order";
 import { endedOtherwiseWords } from "../ended-otherwise";
 import { whereLongerWords } from "../where-longer";
+import { saidOutcomeSentence } from "../said-outcomes";
 import { furtherStep, furtherValues, moreOften, movedLimit, newsFirst, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
 import { useAskAhead } from "./useAskAhead";
 import { useSliced } from "./useSliced";
@@ -202,6 +203,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     return { items: yield* longerCaseSlices(asked), steps: yield* longerThroughSlices(asked),
       // Round LM-C117: and what comes of them.
       outcomes: yield* outcomeSlices(asked),
+      // Round OX: and what a column says came of them.
+      said: yield* saidSlices(asked),
       // Round LM-C161: and where a value is missing, or two things come together.
       combined: yield* combinedSlices(asked) };
   }, [asked], false);
@@ -521,6 +524,12 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
               );
             })}
           </ul>
+        </div>
+      )}
+      {slower && slower.said.length > 0 && (
+        <div className="attribute-breakdown-standout attribute-breakdown-said">
+          <p className="filters-hint">What came of the cases{part ? " (among these cases, those still running not counted)" : " (those still running are not counted)"}:</p>
+          <ul>{slower.said.map((item) => <li key={`${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}</li>)}</ul>
         </div>
       )}
       {longer && longer.length > 0 && (

@@ -124,6 +124,21 @@ function whatRan(names: readonly string[], rows: readonly string[][], at: number
   });
 }
 
+/**
+ * Round OX: whether something was entered, changed or taken back ("New", "Change", "D/C" of a hospital's orders) beside what it was
+ * ("order_type": "Medications", "Lab", "Radiology"): 26,000 stays went from "New" to "New" thirty times.
+ */
+const ENTERED = /^(?:new|add(?:ed)?|created?|insert(?:ed)?|changed?|modif(?:y|ied)|updated?|renew(?:ed|al)?|d\/?c|disc?ontinued?|cancel(?:l?ed)?|deleted?|void(?:ed)?|co|h|neu|geändert|storniert)$/i, KIND_OF = /^(.*[^a-z])?(?:type|category|class|kind|art|typ|kategorie)$/;
+function whatWasEntered(names: readonly string[], rows: readonly string[][], at: number, caseIndex: number): string | undefined {
+  const acts = rows.map((row) => (row[at] ?? "").trim()), first = acts.filter((act) => /^(?:new|add(?:ed)?|created?|insert(?:ed)?|neu)$/i.test(act)).length;
+  if (!acts.every((act) => ENTERED.test(act)) || first < rows.length * 0.5) return undefined;
+  const own = changes(rows, at, caseIndex);
+  return names.map((name, index) => {
+    const kinds = new Set(rows.map((row) => (row[index] ?? "").trim())), fits = index !== at && index !== caseIndex && KIND_OF.test(folded(name).trim()) && !kinds.has("") && kinds.size > 2 && kinds.size <= Math.min(40, rows.length * 0.3) && [...kinds].every((kind) => /\p{L}{2}/u.test(kind));
+    return { name, changed: fits ? changes(rows, index, caseIndex) : 0 };
+  }).sort((a, b) => b.changed - a.changed).find(({ changed }) => changed > 2 * own)?.name;
+}
+
 /** The column that tells the steps better than `activity`, which is empty or says what was decided at them; undefined where `activity` will do. */
 export function stepBeside(names: readonly string[], rows: readonly string[][], activity: string | undefined, caseColumn: string | undefined): string | undefined {
   const at = activity === undefined ? -1 : names.indexOf(activity), caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
@@ -138,6 +153,8 @@ export function stepBeside(names: readonly string[], rows: readonly string[][], 
   if (state) return state;
   const came = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? cameOf(names, rows, at, caseIndex) : undefined;
   if (came) return came;
+  const entered = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? whatWasEntered(names, rows, at, caseIndex) : undefined;
+  if (entered) return entered;
   const step = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? movedTo(names, rows, at, caseIndex) : undefined;
   if (step) return step;
   // Round LM-C106: nor is "PASS" of a product's tests or "success" of a job's models a step, beside the station or the model.

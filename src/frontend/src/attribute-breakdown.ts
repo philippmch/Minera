@@ -5,6 +5,8 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
+import { tellsHowFarSlices } from "./as-soon";
+import { countsOn } from "./counts-on";
 import { askedAfterOf, asksCustomer } from "./asked-after";
 import { givenAfter, givenAtTheEnd } from "./given-late";
 import { cellAt, eventsOf, firstOf, leanLog, LeanTrace, stepAt, stepsIn, type LeanCases, eventsIn } from "./lean-cases";
@@ -138,6 +140,8 @@ export interface AttributeBreakdown {
   limits?: readonly StepLimit[];
   /** Round LM-C143: the number at which the share of a step, or the wait for one, jumps, where the column has no limit. */
   jump?: number;
+  /** Round OX: a status that says how far its cases have come ("Open" where the ones with "Close" went on, as-soon.ts): how long they take follows from that. */
+  howFar?: true;
   /** Round LM-C209: its 0 stands for none given (zero-unset.ts): a value by itself after the ranges, and no number among the others. */
   unset?: true;
 }
@@ -152,7 +156,7 @@ export const OWNER_KEY = "Case owner";
 /** An event's value in a column, whoever did it in that of the owners. */
 const cellOf = (event: Trace["events"][number], key: string): string | null | undefined => cellAt(event, key) ?? (key === OWNER_KEY ? event.resource : undefined);
 /** Round LM-C216: a column that says whether a case was in time ("made_sla") is no reason why it took long: it follows from that. */
-const withoutInTime = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter(({ key, distinct }) => !judgedByTime(key) && (distinct > MOST_IN_TIME || !saysInTime(key)));
+const withoutInTime = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter(({ key, distinct, howFar }) => !howFar && !judgedByTime(key) && (distinct > MOST_IN_TIME || !saysInTime(key)));
 /** In time, late, and not yet known: one of more values says something else. */
 const MOST_IN_TIME = 4;
 export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter((entry) => !entry.restates && !onlyOffsets(entry.values.map(({ value }) => value)));
@@ -583,6 +587,8 @@ interface Column {
   echo: boolean;
   /** Round LM-C69: each step always has the same value (its code), or a case's numbers only rise (a row's number). */
   ofStep: boolean;
+  /** Round OX: its values follow one another in every case (counts-on.ts). */
+  countsOn?: boolean;
   /** Round NJ: its values are too many to list: only how many there are, and whether each is a whole number. */
   apart: { distinct: number; whole: boolean } | null;
   /** Its values by the numbers of events, or a text for each case; null where they are read by its name. */
@@ -800,8 +806,8 @@ function countCodes(column: ColumnNumbers["columns"][number], { starts, steps, w
   }
   const values = new Map<string, Tally>();
   texts.forEach((text, place) => values.set(text, { cases: cases[place + 1], events: events[place + 1] }));
-  const ofStep = changing > 0 && (saysStep(codes, steps, width, texts.length, all) || rises(codes, starts, texts));
-  return { ...column, values, cases: held, events: all, varies: changing > 0 && (ofStep || !hardlyChanges(changing, held, cases, begins)), apart: null, ofStep };
+  const ofStep = changing > 0 && (saysStep(codes, steps, width, texts.length, all) || rises(codes, starts, texts)), goesOn = changing > 0 && !ofStep && countsOn(codes, starts, texts);
+  return { ...column, values, cases: held, events: all, varies: changing > 0 && (ofStep || goesOn || !hardlyChanges(changing, held, cases, begins)), apart: null, ofStep, countsOn: goesOn };
 }
 /** Whole numbers that may be days ("20250304"), and how many of a column's have to be. */
 const FIRST_DAY = 19_000_101, LAST_DAY = 20_991_231, DAYS = 0.9;
@@ -1046,10 +1052,12 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
     for (const { events } of traces) { const until = at + events.length; while (at < until && !own[at]) at++; if (at < until) begins[own[at] - 1]++; at = until; }
     return hardlyChanges(changing, cases, Array.from(values.values(), (tally) => tally.cases), begins);
   };
+  let starts: Int32Array | null = null;
+  const startsOf = () => { if (!starts) { starts = new Int32Array(traces.length + 1); traces.forEach(({ events }, index) => { starts![index + 1] = starts![index] + events.length; }); } return starts; };
   return [...caseColumns.values(), ...eventColumns.values()].map((column) => {
-    const { level, key, values, cases, events, varies, echo, byStep, rises, falls, apart } = column, distinct = differentOf(column);
-    const ofStep = varies && (byStep !== null && distinct > 1 && events > 2 * byStep.size && byStep.size === distinct || rises || falls);
-    return { level, key, values, cases, events, varies: varies && (ofStep || apart !== null || !onlySeldom(column)), echo, ofStep, apart: apart && { distinct, whole: apart.whole }, codes: level === "event" ? codes.get(key) ?? null : null, byCase: null };
+    const { level, key, values, cases, events, varies, echo, byStep, rises, falls, apart, codes: own } = column, distinct = differentOf(column);
+    const ofStep = varies && (byStep !== null && distinct > 1 && events > 2 * byStep.size && byStep.size === distinct || rises || falls), goesOn = varies && !ofStep && own !== null && countsOn(own, startsOf(), [...values.keys()]);
+    return { level, key, values, cases, events, varies: varies && (ofStep || goesOn || apart !== null || !onlySeldom(column)), echo, ofStep, countsOn: goesOn, apart: apart && { distinct, whole: apart.whole }, codes: level === "event" ? codes.get(key) ?? null : null, byCase: null };
   });
 }
 
@@ -1092,8 +1100,8 @@ function inNumberOrder(tallies: readonly (readonly [text: string, tally: Tally])
 }
 
 /** Round OV: what is asked of a column once all of them are counted: `texts`: its values, of one with few. */
-interface ColumnFacts { ofStep: boolean; apart: boolean; texts: readonly string[] | null; }
-const factsOf = ({ ofStep, apart, values }: Column): ColumnFacts => ({ ofStep, apart: apart !== null, texts: values.size <= CODES_READ ? [...values.keys()] : null });
+interface ColumnFacts { ofStep: boolean; countsOn: boolean; apart: boolean; texts: readonly string[] | null; }
+const factsOf = ({ ofStep, countsOn = false, apart, values }: Column): ColumnFacts => ({ ofStep, countsOn, apart: apart !== null, texts: values.size <= CODES_READ ? [...values.keys()] : null });
 
 /** The columns' values put in rows, bands and periods, with how long their cases take. */
 function* brokenDownSlices(columns: readonly Column[], given: BreakingDown): Slices<AttributeBreakdown[]> {
@@ -1182,6 +1190,8 @@ function* rowsOfColumns(columns: readonly Column[], { traces, durations, starts,
   return result;
 }
 
+/** Different values up to which a column may be a status. */
+const STATUSES = 20;
 /** What the columns say beside each other: those that say again the step, the case, its path or how long it took, or what another one says; and the order they are shown in. */
 function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<string, ColumnFacts>, traces: readonly Trace[], valueOf: (entry: AttributeBreakdown) => (index: number) => string | null | undefined, spanOf: (index: number) => number): Slices<AttributeBreakdown[]> {
   const size = traces.length, factOf = ({ level, key }: AttributeBreakdown) => facts.get(`${level}:${key}`)!;
@@ -1197,6 +1207,8 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
     if (counted && !counted.restates) counted.restates = "case";
   }
   for (const entry of result) if (!entry.restates && !entry.dates && !entry.list && namesVariants(traces, entry.level, entry.key)) entry.restates = "path";
+  // Round OX: nor does what only counts how far a case got, as a prescription's fill or a trial's visits.
+  for (const entry of result) if (!entry.restates && entry.level === "event" && factOf(entry).countsOn && !saysWay(entry.key)) entry.restates = "step";
   // Round LM-C227: of "GroupID" 103 and "GroupName" Desktop the one with words is told.
   const textsOf = (entry: AttributeBreakdown) => factOf(entry).texts ?? [];
   for (const entry of result) {
@@ -1205,6 +1217,11 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
     const words = result.find((other) => other !== entry && other.level === entry.level && !other.numeric && !other.dates && !other.list && !other.restates && other.values.length > 0
       && other.distinct === entry.distinct && other.cases === entry.cases && other.events === entry.events && holdsWords(textsOf(other)) && sayTheSame(traces, entry.level, entry.key, other.key));
     if (words) { entry.restates = "code"; entry.sameAs = words.key; }
+  }
+  for (const entry of result) if (!entry.restates && !entry.dates && !entry.list && !entry.numeric && (entry.level === "case" || entry.perCase) && entry.distinct > 1 && entry.distinct <= STATUSES && saysOutcome(entry.key)) {
+    const casesOf = new Map<string, number[]>(), value = valueOf(entry);
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const own = value(index); if (!own) continue; const cases = casesOf.get(own); if (cases) cases.push(index); else casesOf.set(own, [index]); } });
+    if (yield* tellsHowFarSlices([...casesOf.values()], (index) => stepsIn(traces[index]))) entry.howFar = true;
   }
   // Round LM-C92: a step's time on hold is part of how long its case took.
   // Round LM-C239: and the waits between its steps are all of it; how often a step was done so far says which way it went.

@@ -7,6 +7,7 @@
 import type { SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountShare, amountFigures, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import { carriedOverSlices } from "./carried-over";
+import { BEFORE, SINCE, spanHoldsSlices } from "./as-soon";
 import { caseSpanSlices, type CaseGroup } from "./case-groups";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, targetShareHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import { AN_END, brokenShare, endedEarly, gapWords, inFull, meansDiffer, reasonsText, sharesApart, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
@@ -15,6 +16,7 @@ import { farApart, farGaps, howFarSlices, type FarApart, type FarCounts } from "
 import { brokenApart, brokenSince, smallShare } from "./broken-rules";
 import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import type { FlatCases } from "./flat-cases";
+import { numbersOf } from "./number-list";
 import { TO_COME } from "./log-parts";
 import { endBoardSentences, endBoardTables, type EndBoard } from "./how-they-end";
 import { hours, type SheetTable } from "./sheet-export";
@@ -138,7 +140,7 @@ const ENDS_SHOWN = 6, ENDS_TOLD = 2;
 const UNFINISHED = 0.1;
 
 /** What the cases are held to and by, for an overview of them. */
-export interface OverviewHeld { running?: Uint8Array | null; /** Round LM-C124: how likely each case goes on after all (`laterCaseSlices`). */ later?: ArrayLike<number> | null; targets?: readonly TargetResult[]; rules?: readonly RuleResult[]; amount?: ChosenAmount | null; /** Round LM-C122: the groups are the steps cases end with. */ byEnd?: boolean; /** Round LM-C165: the only cases looked at. */ only?: (index: number) => boolean; }
+export interface OverviewHeld { running?: Uint8Array | null; /** Round LM-C124: how likely each case goes on after all (`laterCaseSlices`). */ later?: ArrayLike<number> | null; targets?: readonly TargetResult[]; rules?: readonly RuleResult[]; amount?: ChosenAmount | null; /** Round LM-C122: the groups are the steps cases end with. */ byEnd?: boolean; /** Round LM-C165: the only cases looked at. */ only?: (index: number) => boolean; /** Round OX: when the log was made. */ end?: number; }
 
 export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGroup[], measure: SpanMeasure, inOrder: boolean,
   held: OverviewHeld = {}): Slices<GroupOverview | null> {
@@ -256,7 +258,14 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   // the next beside what is left without it.
   const standOut: string[] = [];
   let left = { cases: finishedTimed, sum: finished(sums), squares: finished(squares) };
-  const change = inOrder && !overlap ? findChange(shown, rows, { timed, sums, squares }, ranked) : null, turned = change ? shown.findIndex((group) => group.id === rows[change.row].id) : -1;
+  let change = inOrder && !overlap ? findChange(shown, rows, { timed, sums, squares }, ranked) : null;
+  if (change && change.mean[1] < change.mean[0]) {
+    // Round OX: cases are no quicker where the slow ones are only not over yet.
+    const sides = shown.map((group, place) => { const row = rows.findIndex(({ id }) => id === group.id); return row < 0 || unfinished[place] ? -1 : row < change!.row ? BEFORE : SINCE; }), only = held.only;
+    const side = numbersOf(Int8Array, spans, (seconds, index) => { if (Number.isNaN(seconds)) return -1; const place = shown.findIndex((group) => group.holds(index)); return place < 0 ? -1 : sides[place]; });
+    if (!(yield* spanHoldsSlices(change.mean[1] - change.mean[0], table, (index) => side[index], held.end, measure, only ? (_index, _table, cut) => !cut : undefined))) change = null;
+  }
+  const turned = change ? shown.findIndex((group) => group.id === rows[change.row].id) : -1;
   const waiting = new Set([...shown.keys()].filter((group) => !unfinished[group]));
   // Round LM-C193: groups that share cases (tags) are looked at among the cases in none of those told before: "software takes
   // 20 hours less" was only that few of its cases hold "laptop", the tag that takes longer.
@@ -300,7 +309,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   const far = held.byEnd || !every ? null : yield* howFarSlices(table, still, every + 1, (index, into) => { for (let group = 0; group < every; group++) if (shown[group].holds(index)) into(group); into(every); }, measure);
   // Round LM-C166: of periods too; those of their cases that still run make a period read short, as they do elsewhere.
   const got = (index: number) => still![index] === 0 || inOrder && still![index] === RUNNING;
-  const ended = far ? yield* groupOverviewSlices(table, shown.map((group) => ({ ...group, holds: (index: number) => got(index) && group.holds(index) })), measure, inOrder, { byEnd: true, only: got, ...(inOrder ? { running: still, later: held.later } : {}) }) : null;
+  const ended = far ? yield* groupOverviewSlices(table, shown.map((group) => ({ ...group, holds: (index: number) => got(index) && group.holds(index) })), measure, inOrder, { byEnd: true, only: got, ...(held.end === undefined ? {} : { end: held.end }), ...(inOrder ? { running: still, later: held.later } : {}) }) : null;
   if (far) for (const row of rows) {
     const group = shown.findIndex(({ id }) => id === row.id), all = far.groups[every], own = far.groups[group], less = (a: readonly number[], b: readonly number[]) => a.map((count, step) => count - b[step]), others = { of: less(all.of, own.of), came: less(all.came, own.came), past: less(all.past, own.past), left: less(all.left, own.left), took: [] };
     row.far = { ...own, others, apart: farApart(own, others, sharesApart, every) };

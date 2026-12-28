@@ -47,6 +47,9 @@ export interface CasePeriods {
   seconds: Float64Array;
   /** Round LM-C124: the periods too recent to tell what comes of their cases. */
   recent?: readonly boolean[];
+  /** Round OX: what a case's time is taken by, and whether only the cases that get to an end have one. */
+  measure?: SpanMeasure;
+  ended?: true;
 }
 
 /** The periods (months, weeks, hours...) the cases started in, null where there are too few to tell a change by. */
@@ -70,10 +73,10 @@ function* findPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure, l
   if (periods.length < 4 || size < SMALLEST) return null;
   const of = new Int16Array(size).fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(spans.seconds[index])) of[index] = periods.findIndex((period) => period.holds(index)); });
-  if (!later) return { periods, of, seconds: spans.seconds };
+  if (!later) return { periods, of, seconds: spans.seconds, measure };
   const cases = periods.map(() => 0), coming = periods.map(() => 0);
   for (let index = 0; index < size; index++) if (of[index] >= 0) { cases[of[index]]++; coming[of[index]] += later[index]; }
-  return { periods, of, seconds: spans.seconds, recent: coming.map((sum, at) => sum >= TO_COME * Math.max(1, cases[at])) };
+  return { periods, of, seconds: spans.seconds, measure, recent: coming.map((sum, at) => sum >= TO_COME * Math.max(1, cases[at])) };
 }
 
 /** Some of a log's cases, by their places in it; `by` is the grouping it is a group of ("event:Plant"). */
