@@ -46,10 +46,14 @@ describe("round LM-C249: a step that is left out", () => {
     expect(found(repairs((index, draw) => { const old = index % 3 === 0; return { steps: ended(draw() >= (old ? 0.7 : 0.05), draw, old ? 0.35 : 0.03), kind: old ? "Old pump" : "Pump" }; }))).toEqual([]);
   });
   it("is not where another step is done in its place", () => {
-    expect(found(repairs((_, draw) => { const tested = draw() >= 0.2, steps = ended(tested, draw); return { steps: tested ? steps : [0, 1, 5, ...steps.slice(2)] }; }))).toEqual([]);
+    const told = found(repairs((_, draw) => { const tested = draw() >= 0.2, steps = ended(tested, draw); return { steps: tested ? steps : [0, 1, 5, ...steps.slice(2)] }; }));
+    // Round LM-C263: what is said is what the other step leads to.
+    expect(told.map(({ step, then, extra }) => [NAMES[step], NAMES[then], extra])).toEqual([["Checked by phone", "Order reopened", true]]);
   });
   it("is not where it is done after the next step", () => {
-    expect(found(repairs((_, draw) => { const tested = draw() >= 0.2; return { steps: tested ? ended(true, draw) : [0, 1, 3, 2, ...(draw() < 0.3 ? [4] : [])] }; }))).toEqual([]);
+    const told = found(repairs((_, draw) => { const tested = draw() >= 0.2; return { steps: tested ? ended(true, draw) : [0, 1, 3, 2, ...(draw() < 0.3 ? [4] : [])] }; }));
+    // Round LM-C263: what is said is that those closed before their test are opened again.
+    expect(told.map(({ step, to, then, extra }) => [NAMES[step], NAMES[to], NAMES[then], extra])).toEqual([["Order closed", "Test run", "Order reopened", true]]);
   });
   it("is told by who leaves it out, rather than that the next step comes sooner", () => {
     const { table } = wholly(logCasesSlices(careless(), NAMES)), people = table.people!.names;

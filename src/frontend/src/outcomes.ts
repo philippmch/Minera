@@ -292,6 +292,14 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     const last = lead && found.find((other) => other.column === lead.column && other.row === lead.row && other.step !== lead.step && together(other.step, lead.step) === "same" && firstTwin(table, asked[other.step]) === asked[lead.step]);
     if (lead) { const first = last ?? lead; first.weight = Math.max(first.weight, item.weight * AHEAD); }
   }
+  // Round LM-C263: "76% of the orders for pickup end with “Picked up”, none of the others; and 97% go through “Ready for pickup”" is how the process is laid out;
+  // that a fifth of them are never collected was said nowhere. Of what only these cases come to, what becomes of the fewer of them is told first.
+  for (const item of found) {
+    const { column, row, step, held, cases } = item, never = ({ step, held, cases }: Found) => column.allHeld[step] - held <= NEVER * (column.all - cases);
+    if (!never(item) || 2 * held < cases || !ends.has(asked[step])) continue;
+    const other = found.filter((one) => one.column === column && one.row === row && one !== item && never(one) && 2 * one.held < one.cases && one.held >= FURTHER * one.cases && one.weight < item.weight && instead(one, item)).sort((a, b) => b.weight - a.weight)[0];
+    if (other) other.weight = item.weight * AHEAD;
+  }
   found.sort((a, b) => b.weight - a.weight);
   const further = new Map<Found, Found>(), told: Found[] = [], also = new Map<Found, string[]>(), more = new Map<Found, Found[]>();
   for (const item of found) {
@@ -555,6 +563,18 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     const next = further.get(item), also = next && of(next.step), nextTwin = next && twins.get(asked[next.step]);
     return { key: entry.key, level: entry.level, row, label: `${entry.key} ${bandWords(row.label)}`, step: asked[step], ...all, ...(twin === undefined ? {} : { twin }), ...lastThere(table, asked[step]),
       ...(next && also && !more.has(item) && Math.abs(gap(also)) >= FURTHER ? { further: { step: asked[next.step], ...(nextTwin === undefined ? {} : { twin: nextTwin }), ...lastThere(table, asked[next.step]), held: also.held, othersHeld: also.othersHeld } } : {}) };
+  }
+
+  /** Round LM-C263: whether hardly any case with the value that comes to the one step comes to the other too. */
+  function instead({ column, row, step }: Found, { step: other }: Found): boolean {
+    let own = 0, both = 0;
+    for (let index = 0; index < size; index++) {
+      if (column.of[index] !== row) continue;
+      let one = false, two = false;
+      for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === step) one = true; else if (did[at] === other) two = true;
+      if (one) { own++; if (two) both++; }
+    }
+    return both <= NEVER * own;
   }
 
   /** Whether the cases with a value come to a step more, or less, often only because they end otherwise: of those of either side that do not come to that end about as many do. */

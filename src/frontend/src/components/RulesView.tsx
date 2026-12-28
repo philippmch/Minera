@@ -70,11 +70,11 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
   // Round LM-C249: a step that is left out now and then, and what comes of it, which "In short" tells and links here.
   const lacking = useSliced(function* () {
     if (!log || !cut) return null;
-    const found = yield* skippedStepSlices(log, yield* casePeriodSlices(log.table, clock, calendarSeconds, log.later));
+    const every = yield* skippedStepSlices(log, yield* casePeriodSlices(log.table, clock, calendarSeconds, log.later)), found = every.filter(({ extra }) => !extra);
     const kept = yield* ruleResultSlices(traces, log.table, log.running, found.map(({ step, to }): CaseRule => ({ kind: "before", a: names[step], b: names[to] })), cut);
-    return found.map((item, at) => ({ item, result: kept[at] }));
+    return { found: found.map((item, at) => ({ item, result: kept[at] })), extra: every.filter(({ extra }) => extra) };
   }, [log, traces, names, cut, clock], small, "next");
-  const without = useMemo(() => lacking && results ? lacking.filter(({ result }) => !results.some(({ rule }) => sameRule(rule, result.rule))) : null, [lacking, results]);
+  const without = useMemo(() => lacking && results ? lacking.found.filter(({ result }) => !results.some(({ rule }) => sameRule(rule, result.rule))) : null, [lacking, results]);
   const offered = useMemo(() => suggested && results ? newSuggestions(suggested, results).filter(({ rule }) => !without?.some(({ result }) => sameRule(result.rule, rule))) : null, [suggested, results, without]);
   // Round LM-C192: the order of two steps that the cases with one value take the other way round, which "In short" tells and links here.
   const turned = useSliced(function* () {
@@ -131,6 +131,15 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
       <div className="panel-head"><h2>What comes of leaving a step out</h2></div>
       <p className="filters-hint">Cases without the step go on otherwise than those of the same kind that have it:</p>
       <ul className="rule-list">{without.map(({ item, result }) => offer(result, said(skippedStepSentence(item, names))))}</ul>
+    </section>}
+    {/* Round LM-C263: a step only some cases take, and what it leads to: nothing the others left out, so no rule comes of it. */}
+    {lacking !== null && lacking.extra.length > 0 && <section className="panel rules-panel reveal" aria-label="What steps on the way lead to">
+      <div className="panel-head"><h2>What steps on the way lead to</h2></div>
+      <p className="filters-hint">Cases with a step that only some take go on otherwise than those of the same kind without it:</p>
+      <ul className="rule-list">{lacking.extra.map((item) => { const words = `cases with “${names[item.step]}” before “${names[item.to]}”`; return <li key={`${item.step} ${item.to} ${item.then}`}><div className="rule-row">
+        <p><span>{said(skippedStepSentence(item, names))}</span></p>
+        {onFilterCases && item.ids.length < traces.length && <span className="rule-actions"><button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${words}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => traces[index].case_id), true, words)}>Keep only those {count(item.ids.length)}</button></span>}
+      </div></li>; })}</ul>
     </section>}
     <section className="panel rules-panel reveal" aria-label="Rules most cases keep">
       <div className="panel-head"><h2>What most cases keep already</h2>

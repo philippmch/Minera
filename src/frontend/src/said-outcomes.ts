@@ -5,7 +5,8 @@
 // applications refused, was nowhere: what comes of whom was told of the steps cases go through. Here each such value is
 // asked for as if it were the step its cases end with (outcomes.ts), but for the most common one, which is only the rest.
 import { saysNothing, tellingColumns, type AttributeBreakdown } from "./attribute-breakdown";
-import { cameOfCases, givesOpinion, saysBilled, saysInTime, saysOutcome, verdicts } from "./case-columns";
+import { cameOfCases, givesOpinion, isVerdict, NOT_DONE, saysBilled, saysInTime, saysOutcome, verdicts, WENT_WRONG } from "./case-columns";
+import { saysOver } from "./said-over";
 import { givenNoSooner } from "./given-late";
 import { RUNNING } from "./case-target";
 import { columnGrouping } from "./case-groups";
@@ -37,7 +38,17 @@ const A_PLACE = /(^|[^a-z])(state|stato|estado)([^a-z]|$)/i;
 const SETTLED = /(^|[^\p{L}])(paid|payments?|balance|outstanding|due|refunds?|refunded|bezahlt|zahlungen|offen(er)?|saldo|payé|pagado|pagato)([^\p{L}]|$)/iu;
 const settled = ({ key, numeric }: AttributeBreakdown): boolean => Boolean(numeric) && SETTLED.test(key.replaceAll("_", " "));
 
-const holdsOutcome = (entry: AttributeBreakdown, size: number): boolean => (entry.level === "case" || Boolean(entry.perCase)) && !entry.howFar && !entry.restates && !entry.dates && !entry.list && !entry.numeric
+/**
+ * Round LM-C263: a status that says how far a case has come ("Open" of those that stand where the others went on) says nothing of what came of
+ * it, but its last words do: "Did not attend" stands at the appointment, too, and nothing more will come.
+ */
+const NEVER_CAME = /(?<!\p{L})(?:(?:did|does|was|were|has|have)(?: not|n['’]?t) (?:attend|show|come|appear|arrive|turn|collect|pick|deliver|respond|answer|reach|sell|sold|met|accept|approve)\p{L}*|not (?:attended|collected|delivered|accepted|approved|sold|reached|admitted)|no[ -]?shows?|dna|nicht (?:erschienen|gekommen|abgeholt|angetreten)|non presente?|absente?|no (?:asistio|asistió|presentado)|non presentat[oa]|niet verschenen|nie (?:stawil|stawił)\p{L}*|expired|abgelaufen)(?!\p{L})/iu;
+const lastWord = (value: string): boolean => !NOT_DONE.test(value.trim()) && (saysOver(value) || WENT_WRONG.test(value) || NEVER_CAME.test(value) || isVerdict(value));
+
+/** Whether a value says that a case came to nothing ("Did not attend", "Rejected"), which is told sooner than another end. */
+export const cameToNothing = (value: string): boolean => WENT_WRONG.test(value) || NEVER_CAME.test(value);
+
+const holdsOutcome = (entry: AttributeBreakdown, size: number): boolean => (entry.level === "case" || Boolean(entry.perCase)) && !entry.restates && !entry.dates && !entry.list && !entry.numeric
   && entry.distinct > 1 && entry.distinct <= MOST_VALUES && entry.cases >= GIVEN * size && (saysOutcome(entry.key) || verdicts(entry.values)) && !givesOpinion(entry.key, entry.cases, size) && !saysBilled(entry.key) && !A_PLACE.test(entry.key);
 
 /** Round OZ: how many cases have each value of the column that says what came of them, the most common first. */
@@ -47,7 +58,8 @@ export interface CameOut { column: string; cases: number; values: { label: strin
  * them, and not that 65% are paid and 11% dismissed.
  */
 export function cameOut(breakdowns: readonly AttributeBreakdown[], size: number): CameOut | null {
-  const entry = breakdowns.filter((entry) => holdsOutcome(entry, size)).sort((a, b) => b.cases - a.cases)[0];
+  // Where a status says how far a case has come, too, all but the most common value must be a last word.
+  const entry = breakdowns.filter((entry) => holdsOutcome(entry, size) && (!entry.howFar || [...entry.values].sort((a, b) => b.cases - a.cases).every(({ value }, at) => (at ? lastWord(value) : !NOT_DONE.test(value.trim()))))).sort((a, b) => b.cases - a.cases)[0];
   return entry ? { column: entry.key, cases: entry.cases, values: entry.values.filter(({ value }) => !saysNothing(value)).map(({ label, cases }) => ({ label, cases })).sort((a, b) => b.cases - a.cases) } : null;
 }
 
@@ -65,7 +77,7 @@ export function* saidOutcomeSlices(traces: readonly Trace[], cases: Pick<LogCase
     const usual = held.indexOf(Math.max(...held)), through = rows.map(() => new Int32Array(width)), all = new Int32Array(width), seen = new Int32Array(width).fill(-1);
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (has[index] >= 0) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index) { seen[steps[at]] = index; all[steps[at]]++; through[has[index]][steps[at]]++; } });
     const saidByStep = (row: number) => through[row].some((own, step) => own >= GO_THERE * held[row] && all[step] - own <= HARDLY * (over - held[row]));
-    const asked = rows.map((_, row) => row).filter((row) => row !== usual && held[row] >= HOLDERS && !saysNothing(rows[row].value) && !saidByStep(row));
+    const asked = rows.map((_, row) => row).filter((row) => row !== usual && held[row] >= HOLDERS && !saysNothing(rows[row].value) && !saidByStep(row) && (!entry.howFar || lastWord(rows[row].value)));
     if (!asked.length) continue;
     // Each case as its first step and what came of it, a step the log does not have.
     const place = new Int32Array(rows.length).fill(-1), until = new Int32Array(size + 1), own = new Int32Array(2 * size), when = new Float64Array(2 * size);

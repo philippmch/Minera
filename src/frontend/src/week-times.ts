@@ -344,6 +344,13 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   // The longest of each: waits and work, with everybody, with one and with one value of a column.
   const longest = [false, true].flatMap((work) => [false, true].flatMap((one) => often.filter(({ from, who }) => from < 0 === work && who >= 0 === one).slice(0, MOST_WAITS)));
   const ofAll = longest.filter(({ who }) => who < 0);
+  // Round LM-C263: one doctor's patients sit an hour and more in the afternoons, the others' a quarter of an hour: minutes beside weeks between
+  // referral and visit, and none of the twenty longest. Of each wait whoever's is longest is asked about as well.
+  longest.push(...ofAll.flatMap((all) => {
+    if (longest.some(({ from, step, who }) => who >= 0 && from === all.from && step === all.step)) return [];
+    const typical = ({ count, all: total }: Spent) => (total / count) / Math.max(1, (all.all - total) / (all.count - count));
+    return often.filter((one) => one.who >= 0 && one.from === all.from && one.step === all.step && all.count - one.count >= FEWEST && typical(one) >= TAKE_MORE).sort((one, other) => typical(other) - typical(one)).slice(0, 1);
+  }));
   if (valued.length) longest.push(...yield* ofEachValue(ofAll));
   if (staff > 1) longest.push(...yield* ofEachSender(ofAll.filter(({ from }) => from >= 0)));
   if (marked.length) longest.push(...yield* ofEachMark(ofAll));

@@ -100,6 +100,7 @@ export const cutShort = (key: string, value: string, took: number, others: numbe
 
 /** Round OZ: how something ended, in the words exports have for it: "Dismissed", "Paid", "Abgelehnt", "Partially paid", "Not guilty". */
 const VERDICT = /^(?:(?:not|partly|partially|fully|auto|teilweise|voll|nicht)[ -]?)?(?:dismissed|paid|unpaid|settled|refunded|reimbursed|written off|approved|accepted|granted|denied|rejected|refused|declined|cancell?ed|withdrawn|abandoned|voided|upheld|overturned|guilty|liable|convicted|acquitted|passed|failed|success|successful|succeeded|failure|unsuccessful|timed out|won|lost|hired|bezahlt|beglichen|genehmigt|bewilligt|angenommen|abgelehnt|zurückgezogen|storniert|eingestellt|bestanden|durchgefallen|gewonnen|verloren|payée?|acceptée?|refusée?|annulée?|pagado|pagada|aprobad[oa]|rechazad[oa]|cancelad[oa]|pagat[oa]|approvat[oa]|respint[oa]|annullat[oa]|betaald|goedgekeurd|afgewezen|geannuleerd)$/iu;
+export const isVerdict = (value: string): boolean => VERDICT.test(value.trim());
 /** Values of a column that says what came of the cases at most, and how many of them must do so. */
 const MOST_VERDICTS = 12, VERDICTS = 2;
 /** Round OZ: whether a column's values say what came of the cases, whatever it is called: a city's parking tickets are "Paid", "Notice" or "Dismissed" in a "ticket_queue". */
