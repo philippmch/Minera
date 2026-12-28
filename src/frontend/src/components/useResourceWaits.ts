@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { logDateOnly } from "../attribute-breakdown";
+import { noProcess } from "../booked-hours";
 import { dataClock } from "../log-clock";
 import { shownLogName } from "../opened-log-file";
 import { logCasesSlices } from "../over-time";
@@ -18,7 +19,7 @@ export function useResourceWaits(data: MineraExport, traces: readonly Trace[], n
   const clock = useMemo(() => dataClock(data, traces), [data, traces]), schedule = useMemo(() => workingSchedule(working, clock), [working, clock]), measure = schedule?.measure ?? calendarSeconds;
   const dateOnly = useMemo(() => traces.length > 0 && logDateOnly(traces, clock), [traces, clock]);
   const { apart, systems } = useMemo(() => { const all = (data.resources?.resources ?? []).map((resource) => resource.name), systems = systemsAmong(all, marks).map(plainName); return { systems, apart: [...systems, ...outsideAmong(all, marks).map(plainName)] }; }, [data.resources, marks]);
-  const waits = useSliced(function* () { return traces.length && data.resources?.resources.length ? { value: yield* resourceWaitSlices(yield* logCasesSlices(traces, names, logEnd), measure, apart, systems) } : null; }, [traces, names, measure, apart, systems, logEnd], !(data.event_count >= SLICED_EVENTS));
+  const waits = useSliced(function* () { return traces.length && data.resources?.resources.length && !noProcess(traces) ? { value: yield* resourceWaitSlices(yield* logCasesSlices(traces, names, logEnd), measure, apart, systems) } : null; }, [traces, names, measure, apart, systems, logEnd], !(data.event_count >= SLICED_EVENTS));
   const slow = Boolean(waits?.value?.slow.length);
   const week = useSliced(function* () { return slow ? yield* weekTimeSlices(yield* logCasesSlices(traces, names, logEnd), clock, measure, schedule !== null) : []; }, [slow, traces, names, logEnd, clock, measure, schedule], !(data.event_count >= SLICED_EVENTS));
   return { waits: waits?.value ?? null, week: week ?? [], measure, duration: (seconds) => schedule ? workingDuration(seconds, schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds) };

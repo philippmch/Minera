@@ -79,6 +79,8 @@ function* untilTarget(table: FlatCases, { target, met }: TargetResult): Slices<F
 /** Round LM-C74: a column that tells whether the case was late ("SLA breached", "On time") is the outcome, not what brought it about. */
 const OUTCOME = /(?:^|[^a-z])(?:sla|(?:is)?late|on[ _-]?time|in[ _-]?time|met|missed)(?:$|[^a-z])|breach|overdue|delay|versp[aä]t|verzug|p[uü]nktlich|termintreu|retard|retras|te laat/iu;
 
+/** A column the import made from the texts of another ("Summary (step)"): of two that say the same the file's own is named. */
+const MADE = /\(step(?: \d+)?\)$/;
 /** The value whose cases miss the target most often, weighed by its cases; null when none does beyond chance. */
 export function mostOften({ target, met }: Pick<TargetResult, "met"> & { target?: Pick<CaseTarget, "by"> }, table: FlatCases): LateWhy["often"] {
   const found: { often: NonNullable<LateWhy["often"]>; weight: number }[] = [];
@@ -106,7 +108,7 @@ export function mostOften({ target, met }: Pick<TargetResult, "met"> & { target?
   }
   // Round LM-C78: beyond chance among as many values as were looked at.
   const errors = errorsAmong(looked);
-  return found.filter(({ often }) => sharesApart(often.late, often.of, often.lateOthers, often.others, errors)).sort((a, b) => b.weight - a.weight)[0]?.often ?? null;
+  return found.filter(({ often }) => sharesApart(often.late, often.of, often.lateOthers, often.others, errors)).sort((a, b) => b.weight - a.weight || Number(MADE.test(a.often.label)) - Number(MADE.test(b.often.label)))[0]?.often ?? null;
 }
 
 /** Round LM-C174: steps whose shares of the late cases and of the others are this near each other are the same cases going on: "84% go through “Contract drawn up”, 6% of those in time" and once more of “Contract signed”. */

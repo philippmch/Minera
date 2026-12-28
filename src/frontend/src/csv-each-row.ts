@@ -5,7 +5,8 @@
 // comes back was the case: all repairs of "Motor heiß" in one, all calls that took 215 seconds, all guests of week 42.
 // Each row is a case of its own here, called by its place in the table.
 import { csvHeaderLine, csvHeaderNames, csvRecords } from "./app-logic";
-import { caseNamed, looksLikeDate, subjectNamed, surelyStep } from "./csv-column-guess";
+import { caseNamed, looksLikeDate, personNamed, subjectNamed, surelyStep } from "./csv-column-guess";
+import { tookName } from "./csv-durations";
 import { changeTime } from "./csv-activity-join";
 import { tableJob } from "./table-jobs";
 import { eachPieceBy, fileRewrittenBy } from "./table-work";
@@ -188,4 +189,22 @@ export const rowColumnOf = async (file: File, delimiter: string): Promise<string
 export async function fileWithRowNumbers(file: File, delimiter: string): Promise<{ file: File; column: string }> {
   const column = await rowColumnOf(file, delimiter);
   return { file: await fileRewrittenBy(file, rowNumbersJob, { delimiter, column, first: await firstRows(file, delimiter) }), column };
+}
+
+/** Round LM-C271: what the entries of a time sheet are booked on, the most of one's own first: an issue, a project or matter, its number, a customer. */
+const BOOKED_ON = [/^(?:issue|ticket|work ?item|story)(?:[ _-]?(?:key|id|no|number|nr))?$/, /^(?:project|projekt|projet|proyecto|progetto|projeto|matter|mandat|engagement|auftrag|job|case)(?:[ _-]?(?:name|title))?$/,
+  /^(?:project|projekt|projet|proyecto|progetto|projeto|matter|mandats?|engagement|auftrags?|job|case)[ _-]?(?:key|id|no|number|nr|code|nummer)$/, /^(?:client|customer|kunde|account|cliente)(?:[ _-]?(?:name|title))?$/];
+/**
+ * Harvest's export of the hours booked has Project, Client, Task and a dozen numbers: "Billable Rate" was the case, and as that only measures
+ * something each entry became one of its own. Of a table with a person's hours in each row the case is what they are booked on.
+ */
+export function bookedOn(names: readonly string[], rows: readonly (readonly string[])[], taken: readonly (string | undefined)[] = []): string | undefined {
+  const worked = names.some((name, at) => tookName(name) && cellsOf(rows, at).length >= 0.95 * rows.length && cellsOf(rows, at).every((cell) => /^\d+(?:[.,:]\d+)*$/.test(cell)));
+  if (!worked || !names.some(personNamed)) return undefined;
+  for (const named of BOOKED_ON) for (const [at, name] of names.entries()) {
+    if (!named.test(words(name).trim()) || taken.includes(name)) continue;
+    const cells = cellsOf(rows, at), distinct = new Set(cells).size;
+    if (cells.length >= 0.9 * rows.length && distinct > 1 && distinct <= 0.5 * cells.length) return name;
+  }
+  return undefined;
 }

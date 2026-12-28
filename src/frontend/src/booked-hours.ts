@@ -5,6 +5,8 @@
 // could be asked for in Tables with five choices by whoever knew to count steps there and to add up "Hours". Here the hours are read,
 // whatever the column calls them and however it writes them ("1.5", "1:30", "45m", seconds), and added up by who did them and when.
 //
+// Round LM-C271: and how much of them can be billed, whose weeks have no entries, and what they come to against the budgets (time-sheets.ts).
+//
 // A log whose steps have a start and an end says the same of the time worked on them; there it is shown in Resources only.
 import { amountKind, amountText, stepAmounts } from "./case-amounts";
 import type { ComparisonText } from "./compare";
@@ -18,11 +20,12 @@ import type { SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { casesOfTable, stepNumberSlices } from "./step-columns";
 import { caseSteps, findStartSource } from "./step-durations";
+import { billableSentence, billableSlices, billableTold, billedHours, budgetSentence, budgetSlices, entryGapSlices, gapSentence, plainName as plain, timeSheetTables, type BillableTold, type Budgets, type EntryGap } from "./time-sheets";
 import type { Measure } from "./timing-overview";
 import type { Trace } from "./types";
 
 /** What was added up: seconds of `hours`, or a column's amounts. */
-export interface BookedMeasure { label: string; hours: boolean; /** A row a person, a column a period. */ cells: Float64Array; byPerson: Float64Array; byPeriod: Float64Array; total: number; }
+export interface BookedMeasure { label: string; hours: boolean; /** A row a person, a column a period. */ cells: Float64Array; byPerson: Float64Array; byPeriod: Float64Array; total: number; /** Round LM-C271: shown as its share of this one. */ part?: BookedMeasure; /** The hours that can be billed. */ billable?: true; }
 export interface Booked {
   /** The column the hours stand in; null where they are the time from each step's start to its end. */
   column: string | null;
@@ -36,12 +39,18 @@ export interface Booked {
   /** Whether the log holds the whole of the first and of the last period. */
   whole: readonly [boolean, boolean];
   measures: readonly BookedMeasure[];
+  /** Round LM-C271: it is of no process (noProcess). */
+  noProcess?: true;
+  /** Round LM-C271: the column that says what can be billed, and what stands out of it. */
+  billable?: BillableTold & { column: string };
+  /** Whose weeks have no entries. */
+  gaps?: readonly EntryGap[];
+  budgets?: Budgets;
 }
 
 /** Hours that were worked, beside the names tookName knows; none of what they cost, or of hours planned or left. */
 const BOOKED = /(?:^|[^a-z])(?:(?:logged|worked|billed|billable|booked|actual|reported|spent|labou?r|man|person|gebuchte?|geleistete?|erfasste?|abrechenbare?)[ _-]?(?:hours?|hrs?|std|stunden|minutes?|minuten|time|zeit)|(?:hours?|hrs|stunden|minutes|minuten|time)[ _-]?(?:logged|spent|billed|booked|gebucht|geleistet)|arbeits(?:stunden|zeit)|stundenzahl|anzahl stunden|heures|horas|uren)(?:$|[^a-z])/;
 const NOT_WORKED = /rate|satz|cost|kosten|price|preis|tarif|\bper\b|\/|left|open|plan|budget|estimat|remain|rest|target|wait|queue|total|gesamt|sum|since|until|\bage\b|start|begin|\bend\b|of (?:the )?day/;
-const plain = (name: string) => name.replace(/^\w+:/u, "").replace(/([a-z])([A-Z])/g, "$1 $2").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 /** The hour, where the name says so in a way unitOfName does not read ("Std.", "Duration (decimal)", "Billable hours worked"). */
 const IN_HOURS = /(?:^|[^a-z])(?:hours?|hrs?|h|std|stunden|heures|horas|uren|decimal|dezimal)(?:$|[^a-z])/;
 const IN_MINUTES = /(?:^|[^a-z])(?:minutes?|mins?|minuten)(?:$|[^a-z])/;
@@ -88,7 +97,8 @@ function findColumn(traces: readonly Trace[]): HoursColumn | null {
     }
     if (events > 1) for (const [key, values] of own) { const column = seen.get(key)!; column.several++; if (values.size > 1) column.changing++; }
   }
-  for (const [key, column] of seen) {
+  // Round LM-C271: "Billable hours" before "Hours" are not all that were worked.
+  for (const [key, column] of [...seen].sort(([a], [b]) => Number(billedHours(plain(a))) - Number(billedHours(plain(b))))) {
     if (!column || column.several && column.changing < CHANGES * column.several) continue;
     const read = durationColumn(key, column.cells), name = plain(key);
     if (!read) continue;
@@ -99,6 +109,30 @@ function findColumn(traces: readonly Trace[]): HoursColumn | null {
     return { key, reading, sheet: column.people >= NEARLY_ALL * rows };
   }
   return null;
+}
+
+/** Steps read for it, and how much more often one of two steps comes before the other than after it, where they have an order. */
+const ORDER_READ = 200_000, IN_ORDER = 0.5;
+const orderless = new WeakMap<readonly Trace[], boolean>();
+/**
+ * Round LM-C271: a time sheet whose entries follow each other as the days go: design, a meeting, design again. Its cases are projects
+ * (or single entries), which take no path, stop nowhere early and do not still run. Worklogs that go from analysis to testing do.
+ */
+export function noProcess(traces: readonly Trace[]): boolean {
+  let found = orderless.get(traces);
+  if (found === undefined) orderless.set(traces, found = Boolean(hoursColumn(traces)?.sheet) && !inOrder(traces));
+  return found;
+}
+function inOrder(traces: readonly Trace[]): boolean {
+  const next = new Map<string, number>();
+  let read = 0, all = 0, apart = 0;
+  for (const { events } of traces) {
+    if (read > ORDER_READ) break;
+    read += events.length;
+    for (let at = 1; at < events.length; at++) if (events[at].activity !== events[at - 1].activity) { const pair = `${events[at - 1].activity}\n${events[at].activity}`; next.set(pair, (next.get(pair) ?? 0) + 1); }
+  }
+  for (const [pair, times] of next) { const [a, b] = pair.split("\n"), back = next.get(`${b}\n${a}`) ?? 0; if (a < b || !back) { all += times + back; apart += Math.abs(times - back); } }
+  return all > 0 && apart >= IN_ORDER * all;
 }
 
 /** The time worked on each step of the flat cases, in seconds, as the column says it; NaN without. */
@@ -144,8 +178,9 @@ function* addUp(table: FlatCases, clock: LogClock, measure: Measure): Slices<Boo
   }
   const dimension = periodsFor(yield* periodSlices(ends, clock, { log: [ends.reduce((first, time) => time < first ? time : first, Infinity), ends.reduce((last, time) => time > last ? time : last, -Infinity)], id: "done", label: (unit) => unit, head: "", name: (unit) => unit, words: "" }));
   if (!dimension?.placesOf || !dimension.period) return null;
+  const traces = casesOfTable(table), sheet = Boolean(column && traces && hoursColumn(traces)?.sheet), bills = sheet ? yield* billableSlices(table, traces!, hoursColumn(traces!)!.key, seconds) : null;
   const amounts = stepAmounts(table.amounts).filter(({ id, label, likely }) => likely === "added" && amountKind(label) === 2 && id.replace(/^event:/u, "") !== column?.label).slice(0, MOST_AMOUNTS);
-  const values: { label: string; hours: boolean; of: Float64Array }[] = [{ label: column?.label ?? "Time worked", hours: true, of: seconds }];
+  const values: { label: string; hours: boolean; of: Float64Array; billable?: true }[] = [{ label: column?.label ?? "Time worked", hours: true, of: seconds }, ...(bills ? [{ label: "Billable hours", hours: true, of: bills.of, billable: true as const }] : [])];
   for (const { id, label } of amounts) { const of = yield* stepNumberSlices(table, id.slice("event:".length)); if (of) values.push({ label, hours: false, of }); }
   const many = people.names.length, wide = dimension.groups.length, periodOf = new Int32Array(size).fill(-1), entries = new Int32Array(many);
   let counted = 0;
@@ -158,18 +193,35 @@ function* addUp(table: FlatCases, clock: LogClock, measure: Measure): Slices<Boo
   if (counted < ENOUGH * size) return null;
   const sumOf = (cells: Float64Array, who: number) => { let sum = 0; for (let period = 0; period < wide; period++) sum += cells[who * wide + period]; return sum; };
   const order = people.names.map((_, who) => who).filter((who) => entries[who]).sort((a, b) => sumOf(added[0], b) - sumOf(added[0], a) || a - b);
-  const measures = values.map(({ label, hours }, which): BookedMeasure => {
+  const measures = values.map(({ label, hours, billable }, which): BookedMeasure => {
     const cells = new Float64Array(order.length * wide), byPerson = new Float64Array(order.length), byPeriod = new Float64Array(wide);
     let total = 0;
     order.forEach((who, row) => { for (let period = 0; period < wide; period++) { const value = added[which][who * wide + period]; cells[row * wide + period] = value; byPerson[row] += value; byPeriod[period] += value; total += value; } });
-    return { label, hours, cells, byPerson, byPeriod, total };
+    return { label, hours, cells, byPerson, byPeriod, total, ...(billable ? { billable } : {}) };
   });
   if (!(measures[0].total > 0)) return null;
-  return { column: column?.label ?? null, sheet: column !== null && counted >= NEARLY_ALL * size, people: order.map((who) => (people.spelled ?? people.names)[who]), entries: Int32Array.from(order, (who) => entries[who]), unit: dimension.period.unit, periods: dimension.groups.map(({ name }) => name.short), whole: dimension.period.whole, measures: measures.filter(({ hours, total }) => hours || total) };
+  const names = order.map((who) => (people.spelled ?? people.names)[who]), periods = dimension.groups.map(({ name }) => name.short);
+  let billable: Booked["billable"];
+  const billed = measures.find((measure) => measure.billable);
+  if (bills && billed) {
+    measures.splice(1, 0, { ...billed, label: "Billable share", hours: false, part: measures[0] });
+    delete measures[1].billable;
+    const place = new Int32Array(many).fill(-1), count = new Float64Array(order.length * wide), held = new Float64Array(order.length * wide);
+    order.forEach((who, row) => { place[who] = row; });
+    yield* inChunks(size, (from, to) => { for (let at = from; at < to; at++) if (people.of[at] >= 0 && place[people.of[at]] >= 0 && periodOf[at] >= 0 && seconds![at] > 0 && !Number.isNaN(bills.of[at])) { const cell = place[people.of[at]] * wide + periodOf[at]; count[cell]++; if (bills.of[at] >= seconds![at] / 2) held[cell]++; } });
+    billable = { column: bills.column, ...billableTold({ people: names, periods, wide, hours: measures[0].cells, billable: billed.cells, entries: count, billed: held }) };
+  }
+  const gaps = sheet ? yield* entryGapSlices(table, people.of, seconds, people.spelled ?? people.names, clock) : null, budgets = sheet ? yield* budgetSlices(table, traces!, clock, { hours: seconds, money: values.find(({ hours }) => !hours)?.of }) : null;
+  return { column: column?.label ?? null, sheet: column !== null && counted >= NEARLY_ALL * size, people: names, entries: Int32Array.from(order, (who) => entries[who]), unit: dimension.period.unit, periods, whole: dimension.period.whole, measures: measures.filter(({ hours, total }) => hours || total), ...(billable ? { billable } : {}), ...(gaps?.length ? { gaps } : {}), ...(budgets ? { budgets } : {}), ...(sheet && noProcess(traces!) ? { noProcess: true as const } : {}) };
 }
 
-/** "1,250 h", "7.5 h"; an amount as everywhere. */
-export const bookedText = ({ hours }: Pick<BookedMeasure, "hours">, value: number): string => !value ? "–" : hours ? hoursText(value) : amountText(value);
+/** "1,250 h", "7.5 h"; an amount as everywhere; "78%" of a share (NaN: of nothing). */
+export const bookedText = ({ hours, part }: Pick<BookedMeasure, "hours" | "part">, value: number): string => part ? Number.isNaN(value) ? "–" : shareText(value, 1) : !value ? "–" : hours ? hoursText(value) : amountText(value);
+/** A measure of a person in a period, of all of either (null), or of all: added up, or the share of what it is a part of. */
+export function bookedValue(measure: BookedMeasure, who: number | null, period: number | null): number {
+  const own = ({ cells, byPerson, byPeriod, total }: BookedMeasure) => who === null ? period === null ? total : byPeriod[period] : period === null ? byPerson[who] : cells[who * byPeriod.length + period];
+  return !measure.part ? own(measure) : own(measure.part) > 0 ? own(measure) / own(measure.part) : NaN;
+}
 
 /** People named in the sentence. */
 const NAMED = 3;
@@ -182,31 +234,44 @@ export function bookedSentence({ people, periods, unit, whole, measures: [{ tota
     ...(full.length >= PERIODS[0] ? [` Typically ${inHours(sorted[sorted.length >> 1])} a ${unit}, most ${/^Week of/.test(periods[most]) ? "in the week of" : unit === "day" ? "on" : "in"} ${periods[most].replace(/^Week of /, "")}: ${inHours(byPeriod[most])}.`] : [])];
 }
 
+/** Round LM-C271: what else a time sheet is opened for, a line each. */
+export function sheetSentences({ billable, gaps, budgets, measures, people }: Booked): { billable: ComparisonText[] | null; gaps: ComparisonText[] | null; budgets: ComparisonText[] | null } {
+  const billed = measures.find((measure) => measure.billable);
+  return { billable: billable && billed ? billableSentence(measures[0].total, billed.total, billable) : null, gaps: gaps ? gapSentence(gaps, people.length) : null, budgets: budgets ? budgetSentence(budgets, amountText) : null };
+}
+
+/** Round LM-C271: the headings of the weeks without entries and of the budgets. */
+export const GAPS_TITLE = "Weeks without entries";
+export const budgetsTitle = ({ label, hours }: Pick<Budgets, "label" | "hours">): string => `${hours ? "Hours" : "Amounts"} against “${label}”`;
+
 /** The same in Tables, to go on from: split by project or step, say, or only what is billable. */
-export const bookedSpec = ({ column, unit }: Pick<Booked, "column" | "unit">, { hours, label }: Pick<BookedMeasure, "hours" | "label">): TableSpec =>
-  ({ count: "steps", rows: `done:${unit}`, columns: "step:who", ...(!hours ? { show: "sum", of: `added event:${label}` } : { show: column === null ? "worked" : "booked" }) });
+export const bookedSpec = ({ column, unit }: Pick<Booked, "column" | "unit">, { hours, label, part }: Pick<BookedMeasure, "hours" | "label" | "part">): TableSpec =>
+  ({ count: "steps", rows: `done:${unit}`, columns: "step:who", ...(!hours && !part ? { show: "sum", of: `added event:${label}` } : { show: column === null ? "worked" : "booked" }) });
 
 /** What the table is called: "Hours by person and month", "Time worked by person and week". */
 export const bookedTitle = ({ unit, column }: Pick<Booked, "unit" | "column">): string => `${column === null ? "Time worked" : "Hours"} by person and ${unit}`;
+/** And of one of its measures. */
+export const measureTitle = (item: Pick<Booked, "unit" | "column" | "measures">, measure: BookedMeasure): string => measure === item.measures[0] ? bookedTitle(item) : `${measure.label} by person and ${item.unit}`;
 
 /** Each measure as a sheet: a row a person, a column a period. */
 export function bookedSheets(item: Booked): SheetTable[] {
-  const { people, periods, entries, measures, unit } = item, wide = periods.length;
-  return measures.map(({ label, hours, cells, byPerson, byPeriod, total }) => {
-    const own = (value: number) => value ? hours ? value / 3600 : value : null, kind = hours ? "hours" as const : "number" as const;
+  const { people, periods, entries, measures } = item;
+  return [...measures.map((measure) => {
+    const { hours, part } = measure, own = (who: number | null, period: number | null) => { const value = bookedValue(measure, who, period); return part ? Number.isNaN(value) ? null : value : value ? hours ? value / 3600 : value : null; }, kind = part ? "percent" as const : hours ? "hours" as const : "number" as const;
+    const line = (who: number | null) => [...periods.map((_, period) => own(who, period)), own(who, null)];
     return {
-      name: hours ? bookedTitle(item) : `${label} by person and ${unit}`,
+      name: measure === item.measures[0] ? bookedTitle(item) : `${measure.label} by person`,
       columns: [{ header: "Person" }, { header: "Entries", kind: "count" as const }, ...periods.map((header) => ({ header, kind })), { header: hours ? "All (hours)" : "All", kind }],
-      rows: [...people.map((name, who) => [name, entries[who], ...Array.from({ length: wide }, (_, period) => own(cells[who * wide + period])), own(byPerson[who])]), ["All", entries.reduce((sum, count) => sum + count, 0), ...Array.from(byPeriod, own), own(total)]],
+      rows: [...people.map((name, who) => [name, entries[who], ...line(who)]), ["All", entries.reduce((sum, count) => sum + count, 0), ...line(null)]],
     };
-  });
+  }), ...timeSheetTables(item)];
 }
 
 /** On a page the periods go down, those with the most hours stand side by side. */
 const ACROSS = 5, DOWN = 24;
 export function bookedPage({ people, periods, unit }: Booked, measure: BookedMeasure): { head: string[]; rows: string[][]; left: number } {
-  const wide = periods.length, shown = people.length <= ACROSS + 1 ? people.length : ACROSS, rest = people.length > shown, from = Math.max(0, wide - DOWN), text = (value: number) => bookedText(measure, value);
-  const line = (name: string, valueOf: (who: number) => number, all: number) => { const own = Array.from({ length: shown }, (_, who) => valueOf(who)); return [name, ...own.map(text), ...(rest ? [text(all - own.reduce((sum, value) => sum + value, 0))] : []), text(all)]; };
-  return { head: [unit.charAt(0).toUpperCase() + unit.slice(1), ...people.slice(0, shown), ...(rest ? [`${people.length - shown} others`] : []), "All"], left: from,
-    rows: [...periods.slice(from).map((name, at) => line(name, (who) => measure.cells[who * wide + from + at], measure.byPeriod[from + at])), line("All", (who) => measure.byPerson[who], measure.total)] };
+  const shown = people.length <= ACROSS + 1 ? people.length : ACROSS, others = people.length - shown, from = Math.max(0, periods.length - DOWN), text = (value: number) => bookedText(measure, value), named = Array.from({ length: shown }, (_, who) => who);
+  const left = (period: number | null) => { const rest = (of: BookedMeasure) => named.reduce((sum, who) => sum - bookedValue(of, who, period), bookedValue(of, null, period)), { part, ...whole } = measure; return part ? rest(part) > 0 ? rest(whole) / rest(part) : NaN : rest(measure); };
+  const line = (name: string, period: number | null) => [name, ...named.map((who) => text(bookedValue(measure, who, period))), ...(others ? [text(left(period))] : []), text(bookedValue(measure, null, period))];
+  return { head: [unit.charAt(0).toUpperCase() + unit.slice(1), ...people.slice(0, shown), ...(others ? [`${others} others`] : []), "All"], left: from, rows: [...periods.slice(from).map((name, at) => line(name, from + at)), line("All", null)] };
 }

@@ -115,9 +115,9 @@ export function durationColumn(name: string, cells: readonly string[]): Duration
   if (!numbers && values.some((value) => BARE.test(value) && Number(value) !== 0)) { if (reading.unit === null) return null; }
   // Jira and its reports count a working day of 8 hours: "3d 7h" never holds 8 hours or more beside its days.
   const dayAndHours = values.flatMap((value) => { const match = /\d\s*d\w*[ ,]+(\d+)\s*h/i.exec(value); return match ? [Number(match[1])] : []; });
-  if (dayAndHours.length >= 20 && Math.max(...dayAndHours) < 8) reading.dayHours = 8;
+  if (dayAndHours.length >= 20 && dayAndHours.every((hours) => hours < 8)) reading.dayHours = 8;
   return { written: !numbers, clock: values.every((value) => CLOCK.test(value) || BARE.test(value)) && !numbers, twoPart: values.some((value) => /^\d+:\d\d$/.test(value)),
-    reading, filled: values.length, largest: Math.max(...read.map((seconds) => seconds ?? 0)) };
+    reading, filled: values.length, largest: read.reduce<number>((most, seconds) => Math.max(most, seconds ?? 0), -Infinity) };
 }
 
 const two = (value: number) => String(value).padStart(2, "0");

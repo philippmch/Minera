@@ -8,6 +8,7 @@ import { helpedByCases } from "../finding-help";
 import { known, SLICED_EVENTS, type Slices } from "../slices";
 import { cutName } from "../display-label";
 import { findStartSource } from "../step-durations";
+import { noProcess } from "../booked-hours";
 import { useSliced } from "./useSliced";
 
 const casesText = (count: number) => `${count.toLocaleString("en-US")} case${count === 1 ? "" : "s"}`;
@@ -62,7 +63,8 @@ function* roundsFound(find: () => Slices<Rounds | null>): Slices<{ rounds: Round
  */
 export function useManyRounds(traces: readonly Trace[], names: readonly string[], log: string, small: boolean): boolean | null {
   const looked = useSliced(() => traces.length ? roundsFound(() => helpedByCases("rounds", traces, () => roundSlices(traces, names))) : known(null), [traces, names], small);
-  return looked && looked.rounds !== null && !casesKeptWhole(log);
+  // Round LM-C271: nor does a project whose hours are booked: "2 cases were probably still running. Leave them out" was half of an agency's work.
+  return looked && (looked.rounds !== null && !casesKeptWhole(log) || noProcess(traces));
 }
 
 /**
@@ -78,7 +80,8 @@ export function BurstsNotice({ data, of, log, split = false, onApply, onRounds }
   const traces = loadedTraces(useTraces(data, !kept)), start = useMemo(() => findStartSource(traces), [traces]), names = data.activities;
   const bursts = useSliced(() => split ? known(null) : helpedByCases("bursts", traces, () => burstSlices(traces, start)), [traces, start, split], data.event_count <= SLICED_EVENTS);
   const looked = useSliced(() => roundsFound(() => helpedByCases("rounds", traces, () => roundSlices(traces, names.map(({ name }) => name)))), [traces], data.event_count <= SLICED_EVENTS), rounds = looked?.rounds;
-  if (kept || !looked || !rounds && !bursts) return null;
+  // Round LM-C271: the hours booked on a project come day by day, and are no visits of it.
+  if (kept || !looked || !rounds && !bursts || noProcess(traces)) return null;
   const whole = (rounds ?? bursts)!.whole, picked = chosen ?? (rounds ? `${ROUND}${rounds.starts[0].step}` : String(bursts!.pause));
   return (
     <div className="lifecycle-steps-notice bursts-notice" role="status">

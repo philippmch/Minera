@@ -48,7 +48,8 @@ import { sameWords } from "./step-pace";
 import { paceSentence, slowWorkers, slowWorkSentence, stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
 import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
-import { bookedPage, bookedSentence, bookedTitle, type Booked } from "./booked-hours";
+import { bookedPage, bookedSentence, bookedText, bookedTitle, budgetsTitle, GAPS_TITLE, measureTitle, sheetSentences, type Booked } from "./booked-hours";
+import { budgetPart, dayName, gapWords } from "./time-sheets";
 import { isMadeUp } from "./made-up-day";
 import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
@@ -446,6 +447,8 @@ function endsThere({ variants }: MineraExport, step: number): boolean {
   return end > 0 && end >= 0.8 * come;
 }
 
+/** What is told first of a time sheet that is of no process; the rest of it is in the report. */
+const SHEET_KINDS: ReadonlySet<ToldAt["kind"]> = new Set(["booked", "news", "held"]);
 function summaryItems(f: ReportFindings): SummaryItem[] {
   const { data, duration } = f, items: SummaryItem[] = [];
   const tell = (at: ToldAt | null, ...lines: ReportText[][]) => { for (const text of lines) items.push({ at, text }); };
@@ -456,7 +459,14 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     f.span && !madeUp(f.span) ? ` ${spanWords(f.clock, f.span, f.dateOnly)}` : "",
     `, going through ${counted(data.activities.length, "different step")}.`,
   ]);
-  if (f.booked?.sheet) tell({ view: "resources", kind: "booked", part: bookedTitle(f.booked) }, bookedSentence(f.booked));
+  if (f.booked?.sheet) {
+    tell({ view: "resources", kind: "booked", part: bookedTitle(f.booked) }, bookedSentence(f.booked));
+    // Round LM-C271: how much of it can be billed, who has weeks without entries, what is over its budget.
+    const { billable, gaps, budgets } = sheetSentences(f.booked);
+    if (billable) tell({ view: "resources", kind: "booked", part: bookedTitle(f.booked) }, billable);
+    if (budgets) { tell({ view: "resources", kind: "booked", part: budgetsTitle(f.booked.budgets!) }, budgets); const { over, label } = f.booked.budgets!; if (over) of(casesAt(over, `cases over their “${label}”`, total)); }
+    if (gaps) tell({ view: "resources", kind: "booked", part: GAPS_TITLE }, gaps);
+  }
   if (f.far) tell(null, [
     { b: `${counted(f.far.events, "event")} ${f.far.events === 1 ? "is" : "are"} dated far from all the others` }, `: ${farDaysText(f.far)}. ${f.far.cases.length === 1 ? "Its case reads" : `Their ${counted(f.far.cases.length, "case")} read`} much too long.`,
   ]);
@@ -865,6 +875,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // "over 99%" begins a sentence like any other word.
   // Round LM-C252: whose cases do a step again is among the first lines, unless another line tells what is with these cases, or since when more do it.
   if (repeated?.at && !repeated.at.kind && !newly.some((line) => line.includes(`do “${f.repeats!.step}” more than once`)) && !items.some((item) => item !== repeated && item.at && item.text.some((run) => (typeof run === "string" ? run : run.b).includes(f.repeats!.by!.label)))) repeated.at = { ...repeated.at, kind: "plain" };
+  // Round LM-C271: that no two projects take the same path, or how long goes by from one entry to the next, is nothing a time sheet is opened for.
+  if (f.booked?.noProcess) for (const item of items) if (item.at && !SHEET_KINDS.has(item.at.kind)) item.at = { ...item.at, kind: "minor" };
   return items.map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
 }
 
@@ -1121,7 +1133,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
 
   const people = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count);
   if (people.length) {
-    const total = people.reduce((sum, person) => sum + person.event_count, 0), work = f.resourceWork, waits = f.resourceWaits ?? null, shown = people.slice(0, ROWS), all = people.map((person) => person.name), names = data.activities.map((activity) => activity.name);
+    const total = people.reduce((sum, person) => sum + person.event_count, 0), work = f.resourceWork, waits = f.booked?.noProcess ? null : f.resourceWaits ?? null, shown = people.slice(0, ROWS), all = people.map((person) => person.name), names = data.activities.map((activity) => activity.name);
     const oneOwner = f.oneOwner ?? oneOwnerLog(data.resources), ends = f.ownerEnds ?? null, mostWaited = waits && !oneOwner && longestWaitedSentence(waits, all, names, f.duration), worked = waits && workedSentence(waits, all, f.duration), said = waits ? [...(worked ? [worked] : []), ...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration, f.stepsLonger ?? []), ...(waits.larger ?? []).map((item) => largerJobsSentence(item, all, names, f.duration)), ...waits.next.filter((next) => !toldOfThen(f.combined, next)).map((next) => handsNextSentence(next, all, names))] : [];
     add("resources", [
       ...(f.booked ? bookedBlocks(f.booked) : []),
@@ -1142,12 +1154,23 @@ export function reportSections(f: ReportFindings): ReportSection[] {
 }
 
 /** Round LM-C270: who worked how long in each month, and what it came to. */
+/** Lines of each of the two further tables of a time sheet. */
+const SHEET_LINES = 15;
 function bookedBlocks(booked: Booked): ReportBlock[] {
-  return booked.measures.slice(0, 2).flatMap((measure): ReportBlock[] => {
-    const { head, rows, left } = bookedPage(booked, measure);
-    return [{ kind: "subheading", text: measure.hours ? bookedTitle(booked) : `${measure.label} by person and ${booked.unit}` }, { kind: "table", columns: head.map((header, at) => ({ header, ...(at ? { right: true } : {}) })), rows },
-      ...(left ? [{ kind: "text" as const, small: true, text: [`The latest ${booked.periods.length - left} of ${booked.periods.length} ${booked.unit}s; “All” is of all of them.`] }] : [])];
-  });
+  const { measures, gaps, budgets } = booked, own = sheetSentences(booked), small = (text: string): ReportBlock => ({ kind: "text", small: true, text: [text] }), money = (value: number) => budgets?.hours ? bookedText({ hours: true }, value) : amountText(value);
+  return [
+    ...measures.filter(({ billable }) => !billable).slice(0, 3).flatMap((measure): ReportBlock[] => {
+      const { head, rows, left } = bookedPage(booked, measure);
+      return [{ kind: "subheading", text: measureTitle(booked, measure) }, { kind: "table", columns: head.map((header, at) => ({ header, ...(at ? { right: true } : {}) })), rows },
+        ...(left ? [small(`The latest ${booked.periods.length - left} of ${booked.periods.length} ${booked.unit}s; “All” is of all of them.`)] : [])];
+    }),
+    ...(budgets ? [{ kind: "subheading" as const, text: budgetsTitle(budgets) }, { kind: "table" as const,
+      columns: [{ header: budgets.of ?? "Case" }, { header: "Booked", right: true }, { header: budgets.label, right: true }, { header: "Used", right: true }, { header: "Over since" }],
+      rows: budgets.lines.slice(0, SHEET_LINES).map((line) => [line.name, money(line.spent), money(line.budget), budgetPart(line), line.since === null ? "–" : dayName(line.since)]) },
+    ...(budgets.lines.length > SHEET_LINES ? [small(`The ${SHEET_LINES} of ${count(budgets.lines.length)} that have used the most of theirs.`)] : [])] : []),
+    ...(gaps && own.gaps ? [{ kind: "subheading" as const, text: GAPS_TITLE }, { kind: "table" as const, columns: [{ header: "Person" }, { header: "Weeks", right: true }, { header: "Which" }],
+      rows: gaps.filter(({ weeks }) => weeks.length).slice(0, SHEET_LINES).map(({ name, weeks }) => [name, count(weeks.length), gapWords(weeks)]) }, small("Weeks in which most of the others have entries: a holiday, or not written down.")] : []),
+  ];
 }
 
 /** Round LM-C180: whether it is told of one, and only of some hours or days: Dev's samples have to be prepared again where they were prepared at night, not "more often after Dev". */

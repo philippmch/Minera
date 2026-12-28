@@ -47,7 +47,7 @@ import { repeatedSteps, reportMapNote } from "./report";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withCommonVariants, withPaths } from "./process-map-detail";
 import { bucketsPicture, workPicture, type ReportPicture } from "./report-pictures";
 import { oneOwnerLog, ownerEndSlices } from "./owner-cases";
-import { bookedSheets, bookedSlices, hoursColumn } from "./booked-hours";
+import { bookedSheets, bookedSlices, hoursColumn, noProcess } from "./booked-hours";
 import { resourceWorkSlices } from "./resource-work";
 import { resourceWaitSlices } from "./resource-waits";
 import type { SheetTable } from "./sheet-export";
@@ -234,7 +234,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   yield;
   const repeats = again && { ...again, ...(source?.kind === "lifecycle" ? { twoRows: true as const } : {}), by: yield* repeatsBySlices(table, again.step, traces) };
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
-  const endings = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure), reached = request.stoppedFiltered ? null : reachedEnd(durations, buckets, endings);
+  const found = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure), endings = noProcess(traces) ? { ...found, open: null, stopped: null } : found, reached = request.stoppedFiltered ? null : reachedEnd(durations, buckets, endings);
   const breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
   const others = () => restSlices(request, { cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly });
   // Round NK: they see to whom the cases wait for as well, which the page then need not do between the two.

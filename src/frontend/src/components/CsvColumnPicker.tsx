@@ -53,7 +53,7 @@ import {repeatedColumnsText, type RepeatedColumn} from "../csv-repeated";
 import {dateStepColumns, timesOfRows, daysOfRows, fileWithMilestoneSteps, fileWithNumberedSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, namesOwnRows, stepByColumns, stepUnits, type MilestoneColumns, type RowsAgain} from "../csv-milestones";
 import {caseBesideText, fileWithJoinedCase, guessedCaseBeside, MOST_BESIDE} from "../csv-case-join";
 import {versionAuthor, versionTime} from "../record-versions";
-import {EACH_ROW, filledInBy, fileWithRowNumbers, measuresOnly, rowColumnOf} from "../csv-each-row";
+import {bookedOn, EACH_ROW, filledInBy, fileWithRowNumbers, measuresOnly, rowColumnOf} from "../csv-each-row";
 import {casesByPause, comesBack, EACH_DAY, fileWithVisits, guessedVisits, likelyPause, newCaseText, PAUSES, pausesOffered, READ_AHEAD, readComings, WHOLE_TABLE} from "../csv-visits";
 import {columnNamesProblem, fileWithColumnNames, numberedColumns} from "../csv-headerless";
 import {stepPairs} from "../csv-step-pairs";
@@ -486,7 +486,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
           if (!live) return;
           if (beside !== null) {setCaseBeside([beside]); setBesideFound(beside); if (roles.resourceColumn === beside) delete roles.resourceColumn;}
         }
-        if (visits?.pause === undefined && measuresOnly(result.names, rows, roles.caseColumn)) roles.caseColumn = EACH_ROW;
+        if (visits?.pause === undefined && measuresOnly(result.names, rows, roles.caseColumn)) roles.caseColumn = bookedOn(result.names, rows, [roles.activityColumn, roles.resourceColumn]) ?? EACH_ROW;
         if (visits?.pause === undefined && roles.resourceColumn === undefined && roles.caseColumn !== EACH_ROW) {
           const later = await personFurtherOn(readable, result.names, rows, delimiter, Object.values(roles)).catch(() => undefined);
           if (!live) return;
