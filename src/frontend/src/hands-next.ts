@@ -32,10 +32,13 @@
 // Round LM-C261: one expert turns down 42% of the applications, and "50% of the times" was told. Those approved wait for a
 // place at a clinic for months, and as running cases were not counted, while each that is turned down was. A running case
 // counts now for whatever has come or cannot come any more from the step it is at.
+//
+// Round LM-C262: where cases go round in a step (the stops of a delivery round), what comes next counts each time (every-time.ts).
 import { kindColumns, NO_VALUE } from "./case-columns";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
 import { sharesApart, type ComparisonText } from "./compare";
+import { everyTimeSlices, TimesByCase, withinRoundSlices } from "./every-time";
 import type { FlatCases } from "./flat-cases";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
@@ -43,7 +46,7 @@ import { Counts } from "./step-counts";
 import { itemStepSlices } from "./step-items";
 
 /** Whose `step` is followed by `then` more often than the others' (`less`: less often), the most often first: how many of the times they did it. */
-export interface HandsNext { less?: true; /** Round LM-C261: it is what the others do in place of what these do more often. */ rather?: true; /** Round LM-C142: not right after it, but at some time later in the case. */ later?: true; /** Round LM-C179: `then` is what these people do themselves when they take a case on after `step`, instead of something else. */ own?: true; /** Round LM-C249: the step the others do in between, which is left out where `then` comes right away. */ skips?: number; /** Round LM-C255: of the cases of this kind only, which `skips` is meant for (kind-skips.ts): "Amount of 400,000 or more". */ among?: string; /** Their cases without it, by place. */ ids?: Int32Array; step: number; then: number; people: readonly { name: string; times: number; of: number }[]; others: { times: number; of: number; /** Round LM-C251: where the others are one person. */ name?: string }; }
+export interface HandsNext { less?: true; /** Round LM-C261: it is what the others do in place of what these do more often. */ rather?: true; /** Round LM-C142: not right after it, but at some time later in the case. */ later?: true; /** Round LM-C262: counted is each time they did it, as cases go round in this step. */ each?: true; /** Round LM-C179: `then` is what these people do themselves when they take a case on after `step`, instead of something else. */ own?: true; /** Round LM-C249: the step the others do in between, which is left out where `then` comes right away. */ skips?: number; /** Round LM-C255: of the cases of this kind only, which `skips` is meant for (kind-skips.ts): "Amount of 400,000 or more". */ among?: string; /** Their cases without it, by place. */ ids?: Int32Array; step: number; then: number; people: readonly { name: string; times: number; of: number }[]; others: { times: number; of: number; /** Round LM-C251: where the others are one person. */ name?: string }; }
 
 const MOST_STEPS = 100, MOST_PEOPLE = 400, FEWEST = 20;
 /** Findings at most, and people named for each. */
@@ -82,12 +85,12 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   const staff = people.names.map((name) => !apart.has(name)), own = people.names.map((name, who) => staff[who] || systems.has(name)), after = new Int32Array(width * width), size = width * people.names.length, of = new Counts(size), next = new Counts(width * size);
   // The first time a case comes to a step: what a second repair is followed by hangs on the first. The last thing done in a
   // running case may yet be followed by anything.
-  const seenIn = new Int32Array(width);
+  const seenIn = new Int32Array(width), everyTime = yield* everyTimeSlices({ names, offsets, steps }), inRound = yield* withinRoundSlices({ names, offsets, steps }, everyTime);
   const each = function* (visit: (index: number, step: number, who: number, then: number) => void): Slices<void> {
     seenIn.fill(0);
     yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
       const last = at + 1 === offsets[index + 1], who = people.of[at];
-      if (seenIn[steps[at]] === index + 1 || last && running[index]) continue;
+      if (seenIn[steps[at]] === index + 1 && !everyTime[steps[at]] || last && running[index]) continue;
       seenIn[steps[at]] = index + 1;
       visit(index, steps[at], who, last ? -1 : steps[at + 1]);
     } });
@@ -117,14 +120,15 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   const found: Found[] = [];
   for (const [key, times] of next) {
     const doer = key % size, then = Math.floor(key / size), step = doer % width, count = of.get(doer);
-    if (channels.has(doer)) continue;
+    if (channels.has(doer) || everyTime[step] && !inRound[step * width + then]) continue;
     const mine = byStaff(doer) ? 1 : 0, rest = all[step] - mine * count, others = ways[step * width + then] - mine * times;
     if (count < FEWEST || rest < FEWEST || !wide(times / count, others / rest) || !sharesApart(times, count, others, rest, looked) || beside(step, then) || ofParts(step, then) || !mine && !doneAgain(step, then)) continue;
     found.push({ doer, then, times, of: count });
   }
   const rightAfter: Walk = (visit) => each((index, step, who, then) => visit(index, step, who, then < 0 ? [] : [then]));
   if (!found.length) return yield* ownSlices(yield* laterSlices([]));
-  const kept = yield* onSameCases(yield* notOnlySooner(yield* notTurned(found)), rightAfter, (step) => all[step], ways);
+  const rounds = yield* apartByCases(found.filter(({ doer }) => everyTime[doer % width])), once = found.filter(({ doer }) => !everyTime[doer % width]);
+  const kept = yield* onSameCases([...rounds, ...yield* notOnlySooner(yield* notTurned(once))], rightAfter, (step) => all[step], ways);
   const groups = new Map<number, Found[]>();
   for (const item of kept) { const key = item.doer % width * width + item.then; groups.set(key, [...groups.get(key) ?? [], item]); }
   const told: (HandsNext & { weight: number })[] = [];
@@ -148,8 +152,47 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   // Round LM-C203: of two ways as far apart the one the others seldom take: that the parts Boehm paints are painted again, not that they are put together less often.
   const rather = (item: HandsNext, other: HandsNext) => Math.abs(apartBy(item) - apartBy(other)) <= AS_FAR * apartBy(other) && Math.min(usualOf(item), usualOf(other)) <= SELDOM ? usualOf(item) < usualOf(other) : apartBy(item) > apartBy(other);
   for (const item of told) if (item.weight >= 0.5 * most.get(item.step)! && (!widest.has(item.step) || rather(item, widest.get(item.step)!))) widest.set(item.step, item);
-  const nextTold = [...widest.values()].sort((a, b) => b.weight - a.weight).slice(0, TOLD).map(({ weight: _, ...item }): HandsNext => { const skips = item.less ? undefined : leftOut(item.step, item.then); return skips === undefined ? rarerOf(item) : { ...item, skips }; });
+  const nextTold = (yield* notOfRounds([...widest.values()].sort((a, b) => b.weight - a.weight))).slice(0, TOLD).map(({ weight: _, ...item }): HandsNext => { const skips = item.less ? undefined : leftOut(item.step, item.then); return { ...(skips === undefined ? rarerOf(item) : { ...item, skips }), ...(everyTime[item.step] ? { each: true as const } : {}) }; });
   return yield* ownSlices(yield* laterSlices(nextTold));
+
+  /** Round LM-C262: of the steps cases go round in, those apart by more than the cases differ from each other. */
+  function* apartByCases(rounds: readonly Found[]): Slices<Found[]> {
+    if (!rounds.length) return [];
+    const counted = rounds.map(() => new TimesByCase()), of = new Map<number, number[]>();
+    rounds.forEach(({ doer }, place) => of.set(doer % width, [...of.get(doer % width) ?? [], place]));
+    yield* each((index, step, who, then) => {
+      const places = of.get(step);
+      if (places && who >= 0) for (const place of places) { const mine = who * width + step === rounds[place].doer; if (mine || staff[who]) counted[place].add(index, mine ? 0 : 1, then === rounds[place].then); }
+    });
+    return rounds.filter((_, place) => counted[place].errors() >= looked);
+  }
+
+  /**
+   * Round LM-C262: without what only comes of a round told before it. The driver who finds nobody at home so often has parcels to
+   * book in again after nearly every round: "Tour closed" comes next less often after their return, as after anybody's with parcels left.
+   */
+  function* notOfRounds<T extends HandsNext>(items: readonly T[]): Slices<T[]> {
+    const rounds = items.filter(({ step, people: who }) => everyTime[step] && who.length === 1);
+    if (!rounds.length) return [...items];
+    const out: T[] = [...items];
+    for (const item of items) for (const round of rounds) {
+      if (item === round || item.people.length !== 1 || item.people[0].name !== round.people[0].name) continue;
+      const own = people!.names.indexOf(item.people[0].name), had = new Int32Array(width).fill(-1), sides = [[0, 0, 0, 0], [0, 0, 0, 0]];
+      let current = -1, at = 0;
+      yield* each((index, step, who, then) => {
+        if (step !== item.step || who < 0 || !staff[who]) return;
+        if (index !== current) { current = index; at = offsets[index]; }
+        while (steps[at] !== step) had[steps[at++]] = index;
+        sides[had[round.then] === index ? 1 : 0][(who === own ? 0 : 2) + Number(then === item.then)]++;
+      });
+      // What is left among the cases that had it, and among those that had not, each counted by how many of theirs there are.
+      const gap = item.people[0].times / item.people[0].of - item.others.times / item.others.of;
+      let left = 0, compared = 0;
+      for (const [no, yes, no2, yes2] of sides) { if (!(no + yes) || no2 + yes2 < 5) continue; compared += no + yes; left += yes - (no + yes) * yes2 / (no2 + yes2); }
+      if (compared && left / compared * Math.sign(gap) < LEFT * Math.abs(gap)) { const place = out.indexOf(item); if (place >= 0) out.splice(place, 1); }
+    }
+    return out;
+  }
 
   /** Round LM-C180: those (with the step) who only ever begin cases, and whose cases a column names after them: the channel or the shop these come from. */
   function* channelsOf(): Slices<Set<number>> {

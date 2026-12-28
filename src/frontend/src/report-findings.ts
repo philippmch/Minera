@@ -33,6 +33,7 @@ import { weekTable, withoutSaidOfDay } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
 import { causeTable, withoutSaidAfter, withoutSentOn } from "./combined-causes";
 import { growingTable, growingWaitSlices } from "./growing-waits";
+import { newStepsBesides, newStepSlices, newStepTable } from "./new-steps";
 import { standstillsKeptSlices, standstillSlices, standstillTable } from "./standstills";
 import { queueTable, queueWaitSlices } from "./queue-waits";
 import { outcomeStandOutTable } from "./outcomes";
@@ -271,13 +272,15 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
   };
   // Round LM-C250: of all cases of the log, as those the filters leave out may have been done meanwhile. Round PC: while helper threads are at the rest: it was begun when they were done, and all of "In short" waited for it.
   const standstills = !filtered ? yield* standstillSlices(cases, clock, measure) : whole ? yield* standstillsKeptSlices(whole, cases.table, clock, measure) : [];
-  const all = yield* foundOf(find, asked, (found) => each({ standstills, ...found })), { people, hands, changes } = all;
-  return { found: { ...NOTHING_DIFFERS, ...differencesOf({ standstills, ...all }, asked.activities) }, further: { people, hands, changes } };
+  // Round LM-C262: what a filter keeps may begin later than the log.
+  const newSteps = filtered ? [] : yield* newStepSlices(cases);
+  const all = yield* foundOf(find, asked, (found) => each({ standstills, newSteps, ...found })), { people, hands, changes } = all;
+  return { found: { ...NOTHING_DIFFERS, ...differencesOf({ standstills, newSteps, ...all }, asked.activities) }, further: { people, hands, changes } };
 }
 
 /** What the helpers and the page find of what cases differ by, each finding as its own function gives it. */
 interface Differences {
-  standstills: NonNullable<ReportFindings["standstills"]>; longer: Found<typeof longerCaseSlices>; through: Found<typeof longerThroughSlices>; waits: Found<typeof longerWaitSlices>; steps: Found<typeof longerStepSlices>;
+  standstills: NonNullable<ReportFindings["standstills"]>; newSteps: NonNullable<ReportFindings["newSteps"]>; longer: Found<typeof longerCaseSlices>; through: Found<typeof longerThroughSlices>; waits: Found<typeof longerWaitSlices>; steps: Found<typeof longerStepSlices>;
   outcomes: Found<typeof outcomeSlices>; said: Found<typeof saidSlices>; combined: Found<typeof combinedSlices>; numbers: Found<typeof numberSlices>; late: Found<typeof longWaitSlices>; skipped: Found<typeof skippedStepSlices>;
   week: Found<typeof weekToldSlices>; queues: Found<typeof queueWaitSlices>; growing: Found<typeof growingWaitSlices>; people: ReportFindings["resourceWork"]; hands: ReportFindings["resourceWaits"]; changes: LogChanges;
 }
@@ -285,8 +288,8 @@ type Found<Find extends (...given: never[]) => Slices<unknown>> = ReturnType<Fin
 const NOTHING_DIFFERS = { longer: [], byStep: [], waitingLonger: [] } satisfies Partial<ReportFindings>;
 
 /** Those found so far as the report has them; what is told only beside another one once that is found too. */
-const differencesOf = ({ standstills, longer, through, waits, steps, outcomes, said, combined, numbers, late, skipped, week, queues, growing }: Partial<Differences>, activities: readonly string[]) => ({
-  ...(standstills && { standstills }), ...(longer && { longer }), ...(through && longer && { byStep: withoutOnesOfValues(through, longer) }), ...(waits && combined && { waitingLonger: withoutSentOn(waits, combined, activities) }),
+const differencesOf = ({ standstills, newSteps, longer, through, waits, steps, outcomes, said, combined, numbers, late, skipped, week, queues, growing }: Partial<Differences>, activities: readonly string[]) => ({
+  ...(standstills && { standstills }), ...(newSteps && { newSteps }), ...(longer && { longer }), ...(through && longer && { byStep: withoutOnesOfValues(through, longer) }), ...(waits && combined && { waitingLonger: withoutSentOn(waits, combined, activities) }),
   ...(steps && { stepsLonger: steps }), ...(numbers && { numbers }), ...(outcomes && { outcomes }), ...(said && { said }), ...(combined && outcomes && week && { combined: withoutSaidOfDay(withoutSaidAfter(combined, outcomes), week) }),
   ...(late && { lateOutcomes: late }), ...(skipped && { skippedSteps: skipped }), ...(week && { weekTimes: week }), ...(queues && { queues }), ...(growing && { growing }),
 });
@@ -424,6 +427,8 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     if (findings.skippedSteps?.length) tables.push(skippedStepTable(findings.skippedSteps, activities));
     if (findings.lateOutcomes?.length) tables.push(lateOutcomeTable(findings.lateOutcomes, activities));
     if (findings.standstills?.length) tables.push(standstillTable(findings.standstills, activities, working));
+    const begun = newStepsBesides(findings.newSteps ?? [], findings.changes);
+    if (begun.length) tables.push(newStepTable(begun, activities));
     if (findings.growing?.length) tables.push(growingTable(findings.growing, activities, working));
     if (findings.queues?.length) tables.push(queueTable(findings.queues, activities, working));
     if (findings.weekTimes?.length) tables.push(weekTable(findings.weekTimes, activities, findings.duration, working));

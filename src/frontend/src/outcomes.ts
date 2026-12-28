@@ -77,6 +77,8 @@ export interface OutcomeStandOut {
   /** Round LM-C145: the step the cases part after, as many of either side come to it: the same counted among those that come to it. */
   after?: OutcomeShares & { step: number };
 }
+/** A step cases come to, and one they had been at before it; `some`: not all of them had. */
+interface Way { step: number; gate: number; some?: true }
 /** What is said of the cases that come to a step, and the ranges on one side of a number it is said of together. */
 interface After extends OutcomeShares { step: number; from?: { row: AttributeValueRow; label: string }; }
 /** Cases with the value and those of them through the step, and the same of the others. */
@@ -123,6 +125,12 @@ const ELSEWHERE = 0.3, THERE = 1.25;
 
 /** Findings of what comes after a step that nothing is said of otherwise, and by how many standard errors more they must be there: all cases say nothing of them. */
 const MOST_AFTER = 2, SURER = 1;
+
+/**
+ * Round LM-C262: steps a step often follows on, at most: the part of its cases that do it right after them, or of theirs that go right on to it, the part of all cases that come to one at most, and
+ * how many times as often as without it it must come where few go right on to it. How much further apart the shares after one must be to be told instead of those after the step it always follows; and how much of a difference there must be in what they end with there to be told in place of what they come to less often.
+ */
+const WAYS = 3, FOLLOWS = 0.15, SOME_COME = 0.85, SOONER = 1.25, NEARER = 1.2, MOST_WAYS = 100, OTHER_WAY = 0.6;
 
 /** Cases that would have gone through a step before its first day, for it to have come during the log. */
 const CAME = 20;
@@ -174,21 +182,24 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
 
   // Round LM-C145: the steps each asked one comes only after, the one the fewest cases take first. What a case did is in the
   // order it first came to it.
-  const gates = yield* comesAfterSlices(from, did, over, asked.length), past = new Uint8Array(did.length);
-  yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) for (let at = from[index]; at < from[index + 1]; at++) {
-    const [gate = -1] = gates[did[at]];
-    if (gate >= 0) for (let before = from[index]; before < at; before++) if (did[before] === gate) { past[at] = 1; break; }
+  const gates = yield* comesAfterSlices(from, did, over, asked.length), ways = yield* waysTo(), waysOf: number[][] = asked.map(() => []);
+  ways.forEach(({ step }, way) => waysOf[step].push(way));
+  // The ways each finished case went, one case after another.
+  const wayFrom = new Int32Array(size + 1), went: number[] = [];
+  yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
+    for (let at = from[index]; at < from[index + 1]; at++) for (const way of waysOf[did[at]]) for (let before = from[index]; before < at; before++) if (did[before] === ways[way].gate) { went.push(way); break; }
+    wayFrom[index + 1] = went.length;
   } });
 
-  interface Column { entry: AttributeBreakdown; /** Each finished case's row, the number of rows for a value that is not listed, -1 without a value. */ of: Int16Array; cases: Float64Array; held: Float64Array; all: number; allHeld: Float64Array; /** Round LM-C201: rows more, or fewer, of whose cases still run, each with the steps it goes through more or less often whatever becomes of these. */ unsure: Map<number, Set<number>>; /** Of them, those that had been at the step it comes only after. */ then: Float64Array; allThen: Float64Array; }
+  interface Column { entry: AttributeBreakdown; /** Each finished case's row, the number of rows for a value that is not listed, -1 without a value. */ of: Int16Array; cases: Float64Array; held: Float64Array; all: number; allHeld: Float64Array; /** Round LM-C201: rows more, or fewer, of whose cases still run, each with the steps it goes through more or less often whatever becomes of these. */ unsure: Map<number, Set<number>>; /** Those that went each of the ways (`ways`), by row. */ then: Float64Array; allThen: Float64Array; }
   const read: Column[] = [], limited: OutcomeStandOut[] = [];
   const months = startPeriods(numbersOf(Float64Array, size, (_, index) => offsets[index] < offsets[index + 1] ? started[offsets[index]] : NaN));
-  let looked = 0;
+  let looked = 0, alsoLooked = 0;
   for (const entry of columns) {
     const grouping = columnGrouping(traces, entry), rows = entry.values.filter((row) => row.cases < size);
     if (!grouping?.placesOf || !rows.length) { yield; continue; }
     if (entry.limits) limited.push(...yield* limitsOf(entry, entry.limits));
-    const of = new Int16Array(size).fill(-1), cases = new Float64Array(rows.length), open = new Float64Array(rows.length), held = new Float64Array(rows.length * asked.length), allHeld = new Float64Array(asked.length), then = new Float64Array(held.length), allThen = new Float64Array(asked.length), told = rows.map((row) => !saysNothing(row.value));
+    const of = new Int16Array(size).fill(-1), cases = new Float64Array(rows.length), open = new Float64Array(rows.length), held = new Float64Array(rows.length * asked.length), allHeld = new Float64Array(asked.length), then = new Float64Array(rows.length * ways.length), allThen = new Float64Array(ways.length), told = rows.map((row) => !saysNothing(row.value));
     let all = 0, allOpen = 0;
     yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
       // Of a column with many values only the most frequent are listed. The cases with the rest are "the others" too: 7% of
@@ -201,7 +212,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (row < rows.length) cases[row]++;
       // Round LM-C124: one that may go on after all is known as little.
       if (later?.[index]) { if (row < rows.length) open[row] += later[index]; allOpen += later[index]; }
-      for (let at = from[index]; at < from[index + 1]; at++) { if (row < rows.length) held[row * asked.length + did[at]]++; allHeld[did[at]]++; if (past[at]) { if (row < rows.length) then[row * asked.length + did[at]]++; allThen[did[at]]++; } }
+      for (let at = from[index]; at < from[index + 1]; at++) { if (row < rows.length) held[row * asked.length + did[at]]++; allHeld[did[at]]++; }
+      for (let at = wayFrom[index]; at < wayFrom[index + 1]; at++) { if (row < rows.length) then[row * ways.length + went[at]]++; allThen[went[at]]++; }
     } });
     // More of a value's cases still run than of the others: the quick endings came first.
     const doubtful = rows.map((_, row) => { const own = open[row] / Math.max(1, open[row] + cases[row]), rest = (allOpen - open[row]) / Math.max(1, allOpen - open[row] + all - cases[row]); return Math.abs(own - rest) > RUNNING; });
@@ -217,7 +229,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (sure.length) unsure.set(row, new Set(sure)); else cases[row] = 0;
     });
     looked += [...cases].filter((count) => count >= fewest && all - count >= fewest).length * asked.length;
-    asked.forEach((_, step) => { const [gate = -1] = gates[step]; if (gate >= 0) for (let row = 0; row < rows.length; row++) if (cases[row] && held[row * asked.length + gate] >= fewest && allHeld[gate] - held[row * asked.length + gate] >= fewest) looked++; });
+    for (const { gate, some } of ways) for (let row = 0; row < rows.length; row++) if (cases[row] && held[row * asked.length + gate] >= fewest && allHeld[gate] - held[row * asked.length + gate] >= fewest) { if (some) alsoLooked++; else looked++; }
     read.push({ entry: { ...entry, values: rows }, of, cases, held, all, allHeld, unsure, then, allThen });
   }
 
@@ -237,7 +249,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     entry.values.forEach((other, at) => { if (at !== row && other.band && other.band.min >= from === band.min >= from) { beside += cases[at]; through += held[at * asked.length + step]; } });
     return beside >= fewest && !wide(share, through / beside);
   });
-  const found: Found[] = [], errors = errorsAmong(Math.max(1, looked)), decides = new Map<Column, Set<number>>();
+  const found: Found[] = [], errors = errorsAmong(Math.max(1, looked)), someErrors = errorsAmong(Math.max(1, looked + alsoLooked)), decides = new Map<Column, Set<number>>();
   for (const column of read) {
     yield;
     const own: Found[] = [], decided = new Set<number>(), late = givenAfter(traces, column.entry);
@@ -359,6 +371,34 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     return { ...turned(item), row: yes, label: `${item.key} “${yes.label}”`, ...(item.after ? { after: turned(item.after) } : {}), ...(item.further ? { further: { ...item.further, held: item.further.othersHeld, othersHeld: item.further.held } } : {}) };
   }
 
+  /**
+   * Round LM-C262: the ways cases come to a step: the step it comes only after, the rarest; and steps it often follows on without being bound to them. Subscriptions are
+   * cancelled after a failed payment, a new price or by themselves: that 45% of the failed payments by card end so, 10% of the others, was said nowhere, as "cancelled" comes only after "subscribed".
+   */
+  function* waysTo(): Slices<Way[]> {
+    const strict = gates.flatMap(([gate], step): Way[] => gate === undefined ? [] : [{ step, gate }]), most = asked.length;
+    if (most > MOST_WAYS) return strict;
+    // Of each step's cases how many had been at another before it, and how many at that one right before.
+    const before = new Int32Array(most * most), right = new Int32Array(most * most), all = new Int32Array(most);
+    yield* inChunks(over.length, (start, to) => { for (let which = start; which < to; which++) {
+      const index = over[which];
+      for (let at = from[index]; at < from[index + 1]; at++) { all[did[at]]++; for (let earlier = from[index]; earlier < at; earlier++) before[did[at] * most + did[earlier]]++; }
+      const met = new Set<number>();
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+        const step = place[steps[at]], last = at === offsets[index] ? -1 : place[steps[at - 1]];
+        if (step < 0 || met.has(step)) continue;
+        met.add(step);
+        if (last >= 0) right[step * most + last]++;
+      }
+    } });
+    const loose = asked.flatMap((_, step) => asked.flatMap((__, gate): (Way & { right: number })[] => {
+      const after = before[step * most + gate], own = right[step * most + gate];
+      if (gate === step || gates[step].includes(gate) || own < Math.max(fewest, FOLLOWS * Math.min(all[step], all[gate])) || all[gate] > SOME_COME * finished) return [];
+      return own >= FOLLOWS * all[gate] || after / all[gate] >= SOONER * (all[step] - after) / (finished - all[gate]) ? [{ step, gate, some: true, right: own }] : [];
+    }).sort((a, b) => b.right - a.right).slice(0, WAYS));
+    return [...strict, ...loose.map(({ step, gate }): Way => ({ step, gate, some: true }))];
+  }
+
   function afterOf({ from: _, ...after }: After): NonNullable<OutcomeStandOut["after"]> { return after; }
 
   /** Round LM-C145: the cases with another value of the column than those on its line: "91% with “DSL 100” ask for a router, 31% of the others; also with “DSL 50” (91%)" had these among the others, of whom none does. */
@@ -373,11 +413,11 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   }
 
   /** Whether of the cases that come to a step so many more, or fewer, go on to another that it is no chance, and as many come to it. */
-  function partsThere(column: Column, rows: readonly number[], gate: number, { cases, held, others, othersHeld }: OutcomeShares): boolean {
+  function partsThere(column: Column, rows: readonly number[], { gate, some }: Pick<Way, "gate" | "some">, { cases, held, others, othersHeld }: OutcomeShares): boolean {
     if (Math.min(cases, others) < fewest) return false;
     const share = held / cases, beside = othersHeld / others, own = rows.reduce((sum, row) => sum + column.cases[row], 0), came = rows.reduce((sum, row) => sum + column.held[row * asked.length + gate], 0);
-    return wide(share, beside) && sharesApart(held, cases, othersHeld, others, errors) && !(Math.max(share, beside) >= ALWAYS && Math.min(share, beside) <= NEVER)
-      && !wide(came / own, (column.allHeld[gate] - came) / (column.all - own));
+    return wide(share, beside) && sharesApart(held, cases, othersHeld, others, some ? someErrors : errors) && !(some ? Math.max(share, beside) >= ALWAYS || Math.min(share, beside) <= NEVER : Math.max(share, beside) >= ALWAYS && Math.min(share, beside) <= NEVER)
+      && (some || !wide(came / own, (column.allHeld[gate] - came) / (column.all - own)));
   }
 
   /** Round LM-C145: after which step the cases of what is told part, and what only shows among those that come to one. */
@@ -387,15 +427,30 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       const range = rangeOf(item);
       // The ranges beside it that say the same are said with it, other values are named on its line.
       if (more.get(first)?.some(({ row }) => !range?.rows.includes(row))) break;
+      // Round LM-C262: a step no other always comes before is asked of those it often follows on.
+      if (!gates[item.step].length) {
+        yield;
+        const plain = { cases: item.cases, held: item.held, others: item.column.all - item.cases, othersHeld: item.column.allHeld[item.step] - item.held }, after = range || more.has(first) ? undefined : nearest(item, plain);
+        if (after && !told.some((other) => other !== first && other.column === item.column && out.has(other)) && Math.abs(gapOf(leftOf(plain, after.shares))) <= ELSEWHERE * Math.abs(gapOf(after.shares))) { out.set(item, { step: asked[after.gate], ...after.shares }); further.delete(first); }
+      }
       for (const gate of gates[item.step]) {
         yield;
-        const shares = among(item, gate, range?.rows);
-        if (!partsThere(item.column, range?.rows ?? [item.row], gate, shares) || Math.sign(shares.held * shares.others - shares.othersHeld * shares.cases) !== side(item)) continue;
+        const strict = among(item, gate, range?.rows);
+        if (!partsThere(item.column, range?.rows ?? [item.row], { gate }, strict) || Math.sign(strict.held * strict.others - strict.othersHeld * strict.cases) !== side(item)) continue;
+        // Round LM-C262: "48% of the students who subscribe go on to cancel, 27% of the others" was of those told of a new price: 46% and 20%.
+        const nearer = nearest(item, strict, range?.rows);
+        const { gate: after, shares } = nearer ?? { gate, shares: strict };
         // That those under 30 are not cancelled is what was said of those of 30 or more.
         const known = told.some((other) => other !== first && other.column === item.column && other.step === item.step && out.has(other));
         told.splice(told.indexOf(first), 1, ...(known ? [] : [item]));
-        if (!known) out.set(item, { step: asked[gate], ...shares, ...(range ? { from: range } : {}) });
-        if (!known && also.has(first)) also.set(item, also.get(first)!);
+        // Round LM-C262: that fewer failed payments by card are recovered is that more of them end with a cancellation: what they come to more often, and end with, is told.
+        const end = known || ends.has(asked[item.step]) || side(item) > 0 || range ? undefined : asked.map((_, step) => ({ ...item, step, held: item.column.held[item.row * asked.length + step] }))
+          .filter(({ step }) => step !== item.step && ends.has(asked[step]) && !byNumber.has(asked[step]) && !item.column.unsure.has(item.row) && ways.some((way) => way.step === step && way.gate === after))
+          .map((other) => ({ other, shares: among(other, after) })).filter((way) => partsThere(item.column, [item.row], { gate: after, some: true }, way.shares) && gapOf(way.shares) >= OTHER_WAY * Math.abs(gapOf(shares))).sort((a, b) => gapOf(b.shares) - gapOf(a.shares))[0];
+        const say = end?.other ?? item;
+        if (end) told[told.indexOf(item)] = say;
+        if (!known) out.set(say, { step: asked[after], ...(end?.shares ?? shares), ...(range ? { from: range } : {}) });
+        if (!known && also.has(first)) also.set(say, also.get(first)!);
         // What else they do more or less often is mostly the other way out of that step.
         further.delete(first); more.delete(first);
         break;
@@ -404,17 +459,17 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     }
     // One line for a column and a step they part after: who is dropped more often is mended less often, and the others the other way round.
     const saidOf = ({ column, row, step }: Pick<Found, "column" | "row" | "step">, gate: number) => told.some((other) => other.column === column && (other.row === row || other.step === step || out.get(other)?.step === asked[gate]));
-    const left: { item: Found; gate: number; shares: OutcomeShares; range?: ReturnType<typeof rangeOf> }[] = [];
+    const left: { item: Found; gate: number; some?: true; shares: OutcomeShares; range?: ReturnType<typeof rangeOf> }[] = [];
     // Round LM-C179: 43% of the quotes of 200 or more are refused, 14% of the others: each of the two ranges from there on lay beside
     // the other one, too little apart from the rest to be told. All from the number on are asked as well.
     const ranged = (column: Column, row: number) => [column.entry.jump, column.entry.jumpAfter].flatMap((jump) => { const range = jump === undefined ? null : rangeOf({ column, row }, jump); return range?.rows[0] === row ? [range] : []; });
-    for (const column of read) for (let row = 0; row < column.cases.length; row++) if (!column.unsure.has(row)) for (const range of [null, ...ranged(column, row)]) for (let step = 0; step < asked.length; step++) {
-      const [gate = -1] = gates[step], rows = range?.rows ?? [row], summed = (list: ArrayLike<number>, at?: number) => rows.reduce((sum, own) => sum + list[at === undefined ? own : own * asked.length + at], 0);
-      if (gate < 0 || summed(column.cases) < fewest || byNumber.has(asked[step]) || saidOf({ column, row, step }, gate)) continue;
-      const at = row * asked.length, cases = summed(column.held, gate), held = summed(column.then, step), shares = { cases, held, others: column.allHeld[gate] - cases, othersHeld: column.allThen[step] - held };
-      if (!partsThere(column, rows, gate, shares) || !sharesApart(held, cases, shares.othersHeld, shares.others, errors + SURER)) continue;
+    for (const column of read) for (let row = 0; row < column.cases.length; row++) if (!column.unsure.has(row)) for (const range of [null, ...ranged(column, row)]) for (const [way, { step, gate, some }] of ways.entries()) {
+      const rows = range?.rows ?? [row], summed = (list: ArrayLike<number>, at = 0, of = 1) => rows.reduce((sum, own) => sum + list[own * of + at], 0);
+      if (summed(column.cases) < fewest || byNumber.has(asked[step]) || some && decides.get(column)?.has(step) || saidOf({ column, row, step }, gate)) continue;
+      const at = row * asked.length, cases = summed(column.held, gate, asked.length), held = summed(column.then, way, ways.length), shares = { cases, held, others: column.allHeld[gate] - cases, othersHeld: column.allThen[way] - held };
+      if (!partsThere(column, rows, { gate, some }, shares) || !sharesApart(held, cases, shares.othersHeld, shares.others, (some ? someErrors : errors) + SURER)) continue;
       const beyond = Math.abs(Math.asin(Math.sqrt(held / cases)) - Math.asin(Math.sqrt(shares.othersHeld / shares.others))) * 2 * Math.sqrt(cases * shares.others / (cases + shares.others));
-      left.push({ item: { column, row, step, held: column.held[at + step], cases: column.cases[row], weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (held / cases > shares.othersHeld / shares.others ? 1.5 : 1) * (2 * column.allThen[step] <= column.allHeld[gate] ? RARER : 1) }, gate, shares, ...(range ? { range } : {}) });
+      left.push({ item: { column, row, step, held: column.held[at + step], cases: column.cases[row], weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (held / cases > shares.othersHeld / shares.others ? 1.5 : 1) * (2 * column.allThen[way] <= column.allHeld[gate] ? RARER : 1) }, gate, ...(some ? { some } : {}), shares, ...(range ? { range } : {}) });
     }
     let added = 0;
     for (const { item, gate, shares, range: whole } of left.sort((a, b) => b.item.weight - a.item.weight)) {
@@ -432,6 +487,13 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       told.push(item); out.set(item, { step: asked[gate], ...(wider ? { ...all, from: range! } : shares) }); added++;
     }
     return out;
+  }
+
+  /** Round LM-C262: of the steps one often follows on that after which the cases part notably further than by `shares`. */
+  function nearest(item: Found, shares: OutcomeShares, rows: readonly number[] = [item.row]): { gate: number; shares: OutcomeShares } | undefined {
+    return waysOf[item.step].filter((way) => ways[way].some).map((way) => ({ gate: ways[way].gate, shares: among(item, ways[way].gate, rows) }))
+      .filter((way) => partsThere(item.column, rows, { gate: way.gate, some: true }, way.shares) && gapOf(way.shares) * side(item) >= NEARER * Math.abs(gapOf(shares)))
+      .sort((a, b) => Math.abs(gapOf(b.shares)) - Math.abs(gapOf(a.shares)))[0];
   }
 
   /** The same of the step the cases take otherwise, where that one comes only after another: fewer of the yearly plans are renewed, as more are cancelled after a payment that failed. */
@@ -805,6 +867,9 @@ export const labelOf = (item: { column: { entry: AttributeBreakdown }; row: numb
 /** "; also with “Enterprise” (66%) and “Public” (61%)", or nothing. */
 export const furtherValues = ({ more = [] }: { more?: readonly { label: string; cases: number; held: number }[] }): string => more.map(({ label, held, cases }, at) => `${at === 0 ? `; also ${label.startsWith("in ") ? "" : "with "}` : at === more.length - 1 ? " and " : ", "}${label.replace(/^of /, "")} (${shareText(held, cases)})`).join("");
 
+/** The cases of either side that are not among `part`. */
+const leftOf = (all: OutcomeShares, part: OutcomeShares): OutcomeShares => ({ cases: Math.max(1, all.cases - part.cases), held: all.held - part.held, others: Math.max(1, all.others - part.others), othersHeld: all.othersHeld - part.othersHeld });
+const gapOf = ({ cases, held, others, othersHeld }: OutcomeShares): number => held / cases - othersHeld / others;
 /** The error of a difference of two shares, squared; a share of none or all is as unsure as one case would make it. */
 const errorOf = ({ cases, held, others, othersHeld }: OutcomeShares): number => [[held, cases], [othersHeld, others]].reduce((sum, [does, of]) => { const share = (does + 0.5) / (of + 1); return sum + share * (1 - share) / of; }, 0);
 

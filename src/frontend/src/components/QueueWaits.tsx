@@ -3,6 +3,7 @@ import { clockDay, clockText, type LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { growingCasesWords, growingSentence, growingWorkWords, type GrowingWait } from "../growing-waits";
 import { queueCasesWords, queueCourseSlices, queueMostWords, queueSentence, queueWhose, type QueueCourse, type QueueFinding } from "../queue-waits";
+import { newStepCases, newStepSentence, type NewStep } from "../new-steps";
 import { standstillCases, standstillSentence, type Standstill } from "../standstills";
 import { fileSafe } from "../download";
 import type { SheetTable } from "../sheet-export";
@@ -55,6 +56,23 @@ export function Standstills({ items, cases, names, clock, duration, busy, onFilt
         {item.still && fileBase !== undefined && list && <>{" "}<WorkListButton file={`${fileBase} - waiting for ${fileSafe(item.name ?? names[item.step])}`} label={`the ${count(item.ids.length)} ${standstillCases(item, names, clock)}`} tables={() => list(item.ids)} /></>}</p>
     </div></li>)}</ul>
     <p className="query-intro">Told of working days in a row on which a step was not done, though it usually is several times by then and the other steps went on. Someone to stand in keeps such cases moving.</p>
+  </div>;
+}
+
+/** Round LM-C262: the steps that came in while the log went on. */
+export function NewSteps({ items, cases, names, clock, busy, onFilterCases }: {
+  items: readonly NewStep[]; cases: LogCases; names: readonly string[]; clock: LogClock;
+  busy?: boolean;
+  onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
+}) {
+  if (!items.length) return null;
+  return <div className="what-changed queue-waits">
+    <h3>Steps that are new</h3>
+    <ul>{items.map((item) => <li key={item.step}><div className="queue-wait">
+      <p>{newStepSentence(item, names, clock).map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
+        {onFilterCases && item.ids.length < cases.table.ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${newStepCases(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, newStepCases(item, names))}>Keep only those {count(item.ids.length)}</button>}</p>
+    </div></li>)}</ul>
+    <p className="query-intro">Told of steps nobody did before that day, though the log goes back further.</p>
   </div>;
 }
 

@@ -109,10 +109,12 @@ const FIRM_OPERATOR = /(^|[^a-z])(?:donor|recipient|losing|gaining|network|mobil
 export const personNamed = (name: string) => !/(^|[^a-z])domain$/.test(folded(name).trim()) && !hinted(name, FIRM_OPERATOR) && !BOUGHT.test(folded(name).trim()) && !hinted(name, NOT_THEM) && (hinted(name, TRADE) || hinted(name, PROFESSION) || hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD) || hinted(name, PERSON_ABROAD) || hinted(name, PERSON_CALLED) || hinted(name, CARE_PERSON) || ASKS_WHO.test(folded(name).trim()) || CUT_SHORT.test(folded(name).trim()));
 /** What a customer is to a company. */
 const CUSTOMER_KIND = /^(?:(?:new|returning|existing|registered|annual|day|monthly|casual|single|free|paid|premium|business|private) )?(?:member|non[- ]?member|casual|customer|subscriber|guest|visitor|registered|unregistered|anonymous|rider|pass ?holder|tourist)s?$/;
+/** Round LM-C262: by which way a case came in: an ambulance service's "Called by" is "Phone", "Alarm button" or "Police", and was taken for who did every step. */
+const CAME_BY = /^(?:(?:tele)?phone|telefon|telefono|call|e-?mail|mail|post|letter|brief|fax|web(?:site| ?form| ?portal)?|internet|online|portal|app|mobile app|chat|sms|text(?: message)?|whatsapp|(?:alarm|panic|emergency) ?button|alarm|sensor|walk[- ]?in|in person|counter|branch|store|kiosk|api|edi)$/;
 /** Round OR: "member_casual" (member, casual) or "usertype" (Subscriber, Customer) of a bike hire says what kind of customer rode, not who did it: "Case owner casual" was told to take longer than the others who do it. */
 function kindsOfCustomers(name: string, cells: readonly string[]): boolean {
   const kinds = new Set(cells.map(cell => folded(cell).trim()).filter(Boolean)), words = new Set(folded(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")).split(/[^a-z]+/));
-  return kinds.size > 1 && kinds.size <= 6 && ([...kinds].every(kind => words.has(kind)) || [...kinds].every(kind => CUSTOMER_KIND.test(kind)));
+  return kinds.size > 1 && kinds.size <= 6 && ([...kinds].every(kind => words.has(kind)) || [...kinds].every(kind => CUSTOMER_KIND.test(kind)) || 2 * [...kinds].filter(kind => CAME_BY.test(kind)).length >= kinds.size);
 }
 /** Round LM-C89: whether a column is named for steps by more than "name" ("Operation", not "Hostname" or "runner_name"). */
 export const surelyStep = (name: string) => stepNamed(name.replace(/name/i, ""));

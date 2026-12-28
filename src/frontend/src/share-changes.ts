@@ -24,6 +24,7 @@ import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import { sameEndSlices } from "./same-ends";
 import { partOrderSlices } from "./part-orders";
+import { newSinceSlices } from "./new-steps";
 import { inChunks, type Slices } from "./slices";
 
 /** What a case does or does not: goes through a step, does it more than once, or keeps a target; round LM-C105: or is one with a column's value; round LM-C115: or goes through without staff (system-work.ts; `words`: "without a person"), or does `step` before `then`; round LM-C123: or goes no further than a step (`ends`). */
@@ -646,6 +647,8 @@ function* orderTallySlices({ table, running }: Pick<LogCases, "table" | "running
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index) { seen[steps[at]] = index; through[steps[at]]++; } });
   const looked = names.map((_, step) => step).filter((step) => through[step] >= 2 * FEWEST).sort((a, b) => through[b] - through[a] || a - b).slice(0, ORDERED), width = looked.length, place = new Int32Array(names.length).fill(-1);
   looked.forEach((step, at) => { place[step] = at; });
+  // Round LM-C262: a step that is new since July comes after all that was done before then: of the cases that began earlier nothing is known of its order.
+  const since = yield* newSinceSlices(table), fresh = looked.map((step) => since[step]), anyNew = fresh.some((day) => !Number.isNaN(day));
   // For each pair and period the cases with both, and those with the first of the pair before the second.
   const both = new Float64Array(width * width * count), before = new Float64Array(width * width * count), all = new Float64Array(count), open = new Float64Array(count), first = new Float64Array(width);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
@@ -655,6 +658,7 @@ function* orderTallySlices({ table, running }: Pick<LogCases, "table" | "running
     if (running[index] === RUNNING) open[period]++;
     first.fill(NaN);
     for (let at = offsets[index]; at < offsets[index + 1]; at++) { const one = place[steps[at]]; if (one >= 0 && Number.isNaN(first[one])) first[one] = ends[at]; }
+    if (anyNew) { const began = ends[offsets[index]]; for (let a = 0; a < width; a++) if (began < fresh[a]) first[a] = NaN; }
     for (let a = 0; a < width; a++) if (!Number.isNaN(first[a])) for (let b = a + 1; b < width; b++) if (first[a] !== first[b] && !Number.isNaN(first[b])) { const cell = (a * width + b) * count + period; both[cell]++; if (first[a] < first[b]) before[cell]++; }
   } });
   return { looked, both, before, all, open };

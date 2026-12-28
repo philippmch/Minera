@@ -143,7 +143,8 @@ describe("round LM-C199: a reason that came with the end", () => {
   it("is none for what the cases did before, nor for how long they took", () => {
     const lines = deals(false);
     expect(lines.filter((line) => /Lost Reason/.test(line))).toEqual([]);
-    expect(lines.some((line) => /Source “Paid search”.*“Won”/.test(line))).toBe(true);
+    // Round LM-C262: told as 89% of the offers sent that go on to “Lost”, 53% of the others; before as the 11% and 47% that go on to “Won”.
+    expect(lines.some((line) => /Source “Paid search”.*“(?:Won|Lost)”/.test(line))).toBe(true);
   });
   it("is asked as any other column where all cases have one", () => {
     expect(deals(true).some((line) => /Lost Reason “No answer”/.test(line))).toBe(true);

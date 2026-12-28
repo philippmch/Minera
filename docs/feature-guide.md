@@ -562,7 +562,9 @@ An opened log shows the raw events first; the views are:
   "Mo-Fr 8-12, 13-17; Sa 10-14"), each time read on the log's own clock, so a
   wait from Friday 16:00 to Monday 10:00 counts 2 working hours; it starts
   with the hours the log itself is worked in, and leaves out the days on which
-  nobody worked (public holidays),
+  nobody worked (public holidays); what changed since when stands above, with the
+  steps that are new since a day ("“price_changed” is new since 23 Jul 2025") and
+  their cases to keep,
 - **Process models** — pick a discovery algorithm (the Inductive Miner's
   process tree, the Alpha Miner's Petri net, or the Heuristic Miner's dependency
   graph) and explore the resulting model; the tree and dependency-graph
