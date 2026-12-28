@@ -138,6 +138,12 @@ export const anotherEachRow = (rows: readonly string[][], index: number) => {
 const RESULT = /^(?:(?:access|entry|login|request)[ _-]?)?(?:granted|denied|allowed|refused|rejected|declined|success(?:ful)?|succeeded|failed|failure|fail|ok|nok|error|passed|pass|valid|invalid)$/i;
 /** Whether a column says of ten rows or more how each went, and nothing else. */
 export const tellsResults = (rows: readonly string[][], index: number) => rows.length >= 10 && rows.every(row => RESULT.test((row[index] ?? "").trim()));
+/** Round PA: what schedulers and pipelines write besides, and the columns that name what was run. */
+const RUN_STATE = /^(?:upstream[ _-]?failed|skipped|cancell?ed|timed?[ _-]?out|aborted|killed|removed|up[ _-]for[ _-](?:retry|reschedule)|restarting|deferred|running|queued|scheduled|unstable|not[ _-]built)?$/i, TASK_ITSELF = /^(?:task|job|step|check|operation)(?:[ _-]?(?:id|name|key|label))?$/;
+const tellsRuns = (rows: readonly string[][], index: number) => { const texts = rows.map(row => (row[index] ?? "").trim()); return rows.length >= 10 && texts.some(text => RESULT.test(text)) && texts.every(text => RESULT.test(text) || RUN_STATE.test(text)); };
+/** And Airflow's kinds of tasks, under "operator": nobody is called "PythonOperator". */
+const TASK_CLASS = /^(?:[A-Z]\w*(?:Operator|Sensor)|_\w+)?$/;
+const kindsOfTasks = (rows: readonly string[][], index: number) => { const texts = rows.map(row => (row[index] ?? "").trim()); return texts.some(Boolean) && texts.every(text => TASK_CLASS.test(text)); };
 /** Computers and programs a step ran on ("Hostname", "runner_name"), never the step where another column could be. */
 const MACHINE_WORD = /(^|[^a-z])(host|hostname|server|servername|node|machine|computer|workstation|runner|pod|container|cluster|robot|browser|user[ _-]?agent|primary[ _-]referenced[ _-]element)([^a-z]|$)/;
 /** Round LM-C93: whether a column is named for one. */
@@ -449,7 +455,7 @@ export function withoutOther(roles: CsvRoleColumns, names: readonly string[], ro
   if (sales) return {caseColumn: sales.customer, activityColumn: SALE_COLUMN, timestampColumn: sales.date};
   const engine = engineRoles(names, rows);
   if (engine) return {...roles, ...engine};
-  if (roles.resourceColumn && calledForItsKind(names, rows, roles.resourceColumn)) { const {resourceColumn: _, ...rest} = roles; roles = rest; }
+  if (roles.resourceColumn && (calledForItsKind(names, rows, roles.resourceColumn) || names.includes(roles.resourceColumn) && kindsOfTasks(rows, names.indexOf(roles.resourceColumn)))) { const {resourceColumn: _, ...rest} = roles; roles = rest; }
   const {lifecycleColumn: lifecycle, ...others} = roles, at = lifecycle === undefined ? -1 : names.indexOf(lifecycle);
   const own = at >= 0 && rows.length >= 3 && /^transition$/i.test(lifecycle!.trim()) && !rows.some(row => LIFECYCLE_VALUE.test((row[at] ?? "").trim()) || stepMark(row[at] ?? "") !== null);
   const flow = names.find(name => /^vbelv$/i.test(name.trim()));
@@ -883,7 +889,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Only a column named like a person or role: a department or a product column looks the same by its values.
     // Round LM-C197: "Con perito" with "sì" and "no" says whether there was one, not who.
     // Round LM-C239: nor is the address they came from ("actor_ip").
-    const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && !rows.every(row => { const value = (row[column.index] ?? "").trim(); return !value || IP_ADDRESS.test(value); }) && (personNamed(column.name) || dutchWho(names, column.name) || SERVANT.test(folded(column.name).trim()) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean))) && !rows.every(row => { const value = (row[column.index] ?? "").trim(); return !value || SAID_YES.test(value); }) && !kindsOfCustomers(column.name, rows.map(row => row[column.index] ?? "")));
+    const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && !kindsOfTasks(rows, column.index) && !rows.every(row => { const value = (row[column.index] ?? "").trim(); return !value || IP_ADDRESS.test(value); }) && (personNamed(column.name) || dutchWho(names, column.name) || SERVANT.test(folded(column.name).trim()) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean))) && !rows.every(row => { const value = (row[column.index] ?? "").trim(); return !value || SAID_YES.test(value); }) && !kindsOfCustomers(column.name, rows.map(row => row[column.index] ?? "")));
     // Round LM-C68: who did each step before who the case belongs to; else a number that stands for a person.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
     const doer = (column: ColumnProfile) => Number(hinted(column.name, DOER_HINT) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)));
@@ -1147,6 +1153,11 @@ export function kindBeside(names: readonly string[], rows: readonly string[][], 
     // within what it is about ("data.object.status") stays "open" through both. Unless the status says more: a dispute is closed "won" or "lost".
     const event = STATUS_NAME.test(folded(names[status] ?? "").replace(/^.*\./, "")) ? names.findIndex((name, index) => index !== status && index !== caseIndex && /^(?:(?:event|webhook)[ _.]?)?(?:type|name|topic|event)$/.test(folded(name).trim()) && namesEvents(rows, index)) : -1;
     return event >= 0 && movesOf(rows, event, caseIndex) > movesOf(rows, status, caseIndex) && saysAll(rows, event, status) ? names[event] : undefined;
+  }
+  // Round PA: "success", "failed" and "upstream_failed" are how a pipeline's tasks went, and "task_id" ("extract", "load") which they were.
+  if (tellsRuns(rows, status)) {
+    const task = names.find((name, index) => index !== status && index !== caseIndex && TASK_ITSELF.test(folded(name).trim()) && new Set(rows.map(row => row[index] ?? "")).size <= rows.length * 0.5 && movesOf(rows, index, caseIndex) > movesOf(rows, status, caseIndex));
+    if (task !== undefined) return task;
   }
   // Round LM-C240: where the status only says how each went ("success", "declined" of a payment), any kinds that differ within the cases do ("purchase", "refund").
   const results = tellsResults(rows, status);

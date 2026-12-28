@@ -36,9 +36,9 @@ export const MOST_VALUES = 20;
 /** A column that changes within more of the cases than this describes their steps. */
 export const CHANGING = 0.1;
 
-const OUTCOME = /(^|[^a-z])(outcome|result|resultat|ergebnis|esito|resultado|wynik|status|state|stato|statut|estado|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)/i;
+const OUTCOME = /(^|[^a-z])(outcome|result|resultat|ergebnis|esito|resultado|wynik|status|state|stato|statut|estado|conclusion|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)|(^|[^a-z])(defects?|errors?|failure|fault|scrap|reject(ion)?|stop|termination|hang ?up|fehler|ausschuss)[ _]?(codes?|reasons?|types?|causes?|grund|art)([^a-z]|$)/i;
 /** Round LM-C162: "Accepted: true" by itself is one, "Approved by" and "Approved amount" are not. */
-const CAME_OF_IT = /^(case:)?(is[ _]?)?(accepted|approved|rejected|refused|declined|cancell?ed|selected|withdrawn|granted|denied|won|lost)\??$/i;
+const CAME_OF_IT = /^(case:)?(is[ _]?)?(accepted|approved|rejected|refused|declined|cancell?ed|selected|withdrawn|granted|denied|won|lost|passed|failed|successful|bestanden)\??$/i;
 /** Round LM-C201: what the customer thought of it, given once all was done: a rating only of theirs, as a borrower's, a hotel's or an employee's is there before. Round OY: a shop's "review_score" too. */
 const OPINION = /(^|[^\p{L}])(satisfaction|satisfied|csat|nps|net promoter|ces|feedback|\p{L}*zufriedenheit|kunden(bewertung|feedback)|satisfacción|tevredenheid|soddisfazione)([^\p{L}]|$)|(^|[^\p{L}])(customer|client|guest|patient|user|visitor|passenger|buyer|survey|service|agent|driver|delivery|overall)s?['’]?s?\s+(ratings?|stars|scores?)([^\p{L}]|$)|^((order|product) )?reviews? (scores?|ratings?|stars)$/iu;
 /** A "Rating" by itself: a loan's is known before anything else, a customer's after the last step. */
@@ -86,7 +86,7 @@ export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || OU
 export const cameOfCases = ({ key, cases, values }: { key: string; cases: number; values?: readonly { value: string }[] }, size: number): boolean => saysOutcome(key) || givesOpinion(key, cases, size) || verdicts(values);
 
 /** Round OZ: how something ended, in the words exports have for it: "Dismissed", "Paid", "Abgelehnt", "Partially paid", "Not guilty". */
-const VERDICT = /^(?:(?:not|partly|partially|fully|auto|teilweise|voll|nicht)[ -]?)?(?:dismissed|paid|unpaid|settled|refunded|reimbursed|written off|approved|accepted|granted|denied|rejected|refused|declined|cancell?ed|withdrawn|abandoned|voided|upheld|overturned|guilty|liable|convicted|acquitted|passed|failed|won|lost|hired|bezahlt|beglichen|genehmigt|bewilligt|angenommen|abgelehnt|zurückgezogen|storniert|eingestellt|bestanden|durchgefallen|gewonnen|verloren|payée?|acceptée?|refusée?|annulée?|pagado|pagada|aprobad[oa]|rechazad[oa]|cancelad[oa]|pagat[oa]|approvat[oa]|respint[oa]|annullat[oa]|betaald|goedgekeurd|afgewezen|geannuleerd)$/iu;
+const VERDICT = /^(?:(?:not|partly|partially|fully|auto|teilweise|voll|nicht)[ -]?)?(?:dismissed|paid|unpaid|settled|refunded|reimbursed|written off|approved|accepted|granted|denied|rejected|refused|declined|cancell?ed|withdrawn|abandoned|voided|upheld|overturned|guilty|liable|convicted|acquitted|passed|failed|success|successful|succeeded|failure|unsuccessful|timed out|won|lost|hired|bezahlt|beglichen|genehmigt|bewilligt|angenommen|abgelehnt|zurückgezogen|storniert|eingestellt|bestanden|durchgefallen|gewonnen|verloren|payée?|acceptée?|refusée?|annulée?|pagado|pagada|aprobad[oa]|rechazad[oa]|cancelad[oa]|pagat[oa]|approvat[oa]|respint[oa]|annullat[oa]|betaald|goedgekeurd|afgewezen|geannuleerd)$/iu;
 /** Values of a column that says what came of the cases at most, and how many of them must do so. */
 const MOST_VERDICTS = 12, VERDICTS = 2;
 /** Round OZ: whether a column's values say what came of the cases, whatever it is called: a city's parking tickets are "Paid", "Notice" or "Dismissed" in a "ticket_queue". */

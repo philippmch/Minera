@@ -245,6 +245,9 @@ export interface BreakdownOptions {
  * tools: the one that is slow or whose work comes back was looked for among the 25 with the most cases alone.
  */
 export const BREAKDOWN_VALUES = 100;
+/** Round PA: but all of a column of up to this many: one slow restaurant of 240 was not looked for, as 140 of them were counted in one line. Of thousands (the couriers) the first hundred stay. */
+export const LISTED_WHOLE = 300;
+const listedOf = (values: number): number => values <= LISTED_WHOLE ? values : BREAKDOWN_VALUES;
 /** And of a column of lists, its items. */
 const LIST_ITEMS = 25;
 const DATE = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2})?|\d{1,2}[./]\d{1,2}[./]\d{2,4}(?:,? \d{1,2}:\d{2})?|\d{1,2}[-/ ][a-z]{3}[a-z]*\.?[-/ ]\d{2,4}\b|[a-z]{3}[a-z]*\.? \d{1,2},? \d{4}\b)/iu;
@@ -1173,11 +1176,11 @@ function* rowsOfColumns(columns: readonly Column[], { traces, durations, starts,
     } else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
     else if (!many) {
       tallies.sort((a, b) => b[1].cases - a[1].cases || b[1].events - a[1].events || (a[0] < b[0] ? -1 : 1));
-      const listed = tallies.slice(0, BREAKDOWN_VALUES);
+      const listed = tallies.slice(0, listedOf(tallies.length));
       // Durations of the values listed only, in the one more pass over the events.
       const slot = new Map(listed.map(([value], index) => [value, index]));
       const grouped = defer(listed.length, (text) => slot.get(text) ?? null);
-      const more = tallies.length > BREAKDOWN_VALUES ? { values: tallies.length - BREAKDOWN_VALUES, cases: tallies.slice(BREAKDOWN_VALUES).reduce((sum, [, tally]) => sum + tally.cases, 0) } : null;
+      const more = tallies.length > listed.length ? { values: tallies.length - listed.length, cases: tallies.slice(listed.length).reduce((sum, [, tally]) => sum + tally.cases, 0) } : null;
       build = () => { const { tallies: counted, sorted } = grouped(); return { values: withDurations(listed.map(([value], index) => ({ label: value, value, ...counted[index] })), sorted), more }; };
     }
     // Round LM-C45: text values written in more than one way, among all of them (not numbers, dates or ids).
@@ -2667,7 +2670,7 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
   for (const [key, bySteps] of yield* stepCounts(traces, varying)) for (const [step, values] of bySteps) {
     const name = activities[step] ?? `step ${step + 1}`;
     // Too many values on a step to be read (an id per event) are not compared.
-    if (values.size > BREAKDOWN_VALUES) continue;
+    if (values.size > LISTED_WHOLE) continue;
     const wholeValues = whole.steps.get(key)?.get(step);
     if (wholeValues && values.size < wholeValues.size) filteredBy(`event:${key}:${step}`, wholeValues, (value) => values.has(value));
     for (const [value, cases] of values) consider(key, "event", step, `${key} “${value}” on “${name}”`, value, cases, whole.steps.get(key)?.get(step)?.get(value) ?? 0, stepRow(value, cases));
@@ -2872,14 +2875,23 @@ function withoutEchoes<T extends Compared>(found: T[], group: (item: T) => strin
     const size = Math.abs(gap(item)), leadSize = lead ? Math.abs(gap(lead)) : 0;
     if (!lead || (Math.abs(size - leadSize) <= 0.05 * Math.max(size, leadSize) ? score(item) > score(lead) : size > leadSize)) leads.set(group(item), item);
   }
+  // Round PA: what is left without the leader's side is the same for all on the other: of 280 charging sites it was put together anew for each, 14 s of work.
+  const left = new Map<T, { of: Float64Array; rest: Float64Array }>();
+  const leftBeside = (lead: T, of: Float64Array, leadPart: Float64Array): Float64Array => {
+    const known = left.get(lead);
+    if (known?.of === of) return known.rest;
+    let rest = without(of, leadPart);
+    for (const other of found) if (other !== lead && disjoint(other) && side(other) === side(lead) && parts.has(other)) rest = without(rest, parts.get(other)!);
+    left.set(lead, { of, rest });
+    return rest;
+  };
   return found.filter((item) => {
     const lead = disjoint(item) ? leads.get(group(item)) : undefined;
     if (!lead || lead === item || Math.sign(gap(lead)) === Math.sign(gap(item))) return true;
     const part = parts.get(item), leadPart = parts.get(lead);
     if (!part || !leadPart) return true;
     // Round LM-C115: and those that stand out as the leader does: claims of 700 – 1,000 waited no longer than any other once both ranges a robot approves were set aside.
-    let rest = without(allOf(item), leadPart);
-    for (const other of found) if (other !== lead && other !== item && disjoint(other) && side(other) === side(lead) && parts.has(other)) rest = without(rest, parts.get(other)!);
+    const rest = leftBeside(lead, allOf(item), leadPart);
     // Still apart from the rest, and on the same side of it.
     const again = apartInOrder(rest, part) ? compareMedians(rest, part) : null;
     return again !== null && Math.sign(again.median - again.othersMedian) === Math.sign(gap(item));
@@ -2951,13 +2963,13 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   const counted = yield* stepDurations(traces, varying, measure), valuedOnly = yield* casesWithValue(traces, counted, durationsOf), { byKey, withStep } = counted;
   for (const [key, bySteps] of byKey) for (const [step, values] of bySteps) {
     yield;
-    if (values.size > BREAKDOWN_VALUES) continue;
+    if (values.size > LISTED_WHOLE) continue;
     const name = activities[step] ?? `step ${step + 1}`;
     // Round LM-C21: against the other cases with the step (all of them when every case has it).
     const stepCases = withStep.get(step);
     // Round OO: and with a value of the column there, where only some have one.
     const valued = valuedOnly.get(key)?.get(step), base = valued ?? (stepCases && stepCases.length < all.length ? ascending(stepCases) : all);
-    for (const [value, durations] of [...values].sort((a, b) => b[1].length - a[1].length).slice(0, BREAKDOWN_VALUES)) {
+    for (const [value, durations] of [...values].sort((a, b) => b[1].length - a[1].length)) {
       consider(key, "event", step, `${key} “${value}” on “${name}”`, value, ascending(durations), stepRow(value, durations.length), base, `with ${valued ? `${withArticle(key)} on ` : ""}“${name}”`);
     }
   }
@@ -3560,7 +3572,7 @@ function* stepDurations(traces: readonly Trace[], keys: ReadonlySet<string>, mea
 function* casesWithValue(traces: readonly Trace[], { byKey, withStep }: StepDurations, durations: readonly (number | null)[]): Slices<Map<string, Map<number, Float64Array>>> {
   const asked = new Map<string, Map<number, { list: ReturnType<typeof numberList>; last: number }>>();
   for (const [key, bySteps] of byKey) for (const [step, values] of bySteps) {
-    if (values.size > BREAKDOWN_VALUES) continue;
+    if (values.size > LISTED_WHOLE) continue;
     let telling = 0, held = 0;
     for (const [value, own] of values) if (!saysNothing(value)) { telling++; held += own.length; }
     if (telling < 2 || held >= (withStep.get(step)?.length ?? 0)) continue;
@@ -3923,7 +3935,7 @@ export function waitWords(item: Pick<WaitStandOut, "step" | "direction" | "neigh
 }
 
 /** Steps with more different values than this on a column are not compared (an id per event). */
-const WAIT_STEP_VALUES = BREAKDOWN_VALUES;
+const WAIT_STEP_VALUES = LISTED_WHOLE;
 
 /**
  * Round LM-C20: the values whose cases typically wait notably longer or
@@ -4120,7 +4132,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     const name = activities[step] ?? `step ${step + 1}`;
     for (const [key, values] of keys) {
       if (values.size > WAIT_STEP_VALUES) continue;
-      for (const [value, samples] of [...values].sort((a, b) => b[1].cases - a[1].cases).slice(0, BREAKDOWN_VALUES)) {
+      for (const [value, samples] of [...values].sort((a, b) => b[1].cases - a[1].cases).slice(0, LISTED_WHOLE)) {
         if (saysNothing(value)) continue;
         for (const direction of ["before", "after"] as const) {
           const all = allOnStep(key, step, direction);

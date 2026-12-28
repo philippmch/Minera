@@ -526,12 +526,12 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
           </ul>
         </div>
       )}
-      {slower && slower.said.length > 0 && (
-        <div className="attribute-breakdown-standout attribute-breakdown-said">
-          <p className="filters-hint">What came of the cases{part ? " (among these cases, those still running not counted)" : " (those still running are not counted)"}:</p>
-          <ul>{slower.said.map((item) => <li key={`${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}</li>)}</ul>
+      {slower && [false, true].map((single) => { const told = slower.said.filter(({ on }) => (on !== undefined) === single); return told.length > 0 && (
+        <div key={String(single)} className="attribute-breakdown-standout attribute-breakdown-said">
+          <p className="filters-hint">{single ? `What came of single steps${part ? " (among these cases)" : ""}` : `What came of the cases${part ? " (among these cases, those still running not counted)" : " (those still running are not counted)"}`}:</p>
+          <ul>{told.map((item) => <li key={`${item.on ?? ""}:${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}</li>)}</ul>
         </div>
-      )}
+      ); })}
       {longer && longer.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-durations">
           <p className="filters-hint">Cases take notably longer or shorter with{part ? " (among these cases)" : ""}:</p>

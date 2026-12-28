@@ -517,11 +517,13 @@ const HARDLY = 0.9, MOSTLY = 0.5;
  * 35% before". Among all of the plant's orders that was too small a change to be seen.
  */
 /** `status`: the columns that say how far a case has come: more or fewer cases may have one of their values, but none is told of the cases with one. */
+// Round PA: nor is it asked of those something came of. "Since Jul 2025 22% of the cases with DefectCode “RESET” have PartNumber “PCB-100”" is a new
+// fault of these boards read backwards.
 export function* kindChangeSlices(cases: Pick<LogCases, "table" | "running" | "later" | "goOn"> & Partial<Pick<LogCases, "end">>, columns: readonly LogPart[], when: CasePeriods, status: ReadonlySet<string> = new Set()): Slices<ShareChange[]> {
   const deeds = yield* kindDeedSlices(cases, columns, when);
   if (!deeds) return [];
   const asked = new Set(deeds.deeds.map((deed) => deed.kind === "of" ? deed.group : null));
-  return yield* changesOf(deeds, columns.filter(({ group, by }) => asked.has(group) && !status.has(by)), when, KINDS, PART_ERRORS);
+  return yield* changesOf(deeds, columns.filter(({ group, by }) => asked.has(group) && !status.has(by) && !saysOutcome(by.replace(/^(?:case|event):/, ""))), when, KINDS, PART_ERRORS);
 }
 
 /** The values the cases have, but for those of columns that follow the calendar. */

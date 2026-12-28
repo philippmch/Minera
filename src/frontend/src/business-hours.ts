@@ -193,7 +193,15 @@ export function businessHoursField(text: string): {wire?: string; words: string;
  */
 export function workingSeconds(slots: WeeklySlots, offsetAt: (time: number) => number = () => 0, daysOff: readonly string[] = []): (start: number, end: number) => number {
   const weekly = slots.reduce((sum, [from, to]) => sum + to - from, 0);
-  const prefix = (offset: number) => slots.reduce((sum, [from, to]) => sum + Math.max(0, Math.min(to, offset) - from), 0);
+  const counted = (offset: number) => slots.reduce((sum, [from, to]) => sum + Math.max(0, Math.min(to, offset) - from), 0);
+  // Round PA: what was worked up to each minute of the week, and whether the minute is: a million events ask for some ten million times, and each went through all days' hours.
+  const byMinute = slots.every(([from, to]) => from % 60 === 0 && to % 60 === 0 && from >= 0 && to <= WEEK_SECONDS), minutes = WEEK_SECONDS / 60;
+  const upTo = byMinute ? Float64Array.from({ length: minutes + 1 }, (_, minute) => counted(minute * 60)) : null;
+  const prefix = (offset: number) => {
+    if (!upTo || !(offset >= 0 && offset < WEEK_SECONDS)) return counted(offset);
+    const minute = Math.floor(offset / 60), before = upTo[minute];
+    return before + (upTo[minute + 1] - before) / 60 * (offset - minute * 60);
+  };
   // 1970-01-01 was a Thursday: three days on, weeks start on Monday.
   const wall = (time: number, offset: number) => (time + offset * 60000) / 1000 + 3 * DAY_SECONDS;
   // The days off, their midnights counted from that Monday, and the hours of all of them up to each.

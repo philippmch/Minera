@@ -57,6 +57,21 @@ function comesWith(traces: readonly Trace[], level: AttributeBreakdown["level"],
   columns.set(id, found);
   return found;
 }
+/**
+ * Round PA: whether (nearly) no case has a value of the first column before one of the second. What a car had charged when it was unplugged
+ * follows from the fault that stopped it: "23% of the cases with energy_kwh under 10 have stop_reason “EVCommunicationError”" has it the wrong way round.
+ */
+export function givenNoSooner(traces: readonly Trace[], key: string, than: string): boolean {
+  const every = Math.max(1, Math.ceil(traces.length / SAMPLED));
+  let both = 0, sooner = 0;
+  for (let index = 0; index < traces.length; index += every) {
+    const { events } = traces[index], first = (column: string) => events.findIndex(({ attributes }) => Boolean(attributes?.[column])), one = first(key), other = first(than);
+    if (one < 0 || other <= 0) continue;
+    both++;
+    if (one < other) sooner++;
+  }
+  return both >= FEWEST && sooner <= (1 - NEARLY) * both;
+}
 /** Of a column of the events, whether its values come with the step: a reason for refusing with the refusal. */
 export const givenWith = (traces: readonly Trace[], key: string, step: number): boolean => givenOf(traces, key).with(step);
 

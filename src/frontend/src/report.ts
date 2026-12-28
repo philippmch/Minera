@@ -277,7 +277,8 @@ const WAIT_LOST = 0.05, WAIT_LONGER = 1.5;
 /** Round LM-C155: and where it is that many times as long, a smaller part: a site that takes three times as long as the others to look at returns held 4% of the time, and was not told. */
 const FAR_LOST = 0.03, FAR_WAIT = 2.5;
 /** Round OY: a value that many cases of a big log have, and few of all of them. */
-const MANY_CASES = 500, ONE_OF_MANY = [0.01, 0.1] as const;
+/** Round PA: one restaurant of 240 as well, which takes twice as long to cook, but after whose orders are cancelled three times as often. */
+const MANY_CASES = 500, ONE_OF_MANY = [0.003, 0.1] as const, ONE_WAITS = 2;
 /** Round LM-C174: and where nothing holds that much and there is room: one district's flats waited four days for their contract and the others one, but only a third of the applicants come that far. */
 const ROOM_LOST = 0.01;
 /** Round LM-C182: a sale's leasehold flats waited 70 days for their contracts and the others 41, 4% of the log's time: with two lines "In short" kept silent about it. */
@@ -632,8 +633,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     "Cases with ", { b: item.label }, ` typically wait ${duration(item.median)} ${waitFor(item, activityNames)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]);
   // Round OY: one of 44 stations is on the scene after 8 minutes, the others after 3: too little of all the time for the lines above, and what a big log is opened for.
-  const oneOfMany = longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => item.median >= FAR_WAIT * item.othersMedian && item.cases >= Math.max(MANY_CASES, ONE_OF_MANY[0] * data.trace_count) && item.cases <= ONE_OF_MANY[1] * data.trace_count) }, 0, 0);
-  if (oneOfMany && ![held, alsoHeld, thirdHeld].includes(oneOfMany) && !told(oneOfMany) && oneOfMany.label !== value?.label && !newlyLonger(oneOfMany.label)) tell({ view: "log", kind: "longer" }, [
+  const oneOfMany = longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => item.median >= ONE_WAITS * item.othersMedian && item.cases >= Math.max(MANY_CASES, ONE_OF_MANY[0] * data.trace_count) && item.cases <= ONE_OF_MANY[1] * data.trace_count) }, 0, 0);
+  if (oneOfMany && ![held, alsoHeld, thirdHeld].includes(oneOfMany) && !told(oneOfMany) && oneOfMany.label !== value?.label && !newlyLonger(oneOfMany.label)) tell({ view: "log", kind: oneOfMany.median >= FAR_WAIT * oneOfMany.othersMedian ? "longer" : "here" }, [
     "Cases with ", { b: oneOfMany.label }, ` typically wait ${duration(oneOfMany.median)} ${waitFor(oneOfMany, activityNames)}, the others ${duration(oneOfMany.othersMedian)}.`,
   ]);
   // Round LM-C199: that milling takes 7.6 hours on one of four machines, 4.2 on the others, stood below the first lines, where whoever does the steps is another column.
@@ -684,7 +685,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (second) tellOutcome(second, onlyTheirs(second) ? placed(second) : "plain");
   if (third && !ending) tellOutcome(third, "here");
   // Round OX: one bank answers late seven times as often, which is no step; of each column the clearest.
-  for (const item of (f.said ?? []).filter(({ column }, at, all) => all.findIndex((other) => other.column === column) === at).slice(0, 2)) {
+  for (const item of (f.said ?? []).filter(({ column, on }, at, all) => all.findIndex((other) => other.column === column && other.on === on) === at).slice(0, 2)) {
     const [own, others] = [item.held / item.cases, item.othersHeld / item.others], apart = Math.abs(own - others);
     tell({ view: "log", kind: apart >= FAR_APART ? "plain" : apart >= MANY_TIMES_GAP && own >= MANY_TIMES * others ? "longer" : "here" }, saidOutcomeSentence(item));
   }
@@ -734,7 +735,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C200: that one line's batches lose twice as much as the others', and the night shift's; what a case is given is for the report.
   const written = items.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
   const [most, besides] = (f.numbers ?? []).filter((item) => item.result && item !== goesRound && !written.some((line) => line.includes(item.label) && line.includes(numberFigures(item).name))), farOff = ({ figure, othersFigure }: NumberStandOut) => Math.max(figure, othersFigure) >= FAR_LONGER * Math.min(figure, othersFigure);
-  if (most) tell({ view: "log", kind: most.kind !== "adds" && farOff(most) ? "longer" : "here" }, numberSentence(most));
+  // Round PA: that the restaurant whose orders wait twice as long is rated lower follows from it, and stood in place of it.
+  const waitsSo = (item: NumberStandOut) => written.some((line) => line.startsWith(`Cases with ${item.label} typically wait `));
+  if (most) tell({ view: "log", kind: most.kind !== "adds" && farOff(most) && !waitsSo(most) ? "longer" : "here" }, numberSentence(most));
   if (besides) tell({ view: "log", kind: "here" }, numberSentence(besides));
   // Round LM-C196: a rule of the process is no news, but where nothing else is told of what cases differ by (58 grants, those of 50,000 or more to the board) it is what there is to say.
   const rule = f.outcomes?.find(({ limit, moved }) => limit && !moved);
@@ -791,8 +794,10 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   const held = (f.targets ?? []).map(({ target }) => ` ${targetDoes(target)} ${targetGoal(target)}`).filter((goal) => beside.some((item) => written(item).includes(goal)));
   const all = summaryItems(f).filter((item) => item.at !== null && !(item.at.kind === "held" && held.some((goal) => written(item).includes(goal)))), kinds = (kind: ToldAt["kind"]) => all.filter(({ at }) => at!.kind === kind);
   // Round LM-C142: three changes left no room for 92% of the old tools' claims being rejected.
-  const plain = kinds("plain"), first = [...kinds("news").slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1), ...kinds("longer")];
-  const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...here, ...kinds("slight")].slice(0, MOST_IN_SHORT - beside.length);
+  // Round PA: three lines on what takes longer in one repository since September left no room for whose tests fail four times as often: the first of them says it, the others come after all else.
+  const opening = (item: SummaryItem) => /^Since .+? cases with [^“]*“[^”]*”/u.exec(written(item))?.[0], changes = kinds("news"), again = changes.filter((item, at) => { const own = opening(item); return own !== undefined && changes.findIndex((other) => opening(other) === own) < at; });
+  const plain = kinds("plain"), first = [...changes.filter((item) => !again.includes(item)).slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1), ...kinds("longer")];
+  const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && !again.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...here, ...again, ...kinds("slight")].slice(0, MOST_IN_SHORT - beside.length);
   return { shown: [...beside, ...shown], more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length };
 }
 
@@ -909,7 +914,9 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     const { cases, others: rest } = outcomeCounts(item), names = data.activities.map((activity) => activity.name);
     return [{ b: item.label }, `: ${share} of the ${counted(cases, "case")}${outcomeAmong(item, names)} ${outcomeDeed(item, names)}, ${others} of the ${count(rest)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
   }) });
-  if (f.said?.length) differences.push({ kind: "text", text: ["What came of the cases (those still running are not counted):"] }, { kind: "list", items: f.said.map(saidOutcomeSentence) });
+  const ofCases = f.said?.filter(({ on }) => on === undefined) ?? [], ofSteps = f.said?.filter(({ on }) => on !== undefined) ?? [];
+  if (ofCases.length) differences.push({ kind: "text", text: ["What came of the cases (those still running are not counted):"] }, { kind: "list", items: ofCases.map(saidOutcomeSentence) });
+  if (ofSteps.length) differences.push({ kind: "text", text: ["What came of single steps:"] }, { kind: "list", items: ofSteps.map(saidOutcomeSentence) });
   if (f.combined?.length) differences.push({ kind: "text", text: [`${combinedHead(f.combined)}:`] }, { kind: "list", items: f.combined.map((item) => causeSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (f.skippedSteps?.length) differences.push({ kind: "text", text: ["Cases that leave a step out go on otherwise than those of the same kind that do it:"] }, { kind: "list", items: f.skippedSteps.map((item) => skippedStepSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });

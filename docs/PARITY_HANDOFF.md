@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–OZ (2026-11-05 to 2026-12-28, cloud container)
+## Review-fix loop, rounds T–PA (2026-11-05 to 2026-12-28, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,55 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round PA, the hundred-twenty-fifth usability round: what comes of single steps is told, with what or by whom; one slow place among hundreds is found; one change is said once
+(big logs/speed/memory line, on LM-C249). Frontend only.
+
+OZ's logs again and four more kinds made up after their columns (`gen_pa.py`, what is planted is in its header): a factory's tests by serial number, runs of a data pipeline (Airflow's task instances), charging sessions of electric cars, a school's quizzes.
+
+| "In short" and the picker | before | now |
+|---|---|---|
+| build jobs | two lines on "billing" since September, "60% of the cases with conclusion “skipped” …" | "22% of the times “integration-tests” is done with runner “windows-latest” its conclusion is “failure”, 5% of the other times"; one line on "billing" |
+| call center | nothing of who gives up | "24% of the times “Queue” is done with Queue “Technik” its Disposition is “Abandoned”, 5% of the other times" |
+| factory tests | "Since Jul 2025 22% of the cases with DefectCode “RESET” have PartNumber “PCB-100”" | "21% of the times “Burn-in” is done with SupplierLot “L-0417” its Result is “FAIL”, 2% of the other times" |
+| data pipeline | the steps were "success" and "failed", done by "PythonOperator" | the steps are the tasks, done by nobody; "18% of the times “load” is done with dag id “billing_daily” its state is “failed”, 3% of the other times" |
+| car charging | nothing of why charging breaks off | "12% of the cases with charger model “HPC-350” have stop_reason “EVCommunicationError”, 3% of the others. Above all with connector “CCS”: 16%, the others there 3%" |
+| delivery app | one slow restaurant of 240 nowhere | in "Cases by attribute" and the report: Restaurant 77 waits 34 minutes from "Accepted" to "Ready", the others 14; "In short" keeps what it said, as more orders are lost by one version of the app |
+| quizzes | "78% of the cases with passed “no” on “Quiz 3” go through “Final exam”" | "30% of the cases with device “Mobile” do “Quiz 3” more than once, 12% of the others" |
+
+Purchase orders, warehouse, shop orders, game, payments and baggage say the same as before.
+
+In Chrome with the real server, four cores, single runs, "before" is LM-C249's page; cases shown / all of "In short":
+
+| | before | now |
+|---|---|---|
+| car charging (1.13 million events) | 4.5 s / 14.1 s | 4.7 s / 9.9 s |
+| data pipeline | 6.9 s / 13.0 s (as other steps) | 7.0 s / 10.9 s |
+| delivery app | 7.5 s / 16.4 s | 7.6 s / 17.7 s |
+| purchase orders (1.38 million) | 6.9 s / 15.9 s | 7.6 s / 16.6 s |
+| build jobs | 6.2 s / 13.4 s | 6.4 s / 13.6 s |
+| call center (1.46 million) | 10.0 s / 22.5 s | 10.1 s / 25.3 s |
+| warehouse | 7.6 s / 19.5 s | 9.2 s / 18.6 s |
+| shop orders | 9.4 s / 17.5 s | 9.3 s / 18.3 s |
+| purchase orders, working hours set | 9.7 s | 9.2 s |
+
+So opening is not quicker; columns of 100 to 300 values cost about a second, and tests ran beside the first of these runs.
+
+**New.**
+- *What came of single steps* (`step-outcomes.ts`): a column that says what came of a step ("conclusion", "Disposition", "Result", "state") is asked, step by step, with which value of the other columns, or by whom, it comes to a value more often. What was skipped or still runs is no outcome. Two columns with the same rows are told once, in words rather than the code. A result only one step of a case has ("PASS" of the one inspection) is asked by whom only; the rest `said-outcomes.ts` says of the cases. 0.15 s on 1.46 million events. Listed under "What came of single steps" in the report and in "Cases by attribute".
+- *Names of outcomes* (`case-columns.ts`): "conclusion", "passed", and codes, reasons and types of defects, errors, faults, stops; the values "success", "failure", "timed out".
+- *What is measured as it ends* (`givenNoSooner`, `given-late.ts`) is no reason for how it ended: a car that is cut off has charged little.
+- *All values of a column of up to 300* (`LISTED_WHOLE`); of more the first 100 as before. `withoutEchoes` puts together what is left beside a leader once instead of for each value (14 of 23 s on 280 charging sites otherwise).
+- *One change once* (`report.ts`): further lines that begin "Since … cases with X “Y”" come after all else. What came of cases is no longer a group whose values change (`kindChangeSlices`).
+- *Working hours* (`workingSeconds`): what was worked up to each minute of the week is looked up; the same to the second, two to three times as quick by itself.
+- *The picker*: beside a "state" of "success" and "upstream_failed" the "task_id" is the step; "PythonOperator" is nobody.
+
+Checked: tsc; vitest on LM-C249: 15,323 of 15,323. `nullox.ts 40`: 4 wrong lines as in OZ, with 0.5 told in 20; `nullov.ts 25`: none; `nullwait.ts 25`: no wait, 2 durations, as in OZ. New `nullso.ts 80` (outcomes of steps that have to do with nothing): 3 wrong lines in 80 logs; a machine that fails 2.2 times as often is told in 77 of 80, with 6 wrong lines beside. No C++ changed, so no ctest or replay.
+
+Next round (PB), biggest first: "In short" on a million events still takes 10 to 25 s, most of it on the page (call center 25 s, parking tickets 24 s); a game's level failed three times as often is still not told; that the tasks of one kind wait five times as long in one queue ("queued_dttm" to "start_date" in the same row) is not told, as a wait is only looked for between steps; "Cases with state “upstream_failed” on “test” take less time" says what is plain; "75% of the cases started in Feb 2025 were ones with weather “dry”" stands first in the delivery app's lines; the baggage log is close to the memory limit of a 16 GB machine; OZ's older leads stand (a seller's city at half speed, a vendor listed above its group, changes near the end of a file, combined changes, 1.4 s on one thread in `import_csv_event_data_impl`).
+
+Tests: `usability-pa.test.ts`.
+Harness: `round-pa.tgz` (README.pa).
 
 Round OZ, the hundred-twenty-fourth usability round: what customers thought of their orders and what came of the cases are no longer named as causes; bags and payments open by the right case; the longest stops of the page on big logs are gone or shorter
 (big logs/speed/memory line, on LM-C248). Frontend only.

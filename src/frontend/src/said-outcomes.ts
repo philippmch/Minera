@@ -6,6 +6,7 @@
 // asked for as if it were the step its cases end with (outcomes.ts), but for the most common one, which is only the rest.
 import { saysNothing, tellingColumns, type AttributeBreakdown } from "./attribute-breakdown";
 import { cameOfCases, givesOpinion, saysBilled, saysInTime, saysOutcome, verdicts } from "./case-columns";
+import { givenNoSooner } from "./given-late";
 import { RUNNING } from "./case-target";
 import { columnGrouping } from "./case-groups";
 import type { SheetTable } from "./sheet-export";
@@ -13,11 +14,12 @@ import type { LogCases } from "./over-time";
 import { furtherValues, outcomeShares, outcomeStandOutSlices, whereWords, type OutcomeShares, type OutcomeStandOut } from "./outcomes";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
+import { stepOutcomeSlices } from "./step-outcomes";
 import type { ComparisonText } from "./compare";
 import type { Trace } from "./types";
 
 /** Of the cases with a value (`label`: "Company “Norda Bank”"), and of the others, how many have `value` in the column `column`. */
-export interface SaidOutcome extends OutcomeShares { label: string; key: string; column: string; value: string; more?: readonly { label: string; cases: number; held: number }[]; also?: readonly string[]; within?: OutcomeStandOut["within"]; }
+export interface SaidOutcome extends OutcomeShares { label: string; key: string; column: string; value: string; more?: readonly { label: string; cases: number; held: number }[]; also?: readonly string[]; within?: OutcomeStandOut["within"]; /** Round PA: the step it is told of alone, whose times are counted then, not the cases (step-outcomes.ts). */ on?: string; }
 
 /** Columns asked at most, different values of one, the part of the cases that must have one, and findings told. */
 const MOST_COLUMNS = 3, MOST_VALUES = 12, GIVEN = 0.8, TOLD = 4;
@@ -76,7 +78,7 @@ export function* saidOutcomeSlices(traces: readonly Trace[], cases: Pick<LogCase
       until[index + 1] = next;
     } });
     const table = { names: [...names, ...asked.map((row) => `${entry.key} “${rows[row].label}”`)], ids: cases.table.ids, offsets: until, steps: own.subarray(0, next), ends: when.subarray(0, next), starts: null };
-    let columns = tellingColumns(breakdowns).filter((other) => other !== entry && !cameOfCases(other, size) && !settled(other)), items: OutcomeStandOut[] = [];
+    let columns = tellingColumns(breakdowns).filter((other) => other !== entry && !cameOfCases(other, size) && !settled(other) && !(other.numeric && other.level !== "case" && entry.level !== "case" && givenNoSooner(traces, other.key, entry.key))), items: OutcomeStandOut[] = [];
     // A column that says the same in other words ("Untimely response") explains nothing: it is left out, and the rest asked again.
     for (let turn = 0; turn < 3; turn++) {
       items = (yield* outcomeStandOutSlices(traces, { table, running }, columns, TOLD)).filter(({ step, limit, before }) => step >= width && !limit && before === undefined);
@@ -91,7 +93,9 @@ export function* saidOutcomeSlices(traces: readonly Trace[], cases: Pick<LogCase
     }
   }
   // One line of each value: of the late ones and those closed "Untimely" the clearer.
-  return found.sort((a, b) => b.weight - a.weight).map(({ item }) => item).filter((item, at, sorted) => sorted.findIndex((other) => other.label === item.label) === at).slice(0, TOLD);
+  const ofCases = found.sort((a, b) => b.weight - a.weight).map(({ item }) => item).filter((item, at, sorted) => sorted.findIndex((other) => other.label === item.label) === at).slice(0, TOLD);
+  // Round PA: and what came of single steps.
+  return [...ofCases, ...(yield* stepOutcomeSlices(traces, cases.table, breakdowns)).map(({ step, ...item }): SaidOutcome => ({ ...item, on: names[step] }))];
 }
 
 /** "65% of the cases have ticket_queue “Paid”, 22% “Notice” and 11% “Dismissed”." */
@@ -100,14 +104,21 @@ export function cameOutSentence({ column, cases, values }: CameOut): ComparisonT
   return [...told.flat(), "."];
 }
 
-/** "14% of the cases with Company “Norda Bank” have Timely response? “No”, 1% of the others." */
+/** "; also by “Anna” (12%)": further values, or people. */
+const stepValues = (item: SaidOutcome): string => item.key === "org:resource" ? (item.more ?? []).map(({ label, cases, held }, at) => `${at ? ", " : "; also by "}${label} (${shareText(held, cases)})`).join("") : furtherValues(item);
+
+/**
+ * "14% of the cases with Company “Norda Bank” have Timely response? “No”, 1% of the others."
+ * "22% of the times “integration-tests” is done with runner “windows-latest” its conclusion is “failure”, 5% of the other times."
+ */
 export function saidOutcomeSentence(item: SaidOutcome): ComparisonText[] {
   const [share, others] = outcomeShares(item, true);
+  if (item.on !== undefined) return [`${shareText(item.held, item.cases)} of the times “${item.on}” is done ${item.key === "org:resource" ? "by" : "with"} `, { b: item.label }, ` its ${item.column} is `, { b: `“${item.value}”` }, `, ${shareText(item.othersHeld, item.others)} of the other times${stepValues(item)}.`];
   return [`${share} of the cases with `, { b: item.label }, ` have ${item.column} `, { b: `“${item.value}”` }, `, ${others} of the others${furtherValues(item)}.${item.within ? ` ${whereWords(item)}` : ""}`];
 }
 
 export const saidOutcomeTable = (items: readonly SaidOutcome[]): SheetTable => ({
   name: "What came of the cases",
-  columns: [{ header: "Value" }, { header: "What came of them" }, { header: "Cases with it, not running", kind: "count" }, { header: "Of them so", kind: "count" }, { header: "Share", kind: "percent" }, { header: "Other cases, not running", kind: "count" }, { header: "Of them so", kind: "count" }, { header: "Share", kind: "percent" }],
-  rows: items.flatMap((item) => [item, ...(item.more ?? []).map((other) => ({ ...item, also: undefined, label: `${item.key} ${other.label}`, cases: other.cases, held: other.held }))]).map((item) => [`${item.label}${item.also ? ` (also ${item.also.join(", ")})` : ""}`, `${item.column}: ${item.value}`, item.cases, item.held, item.held / item.cases, item.others, item.othersHeld, item.othersHeld / item.others]),
+  columns: [{ header: "Value" }, { header: "What came of them" }, { header: "Cases with it, not running (or times)", kind: "count" }, { header: "Of them so", kind: "count" }, { header: "Share", kind: "percent" }, { header: "Other cases, not running (or times)", kind: "count" }, { header: "Of them so", kind: "count" }, { header: "Share", kind: "percent" }],
+  rows: items.flatMap((item) => [item, ...(item.more ?? []).map((other) => ({ ...item, also: undefined, label: `${item.key} ${other.label}`, cases: other.cases, held: other.held }))]).map((item) => [`${item.label}${item.also ? ` (also ${item.also.join(", ")})` : ""}`, `${item.on === undefined ? "" : `${item.on}, `}${item.column}: ${item.value}`, item.cases, item.held, item.held / item.cases, item.others, item.othersHeld, item.othersHeld / item.others]),
 });
