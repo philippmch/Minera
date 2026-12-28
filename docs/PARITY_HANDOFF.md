@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–PA (2026-11-05 to 2026-12-28, cloud container)
+## Review-fix loop, rounds T–PE (2026-11-05 to 2026-12-28, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,49 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round PE, the hundred-twenty-ninth usability round: after a filter on a big log "In short" speaks within seconds, and a filter that keeps few cases no longer stops the page
+(big logs/speed/memory line, on LM-C253, with LM-C254 when pushed). Frontend only.
+
+What somebody does with a big log once it is open: filters set, taken back and set again, also while the page and its helper threads still work; a second log opened after the first; the working hours switched. On purchase to pay (1.38 million events), the call center (1.46 million) and baggage scans (1.91 million).
+
+After a filter "In short" said for 4 to 7 s only that it was looking, on the lines that matter most there: what sets the cases kept apart from the others.
+
+In Chrome with the real server, four cores, old and new page in turn, two runs each; seconds from the click on "Keep":
+
+| filter | first lines of "In short" | all of it |
+|---|---|---|
+| purchase to pay, 126,463 of 190,000 cases, set while the log was still worked on | 9.8, 10.2 -> 3.6, 3.6 | 9.8, 10.2 -> 10.3, 10.5 |
+| purchase to pay, 28,411 cases | 4.8, 5.3 -> 2.5, 2.5 | 4.8, 5.3 -> 4.2, 4.3 |
+| purchase to pay, 4,174 cases | 5.4, 5.6 -> 3.0, 3.3 | 5.4, 5.6 -> 4.1, 4.6 |
+| call center, the first "Keep" of the page | 7.9, 8.0 -> 4.5, 5.5 | 7.9, 8.0 -> 7.9, 8.8 |
+
+So the first lines come 2 to 6 s sooner on all four; all of it is about 1 s sooner on the two smaller ones and no sooner, rather a few tenths later, on the two large ones. The final lines are the same, letter by letter.
+
+Baggage, a filter that keeps 69 of 227,480 cases, longest stop of the page:
+
+| | before | now |
+|---|---|---|
+| the filter itself | 863 ms | 149 ms |
+| then Report | 748 ms | none |
+| then Compare | 620 ms | 56 ms |
+| back to the Event log | 651 ms | 67 ms |
+
+**New.**
+- *What sets filtered cases apart is said first and alone* (`beside` of `useReportFindings`, `compares`): the comparison with the rest begins with the page's panels, not a second later, and its lines stand there while the rest is looked for; below them come only the kinds that have room at the end (`SO_FAR_BESIDE`). Where nothing sets them apart, the usual path and the longest wait, as on a whole log. Also for a filter that keeps few cases of a big log.
+- *The whole log's running cases once*: the log is held for its filtered views as a table of its own (`KeepWholeCases.tsx`), so which of its cases still run was worked out again after the first filter, 0.8 s of work. The states are kept by the steps' times now (`statesBy`, `case-target.ts`).
+- *`smallBeside`* (`flat-cases.ts`): small logs are worked out at once while the page draws, and "small" went by the cases kept, also where these were held against all of 1.9 million events.
+- *Helper threads after a quick Undo*: another filter set while they still read the cases was taken for a broken helper, and that view of the log had none any more until the log was opened again (`refused`, `finding-help.ts`). Cases that cannot be read are no longer warned of in the browser's console.
+- *Whose turn it is, in slices* (`likeOnesSlices`, `work-list.ts`, new with LM-C254): on purchase to pay it held the page for 0.4 s several times over; the longest stop after an Undo is 0.23 to 0.26 s now instead of 0.39 to 0.45.
+
+Looked at and fine: Undo and Redo, five in a row while helpers work; a second log after the first (18.5 to 19.6 s for all of the call center, 17.6 when opened first); working hours on and off, Leave out, Process map, Timing, Compare on the call center: no stop above 0.3 s; the highest memory with the server is 4.8 GB on baggage (no longer near the limit of a 16 GB machine) and 5.1 GB with two logs.
+
+Checked: tsc; vitest 15,413 with LM-C254 (one expected the console's warning, changed and run again), after the rebase onto LM-C255 the tests near the change; Report, Compare, Tables, Resources, Rules and the Event log of the filtered baggage log say the same as before; no C++ changed, so no ctest or replay.
+
+Next round (PF), biggest first: a filter that keeps most of a big log has its table after 5 s and all of "In short" after 10, as long as opening the log takes: what was found of the whole log's columns is not used for it. Then what is told, open since PB: a game's level failed three times as often is not told; waits inside a row ("queued_dttm" to "start_date"); "Cases with state “upstream_failed” take less time" is plain; a month's weather first in the delivery app's lines.
+
+Tests: `usability-pe.test.ts`.
+Harness: `round-pe.tgz` (README.pe).
 
 Round PD, the hundred-twenty-eighth usability round: helper threads find which cases still run or stopped early, and the report of a big log is done sooner
 (big logs/speed/memory line, on LM-C252, with LM-C253 when pushed). Frontend only.

@@ -76,7 +76,8 @@ describe("what stands out, by helper threads", () => {
     const traces = orders();
     open(traces);
     expect(reportSections(await inSlices(reportFindingSlices(report(traces)), undefined, 0))).toEqual(alone);
-    expect(said).toHaveBeenCalledTimes("mute" in how ? 0 : 1);
+    // Round PE: cases refused are no broken helper (another filter was set meanwhile), and nothing to warn of.
+    expect(said).toHaveBeenCalledTimes("mute" in how || "unread" in how ? 0 : 1);
     if (!("mute" in how)) expect(threads.every(({ over }) => over)).toBe(true);
   }, 30_000);
 

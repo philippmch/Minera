@@ -127,6 +127,8 @@ class Crew {
   private idle: ReturnType<typeof setTimeout> | undefined;
   private count = 0;
   private broken = false;
+  /** Round PE: the name under which the backend refused the cases: another filter was set meanwhile. They are asked for again once these cases are shown again, under another name; helpers were given up for them for good. */
+  private refused: string | null = null;
   /** Whether no helper has read the cases yet. */
   private reading = false;
   /** Round NP: whether the page is handing on what it reads. */
@@ -153,7 +155,7 @@ class Crew {
 
   /** Starts the helpers, which begin to read the cases (`follows`: those the page gives them, see `give`). */
   hire(follows = false): boolean {
-    if (this.broken || !start) return false;
+    if (this.broken || !start || this.refused === this.log.source_id) return false;
     // Round OR: those there are already go on as they began: asked for a finding while they still read, they were taken for ones that had started late, and the page counted all columns beside them.
     if (this.helpers.length) { this.rest(); return true; }
     try {
@@ -343,7 +345,7 @@ class Crew {
   }
 
   private take(helper: Helper, { ask: number, answer }: HelpAnswered): void {
-    if (number < 0) { this.fail("the cases could not be read"); return; }
+    if (number < 0) { this.refused = this.log.source_id; this.letGo(); return; }
     if (helper.doing?.number !== number) return;
     const { ask } = helper.doing;
     helper.doing = null;

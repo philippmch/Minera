@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TimeFilterMode } from "../api";
+import { smallBeside, wholeFlatCases } from "../flat-cases";
 import { shownLogName } from "../opened-log-file";
 import { downloadBlob } from "../download";
 import { exportBaseName } from "../log-csv";
@@ -110,7 +111,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
     writeStored(LEFT_OUT_KEY, [...leftOut].join(","));
     setOff(new Set(leftOut));
   };
-  const small = useMemo(() => eventsOf(traces) < SLICED_EVENTS, [traces]);
+  const small = useMemo(() => eventsOf(traces) < SLICED_EVENTS, [traces]) && smallBeside(filtered ? wholeFlatCases(wholeId) : null);
   // The map with the steps that can be read on a page, or (asked for) as the Process map view shows it.
   const [viewMap, setViewMap] = useState(false);
   const fitted = useMemo(() => data.activities.length > 0 ? pageMap(data) : null, [data, fonts]);

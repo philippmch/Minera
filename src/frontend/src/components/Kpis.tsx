@@ -3,7 +3,7 @@ import { longDuration } from "../timing-overview";
 import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { keptUnfinishedSlices } from "../case-worth";
-import { wholeFlatCases } from "../flat-cases";
+import { smallBeside, wholeFlatCases } from "../flat-cases";
 import { reachedStatSlices } from "../open-cases";
 import { known, SLICED_EVENTS } from "../slices";
 import { startCaseDurationStats } from "../start-durations";
@@ -65,7 +65,7 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpa
   const reached = useSliced(() => traces.length ? reachedStatSlices(traces, names, logSpan, onlyThose) : known(null), [traces, names, logSpan?.[0], logSpan?.[1], onlyThose], data.event_count < SLICED_EVENTS, true);
   if (reached?.name && !filtered && baseline && !baseline.reached) baseline.reached = { name: reached.name, median: reached.stats.median };
   // Round LM-C252: cases kept as they wait have no duration yet but what they took so far.
-  const whole = filtered ? wholeFlatCases(wholeId) : null, unfinished = useSliced(() => whole && traces.length ? keptUnfinishedSlices(whole, traces.map(({ case_id }) => case_id)) : known(false), [whole, traces], data.event_count < SLICED_EVENTS, true);
+  const whole = filtered ? wholeFlatCases(wholeId) : null, unfinished = useSliced(() => whole && traces.length ? keptUnfinishedSlices(whole, traces.map(({ case_id }) => case_id)) : known(false), [whole, traces], data.event_count < SLICED_EVENTS && smallBeside(whole), true);
   const items: [string, string, string?, string?][] = [];
   const shownBaseline = filtered ? baseline : undefined;
   const count = (label: string, value: number, whole?: number) => {

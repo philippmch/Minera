@@ -833,7 +833,7 @@ const MOST_BESIDE = 3;
  * among them. What Compare and the report say of the cases shown beside the rest comes first now, where there is anything
  * to say; its first sentence names both sides.
  */
-function besideTheRest({ comparison, duration, filters }: ReportFindings): SummaryItem[] {
+export function besideTheRest({ comparison, duration, filters }: Pick<ReportFindings, "comparison" | "duration" | "filters">): SummaryItem[] {
   if (!comparison || comparison.names[0].words !== FILTER_NAMES[0].words) return [];
   const { compared, names, given, byDuration, byEnd } = comparison, lines = comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd, keptBy: filters });
   const [first] = lines, apart = compared.durationsApart || compared.meansApart || lines.length > 2 || lines.length === 2 && lines[1].length > 1;
@@ -872,14 +872,17 @@ export const inShortSoon = (f: ReportFindings): SummaryItem[] => {
 
 /** Lines that stand there while others are still looked for, and what they are of: with six of any kind, two that came first were gone again at the end for what weighs more. */
 const MOST_SO_FAR = 4, SO_FAR: ReadonlySet<ToldAt["kind"]> = new Set(["news", "plain", "held", "end", "path", "wait", "longer"]);
+/** Round PE: and below what sets filtered cases apart from the rest, where three lines are left at the end. */
+const SO_FAR_BESIDE: ReadonlySet<ToldAt["kind"]> = new Set(["news", "plain"]);
 /**
  * Round PC: the lines of `inShort` for what is found so far (reportFindingSlices, `tellEach`) below those that stand there already
  * (`before`), which stay in their place as long as they hold, also where they say more by now: whoever reads them is not to look for them again.
+ * Round PE: with a filter's `comparison` they begin with what sets its cases apart, as `inShort` does.
  */
 export function inShortSoFar(f: ReportFindings, before: readonly SummaryItem[]): SummaryItem[] {
-  const written = ({ text }: SummaryItem) => text.map((run) => typeof run === "string" ? run : run.b).join(""), all = summaryItems(f).filter(({ at }) => at !== null);
+  const written = ({ text }: SummaryItem) => text.map((run) => typeof run === "string" ? run : run.b).join(""), beside = besideTheRest(f), all = [...beside, ...summaryItems(f).filter(({ at }) => at !== null)], kinds = beside.length ? SO_FAR_BESIDE : SO_FAR;
   const stay = before.flatMap((item) => all.find((now) => written(now).startsWith(written(item))) ?? []), there = new Set(stay.map(written));
-  return [...stay, ...inShort(f).shown.filter((item) => SO_FAR.has(item.at!.kind) && !there.has(written(item)))].slice(0, Math.max(MOST_SO_FAR, stay.length));
+  return [...stay, ...inShort(f).shown.filter((item) => (kinds.has(item.at!.kind) || beside.some((own) => written(own) === written(item))) && !there.has(written(item)))].slice(0, Math.max(MOST_SO_FAR, stay.length));
 }
 
 /** The sections that stand before everything is worked out (firstFindingSlices). */

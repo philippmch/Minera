@@ -12,7 +12,7 @@ import type { StepStanding } from "./case-worth";
 import type { FlatCases } from "./flat-cases";
 import { timeLike } from "./log-clock";
 import { hours, wallClockMs, type SheetCell, type SheetColumn, type SheetTable } from "./sheet-export";
-import { inChunks, sharedSlices, type Slices } from "./slices";
+import { inChunks, sharedSlices, SLICE_CASES, type Slices } from "./slices";
 import { middleOf } from "./timing-overview";
 import { firstStamp } from "./lean-cases";
 import type { Trace } from "./types";
@@ -36,14 +36,14 @@ type Counts = ReadonlyMap<number, number>;
 /**
  * What `outcomes` says of a case like another one: by the column whose values part them best, or the amount from which on it goes
  * otherwise, else of all together. Invoices for goods go on to the goods receipt, those for services to the approval; refunds from 250 on
- * to a team lead.
+ * to a team lead. Round PE: in slices, as it held the page for 0.4 s on a big log.
  */
-export function likeOnes(table: Pick<FlatCases, "columns" | "amounts" | "people">, cases: ArrayLike<number>, outcomes: ArrayLike<number>): (index: number) => Counts {
+export function* likeOnesSlices(table: Pick<FlatCases, "columns" | "amounts" | "people">, cases: ArrayLike<number>, outcomes: ArrayLike<number>): Slices<(index: number) => Counts> {
   const every = countsOf(outcomes), size = cases.length, most = (counts: Counts) => Math.max(0, ...counts.values());
   let best = most(every) + SURER * size, like = (_: number): Counts => every;
   for (const { values, of } of kindColumns(table.columns, table.people?.names ?? []).slice(0, MOST_COLUMNS)) {
     const own = values.map(() => new Map<number, number>());
-    for (let at = 0; at < size; at++) { const value = of[cases[at]]; if (value !== NO_VALUE && value < own.length) own[value].set(outcomes[at], (own[value].get(outcomes[at]) ?? 0) + 1); }
+    yield* inChunks(size, (from, to) => { for (let at = from; at < to; at++) { const value = of[cases[at]]; if (value !== NO_VALUE && value < own.length) own[value].set(outcomes[at], (own[value].get(outcomes[at]) ?? 0) + 1); } });
     let right = 0, known = 0;
     for (const counts of own) { right += most(counts); for (const count of counts.values()) known += count; }
     // Of those without a value nothing is known but what all do.
@@ -53,15 +53,17 @@ export function likeOnes(table: Pick<FlatCases, "columns" | "amounts" | "people"
   for (const { last, likely } of table.amounts?.columns ?? []) {
     if (likely === null) continue;
     const known = Array.from({ length: size }, (_, at) => at).filter((at) => !Number.isNaN(last[cases[at]])).sort((a, b) => last[cases[a]] - last[cases[b]]);
+    yield;
     if (known.length < 2 * OF_KIND) continue;
     const below = new Map<number, number>(), above = new Map(countsOf(known.map((at) => outcomes[at]))), rest = (size - known.length) * most(every) / size;
     // Only the few outcomes most cases have decide which side says more.
     const often = [...above].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([outcome]) => outcome), top = (counts: Counts) => often.reduce((high, outcome) => Math.max(high, counts.get(outcome) ?? 0), 0);
     let cut = NaN;
-    known.forEach((at, place) => {
+    yield* inChunks(known.length, (from, to) => { for (let place = from; place < to; place++) {
+      const at = known[place];
       if (place >= OF_KIND && known.length - place >= OF_KIND && last[cases[at]] > last[cases[known[place - 1]]]) { const right = top(below) + top(above) + rest; if (right > best) { best = right; cut = last[cases[at]]; } }
       below.set(outcomes[at], (below.get(outcomes[at]) ?? 0) + 1); above.set(outcomes[at], above.get(outcomes[at])! - 1);
-    });
+    } });
     if (Number.isNaN(cut)) continue;
     const under = countsOf(known.filter((at) => last[cases[at]] < cut).map((at) => outcomes[at])), from = countsOf(known.filter((at) => last[cases[at]] >= cut).map((at) => outcomes[at]));
     like = (index) => Number.isNaN(last[index]) ? every : last[index] >= cut ? from : under;
@@ -87,9 +89,11 @@ export function* nextStepSlices(table: FlatCases, standing: ReadonlyMap<string, 
   for (const [name, waiting] of standing) {
     const own = at.get(names.indexOf(name));
     if (!own || own.cases.length < SEEN) continue;
-    const like = likeOnes(table, own.cases, own.next);
+    const like = yield* likeOnesSlices(table, own.cases, own.next);
     yield;
+    let done = 0;
     for (const index of waiting) {
+      if (++done % SLICE_CASES === 0) yield;
       const counts = like(index), all = sum(counts), [first, second] = ranked(counts);
       const said = first[1] >= ONE * all ? [first[0]] : second && first[1] + second[1] >= TWO * all ? [first[0], second[0]] : [];
       let who: string[] = [];
@@ -114,11 +118,13 @@ export function* nextStepSlices(table: FlatCases, standing: ReadonlyMap<string, 
       }
     } });
     if (times.length < SEEN) return () => [];
+    yield;
     const spelled = people.spelled ?? people.names;
     // Where whoever did the step before goes on with the case, it is theirs.
     if (before >= SEEN && same >= SAME_PERSON * before) return (index) => { for (let event = offsets[index + 1] - 1; event >= offsets[index]; event--) if (people.of[event] >= 0) return [spelled[people.of[event]]]; return []; };
     const lately = [...times].sort((a, b) => ends[a.at] - ends[b.at]).slice(-Math.max(SEEN * NAMED, Math.ceil(LATELY * times.length)));
-    const like = likeOnes(table, lately.map(({ index }) => index), lately.map((time) => people.of[time.at]));
+    yield;
+    const like = yield* likeOnesSlices(table, lately.map(({ index }) => index), lately.map((time) => people.of[time.at]));
     return (index) => {
       const counts = like(index), all = sum(counts), named: string[] = [];
       let share = 0;

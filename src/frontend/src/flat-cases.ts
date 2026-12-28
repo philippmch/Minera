@@ -12,7 +12,7 @@ import { caseDateSlices, joinDates, type CaseDates } from "./case-dates";
 import { farDateSlices } from "./far-dates";
 import { eventsIn, leanLog, type LeanCases } from "./lean-cases";
 import { clockWall, logClock, UTC_CLOCK, wallToInstant, type LogClock } from "./log-clock";
-import { inChunks, sharedOnce, sharedSlices, type Slices } from "./slices";
+import { inChunks, sharedOnce, sharedSlices, SLICED_EVENTS, type Slices } from "./slices";
 import { rememberRows } from "./step-columns";
 import { caseSteps, findStartSource, logStarts, type StartSource } from "./step-durations";
 import type { Trace } from "./types";
@@ -175,6 +175,11 @@ export function forgetKeptLogs(): void { kept = []; }
 
 export function keepWholeCases(id: string, table: FlatCases, name = id, clock: LogClock = UTC_CLOCK): void { keepLog({ id, name, table, clock, filtered: false }); }
 export const wholeFlatCases = (id: string | undefined): FlatCases | null => kept.find((log) => log.id === id && !log.filtered)?.table ?? null;
+/**
+ * Round PE: whether what is held against the log as opened may be worked out at once: a few filtered cases are few, but
+ * they were held against 1.9 million events while the page stood still. `whole`: null where it is not asked.
+ */
+export const smallBeside = (whole: FlatCases | null): boolean => !whole || whole.steps.length < SLICED_EVENTS;
 /** The logs opened before the one `id` names, the latest first. */
 export const otherLogs = (id: string | undefined): readonly KeptLog[] => id === undefined ? kept : kept.filter((log) => fileOf(log.id) !== fileOf(id));
 

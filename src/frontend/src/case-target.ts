@@ -404,8 +404,13 @@ export function* runningCaseSlices(table: FlatCases, end: number | null = null):
 /** Round LM-C252: those of them that wait for a step nobody has done since, longer than usual, though they have not stopped. */
 export function* stalledCasesOf(table: FlatCases, end: number | null = null): Slices<ReadonlySet<number>> { return (yield* markedOf(table, end)).stalled; }
 
+/**
+ * Round PE: what the cases' states go by, kept by when the steps ended: the log as opened is held for its filtered views
+ * as a table of its own with the same steps (KeepWholeCases.tsx), and all was worked out again for it after the first filter.
+ */
+const statesBy = ({ steps, offsets, starts, names, columns }: FlatCases, end: number | undefined) => [steps, offsets, starts, names, columns, end, shownEndMarks()];
 // Round NA: worked out once for the views that ask for it.
-const markedOf = (table: FlatCases, end: number | null) => markRunningOf(table, [end ?? flatSpan(table)?.[1], shownEndMarks()], () => onceThere(casesOfTable(table) ?? table, () => markRunning(table, end)));
+const markedOf = (table: FlatCases, end: number | null) => markRunningOf(table.ends, statesBy(table, end ?? flatSpan(table)?.[1]), () => onceThere(casesOfTable(table) ?? table, () => markRunning(table, end)));
 const markRunningOf = sharedSlices<{ running: Uint8Array; stalled: ReadonlySet<number> }>();
 
 function* markRunning(table: FlatCases, end: number | null = null): Slices<{ running: Uint8Array; stalled: ReadonlySet<number> }> {
@@ -444,7 +449,7 @@ export function* laterCaseSlices(table: FlatCases, end: number | null = null): S
 /** Round LM-C189: the same with how likely each goes on from the step it ended with alone (`goOn`), without the cases the file does not have. */
 export function laterPartSlices(table: FlatCases, end: number | null = null): Slices<{ later: Float32Array; goOn: Float32Array }> {
   // Round NA: worked out once for the views that ask for it.
-  return weighLaterOf(table, [end ?? flatSpan(table)?.[1], shownEndMarks()], () => onceThere(casesOfTable(table) ?? table, () => weighLater(table, end)));
+  return weighLaterOf(table.ends, statesBy(table, end ?? flatSpan(table)?.[1]), () => onceThere(casesOfTable(table) ?? table, () => weighLater(table, end)));
 }
 const weighLaterOf = sharedSlices<{ later: Float32Array; goOn: Float32Array }>();
 
@@ -452,8 +457,8 @@ const weighLaterOf = sharedSlices<{ later: Float32Array; goOn: Float32Array }>()
 export interface SentStates { end: number; marked: { running: Uint8Array; stalled: ReadonlySet<number> }; weighed: { later: Float32Array; goOn: Float32Array }; }
 export function* statesToSend(table: FlatCases, end: number): Slices<SentStates> { return { end, marked: yield* markedOf(table, end), weighed: yield* laterPartSlices(table, end) }; }
 export function takeStates(table: FlatCases, { end, marked, weighed }: SentStates): void {
-  const by = [end, shownEndMarks()];
-  markRunningOf.tell(table, by, marked); weighLaterOf.tell(table, by, weighed);
+  const by = statesBy(table, end);
+  markRunningOf.tell(table.ends, by, marked); weighLaterOf.tell(table.ends, by, weighed);
 }
 
 function* weighLater(table: FlatCases, end: number | null = null): Slices<{ later: Float32Array; goOn: Float32Array }> {

@@ -6,7 +6,7 @@ import { ruleResultSlices, inTables, type RuleResult } from "../case-rules";
 import { laterCaseSlices, runningCaseSlices, targetResultSlices, type TargetResult, type TargetSetting } from "../case-target";
 import { compareSlices, type Comparison, type GroupName, type Pair } from "../compare";
 import { besideCell, CELL, useCell } from "../compared-cell";
-import { flatSpan, joinLogSlices, otherLogs, togetherSlices, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
+import { flatSpan, joinLogSlices, otherLogs, smallBeside, togetherSlices, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
 import { phasesBesideSlices } from "../phase-beside";
 import { usePhases } from "../phases";
 import { endBoardSlices, withBoard } from "../how-they-end";
@@ -115,7 +115,9 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     return { grouping: logs, a, b: logs.groups.find((group) => group.id === choice.b && group !== a) ?? logs.groups.find((group) => group !== a)!, every: choice.a === EVERY && manyGroups(logs) };
   }, [byFilter, byLog, logs, groupings, choice, lazy]);
   const logOf = (group: CaseGroup) => group.id === "this" ? { table: flat!, clock } : others[Number(group.id.slice(6))];
-  const joined = useSliced(function* () { return byLog && picked && !picked.every ? yield* joinLogSlices(logOf(picked.a), logOf(picked.b!), choice.same) : null; }, [byLog, picked, choice.same], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
+  // Both logs, or the whole one beside its filtered cases, are to be small for it to be done at once.
+  const soon = small && (byLog ? others.every((log) => log.table.steps.length < SLICED_EVENTS) : !byFilter || smallBeside(whole));
+  const joined = useSliced(function* () { return byLog && picked && !picked.every ? yield* joinLogSlices(logOf(picked.a), logOf(picked.b!), choice.same) : null; }, [byLog, picked, choice.same], soon);
   // Round LM-C71: all of them, the earliest first.
   const together = useSliced(function* () {
     if (!byLog || !picked?.every) return null;
@@ -128,7 +130,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     // Logs that follow each other are told as periods are: a later one whose cases still run reads short.
     const inOrder = logsShown.every(({ span }, place) => place === 0 || Boolean(span && logsShown[place - 1].span && span[0] >= logsShown[place - 1].span![1] - OVERLAP * (logsShown[place - 1].span![1] - logsShown[place - 1].span![0])));
     return { value: yield* groupOverviewSlices(all.table, groups, measure, inOrder, { running: still, later: coming, targets: held, rules: kept, amount: chosenAmount(all.table.amounts, amountPicks) }), renamed: yield* renamedIn(all.table), logs: logsShown.map(({ group, log }, place) => ({ name: group.name.short, span: spanOf(log), only: all.only[place], lacks: all.lacks[place] })) };
-  }, [byLog, picked, choice.same, targets, rules, measure, amountPicks], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
+  }, [byLog, picked, choice.same, targets, rules, measure, amountPicks], soon);
   // Of both logs, or of the whole one beside its filtered cases, each against its own end.
   const resultsBeside = useSliced(function* (): Slices<{ targets: TargetResult[]; rules: RuleResult[]; running: Uint8Array | null } | null> {
     if (byFilter && whole) {
@@ -144,7 +146,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     let last = NaN;
     for (let at = joined.table.offsets[one.length]; at < joined.table.ends.length; at++) if (!(joined.table.ends[at] <= last)) last = Number.isNaN(joined.table.ends[at]) ? last : joined.table.ends[at];
     return { running: both, targets: targets.length ? yield* targetResultSlices(joined.table, targets, measure, both, [{ until: one.length, end: flatSpan(first)?.[1] ?? NaN }, { until: size, end: last }]) : [], rules: ruled ? yield* ruleResultSlices(null, joined.table, both, rules) : [] };
-  }, [targets, rules, measure, byFilter, whole, byLog, picked, joined], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
+  }, [targets, rules, measure, byFilter, whole, byLog, picked, joined], soon);
   // Round LM-C152: exports that follow each other hold the open cases of the one before again.
   const since = useSliced(function* (): Slices<{ value: SinceState | null } | null> {
     if (!byLog || !picked || !logs || !picked.every && !joined) return null;
@@ -157,8 +159,8 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     if (!found) return { value: null };
     const inOrder = found.earlier === 0 ? [a, b] : [b, a], day = dayWords(clockDay(logOf(a).clock, found.at)), partOf = (group: CaseGroup) => group.id === "this" ? filtered : others[Number(group.id.slice(6))].filtered;
     return { value: { rows: sinceRows(found, both.table.names, { day, duration, filtered: [partOf(a), partOf(b)] }), head: sinceHead(found), names: [inOrder[0].name.short, inOrder[1].name.short], day, shown: inOrder[1].id === "this", table: both.table } };
-  }, [byLog, picked, logs, joined, choice.same, measure, duration, filtered], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
-  const renamedBetween = useSliced(() => joined ? renamedIn(joined.table) : known(null), [joined], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
+  }, [byLog, picked, logs, joined, choice.same, measure, duration, filtered], soon);
+  const renamedBetween = useSliced(() => joined ? renamedIn(joined.table) : known(null), [joined], soon);
   const table = byFilter ? whole : byLog ? joined?.table ?? null : flat;
   const sides = useMemo(() => byFilter ? { sides: rest!, both: 0 } : byLog ? joined && { sides: joined.sides, both: 0 } : picked && !picked.every && flat ? groupSides(flat.ids.length, picked.a, picked.b) : null, [byFilter, rest, byLog, joined, picked, flat]);
   const overview = useSliced(function* () {
@@ -188,7 +190,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
       return beside ? { ...found, phases: beside } : found;
     };
     return { value: aside ? yield* compare() : yield* comparisonsOf(table, [picked!.grouping, picked!.a.id, picked!.b?.id, measure, held.running, JSON.stringify(phases), ...amountKey(amount), held.targets.length, ...held.targets, ...held.rules], compare) };
-  }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id, traces, breakdowns, phases], small);
+  }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id, traces, breakdowns, phases], soon);
   const result = useMemo(() => compared?.value && table && sides ? {
     compared: compared.value, names: byFilter ? FILTER_NAMES : groupNames(picked!.a, picked!.b), both: sides.both,
     ids: () => table.ids.filter((_, index) => sides.sides[index] === 1),
