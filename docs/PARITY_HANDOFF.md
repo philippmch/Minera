@@ -17502,6 +17502,43 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PF, the hundred-thirtieth usability round: which step comes next by what a step was done with, rare outcomes of large logs, and plain words for a log too large to open
+(big logs/speed/memory line, on LM-C257). Frontend only.
+
+PE's leads on what is told, then four more usual exports made up after their columns (a mailing service's events, a hospital's admissions and moves, a subscription shop's failed payments, a German energy supplier's customers changing over; 0.8 to 1.1 million events each) and a carrier's 6.8 million parcel scans.
+
+"In short" of these logs, before and now:
+
+| log | before | now |
+|---|---|---|
+| a game | nothing of the level that is failed three times as often | After "level_start" with level "12", "level_fail" comes next in 75% of the times, after the others in 25%. |
+| chip factory | one step is repeated after another | After "ETCH_M5" with TOOL_ID "ETCH07", it is done again right away in 26% of the times, after the others in 3%. |
+| failed payments | nothing of the codes | After "payment.failed" with decline_code "expired_card", "subscription.canceled" comes next in 50% of the times, after the others in 19%. |
+| hospital | those out of intensive care wait 2.1 days for the ward, the others 4 hours | those of the ward "Geriatrics" wait 20 hours from "Discharge ordered" to "Discharged", the others 6.8; and the ICU whose cases take longer |
+| mailings | nothing of the campaign | 5% of the readers of "Black Week" unsubscribe, under 1% of the others |
+| energy supplier | changes refused for "Vertragsbindung" take less time | gone: they are cancelled |
+| data pipeline | runs with "upstream_failed" take less time | gone: they failed |
+
+New:
+- `step-outcomes.ts` also asks which step comes next (`next` of a `StepOutcome`), by the columns that change within a case. Left out: steps that run beside each other (`besideEachOther`), columns whose values each go their own way, as a route's operations do (`goOwnWays`), numbers that differ no more than their neighbours, and what the kind of case explains. Attempts, levels and rounds are asked number by number.
+- `cutShort` (case-columns.ts): a step or case that is shorter with a failed or skipped result, or longer with a good one, is no finding.
+- `endedOtherwiseSlices` also asks of what a step was done with. `alongTheSameWay` drops a wait for a step that cases with the value come to by a way hardly any others take.
+- `rarelyApart` (outcomes.ts): from 20,000 finished cases on a share of 1% or more counts where it is at least three times the others', by 100 cases and a stricter bar against chance.
+- Where "In short" has room: an outcome half as often again (14% against 6%), and a wait twice as long that takes 1% of all time (kind "slight").
+- `tooLargeWords` (log-sample.ts): "parcels.csv is too large to open as a whole: its 6,775,234 events need about 12.4 GB of memory, and Minera takes up to 7.9 GB here …" stands above the offers, in place of the server's MiB and flags.
+
+Large log: 6,775,234 events are refused after 3.4 s with the offers; "Open 54% of the cases" (3.66 million events) lists the cases after 14.0 s and has all of "In short" after 24.8 s, with server and browser together at 6.1 GB at most (one run each). Both effects put into that log (a hub that missorts, a depot that does not deliver) are told.
+
+Not quicker, not slower: opening and "In short" are within noise of the old page on five logs in Chrome (one run each; purchase to pay 18.4 -> 18.1 s, game 22.0 -> 22.4) and on 35 logs in node. The lead on filters that keep most of a big log was measured (table after 5.4 s, all after 11.6) and left as it is.
+
+Checked: "In short" of 35 logs old against new, both on LM-C257: it differs on nine, all listed above but a kiosk's store and a factory's count of further findings. 60 made-up logs with nothing planted give 5 wrong lines of what comes next, with one effect planted none wrong and 60 of 60 found; what came of single steps 2 and 3 wrong lines, 54 of 60 found.
+
+Next round (PG), biggest first: the server plans 12.4 GB for the 6.8 million events, though 54% of them took 4.0 GB at the most, about half of their plan: the plan may refuse logs that would fit. A filter that keeps most of a big log. "None of the cases with Ablehnungsgrund "Vertragsbindung" do it more than once" follows from their being cancelled. Mailings: how all cases end takes the place of who clicks twice as often. Waits inside a row ("queued_dttm" to "start_date"). A month's weather first in the delivery app's lines.
+
+Tests: `usability-pf.test.ts` (20). All 15,474 tests passed on LM-C257, with one clash of an import line in App.tsx settled after it (then tsc and the tests that read App.tsx again).
+
+Harness: review-harness/round-pf/round-pf.tgz (README.pf).
+
 Round PE, the hundred-twenty-ninth usability round: after a filter on a big log "In short" speaks within seconds, and a filter that keeps few cases no longer stops the page
 (big logs/speed/memory line, on LM-C253, with LM-C254 when pushed). Frontend only.
 

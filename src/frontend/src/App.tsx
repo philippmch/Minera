@@ -54,7 +54,7 @@ import { incompleteRowsText, untimedRowsText } from "./untimed-rows";
 import { SampleFrameChooser } from "./components/SampleFrameChooser";
 import { OwnColumnsChooser } from "./components/OwnColumnsChooser";
 import { isXesName, narrowedLogFile, narrowedLogOf, narrowedNotice, type NarrowedLog } from "./own-columns";
-import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, SAMPLED_NOTE, samplesLog, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
+import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, SAMPLED_NOTE, samplesLog, tooLargeWords, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
 import { activitiesAtDetail, defaultActivityDetail, defaultPathDetail, pathsAtDetail, rareStepsNote, variantStepsOnMap } from "./process-map-detail";
 import { TextEncodingNotice } from "./components/TextEncodingNotice";
 import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole, type PreparedTable } from "./components/CsvColumnPicker";
@@ -1192,6 +1192,8 @@ export default function App() {
           if (cause instanceof MineLimitError && upload && upload.options.miningInputFormat !== "table" && samplesLog(upload.file.name)) {
             const estimate: MineLimitEstimate = {events: cause.estimatedEvents, bytes: cause.estimatedBytes, budgetBytes: cause.memoryBudgetBytes, maxEvents: cause.maxMineEvents, limit: cause.limit};
             const share = sampleShare(estimate);
+            // Round PF: in plain words where parts of it are offered; what the offers open is held against the message that stands there.
+            let told = shown;
             const {miningRequestId: _request, ...options} = upload.options;
             // Round LM-C8: beside a spread of the cases, the most recent ones (when the log has times to tell them by).
             const offer = (kind: SampleKind) => ({label: sampleOfferLabel(estimate, share ?? 0, kind), open: () => {
@@ -1200,7 +1202,7 @@ export default function App() {
               loadFile(upload.file, xesActivityAttribute, xesOptions, options);
             }});
             // Round LM-C10: or the cases started in a time frame the user picks.
-            const frame = {label: "Choose a time frame…", open: () => setFrameChoice({error: shown, whole: upload.file, share: share ?? 0, estimate, options, xesActivityAttribute, xesOptions})};
+            const frame = {label: "Choose a time frame…", open: () => setFrameChoice({error: told, whole: upload.file, share: share ?? 0, estimate, options, xesActivityAttribute, xesOptions})};
             // Round LM-C31: a wide table keeps the columns that fit (all its cases and events). Round LM-C32: so does a
             // log joined from an event table and the tables beside it (LM-C30 chose only the added columns, by a
             // rougher plan): the event table's own columns and the added ones are chosen together.
@@ -1209,8 +1211,10 @@ export default function App() {
             const table = narrowedLogOf(upload.file), whole = table?.whole ?? upload.file;
             const joined = !!combinedLogOf(whole)?.lookups?.added.length;
             const own = wide && (table || joined || isXesName(upload.file.name) || (csvHeader !== null && csvHeaderNames(csvHeader, usedDelimiter ?? ",").length >= 6))
-              ? [{label: "Choose the columns…", open: () => setOwnColumnsChoice({whole, delimiter: upload.options.delimiter ?? ",", estimate: table?.estimate ?? estimate, error: shown, kept: table?.kept, xesActivityAttribute, xesOptions, options})}] : [];
-            if (share !== null) setSampleOffer({error: shown, offers: [...own, ...(estimate.events ? [offer("spread"), offer("recent"), frame] : [offer("spread"), offer("recent")])]});
+              ? [{label: "Choose the columns…", open: () => setOwnColumnsChoice({whole, delimiter: upload.options.delimiter ?? ",", estimate: table?.estimate ?? estimate, error: told, kept: table?.kept, xesActivityAttribute, xesOptions, options})}] : [];
+            if (share !== null) told = tooLargeWords(picked.name, estimate, own.length > 0) ?? shown;
+            setError(told);
+            if (share !== null) setSampleOffer({error: told, offers: [...own, ...(estimate.events ? [offer("spread"), offer("recent"), frame] : [offer("spread"), offer("recent")])]});
           } else if (sampling?.kind === "recent") {
             // The most recent cases could not be told apart (no readable times): the spread of the cases still opens.
             setSampleOffer({error: shown, offers: [{label: sampleOfferLabel(sampling.estimate, sampling.share), open: () => {

@@ -8,6 +8,7 @@
 import { caseValues, rowTest, saysNothing, type AttributeBreakdown, type DurationStandOut } from "./attribute-breakdown";
 import { RUNNING } from "./case-target";
 import { AN_END, sharesApart } from "./compare";
+import { cellAt } from "./lean-cases";
 import type { LogCases } from "./over-time";
 import { amongCases, shareOfCases } from "./share-words";
 import { inChunks, type Slices } from "./slices";
@@ -42,7 +43,8 @@ export function endBehind(own: { cases: ArrayLike<number>; sum: ArrayLike<number
 
 /** Each of `items` that differs by nothing but how its cases end with that end. Durations are compared by their order: one case of a year is no reason. */
 export function* endedOtherwiseSlices(items: readonly DurationStandOut[], breakdowns: readonly AttributeBreakdown[], cases: () => Slices<Pick<LogCases, "table" | "running">>, traces: Parameters<typeof caseValues>[0], tookOf: (index: number) => number): Slices<DurationStandOut[]> {
-  const asked = items.map((item) => item.step === null && !item.reached ? breakdowns.find((entry) => entry.key === item.key && entry.level === item.level && !entry.list && (entry.level === "case" || entry.perCase)) : undefined);
+  // Round PF: and of what a step was done with, beside the other cases with the step: suppliers' changes refused as the old contract still runs are "quicker" as they are cancelled then.
+  const asked = items.map((item) => item.reached ? undefined : breakdowns.find((entry) => entry.key === item.key && entry.level === item.level && !entry.list && (item.step !== null || entry.level === "case" || entry.perCase)));
   if (!asked.some(Boolean)) return [...items];
   const { table: { offsets, steps, names }, running } = yield* cases(), size = traces.length;
   const last = new Int32Array(size).fill(-1), ended = new Int32Array(names.length), took = new Float64Array(size).fill(NaN);
@@ -59,11 +61,11 @@ export function* endedOtherwiseSlices(items: readonly DurationStandOut[], breakd
   for (const [at, item] of items.entries()) {
     const entry = asked[at];
     if (!entry) { out.push(item); continue; }
-    const holds = rowTest(item.row), valueOf = caseValues(traces, entry), sides = [0, 1].map(() => ({ cases: new Float64Array(ends.length), sum: new Float64Array(ends.length) })), all = [0, 0];
+    const holds = rowTest(item.row), valueOf = item.step === null ? caseValues(traces, entry) : onItsStep(traces, item), sides = [0, 1].map(() => ({ cases: new Float64Array(ends.length), sum: new Float64Array(ends.length) })), all = [0, 0];
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
       if (last[index] < 0 || Number.isNaN(took[index])) continue;
       const value = valueOf(index);
-      if (item.among && (!value || saysNothing(value))) continue;
+      if (value === undefined && item.step !== null || item.among && (!value || saysNothing(value))) continue;
       const side = sides[holds(value) ? 0 : 1], end = place[last[index]];
       all[holds(value) ? 0 : 1]++;
       if (end >= 0) { side.cases[end]++; side.sum[end] += rank[index]; }
@@ -75,6 +77,16 @@ export function* endedOtherwiseSlices(items: readonly DurationStandOut[], breakd
     out.push({ ...rest, ends: { step: ends[end], name: names[ends[end]], cases: all[0], held: sides[0].cases[end], others: all[1], othersHeld: sides[1].cases[end] } });
   }
   return out;
+}
+
+/** The first value a case has at the step an item is told of, or, where it is none, its value the first time; undefined without the step. */
+function onItsStep(traces: Parameters<typeof caseValues>[0], { step, key, row }: DurationStandOut): (index: number) => string | null | undefined {
+  const holds = rowTest(row);
+  return (index) => {
+    let first: string | null | undefined;
+    for (const event of traces[index].events) if (event.activity === step) { const value = cellAt(event, key) ?? null; if (value !== null && holds(value)) return value; first ??= value; }
+    return first;
+  };
 }
 
 /** "as more of them end with “Cancelled” (29%, 10% of the others)". */

@@ -21,7 +21,7 @@ import { inSlices, known, SLICED_EVENTS, SlicesStopped, type Slices } from "../s
 import { otherNumbersWords } from "../numbers-in-order";
 import { endedOtherwiseWords } from "../ended-otherwise";
 import { whereLongerWords } from "../where-longer";
-import { saidOutcomeSentence } from "../said-outcomes";
+import { saidOutcomeSentence, withoutNextOfCases } from "../said-outcomes";
 import { furtherStep, furtherValues, moreOften, movedLimit, newsFirst, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
 import { useAskAhead } from "./useAskAhead";
 import { useSliced } from "./useSliced";
@@ -528,7 +528,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
           </ul>
         </div>
       )}
-      {slower && [false, true].map((single) => { const told = slower.said.filter(({ on }) => (on !== undefined) === single); return told.length > 0 && (
+      {slower && [false, true].map((single) => { const told = withoutNextOfCases(slower.said, slower.combined ?? [], activities).filter(({ on }) => (on !== undefined) === single); return told.length > 0 && (
         <div key={String(single)} className="attribute-breakdown-standout attribute-breakdown-said">
           <p className="filters-hint">{single ? `What came of single steps${part ? " (among these cases)" : ""}` : `What came of the cases${part ? " (among these cases, those still running not counted)" : " (those still running are not counted)"}`}:</p>
           <ul>{told.map((item) => <li key={`${item.on ?? ""}:${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}</li>)}</ul>

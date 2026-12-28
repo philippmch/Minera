@@ -26,6 +26,7 @@ import { ascending, inOrder, orderOf } from "./sorted";
 import { standIns, STANDING_TIMES } from "./stand-ins";
 import { longDuration, middleOf } from "./timing-overview";
 import { amountKind } from "./case-amounts";
+import { cutShort } from "./case-columns";
 import { countsWork, NUMBERS_NAME, withoutPrices } from "./case-counts";
 import { personNamed, subjectNamed } from "./csv-column-guess";
 import { numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
@@ -630,7 +631,7 @@ export function* stepDurationStandOutSlices(traces: readonly Trace[], activities
   for (const collector of collectors.values()) looked += yield* collector.lookedSlices();
   for (const [step, collector] of collectors) {
     yield;
-    for (const reason of yield* collector.finishSlices(traces, SHORTLIST, looked)) if (reason.kind === "value" && reason.ids.length) found.push({ step, reason });
+    for (const reason of yield* collector.finishSlices(traces, SHORTLIST, looked)) if (reason.kind === "value" && reason.ids.length && !cutShort(reason.name, reason.value, reason.median, reason.othersMedian)) found.push({ step, reason });
   }
   const weight = ({ reason }: StepDurationStandOut) => Math.abs(reason.median - reason.othersMedian) * Math.min(reason.times, reason.others);
   const told = new Map<string, StepDurationStandOut>();

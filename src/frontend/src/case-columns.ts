@@ -85,6 +85,19 @@ export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || OU
 /** Round LM-C201: the same of a column of a log of so many cases: a bare "Rating" or "Bewertung" is the customers' where many cases have none. */
 export const cameOfCases = ({ key, cases, values }: { key: string; cases: number; values?: readonly { value: string }[] }, size: number): boolean => saysOutcome(key) || givesOpinion(key, cases, size) || verdicts(values);
 
+/** What was not done came to nothing: the jobs after a failed one are "skipped", whatever they run on. Nor is known what comes of what still runs. */
+export const NOT_DONE = /^(skipped|upstream[ _-]?failed|not[ _-]built|not (run|started|done|executed|applicable)|in[ _-]?progress|running|pending|queued|waiting|open|scheduled|planned|übersprungen|nicht (ausgeführt|gestartet)|laufend|offen|geplant|in bearbeitung)$/iu;
+/** What is told sooner: that something went wrong, not that a call was passed on. */
+export const WENT_WRONG = /(^|[^\p{L}])(fail(ed|ure|s)?|errors?|abandon(ed)?|reject(ed|ion)?|refused|denied|declined|cancell?ed|abort(ed)?|timed?[ _-]?out|lost|missed|defect(ive)?|scrap(ped)?|nok|not ok|no show|unsuccessful|incomplete|returned|fehler(haft)?|fehlgeschlagen|abgelehnt|abgebrochen|storniert|verloren|ausschuss|nicht (ok|bestanden))([^\p{L}]|$)/iu;
+/** That it went as it should. */
+const WENT_RIGHT = /^(success(ful(ly)?)?|succeeded|passed|pass|ok(ay)?|done|completed?|finished|erfolg(reich)?|erledigt|bestanden|abgeschlossen|i\.? ?o\.?)$/iu;
+/**
+ * Round PF: that a pipeline's run is over sooner where its load failed and its test was never run ("upstream_failed") is no news: less of it
+ * was done. Nor is it that those whose first step went well take longer. `took`, `others`: the typical times with the value and without.
+ */
+export const cutShort = (key: string, value: string, took: number, others: number): boolean =>
+  saysOutcome(key) && (took < others ? NOT_DONE.test(value.trim()) || WENT_WRONG.test(value) : WENT_RIGHT.test(value.trim()));
+
 /** Round OZ: how something ended, in the words exports have for it: "Dismissed", "Paid", "Abgelehnt", "Partially paid", "Not guilty". */
 const VERDICT = /^(?:(?:not|partly|partially|fully|auto|teilweise|voll|nicht)[ -]?)?(?:dismissed|paid|unpaid|settled|refunded|reimbursed|written off|approved|accepted|granted|denied|rejected|refused|declined|cancell?ed|withdrawn|abandoned|voided|upheld|overturned|guilty|liable|convicted|acquitted|passed|failed|success|successful|succeeded|failure|unsuccessful|timed out|won|lost|hired|bezahlt|beglichen|genehmigt|bewilligt|angenommen|abgelehnt|zurückgezogen|storniert|eingestellt|bestanden|durchgefallen|gewonnen|verloren|payée?|acceptée?|refusée?|annulée?|pagado|pagada|aprobad[oa]|rechazad[oa]|cancelad[oa]|pagat[oa]|approvat[oa]|respint[oa]|annullat[oa]|betaald|goedgekeurd|afgewezen|geannuleerd)$/iu;
 /** Values of a column that says what came of the cases at most, and how many of them must do so. */

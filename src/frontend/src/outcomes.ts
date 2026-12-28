@@ -127,8 +127,15 @@ const MOST_AFTER = 2, SURER = 1;
 /** Cases that would have gone through a step before its first day, for it to have come during the log. */
 const CAME = 20;
 
+/**
+ * Round PF: 5% of a mailing's readers unsubscribe, 1% of those of the others: less than five points, of 330,000 mails. From so many finished cases on a
+ * share of one in a hundred is told too, where it is so many times that of the others, by so many cases at least.
+ */
+const MANY_FINISHED = 20_000, ONE_IN_HUNDRED = 0.01, RARE_CASES = 100;
+export const rarelyApart = (share: number, beside: number, finished: number): boolean => finished >= MANY_FINISHED && share >= ONE_IN_HUNDRED && share >= OFTEN * beside;
+
 /** Five points or more, and a quarter more or fewer of those that do it, or do not. */
-const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
+const wideApart = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
 
 export function* outcomeStandOutSlices(traces: readonly Trace[], { table, running, later }: Pick<LogCases, "table" | "running" | "later">, breakdowns: readonly AttributeBreakdown[], limit = 5): Slices<OutcomeStandOut[]> {
   const { names, offsets, steps, ends: started } = table, size = traces.length, width = names.length;
@@ -142,7 +149,9 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   } });
   // Round LM-C185: of a log of 90 loans those of the 24 that failed are worth telling, if it is no luck.
   const fewest = fewestOf(finished), holders = Math.ceil(fewest * HOLDERS / FEWEST);
-  const sharesApart = (held: number, cases: number, rest: number, others: number, errors?: number) => apartByShare(held, cases, rest, others, errors) && (Math.min(cases, others) >= FEWEST || beyondLuck(held, cases, rest, others, errors));
+  const wide = (share: number, beside: number) => wideApart(share, beside) || rarelyApart(share, beside, finished);
+  const sharesApart = (held: number, cases: number, rest: number, others: number, errors = 3) => apartByShare(held, cases, rest, others, errors) && (Math.min(cases, others) >= FEWEST || beyondLuck(held, cases, rest, others, errors))
+    || held >= RARE_CASES && others > 0 && rarelyApart(held / cases, rest / others, finished) && beyondLuck(held, cases, rest, others, errors + SURER);
   if (finished < SMALLEST) return [];
   const endings = names.map((_, step) => step).filter((step) => last[step] >= ENDS * finished), ends = new Set(endings.length > 1 ? endings : []);
   const asked = names.map((_, step) => step).filter((step) => through[step] >= holders && finished - through[step] >= holders).sort((a, b) => Number(ends.has(b)) - Number(ends.has(a)) || through[b] - through[a]).slice(0, MOST_STEPS);

@@ -16,7 +16,7 @@ import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
-import { givesOpinion, saysDelay, saysInTime, saysOutcome } from "./case-columns";
+import { cutShort, givesOpinion, saysDelay, saysInTime, saysOutcome } from "./case-columns";
 import { paidForSteps } from "./paid-for";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
@@ -3022,7 +3022,8 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   const ranges = fromTheNumber(inARow(leastGap(traces), asOneFinding(leastGap(traces), own, breakdowns, traces.length, timesOfRow, baseOf), breakdowns, timesOfRow, baseOf), breakdowns, (entry, rows) => ascending(rows.flatMap((at) => Array.from(rowDurations.get(entry.values[at]) ?? []))),
     (times, item) => compareMedians(bases.get(item) ?? all, times, leastGap(traces)), (row, times) => rowDurations.set(row, times));
   const onSteps = asOneOnStep(leastGap(traces), yield* notOfTheCase(traces, told.filter((item) => item.step !== null), own, breakdowns), () => true, (item) => parts.get(item) ?? new Float64Array(), baseOf, (step) => activities[step] ?? `step ${step + 1}`);
-  const lines = toldOnce(numbersInOrder([...ranges, ...onSteps]
+  // Round PF: asked last, or another value that says the same would take its place.
+  const lines = toldOnce(numbersInOrder([...ranges, ...onSteps].filter((item) => !varying.has(item.key) || item.level !== "event" || !cutShort(item.key, item.value, item.median, item.othersMedian))
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), (item) => inNumbers(item, `${item.step ?? ""}`), (item) => left || item.step !== null ? null : numbersOfColumn(breakdowns.find((entry) => entry.key === item.key && entry.level === item.level))), limit, (item) => item.step === null)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   return yield* placed(traces, left ? yield* timesOfReached(traces, lines, breakdowns, left, durationsOf) : lines, breakdowns, (item) => {
@@ -4454,9 +4455,14 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
       beside += own.length; gap += own.length * (median(own)! - median(inOrder(others.all()))!); score += Math.sqrt(weight) * rankScore(inOrder(both), own); weights += weight;
     }
     // Round LM-C193: "Labels “laptop”, from the step before to “Resolved”: 6.5 hours, the others 15": these are resolved once the laptop is handed over, which none of the others wait for.
-    if (beside < WAY_BY_WAY * total) return sign > 0 || largest(all) < TAKES_OWN_WAY * total;
+    if (beside < WAY_BY_WAY * total) return sign > 0 && !comesFromElsewhere(item) || largest(all) < TAKES_OWN_WAY * total;
     return sign * gap / beside >= WAY_BY_WAY * Math.abs(item.median - item.othersMedian) && sign * score / Math.sqrt(weights) >= errorsAmong(1);
   };
+  /**
+   * Round PF: what a step is done with, on a way hardly any others come: that patients moved to a ward out of intensive care ("ward “ICU-1”") wait
+   * two days for it, and the others four hours, is that they lay there meanwhile. It stood in the place of the ward whose patients wait long to go home.
+   */
+  const comesFromElsewhere = (item: WaitStandOut) => item.onStep && item.direction === "before";
   const kept: WaitStandOut[] = [];
   items.forEach((item, at) => {
     let way = -1, most = 0, total = 0, others = 0;
@@ -4468,7 +4474,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     if (sides && most >= WAY_BY_WAY * total && sides.others.length < OTHERS_WAY * others && passesBy(at, item, way)) return;
     if (!sides || most < 0.9 * total) { if (leftWayByWay(item, [...ways[at].values()], total)) kept.push(item); return; }
     if (sides.others.length === others && most === total) { kept.push({ ...item, neighbour: way }); return; }
-    if (sides.others.length < DURATION_CASES) { kept.push(item); return; }
+    if (sides.others.length < DURATION_CASES) { if (!comesFromElsewhere(item)) kept.push(item); return; }
     const all = new Float64Array(sides.part.length + sides.others.length), part = inOrder(sides.part.all());
     all.set(part); all.set(sides.others.all(), part.length); inOrder(all);
     const compared = apartInOrder(all, part) ? compareMedians(all, part, leastGap(traces)) : null;

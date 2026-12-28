@@ -396,6 +396,18 @@ export const samplesLog = (name: string): boolean => /\.(?:csv|tsv|txt|xes|xes\.
 const count = (value: number) => value.toLocaleString("en-US");
 const gigabytes = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`;
 
+/**
+ * Round PF: what the log's page says of the refusal above the offers: "mining this log would need about 12660 MiB (6775234 events), more than the
+ * server's mining memory budget of 8044 MiB. Filter or split the log before uploading it …" told whoever dropped a file here to do what the buttons
+ * below it do, in a server's words. null where the refusal does not say how large the log is.
+ */
+export function tooLargeWords(name: string, {events, bytes, budgetBytes, maxEvents, limit}: MineLimitEstimate, columns: boolean): string | null {
+  const parts = `Open a part of its cases${columns ? ", or fewer of its columns" : ""}:`;
+  if (!events) return null;
+  if (limit === "max_mine_events") return maxEvents ? `${name} is too large to open as a whole: it has ${count(events)} events, and minera_server was started with --max-mine-events ${maxEvents}. ${parts}` : null;
+  return bytes && budgetBytes ? `${name} is too large to open as a whole: its ${count(events)} events need about ${gigabytes(bytes)} of memory, and Minera takes up to ${gigabytes(budgetBytes)} here (minera_server --mine-memory-budget sets more). ${parts}` : null;
+}
+
 /** "Open 40% of the cases (about 840,000 of the 2,100,000 events)", the offer's button. */
 export function sampleOfferLabel(estimate: MineLimitEstimate, share: number, kind: SampleKind = "spread"): string {
   const percent = Math.round(share * 100);
