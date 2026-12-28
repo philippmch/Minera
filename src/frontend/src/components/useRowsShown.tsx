@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { toNewRows } from "../page-focus";
 
 /** The most rows a list shows in one go; a longer one goes on in portions. */
 export const WHOLE_LIST = 300, PORTION = 200;
@@ -40,8 +41,8 @@ export function useRowsShown<Row>(rows: readonly Row[], first: number, { noun = 
       onChange={(event) => { setQuery(event.target.value); setAsked(0); }} />,
     more: <>
       {finds && found.length === 0 && <p className="filters-hint" role="status">No {noun || "rows"} match “{query.trim()}”.</p>}
-      {more && <button type="button" className={className} onClick={() => setAsked(shown.length + PORTION)}>{more}</button>}
-      {asked > 0 && fewer !== null && shown.length > first && <button type="button" className={className} onClick={() => setAsked(0)}>{fewer}</button>}
+      {more && <button type="button" className={className} onClick={(event) => { toNewRows(event); setAsked(shown.length + PORTION); }}>{more}</button>}
+      {asked > 0 && fewer !== null && shown.length > first && <button type="button" className={className} onClick={(event) => { toNewRows(event); setAsked(0); }}>{fewer}</button>}
     </>,
   };
 }

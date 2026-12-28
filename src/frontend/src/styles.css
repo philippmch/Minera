@@ -211,9 +211,10 @@
   --ink-45: rgba(32, 29, 24, 0.64);
   --line: rgba(32, 29, 24, 0.14);
   --line-soft: rgba(32, 29, 24, 0.08);
-  --copper: #b35324;
+  /* 4.6:1 on --paper: links and "more often" are read in it at 13px. */
+  --copper: #af5122;
   --copper-deep: #8f3f17;
-  --copper-soft: rgba(179, 83, 36, 0.10);
+  --copper-soft: rgba(175, 81, 34, 0.10);
   /* Status colours; shell.css redefines them for the dark theme. */
   --good: #3f7d4f;
   --good-soft: rgba(63, 125, 79, 0.12);
@@ -1444,6 +1445,10 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .case.open .case-row { background: var(--copper-soft); }
 
 .case-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--ink-45);

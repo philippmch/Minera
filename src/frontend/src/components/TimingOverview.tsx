@@ -10,14 +10,13 @@ import { WhatChanged } from "./WhatChanged";
 import { GrowingWaits, QueueWaits, Standstills } from "./QueueWaits";
 import { LateOutcomes } from "./LateOutcomes";
 import { WeekTimes } from "./WeekTimes";
-import { lateOutcomeSlices, lateOutcomeTable } from "../late-outcomes";
+import { lateOutcomeTable } from "../late-outcomes";
 import { growingTable, growingWaitSlices } from "../growing-waits";
 import { smallBeside, wholeFlatCases } from "../flat-cases";
 import { standstillsKeptSlices, standstillSlices, standstillTable } from "../standstills";
 import { queueTable, queueWaitSlices } from "../queue-waits";
-import { weekCountTableSlices, weekTable, weekTimeSlices, weekUnits } from "../week-times";
-import { helped } from "../finding-help";
-import { casePeriodSlices } from "../log-parts";
+import { weekCountTableSlices, weekTable, weekUnits } from "../week-times";
+import { longWaitSlices, weekToldSlices } from "../log-findings";
 import { aloneChangeSlices, outsideAmong, systemsAmong, systemWorkSlices, useSystemMarks } from "../system-work";
 import { caseEndingSlices, caseEndWordSlices, leaversNote, reachedEnd } from "../open-cases";
 import { known, SLICED_EVENTS, wholly, type Slices } from "../slices";
@@ -169,14 +168,14 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const changes = useSliced(function* () { return cases && periods && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount, periods, yield* alone(cases), wanted) : null; }, [cases, periods, results, endings, traces, clock, schedule, measure, amount?.values, systems, outsiders, marks], small);
   const spans = useSliced(() => cases ? stepSpansSlices(cases.table, measure) : known(null), [cases, measure], small);
   // Round LM-C118: and what comes of the cases that waited long.
-  const lateOutcomes = useSliced(() => cases ? helped("late", wanted, function* () { return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null); }, clock) : known(null), [cases, clock, measure, schedule], small);
+  const lateOutcomes = useSliced(() => cases ? longWaitSlices(wanted, cases, clock, schedule?.dayHours ?? null) : known(null), [cases, clock, measure, schedule], small);
   // Round LM-C157: and where it is the cases in front of them they wait for. Those the filters leave out wait as well, and nobody knows of them here.
   const queues = useSliced(() => cases && !filtered ? queueWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);
   // Round LM-C158: and where more come than get done.
   const standstills = useSliced(() => !cases ? known(null) : !filtered ? standstillSlices(cases, clock, measure) : whole ? standstillsKeptSlices(whole, cases.table, clock, measure) : known(null), [cases, filtered, whole, clock, measure], small && smallBeside(whole));
   const growing = useSliced(() => cases && !filtered ? growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);
   // Round LM-C127: and at which hours and on which weekdays.
-  const weekTimes = useSliced(() => cases ? weekTimeSlices(cases, clock, measure, schedule !== null, wanted) : known(null), [cases, clock, measure, schedule], small);
+  const weekTimes = useSliced(() => cases ? weekToldSlices(wanted, cases, clock, schedule?.dayHours ?? null) : known(null), [cases, clock, measure, schedule], small);
   const firstStep = data.activities.find((activity) => activity.start_count >= 0.95 * data.trace_count)?.name ?? null;
   const spanTarget = (from: string, to: string, limit?: TimeLimit) => { const next = withSpanTarget(targetSettings, from, to, limit); return next === targetSettings ? undefined : () => setTargets(next); };
   // A bound to edit in the Filters, where it finds the same cases: a time that differs by a column, and a case that waits on past its time, go by id, as do cases that take exactly the target (they keep it).

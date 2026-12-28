@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { CaseGroup } from "../case-groups";
+import { doerCasesWords } from "../change-doers";
 import type { ComparisonText, Told } from "../compare";
 import type { GroupOverview } from "../group-overview";
 import { anyChange, furtherTimes, limitMoves, passedShares, passedSpells, shareChanges, wholeChangeTold, type LogChanges, type PassedSpell } from "../log-changes";
@@ -40,7 +41,9 @@ export function WhatChanged({ periods, changes, names, ids, duration, busy, onFi
   const compare = (from: string) => onCompareSince && from && <button type="button" className="btn-ghost" title="The cases started since then beside those before, on Compare: their times, steps and paths" onClick={() => onCompareSince(from)}>Compare with before</button>;
   // Round LM-C104: the time between two steps, and what a case is worth.
   const value = (key: string, change: ValueChange) => { const { group } = change; return item(key, valueChangeTold(change, names, duration), <ChangeBars since={change.at} values={change.periods.map((row) => ({ label: `${row.name}: ${row.cases ? `typically ${valueText(change, row.median, duration)}` : "none"} (${count(row.cases)} cases${still(row.usable)})`, value: row.median, counted: row.usable }))} />,
-    group ? keepPart(group) : !change.started && compare(change.from)); };
+    <>{group ? keepPart(group) : !change.started && compare(change.from)}{change.doer && keepPlaces(change.doer.ids, doerCasesWords(change.doer, change.since, names))}</>); };
+  /** The cases at some places of the log. */
+  const keepPlaces = (places: Int32Array, words: string) => onFilterCases && places.length > 0 && places.length < ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${words}, on every view`} onClick={() => onFilterCases(Array.from(places, (index) => ids[index]), true, words)}>{places.length === 1 ? "Keep only that one" : `Keep only those ${count(places.length)}`}</button>;
   const keepPart = (group: CaseGroup) => onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title="Filter the log to these cases, on every view, to see where their time goes" onClick={() => onFilterCases(ids.filter((_, index) => group.holds(index)), true, group.name.words)}>Keep only these</button>;
   const shared = (key: string, share: ShareChange) => item(key, shareChangeTold(share, names, duration), <ChangeBars since={share.at} values={share.periods.map((row) => ({ label: `${row.name}: ${shareText(row.held, row.cases)} (${count(row.held)} of ${count(row.cases)} cases${still(row.usable)})`, value: row.cases ? row.held / row.cases : 0, counted: row.usable }))} />,
     <>

@@ -9,15 +9,18 @@ import { combinedCauseSlices, type CombinedCause } from "./combined-causes";
 import { shownEndMarks } from "./end-marks";
 import { endedOtherwiseSlices } from "./ended-otherwise";
 import { helped, type FindingJob } from "./finding-help";
+import { lateOutcomeSlices, type LateOutcome } from "./late-outcomes";
+import { causesWithoutWaits, mayBeWaits, weekWithoutWaits } from "./late-reasons";
+import { casePeriodSlices } from "./log-parts";
 import { caseEndingSlices, leftOffIds, runningIds, unfinishedIds } from "./open-cases";
 import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
 import { saidOutcomeSlices, type SaidOutcome } from "./said-outcomes";
-import { logCasesSlices } from "./over-time";
+import { logCasesSlices, type LogCases } from "./over-time";
 import { stepDurationStandOutSlices, type StepDurationStandOut } from "./path-reasons";
 import { turnedOrderSlices } from "./turned-orders";
 import { stepTimesSlices } from "./rounds";
 import { numberStandOutSlices, type NumberStandOut } from "./numbers-by-value";
-import { logClock } from "./log-clock";
+import { logClock, type LogClock } from "./log-clock";
 import { sharedSlices, type Slices } from "./slices";
 import type { Measure } from "./timing-overview";
 import type { Trace } from "./types";
@@ -42,7 +45,7 @@ const endingsOf = ({ traces, activities, logSpan, measure }: FindingsAsked) => c
 /** Round NH: by a helper thread, where the log has one and it goes by the same columns (`own` where that does not matter). */
 const byHelper = <T>(job: FindingJob, asked: FindingsAsked, own: () => Slices<T>, anyColumns = false): Slices<T> => anyColumns || areUsualColumns(asked.traces, asked.breakdowns, asked.measure) ? helped(job, asked, own) : own();
 
-const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepStandOut[]>(), comes = sharedSlices<OutcomeStandOut[]>(), said = sharedSlices<SaidOutcome[]>(), waiting = sharedSlices<WaitStandOut[]>(), steps = sharedSlices<StepDurationStandOut[]>(), combined = sharedSlices<CombinedCause[]>(), numbers = sharedSlices<NumberStandOut[]>();
+const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepStandOut[]>(), comes = sharedSlices<OutcomeStandOut[]>(), said = sharedSlices<SaidOutcome[]>(), waiting = sharedSlices<WaitStandOut[]>(), steps = sharedSlices<StepDurationStandOut[]>(), combined = sharedSlices<CombinedCause[]>(), numbers = sharedSlices<NumberStandOut[]>(), late = sharedSlices<LateOutcome[]>();
 
 /** The values whose cases take longer or shorter. */
 export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[]> => longer(asked.traces, keyOf(asked),
@@ -74,11 +77,26 @@ export const saidSlices = (asked: FindingsAsked): Slices<SaidOutcome[]> => said(
   () => byHelper("said", asked, function* () { return yield* saidOutcomeSlices(asked.traces, yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.breakdowns); }));
 
 /** Round LM-C161: what goes with a missing value, and with two things only together. */
-export const combinedSlices = (asked: FindingsAsked): Slices<CombinedCause[]> => combined(asked.traces, keyOf(asked),
-  () => byHelper("combined", asked, function* () {
-    const cases = yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), clock = logClock(asked.traces);
-    return yield* combinedCauseSlices(asked.traces, cases, asked.breakdowns, clock, asked.measure ?? calendarSeconds);
-  }));
+export const combinedSlices = (asked: FindingsAsked): Slices<CombinedCause[]> => combined(asked.traces, keyOf(asked), function* () {
+  const casesOf = () => logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), clock = logClock(asked.traces), measure = asked.measure ?? calendarSeconds;
+  const found = yield* byHelper("combined", asked, function* () { return yield* combinedCauseSlices(asked.traces, yield* casesOf(), asked.breakdowns, clock, measure); });
+  // Round LM-C256: in working hours the round times go by the length of a day, which is not known here.
+  if (measure !== calendarSeconds || !mayBeWaits(found)) return found;
+  const cases = yield* casesOf();
+  return yield* causesWithoutWaits(found, yield* longWaitSlices(asked, cases, clock, null), { ...cases, measure });
+});
+
+/** Round LM-C118: what comes of the cases that waited long; `dayHours`: in working hours, of a day this long. */
+export const longWaitSlices = (asked: Omit<FindingsAsked, "breakdowns">, cases: LogCases, clock: LogClock, dayHours: number | null): Slices<LateOutcome[]> => late(asked.traces, [...keyOf({ ...asked, breakdowns: [] }), dayHours], function* () {
+  const measure = asked.measure ?? calendarSeconds;
+  return yield* helped("late", asked, function* () { return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, dayHours); }, clock);
+});
+
+/** At which hours, on which days it goes otherwise. Round LM-C256: without what is only that more of them wait long then (late-reasons.ts). */
+export function* weekToldSlices(asked: Omit<FindingsAsked, "breakdowns">, cases: LogCases, clock: LogClock, dayHours: number | null): Slices<WeekFinding[]> {
+  const found = yield* weekTimeSlices(cases, clock, asked.measure ?? calendarSeconds, dayHours !== null, asked);
+  return found.some(({ kind }) => kind === "step") ? yield* weekWithoutWaits(found, yield* longWaitSlices(asked, cases, clock, dayHours), { ...cases, measure: asked.measure ?? calendarSeconds }) : found;
+}
 
 /** Round LM-C200: the values whose cases, or whose steps, carry higher or lower numbers. */
 export const numberSlices = (asked: FindingsAsked): Slices<NumberStandOut[]> => numbers(asked.traces, keyOf({ ...asked, measure: undefined }),

@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { matchesQuery, toolGroup, TOOLS, VIEW_GROUPS, type ViewSpec } from "../tools";
+import { pageSearched } from "../page-focus";
 
 export interface PaletteCommand {
   id: string;
@@ -59,6 +60,7 @@ export function CommandPalette({ commands, onClose }: { commands: readonly Palet
   const run = (command: PaletteCommand | undefined) => {
     if (!command) return;
     onClose();
+    pageSearched();
     command.run();
   };
   const selected = results.length ? Math.min(Math.max(active, 0), results.length - 1) : -1;

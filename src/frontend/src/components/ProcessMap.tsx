@@ -500,7 +500,7 @@ export function ProcessMap({
           ref={svgRef}
           className={panning ? "panning" : undefined}
           viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
-          role="img"
+          role="group"
           aria-label="Directly-follows graph"
           onPointerDown={(event) => {
             // What is under the pointer is picked if it is released without dragging.

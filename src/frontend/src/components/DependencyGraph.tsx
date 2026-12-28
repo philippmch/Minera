@@ -137,7 +137,7 @@ export function DependencyGraph({ data, title, actions }: DependencyGraphProps) 
           ref={svgRef}
           className={panning ? "panning" : undefined}
           viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
-          role="img"
+          role="group"
           aria-label="Heuristics net"
           onPointerDown={(event) => {
             panRef.current = { x: event.clientX, y: event.clientY };

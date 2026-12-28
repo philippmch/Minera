@@ -1,5 +1,6 @@
 import { holdsTableRows, keptUpload } from "./kept-uploads";
 import { onPageLogGone, showPageLog } from "./page-log";
+import { focusTitle, usePageFocus } from "./page-focus";
 import { readiedTable, readyTableAhead } from "./readied-table";
 import {amountsText, fileWithPlainAmounts, readAmounts} from "./csv-amounts";
 import {fileWithFilledDown, dittosText, filledDownColumns, filledDownText} from "./csv-filled-down";
@@ -2121,6 +2122,7 @@ export default function App() {
   );
   const shell = (header: ReactNode, content: ReactNode, workspace?: { title: string; active: boolean; onSelect: () => void }, kind: "tool" | "workspace" = "workspace") => (
     <div className="shell">
+      <button type="button" className="skip-link" onClick={focusTitle}>Skip to the page</button>
       <Sidebar
         dataset={datasetCard}
         views={views}
@@ -2172,6 +2174,10 @@ export default function App() {
     aheadSerial.current += 1;
     if (!mining) void dropMineAhead();
   }, [columnChoice, mining]);
+  // Round LM-C256: whoever goes by the keyboard is left where the page says what came of the last press.
+  const openName = data || ocelResult ? shownLogName(data?.dataset ?? ocelDataset ?? source?.file.name ?? "The log") : "";
+  usePageFocus({ log: data ? historyLog || data.dataset : ocelResult ? `ocel\u0000${ocelDataset}` : null, view: tool ? `tool:${tool}` : data ? `view:${shownTab}` : ocelResult || source ? "view" : "",
+    cases: data?.trace_count ?? 0, events: data?.event_count ?? 0, total: source?.totalCases ?? null, name: openName, busy: mining, asking: Boolean(data && columnChoice) });
   const ocelWorkspace = !data && ocelResult ? { title: "Object-centric workspace", active: tool === null, onSelect: closeTool } : undefined;
 
   if (tool) {

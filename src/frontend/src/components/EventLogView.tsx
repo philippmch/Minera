@@ -60,6 +60,7 @@ import {
   fetchXes,
 } from "../api";
 import { eventsOf, leanLog } from "../lean-cases";
+import { toNewRows } from "../page-focus";
 
 const PAGE_SIZE = 50;
 
@@ -220,7 +221,8 @@ export function CaseRow({
   return (
     <li className={open ? "case open" : "case"}>
       <div className="case-row" onClick={() => setOpen(!open)}>
-        <span className="case-toggle">{open ? "−" : "+"}</span>
+        {/* Round LM-C256: a case opened by the mouse alone; the row takes the button's click as its own. */}
+        <button type="button" className="case-toggle" aria-expanded={open} aria-label={`Events of case ${shown}`}>{open ? "−" : "+"}</button>
         <span className="case-id" title={shown === trace.case_id ? undefined : trace.case_id}>{shown}</span>
         <span className="case-events">
           {numberFormat.format(trace.events.length)} {trace.events.length === 1 ? "event" : "events"}
@@ -1050,7 +1052,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
         ))}
       </ol>
       {filtered.length > limit && (
-        <button className="btn-ghost case-more" onClick={() => setLimit(limit + 200)}>
+        <button className="btn-ghost case-more" onClick={(event) => { toNewRows(event); setLimit(limit + 200); }}>
           Show more · {numberFormat.format(filtered.length - limit)} remaining
         </button>
       )}

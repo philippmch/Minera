@@ -6,6 +6,7 @@
 // a time is what it was as soon as one person's cases are left out, it is told of them: new to the step, or not.
 import type { SpanMeasure } from "./attribute-breakdown";
 import { errorsAmong } from "./chance";
+import type { GroupName } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import { clockDay, type LogClock } from "./log-clock";
 import { FEWEST, type CasePeriods } from "./log-parts";
@@ -17,7 +18,7 @@ import { middleOf } from "./timing-overview";
 import type { ValueChange } from "./value-changes";
 
 /** Who does the step the time ends with, the middle one of theirs since then and before (null: hardly any), and of all others before and since. */
-export interface ChangeDoer { name: string; step: number; now: number; before: number | null; others: readonly [number, number]; }
+export interface ChangeDoer { name: string; step: number; now: number; before: number | null; others: readonly [number, number]; /** Their cases since then, by their places in the log. */ ids: Int32Array; }
 
 /** The part of the change with them that there may be with the others, and of the change in all that may be left without them. */
 const ELSEWHERE = 0.2, LEFT = 0.4;
@@ -70,8 +71,19 @@ function* doerOf({ value, group, at, from: since, periods, median, started }: Va
   if (others[0].length < FEWEST) return null;
   const middle = (list: number[]) => middleOf(ascending(list)), now = middle(own[1]), before = own[0].length >= FEWEST ? middle(own[0]) : null, rest = [middle(others[0]), middle(others[1])] as const;
   const theirs = longer * (now - (before ?? rest[0])), without = longer * (rest[1] - rest[0]);
-  return theirs > 0 && without <= ELSEWHERE * theirs && without <= LEFT * longer * (median[1] - median[0]) ? { name: (people.spelled ?? people.names)[best], step: value.to, now, before, others: rest } : null;
+  if (!(theirs > 0 && without <= ELSEWHERE * theirs && without <= LEFT * longer * (median[1] - median[0]))) return null;
+  yield;
+  // Round LM-C256: whoever keeps their cases means all of them since then, also those that came to the step another way, or are of a month not over yet.
+  const ids = placeList();
+  yield* inChunks(table.ids.length, (lower, upper) => { for (let index = lower; index < upper; index++) {
+    if (of[index] < 0 || !started && of[index] < at || group && !group.holds(index)) continue;
+    for (let place = offsets[index]; place < offsets[index + 1]; place++) if (steps[place] === value.to && people.of[place] === best && (!started || clockDay(clock, ends[place]) >= since)) { ids.push(index); break; }
+  } });
+  return { name: (people.spelled ?? people.names)[best], step: value.to, now, before, others: rest, ids: ids.all() };
 }
+
+/** Their cases, for a filter. */
+export const doerCasesWords = ({ name, step }: Pick<ChangeDoer, "name" | "step">, since: GroupName, names: readonly string[]): string => `cases since ${since.since ?? since.short} where ${name} did “${names[step]}”`;
 
 /** " That comes from J. Kaya, new to “Papers checked”: 4.9 days there; with the others 1.2 days, 1.1 days before." */
 export function doerText({ name, step, now, before, others: [then, still] }: ChangeDoer, names: readonly string[], duration: (seconds: number) => string): string {

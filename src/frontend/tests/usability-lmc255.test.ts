@@ -64,6 +64,9 @@ describe("round LM-C255: what holds a bank's loans up", () => {
   });
   it("tells a longer time with the one new colleague it comes from", () => {
     expect(saying(wrong.short, "Since Jul 2025")).toEqual([expect.stringMatching(/ That comes from Kaya, new to “Papers checked”: 5\.\d days there; with the others 1\.1 days, as before\.$/)]);
+    // Round LM-C256: and theirs can be kept from there, those since then.
+    const [line] = saying(wrong.short, "That comes from Kaya"), ids = new Set(wrong.kept.get(line)), theirs = loans(...ALL).filter(({ events }) => events.some(({ activity, resource }) => activity === 5 && resource === "Kaya"));
+    expect(ids.size).toBeGreaterThan(0.8 * theirs.length); expect([...ids].filter((id) => !theirs.some(({ case_id }) => case_id === id))).toEqual([]);
   });
   it("names who leaves out a step that only the large loans need, once", () => {
     expect(saying(wrong.short, "“Second opinion”")).toEqual([expect.stringMatching(/^With Amount of 400,000 or more, “Second opinion” usually comes before “Offer sent”: Brandl leaves it out in 3\d% of the cases, the others in 2%\.$/)]);

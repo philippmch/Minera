@@ -84,7 +84,10 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
         </span>
       </header>
 
+      <main className="landing-main">
       <section className="landing-hero">
+        {/* The page's own heading while a log's columns are checked or it is read, for a screen reader. */}
+        {alone && <h1 className="visually-hidden">Open a log</h1>}
         {!alone && <div className="landing-copy reveal">
           <h1 className="landing-title">Mine your processes locally.</h1>
           <p className="landing-lede">
@@ -192,6 +195,7 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
           {!groups.length && !reference.length && <p className="landing-tools-empty">No tool matches “{query}”.</p>}
         </section>
       )}
+      </main>
 
       {!alone && <footer className="landing-note">
         CSV logs need a case, an activity and ideally a timestamp column. Common names are recognised

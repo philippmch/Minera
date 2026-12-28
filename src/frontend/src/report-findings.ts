@@ -24,12 +24,12 @@ import { farDateSlices } from "./far-dates";
 import { ACROSS_GAP, computeLayout, edgeKey, type Fold, type GraphLayout, SLIDE_FOLD } from "./layout";
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
-import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, saidSlices, type FindingsAsked } from "./log-findings";
+import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, longWaitSlices, numberSlices, outcomeSlices, saidSlices, weekToldSlices, type FindingsAsked } from "./log-findings";
 import { caseEndingSlices, caseEndWordSlices, howFarTable, reachedEnd, type CaseEndings } from "./open-cases";
-import { lateOutcomeSlices, lateOutcomeTable } from "./late-outcomes";
+import { lateOutcomeTable } from "./late-outcomes";
 import { skippedStepSlices, skippedStepTable } from "./skipped-steps";
 import { ownApprovalSlices } from "./rule-suggestions";
-import { weekTable, weekTimeSlices, withoutSaidOfDay } from "./week-times";
+import { weekTable, withoutSaidOfDay } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
 import { causeTable, withoutSaidAfter, withoutSentOn } from "./combined-causes";
 import { growingTable, growingWaitSlices } from "./growing-waits";
@@ -260,9 +260,9 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
   // Round NA: what the Event log found already.
   const find = {
     longer: () => longerCaseSlices(asked), through: () => longerThroughSlices(asked), waits: () => longerWaitSlices(asked), steps: () => longerStepSlices(asked), outcomes: () => outcomeSlices(asked), said: () => saidSlices(asked), combined: () => combinedSlices(asked), numbers: () => numberSlices(asked),
-    late: () => helped("late", asked, function* () { return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null); }, clock),
+    late: () => longWaitSlices(asked, cases, clock, schedule?.dayHours ?? null),
     skipped: () => helped("skipped", asked, function* () { return yield* skippedStepSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later)); }, clock),
-    week: () => weekTimeSlices(cases, clock, measure, schedule !== null, asked),
+    week: () => weekToldSlices(asked, cases, clock, schedule?.dayHours ?? null),
     queues: function* () { return filtered ? [] : yield* queueWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },
     growing: function* () { return filtered ? [] : yield* growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },
     ...further,
@@ -276,8 +276,8 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
 /** What the helpers and the page find of what cases differ by, each finding as its own function gives it. */
 interface Differences {
   standstills: NonNullable<ReportFindings["standstills"]>; longer: Found<typeof longerCaseSlices>; through: Found<typeof longerThroughSlices>; waits: Found<typeof longerWaitSlices>; steps: Found<typeof longerStepSlices>;
-  outcomes: Found<typeof outcomeSlices>; said: Found<typeof saidSlices>; combined: Found<typeof combinedSlices>; numbers: Found<typeof numberSlices>; late: Found<typeof lateOutcomeSlices>; skipped: Found<typeof skippedStepSlices>;
-  week: Found<typeof weekTimeSlices>; queues: Found<typeof queueWaitSlices>; growing: Found<typeof growingWaitSlices>; people: ReportFindings["resourceWork"]; hands: ReportFindings["resourceWaits"]; changes: LogChanges;
+  outcomes: Found<typeof outcomeSlices>; said: Found<typeof saidSlices>; combined: Found<typeof combinedSlices>; numbers: Found<typeof numberSlices>; late: Found<typeof longWaitSlices>; skipped: Found<typeof skippedStepSlices>;
+  week: Found<typeof weekToldSlices>; queues: Found<typeof queueWaitSlices>; growing: Found<typeof growingWaitSlices>; people: ReportFindings["resourceWork"]; hands: ReportFindings["resourceWaits"]; changes: LogChanges;
 }
 type Found<Find extends (...given: never[]) => Slices<unknown>> = ReturnType<Find> extends Slices<infer T> ? T : never;
 const NOTHING_DIFFERS = { longer: [], byStep: [], waitingLonger: [] } satisfies Partial<ReportFindings>;

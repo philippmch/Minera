@@ -10,6 +10,7 @@ import { MapCaseList } from "./MapCaseList";
 import { PathSteps } from "./PathSteps";
 import { type OncePaths, pathsOnce, repeatedPaths } from "../step-runs";
 import { mayHaveStartColumn, startVariantDurations } from "../start-durations";
+import { toNewRows } from "../page-focus";
 
 interface VariantListProps {
   data: MineraExport;
@@ -151,7 +152,7 @@ export function VariantList({ data, selected, onSelect, onFilter, onCountOnce, b
         <button
           type="button"
           className="btn-ghost case-more"
-          onClick={() => setShown({ data, limit: limit + VARIANT_PAGE_SIZE })}
+          onClick={(event) => { toNewRows(event); setShown({ data, limit: limit + VARIANT_PAGE_SIZE }); }}
         >
           Show more · {numberFormat.format(remaining)} remaining
         </button>

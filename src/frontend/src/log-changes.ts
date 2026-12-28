@@ -1,6 +1,7 @@
 // Round LM-C103: everything that changed since some day in a log, for Timing and the report: the cases as a whole take
 // longer (over-time.ts), a part of them does (part-changes.ts), they do a step or keep a target more or less often
 // (share-changes.ts), and round LM-C104: they wait longer somewhere, or are worth more (value-changes.ts).
+import { doerCasesWords } from "./change-doers";
 import { givenWith } from "./given-late";
 import { areUsualColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { withDoersSlices } from "./change-doers";
@@ -437,12 +438,14 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   // Round LM-C139: more of the leads are lost, but only those from a webinar: that is told of these, not of all and of these.
   const [origin] = changes.whole, inPart = origin && !changes.only && origin.of >= MAINLY ? all.find((change) => change.group && change.deed === origin.deed && !change.limit && Math.abs(change.periods.findIndex(({ name }) => name === start) - change.at) <= 1) : undefined;
   const wait = inPart ? undefined : mainWait(periods, changes);
+  // Round LM-C256: of a colleague it all comes from, theirs.
+  const timedOf = ({ doer, group, since }: ValueChange) => doer ? { places: doer.ids, words: doerCasesWords(doer, since, names) } : partOf(group);
   if (inPart) {
     for (const change of all) if (change === inPart || change.deed === inPart.deed && !change.group && !change.limit) within.add(change);
     named.add(inPart.deed); tell(true, shareChangeTold(inPart, names, duration), sharedBy(inPart));
   } else if (wait && periods?.change) {
     const [before, since] = periods.change.mean;
-    tell(true, { ...valueChangeTold(wait, names, duration), why: [` That makes cases take ${duration(Math.abs(since - before))} ${since > before ? "longer" : "less"}: ${duration(since)} on average, ${duration(before)} before.`] });
+    tell(true, { ...valueChangeTold(wait, names, duration), why: [` That makes cases take ${duration(Math.abs(since - before))} ${since > before ? "longer" : "less"}: ${duration(since)} on average, ${duration(before)} before.`] }, timedOf(wait));
   } else if (!changes.only) {
     const whole = wholeChangeTold(periods, changes, names, duration, sharesOf(null, ({ periods: own }) => own.findIndex(({ name }) => name === start)));
     const more = main && main.mean[1] > main.mean[0];
@@ -455,7 +458,7 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   for (const part of changes.parts) if (part !== main && !stepNamed(part)) tell(true, partTold(part), partOf(part.group));
   for (const { told, behind, cases } of passedSpells(changes, names, duration)) tell(true, told, { places: behind, words: cases });
   // The first two in short; "What changed" has them all.
-  for (const change of furtherTimes(periods, changes).filter((other) => other !== wait).slice(0, 2)) tell(true, valueChangeTold(change, names, duration), partOf(change.group));
+  for (const change of furtherTimes(periods, changes).filter((other) => other !== wait).slice(0, 2)) tell(true, valueChangeTold(change, names, duration), timedOf(change));
   // Round LM-C250: refunded before the parcel is opened, hardly any case is sent an exchange: "What changed" has both.
   const besideOrder = ({ deed, group, at, cases, held }: ShareChange) => deed.kind !== "order" && deed.kind !== "of" && group !== null && Math.abs(held[1] / cases[1] - held[0] / cases[0]) < FAR_APART && Boolean(changes.order?.some((order) => order.group?.id === group.id && Math.abs(order.at - at) <= 1));
   // More brokers make the cases longer, and more of them hand in papers: what follows from a cause named already is no news of its own.
