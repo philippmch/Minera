@@ -2,16 +2,18 @@
 // pictures and tables onto slides one by one. Here every section is a slide, or as many as it needs: titles, lists and
 // tables that can be edited, the pictures as PNG, in the reader's own theme once a design is picked in PowerPoint.
 // Round LM-C245: pictures that are charts are PowerPoint's own (office-chart.ts), with the figures behind them to edit.
+// Round LM-C246: and maps are boxes and arrows (office-map.ts).
 // Round LM-C243: or in a template of the reader's own, on its layouts, in its fonts and colours (slide-design.ts).
 
 import { leadsOn, type Report, type ReportBlock, type ReportText } from "./report";
 import { noteParagraphs } from "./report-html";
 import { CHART, chartPart, chartParts, chartsHeight, type ChartLook, type PlacedChart } from "./office-chart";
+import { mapShapes, type MapLook } from "./office-map";
 import type { ReportPicture } from "./report-pictures";
 import { openOffice, child, localName, nodesOf, partXml, relationKind, relationsOf, relationsPart, relationsXml, without, writeOffice, writeXml, XML_HEAD, type NewPart, type OfficeFile, type Relation } from "./office-template";
 import { xmlEscape, zipBlob } from "./sheet-export";
 import { slideDesign, type SlideDesign, type TitleRoom } from "./slide-design";
-import { inColours } from "./template-colours";
+import { chartPaint, inColours } from "./template-colours";
 import { withUnits } from "./unit-words";
 
 export const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
@@ -49,7 +51,7 @@ const OWN = pen(), { emu, frame } = OWN;
 /** In a template: the text's own colour, paler. It stays readable on a dark slide, whose text is white. */
 const paler = (ink: string | null, much: number) => { const open = /^<((?:\w+:)?(?:schemeClr|srgbClr) val="\w+")\/>$/.exec(ink ?? `<a:schemeClr val="tx1"/>`)?.[1]; return open ? `<${open}><a:lumMod val="${100_000 - much}"/><a:lumOff val="${much}"/></${open.split(" ")[0]}>` : ink!; };
 
-interface Slide { title: string; shapes: string[]; pictures: number[]; charts: number[]; y: number; /** Its charts, `to` the shapes they end with, drawn again as high as they are told. */ grown: { height: number; to: number; draw: (height: number) => void }[]; }
+interface Slide { title: string; shapes: string[]; pictures: number[]; charts: number[]; y: number; /** The lowest number free for the shapes of a map. */ numbers: number; /** Its charts, `to` the shapes they end with, drawn again as high as they are told. */ grown: { height: number; to: number; draw: (height: number) => void }[]; }
 const CHART_LETTER = 11;
 
 /** The slides, without their files: one opening the presentation, then those of each section; `design`: on the layouts of a template. */
@@ -61,7 +63,7 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
   let slide!: Slide;
   /** The heading what follows stands under: said again on the next slide where it goes on there. */
   let under = "";
-  const start = (title: string) => { slides.push(slide = { title, shapes: [], pictures: [], charts: [], y: TOP, grown: [] }); };
+  const start = (title: string) => { slides.push(slide = { title, shapes: [], pictures: [], charts: [], y: TOP, numbers: 1_000, grown: [] }); };
   const further = () => { start(slide.title); if (under) heading(under, true); };
   const room = () => BOTTOM - slide.y;
   const id = () => slide.shapes.length + 3;
@@ -141,10 +143,26 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
     }
     // On a slide of its own where it would be much smaller beside what is there.
     if (full() && fits(room()) < Math.min(0.72 * fits(BOTTOM - TOP), 1)) further();
-    const scale = fits(room()), width = wide * scale, height = tall * scale, number = pictures.push(own), name = id();
+    const scale = fits(room()), width = wide * scale, height = tall * scale;
+    // Round LM-C246: a map's boxes and arrows are shapes, numbered beyond all others of the slide.
+    if (own.map) {
+      const { xml, count } = mapShapes(own.map, mapLook, { left: (LEFT + (WIDTH - width) / 2) * k, top: slide.y * k, scale: POINT * scale * k, first: slide.numbers, alt: own.alt });
+      slide.shapes.push(xml);
+      slide.numbers += count;
+      slide.y += height + GAP;
+      return;
+    }
+    const number = pictures.push(own), name = id();
     slide.pictures.push(number);
     slide.shapes.push(`<p:pic><p:nvPicPr><p:cNvPr id="${name}" name="Picture ${name}" descr="${xmlEscape(own.alt)}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="picture${number}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${frame(LEFT + (WIDTH - width) / 2, slide.y, width, height)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`);
     slide.y += height + GAP;
+  };
+
+  const ownInk = design?.ink ?? `<a:schemeClr val="tx1"/>`, seen = design ? chartPaint(design.colours, [], true) : null;
+  const mapLook: MapLook = {
+    ink: ownInk, soft: design ? paler(design.ink, 35_000) : `<a:schemeClr val="${SOFT}"/>`, letter: own.letter, paint: chartPaint(design?.colours ?? null, [], true),
+    paper: design && seen ? seen("#fff") : `<a:schemeClr val="bg1"/>`, box: design && seen ? seen("#fbf9f4") : `<a:schemeClr val="bg2"/>`,
+    behind: design ? design.paper && `<a:srgbClr val="${design.paper.slice(1).toUpperCase()}"><a:alpha val="70000"/></a:srgbClr>` : `<a:schemeClr val="bg1"><a:alpha val="70000"/></a:schemeClr>`,
   };
 
   for (const section of report.sections) {

@@ -139,7 +139,7 @@ const RESULT = /^(?:(?:access|entry|login|request)[ _-]?)?(?:granted|denied|allo
 /** Whether a column says of ten rows or more how each went, and nothing else. */
 export const tellsResults = (rows: readonly string[][], index: number) => rows.length >= 10 && rows.every(row => RESULT.test((row[index] ?? "").trim()));
 /** Computers and programs a step ran on ("Hostname", "runner_name"), never the step where another column could be. */
-const MACHINE_WORD = /(^|[^a-z])(host|hostname|server|servername|node|machine|computer|workstation|runner|pod|container|cluster|robot|browser|user[ _-]?agent)([^a-z]|$)/;
+const MACHINE_WORD = /(^|[^a-z])(host|hostname|server|servername|node|machine|computer|workstation|runner|pod|container|cluster|robot|browser|user[ _-]?agent|primary[ _-]referenced[ _-]element)([^a-z]|$)/;
 /** Round LM-C93: whether a column is named for one. */
 export const machineNamed = (name: string) => hinted(name, MACHINE_WORD);
 /** Round LM-C93: what a visitor looks at, the step of their way where nothing says what they did ("page" beside "device"). */
@@ -250,6 +250,9 @@ export const numberedValues = (rows: readonly string[][], index: number) => { co
 /** Round LM-C96: "ch_3PqLk2eZvKYlo2C0", "txn_1NZq…": the ids a web service gives its records, whatever the column is called. */
 const SERVICE_ID = /^[a-z]{2,8}_(?=[a-z\d]*\d)[a-z\d]{8,}$/i;
 export const servedIds = (rows: readonly string[][], index: number) => { const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean); return values.length > 0 && values.filter(value => SERVICE_ID.test(value) || UUID.test(value)).length >= values.length * 0.9; };
+/** Round LM-C246: times as long as something took ("0.08:30:00", "1:05", "2d 03:10:00"): each would be a step of its own (the "Duration" of AVEVA PI's event frames, beside their "Template"). */
+const LONG = /^(?:\d+(?:\.|d(?:ays?)?,? ?| days? ))?\d{1,4}:\d{2}(?::\d{2}(?:[.,]\d+)?)?$/i;
+const howLong = (rows: readonly string[][], index: number) => { const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean); return values.length > 0 && values.every(value => LONG.test(value)); };
 const UUID = /^\{?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}?$/i;
 // Round LM-C216: not the "Fire Prevention District" of a fire department's calls.
 // Round LM-C67: "State" (Azure DevOps' revisions, beside a "Reason" for each) and "Stage" as well as "Status".
@@ -815,7 +818,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
   if (!kindsSay) guess.activityColumn ??= changes?.field;
   if (!guess.activityColumn) {
     // Round LM-C57: a change history's old values ("From", "Old value") are never the activity.
-    const labels = notDates().filter(column => column.name !== marks?.name && (column.numbers < column.filled * 0.5 || hinted(column.name, SAP_STEP)) && column.distinct > 1 && !oldValueColumn(column.name) && !rows.every(row => UUID.test((row[column.index] ?? "").trim() || "-") || !(row[column.index] ?? "").trim()));
+    const labels = notDates().filter(column => column.name !== marks?.name && (column.numbers < column.filled * 0.5 || hinted(column.name, SAP_STEP)) && column.distinct > 1 && !oldValueColumn(column.name) && !howLong(rows, column.index) && !rows.every(row => UUID.test((row[column.index] ?? "").trim() || "-") || !(row[column.index] ?? "").trim()));
     // Round LM-C67: people ("Attending" beside "Ward") are who did it, not what, unless nothing else is left.
     // Round LM-C68: nor are people called by name ("performer_name", "EMPLOYEE_NAME").
     // Round LM-C88: nor are texts that can be nothing else ("Dr. Koch", "Koch, Anna", "a.koch@…").

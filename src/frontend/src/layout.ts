@@ -51,6 +51,8 @@ export interface GraphLayout {
   edges: EdgeLayout[];
   fit: ViewBox;
   showLabels: boolean;
+  /** Round LM-C246: laid out from left to right instead of from top to bottom. */
+  across?: boolean;
 }
 
 interface Box {
@@ -99,7 +101,10 @@ function textWidth(text: string, font: string): number {
 }
 
 /** A name wider than this (px) takes several lines, at most this many. */
-const NAME_WIDEST = 215;
+const MAP_NAME_WIDEST = 215;
+/** Round LM-C246: from left to right every box takes from the width, so names take their lines sooner; and how far apart the columns stand. */
+const ACROSS_NAME_WIDEST = 104;
+export const ACROSS_GAP = 54;
 const NAME_LINES = 3;
 export const NAME_LINE_H = 15;
 
@@ -108,7 +113,7 @@ export const NAME_LINE_H = 15;
  * mandatory attachments are readable" made a box 700 px wide, and a map of a dozen such steps could only be read a box at a time.
  * The lines are about as long as each other; a word too long for one (or a name without spaces) is parted.
  */
-export function nameLines(name: string, width: (text: string) => number): string[] {
+export function nameLines(name: string, width: (text: string) => number, NAME_WIDEST = MAP_NAME_WIDEST): string[] {
   const label = oneLine(name);
   if (width(label) <= NAME_WIDEST) return [label];
   const fill = (widest: number): string[] => {
@@ -254,15 +259,15 @@ const NAME_FONT = '600 12.5px "Familjen Grotesk", sans-serif';
 const COUNT_FONT = '10.5px "Spline Sans Mono", monospace';
 
 /** The activities' boxes: the lines of each name, and the box around them (START and END are narrow). */
-function activityBoxes(data: MineraExport): (id: number) => { w: number; h: number; lines: readonly string[] } {
+function activityBoxes(data: MineraExport, across: boolean): (id: number) => { w: number; h: number; lines: readonly string[] } {
   const known = new Map<number, { w: number; h: number; lines: readonly string[] }>();
   return (id) => {
-    if (id === START || id === END) return { w: 64, h: TERMINAL_H, lines: [] };
+    if (id === START || id === END) return { w: across ? 48 : 64, h: TERMINAL_H, lines: [] };
     let box = known.get(id);
     if (!box) {
-      const { name, count, figure = numberFormat.format(count) } = data.activities[id], lines = nameLines(name, (text) => textWidth(text, NAME_FONT));
+      const { name, count, figure = numberFormat.format(count) } = data.activities[id], lines = nameLines(name, (text) => textWidth(text, NAME_FONT), across ? ACROSS_NAME_WIDEST : undefined);
       const label = Math.max(...lines.map((line) => textWidth(line, NAME_FONT)), textWidth(figure, COUNT_FONT));
-      known.set(id, box = { w: Math.max(96, Math.ceil(label) + 32), h: NODE_H + (lines.length - 1) * NAME_LINE_H, lines });
+      known.set(id, box = { w: Math.max(across ? 76 : 96, Math.ceil(label) + (across ? 18 : 32)), h: NODE_H + (lines.length - 1) * NAME_LINE_H, lines });
     }
     return box;
   };
@@ -337,9 +342,21 @@ export function edgeKey(source: number, target: number): string {
   return `${source}>${target}`;
 }
 
-/** `hidden` activities are left off the map (the Process map's activity slider; their paths are already gone); `gapY` px lie between two rows. */
-export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, gapY = GAP_Y): GraphLayout {
-  const boxOf = activityBoxes(data);
+/** What is laid out downwards, turned to run from left to right. */
+const turnedPoint = ({ x, y }: Point): Point => ({ x: y, y: x });
+const turnedBox = <T extends { x: number; y: number; w: number; h: number }>(box: T): T => ({ ...box, x: box.y, y: box.x, w: box.h, h: box.w });
+const turnedSegment = (segment: Segment): Segment => segment.kind === "L" ? { kind: "L", a: turnedPoint(segment.a), b: turnedPoint(segment.b) }
+  : { kind: "C", a: turnedPoint(segment.a), c1: turnedPoint(segment.c1), c2: turnedPoint(segment.c2), b: turnedPoint(segment.b) };
+/** A step again at once, below its box. */
+function loopBelow({ x, y, h }: Box): { segments: Segment[]; label: Point } {
+  const low = y + h / 2;
+  return { segments: [{ kind: "C", a: { x: x + 14, y: low }, c1: { x: x + 28, y: low + 28 }, c2: { x: x - 28, y: low + 28 }, b: { x: x - 14, y: low } }], label: { x: x + 20, y: low + 13 } };
+}
+
+/** `hidden` activities are left off the map (the Process map's activity slider; their paths are already gone); `gapY` px lie between two rows. Round LM-C246: `across`: from left to right, for a slide. */
+export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, gapY = GAP_Y, across = false): GraphLayout {
+  // From left to right it is laid out downwards with its boxes on their sides, and turned at the end.
+  const upright = activityBoxes(data, across), boxOf = across ? (id: number) => { const { w, h, lines } = upright(id); return { w: h, h: w, lines }; } : upright;
   const ids = [START, ...data.activities.map((_, id) => id).filter((id) => !hidden?.has(id)), END];
 
   const edges: WorkEdge[] = data.edges.map((edge) => ({ ...edge }));
@@ -519,7 +536,7 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, 
     const total = widths.reduce((a, b) => a + b, 0) + row.slice(1).reduce((sum, _, i) => sum + gap(i), 0);
     let x = -total / 2;
     const rowH = row.length === 1 && (row[0] === START || row[0] === END)
-      ? TERMINAL_H
+      ? boxOf(row[0]).h
       : Math.max(NODE_H, ...row.map((id) => id <= WAYPOINT_BASE ? 0 : boxOf(id).h));
     row.forEach((id, i) => {
       // A path that skips the row passes the whole of it; lower boxes stand in the middle of it.
@@ -559,6 +576,9 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, 
     });
   }
 
+  const routed = new Map(boxes);
+  if (across) for (const [id, box] of boxes) boxes.set(id, turnedBox(box));
+
   // Bounds (self-loops reach 28 px past their box, inside the padding).
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const box of boxes.values()) {
@@ -588,12 +608,14 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, 
   const maxCount = Math.max(...edges.map((e) => e.count));
   const edgeLayouts: EdgeLayout[] = edges.map((edge) => {
     let segments: Segment[], label: Point;
-    if (edge.source === edge.target) {
+    if (across && edge.source === edge.target) ({ segments, label } = loopBelow(boxes.get(edge.source)!));
+    else if (edge.source === edge.target) {
       const loop = selfLoopGeometry(boxes.get(edge.source)!);
       segments = [{ kind: "C", a: loop.p0, c1: loop.p1, c2: loop.p2, b: loop.p3 }];
       label = loop.label;
     } else {
-      ({ segments, label } = routedGeometry(edge, via.get(edge) ?? [], boxes));
+      ({ segments, label } = routedGeometry(edge, via.get(edge) ?? [], routed));
+      if (across) { segments = segments.map(turnedSegment); label = { x: label.y - 9, y: label.x - 18 }; }
     }
     const last = segments[segments.length - 1] as Extract<Segment, { kind: "C" }>;
     const geo = { p0: last.a, p1: last.c1, p2: last.c2, p3: last.b, label };
@@ -634,5 +656,5 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, 
     { id: END, label: "END", ...boxes.get(END)! },
   ];
 
-  return { nodes, terminals, edges: edgeLayouts, fit, showLabels: edges.length <= MOST_LABELLED };
+  return { nodes, terminals, edges: edgeLayouts, fit, showLabels: edges.length <= MOST_LABELLED, ...(across ? { across } : {}) };
 }

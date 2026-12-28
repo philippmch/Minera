@@ -42,6 +42,8 @@ export function chartXml(chart: ReportChart, look: ChartLook, width: number, hei
   const stroke = (color: string, points: number) => `<a:ln w="${Math.round(points * 12_700)}" cap="rnd"><a:solidFill>${color}</a:solidFill><a:round/></a:ln>`;
   const dot = (hex: string, alpha: number) => `<c:marker>${val("symbol", "circle")}${val("size", rows > 60 ? 3 : 6)}<c:spPr><a:solidFill>${paint(hex, alpha)}</a:solidFill><a:ln><a:noFill/></a:ln></c:spPr></c:marker>`;
 
+  const DASHED = `<a:ln w="15875"><a:solidFill>${look.ink}</a:solidFill><a:prstDash val="dash"/></a:ln>`;
+
   /** Figures at the bars, as many as have room beside each other. */
   const labelled = () => {
     const room = Math.max(1, Math.ceil((lying ? look.size * 1.1 : (figureLetters(chart) + 1) * LETTER * look.size) * rows * barsBeside(chart) / Math.max(1, (lying ? height : width) * 0.9)));
@@ -58,7 +60,8 @@ export function chartXml(chart: ReportChart, look: ChartLook, width: number, hei
       return ownColor === color && !pale || values[place] === null ? [] : [`<c:dPt>${val("idx", place)}${val("invertIfNegative", 0)}${val("bubble3D", 0)}${filled(ownColor, pale ? PALE : 1)}</c:dPt>`];
     }).join(""), dots = !line ? "" : names.flatMap((_, place) => own.pale?.[place] && values[place] !== null ? [`<c:dPt>${val("idx", place)}${dot(color, PALE)}${val("bubble3D", 0)}</c:dPt>`] : []).join("");
     return `<c:ser>${val("idx", at)}${val("order", at)}<c:tx><c:strRef><c:f>${SHEET}!$${columnLetters(at + 1)}$1</c:f><c:strCache>${val("ptCount", 1)}<c:pt idx="0"><c:v>${xmlEscape(own.name)}</c:v></c:pt></c:strCache></c:strRef></c:tx>${
-      line ? `<c:spPr>${stroke(paint(color), 2)}</c:spPr>${dot(color, 1)}${dots}` : as === "area" ? filled(color, AREA) : `${filled(color, 1)}${val("invertIfNegative", 0)}${points}`}${as === "bar" && labels ? labelled() : ""}${categories}<c:val><c:numRef><c:f>${cells(at + 1)}</c:f><c:numCache><c:formatCode>General</c:formatCode>${val("ptCount", rows)}${values.map((value, place) => value === null ? "" : `<c:pt idx="${place}"><c:v>${value}</c:v></c:pt>`).join("")}</c:numCache></c:numRef></c:val>${line ? val("smooth", 0) : ""}</c:ser>`;
+      own.upright ? `<c:spPr>${DASHED}</c:spPr><c:marker>${val("symbol", "none")}</c:marker><c:errBars>${val("errDir", "y")}${val("errBarType", "minus")}${val("errValType", "percentage")}${val("noEndCap", 1)}${val("val", 100)}<c:spPr>${DASHED}</c:spPr></c:errBars>`
+      : line ? `<c:spPr>${stroke(paint(color), 2)}</c:spPr>${dot(color, 1)}${dots}` : as === "area" ? filled(color, AREA) : `${filled(color, 1)}${val("invertIfNegative", 0)}${points}`}${as === "bar" && labels ? labelled() : ""}${categories}<c:val><c:numRef><c:f>${cells(at + 1)}</c:f><c:numCache><c:formatCode>General</c:formatCode>${val("ptCount", rows)}${values.map((value, place) => value === null ? "" : `<c:pt idx="${place}"><c:v>${value}</c:v></c:pt>`).join("")}</c:numCache></c:numRef></c:val>${line ? val("smooth", 0) : ""}</c:ser>`;
   };
   const of = (as: ChartSeries["as"]) => series.map((own, at) => ({ own, at })).filter(({ own }) => own.as === as).map(({ own, at }) => written(own, at)).join("");
   const bars = of("bar"), lines = of("line"), areas = of("area"), axes = val("axId", 1001) + val("axId", 1002);

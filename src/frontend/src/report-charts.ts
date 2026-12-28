@@ -14,6 +14,8 @@ export interface ChartSeries {
   values: readonly (number | null)[];
   color: string;
   as: "bar" | "line" | "area";
+  /** Round LM-C246: no figures, but a dashed line down from its one point: since when something changed. */
+  upright?: boolean;
   /** Points in a colour of their own, by place. */
   colors?: readonly (string | null)[];
   /** Points drawn paler: of a few cases, or of a time that is not over. */

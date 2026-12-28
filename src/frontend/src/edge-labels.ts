@@ -80,7 +80,7 @@ function pathsAt(lines: ReadonlyMap<string, readonly Point[]>): (rect: Rect) => 
 }
 
 /** Positions for each label (by key); `boxes` are the activity and terminal boxes (centre x/y, width, height), `paths` every path drawn. */
-export function placeEdgeLabels(labels: readonly LabelSpot[], boxes: ReadonlyArray<{x: number; y: number; w: number; h: number}>, paths: ReadonlyArray<{key: string; path: string}> = []): Map<string, {x: number; y: number}> {
+export function placeEdgeLabels(labels: readonly LabelSpot[], boxes: ReadonlyArray<{x: number; y: number; w: number; h: number}>, paths: ReadonlyArray<{key: string; path: string}> = [], across = false): Map<string, {x: number; y: number}> {
   const taken: Rect[] = boxes.map((box) => ({x1: box.x - box.w / 2, y1: box.y - box.h / 2, x2: box.x + box.w / 2, y2: box.y + box.h / 2}));
   const placed = new Map<string, {x: number; y: number}>();
   const lines = new Map(paths.map(({ key, path }) => [key, pathPoints(path)])), passing = pathsAt(lines);
@@ -104,6 +104,8 @@ export function placeEdgeLabels(labels: readonly LabelSpot[], boxes: ReadonlyArr
         const away = 0.1 + 0.8 * Math.abs(i - middle) / middle;
         // Further off where the path runs aslant, or it would strike its own number through.
         for (const off of ASLANT) {
+          // Round LM-C246: above or below a path that runs from left to right.
+          if (across) for (const side of [-1, 1]) weigh({ x: own[i].x - width / 2, y: own[i].y + side * (LINE_H / 2 + 3 + off) }, away + off / 40 + (side > 0 ? 0.05 : 0));
           weigh({ x: own[i].x + BESIDE + off, y: own[i].y }, away + off / 40);
           weigh({ x: own[i].x - BESIDE - off - width, y: own[i].y }, away + off / 40 + 0.05);
         }
@@ -123,7 +125,7 @@ export function placeEdgeLabels(labels: readonly LabelSpot[], boxes: ReadonlyArr
 }
 
 /** The labels of a map laid out by layout.ts, beside their paths. */
-export function placeMapLabels(layout: { nodes: ReadonlyArray<{x: number; y: number; w: number; h: number}>; terminals: ReadonlyArray<{x: number; y: number; w: number; h: number}> }, drawn: ReadonlyArray<{key: string; path: string; label: Point; count: number}>, textOf: (key: string) => string | null): Map<string, {x: number; y: number}> {
+export function placeMapLabels(layout: { nodes: ReadonlyArray<{x: number; y: number; w: number; h: number}>; terminals: ReadonlyArray<{x: number; y: number; w: number; h: number}>; across?: boolean }, drawn: ReadonlyArray<{key: string; path: string; label: Point; count: number}>, textOf: (key: string) => string | null): Map<string, {x: number; y: number}> {
   return placeEdgeLabels(drawn.flatMap((edge) => { const text = textOf(edge.key); return text === null ? [] : [{ key: edge.key, x: edge.label.x, y: edge.label.y, text, weight: edge.count, path: edge.path }]; }),
-    [...layout.nodes, ...layout.terminals], drawn);
+    [...layout.nodes, ...layout.terminals], drawn, layout.across);
 }

@@ -27,6 +27,8 @@ export interface SlideDesign {
   letter: number; titleLetter: number;
   /** The colour of a slide's text, as the template writes it; null: that of all text ("tx1"). */
   ink: string | null;
+  /** Behind a slide; null where that is a picture (round LM-C246). */
+  paper: string | null;
   /** Those of the pictures (round LM-C244). */
   colours: PictureColours;
 }
@@ -127,7 +129,7 @@ export async function slideDesign(file: OfficeFile): Promise<SlideDesign> {
     width, height, opening: opening.part, section: section.layout.part, openingTitle: titleOf(opening)!.type as "title" | "ctrTitle", openingRoom: room(opening), under: under ? { holder: holderOf(under.holder), place: under.place } : null,
     sectionRoom: room(section.layout), area: section.area, number: number ? holderOf(number) : null, footer: footer ? { holder: holderOf(footer), words: footer.words } : null,
     letter: letterWidth(fonts.text), titleLetter: letterWidth(fonts.title),
-    ink: written,
+    ink: written, paper,
     colours: pictureColours(theme, { paper, ink: colourOf(written ? parseXml(written) : parseXml(`<a:schemeClr val="tx1"/>`), theme, names), font: letterWidth(fonts.text) <= 1.1 ? fonts.text : "" }),
   };
 }

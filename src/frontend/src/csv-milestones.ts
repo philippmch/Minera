@@ -769,7 +769,10 @@ export function stepNameOf(name: string): string {
   // Round OX: "NOVIssuedDate" is "NOV issued", not "Novissued".
   const [, short, rest] = /^([A-Z]{2,5})([A-Z][a-z]{2,}\w*)$/.exec(name.trim()) ?? [];
   if (short && !DATE_WORD.test(plain(rest))) { const step = stepNameOf(rest); return `${short} ${step.charAt(0).toLowerCase()}${step.slice(1)}`; }
-  const trimmed = oneDateWord(zoneless(name)).replace(/(\S)\s+(?:dttm|datetime|timestamp)$/i, "$1").replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent|won|lost|done))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
+  // Round LM-C246: "Unit En Route Date/Time" (ImageTrend) says twice that it is a date, so neither word is the step's.
+  const whole = zoneless(name), said = whole.replace(/(\S)\s+(?:date|datum|fecha)\s*(?:&|\+|\/|and|und|y)\s*(?:time|uhrzeit|zeit|hora)$/i, "$1");
+  if (said !== whole && /\s/.test(said)) return said;
+  const trimmed = oneDateWord(whole).replace(/(\S)\s+(?:dttm|datetime|timestamp)$/i, "$1").replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent|won|lost|done))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
   if (/\s/.test(trimmed) || !/[_a-z]/.test(trimmed)) return trimmed;
   if (!/_|[a-z][A-Z]/.test(trimmed) && trimmed !== trimmed.toLowerCase()) return trimmed;
   const stem = stepStem(trimmed);

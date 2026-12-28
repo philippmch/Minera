@@ -8,6 +8,7 @@ import { chartMarks, type CrossChart } from "./cross-chart";
 import { barPlaces, barTicks, type CrossBars } from "./cross-bars";
 import { fewIn, tickText, type Figure } from "./cross-table";
 import { placeMapLabels } from "./edge-labels";
+import { drawnAsShapes, type MapDrawing } from "./office-map";
 import { figureY, nameY, type GraphLayout } from "./layout";
 import { reportChart, type ChartKind, type ChartSeries, type DurationWords, type ReportChart } from "./report-charts";
 import { xmlEscape } from "./sheet-export";
@@ -20,7 +21,7 @@ import type { DurationBucket } from "./timing-overview";
 import { numberFormat } from "./types";
 import { workLabel, workTicks, type WorkOverTime } from "./work-over-time";
 
-export interface ReportPicture { svg: string; width: number; height: number; alt: string; /** Drawn on nothing, for a slide or page of another colour (round LM-C244). */ clear?: boolean; /** The same as charts that PowerPoint and Word draw themselves (round LM-C245); several stand below or beside each other. */ charts?: ReportChart[]; }
+export interface ReportPicture { svg: string; width: number; height: number; alt: string; /** Drawn on nothing, for a slide or page of another colour (round LM-C244). */ clear?: boolean; /** The same as charts that PowerPoint and Word draw themselves (round LM-C245); several stand below or beside each other. */ charts?: ReportChart[]; /** The same as boxes and arrows, for a slide (round LM-C246). */ map?: MapDrawing; }
 
 export const REPORT_FONT = `"Familjen Grotesk", "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
 const INK = "#201d18", SOFT = "#6b655b", COPPER = "#b04a1e", LINE = "#d9d4c8", PALE = "#fbf9f4", STEP = "#c98a63", EARLY = "#3f7d4f", GO_ON = "#e6c5b7";
@@ -47,13 +48,19 @@ export function mapPicture(layout: GraphLayout, boxes?: readonly string[], what 
   const spots = layout.showLabels ? placeMapLabels(layout, layout.edges, (key) => figures.get(key) ?? null) : null;
   // Round LM-C244: a figure beside the outermost path, such as that of a step repeated at once, was cut off at the picture's edge.
   let right = fit.x + fit.w;
+  const paths: MapDrawing["paths"] = edges.map(({ key, source, target, path, width, opacity, label }) => ({ source, target, path, width, opacity, figure: figures.get(key)!, at: spots && (spots.get(key) ?? label) }));
   if (spots) for (const edge of edges) {
     const { x, y } = spots.get(edge.key) ?? edge.label, words = numberFormat.format(edge.count);
     right = Math.max(right, x + words.length * 6.2 + 3);
     parts.push(text(x, y + 3.5, words, `font-size="10" fill="${INK}" stroke="#fff" stroke-width="3" paint-order="stroke"`));
   }
   const names = layout.nodes.map((node) => oneLine(node.name));
-  return picture(right - fit.x, fit.h, `Process map with ${numberFormat.format(names.length)} ${what}: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`, parts.join(""), `${at(fit.x)} ${at(fit.y)} ${at(right - fit.x)} ${at(fit.h)}`);
+  const map: MapDrawing = { fit: { ...fit, w: right - fit.x }, ...(layout.across ? { across: true } : {}), paths, boxes: [
+    ...layout.terminals.map(({ id, label, x, y, w, h }) => ({ id, name: label === "START" ? "Start" : "End", figure: null, end: true, x, y, w, h })),
+    // A name longer than its box is cut as it is on the map.
+    ...layout.nodes.map(({ id, name, lines, count, x, y, w, h }) => ({ id, name: lines[lines.length - 1].endsWith("…") ? lines.join(" ") : oneLine(name), figure: boxes?.[id] ?? numberFormat.format(count), end: false, x, y, w, h })),
+  ] };
+  return { ...(drawnAsShapes(map) ? { map } : {}), ...picture(right - fit.x, fit.h, `Process map with ${numberFormat.format(names.length)} ${what}: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`, parts.join(""), `${at(fit.x)} ${at(fit.y)} ${at(right - fit.x)} ${at(fit.h)}`) };
 }
 
 /** Cases per band of duration, a bar each. */
@@ -141,6 +148,8 @@ export function periodsPicture(overview: GroupOverview, duration: DurationWords)
     ...timesNamed.map((name, index): ChartSeries => ({ name, values: rows.map((row) => row.cases ? row.perCase[index] : null), color: timeColor(index), as: "bar", pale })),
     ...(times.length > CHART_TIMES ? [{ name: "Everything else", values: rows.map((row) => row.cases ? otherTimes(row) : null), color: timeColor(CHART_TIMES), as: "bar" as const, pale }] : []),
     { name: "Typical duration (half finish within)", values: rows.map((row) => row.median), color: INK, as: "line" },
+    // Round LM-C246: the dashed line at the period since which it changed; as high as the chart's highest figure.
+    ...(overview.change && rows[overview.change.row] ? [{ name: `Since ${rows[overview.change.row].name.short}`, values: rows.map((_, index) => index === overview.change!.row ? Math.max(...rows.map((row) => Math.max(row.cases ? row.mean : 0, row.median ?? 0))) : null), color: INK, as: "line" as const, upright: true }] : []),
   ], ...(targets.length ? { place: { x: 0, y: 0, width: 1, height: first / whole } } : {}) }, duration.dayHours),
   ...targets.map((target, place) => reportChart({ ...over, title: targetHead(target), kind: "share", most: 1, series: [{ name: targetHead(target), values: bars.map((bar) => bar.kept[place]), color: COPPER, as: "line", pale }], place: { x: 0, y: (first + place * (whole - first) / targets.length) / whole, width: 1, height: (whole - first) / targets.length / whole } }))];
   return { charts, ...picture(width, y + 8, `Average duration by when cases started${targets.map((target) => `, and the share ${targetInLine(target)}`).join("")}`, parts.join("")) };

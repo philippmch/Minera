@@ -19,7 +19,7 @@ import { comparisonTables } from "./compare";
 import { sinceTables } from "./since-export";
 import { overviewTables } from "./group-overview";
 import { farDateSlices } from "./far-dates";
-import { computeLayout, edgeKey, type GraphLayout } from "./layout";
+import { ACROSS_GAP, computeLayout, edgeKey, type GraphLayout } from "./layout";
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, saidSlices, type FindingsAsked } from "./log-findings";
@@ -428,9 +428,20 @@ export function pageMap(data: MineraExport, build: (data: MineraExport, hidden?:
 }
 
 /** Round LM-C230: on a slide a map is wide and low; smaller than this (px) its names can be read from a chair. */
-const SLIDE_MAP = { width: 1380, height: 725 }, MARGIN = 28;
-/** The map as a slide shows it: of fewer steps than a page holds, and without most of the empty edge around it. */
+const SLIDE_MAP = { width: 1380, height: 725 }, SLIDE_ACROSS = { width: 1560, height: 660 };
+/** The empty edge around a map, and how much of it a slide does without. */
+const MARGIN = 28, ACROSS_MARGIN = 50;
+/** A map is never drawn larger than this many times. */
+const LARGE = 1.3;
+/**
+ * The map as a slide shows it: of fewer steps than a page holds, and without most of the empty edge around it. Round LM-C246: from
+ * left to right where that shows more of the steps, or as many of them larger: ten steps in a row below each other left six, too small to read.
+ */
 export function slideMap(data: MineraExport): { layout: GraphLayout; note: string | null } {
-  const { layout, note } = pageMap(data, computeLayout, SLIDE_MAP), { x, y, w, h } = layout.fit;
-  return { note, layout: { ...layout, fit: { x: x + MARGIN, y: y + MARGIN, w: w - 2 * MARGIN, h: h - 2 * MARGIN } } };
+  const [down, across] = [pageMap(data, computeLayout, SLIDE_MAP), pageMap(data, (own, hidden) => computeLayout(own, hidden, ACROSS_GAP, true), SLIDE_ACROSS)].map(({ layout, note }) => {
+    const { x, y, w, h } = layout.fit, aside = layout.across ? ACROSS_MARGIN : MARGIN;
+    return { note, layout: { ...layout, fit: { x: x + aside, y: y + MARGIN, w: w - 2 * aside, h: h - 2 * MARGIN } } };
+  });
+  const size = ({ layout: { fit } }: typeof down) => Math.min(SLIDE_MAP.width / fit.w, SLIDE_MAP.height / fit.h, LARGE), steps = across.layout.nodes.length - down.layout.nodes.length;
+  return steps > 0 || steps === 0 && size(across) >= size(down) ? across : down;
 }
