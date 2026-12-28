@@ -5,14 +5,15 @@
 // began and which steps it took. What is asked for is one row a case: where it stands, since when, whether that is longer than usual,
 // what usually comes next for a case like it, and who usually does that, with the case's own columns beside it, the longest there first.
 import { amountCell } from "./amount-text";
-import type { ChosenAmount } from "./case-amounts";
+import { amountFigures, type ChosenAmount } from "./case-amounts";
 import { kindColumns, NO_VALUE } from "./case-columns";
 import { caseTableSlices, type CaseTableOptions } from "./case-table";
 import type { StepStanding } from "./case-worth";
 import type { FlatCases } from "./flat-cases";
 import { timeLike } from "./log-clock";
 import { hours, wallClockMs, type SheetCell, type SheetColumn, type SheetTable } from "./sheet-export";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
+import { middleOf } from "./timing-overview";
 import { firstStamp } from "./lean-cases";
 import type { Trace } from "./types";
 
@@ -102,14 +103,20 @@ export function* nextStepSlices(table: FlatCases, standing: ReadonlyMap<string, 
     if (!people) return () => [];
     const times: { index: number; at: number }[] = [];
     let same = 0, before = 0;
-    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let event = offsets[index]; event < offsets[index + 1]; event++) if (steps[event] === step && people.of[event] >= 0) {
-      times.push({ index, at: event });
-      if (event > offsets[index] && people.of[event - 1] >= 0) { before++; if (people.of[event - 1] === people.of[event]) same++; }
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+      // Round LM-C254: the last one known, a customer's own step between the two being nobody's.
+      let last = -1;
+      for (let event = offsets[index]; event < offsets[index + 1]; event++) {
+        const who = people.of[event];
+        if (who < 0) continue;
+        if (steps[event] === step) { times.push({ index, at: event }); if (last >= 0) { before++; if (last === who) same++; } }
+        last = who;
+      }
     } });
     if (times.length < SEEN) return () => [];
     const spelled = people.spelled ?? people.names;
     // Where whoever did the step before goes on with the case, it is theirs.
-    if (before >= SEEN && same >= SAME_PERSON * before) return (index) => { const last = people.of[offsets[index + 1] - 1]; return last >= 0 ? [spelled[last]] : []; };
+    if (before >= SEEN && same >= SAME_PERSON * before) return (index) => { for (let event = offsets[index + 1] - 1; event >= offsets[index]; event--) if (people.of[event] >= 0) return [spelled[people.of[event]]]; return []; };
     const lately = [...times].sort((a, b) => ends[a.at] - ends[b.at]).slice(-Math.max(SEEN * NAMED, Math.ceil(LATELY * times.length)));
     const like = likeOnes(table, lately.map(({ index }) => index), lately.map((time) => people.of[time.at]));
     return (index) => {
@@ -119,6 +126,88 @@ export function* nextStepSlices(table: FlatCases, standing: ReadonlyMap<string, 
       return named.length <= NAMED ? named : [];
     };
   }
+}
+
+/** Round LM-C254: what usually comes next for each of the unfinished cases, and who does it, by the case's place in `table`. */
+export type ComesNext = ReadonlyMap<number, NextStep>;
+
+/** Round LM-C254: that of all `rows` of `table`; `whole` is the log as opened, where `table` is a part of it. Worked out once for the views that ask for it. */
+export const comesNextSlices = (rows: readonly StepStanding[], table: FlatCases, whole: FlatCases | null): Slices<ComesNext> => comesNextOf(table, [rows, whole], () => findComesNext(rows, table, whole ?? table));
+const comesNextOf = sharedSlices<ComesNext>();
+
+function* findComesNext(rows: readonly StepStanding[], table: FlatCases, log: FlatCases): Slices<ComesNext> {
+  // Where the log as opened has them.
+  const places = new Map<number, number>();
+  if (log === table) for (const { cases } of rows) for (const index of cases) places.set(index, index);
+  else {
+    const wanted = new Map(rows.flatMap(({ cases }) => cases.map((index) => [table.ids[index], index] as const)));
+    yield* inChunks(log.ids.length, (from, to) => { for (let place = from; place < to; place++) { const index = wanted.get(log.ids[place]); if (index !== undefined) places.set(index, place); } });
+  }
+  const next = yield* nextStepSlices(log, new Map(rows.map(({ activity, cases }) => [activity, cases.flatMap((index) => { const place = places.get(index); return place === undefined ? [] : [place]; })] as const)));
+  return new Map([...places].flatMap(([index, place]) => { const own = next.get(place); return own ? [[index, own] as const] : []; }));
+}
+
+/** What usually comes next for some cases, most cases first: each step (or two of them), with how many cases. */
+export function nextOfCases(cases: readonly number[], next: ComesNext): { steps: string[]; cases: number }[] {
+  const counts = new Map<string, { steps: string[]; cases: number }>();
+  for (const index of cases) {
+    const steps = next.get(index)?.steps;
+    if (!steps) continue;
+    const sorted = [...steps].sort(), key = JSON.stringify(sorted), own = counts.get(key);
+    if (own) own.cases++; else counts.set(key, { steps: sorted, cases: 1 });
+  }
+  return [...counts.values()].sort((a, b) => b.cases - a.cases);
+}
+
+/** "Goods receipt posted (41), Invoice approved (10)"; how many only where they are not all of the cases. */
+export function nextWords(cases: readonly number[], next: ComesNext, most = 2): string {
+  const found = nextOfCases(cases, next), named = found.slice(0, most), all = found.length === 1 && found[0].cases === cases.length;
+  return named.map(({ steps, cases: count }) => `${steps.join(" or ")}${all ? "" : ` (${count.toLocaleString("en-US")})`}`).join(", ") + (found.length > named.length ? ", …" : "");
+}
+
+/** The same for a sheet, all of it. */
+export const nextInSheet = (next: ComesNext | null | undefined) => next?.size ? (cases: readonly number[]) => nextWords(cases, next, Infinity) : null;
+
+/** Round LM-C254: the unfinished cases whose next step the same people usually do. */
+export interface TurnOf extends StepStanding {
+  /** Who that is, by name; none where the log does not say it of these cases. */
+  who: readonly string[];
+}
+
+/**
+ * Round LM-C254: whose turn it usually is. The table said at which step the cases stand, and who has to do something about them stood in the
+ * downloaded list alone, a case at a time. `activity` is who it is, in words; those of whom it is not said come last. Empty where fewer than
+ * two rows would come of it, or where it is not known of half of the cases.
+ */
+export function turnsOf(rows: readonly StepStanding[], next: ComesNext, amount: ChosenAmount | null): TurnOf[] {
+  const groups = new Map<string, { who: string[]; cases: { index: number; since: number; late: boolean }[] }>();
+  let known = 0, all = 0;
+  for (const { cases, since, late } of rows) cases.forEach((index, place) => {
+    const who = [...next.get(index)?.who ?? []].sort((a, b) => a.localeCompare(b)), key = JSON.stringify(who), own = groups.get(key) ?? { who, cases: [] };
+    all++; if (who.length) known++;
+    own.cases.push({ index, since: since[place], late: late?.[place] ?? false });
+    groups.set(key, own);
+  });
+  if (groups.size < 2 || 2 * known < all) return [];
+  return [...groups.values()].map(({ who, cases }): TurnOf => {
+    cases.sort((a, b) => b.since - a.since || a.index - b.index);
+    return {
+      who, activity: who.length ? oneOf(who) : NOT_SAID, cases: cases.map(({ index }) => index), since: cases.map(({ since }) => since), late: cases.map(({ late }) => late), long: cases.filter(({ late }) => late).length,
+      median: middleOf(Float64Array.from(cases, ({ since }) => since).sort()), max: cases[0].since, worth: amount && amountFigures(cases.map(({ index }) => amount.values[index])),
+    };
+  }).sort((a, b) => Number(b.who.length > 0) - Number(a.who.length > 0) || b.cases.length - a.cases.length || a.activity.localeCompare(b.activity));
+}
+const NOT_SAID = "No one in particular";
+const oneOf = (names: readonly string[]) => names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names[0];
+
+/** Whose turn it is as a sheet. */
+export function turnsTable(rows: readonly TurnOf[], next: ComesNext, amount: string | null, working: boolean): SheetTable {
+  const unit = working ? "working hours" : "hours";
+  return {
+    name: "Unfinished by whose turn",
+    columns: [{ header: "Usually goes on with them" }, { header: "What comes next" }, { header: "Cases", kind: "count" }, { header: "Longer than usual", kind: "count" }, { header: `Median time waiting (${unit})`, kind: "hours" }, { header: `Longest waiting (${unit})`, kind: "hours" }, ...(amount ? [{ header: `${amount}, total` }] : [])],
+    rows: rows.map((row) => [row.activity, nextWords(row.cases, next, Infinity) || null, row.cases.length, row.long, hours(row.median), hours(row.max), ...(amount ? [row.worth?.cases ? amountCell(row.worth.total) : null] : [])]),
+  };
 }
 
 /** Rows of the list in a workbook that holds much besides: nobody works through more, and Timing gives them all by themselves. */
@@ -140,15 +229,7 @@ const LEFT_OUT = new Set(["Ended", "Duration (hours)", "Working hours", "Events"
  */
 export function* workListSlices(rows: readonly StepStanding[], traces: readonly Trace[], table: FlatCases, whole: FlatCases | null, options: Pick<CaseTableOptions, "activities" | "clock" | "startSource"> & { working?: boolean; /** What each case is worth, by its place in `table`: a column of its own where no column of the cases says it. */ amount?: ChosenAmount | null }): Slices<SheetTable> {
   const listed = rows.flatMap(({ activity, cases, since, late }) => cases.map((index, place) => ({ activity, index, since: since[place], late: late?.[place] ?? false }))).sort((a, b) => b.since - a.since || a.index - b.index);
-  // Where the log as opened has them.
-  const log = whole ?? table, places = new Map<number, number>();
-  if (log === table) for (const { index } of listed) places.set(index, index);
-  else {
-    const wanted = new Map(listed.map(({ index }) => [table.ids[index], index]));
-    yield* inChunks(log.ids.length, (from, to) => { for (let place = from; place < to; place++) { const index = wanted.get(log.ids[place]); if (index !== undefined) places.set(index, place); } });
-  }
-  const standing = new Map(rows.map(({ activity, cases }) => [activity, cases.flatMap((index) => { const place = places.get(index); return place === undefined ? [] : [place]; })] as const));
-  const next = yield* nextStepSlices(log, standing), own = yield* caseTableSlices(listed.map(({ index }) => traces[index]), { activities: options.activities, clock: options.clock, startSource: options.startSource, hidden: LEFT_OUT });
+  const next = yield* comesNextSlices(rows, table, whole), own = yield* caseTableSlices(listed.map(({ index }) => traces[index]), { activities: options.activities, clock: options.clock, startSource: options.startSource, hidden: LEFT_OUT });
   const { people } = table, lastOf = (index: number) => { const who = people?.of[table.offsets[index + 1] - 1] ?? -1; return who < 0 ? null : (people!.spelled ?? people!.names)[who]; };
   const anyNext = next.size > 0, anyWho = [...next.values()].some(({ who }) => who.length), anyLast = people !== undefined && listed.some(({ index }) => lastOf(index) !== null), [id, started, ...others] = own.columns, unit = options.working ? "working hours" : "hours";
   const amount = options.amount && !others.some(({ header }) => header === options.amount!.label) ? options.amount : null;
@@ -157,7 +238,7 @@ export function* workListSlices(rows: readonly StepStanding[], traces: readonly 
   function* cells(): Generator<SheetCell[]> {
     let place = 0;
     for (const [name, begun, ...rest] of own.rows) {
-      const { activity, index, since, late } = listed[place++], place1 = places.get(index), comes = place1 === undefined ? undefined : next.get(place1);
+      const { activity, index, since, late } = listed[place++], comes = next.get(index);
       yield [name, activity, lastTime(index), hours(since), late ? "yes" : null, ...(anyNext ? [comes?.steps.join(" or ") ?? null] : []), ...(anyWho ? [comes?.who.join(", ") || null] : []), ...(anyLast ? [lastOf(index)] : []), ...(amount ? [amountCell(amount.values[index])] : []), begun, ...rest];
     }
   }

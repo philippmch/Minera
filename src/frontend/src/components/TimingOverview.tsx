@@ -55,7 +55,7 @@ import { caseDurationTableSlices, stepDurationTable, waitTable } from "../stat-t
 import { stepStaySlices, stepStayTable } from "../step-stays";
 import { amountText } from "../case-amounts";
 import { ALL_STAND, keptStateSlices, standingKeptSlices, standingSlices, standingTable, standingTotal, tiedUpSlices, type StepStanding } from "../case-worth";
-import { listedInWorkbook, onlyThese, workListSlices } from "../work-list";
+import { comesNextSlices, listedInWorkbook, nextInSheet, onlyThese, turnsOf, turnsTable, workListSlices, type ComesNext } from "../work-list";
 import { useChosenAmount } from "./AmountSelect";
 import { StandingCases } from "./StandingCases";
 import { PhasesButton, PhaseTimes } from "./Phases";
@@ -147,6 +147,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const amount = useChosenAmount(cases?.table.amounts);
   const whole = filtered ? wholeFlatCases(wholeId) : null;
   const standing = useSliced(() => !cases ? known(null) : whole ? standingKeptSlices(whole, cases, measure, amount) : standingSlices(cases.table, cases.running, cases.end, measure, amount), [cases, whole, measure, amount?.values], small);
+  // Round LM-C254: what comes next for them, and whose turn it is.
+  const comesNext = useSliced<ComesNext | null>(() => cases && standing?.length ? comesNextSlices(standing, cases.table, whole) : known(null), [standing, cases, whole], small);
   // Round LM-C252: "half the cases finish within 7.3 hours" was said of 53 invoices none of which goes on.
   const unfinished = filtered && standing !== null && standingTotal(standing).cases >= ALL_STAND * data.trace_count;
   const tied = useSliced(() => cases ? tiedUpSlices(cases.table, amount) : known(null), [cases, amount?.values], small);
@@ -248,10 +250,11 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       ...(queues?.length ? [queueTable(queues, activityNames, Boolean(schedule))] : []),
       ...(weekTimes?.length ? [weekTable(weekTimes, activityNames, shown, Boolean(schedule))] : []),
       ...(cases && weekUnits(cases.table, clock).length === 2 ? [yield* weekCountTableSlices(cases.table, clock)] : []),
-      ...(standing?.length ? [standingTable(standing, amount?.label ?? null, Boolean(schedule)), ...(listedInWorkbook(standing) ? yield* workList(standing) : [])] : []),
+      ...(standing?.length && cases ? [...standingSheets(standing, yield* comesNextSlices(standing, cases.table, whole)), ...(listedInWorkbook(standing) ? yield* workList(standing) : [])] : []),
       ...(changes ? changeTables(periods, changes, activityNames, shown, Boolean(schedule)) : []),
     ];
   };
+  const standingSheets = (rows: readonly StepStanding[], next: ComesNext): SheetTable[] => { const turns = turnsOf(rows, next, amount), label = amount?.label ?? null, working = Boolean(schedule); return [standingTable(rows, label, working, nextInSheet(next)), ...(turns.length ? [turnsTable(turns, next, label, working)] : [])]; };
   // Round LM-C253: unfinished cases, a row each, for whoever sees to them.
   const workList = function* (rows: readonly StepStanding[]): Slices<SheetTable[]> {
     return cases ? [yield* workListSlices(rows, traces, cases.table, whole, { activities: activityNames, clock, startSource, working: Boolean(schedule), amount })] : [];
@@ -295,7 +298,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     {summary && load.status === "ready" && <StepSpanTiming traces={traces} activities={activityNames} measure={schedule?.measure} working={Boolean(schedule)} dayHours={schedule?.dayHours} dateOnly={dateOnly}
       shown={shown} onFilter={onFilter} busy={busy} onTarget={spanTarget} spans={spans} fileBase={fileBase} />}
     {standing && cases && <StandingCases rows={standing} cases={cases} amounts={cases.table.amounts} amount={amount} inProgress={tied?.all ?? null} duration={shown} working={Boolean(schedule)}
-      endText={sentenceTime(clock, cases.end, dateOnly)} onFilterCases={onFilterCases} busy={busy} fileBase={fileBase} list={workList} />}
+      endText={sentenceTime(clock, cases.end, dateOnly)} onFilterCases={onFilterCases} busy={busy} fileBase={fileBase} list={workList} next={comesNext} />}
     {onMergeSteps && <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} where="The tables below" />}
     {steps && steps.durations.length > 0 && <>
       <h3>How long each step takes</h3>

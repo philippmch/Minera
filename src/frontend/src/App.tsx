@@ -163,7 +163,7 @@ import { downloadBlob } from "./download";
 import { compareChoice, setCompareChoice, useCompareChoice } from "./compare-choice";
 import { followAmountPicks } from "./case-amounts";
 import { CELL, pickCell, type PickedCell } from "./compared-cell";
-import { keepEarlierLog, otherLogs } from "./flat-cases";
+import { keepEarlierLog, otherLogs, wholeFlatCases } from "./flat-cases";
 import { exportsBeside, exportsTogether, fileBefore, keptExports } from "./exports-together";
 import { analysisBlob, analysisFileName, analysisLog, readAnalysisFile, type Analysis } from "./analysis-file";
 import { keepReportWords, reportWords } from "./report-words";
@@ -2418,7 +2418,7 @@ export default function App() {
       {exportable && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} wholeLog onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
       {(shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source?.baseline} filtered={Boolean(source && appliedFilters)} logSpan={source?.nearSpan ?? source?.span} wholeId={wholeId} />}
       {source && !mining && carriedFilters && !filtersActive && (hasSomethingCarried(carriedFilters) || comparesCarried(carriedFilters) && !comparingLogs) && (
-        <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span} clock={source.clock}
+        <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span} clock={source.clock} caseIds={wholeFlatCases(wholeId)?.ids}
           onCompare={comparesCarried(carriedFilters) && !comparingLogs ? () => { setCompareChoice({ ...NO_CHOICE, by: LOGS }); selectView("compare"); } : undefined}
           onTogether={comparesCarried(carriedFilters) && !(source && holdsTableRows(source.file)) ? openTogether([carriedFilters.from]) : undefined}
           onApply={(filters) => {
@@ -2737,7 +2737,7 @@ export default function App() {
           clock={source.clock ?? dataClock(data)}
           span={source.span ?? logSpan(data)}
           startColumn={likelyStartColumn(source.attributes)}
-          barExtra={<SavedFilters dataset={shownLogName(source.file.name)} applied={appliedFilters ?? null} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span}
+          barExtra={<SavedFilters dataset={shownLogName(source.file.name)} applied={appliedFilters ?? null} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span} caseIds={wholeFlatCases(wholeId)?.ids}
             mining={mining} onApply={(filters) => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); }} />}
         />
       )}

@@ -138,12 +138,12 @@ export function standingTotal(rows: readonly StepStanding[]): { cases: number; l
 /** Round LM-C126: the case whose step is the last of the log has "just arrived" there, not been there for "0 seconds". */
 export const stoodFor = (seconds: number, duration: (seconds: number) => string): string => seconds < 1 ? "just arrived" : duration(seconds);
 
-export function standingTable(rows: readonly StepStanding[], amount: string | null, working: boolean): SheetTable {
+export function standingTable(rows: readonly StepStanding[], amount: string | null, working: boolean, /** What usually comes next for cases at some places, in words. */ next: ((cases: readonly number[]) => string) | null = null): SheetTable {
   const unit = working ? "working hours" : "hours";
   return {
     name: "Unfinished cases",
-    columns: [{ header: "Step they are at" }, { header: "Cases", kind: "count" }, { header: "Longer than usual", kind: "count" }, { header: `Median time there (${unit})`, kind: "hours" }, { header: `Longest there (${unit})`, kind: "hours" }, ...(amount ? [{ header: `${amount}, total` }] : [])],
-    rows: rows.map((row) => [row.activity, row.cases.length, row.long, hours(row.median), hours(row.max), ...(amount ? [row.worth?.cases ? amountCell(row.worth.total) : null] : [])]),
+    columns: [{ header: "Step they are at" }, { header: "Cases", kind: "count" }, { header: "Longer than usual", kind: "count" }, { header: `Median time there (${unit})`, kind: "hours" }, { header: `Longest there (${unit})`, kind: "hours" }, ...(amount ? [{ header: `${amount}, total` }] : []), ...(next ? [{ header: "Usually comes next" }] : [])],
+    rows: rows.map((row) => [row.activity, row.cases.length, row.long, hours(row.median), hours(row.max), ...(amount ? [row.worth?.cases ? amountCell(row.worth.total) : null] : []), ...(next ? [next(row.cases) || null] : [])]),
   };
 }
 

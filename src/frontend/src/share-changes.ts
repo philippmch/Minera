@@ -57,7 +57,7 @@ export interface ShareChange {
   /** Round LM-C115: of cases that go through without staff: the step systems do more often since then, and its shares. */
   systems?: { step: number; shares: readonly [number, number] };
   /** Round LM-C128: the step is for the cases on one side of a limit, which moved then (limit-changes.ts): the column, the range since, the month in words, and the ranges before. */
-  limit?: { key: string; range: string; since: string; /** Round LM-C138: null where the step came with its limit. */ before: string | null;
+  limit?: { key: string; range: string; since: string; /** Round LM-C138: null where the step came with its limit. */ before: string | null; /** Round LM-C254: the step the same cases go on to. */ twin?: number;
     /** Round LM-C129: the numbers between a limit and the one before it, and the period and month it moved in (null: the one the change is since). */
     moves: readonly { low: number; high: number; at: number; since: string | null }[];
     /** Round LM-C129: the ranges it spares since then, or no longer does, whose cases take less, or more, time for it. */
@@ -745,7 +745,7 @@ const orderDone = ({ step, then }: { step: number; then: number }, names: readon
 export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, origins, systems, limit, replaces, within, reach, stops, lastDone }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
   // Round LM-C128: "Since May 2025 “Second approval” is for cases with Amount of 15,000 or more. Before, it was for those of 10,000 or more. 22% of all cases go through it since then, 48% before."
-  if (limit && deed.kind === "through") return { why: [], head: [`Since ${limit.since} `, { b: `${quoted(deed.step, names)} is for cases with ${limit.key} ${limit.range}` }, limit.before === null ? `. ${held[0] ? "Hardly a" : "No"} case went through it before.` : `. Before, it was for those ${limit.before}.`], rest: [` ${share(1)} of all cases go through it since then${limit.before === null ? "" : `, ${share(0)} before`}.`,
+  if (limit && deed.kind === "through") return { why: [], head: [`Since ${limit.since} `, { b: `${limit.twin === undefined ? `${quoted(deed.step, names)} is` : `${quoted(deed.step, names)} and ${quoted(limit.twin, names)} are`} for cases with ${limit.key} ${limit.range}` }, limit.before === null ? `. ${held[0] ? "Hardly a" : "No"} case went through ${limit.twin === undefined ? "it" : "them"} before.` : `. Before, ${limit.twin === undefined ? "it was" : "they were"} for those ${limit.before}.`], rest: [` ${share(1)} of all cases go through ${limit.twin === undefined ? "it" : "them"} since then${limit.before === null ? "" : `, ${share(0)} before`}.`,
     // Round LM-C129: "Those of 10,000 – 14,999 take 2.4 days less since then: 5.2 days on average, 7.5 days before."
     ...(duration ? limit.spared ?? [] : []).flatMap(({ words, since: from, mean }) => [` ${words.charAt(0).toUpperCase()}${words.slice(1)} take `, { b: `${duration!(Math.abs(mean[1] - mean[0]))} ${mean[1] > mean[0] ? "longer" : "less"}` }, ` since ${from ?? "then"}: ${duration!(mean[1])} on average, ${duration!(mean[0])} before.`])] };
   // Round LM-C138: "That is among the cases with Region “West” alone: 82% of them, 38% before."

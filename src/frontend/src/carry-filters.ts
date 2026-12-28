@@ -73,13 +73,20 @@ export function movedTimeFrame(f: FilterOptions, span: readonly [number, number]
   return { timeFrom, timeTo, words: timeFrameWords(timeFrom, timeTo) ?? "" };
 }
 
+const count = (value: number) => value.toLocaleString("en-US");
+/** How many of the cases picked by their id a log has. */
+function held(ids: readonly string[], picked: readonly string[] | undefined): { held: number; all: number } {
+  const wanted = new Set(picked), all = wanted.size;
+  for (let at = 0; at < ids.length && wanted.size; at++) wanted.delete(ids[at]);
+  return { held: all - wanted.size, all };
+}
 const quoted = (values: readonly string[]) => values.map((value) => `“${value}”`).join(", ");
 
 /**
  * What applying `carried` to a log with these activities, resources and time
  * span would mean. Names are matched exactly, as the filters match them.
  */
-export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: readonly string[]; resources: readonly string[]; span?: readonly [number, number] | null; dataset?: string; clock?: LogClock; columns?: readonly string[] }): CarriedFiltersOffer {
+export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: readonly string[]; resources: readonly string[]; span?: readonly [number, number] | null; dataset?: string; clock?: LogClock; columns?: readonly string[]; /** Round LM-C254: the ids of its cases, where they are known already. */ caseIds?: readonly string[] | null }): CarriedFiltersOffer {
   const f = carried.filters.addedColumns?.length && log.columns ? withoutOwnedColumns(carried.filters, log.columns) : carried.filters;
   // Round LM-C43: the other filters name the steps as they read after the renames; the renames name the log's own.
   // Round LM-C44: resources the same way.
@@ -141,15 +148,20 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
   if (!f.activityWithLifecycle && log.activities.length && f.endActivities?.length && f.endActivitiesPositive !== false && f.endActivities.every((name) => !activities.has(name))) keepsNothing = true;
   const missing: string[] = [];
   // Round LM-C235: a column worked out from one this log lacks is empty here.
-  const held = new Set([...log.columns ?? [], ...(f.addedColumns ?? []).map(({ name }) => name), "org:resource", "concept:name", "lifecycle:transition", "time:timestamp"].map(bareColumn));
-  const lacking = log.columns ? [...new Set((f.addedColumns ?? []).flatMap(columnSources).filter((name) => !held.has(name)))] : [];
+  const owned = new Set([...log.columns ?? [], ...(f.addedColumns ?? []).map(({ name }) => name), "org:resource", "concept:name", "lifecycle:transition", "time:timestamp"].map(bareColumn));
+  const lacking = log.columns ? [...new Set((f.addedColumns ?? []).flatMap(columnSources).filter((name) => !owned.has(name)))] : [];
   if (lacking.length) missing.push(`has no ${lacking.length === 1 ? "column" : "columns"} ${quoted(lacking)}`);
   let withoutTimeFrame: (FilterOptions & MinerOptions) | null = null, onlyFrame = false;
   if (unknownActivities.size) missing.push(`has no ${unknownActivities.size === 1 ? "activity" : "activities"} ${quoted([...unknownActivities])}`);
   if (unknownResources.size) missing.push(`has no ${unknownResources.size === 1 ? "resource" : "resources"} ${quoted([...unknownResources])}`);
   // Round LM-C17: cases picked by id belong to the log they were picked in.
-  if ((f.keepCaseIds?.length || f.removeCaseIds?.length) && log.dataset !== undefined && carried.from && log.dataset !== carried.from)
-    missing.push(`may not hold the cases picked by their id in ${carried.from}`);
+  if ((f.keepCaseIds?.length || f.removeCaseIds?.length) && log.dataset !== undefined && carried.from && log.dataset !== carried.from) {
+    // Round LM-C254: how many of them it holds. The 53 invoices picked in November because they wait are over in December's export, or not in it.
+    const kept = log.caseIds ? held(log.caseIds, f.keepCaseIds) : null, removed = log.caseIds ? held(log.caseIds, f.removeCaseIds) : null, of = kept && removed && { held: kept.held + removed.held, all: kept.all + removed.all };
+    if (!of) missing.push(`may not hold the cases picked by their id in ${carried.from}`);
+    else if (of.held < of.all) missing.push(`holds ${of.held ? count(of.held) : "none"} of the ${of.all === 1 ? "one case" : `${count(of.all)} cases`} picked by ${of.all === 1 ? "its" : "their"} id in ${carried.from}`);
+    if (kept?.all && !kept.held) keepsNothing = true;
+  }
   // A time frame wholly before or after this log's events keeps nothing.
   if (log.span && (f.timeFrom || f.timeTo)) {
     const from = f.timeFrom ? parseInstant(f.timeFrom) : null, to = f.timeTo ? parseInstant(f.timeTo) : null;

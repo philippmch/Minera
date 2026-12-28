@@ -131,6 +131,8 @@ const STAYS = 0.6, BESIDE = 0.5;
 const SAME_KIND = 5, BESIDE_KIND = 0.6, LEFT_KIND = 0.4;
 /** Round LM-C198: how much less often is far less often. */
 const FAR_LESS = 0.5;
+/** Round LM-C254: others are of another kind where so many of them are of one kind and at most so many of the cases told are. */
+const NEARLY_ALL = 0.8, FEW_OF_THEM = 0.5;
 const WEEK = 7 * 86_400_000;
 /** What is told of two things must be there without the two weeks that show it most, in a log of so many. */
 const WORST_WEEKS = 2, FEWEST_WEEKS = 6;
@@ -652,7 +654,7 @@ function staysWithin({ of, bins }: Facet, side: Int8Array, does: Uint8Array, { c
  * What is left of the difference among cases of one kind is then little. A column that decides the step wholly may only say
  * that it was taken.
  */
-function onlyItsKind(kinds: readonly Facet[], side: Int8Array, values: Float64Array): boolean {
+function onlyItsKind(kinds: readonly Pick<Facet, "of" | "bins">[], side: Int8Array, values: Float64Array): boolean {
   const mean = (of: number) => { let sum = 0, cases = 0; for (let index = 0; index < side.length; index++) if (side[index] === of) { sum += values[index]; cases++; } return { cases, mean: sum / cases }; };
   const own = mean(1), all = own.mean - mean(0).mean;
   return kinds.some(({ of, bins }) => {
@@ -955,6 +957,13 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       }
       if (onlyOtherMonths(does, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), periods)) continue;
       if (kinds.length && onlyItsKind(kinds, side.map((place, index) => place < 0 || !over[index] ? -1 : Number(place === 0)), Float64Array.from(does))) continue;
+      // Round LM-C254: a system confirms the cover of broken windscreens at any hour, people that of the others from 8 to 17 h: "22% of the cases with amount under 1,300 and
+      // “Cover confirmed” between 11:00 and 23:00 go through “Estimate received”" was who had confirmed it, and nothing of the hour.
+      if (timed) {
+        const doers = doersOf(table, timed), others = asKinds.filter((facet) => facet !== candidate.a && facet !== candidate.b);
+        const beside = [1, 2].map((alone) => side.map((place, index) => !over[index] || place !== 0 && place !== alone ? -1 : Number(place === 0)));
+        if (beside.some((sides) => doers && onlyItsKind([doers], sides, Float64Array.from(does)) || (doers ? [doers, ...others] : others).some((kind) => ofAnotherKind(kind, sides)))) continue;
+      }
       const numbers = [candidate.a, candidate.b].filter(({ number }) => number), asked = (index: number) => side[index] >= 0 && over[index] === 1;
       if (numbers.some((facet) => furtherAlone(facet, asked, does, shares[0], more))) continue;
       if (numbers.length) {
@@ -992,6 +1001,19 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   }
   return withValuesJoined(told, sides, ({ comes }, side) => countSides(side, comes!.after === undefined ? over : overAt(steps.indexOf(comes!.after)), going(steps.indexOf(comes!.step), undefined)),
     ({ waits }, side, causes) => { const way = ways.findIndex(({ from, to }) => from === waits!.from && to === waits!.to), times = timesTold(way, side, causes); return times.alone!.every(({ median }) => far(times.median, median, longerOf(ways[way]), read.least)) ? times : null; });
+}
+
+/** Round LM-C254: whether the others (0) are nearly all of one kind that few of the cases themselves (1) are of: what sets the two apart may then as well be the kind. */
+function ofAnotherKind({ of, bins }: Pick<Facet, "of" | "bins">, side: Int8Array): boolean {
+  const count = [new Float64Array(bins), new Float64Array(bins)], cases = [0, 0];
+  for (let index = 0; index < side.length; index++) if (side[index] >= 0) { cases[side[index]]++; if (of[index] >= 0) count[side[index]][of[index]]++; }
+  return count[0].some((held, kind) => held >= NEARLY_ALL * cases[0] && count[1][kind] <= FEW_OF_THEM * cases[1]);
+}
+
+/** Round LM-C254: who did the step a case is told by the time of; null where nobody is named. */
+function doersOf({ people }: LogCases["table"], { at, of }: Facet): Pick<Facet, "of" | "bins"> | null {
+  if (!people || !at || people.names.length > 0x7fff) return null;
+  return { bins: people.names.length, of: Int16Array.from(at, (event, index) => of[index] < 0 || event < 0 ? -1 : people.of[event]) };
 }
 
 /** Round LM-C198: whether, where too few are left to tell, one of the two mostly says who comes to the step before at all: those without it do so far less often. */

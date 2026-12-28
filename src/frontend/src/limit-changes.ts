@@ -18,6 +18,8 @@ import type { ValueChange } from "./value-changes";
 
 /** Limits told of at most. */
 const TOLD = 2;
+/** Of the cases with one of two steps, the share that has both, in one order. */
+const ALIKE = 0.95;
 
 /**
  * The limits that moved during the log, each with how many of the cases go through its step before and since.
@@ -27,9 +29,17 @@ const TOLD = 2;
 export function* limitChangeSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], { periods, of, recent }: CasePeriods): Slices<ShareChange[]> {
   // The period a day lies in, by the first days of all of them.
   const periodOf = (day: number) => periods.reduce((last, { from }, place) => from && Date.parse(from) <= day + 7 * 86_400_000 ? place : last, 0);
-  const { offsets, steps } = table, found: ShareChange[] = [], moved = breakdowns.flatMap(({ key, limits = [], values }) => limits.flatMap((limit) => limit.since === undefined ? [] : [{ ...limit, key, since: limit.since, years: Boolean(values[0]?.band?.years) }]));
+  const { offsets, steps } = table, found: ShareChange[] = [], told: { key: string; from: number; was?: number; since: number }[] = [], moved = breakdowns.flatMap(({ key, limits = [], values }) => limits.flatMap((limit) => limit.since === undefined ? [] : [{ ...limit, key, since: limit.since, years: Boolean(values[0]?.band?.years) }]));
   for (const { key, step, from, above, was, since, first, years } of moved) {
-    if (found.length === TOLD || found.some(({ deed }) => deed.kind === "through" && deed.step === step)) continue;
+    if (found.some(({ deed, limit }) => deed.kind === "through" && (deed.step === step || limit!.twin === step))) continue;
+    // Round LM-C254: "“Assessor ordered” is for cases with amount of 3,000 or more" and then the same of “Damage assessed”, which the same cases go on to, took two of the first places.
+    const place = found.findIndex(({ deed, limit }, index) => limit!.twin === undefined && told[index].key === key && told[index].from === from && told[index].was === was && told[index].since === since && deed.kind === "through" && twins(table, deed.step, step) !== null);
+    if (place >= 0) {
+      const { deed, limit } = found[place], other = (deed as { step: number }).step, before = twins(table, other, step)!;
+      found[place] = { ...found[place], deed: { kind: "through", step: before ? other : step }, limit: { ...limit!, twin: before ? step : other } };
+      continue;
+    }
+    if (found.length === TOLD) continue;
     const all = periods.map(() => 0), open = periods.map(() => 0), held = periods.map(() => 0), day = movedMonth(since) ?? since;
     let at = periods.length;
     yield* inChunks(of.length, (start, to) => { for (let index = start; index < to; index++) {
@@ -46,6 +56,7 @@ export function* limitChangeSlices(traces: readonly Trace[], { table, running }:
     const sides = (value: (period: number) => number) => [0, 1].map((side) => periods.reduce((sum, _, period) => sum + (usable[period] && Number(period >= at) === side ? value(period) : 0), 0)) as unknown as readonly [number, number], cases = sides((period) => all[period] - open[period]);
     if (at === periods.length || Math.min(...cases) < FEWEST) continue;
     const range = (value: number) => bandWords(above ? fromWords(value, years) : belowWords(value, years));
+    told.push({ key, from, was, since });
     found.push({
       deed: { kind: "through", step }, group: null, since: periods[at].name, from: periods[at].from ?? "", cases, held: sides((period) => held[period]), others: null, instead: null, at, behind: new Int32Array(0),
       periods: periods.map((period, place) => ({ name: period.name.short, cases: all[place] - open[place], held: held[place], usable: usable[place] })),
@@ -56,10 +67,21 @@ export function* limitChangeSlices(traces: readonly Trace[], { table, running }:
   return found;
 }
 
+/** Round LM-C254: whether two steps are done in the same cases, one of them always first: true where `a` is; null where they are two things. */
+function twins({ offsets, steps }: LogCases["table"], a: number, b: number): boolean | null {
+  let either = 0, both = 0, first = 0;
+  for (let index = 0; index + 1 < offsets.length; index++) {
+    const own = steps.subarray(offsets[index], offsets[index + 1]), one = own.indexOf(a), other = own.indexOf(b);
+    if (one >= 0 || other >= 0) either++;
+    if (one >= 0 && other >= 0) { both++; if (one < other) first++; }
+  }
+  return both < ALIKE * either ? null : first >= ALIKE * both ? true : first <= (1 - ALIKE) * both ? false : null;
+}
+
 /** Whether a change says no more than that a limit moved: fewer cases go through its step, or those between the two limits do not. Of a step that came with its limit whoever goes through it does for that. */
 export const ofLimit = (change: ShareChange, limits: readonly ShareChange[]): boolean => {
   const { deed, group, at } = change;
-  return (deed.kind === "through" || deed.kind === "again") && limits.some((other) => other.deed.kind === "through" && other.deed.step === deed.step && (!group || group.name.words.startsWith(`cases with ${other.limit!.key} `) || other.limit!.before === null && Math.abs(other.at - at) <= 1));
+  return (deed.kind === "through" || deed.kind === "again") && limits.some((other) => other.deed.kind === "through" && (other.deed.step === deed.step || other.limit!.twin === deed.step) && (!group || group.name.words.startsWith(`cases with ${other.limit!.key} `) || other.limit!.before === null && Math.abs(other.at - at) <= 1));
 };
 
 /**

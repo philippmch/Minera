@@ -4,17 +4,21 @@
 // the reader to find out that all of those are network tickets. Told where (nearly) all of them have one value of a column
 // that far fewer of the other cases have. Not where most of the others have no value there at all: the reason written down when
 // something is refused is only on the cases that were, and is sent again.
-import { kindColumns, NO_VALUE } from "./case-columns";
+import { cameOfCases, kindColumns, MOST_VALUES, NO_VALUE } from "./case-columns";
 import type { FlatCases } from "./flat-cases";
+import { firstOf, leanLog, namedColumns } from "./lean-cases";
 import { inChunks, type Slices } from "./slices";
+import type { Trace } from "./types";
 
 /** `label`: "category “Network”"; `cases` of those that repeat the step have it. */
 export interface RepeatsOf { label: string; cases: number }
 
 /** Cases that repeat it at least; the part of them with the value, and how many times as often its cases repeat it as the others. */
 const FEWEST = 20, MOST_OF_THEM = 0.75, TIMES_AS_OFTEN = 3;
+/** Round LM-C254: of so many cases a smaller part says enough: 72% of the samples measured again had been on one of three instruments. */
+const MANY = 60, MORE_THAN_HALF = 0.6;
 
-export function* repeatsBySlices({ names, offsets, steps, columns, people }: FlatCases, step: string): Slices<RepeatsOf | null> {
+export function* repeatsBySlices({ names, offsets, steps, columns, people }: FlatCases, step: string, traces?: readonly Trace[]): Slices<RepeatsOf | null> {
   const asked = names.indexOf(step), size = offsets.length - 1, again = new Uint8Array(size);
   if (asked < 0) return null;
   let repeating = 0;
@@ -24,17 +28,53 @@ export function* repeatsBySlices({ names, offsets, steps, columns, people }: Fla
     if (times > 1) { again[index] = 1; repeating++; }
   } });
   if (repeating < FEWEST) return null;
-  const without = size - repeating;
+  const enough = (repeating >= MANY ? MORE_THAN_HALF : MOST_OF_THEM) * repeating;
   let found: RepeatsOf | null = null;
+  // `among`: the cases that could have it.
+  const look = (label: string, values: readonly string[], all: Float64Array, own: Float64Array, among: number) => {
+    const valued = all.reduce((sum, cases, value) => sum + cases - own[value], 0);
+    if (2 * valued < among - repeating) return;
+    for (const [value, cases] of own.entries()) {
+      const others = among - all[value];
+      if (cases >= enough && cases > (found?.cases ?? 0) && others > 0 && cases * others >= TIMES_AS_OFTEN * (repeating - cases) * all[value]) found = { label: `${label} “${values[value]}”`, cases };
+    }
+  };
   for (const { label, values, of } of kindColumns(columns, people?.names ?? [])) {
     const all = new Float64Array(values.length), own = new Float64Array(values.length);
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (of[index] !== NO_VALUE && of[index] < values.length) { all[of[index]]++; own[of[index]] += again[index]; } });
-    const valued = all.reduce((sum, cases, value) => sum + cases - own[value], 0);
-    if (2 * valued < without) continue;
-    for (const [value, cases] of own.entries()) {
-      const others = size - all[value];
-      if (cases >= MOST_OF_THEM * repeating && cases > (found?.cases ?? 0) && others > 0 && cases * others >= TIMES_AS_OFTEN * (repeating - cases) * all[value]) found = { label: `${label} “${values[value]}”`, cases };
-    }
+    look(label, values, all, own, size);
+  }
+  if (!traces || traces.length !== size) return found;
+  // Round LM-C254: the instrument a sample is measured on is only in the rows of that step, and no column of the case.
+  const atStep = yield* columnsAtSlices(traces, asked), told = new Set([...columns?.values() ?? []].map(({ label }) => label));
+  for (const [label, held] of atStep.columns) {
+    if (!held || held.size < 2 || told.has(label) || cameOfCases({ key: label, cases: atStep.cases, values: [...held.keys()].map((value) => ({ value })) }, size)) continue;
+    const of = [...held.values()], all = new Float64Array(of.length), own = new Float64Array(of.length);
+    of.forEach((cases, value) => { all[value] = cases.length; for (const index of cases) own[value] += again[index]; });
+    look(label, [...held.keys()], all, own, atStep.cases);
   }
   return found;
+}
+
+/** Round LM-C254: the cases that come to a step, and by the value each column has where they first do it; null for a column of too many values. */
+function* columnsAtSlices(traces: readonly Trace[], step: number): Slices<{ cases: number; columns: Map<string, Map<string, number[]> | null> }> {
+  const columns = new Map<string, Map<string, number[]> | null>(), log = leanLog(traces);
+  let cases = 0;
+  const put = (key: string, value: string | null | undefined, index: number) => {
+    let held = columns.get(key);
+    if (held === null || !value) return;
+    if (!held) columns.set(key, held = new Map());
+    const own = held.get(value);
+    if (own) own.push(index); else if (held.size < MOST_VALUES) held.set(value, [index]); else columns.set(key, null);
+  };
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+    const place = firstOf(traces[index], step);
+    if (place < 0) continue;
+    cases++;
+    if (log) {
+      const at = log.headOf(log.reader.starts[index] + place);
+      if (at >= 0) for (const { key, column } of namedColumns(log.layoutAt(at)!)) if (columns.get(key) !== null) put(key, column.at(at), index);
+    } else { const { attributes } = traces[index].events[place]; for (const key in attributes) put(key, attributes[key], index); }
+  } });
+  return { cases, columns };
 }

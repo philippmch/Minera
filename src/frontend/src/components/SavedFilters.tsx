@@ -15,7 +15,7 @@ const quoted = (names: readonly string[]) => names.length <= 3 ? names.map((name
  * now under a name in this browser and applies a kept set to the open log,
  * saying first what in it the log lacks.
  */
-export function SavedFilters({ dataset, applied, activities, resources, columns, span, mining, onApply }: {
+export function SavedFilters({ dataset, applied, activities, resources, columns, span, caseIds, mining, onApply }: {
   dataset: string;
   /** The filters applied to the open log, or null when none apply. */
   applied: SavedFilterOptions | null;
@@ -24,6 +24,8 @@ export function SavedFilters({ dataset, applied, activities, resources, columns,
   /** Round LM-C235: the names of this log's own columns. */
   columns?: readonly string[];
   span?: readonly [number, number] | null;
+  /** Round LM-C254: the ids of this log's cases, once they are loaded. */
+  caseIds?: readonly string[] | null;
   mining: boolean;
   onApply: (filters: SavedFilterOptions) => void;
 }) {
@@ -128,7 +130,7 @@ export function SavedFilters({ dataset, applied, activities, resources, columns,
           {sets.length > 0 ? (
             <ul className="saved-filters-list">
               {sets.map((entry) => {
-                const offer = carriedFiltersOffer({ from: entry.from, filters: entry.filters }, { activities, resources, columns, span, dataset });
+                const offer = carriedFiltersOffer({ from: entry.from, filters: entry.filters }, { activities, resources, columns, span, dataset, caseIds });
                 const current = entry === appliedSet;
                 const use = offer.withoutTimeFrame ?? offer.filters;
                 return (

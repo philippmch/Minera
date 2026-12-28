@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { withUnits } from "../unit-words";
 import { carriedFiltersOffer, type CarriedFilters } from "../carry-filters";
 import type { LogClock } from "../log-clock";
@@ -8,7 +9,7 @@ import type { LogClock } from "../log-clock";
  * them this log does not have. Round LM-C76: also those of an earlier export
  * of the same process, with its targets and what was compared on it.
  */
-export function CarriedFiltersNotice({ carried, dataset, activities, resources, columns, span, clock, onApply, onCompare, onTogether, onDismiss }: {
+export function CarriedFiltersNotice({ carried, dataset, activities, resources, columns, span, clock, caseIds, onApply, onCompare, onTogether, onDismiss }: {
   carried: CarriedFilters;
   dataset: string;
   activities: readonly string[];
@@ -17,6 +18,8 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   columns?: readonly string[];
   span?: readonly [number, number] | null;
   clock?: LogClock;
+  /** Round LM-C254: the ids of this log's cases, once they are loaded. */
+  caseIds?: readonly string[] | null;
   onApply: (filters: CarriedFilters["filters"]) => void;
   /** Puts the two logs side by side, while the earlier one is still held by the page. */
   onCompare?: () => void;
@@ -24,7 +27,7 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   onTogether?: () => void;
   onDismiss: () => void;
 }) {
-  const offer = carriedFiltersOffer(carried, { activities, resources, columns, span, dataset, clock });
+  const offer = useMemo(() => carriedFiltersOffer(carried, { activities, resources, columns, span, dataset, clock, caseIds }), [carried, activities, resources, columns, span, dataset, clock, caseIds]);
   const same = carried.from === dataset, more = !!carried.setup && (carried.setup.targets.length > 0 || (carried.setup.rules?.length ?? 0) > 0 || (carried.setup.tables?.length ?? 0) > 0 || (carried.setup.phases?.length ?? 0) > 0 || carried.setup.compare !== null);
   // Round LM-C76: nothing to take over, only a log to compare this one with.
   const nothing = !!carried.setup && !more && !offer.phrases.length;

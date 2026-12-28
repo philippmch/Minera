@@ -3465,6 +3465,7 @@ a.btn-ghost { text-decoration: none; }
 /* Round LM-C95: what the cases are worth, on their rows, over time and by the step they are at. */
 .case-worth { flex: 0 0 auto; min-width: 76px; font-family: var(--font-mono); font-size: 12px; text-align: right; white-space: nowrap; }
 .timing-standing td:last-child { white-space: nowrap; }
+.timing-standing .timing-standing-next { max-width: 200px; }
 .timing-standing-cases ul { margin: 6px 0; padding-left: 18px; columns: 2 260px; }
 .work-over-time .amount-pick { margin: 14px 0 10px; }
 .map-working .amount-pick { display: inline-block; }
