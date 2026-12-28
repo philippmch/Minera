@@ -4585,6 +4585,9 @@ export function stepStandOuts(traces: readonly Trace[], activities: readonly str
   return wholly(stepStandOutSlices(traces, activities, limit, measure));
 }
 
+/** Round LM-C261: the part of the log's cases that must have begun before nearly all of those told of (all but `BEFORE_THEM`) for these to be late ones. */
+const LATE_PART = 0.5, BEFORE_THEM = 0.05;
+
 /**
  * Round LM-C33: `stepStandOuts` in slices (see slices.ts).
  * Round LM-C85: `unfinished` gives the ids of the cases still running or stopped early (open-cases.ts), asked for only
@@ -4678,6 +4681,32 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
       }
       return told < SAME_STEP_CASES * others;
     }));
+  }
+  yield* withoutLateStarters();
+  /**
+   * Round LM-C261: one team works without a step since September, and "through “Preliminary check”: 45 days, the others 28.2" was told of the step:
+   * of cases started that late only the quick ones are over. Where the cases with a step, or those without it, began in the last part of the log
+   * alone, the two are held against each other among the cases started since then.
+   */
+  function* withoutLateStarters(): Slices<void> {
+    if (!found.some(({ kind }) => kind === "through")) return;
+    const began = new Float64Array(traces.length).fill(NaN);
+    yield* inChunks(timed.length, (from, to) => { for (let at = from; at < to; at++) { const index = timed[at], times = eventTimes(traces[index]); let first = Infinity; for (const time of times) if (time < first) first = time; began[index] = first; } });
+    const every = inOrder(numbersOf(Float64Array, timed, (index) => began[index])), having = new Uint8Array(traces.length);
+    for (let at = found.length - 1; at >= 0; at--) {
+      const item = found[at];
+      if (item.kind !== "through") continue;
+      yield;
+      having.fill(0);
+      for (const index of item.members) having[index] = 1;
+      const few = 2 * item.members.length <= timed.length ? item.members : timed.filter((index) => !having[index]), since = inOrder(numbersOf(Float64Array, few, (index) => began[index]))[Math.floor(BEFORE_THEM * few.length)];
+      if (!(since >= every[Math.floor(LATE_PART * every.length)])) continue;
+      const lately = timed.filter((index) => began[index] >= since), own = lately.filter((index) => having[index]);
+      // Where hardly any of one side began since then there is nothing to hold it against, and it is told as before.
+      if (!comparable(lately.length, own.length)) continue;
+      const all = sortedOf(lately), part = sortedOf(own), again = apart(all, part) ? compareMedians(all, part, least, false) : null;
+      if (!again || Math.sign(again.median - again.othersMedian) !== Math.sign(gap(item))) found.splice(at, 1);
+    }
   }
   /**
    * Whether cases through a step end otherwise than the rest, most of which never came to it; and those that did come past

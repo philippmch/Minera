@@ -227,7 +227,9 @@ function bestOfCounts(all: Float64Array, held: Float64Array, unit: WeekWindow["u
       const share = ownHeld / own, beside = (total - ownHeld) / (cases - own);
       if (more && share < beside || !sharesApart(ownHeld, own, total - ownHeld, cases - own, errors)) continue;
       const weight = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(own * (cases - own) / cases);
-      if (!best || weight > best.weight) best = { window: { unit, from, length }, weight, cases: [own, cases - own], held: [ownHeld, total - ownHeld] };
+      // Round LM-C261: day and evening shift are one finding: it is told of the fewer, "30% of the cases painted between 18:00 and 22:00".
+      const same = best !== null && Math.abs(weight - best.weight) <= 1e-9 * best.weight;
+      if (!best || (same ? own < best.cases[0] : weight > best.weight)) best = { window: { unit, from, length }, weight, cases: [own, cases - own], held: [ownHeld, total - ownHeld] };
     }
   }
   return best;

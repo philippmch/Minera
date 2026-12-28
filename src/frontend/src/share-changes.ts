@@ -7,6 +7,7 @@
 //
 // A case that still runs may yet get to a step, and one the log's time frame cuts at its start had done some before: the
 // first count against what is told (a step is taken less often only if they all get to it yet), the second are left out.
+import { moreAfterText, type MoreAfter } from "./change-hands";
 import { asSoonSlices, BEFORE, shareHoldsSlices, SINCE, statusAsSoonSlices, type AsSoon, type Doing, type SideOf } from "./as-soon";
 import { saysOutcome } from "./case-columns";
 import { errorsAmong } from "./chance";
@@ -72,6 +73,8 @@ export interface ShareChange {
   reach?: { step: number; shares: readonly [number, number] };
   /** Round LM-C190: the periods are those the cases came to this step in, not those they started in. */
   reached?: number;
+  /** Round LM-C261: after whose work it comes more often since then, where that is nearly all of it (change-hands.ts). */
+  after?: MoreAfter;
   /** Round LM-C129: the step took the place of `instead`, which hardly a case goes through any more. */
   replaces?: true;
 }
@@ -446,6 +449,8 @@ export function* endChangeSlices(cases: Pick<LogCases, "table" | "running" | "la
 }
 /** What part of the cases that no longer come to a step those that stop at the ones told of with it must make up. */
 const STOP_THERE = 0.6;
+/** Round LM-C261: and how near all those that stop at a step and all those that come to the next must be to every case. */
+const THE_REST = 0.02;
 /**
  * Round LM-C191: an export made on a day most cases were still open said "64% go no further than “Test Repair”", "20% go no further than “Inform
  * User”" and "13% go through “Archive Repair”, 99% before": they do not get to the end since then, which is one change. The step most of them miss
@@ -455,6 +460,8 @@ export function withStops(steps: readonly ShareChange[], ends: readonly ShareCha
   const left = [...ends], out = [...steps];
   for (const missed of steps.filter((change) => change.deed.kind === "through" && !change.limit && !change.replaces && rise(change) < 0).sort((a, b) => rise(a) - rise(b))) {
     const stops = left.filter((end) => end.deed.kind === "ends" && !end.deed.last && end.group?.id === missed.group?.id && Math.abs(end.at - missed.at) <= 1 && rise(end) > 0);
+    // Round LM-C261: "32% go no further than “started”, 11% before" and "68% go through “document_uploaded”, 89% before" are one thing said twice.
+    if (stops.some((end) => [0, 1].every((side) => Math.abs(end.held[side] / end.cases[side] + missed.held[side] / missed.cases[side] - 1) <= THE_REST))) { out.splice(out.indexOf(missed), 1); continue; }
     if (stops.length < 2 || stops.reduce((sum, end) => sum + rise(end), 0) < -STOP_THERE * rise(missed)) continue;
     out[out.indexOf(missed)] = { ...missed, takes: null, stops: stops.sort((a, b) => rise(b) - rise(a)).map(({ deed, cases, held }) => ({ step: (deed as { step: number }).step, shares: [held[0] / cases[0], held[1] / cases[1]] })) };
     for (const end of stops) left.splice(left.indexOf(end), 1);
@@ -672,6 +679,8 @@ export function* deedSlices(deed: CaseDeed, table: LogCases["table"]): Slices<Ui
 
 /** Cases of each kind their durations are compared by, at least. */
 const TIMED = 20;
+/** Of how long the ones take, what the others take at most that went no way at all. */
+const HARDLY_ANY = 0.01;
 /** Round LM-C104: the finding with what it comes to: of the cases started since then, how long those take that do it, and the others. */
 export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<LogCases, "table" | "running" | "later" | "goOn">, { periods, of, seconds, recent }: CasePeriods): Slices<ShareChange> {
   const { deed, group } = change;
@@ -692,7 +701,8 @@ export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<
     count[side]++; sums[side] += took; squares[side] += took * took;
   } });
   const does = sums[0] / count[0], others = sums[1] / count[1];
-  const told = Math.min(...count) >= TIMED && Math.abs(does - others) >= Math.max(leastGap(table), 0.1 * Math.max(does, others)) && meansDiffer(sums[0], squares[0], count[0], sums[1], squares[1], count[1], ERRORS);
+  // Round LM-C261: "1.1 hours on average since then, 0 seconds without it": those without it stopped at their first step.
+  const told = Math.min(...count) >= TIMED && Math.min(does, others) > HARDLY_ANY * Math.max(does, others) && Math.abs(does - others) >= Math.max(leastGap(table), 0.1 * Math.max(does, others)) && meansDiffer(sums[0], squares[0], count[0], sums[1], squares[1], count[1], ERRORS);
   return told ? { ...change, takes: [does, others] } : change;
 }
 
@@ -742,14 +752,14 @@ export const originShares = (origins: readonly ChangeOrigin[], names: readonly s
 export const shareChangeSentence = (change: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] => inFull(shareChangeTold(change, names, duration));
 
 const orderDone = ({ step, then }: { step: number; then: number }, names: readonly string[]): string => `do ${quoted(step, names)} before ${quoted(then, names)}`;
-export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, origins, systems, limit, replaces, within, reach, stops, lastDone }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
+export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, origins, systems, limit, replaces, within, reach, stops, lastDone, after }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
   // Round LM-C128: "Since May 2025 “Second approval” is for cases with Amount of 15,000 or more. Before, it was for those of 10,000 or more. 22% of all cases go through it since then, 48% before."
   if (limit && deed.kind === "through") return { why: [], head: [`Since ${limit.since} `, { b: `${limit.twin === undefined ? `${quoted(deed.step, names)} is` : `${quoted(deed.step, names)} and ${quoted(limit.twin, names)} are`} for cases with ${limit.key} ${limit.range}` }, limit.before === null ? `. ${held[0] ? "Hardly a" : "No"} case went through ${limit.twin === undefined ? "it" : "them"} before.` : `. Before, ${limit.twin === undefined ? "it was" : "they were"} for those ${limit.before}.`], rest: [` ${share(1)} of all cases go through ${limit.twin === undefined ? "it" : "them"} since then${limit.before === null ? "" : `, ${share(0)} before`}.`,
     // Round LM-C129: "Those of 10,000 – 14,999 take 2.4 days less since then: 5.2 days on average, 7.5 days before."
     ...(duration ? limit.spared ?? [] : []).flatMap(({ words, since: from, mean }) => [` ${words.charAt(0).toUpperCase()}${words.slice(1)} take `, { b: `${duration!(Math.abs(mean[1] - mean[0]))} ${mean[1] > mean[0] ? "longer" : "less"}` }, ` since ${from ?? "then"}: ${duration!(mean[1])} on average, ${duration!(mean[0])} before.`])] };
   // Round LM-C138: "That is among the cases with Region “West” alone: 82% of them, 38% before."
-  const none = (text: string) => text === "0%" ? "none" : text === "100%" ? "all" : text, where: ComparisonText[] = within ? [" That is among the ", { b: within.group.name.words }, ` alone: ${none(shareText(within.shares[1], 1))} of them, ${none(shareText(within.shares[0], 1))} before.`] : [];
+  const none = (text: string) => text === "0%" ? "none" : text === "100%" ? "all" : text, where: ComparisonText[] = within ? [" That is among the ", { b: within.group.name.words }, ` alone: ${none(shareText(within.shares[1], 1))} of them, ${none(shareText(within.shares[0], 1))} before.`] : after ? moreAfterText(after, names) : [];
   // Round LM-C105: "Since Sep 2025 cases with Channel “Broker” make up 48% of all, 20% before. They take 4.9 days longer than the others: …"
   if (deed.kind === "of" && !group) {
     const take: ComparisonText[] = takes && duration ? [" They take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, ` than the others: ${duration(takes[0])} on average since then, the others ${duration(takes[1])}.`] : [];

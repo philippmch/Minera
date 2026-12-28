@@ -13,6 +13,9 @@ const OPERATOR_NAME: Record<string, string> = {
   loop: "Loop",
 };
 
+/** The scale up to which a tree opens whole: as with a folded map and a net in rows (FOLDED_WHOLE, ROWS_WHOLE). */
+const TREE_WHOLE = 1.65;
+
 interface ProcessTreeProps {
   layout: TreeLayout;
   /** Caption shown next to the panel title, e.g. the selected miner. */
@@ -43,7 +46,9 @@ export function ProcessTree({ layout, title, actions }: ProcessTreeProps) {
     const root = layout.nodes[0];
     let left = xs.length ? Math.min(...xs) - 40 : undefined;
     if (left !== undefined && root && root.x + root.w / 2 + 40 > left + width) left = root.x - width * 0.3;
-    const opened = readableViewBox(layout.fit, rect, left !== undefined ? left + width / 2 : undefined);
+    // Round LM-C261: a tree a little too large for its panel opens whole and a little smaller, as nets in rows do, rather than without its last steps.
+    const whole = Math.max(layout.fit.w / rect.width, layout.fit.h / rect.height) <= TREE_WHOLE;
+    const opened = readableViewBox(layout.fit, rect, left !== undefined ? left + width / 2 : undefined, whole ? TREE_WHOLE : undefined);
     // Round LM-C258: rows that take less than the width stand in its middle, not at its left with half of the panel empty.
     const from = left !== undefined && right + 40 - left < width && opened.h < layout.fit.h && opened.y === layout.fit.y ? (left + right + 40 - opened.w) / 2 : opened.x;
     setView({ ...opened, x: from });
