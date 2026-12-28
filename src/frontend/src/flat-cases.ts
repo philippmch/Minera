@@ -114,6 +114,13 @@ const casesRead = sharedSlices<FlatCases>();
 /** Round LM-C69: the cases of a log's traces with their columns, far dates left out, as every view reads them; read once. Round NA: also by views that ask at the same time. */
 export const casesOfLogSlices = (traces: readonly Trace[], names: readonly string[]): Slices<FlatCases> => casesRead(traces, [], () => readCases(traces, names));
 
+/** Round PC: the same as another thread read them (sent-table.ts); the amounts are read here, for the columns or by now. */
+export function* takeCasesOfLog(traces: readonly Trace[], names: readonly string[], sent: Omit<FlatCases, "names" | "ids" | "amounts">): Slices<void> {
+  const flat: FlatCases = { ...sent, names, ids: traces.map((trace) => trace.case_id), amounts: yield* amountsOfLogSlices(traces, names) };
+  rememberRows(flat, traces);
+  casesRead.tell(traces, [], flat);
+}
+
 function* readCases(traces: readonly Trace[], names: readonly string[]): Slices<FlatCases> {
   const far = yield* farDateSlices(traces);
   const flat = yield* flatCaseSlices(traces, names, far?.within);

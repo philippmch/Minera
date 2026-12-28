@@ -274,12 +274,20 @@ const YEAR = 365 * 86_400_000;
 
 /** Round LM-C33: `caseEndings` in slices (see slices.ts): the Event log no longer waits on it (0.7 s on a million events). */
 export function* caseEndingSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): Slices<CaseEndings> {
-  // Round NT: a whole log's span says no more than its cases do: with and without it they were gone through twice.
-  if (span && !(yield* farDateSlices(traces))) { const [first, last] = yield* timesSpan(traces); if (!(span[0] < first || span[1] > last)) span = null; }
+  span = yield* spanThatCounts(traces, span);
   // Round MV: worked out once for the views that ask for it.
-  return yield* endingsOf(traces, [activities.join("\u0000"), shownEndMarks(), span?.[0], span?.[1], measure ?? calendarSeconds], () => endingSlices(traces, activities, span, measure));
+  return yield* endingsOf(traces, endingsBy(activities, span, measure), () => endingSlices(traces, activities, span, measure));
 }
-const endingsOf = sharedSlices<CaseEndings>();
+const endingsOf = sharedSlices<CaseEndings>(), endingsBy = (activities: readonly string[], span: readonly [number, number] | null | undefined, measure?: SpanMeasure) => [activities.join("\u0000"), shownEndMarks(), span?.[0], span?.[1], measure ?? calendarSeconds];
+/** Round NT: a whole log's span says no more than its cases do: with and without it they were gone through twice. */
+function* spanThatCounts(traces: readonly Trace[], span?: readonly [number, number] | null): Slices<readonly [number, number] | null | undefined> {
+  if (span && !(yield* farDateSlices(traces))) { const [first, last] = yield* timesSpan(traces); if (!(span[0] < first || span[1] > last)) return null; }
+  return span;
+}
+/** Round PC: the same as another thread found them (sent-table.ts). */
+export function* takeCaseEndings(traces: readonly Trace[], activities: readonly string[], span: readonly [number, number] | null, measure: SpanMeasure, endings: CaseEndings): Slices<void> {
+  endingsOf.tell(traces, endingsBy(activities, yield* spanThatCounts(traces, span), measure), endings);
+}
 
 /** The first and the last time of these cases. */
 const timesSpan = (traces: readonly Trace[]): Slices<readonly [number, number]> => spanOf(traces, [], function* () {

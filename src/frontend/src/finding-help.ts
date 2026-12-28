@@ -15,6 +15,7 @@ import { shownTimeColumns, type TimeColumns } from "./time-columns";
 import type { ColumnCount } from "./event-codes";
 import { calendarSeconds } from "./calendar-seconds";
 import { inSlices, neededNow, type Slices } from "./slices";
+import { endingsToSend, tableToSend, type SentEndings, type SentTable } from "./sent-table";
 import type { HelperThread } from "./table-work";
 import type { Measure } from "./timing-overview";
 import type { Trace } from "./types";
@@ -50,7 +51,10 @@ export type HelpAsked =
   | { settings: number; are: FindingSettings }
   | { ask: number; job: FindingJob; settings: number }
   /** The columns another thread counted for these settings. */
-  | { settings: number; columns: unknown };
+  | { settings: number; columns: unknown }
+  /** Round PC: the cases as the page put them into a table, and which of them still run or stopped early (sent-table.ts). */
+  | { settings: number; table: SentTable }
+  | { settings: number; endings: SentEndings };
 /** `ask` -1: the cases could not be read. No answer: the page does it. */
 export interface HelpAnswered { ask: number; answer?: { value: unknown } }
 
@@ -77,13 +81,17 @@ export function useFindingHelpers(starter: (() => HelperThread) | null, { cores,
 
 /** One finding asked for: `over` settles once it is answered or given up. */
 interface Ask { job: FindingJob; settings: number; answer: { value: unknown } | null; settled: boolean; over: Promise<void>; settle: (answer: { value: unknown } | null) => void; }
-interface Helper { thread: HelperThread; doing: { number: number; ask: Ask } | null; told: Set<number>; columns: Set<number>; }
+interface Helper { thread: HelperThread; doing: { number: number; ask: Ask } | null; told: Set<number>; columns: Set<number>; /** Round PC: whether it has the case table, and by which settings the cases' ends. */ table: boolean; endings: Set<number>; }
 
 const BY_CASES: readonly FindingJob[] = ["snapshots", "repeats", "looks", "unordered", "bursts", "rounds"];
 /** Round OV: a log of this many events has its columns counted in two halves, by two helpers at once (halfOfColumnsSlices); a smaller one is done before that is worth its messages. */
 const HALVED = 300_000, HALVES: readonly FindingJob[] = ["columns1", "columns2"];
-/** What each helper does first; one without work takes the other's. Round NL: how long the steps take comes after what needs no columns: with their values numbered (event-codes.ts) it takes half as long. */
-const FIRST: readonly (readonly FindingJob[])[] = [["columns2", "cases", ...BY_CASES, "columns", "columns1", "week", "people", "hands", "through", "late", "queues", "growing", "steps", "longer", "outcomes", "said", "combined"], ["columns", "columns1", "columns2", "changes", "combined", "outcomes", "said", "waits", "longer", ...BY_CASES, "people", "hands", "through", "late", "queues", "growing"], ["changes", "week", "through", "late", "queues", "growing", "people", "hands", ...BY_CASES, "steps", "longer"]];
+/**
+ * What each helper does first; one without work takes the other's. Round PC: what takes long comes before what is soon found, so that
+ * all of them end together: "numbers" was begun last of all, and the page and the other helper waited up to 5 s for it. The first two are lines of "In short" on most logs.
+ */
+const LONG_FIRST: readonly FindingJob[] = ["longer", "outcomes", "numbers", "combined", "queues", "week", "steps", "said", "late", "people", "hands", "growing", "through", "skipped"];
+const FIRST: readonly (readonly FindingJob[])[] = [["columns2", "cases", ...BY_CASES, "columns", "columns1", ...LONG_FIRST], ["columns", "columns1", "columns2", "changes", "combined", "waits", ...LONG_FIRST, ...BY_CASES], ["changes", "week", ...LONG_FIRST, ...BY_CASES]];
 /**
  * Round OB: what is found whatever is said of the log: with a step marked as an end or other working hours all
  * was found anew, also what cannot come out otherwise. Every finding goes by the steps' names, the log's span, its clock and the amounts picked.
@@ -99,6 +107,8 @@ const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">
 const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "growing", "people", "hands"], AFTER_COLUMNS: readonly FindingJob[] = ["changes", "outcomes", "said", "combined", "longer", "waits", "numbers"];
 /** Those that go by the columns, or are found sooner with them. */
 const WITH_COLUMNS: readonly FindingJob[] = [...AFTER_COLUMNS, "steps"];
+/** Round PC: those that need no table of the cases, nor which of them still run: a helper does them while the page is at that. */
+const WITHOUT_TABLE: readonly FindingJob[] = ["columns", "columns1", "columns2", ...BY_CASES, "waits", "people"];
 
 /** The helpers of one log. */
 class Crew {
@@ -123,6 +133,10 @@ class Crew {
 
   /** The log's cases, once the page has them. */
   traces: readonly Trace[] | null = null;
+  /** Round PC: the case table and, by the settings, the cases' ends, as the page worked them out; while it is `making` them the helpers do what needs neither. */
+  private table: SentTable | null = null;
+  private endings = new Map<number, SentEndings>();
+  private making = 0;
 
   constructor(public log: HelpedLog) {}
 
@@ -134,7 +148,7 @@ class Crew {
     try {
       this.reading = true;
       while (this.helpers.length < most) {
-        const thread = start(), helper: Helper = { thread, doing: null, told: new Set(), columns: new Set() };
+        const thread = start(), helper: Helper = { thread, doing: null, told: new Set(), columns: new Set(), table: false, endings: new Set() };
         thread.onmessage = ({ data }: MessageEvent) => this.take(helper, data as HelpAnswered);
         thread.onerror = thread.onmessageerror = (event: Event) => { event.preventDefault(); this.fail((event as ErrorEvent).message ?? event.type); };
         this.helpers.push(helper);
@@ -196,6 +210,9 @@ class Crew {
     ask.settle({ value: whole });
   }
 
+  /** Round PC: whether a helper has found this. */
+  answered(job: FindingJob, are: FindingSettings): boolean { return this.asks.get(`${this.settingsFor(job, are)}/${job}`)?.answer != null; }
+
   /** Takes a finding back that no helper has begun; whether there was one. */
   takeBack(job: FindingJob, are: FindingSettings): boolean {
     const settings = this.settingsFor(job, are), ask = this.waiting.find((other) => other.job === job && other.settings === settings);
@@ -207,6 +224,18 @@ class Crew {
 
   /** A finding of the cases alone: it is asked for with the first settings there are. */
   askByCases(job: CasesJob): Ask | null { return this.known.length ? this.ask(job, this.known[0].are) : null; }
+
+  /** Round PC: works out here, before all else but the first lines, what the page and each helper begin with. */
+  private make<T>(work: Slices<T>, signal: AbortSignal | undefined, keep: (made: T) => void): void {
+    this.making++;
+    // What goes wrong with it goes wrong where it is asked for too.
+    inSlices(work, signal, undefined, "next").then(keep, () => undefined).finally(() => { this.making--; if (this.helpers.length) this.next(); });
+  }
+  makeTable(traces: readonly Trace[], signal: AbortSignal): void { this.make(tableToSend({ traces, names: this.log.names }), signal, (table) => { this.table = table; }); }
+  private makeEndings(settings: number, traces: readonly Trace[], measure: Measure): void {
+    const { are } = this.known[settings];
+    this.make(endingsToSend({ traces, names: are.names, logSpan: are.logSpan, measure }), undefined, (endings) => { this.endings.set(settings, endings); });
+  }
 
   private drop(ask: Ask): void {
     this.waiting = this.waiting.filter((other) => other !== ask);
@@ -253,8 +282,9 @@ class Crew {
   private ahead = new Set<number>();
 
   /** Asks for all there is to find; whether anybody finds it. */
-  askAll(are: FindingSettings): boolean {
+  askAll(are: FindingSettings, measure: Measure): boolean {
     const settings = this.settingsOf(are), columns = this.columnsBy(settings);
+    if (this.traces && this.helpers.length && !this.ahead.has(settings) && !this.endings.has(settings)) this.makeEndings(settings, this.traces, measure);
     this.ahead = new Set([settings]);
     // With other settings than before, what nobody has begun with those is not asked for any more.
     for (const old of this.waiting.filter((other) => other.settings !== this.settingsFor(other.job, are) && other.settings !== columns && !BY_CASES.includes(other.job))) this.drop(old);
@@ -266,12 +296,18 @@ class Crew {
 
   private next(): void {
     this.helpers.forEach((helper, place) => {
-      if (helper.doing || !this.waiting.length) return;
-      const ask = FIRST[place].map((job) => this.waiting.find((other) => other.job === job)).find((found) => found) ?? this.waiting[this.waiting.length - 1];
+      const open = this.making ? this.waiting.filter(({ job }) => WITHOUT_TABLE.includes(job)) : this.waiting;
+      if (helper.doing || !open.length) return;
+      const ask = FIRST[place].map((job) => open.find((other) => other.job === job)).find((found) => found) ?? open[open.length - 1];
       this.waiting = this.waiting.filter((other) => other !== ask);
       const number = this.count++, { are } = this.known[ask.settings], counted = this.columnsBy(ask.settings), { columns } = this.known[counted];
       if (!helper.told.has(ask.settings)) { helper.told.add(ask.settings); helper.thread.postMessage({ settings: ask.settings, are } satisfies HelpAsked); }
       if (columns !== undefined && WITH_COLUMNS.includes(ask.job) && !helper.columns.has(counted)) { helper.columns.add(counted); helper.thread.postMessage({ settings: ask.settings, columns } satisfies HelpAsked); }
+      if (!WITHOUT_TABLE.includes(ask.job)) {
+        const endings = this.endings.get(ask.settings);
+        if (this.table && !helper.table) { helper.table = true; helper.thread.postMessage({ settings: ask.settings, table: this.table } satisfies HelpAsked); }
+        if (endings && !helper.endings.has(ask.settings)) { helper.endings.add(ask.settings); helper.thread.postMessage({ settings: ask.settings, endings } satisfies HelpAsked); }
+      }
       helper.doing = { number, ask };
       helper.thread.postMessage({ ask: number, job: ask.job, settings: ask.settings } satisfies HelpAsked);
     });
@@ -352,6 +388,7 @@ export function helpersFor(traces: readonly Trace[], log: HelpedLog, clock: LogC
   own.traces = traces;
   // What every view of the cases begins with, and the Event log's table.
   const first: FindingSettings = { names: log.names, logSpan: null, hours: hours && measuredBy(hours.measure)!.setting, clock, endMarks: shownEndMarks(), picks: amountPicks(), timed: shownTimeColumns() };
+  own.makeTable(traces, signal);
   own.ask("cases", first);
   if (own.along) own.ask("columns", first);
 }
@@ -398,16 +435,16 @@ export const tooManySteps = ({ activities }: { activities: { readonly length: nu
 export function askAhead(wanted: HelpWanted): boolean {
   if (tooManySteps(wanted)) return false;
   const own = crews.get(wanted.traces), settings = own && settingsFor(wanted);
-  return settings ? own.askAll(settings) : false;
+  return settings ? own.askAll(settings, wanted.measure ?? calendarSeconds) : false;
 }
 
 /** The helpers' work on the log opened last, while there is some: the models of a log are worked out after it (App.tsx). */
 export const helpersDone = (): Promise<void> | null => crew?.done() ?? null;
 
-/** Which of these findings the page had best see to next: one that no helper has begun, which it then does itself, else the first. */
+/** Which of these findings the page had best see to next: one that a helper has found (round PC: it is told at once), else one that none has begun, which the page then does itself, else the first. */
 export function nextFinding<T extends FindingJob>(jobs: readonly T[], wanted: HelpWanted): T {
   const own = crews.get(wanted.traces), settings = own && settingsFor(wanted);
-  return (settings && jobs.find((job) => own.takeBack(job, settings))) ?? jobs[0];
+  return (settings && (jobs.find((job) => own.answered(job, settings)) ?? jobs.find((job) => own.takeBack(job, settings)))) ?? jobs[0];
 }
 
 /** The answer to a question asked, once it is there; undefined where the page finds it itself. */

@@ -832,6 +832,18 @@ export const inShortSoon = (f: ReportFindings): SummaryItem[] => {
   return [...of("path"), ...(of("wait").length ? of("wait") : of("work")).slice(0, 1)];
 };
 
+/** Lines that stand there while others are still looked for, and what they are of: with six of any kind, two that came first were gone again at the end for what weighs more. */
+const MOST_SO_FAR = 4, SO_FAR: ReadonlySet<ToldAt["kind"]> = new Set(["news", "plain", "held", "end", "path", "wait", "longer"]);
+/**
+ * Round PC: the lines of `inShort` for what is found so far (reportFindingSlices, `tellEach`) below those that stand there already
+ * (`before`), which stay in their place as long as they hold, also where they say more by now: whoever reads them is not to look for them again.
+ */
+export function inShortSoFar(f: ReportFindings, before: readonly SummaryItem[]): SummaryItem[] {
+  const written = ({ text }: SummaryItem) => text.map((run) => typeof run === "string" ? run : run.b).join(""), all = summaryItems(f).filter(({ at }) => at !== null);
+  const stay = before.flatMap((item) => all.find((now) => written(now).startsWith(written(item))) ?? []), there = new Set(stay.map(written));
+  return [...stay, ...inShort(f).shown.filter((item) => SO_FAR.has(item.at!.kind) && !there.has(written(item)))].slice(0, Math.max(MOST_SO_FAR, stay.length));
+}
+
 /** The sections that stand before everything is worked out (firstFindingSlices). */
 const FIRST_SECTIONS: ReadonlySet<ReportSectionId> = new Set(["summary", "map", "variants", "durations", "steps"]);
 /** Round ND: those sections and (round NF) the further ones complete by now, the summary with its figures but without what is still to be found. */

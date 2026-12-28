@@ -22,6 +22,7 @@ import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices
 import { casePeriodSlices } from "./log-parts";
 import { burstSlices } from "./log-pauses";
 import { roundSlices } from "./log-rounds";
+import { takeEndings, takeTable } from "./sent-table";
 import { requestTraces } from "./mine-traces";
 import { logCasesSlices, periodOverviewSlices } from "./over-time";
 import { showPageLog } from "./page-log";
@@ -124,6 +125,8 @@ export function findingAnswers(reply: (answer: HelpAnswered) => void, readLog = 
     if (!cases && !("are" in asked)) return;
     if ("are" in asked) given.set(asked.settings, asked.are);
     else if (!cases) return;
+    else if ("table" in asked) wholly(takeTable({ traces: cases, names: given.get(asked.settings)!.names }, asked.table));
+    else if ("endings" in asked) { const { activities, logSpan, measure } = ready(cases, asked.settings).asked; wholly(takeEndings({ traces: cases, names: activities, logSpan: logSpan ?? null, measure: measure! }, asked.endings)); }
     else if ("columns" in asked) takeColumns(cases, columnsSent(cases, asked.columns as SentColumns), ready(cases, asked.settings).asked.measure!);
     else {
       let value: unknown;

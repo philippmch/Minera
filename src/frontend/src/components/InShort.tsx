@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useCaseTargets } from "../case-target";
 import { shownLogName } from "../opened-log-file";
-import { inShort, inShortSoon, type SummaryItem } from "../report";
+import { inShort, inShortSoFar, inShortSoon, type SummaryItem } from "../report";
 import { foundBefore, soonFindingSlices } from "../report-findings";
 import { tooManySteps } from "../finding-help";
 import { known, SLICED_EVENTS } from "../slices";
@@ -35,14 +35,17 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
   // The page first, then this.
   useEffect(() => { if (painted) return; const timer = window.setTimeout(() => setPainted(true), data.event_count < SLICED_EVENTS ? 0 : AFTER_THE_PAGE); return () => window.clearTimeout(timer); }, [data.event_count, painted]);
   const wanted = open && (asked || data.event_count <= AT_ONCE_EVENTS);
-  const { request, findings } = useReportFindings({ data, traces, ready: wanted && painted, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map: null, mapNote: null, small: false, quietly: data.event_count > QUIET_EVENTS });
+  const many = tooManySteps(data), soonWanted = wanted && !filtered && !many && data.event_count > QUIET_EVENTS;
+  const { request, each, findings } = useReportFindings({ data, traces, ready: wanted && painted, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map: null, mapNote: null, small: false, lines: soonWanted, quietly: data.event_count > QUIET_EVENTS });
   const [, setTargets] = useCaseTargets(shownLogName(data.dataset));
-  const many = tooManySteps(data);
   const said = useMemo(() => findings && !many && inShort(findings), [findings, many]), few = useMemo(() => findings && many ? inShortSoon(findings) : null, [findings, many]);
   // Round NI: what a big log can say at once stands there while the rest is looked for. Filtered cases are told of beside the others first.
-  const soonWanted = wanted && !filtered && !many && data.event_count > QUIET_EVENTS, { working } = request;
+  const { working } = request;
   const soon = useSliced(() => soonWanted ? soonFindingSlices(request) : known(null), [soonWanted, data, traces, working.on && working], false, "first");
-  const before = useMemo(() => soon ? inShortSoon(soon) : [], [soon]);
+  const first = useMemo(() => soon ? inShortSoon(soon) : [], [soon]);
+  // Round PC: and each further line once it is found, below those before it: they came all at once, ten seconds and more after the first two.
+  const lines = useRef<{ first: readonly SummaryItem[]; items: SummaryItem[] }>({ first, items: first });
+  const before = useMemo(() => { if (lines.current.first !== first) lines.current = { first, items: first }; return each ? lines.current.items = inShortSoFar(each, lines.current.items) : lines.current.items; }, [first, each]);
   if (said && !said.shown.length) return null;
   return (
     <details className="panel in-short reveal" open={open} aria-label="In short" onToggle={(event) => {

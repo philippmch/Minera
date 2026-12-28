@@ -447,6 +447,14 @@ export function laterPartSlices(table: FlatCases, end: number | null = null): Sl
 }
 const weighLaterOf = sharedSlices<{ later: Float32Array; goOn: Float32Array }>();
 
+/** Round PC: which cases still run and how likely each goes on, for another thread (sent-table.ts). */
+export interface SentStates { end: number; marked: { running: Uint8Array; stalled: ReadonlySet<number> }; weighed: { later: Float32Array; goOn: Float32Array }; }
+export function* statesToSend(table: FlatCases, end: number): Slices<SentStates> { return { end, marked: yield* markedOf(table, end), weighed: yield* laterPartSlices(table, end) }; }
+export function takeStates(table: FlatCases, { end, marked, weighed }: SentStates): void {
+  const by = [end, shownEndMarks()];
+  markRunningOf.tell(table, by, marked); weighLaterOf.tell(table, by, weighed);
+}
+
 function* weighLater(table: FlatCases, end: number | null = null): Slices<{ later: Float32Array; goOn: Float32Array }> {
   const { lastStep, lastTime, ending, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, later = new Float32Array(size), goOn = new Float32Array(size), sorted = waits.map((own, step) => usual[step] && ending[step] && own.length >= WENT_ON ? ascending(own) : null);
   yield* missingLonger(table, lastTime, logEnd, later);

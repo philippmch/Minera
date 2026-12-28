@@ -22,11 +22,12 @@ import { sameList, useSliced } from "./useSliced";
  * opens with; `findings` is null until `ready` and worked out. Round ND: with `begins`, `first` holds what is known at
  * once (firstSections) before that, and from round NF on what further sections say as they are complete.
  * Round NG: `quietly` after everything else the page works out.
+ * Round PC: with `lines`, `each` holds what is found so far after every single finding, for "In short".
  */
-export function useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins = false, quietly = false }: {
+export function useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins = false, lines = false, quietly = false }: {
   data: MineraExport; traces: readonly Trace[]; ready: boolean; logSpan?: readonly [number, number] | null; filters: readonly string[]; allCases: number | null;
-  stoppedFiltered: boolean; filtered: boolean; wholeId?: string; map: ReportPicture | null; mapNote: string | null; small: boolean; begins?: boolean; quietly?: boolean;
-}): { request: ReportRequest; first: ReportFindings | null; findings: ReportFindings | null } {
+  stoppedFiltered: boolean; filtered: boolean; wholeId?: string; map: ReportPicture | null; mapNote: string | null; small: boolean; begins?: boolean; lines?: boolean; quietly?: boolean;
+}): { request: ReportRequest; first: ReportFindings | null; each: ReportFindings | null; findings: ReportFindings | null } {
   const [working] = useWorkingHours();
   const name = shownLogName(data.dataset), [targets] = useCaseTargets(name), [rules] = useCaseRules(name), [systemMarks] = useSystemMarks(name);
   const whole = filtered ? wholeFlatCases(wholeId) : null, allAmounts = whole?.amounts, amountPicks = useAmountPicks();
@@ -36,12 +37,12 @@ export function useReportFindings({ data, traces, ready, logSpan, filters, allCa
   // Round OP: with too many different steps what is known at once is all there is.
   const many = tooManySteps(data);
   const first = useSliced(() => ready && begins && !many ? firstFindingSlices(request) : known(null), [begins, ...asked], small);
-  const [soFar, setSoFar] = useState<{ asked: readonly unknown[]; findings: ReportFindings } | null>(null);
-  const worked = useSliced(() => !ready ? known(null) : many ? soonFindingSlices(request) : reportFindingSlices(request, begins ? (findings) => setSoFar({ asked, findings }) : undefined), asked, small, quietly);
+  const [soFar, setSoFar] = useState<{ asked: readonly unknown[]; findings: ReportFindings } | null>(null), [each, setEach] = useState<typeof soFar>(null);
+  const worked = useSliced(() => !ready ? known(null) : many ? soonFindingSlices(request) : reportFindingSlices(request, begins ? (findings) => setSoFar({ asked, findings }) : undefined, lines ? (findings) => setEach({ asked, findings }) : undefined), asked, small, quietly);
   // Round LM-C66: the filtered cases beside the rest, or what the Compare view was set to.
   const choice = useCompareChoice();
   const { result, overview, since, pending } = useComparison({ data, traces, ready: ready && !many, filtered, wholeId, choice, lazy: true });
   const phases = usePhases(name), phased = useSliced(() => ready && !many && phases.length ? phaseFindingSlices(request, phases) : known(null), [ready, data, traces, working.on && working, logSpan?.[1], phases], small, quietly);
   const findings = useMemo(() => worked && !pending && (phased || many || !phases.length) ? { ...worked, comparison: result, overview, since, phases: phased } : null, [worked, pending, result, overview, since, phased, phases, many]);
-  return { request, first: soFar && sameList(soFar.asked, asked) ? soFar.findings : first, findings };
+  return { request, first: soFar && sameList(soFar.asked, asked) ? soFar.findings : first, each: each && sameList(each.asked, asked) ? each.findings : null, findings };
 }

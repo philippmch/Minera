@@ -913,7 +913,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
   // "2011-01-01 09:00 -05:00" beside "2011-01-01T12:00Z", sorted apart from
   // their instants).
   // Round LM-C33: read off each case's times as Cases by attribute reads them (parsed once), in slices on a big log.
-  const timeSpan = useSliced(() => logTimesSlices(traces, startSource, clock), [traces, startSource, clock], small);
+  const timeSpan = useSliced(() => logTimesSlices(traces, startSource, clock), [traces, startSource, clock], small, "next");
   const dateOnly = timeSpan?.dateOnly ?? false, wholeMinutes = timeSpan?.wholeMinutes ?? false, unnamed = clock.unnamed === true;
   // Round NU: the first cases of a big log are shown while the others are on their way.
   const coming = useCasesComing(), first = load.status === "loading" && !pinned && !query.trim() ? coming?.first : undefined;

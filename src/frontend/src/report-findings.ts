@@ -151,7 +151,7 @@ export function* soonFindingSlices(request: ReportRequest): Slices<ReportFinding
 
 const found = sharedSlices<ReportFindings>();
 /** Round NF: what the work of `found` has come to so far, for whoever waits for it. */
-const soFar = new WeakMap<readonly Trace[], { by: readonly unknown[]; findings: ReportFindings }>();
+const soFar = new WeakMap<readonly Trace[], { by: readonly unknown[]; findings: ReportFindings; each: ReportFindings | null }>();
 /** Round OC: the logs all was found of once: most of it is used again whatever is asked of them next. */
 const complete = new WeakSet<readonly Trace[]>();
 export const foundBefore = (traces: readonly Trace[]): boolean => complete.has(traces);
@@ -160,23 +160,27 @@ export const foundBefore = (traces: readonly Trace[]): boolean => complete.has(t
  * whoever asks first (12 s on 860,000 events): what one of them began the other goes on with, and coming back to the
  * report, or taking the other map, asks for nothing anew. The map and the filters' words are only passed on.
  * Round NF: `tell` gets what is found so far each time further sections are complete (`complete` names them).
+ * Round PC: and `tellEach` after each single finding, for the lines of "In short" (inShortSoFar, report.ts).
  */
-export function* reportFindingSlices(request: ReportRequest, tell?: (findings: ReportFindings) => void): Slices<ReportFindings> {
+export function* reportFindingSlices(request: ReportRequest, tell?: (findings: ReportFindings) => void, tellEach?: (findings: ReportFindings) => void): Slices<ReportFindings> {
   const { data, traces, working, logSpan, allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, whole, filters = [], map, mapNote } = request;
   // Whatever is worked out differently with another setting belongs here. The models that follow may bring steps of their own.
   const by = [data, data.activities, working.on && working, logSpan?.[0], logSpan?.[1], allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, whole, amountPicks(), shownEndMarks()];
-  const work = found(traces, by, () => findingSlices(request, (findings) => { soFar.set(traces, { by, findings }); }));
-  let told: ReportFindings | null = null;
+  const work = found(traces, by, () => findingSlices(request, (findings) => { soFar.set(traces, { by, findings, each: null }); }, (each) => { soFar.set(traces, { by, findings: soFar.get(traces)?.findings ?? each, each }); }));
+  let told: ReportFindings | null = null, toldEach: ReportFindings | null = null;
   for (;;) {
     const step = work.next();
     if (step.done) { complete.add(traces); return { ...step.value, filters, map, mapNote }; }
-    const now = tell && soFar.get(traces);
-    if (now && now.findings !== told && now.by.length === by.length && now.by.every((item, index) => Object.is(item, by[index]))) { told = now.findings; tell!({ ...told, filters, map, mapNote }); }
+    const now = tell || tellEach ? soFar.get(traces) : undefined;
+    if (now && (now.findings !== told || now.each !== toldEach) && now.by.length === by.length && now.by.every((item, index) => Object.is(item, by[index]))) {
+      if (now.findings !== told) { told = now.findings; tell?.({ ...told, filters, map, mapNote }); }
+      if (now.each !== toldEach) { toldEach = now.each; if (toldEach) tellEach?.({ ...toldEach, filters, map, mapNote }); }
+    }
     yield step.value;
   }
 }
 
-function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings) => void): Slices<ReportFindings> {
+function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings) => void, tellEach: (findings: ReportFindings) => void): Slices<ReportFindings> {
   const { data, traces } = request;
   const activities = data.activities.map((activity) => activity.name);
   const { clock, dateOnly, schedule, measure, duration, source, fromStarts, summary, durations, buckets, bucketsPicture: durationsPicture } = yield* reportDurationSlices(request);
@@ -225,22 +229,29 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const others = () => restSlices(request, { cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly });
   // Round NK: they see to whom the cases wait for as well, which the page then need not do between the two.
   const byPeople = peopleFindings(request, cases, measure, asked);
-  let rest = byHelpers ? yield* others() : null;
+  const known = {
+    ...first, cameOut: cameOut(breakdowns, traces.length), oneOwner: oneOwnerLog(data.resources, traces), ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
+    repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
+  };
+  // Round PC: "In short" said its first two lines and then, for ten seconds or more, that it was looking for the others, most of which were found by then.
+  let rest: (typeof others extends () => Slices<infer T> ? T : never) | null = null;
+  const each = (found: Partial<Differences>) => { tellEach({ ...known, ...differencesOf(found, activities), ...rest?.found, ...(found.changes ? { changes: found.changes } : {}), resourceWork: found.people ?? null, resourceWaits: found.hands ?? null }); };
+  each({});
+  yield;
+  if (byHelpers) { rest = yield* others(); each({}); }
   // Round NS: nor what changed.
-  const differences = yield* differenceSlices({ ...asked, breakdowns }, cases, clock, schedule, rest ? { ...byPeople, changes: rest.changes } : {}, Boolean(request.allCases), request.whole);
+  const differences = yield* differenceSlices({ ...asked, breakdowns }, cases, clock, schedule, rest ? { ...byPeople, changes: rest.changes } : {}, Boolean(request.allCases), request.whole, each);
   tell({ ...first, ...differences.found, complete: ["waits", "work", "differences"] });
   yield;
   rest ??= yield* others();
   const { people, hands, changes } = differences.further.changes ? differences.further : yield* foundOf({ ...byPeople, changes: rest.changes }, asked);
   return {
-    ...first, ...differences.found, ...rest.found, changes, cameOut: cameOut(breakdowns, traces.length), resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], oneOwner: oneOwnerLog(data.resources, traces), ownerEnds: oneOwnerLog(data.resources, traces) ? (yield* ownerEndSlices(asked)).ends : null,
-    ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
-    repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
+    ...known, ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], ownerEnds: known.oneOwner ? (yield* ownerEndSlices(asked)).ends : null,
   };
 }
 
 /** What cases differ by, and what else (`further`) helper threads find meanwhile. */
-function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogClock, schedule: WorkingSchedule | null, further: Partial<ReturnType<typeof peopleFindings> & { changes: () => Slices<LogChanges> }>, /** Cases the filters leave out wait as well. */ filtered: boolean, whole?: FlatCases | null) {
+function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogClock, schedule: WorkingSchedule | null, further: Partial<ReturnType<typeof peopleFindings> & { changes: () => Slices<LogChanges> }>, /** Cases the filters leave out wait as well. */ filtered: boolean, whole: FlatCases | null | undefined, each: (found: Partial<Differences>) => void) {
   const measure = schedule?.measure ?? calendarSeconds;
   // Round NA: what the Event log found already.
   const find = {
@@ -252,20 +263,37 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
     growing: function* () { return filtered ? [] : yield* growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },
     ...further,
   };
-  const { longer, through, waits, steps, outcomes, said, combined, numbers, late, skipped, week, queues, growing, people, hands, changes } = yield* foundOf(find, asked);
-  // Round LM-C250: of all cases of the log, as those the filters leave out may have been done meanwhile.
+  // Round LM-C250: of all cases of the log, as those the filters leave out may have been done meanwhile. Round PC: while helper threads are at the rest: it was begun when they were done, and all of "In short" waited for it.
   const standstills = !filtered ? yield* standstillSlices(cases, clock, measure) : whole ? yield* standstillsKeptSlices(whole, cases.table, clock, measure) : [];
-  return { found: { standstills, longer, byStep: withoutOnesOfValues(through, longer), waitingLonger: withoutSentOn(waits, combined, asked.activities), stepsLonger: steps, numbers, outcomes, said, combined: withoutSaidOfDay(withoutSaidAfter(combined, outcomes), week), lateOutcomes: late, skippedSteps: skipped, weekTimes: week, queues, growing }, further: { people, hands, changes } };
+  const all = yield* foundOf(find, asked, (found) => each({ standstills, ...found })), { people, hands, changes } = all;
+  return { found: { ...NOTHING_DIFFERS, ...differencesOf({ standstills, ...all }, asked.activities) }, further: { people, hands, changes } };
 }
 
+/** What the helpers and the page find of what cases differ by, each finding as its own function gives it. */
+interface Differences {
+  standstills: NonNullable<ReportFindings["standstills"]>; longer: Found<typeof longerCaseSlices>; through: Found<typeof longerThroughSlices>; waits: Found<typeof longerWaitSlices>; steps: Found<typeof longerStepSlices>;
+  outcomes: Found<typeof outcomeSlices>; said: Found<typeof saidSlices>; combined: Found<typeof combinedSlices>; numbers: Found<typeof numberSlices>; late: Found<typeof lateOutcomeSlices>; skipped: Found<typeof skippedStepSlices>;
+  week: Found<typeof weekTimeSlices>; queues: Found<typeof queueWaitSlices>; growing: Found<typeof growingWaitSlices>; people: ReportFindings["resourceWork"]; hands: ReportFindings["resourceWaits"]; changes: LogChanges;
+}
+type Found<Find extends (...given: never[]) => Slices<unknown>> = ReturnType<Find> extends Slices<infer T> ? T : never;
+const NOTHING_DIFFERS = { longer: [], byStep: [], waitingLonger: [] } satisfies Partial<ReportFindings>;
+
+/** Those found so far as the report has them; what is told only beside another one once that is found too. */
+const differencesOf = ({ standstills, longer, through, waits, steps, outcomes, said, combined, numbers, late, skipped, week, queues, growing }: Partial<Differences>, activities: readonly string[]) => ({
+  ...(standstills && { standstills }), ...(longer && { longer }), ...(through && longer && { byStep: withoutOnesOfValues(through, longer) }), ...(waits && combined && { waitingLonger: withoutSentOn(waits, combined, activities) }),
+  ...(steps && { stepsLonger: steps }), ...(numbers && { numbers }), ...(outcomes && { outcomes }), ...(said && { said }), ...(combined && outcomes && week && { combined: withoutSaidOfDay(withoutSaidAfter(combined, outcomes), week) }),
+  ...(late && { lateOutcomes: late }), ...(skipped && { skippedSteps: skipped }), ...(week && { weekTimes: week }), ...(queues && { queues }), ...(growing && { growing }),
+});
+
 /** Round NH: all that `find` names; what helper threads have not begun is done here first, then taken from them what they found. */
-function* foundOf<Find extends Partial<Record<FindingJob, () => Slices<unknown>>>>(find: Find, asked: Omit<FindingsAsked, "breakdowns">) {
+function* foundOf<Find extends Partial<Record<FindingJob, () => Slices<unknown>>>>(find: Find, asked: Omit<FindingsAsked, "breakdowns">, /** Round PC: told after each what there is so far. */ each?: (found: Partial<Differences>) => void) {
   type Found = { [job in keyof Find]: Find[job] extends () => Slices<infer T> ? T : never };
   const found: Partial<Record<FindingJob, unknown>> = {}, left = Object.keys(find) as FindingJob[];
   while (left.length) {
     const job = nextFinding(left, asked);
     left.splice(left.indexOf(job), 1);
     found[job] = yield* find[job]!();
+    each?.({ ...found } as Partial<Differences>);
   }
   return found as Found;
 }

@@ -166,6 +166,9 @@ export function* spreadCases(count: number, perCase: number, { cases, events }: 
 export const spreadBy = (count: number, perCase: number, { cases, events }: { cases: number; events: number }) => Math.max(1, Math.ceil(count / cases), Math.min(Math.ceil(count * perCase / events), Math.floor(count / 20)));
 const SLICE_EVENTS = 10_000;
 
+/** Round PC: `tell`: an answer another thread worked out; one there is already, or under way here, stays. */
+export interface SharedSlices<T> { (log: object, by: readonly unknown[], make: () => Slices<T>): Slices<T>; tell(log: object, by: readonly unknown[], value: T): void; }
+
 /** The answers `sharedSlices` keeps for one log, the latest first: calendar time and one schedule of working hours. */
 const SHARED_ANSWERS = 2;
 
@@ -176,12 +179,12 @@ const SHARED_ANSWERS = 2;
  * by two views asking at the same time together. The answer lives as long as
  * the log's cases; nobody may change it.
  */
-export function sharedSlices<T>(): (log: object, by: readonly unknown[], make: () => Slices<T>) => Slices<T> {
+export function sharedSlices<T>(): SharedSlices<T> {
   interface Shared { by: readonly unknown[]; /** Null once done: Round NT: a generator that has ended still holds all it worked with, 300 MB of a log of 3 million events. */ work: Slices<T> | null; answer: { value: T } | null; }
-  const logs = new WeakMap<object, Shared[]>();
-  return function* (log, by, make) {
+  const logs = new WeakMap<object, Shared[]>(), known = (log: object, by: readonly unknown[]) => logs.get(log)?.find((other) => other.by.length === by.length && other.by.every((item, index) => Object.is(item, by[index])));
+  const answered = function* (log: object, by: readonly unknown[], make: () => Slices<T>): Slices<T> {
     const all = logs.get(log) ?? [];
-    let shared = all.find((other) => other.by.length === by.length && other.by.every((item, index) => Object.is(item, by[index])));
+    let shared = known(log, by);
     if (!shared) logs.set(log, [shared = { by, work: make(), answer: null }, ...all].slice(0, SHARED_ANSWERS));
     while (!shared.answer) {
       let step: IteratorResult<void | Promise<unknown>, T>;
@@ -190,6 +193,7 @@ export function sharedSlices<T>(): (log: object, by: readonly unknown[], make: (
     }
     return shared.answer.value;
   };
+  return Object.assign(answered, { tell(log: object, by: readonly unknown[], value: T) { if (!known(log, by)) logs.set(log, [{ by, work: null, answer: { value } }, ...logs.get(log) ?? []].slice(0, SHARED_ANSWERS)); } });
 }
 
 /**

@@ -17502,6 +17502,35 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PC, the hundred-twenty-seventh usability round: "In short" fills line by line on big logs and is complete a little sooner
+(big logs/speed/memory line, on LM-C251). Frontend only.
+
+Four of the earlier logs (call center 1.46 million events, parking tickets 1.2 million, delivery app, purchase to pay 1.38 million). On all of them "In short" said its first two lines and then, for ten to fifteen seconds, only that it was looking for what else stands out; the rest came at once at the end, though most of it was found long before.
+
+In Chrome with the real server, four cores, single runs in turn, "before" is LM-C251's page; seconds from "Open":
+
+| | cases with their time span | third line of "In short" | all of it |
+|---|---|---|---|
+| call center | 7.3 -> 6.7 | 17.4 -> 12.5 | 17.4 -> 16.9 |
+| purchase to pay | 5.3 -> 4.2 | 16.5 -> 9.7 | 16.5 -> 14.3 |
+| parking tickets | 10.4 -> 10.1 | 25.6 -> 18.3 | 25.6 -> 25.5 |
+| delivery app | 7.8 -> 6.3 | 20.6 -> 15.6 | 20.6 -> 18.5 |
+
+The same page differs by up to 4 s from run to run here (parking tickets: 21.1 and 25.5 s with this round's page, 23.8 to 25.6 s before), so of the last column only purchase to pay and the delivery app are surely quicker; the third line is 5 to 7 s earlier on all four. The highest memory is the same (4.2 to 5.8 GB with the server). The final lines are the same, letter by letter.
+
+**New.**
+- *Lines as they are found*: `reportFindingSlices` takes `tellEach`, called after each single finding; `inShortSoFar` (`report.ts`) keeps the lines that stand there in their place, also where they say more by now, and adds new ones below. Four at most until all is known, and none of the weaker kinds: with six of any kind two were gone again at the end. The final lines come in their own order, as before. Not on filtered logs, whose first lines are of the cases beside the rest. The report is told of whole sections only, as before.
+- *`sent-table.ts`*: the page sends its case table, the running cases and the cases' ends to the helper threads (20 to 45 ms each); each worked them out once more, 2 to 4 s of its 10 to 12. Meanwhile they do what needs neither (`WITHOUT_TABLE`, `finding-help.ts`). `sharedSlices` has `tell` for an answer from elsewhere.
+- *Order*: what takes long is begun first (`LONG_FIRST`; "numbers" came last and all waited up to 5 s for it), standstills are looked for while the helpers work instead of after them, and an answer that is there is taken before the page begins another finding itself.
+- The time span above the cases, and the switch for working hours with it, come before the shared ends.
+
+Checked: tsc; vitest 15,377 of 15,377 with LM-C252, in the browser again with it on two of the logs; no C++ changed, so no ctest or replay. Tried and dropped: three helpers on four cores (up to 2 s slower).
+
+Next round (PD), biggest first: of a big log's opening the page's own thread is busy from the cases to the end, and "In short" begins only once the page's panels are done (parking tickets: 14 s after the file is picked), so what the panels work out could go to the helpers too; "changes" takes 3 to 6 s in one piece; "numbers" takes twice as long beside other threads as alone (parking tickets 5 against 2.6 s), not looked into. PB's other leads are open: a game's level failed three times as often is not told; waits inside a row ("queued_dttm" to "start_date"); "Cases with state “upstream_failed” take less time" is plain; a month's weather first in the delivery app's lines; the baggage log near the memory limit.
+
+Tests: `usability-pc.test.ts`.
+Harness: `round-pc.tgz` (README.pc).
+
 Round PB, the hundred-twenty-sixth usability round: logs whose cases are over in seconds or a minute say what is slow in them
 (big logs/speed/memory line, on LM-C250). Frontend only.
 
