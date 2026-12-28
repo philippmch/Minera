@@ -38,7 +38,7 @@ const careless = () => repairs((index, draw) => ({ steps: ended(draw() >= (index
 describe("round LM-C249: a step that is left out", () => {
   it("is told with what the cases without it go on to", () => {
     const told = found(careless()); expect(told).toHaveLength(1);
-    expect(plainText(skippedStepSentence(told[0], NAMES))).toMatch(/^Where “Test run” is left out before “Order closed”, (?:2[5-9]|3[0-5])% of the cases go on to “Order reopened”, otherwise [3-7]%\.$/);
+    expect(plainText(skippedStepSentence(told[0], NAMES))).toMatch(/^Where “Test run” is left out before “Order closed”, (?:2[5-9]|3[0-5])% of the cases go on to “Order reopened”, otherwise [3-7]%\. In 7\d% of the \d+ cases without it, “Order closed” is done by Brandt\.$/);
     expect(told[0].ids).toHaveLength(told[0].without.cases);
     expect(Array.from(skippedStepTable(told, NAMES).rows)[0].slice(0, 3)).toEqual(["Test run", "Order closed", "Order reopened"]);
   });

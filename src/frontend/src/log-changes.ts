@@ -3,6 +3,7 @@
 // (share-changes.ts), and round LM-C104: they wait longer somewhere, or are worth more (value-changes.ts).
 import { givenWith } from "./given-late";
 import { areUsualColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { withDoersSlices } from "./change-doers";
 import { handsText, withHandsSlices, type NewHands } from "./change-hands";
 import { withHoursSlices } from "./change-hours";
 import { changeBesidesSlices, sparedWords, type ChangeBesides } from "./change-besides";
@@ -183,7 +184,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   if (onward.length) found.onward = onward;
   if (found.times.length) found.times = yield* apartFromCounts(found.times, cases.table, when);
   found.times = yield* sinceTheyBeganSlices(found.times, cases, when, clock, measure, ({ from, to }) => order.some(({ deed, moved }) => [deed.kind === "order" ? deed.step : -1, deed.kind === "order" ? deed.then : -1, moved].some((step) => step === from || step === to)));
-  if (found.times.length) found.times = yield* withHoursSlices(found.times, cases.table, when, clock, measure);
+  if (found.times.length) found.times = yield* withDoersSlices(yield* withHoursSlices(found.times, cases.table, when, clock, measure), cases.table, when, clock, measure);
   const { parts: held, only } = onlyPart(found, periods, when.periods.map(({ from }) => from), new Set(parts.filter((part) => part.by === "step").map((part) => part.group)));
   found.parts = held;
   if (found.times.length && held.length) found.times = yield* notOfPartsSlices(found.times, held, cases.table);

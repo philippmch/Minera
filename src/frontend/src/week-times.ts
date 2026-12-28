@@ -32,6 +32,7 @@
 // Round LM-C181: and by what the step was done with or where, where the log has that in another column than the one of the people.
 import { helped, type HelpWanted } from "./finding-help";
 import type { SpanMeasure } from "./attribute-breakdown";
+import { earlyRestSlices } from "./early-rest";
 import { parseBusinessHours, workingSeconds } from "./business-hours";
 import { kindColumns, NO_VALUE, saysOutcome, type CaseColumn } from "./case-columns";
 import { RUNNING } from "./case-target";
@@ -66,7 +67,7 @@ export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
  * Hours of the day (0 to 23), days of the week (0: Monday) or of the month (0: the 1st; 30: its last day, 29: the one before it,
  * see `monthPlace`), `length` of them from `from` on, past the end from the first again.
  */
-export interface WeekWindow { unit: "hour" | "day" | "month"; from: number; length: number; }
+export interface WeekWindow { unit: "hour" | "day" | "month"; from: number; length: number; /** Round LM-C255: from this hour of the (one) day on (early-rest.ts). */ after?: number; }
 
 /**
  * Whom it takes longer with then, or (round LM-C159) with which value of a column, and what it typically takes the others at that
@@ -333,6 +334,8 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     spans?.(index, (pair, seconds, at, done) => told(pairs[pair].from, pairs[pair].to, at, done, seconds));
   } });
   const ownDays = !units.includes("day") ? [] : yield* daysOfTheirOwn();
+  // Round LM-C255: in working hours what comes on a Friday afternoon waits no longer than what comes the evening before.
+  const early = working || !units.includes("day") || !units.includes("hour") ? [] : (yield* earlyRestSlices(table, clock, kindsOf, { at: noted.at.all(), done: noted.done.all(), cases: noted.cases.all(), seconds: noted.seconds.all() })).filter(({ to }) => !ownDays.some((item) => item.kind === "days" && item.step === to));
   yield;
   const often = [...spent.values()].filter(({ count }) => count >= 4 * FEWEST).sort((a, b) => b.all - a.all);
   // The longest of each: waits and work, with everybody, with one and with one value of a column.
@@ -469,7 +472,9 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   });
   // Round LM-C156: what comes on a Wednesday waits longest for the truck of Friday, and so does the case: that there is a truck on two days says both.
   const byTruck = new Set(ownDays.flatMap((item) => item.kind === "days" ? [item.step] : [])), payday = new Set(ownDays.flatMap((item) => item.kind === "days" && item.window.unit === "month" ? [item.step] : []));
-  found.splice(0, found.length, ...apart.filter(({ what, best: { window: { unit } } }) => { const known = unit === "month" ? payday : byTruck; return !(what.kind === "case" ? known.size : what.kind === "wait" && known.has(what.to)); }));
+  found.splice(0, found.length, ...apart.filter(({ what, best: { window: { unit } } }) => { const known = unit === "month" ? payday : byTruck; return !(what.kind === "case" ? known.size : what.kind === "wait" && known.has(what.to)); })
+    // Round LM-C255: nor what the wait over a weekend for one step makes of the next ones.
+    .filter(({ what, best: { window } }) => what.kind !== "wait" || !early.some((item) => item.to === what.to || item.from === what.from && window.unit === "day" && inside(window, item.window.from))));
   found.sort((a, b) => b.weight - a.weight);
   const kinds = found.length ? kindsOfCases() : [], told: Candidate[] = [];
   for (const item of found) {
@@ -503,7 +508,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     if (length > (window.unit === "hour" ? HOURS : DAYS)[1]) return item;
     return { ...item, asked: { ...item.asked, does: other.does }, what: { kind: "step", step: other.step }, best: { ...item.best, window: { unit: window.unit, from, length }, cases: [rest, own], held: [heldNow[1], heldNow[0]] } };
   }
-  return [...ownDays, ...kept.map(byTheRarer).map((item): WeekFinding => {
+  return [...ownDays, ...early, ...kept.map(byTheRarer).map((item): WeekFinding => {
     const { best: { window, cases, held }, asked: { places, cases: of }, seconds, what } = item, rest = others.get(item);
     const own = (_: number, place: number) => inside(window, places[place]), base = { window, cases, ids: Int32Array.from(new Set(of.filter(own))), ...(item.office ? { dayHours: office!.dayHours } : {}) };
     if (what.kind === "step") { const twin = what.at === what.step ? undefined : firstTwin(table, what.step); return { ...base, ...what, held, ...(twin === undefined ? {} : { twin }), ...lastThere(table, what.step) }; }
@@ -843,14 +848,14 @@ export function overlap(a: WeekWindow, b: WeekWindow): number {
 
 const clockHour = (hour: number) => `${hour % 24}:00`;
 /** "between 17:00 and 23:00", "on a Friday", "from Friday to Sunday", "at the weekend", "in the last 5 days of a month". */
-export function windowWords({ unit, from, length }: WeekWindow): string {
+export function windowWords({ unit, from, length, after }: WeekWindow): string {
   if (unit === "month") {
     const days = (many: number) => many === 1 ? "day" : `${many} days`, last = PLACES.month - from;
     if (from === 0) return `${length === 1 ? "on" : "in"} the first ${days(length)} of a month`;
     return last >= length ? `${length === 1 ? "on" : "in"} the last ${days(length)} of a month` : `in the last ${days(last)} of a month or the first ${days(length - last)} of the next`;
   }
   if (unit === "hour") return `between ${clockHour(from)} and ${clockHour(from + length)}`;
-  if (length === 1) return `on a ${WEEKDAYS[from]}`;
+  if (length === 1) return `on a ${WEEKDAYS[from]}${after === undefined ? "" : ` after ${clockHour(after)}`}`;
   return from === 5 && length === 2 ? "at the weekend" : length === 2 ? `on a ${WEEKDAYS[from]} or ${WEEKDAYS[(from + 1) % 7]}` : `from ${WEEKDAYS[from]} to ${WEEKDAYS[(from + length - 1) % 7]}`;
 }
 
@@ -861,11 +866,11 @@ const daysInWords = (days: readonly number[]): string => {
   const names = days.map((day) => `${WEEKDAYS[day]}s`), last = names.length - 1;
   return last > 1 && days.every((day, at) => day === days[0] + at) ? `${names[0]} to ${names[last]}` : last > 0 ? `${names.slice(0, last).join(", ")} and ${names[last]}` : names[0];
 };
-const ownDaysWords = ({ days, dates, window }: WeekFinding & { kind: "days" }): string => days.length ? `on ${daysInWords(days)}`
+export const ownDaysWords = ({ days, dates, window }: WeekFinding & { kind: "days" }): string => days.length ? `on ${daysInWords(days)}`
   : !dates ? windowWords(window) : dates[0] === dates[1] ? `on the ${ordinal(dates[0])} of a month` : dates[1] === dates[0] + 1 ? `on the ${ordinal(dates[0])} or ${ordinal(dates[1])} of a month` : `from the ${ordinal(dates[0])} to the ${ordinal(dates[1])} of a month`;
 
 /** What the times outside of it are called. */
-const restWords = ({ unit }: WeekWindow) => unit === "hour" ? "at other times" : unit === "day" ? "on other days" : "in the rest of the month";
+const restWords = ({ unit, after }: WeekWindow) => after !== undefined ? "at that time on other days" : unit === "hour" ? "at other times" : unit === "day" ? "on other days" : "in the rest of the month";
 
 /** "Dr Blanc", "Destination “Memphis”": with whom a wait or a step takes longer then, "" with everybody. */
 export const whoseWords = ({ by, where, sent }: { by?: { name: string }; where?: { label: string; value: string }; sent?: { name: string } }): string => by ? by.name : sent ? sent.name : where ? `${where.label} “${where.value}”` : "";

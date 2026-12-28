@@ -1,6 +1,7 @@
 // Round LM-C65: everything a report says, worked out as the views do it, in
 // slices (slices.ts) so a big log's report does not hold the page.
 
+import { daysGroupSlices } from "./days-group";
 import { handsGroupsSlices } from "./hands-group";
 import { sheetWithUnits } from "./unit-words";
 import { shownEndMarks } from "./end-marks";
@@ -249,7 +250,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   rest ??= yield* others();
   const { people, hands, changes } = differences.further.changes ? differences.further : yield* foundOf({ ...byPeople, changes: rest.changes }, asked);
   return {
-    ...known, ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], ownerEnds: known.oneOwner ? (yield* ownerEndSlices(asked)).ends : null,
+    ...known, ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], daysGroups: yield* daysGroupSlices(cases.table, differences.found.weekTimes ?? [], differences.found.waitingLonger), ownerEnds: known.oneOwner ? (yield* ownerEndSlices(asked)).ends : null,
   };
 }
 

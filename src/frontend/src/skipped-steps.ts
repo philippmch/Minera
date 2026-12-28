@@ -22,7 +22,7 @@ import { inChunks, type Slices } from "./slices";
 import { firstTwin, twinWords } from "./step-twins";
 
 /** Of the cases that come from `from` to `to`, those without `step` between or before (`without`) and the others (`rest`): how many go on to `then` later. */
-export interface SkippedStep { step: number; from: number; to: number; then: number; twin?: number; without: { cases: number; held: number }; rest: { cases: number; held: number }; /** Round LM-C254: `then` comes right after `to`; that it comes at some time is said of the others half as often at least. */ straight?: true; /** Round LM-C254: a value nearly all of those without it have, and far fewer of the others: "Recruiter “Lena Vogt”". */ mostly?: { label: string; cases: number }; /** The cases without it, by their places in the log. */ ids: Int32Array; }
+export interface SkippedStep { step: number; from: number; to: number; then: number; twin?: number; without: { cases: number; held: number }; rest: { cases: number; held: number }; /** Round LM-C254: `then` comes right after `to`; that it comes at some time is said of the others half as often at least. */ straight?: true; /** Round LM-C254: a value nearly all of those without it have, and far fewer of the others: "Recruiter “Lena Vogt”". */ mostly?: { label: string; cases: number; /** Round LM-C255: whoever does `to` in most of them; `label` is their name then. */ by?: true }; /** The cases without it, by their places in the log. */ ids: Int32Array; }
 
 const MOST_STEPS = 100, TOLD = 3;
 /** Of the cases that come to the next step, those that did this one: most of them, or it is not left out but another way. */
@@ -35,6 +35,8 @@ const COMES_ANYWAY = 0.5;
 const INSTEAD = 0.5;
 /** Those without a step mostly have a value where this part of them does, and so many times as large a part as of the others. */
 const MOSTLY = 0.8, TIMES_AS_LARGE = 2;
+/** Round LM-C255: of whoever takes them on without it a smaller part says enough, where it is so many times as large: one of five handlers has three quarters of the claims paid unchecked. */
+const MOSTLY_BY = 0.6, TIMES_AS_LARGE_BY = 3;
 /** Cases that pass from one person to another at most, for the others to be theirs. */
 const HANDED_ON = 0.1, NOBODY = -1;
 /** Findings looked at more closely, people held to themselves, and the cases they must have. */
@@ -133,7 +135,7 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
     yield;
   }
   const whose = new Map<Found, SkippedStep["mostly"]>();
-  for (const item of told) whose.set(item, yield* mostlyOf(item));
+  for (const item of told) whose.set(item, (yield* mostlyOf(item)) ?? mostlyBy(item));
   return told.map((all) => { const { weight: _, along: _along, skipped: _skipped, did: _did, ...item } = all, mostly = whose.get(all), twin = firstTwin(table, item.then); return { ...item, ...(twin === undefined || twin === item.to || twin === item.step ? {} : { twin }), ...(mostly ? { mostly } : {}) }; });
 
   /** Round LM-C254: whose cases leave the step out, where they are nearly all of one kind, or in one person's hands. */
@@ -149,6 +151,15 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
       for (const [value, cases] of own.entries()) if (cases >= MOSTLY * without.cases && cases > (found?.cases ?? 0) && cases * rest.cases >= TIMES_AS_LARGE * beside[value] * without.cases) found = { label: `${label} “${values[value]}”`, cases };
     }
     return found;
+  }
+
+  /** Round LM-C255: who does the next step in most of the cases that come to it without this one. */
+  function mostlyBy({ along, skipped, to, without, rest }: Found): SkippedStep["mostly"] {
+    if (!people) return undefined;
+    const own = new Float64Array(people.names.length), beside = new Float64Array(own.length);
+    along.forEach((index, place) => { let at = offsets[index]; while (steps[at] !== to) at++; const who = people.of[at]; if (who >= 0) (skipped[place] ? own : beside)[who]++; });
+    const who = own.reduce((best, cases, at) => cases > own[best] ? at : best, 0), cases = own[who];
+    return cases >= MOSTLY_BY * without.cases && cases * rest.cases >= TIMES_AS_LARGE_BY * beside[who] * without.cases && cases < rest.cases + without.cases ? { label: (people.spelled ?? people.names)[who], cases, by: true } : undefined;
   }
 
   /** Who has each of these cases from start to end, by its place in the log; null where cases mostly pass from one to another. */
@@ -189,7 +200,7 @@ function overlap(a: Int32Array, b: Int32Array): number {
 /** "Where “Test run” is left out before “Order closed”, 30% of the cases go on to “Order reopened”, otherwise 5%." */
 export function skippedStepSentence({ step, to, then, twin, without, rest, straight, mostly }: Omit<SkippedStep, "ids">, names: readonly string[]): ComparisonText[] {
   return ["Where ", { b: `“${names[step]}” is left out` }, ` before “${names[to]}”, ${shareText(without.held, without.cases)} of the cases go ${straight ? "straight on" : "on"} to `, { b: twinWords(names, then, twin) }, `, otherwise ${rest.held ? shareText(rest.held, rest.cases) : "none"}.`,
-    ...(mostly ? [` ${mostly.cases === without.cases ? "All" : `${shareText(mostly.cases, without.cases)} of the`} ${without.cases.toLocaleString("en-US")} cases without it are with `, { b: mostly.label }, "."] : [])];
+    ...(mostly?.by ? [` In ${shareText(mostly.cases, without.cases)} of the ${without.cases.toLocaleString("en-US")} cases without it, “${names[to]}” is done by `, { b: mostly.label }, "."] : mostly ? [` ${mostly.cases === without.cases ? "All" : `${shareText(mostly.cases, without.cases)} of the`} ${without.cases.toLocaleString("en-US")} cases without it are with `, { b: mostly.label }, "."] : [])];
 }
 
 export const skippedStepTable = (items: readonly SkippedStep[], names: readonly string[]): SheetTable => ({

@@ -9,6 +9,10 @@
 //
 // Round LM-C251: nor was it said of a step that had not been done again when the log ends (nobody has inspected anything in
 // one district for a month, no citizen was told of a repair since the 14th), which is the one that can still be helped.
+//
+// Round LM-C255: a bank's credit checks, made by a system some fifteen times a day, stood still from a Monday morning to a
+// Thursday: two whole days, too few for a pause of a step anyone might do now and then, and what was said instead is that
+// they were not done "With branch “Essen” … between 8 May and 15 May", where by chance none had come on the days before.
 import type { SpanMeasure } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
 import { kindColumns, NO_VALUE } from "./case-columns";
@@ -42,6 +46,10 @@ const DAY = 86_400_000;
 const FEWEST = 60, WAITED = 10, TOLD = 2, MOST_STEPS = 200, MOST_COLUMNS = 20;
 /** Working days of its own a step rests at least, how many times it was due then, and how many times as long as nearly all (this share) of its other pauses. */
 const DAYS = 4, DUE = 8, LONGER = 2.5, NEARLY = 0.98;
+/** Round LM-C255: a step done many times a day needs fewer days for it: these, on which it was due so many times, where it never rested for more than half as long. */
+const SHORT_DAYS = 2, SURELY_DUE = 24;
+/** Round LM-C255: what one value's cases did not get was done for the others meanwhile, where it was due for them so many times. */
+const DUE_FOR_OTHERS = 5;
 /** A weekday with this share of the step's busiest one is a day it is done on; what the other steps must have kept of their pace meanwhile; how much longer the cases wait than usually. */
 const DONE_ON = 0.15, GOES_ON = 0.5, FAR = 2;
 /** Its cases must also have waited so much longer than those that came to it shortly before and after: so many times as long as it rested, and this many cases. */
@@ -137,7 +145,7 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
   } });
   const dayOf = (time: number) => Math.floor((time + clockOffset(clock, time) * 60_000) / DAY), begin = first < final ? dayOf(first) : 0, days = first < final ? dayOf(final) - begin + 1 : 0;
   if (days < 4 * 7 || days > 40_000) return [];
-  const every = new Int32Array(days), columns = kindColumns(table.columns, people?.names ?? []).slice(0, MOST_COLUMNS), found: Found[] = [];
+  const every = new Int32Array(days), ofStep = new Int32Array(days), columns = kindColumns(table.columns, people?.names ?? []).slice(0, MOST_COLUMNS), found: Found[] = [];
   yield* inChunks(size, (from, to) => { for (let at = offsets[from]; at < offsets[to]; at++) { const time = moment(at); if (!Number.isNaN(time)) every[dayOf(time) - begin]++; } });
   for (let step = 0; step < width; step++) {
     if (often[step] < FEWEST || notSince && !notSince.has(step)) continue;
@@ -145,6 +153,8 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
     let filled = 0;
     yield* inChunks(size, (from, to) => { for (let at = offsets[from]; at < offsets[to]; at++) if (steps[at] === step && !Number.isNaN(moment(at))) events[filled++] = at; });
     const before = found.length;
+    ofStep.fill(0);
+    for (const at of events) ofStep[dayOf(moment(at)) - begin]++;
     found.push(...ofThese(step, events));
     yield;
     // Of one value only where all cases together went on.
@@ -177,13 +187,16 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
     const since = sinceThen();
     if (since || notSince) return since ? [since] : [];
     const [longest] = pauses.reduce<{ after: number; until: number; rested: number }[]>((most, pause) => !most.length || pause.rested > most[0].rested ? [pause] : most, []);
-    if (!longest || longest.rested < DAYS) return [];
+    if (!longest || longest.rested < SHORT_DAYS) return [];
     const pace = events.length / Math.max(1, open - longest.rested + 1), others = pauses.filter((pause) => pause !== longest).map((pause) => pause.rested).sort((a, b) => a - b), nearly = others[Math.min(others.length - 1, Math.floor(NEARLY * others.length))] ?? 0;
-    if (!others.length || pace * longest.rested < DUE || longest.rested < LONGER * Math.max(1, nearly)) return [];
+    if (!others.length || !(longest.rested >= DAYS && pace * longest.rested >= DUE && longest.rested >= LONGER * Math.max(1, nearly)) && !(pace * longest.rested >= SURELY_DUE && longest.rested >= 2 * others.at(-1)!)) return [];
     // The house was closed, or the log has nothing of these days: then the other steps rested as well.
-    let meanwhile = 0, inside = 0, all = 0, outside = 0;
-    for (let day = from; day <= to; day++) { if (!own(day)) continue; const rest = every[day] - done[day]; if (day > longest.after && day < longest.until) { meanwhile += rest; inside++; } else { all += rest; outside++; } }
+    let meanwhile = 0, inside = 0, all = 0, outside = 0, forOthers = 0, usually = 0;
+    for (let day = from; day <= to; day++) { if (!own(day)) continue; const rest = every[day] - done[day], beside = ofStep[day] - done[day]; if (day > longest.after && day < longest.until) { meanwhile += rest; forOthers += beside; inside++; } else { all += rest; usually += beside; outside++; } }
     if (meanwhile / inside < GOES_ON * all / Math.max(1, outside)) return [];
+    // Nor is it one value's where the step rested for the others too, for some of these days or all of them.
+    const due = usually / Math.max(1, outside) * inside;
+    if (where && due >= DUE_FOR_OTHERS && forOthers < GOES_ON * due) return [];
     let last = -Infinity, next = Infinity;
     for (const at of events) { const time = moment(at), day = dayOf(time) - begin; if (day === longest.after && time > last) last = time; if (day === longest.until && time < next) next = time; }
     // Who came to it while it stood still, and how long all others wait.
