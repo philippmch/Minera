@@ -437,7 +437,8 @@ int main() {
   assert(throws_invalid([&] {
     (void)minera::concept_drift_permutation_test(empty_matrix, empty_matrix, 0);
   }));
-  const std::vector<double> work_row(101, 1.0);
+  // Just above the bound of 2,000,000,000 (round PK).
+  const std::vector<double> work_row(1001, 1.0);
   std::vector<std::vector<double>> cancellation_matrix;
   for (std::size_t i = 0; i < 85; ++i) {
     cancellation_matrix.push_back({1e16});
@@ -451,7 +452,7 @@ int main() {
          16.0 / 17.0);
   assert(throws_invalid([&] {
     (void)minera::concept_drift_permutation_test(
-        std::vector<std::vector<double>>(201), zero_column_matrix, 1'000'000);
+        std::vector<std::vector<double>>(2001), zero_column_matrix, 1'000'000);
   }));
   assert(throws_invalid([&] {
     (void)minera::concept_drift_permutation_test(

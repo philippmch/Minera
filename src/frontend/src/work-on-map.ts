@@ -3,12 +3,12 @@
 // pick it up. The map lights the steps they did and the paths into and out of them, names how many of each step's
 // events were theirs, and how long work handed to them typically waited for their first step.
 
-import { cellAt } from "./lean-cases";
+import { cellAt, logOf, stepsIn, testedOnce } from "./lean-cases";
 import type { Trace } from "./types";
 import { END, START } from "./types";
 import { ascending } from "./sorted";
 import { edgeKey } from "./layout";
-import { parseInstant } from "./log-clock";
+import { eventInstants, instantAt } from "./log-clock";
 
 /** Whose work: the events' resource, or an event column holding a group ("Assignment Group", "org:group"). */
 export type MapWho = { kind: "resource" } | { kind: "event"; key: string };
@@ -50,6 +50,16 @@ export function caseHasWho(trace: Trace, who: MapWho, value: string): boolean {
   return trace.events.some((event) => whoOf(event, who) === value);
 }
 
+/** Whether an event of a case (by their places) is the work of `value`: from the columns where they are kept. */
+function workOf(traces: readonly Trace[], who: MapWho, value: string): (index: number, place: number) => boolean {
+  const log = logOf(traces);
+  if (!log) return (index, place) => whoOf(traces[index].events[place], who) === value;
+  const marks = log.marks(who.kind === "resource" ? null : who.key), { starts } = log.reader;
+  if (!marks) return () => false;
+  const theirs = testedOnce(marks, (text) => text === value);
+  return (index, place) => theirs(starts[index] + place);
+}
+
 /**
  * Where `value` works on the map: the steps with their events, the paths into and out of those events (a hidden
  * activity is passed through, as the map draws its cases), each step's share, and the typical wait before work handed
@@ -69,23 +79,30 @@ export function workOnMap(traces: readonly Trace[], who: MapWho, value: string, 
   const theirs = new Map<number, number>(), all = new Map<number, number>();
   const waits: number[] = [];
   let events = 0, cases = 0;
-  for (const trace of traces) {
+  const isTheirs = workOf(traces, who, value);
+  for (let index = 0; index < traces.length; index++) {
+    const trace = traces[index], steps = stepsIn(trace);
+    // Round PK: most cases hold none of their work and only count towards all of a step's events, and the times are
+    // read as numbers: the page stood still for 0.8 s on 1.4 million events.
     let inCase = false;
+    for (let place = 0; place < steps.length; place++) {
+      all.set(steps[place], (all.get(steps[place]) ?? 0) + 1);
+      inCase ||= isTheirs(index, place);
+    }
+    if (!inCase) continue;
+    cases++;
+    const times = eventInstants(trace.events);
     // The previous drawn step and whether it was theirs; START before the first.
     let before = START, beforeMine = false, beforeTime: number | null = null;
     // The previous event (drawn or not) for the wait: its time and whether it was theirs.
     let lastTime: number | null = null, lastMine: boolean | null = null;
-    for (const event of trace.events) {
-      const mine = whoOf(event, who) === value;
-      const activity = event.activity;
-      const time = parseInstant(event.timestamp);
+    for (let place = 0; place < steps.length; place++) {
+      const mine = isTheirs(index, place), activity = steps[place], time = instantAt(times, place);
       if (mine) {
         events++;
-        inCase = true;
         theirs.set(activity, (theirs.get(activity) ?? 0) + 1);
         if (lastMine === false && lastTime !== null && time !== null && time >= lastTime) waits.push((time - lastTime) / 1000);
       }
-      all.set(activity, (all.get(activity) ?? 0) + 1);
       if (time !== null) lastTime = time;
       lastMine = mine;
       if (hidden?.has(activity)) continue;
@@ -96,7 +113,6 @@ export function workOnMap(traces: readonly Trace[], who: MapWho, value: string, 
       beforeTime = time;
     }
     if (beforeMine) light(edgeKey(before, END));
-    if (inCase) cases++;
   }
   const sorted = ascending(waits), mid = sorted.length >> 1;
   return {

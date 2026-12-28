@@ -1,7 +1,8 @@
 import type { DfgAlignmentResult, EditDistanceResult, ProcessTreeAlignmentResult,
   DecomposedAlignmentResult, PetriAntiAlignmentResult, PetriMultiAlignmentResult,
   ProcessTreeReductionResult, EmdResult } from "./types";
-import { nativeCell, nativeJson } from "./native-json";
+import { nativeCell, nativeJson, nativeJsonBlob } from "./native-json";
+import { lazyDiagnosticTable } from "./model-diagnostics";
 import { readNativeResponse, nativeResponseJson, nativeResponseRequest, hasNativeResponse, type NativeRequest } from "./native-response";
 
 export type AlignmentKind = "dfg" | "edit" | "process-tree" | "decomposed" | "anti" | "multi" | "reduction" | "emd";
@@ -14,10 +15,14 @@ export type AlignmentRequest = NativeRequest;
 export const readAlignmentResponse = readNativeResponse;
 export function alignmentRequest(result: InspectableAlignment): AlignmentRequest | undefined { return nativeResponseRequest(result); }
 export function alignmentJson(result: InspectableAlignment): string { return nativeResponseJson(result); }
-export function alignmentReport(entry: AlignmentEntry, dataset: string): string {
-  return nativeJson({ family: "ALIGNMENT_INSPECTION", kind: entry.kind, dataset,
+const reportOf = (entry: AlignmentEntry, dataset: string) => ({ family: "ALIGNMENT_INSPECTION", kind: entry.kind, dataset,
     origin: hasNativeResponse(entry.result) ? "native_http_response" : "embedded_result",
-    request: nativeResponseRequest(entry.result) ?? null, native_result: entry.result }, 2);
+    request: nativeResponseRequest(entry.result) ?? null, native_result: entry.result });
+export function alignmentReport(entry: AlignmentEntry, dataset: string): string { return nativeJson(reportOf(entry, dataset), 2); }
+/** alignmentReport as a file, however long it is. */
+export function alignmentReportBlob(entry: AlignmentEntry, dataset: string): Blob {
+  const encoder = new TextEncoder();
+  return nativeJsonBlob(reportOf(entry, dataset), 2, (piece) => encoder.encode(piece));
 }
 export function alignmentCell(value: unknown): string {
   if (value === undefined) return "";
@@ -29,8 +34,23 @@ const cell = (row: object, key: string | number): unknown => {
   const value = nativeCell(row, key);
   return value && typeof value === "object" ? nativeJson(value) : value;
 };
+/** The columns of the rows of several lists; what cases share (repeated-results.ts) is looked at once. */
+function columnsOf(lists: Iterable<unknown[]>, omit: string[]): string[] {
+  const columns = new Set<string>(), seen = new Set<unknown>();
+  for (const list of lists) {
+    if (seen.has(list)) continue;
+    seen.add(list);
+    for (const row of list) {
+      if (!record(row)) { columns.add("value"); continue; }
+      if (seen.has(row)) continue;
+      seen.add(row);
+      for (const key in row) if (!omit.includes(key)) columns.add(key);
+    }
+  }
+  return [...columns];
+}
 function rowsTable(id: string, title: string, rows: unknown[], prefix: string[] = [], identities: unknown[][] = [], omit: string[] = []): AlignmentTable {
-  const columns = Array.from(new Set(rows.flatMap(row => record(row) ? Object.keys(row).filter(k => !omit.includes(k)) : ["value"])));
+  const columns = columnsOf([rows], omit);
   return { id, title, columns: [...prefix, ...columns], rows: rows.map((row, i) => [
     ...(identities[i] ?? []), ...columns.map(key => record(row) ? cell(row, key) : key === "value" ? cell(rows, i) : undefined),
   ]) };
@@ -62,11 +82,20 @@ export function alignmentTables(entry: AlignmentEntry): AlignmentTable[] {
   if (record(root.diagnostics)) tables.push(properties("diagnostics", "Search diagnostics", root.diagnostics));
   const traces = alignmentTraceRows(entry.result);
   if (Array.isArray(root.alignments) || Array.isArray(root.traces)) {
-    tables.push(rowsTable("traces", entry.kind === "decomposed" ? "Decomposed entries (native counts)" : "Alignment traces", traces,
-      ["entry_index"], traces.map((_, i) => [i]), ["moves", "alignment"]));
-    const moves = traces.flatMap(alignmentMoves);
-    const identities = traces.flatMap((trace, i) => alignmentMoves(trace).map((_, j) => [i, j]));
-    tables.push(rowsTable("moves", "All alignment moves", moves, ["entry_index", "move_index"], identities));
+    // Round PK: 190,000 cases have 1.4 million moves, of which one page is looked at: the rows are made when they are read.
+    const later = (id: string, title: string, prefix: string[], lists: Iterable<unknown[]>, omit: string[], count: number, eachRow: (put: (identity: unknown[], list: unknown[], at: number) => void) => void) => {
+      const columns = columnsOf(lists, omit);
+      tables.push(lazyDiagnosticTable(id, title, [...prefix, ...columns], count, () => {
+        const rows: unknown[][] = [];
+        eachRow((identity, list, at) => { const row = list[at]; rows.push([...identity, ...columns.map(key => record(row) ? cell(row, key) : key === "value" ? cell(list, at) : undefined)]); });
+        return rows;
+      }));
+    };
+    later("traces", entry.kind === "decomposed" ? "Decomposed entries (native counts)" : "Alignment traces", ["entry_index"], [traces], ["moves", "alignment"], traces.length,
+      put => traces.forEach((_, i) => put([i], traces, i)));
+    const moves = traces.map(alignmentMoves);
+    later("moves", "All alignment moves", ["entry_index", "move_index"], moves, [], moves.reduce((sum, list) => sum + list.length, 0),
+      put => moves.forEach((list, i) => list.forEach((_, j) => put([i, j], list, j))));
   }
   if (record(root.projected_dfg)) {
     for (const [key, value] of Object.entries(root.projected_dfg)) if (Array.isArray(value))

@@ -85,6 +85,8 @@ export function parseNativeJson(raw:string):unknown {
 export function nativeIntegers(holder:object):Array<[string,string]> {const kept=literals.get(holder);return kept?[...kept].filter(([,token])=>/^-?\d+$/.test(token)):[];}
 /** Has `holder[key]` printed as `token`, an integer nativeIntegers gave for the same value. */
 export function keepNativeInteger(holder:object,key:string,token:string):void {let kept=literals.get(holder);if(!kept)literals.set(holder,kept=new Map());kept.set(key,token);}
+/** Has the numbers `to` took over from `from` printed as they are there. */
+export function copyNativeNumbers(from:object,to:object):void {const kept=literals.get(from);if(kept)literals.set(to,new Map([...(literals.get(to)??[]),...kept]));}
 export function nativeCell(holder:object,key:string|number):unknown {return literals.get(holder)?.get(String(key))??(holder as Record<string,unknown>)[String(key)];}
 export function nativeJson(value:unknown,indent=0):string {
   // Built by writeNativeJson in one piece: its explicit stack keeps deeply

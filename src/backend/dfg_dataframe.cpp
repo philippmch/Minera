@@ -64,7 +64,10 @@ struct Selector {
 struct TableRow {
   EventTable::Row cells;
   std::size_t original_position = 0;
-  Event event;
+  // The row as an event, for the pairs of the partial order and the
+  // concurrency alone (round PK: the graph never looked at it, and 1.4
+  // million rows of 15 columns took 7 GB more, most of it these).
+  HeapOptional<Event> event;
   std::optional<std::string> case_value;
   std::optional<std::string> activity_value;
   std::optional<std::string> target_activity_value;
@@ -610,7 +613,8 @@ std::vector<TableRow> read_rows(const EventTable& table,
                                 bool need_index, bool need_cost,
                                 bool overwrite_omitted_start = false,
                                 bool require_explicit_start = false,
-                                bool require_completion = true) {
+                                bool require_completion = true,
+                                bool with_events = false) {
   table.validate();
   const auto case_selector = required_selector(
       table, options.case_id_attribute, SelectorRole::kCase, "case");
@@ -782,8 +786,9 @@ std::vector<TableRow> read_rows(const EventTable& table,
     if (result.completion) result.completion_exact = parse_timestamp_exact(*result.completion_text);
     if (result.start) result.start_exact = parse_timestamp_exact(*result.start_text);
     result.cost = parse_number(result.cost_text);
-    result.event = event_from_row(result.cells, table, i, case_selector,
-                                  activity_selector, timestamp_selector);
+    if (with_events)
+      result.event = event_from_row(result.cells, table, i, case_selector,
+                                    activity_selector, timestamp_selector);
     rows.push_back(std::move(result));
   }
   return rows;
@@ -3062,7 +3067,7 @@ std::set<std::size_t> label_frame_events(std::vector<TableRow>& rows, const Even
       if (label && type)
         if (auto printed = csv_frame_cell_label(*type, key, *label, false)) label = std::move(printed);
       if (!label) missing.insert(row.original_position);
-      row.event.activity = label ? *label : std::string(polars ? "None" : dates ? "NaT" : "nan");
+      row.event->activity = label ? *label : std::string(polars ? "None" : dates ? "NaT" : "nan");
       if (!label) row.activity_value.reset();
     }
     return missing;
@@ -3083,7 +3088,7 @@ std::set<std::size_t> label_frame_events(std::vector<TableRow>& rows, const Even
       }
     }
     if (!label) missing.insert(row.original_position);
-    row.event.activity = label ? *label : shown;
+    row.event->activity = label ? *label : shown;
     // pandas' concurrency drops a pair whose activity is NaN (observed
     // black-box), as for any other missing activity.
     if (!label) row.activity_value.reset();
@@ -3577,10 +3582,10 @@ bool xes_frame_absent_activity(const EventTable& table, const DfgTableOptions& o
 void clear_absent_activities(std::vector<TableRow>& rows) {
   for (auto& row : rows) {
     row.activity_value.reset();
-    row.event.activity.clear();
-    row.event.activity_state = FirstClassAttributeState::kMissing;
-    row.event.activity_source_key.clear();
-    row.event.activity_attribute.reset();
+    row.event->activity.clear();
+    row.event->activity_state = FirstClassAttributeState::kMissing;
+    row.event->activity_source_key.clear();
+    row.event->activity_attribute.reset();
   }
 }
 
@@ -3647,7 +3652,8 @@ DfgPartialOrderResult discover_partial_table(const EventTable& table,
     empty.backend = backend;
     return empty;
   }
-  auto rows = read_rows(table, options, backend, true, true, true, false);
+  auto rows = read_rows(table, options, backend, true, true, true, false,
+                        false, false, true, true);
   auto missing_activities = label_frame_events(rows, table, options, backend);
   if (absent_activity) {
     clear_absent_activities(rows);
@@ -3699,8 +3705,8 @@ DfgPartialOrderResult discover_partial_table(const EventTable& table,
                        *source.completion, polars_instant(source.completion_exact, polars_microseconds)))
         continue;
       DfgPartialOrderPair pair;
-      pair.source = source.event;
-      pair.target = target.event;
+      pair.source = *source.event;
+      pair.target = *target.event;
       pair.source_index = output_index(source);
       pair.target_index = output_index(target);
       pair.source_index_value = output_index_text(source);
@@ -3820,7 +3826,7 @@ DfgConcurrentResult discover_concurrent_table(const EventTable& table,
     return empty;
   }
   auto rows = read_rows(table, effective_options, backend, true, true, true,
-                        false, pandas, pandas);
+                        false, pandas, pandas, true, true);
   label_frame_events(rows, table, effective_options, backend);
   if (absent_activity) clear_absent_activities(rows);
   if (pandas) {
@@ -3935,8 +3941,8 @@ DfgConcurrentResult discover_concurrent_table(const EventTable& table,
       }
       if (options.strict ? overlap <= 0.0 : overlap < 0.0) continue;
       DfgConcurrentPair pair;
-      pair.left = left.event;
-      pair.right = right.event;
+      pair.left = *left.event;
+      pair.right = *right.event;
       pair.left_index = output_index(left);
       pair.right_index = output_index(right);
       pair.left_index_value = output_index_text(left);

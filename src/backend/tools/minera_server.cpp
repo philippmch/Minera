@@ -85,6 +85,8 @@
 #include "../secure_temp.hpp"
 #include "../gzip_codec.hpp"
 #include "../gzip_parallel.hpp"
+#include "../xes_gzip.hpp"
+#include "memory_watch.hpp"
 #include "../json_utf8.hpp"
 #include "../model_footprints.hpp"
 #include "footprints_diagnostics_frame.hpp"
@@ -20589,9 +20591,8 @@ void handle_xes(const httplib::Request& request, httplib::Response& response) {
     if (fast && !compressed)
       throw std::invalid_argument("xes_compress_fast needs xes_compress=true");
     if (fast) {
-      options.compress = false;
-      const auto xml = minera::serialize_xes(require_prepared_log(*session), options);
-      response.set_content(minera::detail::gzip_compress_parallel(xml, 6), "application/gzip");
+      // Round PK: compressed as it is written (1.8 GB less for 1.4 million events).
+      response.set_content(minera::detail::serialize_xes_gzip(require_prepared_log(*session), options, 6), "application/gzip");
       return;
     }
     response.set_content(minera::serialize_xes(require_prepared_log(*session), options),
@@ -21947,6 +21948,17 @@ class MarkedOutOfMemory : public std::bad_alloc {
 
 void record_allocation_failure() { throw MarkedOutOfMemory(); }
 
+// Round PK: a route's allocation refused while the server still stands
+// (memory_watch.hpp).
+constexpr const char* kWatchedMemoryMarker = "std::bad_alloc (minera: out of memory) watched";
+
+class WatchedOutOfMemory : public std::bad_alloc {
+ public:
+  const char* what() const noexcept override { return kWatchedMemoryMarker; }
+};
+
+void out_of_watched_memory() { throw WatchedOutOfMemory(); }
+
 // A 400 that carries the marked out-of-memory message, or exactly the
 // message of a std::bad_alloc thrown elsewhere ("std::bad_alloc", MSVC's
 // "bad allocation"), or of a thread that cannot start for want of memory for
@@ -21967,7 +21979,16 @@ bool out_of_memory_response(const httplib::Response& response) {
 void report_out_of_memory(httplib::Response& response) {
   if (!out_of_memory_response(response)) return;
   release_kept_ocel();
+  g_trim_after_send = true;
   response.status = 503;
+  if (response.body.find(kWatchedMemoryMarker) != std::string::npos) {
+    response.set_content(
+        error_json("this needs more memory than there is for so many events, so it was stopped; "
+                   "the open log stays as it is. Keep fewer cases, by a shorter period for instance, "
+                   "and try again"),
+        "application/json");
+    return;
+  }
   response.set_content(
       error_json("the server ran out of memory for this request; retry with a smaller input "
                  "or give minera_server more memory"),
@@ -22129,6 +22150,11 @@ httplib::Server::Handler api_route_handler(std::string path,
                     (session->mine_named_activity_key || request_names_activity_key(request));
     }
     const minera::LiteralActivityKeyScope literal_activity(xes_session);
+    // Round PK: opening and filtering have memory plans of their own.
+    const MemoryWatchScope watched(path != "/api/mine" && path != "/api/mine-models");
+    // The app reads what many cases share once (repeated-results.ts).
+    const minera::RepeatedResultsByReference repeated(
+        request.get_header_value("X-Minera-Repeated-Results") == "by-reference");
     // A request bound to an imported model runs only when that model is the
     // server's imported model both before and after the handler: ids are
     // never reused, so the handler's own session snapshot held it too.
@@ -22316,6 +22342,7 @@ int main(int argc, char** argv) {
   // A failed allocation throws a marked std::bad_alloc, so the route
   // wrapper can answer 503 (report_out_of_memory).
   std::set_new_handler(record_allocation_failure);
+  watch_memory_from_now_on(physical_memory_bytes(), minera_release_free_memory, out_of_watched_memory);
   minera::set_analysis_trace_run_id(new_analysis_trace_run_id());
   int port = 8484;
   std::filesystem::path frontend_dir = "src/frontend/dist";

@@ -374,28 +374,36 @@ std::string gzip_compress(std::string_view bytes) {
 // (as pigz does) and ended on a byte boundary (Z_SYNC_FLUSH), the last one
 // finished, so the parts' deflate data follow one another as one stream in
 // one gzip member: any gzip reader inflates it to the same bytes.
-std::string gzip_compress_parallel(std::string_view bytes, int level) {
-  if (level < 1 || level > 9) throw std::invalid_argument("gzip level: expected 1 to 9");
-  constexpr std::size_t kPart = std::size_t{8} << 20U;
-  constexpr std::size_t kWindow = std::size_t{32} << 10U;
-  const std::size_t parts = std::max<std::size_t>(1, (bytes.size() + kPart - 1) / kPart);
+namespace {
+
+constexpr std::size_t kGzipPart = std::size_t{8} << 20U;
+constexpr std::size_t kGzipWindow = std::size_t{32} << 10U;
+
+std::size_t gzip_threads() { return std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 4); }
+
+// Compresses bytes[window..] in parts onto `member`, whose checksum so far is
+// `crc`; `last`: the stream ends with it.
+void deflate_parts(std::string_view bytes, std::size_t window, int level, bool last, std::string& member,
+                   std::uint32_t& crc) {
+  const auto size = bytes.size() - window;
+  const std::size_t parts = std::max<std::size_t>(1, (size + kGzipPart - 1) / kGzipPart);
   std::vector<std::string> deflated(parts);
   std::vector<uLong> crcs(parts, 0);
   std::vector<std::exception_ptr> errors(parts);
   const auto compress_part = [&](std::size_t part) {
     try {
-      const auto begin = part * kPart;
-      const auto piece = bytes.substr(std::min(begin, bytes.size()), kPart);
-      const bool last = part + 1 == parts;
+      const auto begin = window + part * kGzipPart;
+      const auto piece = bytes.substr(std::min(begin, bytes.size()), kGzipPart);
+      const bool ends = last && part + 1 == parts;
       crcs[part] = ::crc32(0L, reinterpret_cast<const Bytef*>(piece.data()), static_cast<uInt>(piece.size()));
       z_stream stream{};
-      // windowBits -15: raw deflate; the gzip header and trailer are written below.
+      // windowBits -15: raw deflate; the gzip header and trailer are written by the caller.
       if (deflateInit2(&stream, level, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK)
         throw std::runtime_error("gzip compressor could not be initialised");
       struct End { z_stream* stream; ~End() { deflateEnd(stream); } } end{&stream};
-      if (begin > 0) {
-        const auto window = bytes.substr(begin - std::min(begin, kWindow), std::min(begin, kWindow));
-        if (deflateSetDictionary(&stream, reinterpret_cast<const Bytef*>(window.data()), static_cast<uInt>(window.size())) != Z_OK)
+      if (const auto before = std::min(begin, kGzipWindow)) {
+        const auto primed = bytes.substr(begin - before, before);
+        if (deflateSetDictionary(&stream, reinterpret_cast<const Bytef*>(primed.data()), static_cast<uInt>(primed.size())) != Z_OK)
           throw std::runtime_error("gzip compressor could not be initialised");
       }
       auto& out = deflated[part];
@@ -404,15 +412,16 @@ std::string gzip_compress_parallel(std::string_view bytes, int level) {
       stream.avail_in = static_cast<uInt>(piece.size());
       stream.next_out = reinterpret_cast<Bytef*>(out.data());
       stream.avail_out = static_cast<uInt>(out.size());
-      const int status = deflate(&stream, last ? Z_FINISH : Z_SYNC_FLUSH);
-      if (status == Z_STREAM_ERROR || (last && status != Z_STREAM_END) || stream.avail_in != 0)
+      const int status = deflate(&stream, ends ? Z_FINISH : Z_SYNC_FLUSH);
+      if (status == Z_STREAM_ERROR || (ends && status != Z_STREAM_END) || stream.avail_in != 0)
         throw std::runtime_error("gzip compression failed");
       out.resize(out.size() - stream.avail_out);
+      out.shrink_to_fit();
     } catch (...) {
       errors[part] = std::current_exception();
     }
   };
-  const auto threads = std::min<std::size_t>(parts, std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 4));
+  const auto threads = std::min(parts, gzip_threads());
   if (threads <= 1) {
     for (std::size_t part = 0; part < parts; ++part) compress_part(part);
   } else {
@@ -423,26 +432,72 @@ std::string gzip_compress_parallel(std::string_view bytes, int level) {
   }
   for (const auto& error : errors)
     if (error) std::rethrow_exception(error);
-  std::size_t total = 18;
+  std::size_t total = member.size() + 8;
   for (const auto& part : deflated) total += part.size();
-  std::string output;
-  output.reserve(total);
-  // Modification time 0 and OS 255, as gzip_compress writes; XFL as zlib sets it.
-  output.append("\x1f\x8b\x08\x00\x00\x00\x00\x00", 8);
-  output.push_back(level == 9 ? '\x02' : level == 1 ? '\x04' : '\x00');
-  output.push_back('\xff');
-  uLong crc = parts ? crcs[0] : 0;
+  if (member.capacity() < total) member.reserve(last ? total : std::max(total, member.capacity() * 2));
   for (std::size_t part = 0; part < parts; ++part) {
-    output += deflated[part];
+    member += deflated[part];
     std::string().swap(deflated[part]);
-    if (part > 0) {
-      const auto length = std::min(kPart, bytes.size() - part * kPart);
-      crc = crc32_combine(crc, crcs[part], static_cast<z_off_t>(length));
-    }
+    const auto length = std::min(kGzipPart, size - part * kGzipPart);
+    crc = static_cast<std::uint32_t>(crc32_combine(crc, crcs[part], static_cast<z_off_t>(length)));
   }
-  append_u32(output, static_cast<std::uint32_t>(crc));
+}
+
+// Modification time 0 and OS 255, as gzip_compress writes; XFL as zlib sets it.
+std::string gzip_header(int level) {
+  if (level < 1 || level > 9) throw std::invalid_argument("gzip level: expected 1 to 9");
+  std::string header("\x1f\x8b\x08\x00\x00\x00\x00\x00", 8);
+  header.push_back(level == 9 ? '\x02' : level == 1 ? '\x04' : '\x00');
+  header.push_back('\xff');
+  return header;
+}
+
+}  // namespace
+
+std::string gzip_compress_parallel(std::string_view bytes, int level) {
+  auto output = gzip_header(level);
+  std::uint32_t crc = 0;
+  deflate_parts(bytes, 0, level, true, output, crc);
+  append_u32(output, crc);
   append_u32(output, static_cast<std::uint32_t>(bytes.size() & 0xffffffffU));
   return output;
+}
+
+GzipParallelBuffer::GzipParallelBuffer(int level) : level_(level), member_(gzip_header(level)) {}
+
+void GzipParallelBuffer::compress(bool last) {
+  // The last part is found out only at the end: until then a whole part
+  // stays, so the member is cut as gzip_compress_parallel cuts it.
+  const auto ready = last ? held_.size() : window_ + gzip_threads() * kGzipPart;
+  deflate_parts(std::string_view(held_).substr(0, ready), window_, level_, last, member_, crc_);
+  size_ += ready - window_;
+  if (last) {
+    std::string().swap(held_);
+    return;
+  }
+  const auto keep = std::min(ready, kGzipWindow);
+  held_.erase(0, ready - keep);
+  window_ = keep;
+}
+
+std::streamsize GzipParallelBuffer::xsputn(const char* text, std::streamsize count) {
+  held_.append(text, static_cast<std::size_t>(count));
+  while (held_.size() - window_ > gzip_threads() * kGzipPart) compress(false);
+  return count;
+}
+
+GzipParallelBuffer::int_type GzipParallelBuffer::overflow(int_type ch) {
+  if (traits_type::eq_int_type(ch, traits_type::eof())) return traits_type::not_eof(ch);
+  const char one = traits_type::to_char_type(ch);
+  xsputn(&one, 1);
+  return ch;
+}
+
+std::string GzipParallelBuffer::finish() {
+  compress(true);
+  append_u32(member_, crc_);
+  append_u32(member_, static_cast<std::uint32_t>(size_ & 0xffffffffU));
+  return std::move(member_);
 }
 #else
 // Without zlib: a valid gzip member of stored (uncompressed) deflate blocks.
@@ -474,6 +529,23 @@ std::string gzip_compress_parallel(std::string_view bytes, int level) {
   if (level < 1 || level > 9) throw std::invalid_argument("gzip level: expected 1 to 9");
   return gzip_compress(bytes);
 }
+
+GzipParallelBuffer::GzipParallelBuffer(int level) : level_(level) {
+  if (level < 1 || level > 9) throw std::invalid_argument("gzip level: expected 1 to 9");
+}
+
+std::streamsize GzipParallelBuffer::xsputn(const char* text, std::streamsize count) {
+  held_.append(text, static_cast<std::size_t>(count));
+  return count;
+}
+
+GzipParallelBuffer::int_type GzipParallelBuffer::overflow(int_type ch) {
+  if (traits_type::eq_int_type(ch, traits_type::eof())) return traits_type::not_eof(ch);
+  held_.push_back(traits_type::to_char_type(ch));
+  return ch;
+}
+
+std::string GzipParallelBuffer::finish() { return gzip_compress(held_); }
 #endif
 
 #if defined(MINERA_HAS_ZLIB)

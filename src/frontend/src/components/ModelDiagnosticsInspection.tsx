@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
-import { diagnosticCell, diagnosticComparison, diagnosticComparisonReport, diagnosticCsv,
-  diagnosticPage, diagnosticReport, diagnosticRowCount, diagnosticTables, type DiagnosticEntry, type DiagnosticTable } from "../model-diagnostics";
+import { diagnosticCell, diagnosticComparison, diagnosticComparisonReportBlob, diagnosticCsv,
+  diagnosticPage, diagnosticReportBlob, diagnosticRowCount, diagnosticTables, type DiagnosticEntry, type DiagnosticTable } from "../model-diagnostics";
 import { nativeJson } from "../native-json";
-import { nativeResponseJson, nativeResponseRequest } from "../native-response";
+import { nativeResponseBlob, nativeResponseRequest } from "../native-response";
+import { NativeResultDetails } from "./RawJsonDetails";
 import { downloadQueryBlob } from "../log-query";
 
 export function ModelDiagnosticsInspection({ entries }: { entries: DiagnosticEntry[] }) {
@@ -10,13 +11,13 @@ export function ModelDiagnosticsInspection({ entries }: { entries: DiagnosticEnt
   const entry = entries.find(item => item.id === selected) ?? entries.at(-1);
   const comparison = useMemo(() => diagnosticComparison(entries), [entries]);
   if (!entry) return null;
-  const download = (text: string, name: string, type: string) => downloadQueryBlob(new Blob([text], {type}), name);
+  const csv = (text: string) => new Blob([text], {type: "text/csv;charset=utf-8"});
   return <section className="panel" aria-label="Complete model diagnostics inspection">
     <div className="panel-head"><h2>Complete model diagnostics</h2><span className="panel-meta">{entries.length} saved results · {entry.dataset}</span></div>
     <p>Compare saved runs and inspect every returned field. Uncomputed results, errors, null values and empty tables stay visible. Indices are zero-based.</p>
     <div className="query-actions">
-      <button className="btn-ghost" onClick={() => download(diagnosticComparisonReport(entries), "minera-diagnostics-comparison.json", "application/json")}>Download saved comparisons JSON</button>
-      <button className="btn-ghost" onClick={() => download(diagnosticCsv(comparison), "minera-diagnostics-comparison.csv", "text/csv;charset=utf-8")}>Download saved comparisons CSV</button>
+      <button className="btn-ghost" onClick={() => downloadQueryBlob(diagnosticComparisonReportBlob(entries), "minera-diagnostics-comparison.json")}>Download saved comparisons JSON</button>
+      <button className="btn-ghost" onClick={() => downloadQueryBlob(csv(diagnosticCsv(comparison)), "minera-diagnostics-comparison.csv")}>Download saved comparisons CSV</button>
     </div>
     <details><summary>Compare all saved diagnostics</summary><DiagnosticTableView key={entries.length} table={comparison} /></details>
     <label className="filters-field"><span>Diagnostic result to inspect</span><select value={entry.id} onChange={event => setSelected(Number(event.target.value))}>
@@ -29,21 +30,21 @@ function DiagnosticResult({ entry }: { entry: DiagnosticEntry }) {
   const tables = useMemo(() => diagnosticTables(entry), [entry]);
   const [tableId, setTableId] = useState("summary");
   const table = tables.find(item => item.id === tableId) ?? tables[0];
-  const download = (raw: string, suffix: string, type: string) => downloadQueryBlob(new Blob([raw], {type}), `minera-diagnostic-${entry.id}-${suffix}`);
+  const download = (file: Blob, suffix: string) => downloadQueryBlob(file, `minera-diagnostic-${entry.id}-${suffix}`);
   const request = nativeResponseRequest(entry.result);
   return <>
     <p>{entry.label} · {entry.model} · model generation {entry.model_generation}. {request ? "Captured native HTTP response." : "Result embedded in the analysis; no submitted request was captured."}</p>
     {request && <details><summary>Exact submitted diagnostics request</summary><pre>{nativeJson(request,2)}</pre></details>}
     <div className="query-actions">
-      <button className="btn-ghost" onClick={() => download(nativeResponseJson(entry.result), "native.json", "application/json")}>Download complete diagnostics native JSON</button>
-      <button className="btn-ghost" onClick={() => download(diagnosticReport(entry), "report.json", "application/json")}>Download diagnostics report</button>
-      <button className="btn-ghost" onClick={() => download(diagnosticCsv(table), encodeURIComponent(table.id) + ".csv", "text/csv;charset=utf-8")}>Download complete diagnostics table CSV</button>
+      <button className="btn-ghost" onClick={() => download(nativeResponseBlob(entry.result), "native.json")}>Download complete diagnostics native JSON</button>
+      <button className="btn-ghost" onClick={() => download(diagnosticReportBlob(entry), "report.json")}>Download diagnostics report</button>
+      <button className="btn-ghost" onClick={() => download(new Blob([diagnosticCsv(table)], {type: "text/csv;charset=utf-8"}), encodeURIComponent(table.id) + ".csv")}>Download complete diagnostics table CSV</button>
     </div>
     <label className="filters-field"><span>Diagnostic result table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>
       {tables.map(item => <option key={item.id} value={item.id}>{item.title} · {diagnosticRowCount(item)} rows</option>)}
     </select></label>
     <DiagnosticTableView key={table.id} table={table} />
-    <details><summary>Complete diagnostics native result JSON</summary><pre>{nativeResponseJson(entry.result)}</pre></details>
+    <NativeResultDetails summary="Complete diagnostics native result JSON" value={entry.result} />
   </>;
 }
 export function DiagnosticTableView({ table, noun = "diagnostic" }: { table: DiagnosticTable; noun?: string }) {

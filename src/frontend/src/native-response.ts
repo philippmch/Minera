@@ -1,9 +1,10 @@
-import { nativeJson, parseNativeJson } from "./native-json";
+import { nativeJson, nativeJsonBlob, parseNativeJson } from "./native-json";
 export interface NativeRequest {
   path: string; fields?: Array<[string,string]>;
   reference?: {name:string;size:number;last_modified:number};
 }
-const captures=new WeakMap<object,{raw:string;request:NativeRequest}>();
+/** `raw` is null once the answer was completed after it was read: its text is not the whole answer then. */
+const captures=new WeakMap<object,{raw:string|null;request:NativeRequest}>();
 const failures=new WeakMap<Response,string>();
 const reason=(cause:unknown)=>cause instanceof Error?cause.message:String(cause);
 export async function readNativeResponse(response:Response,request:NativeRequest):Promise<unknown> {
@@ -23,7 +24,14 @@ export function unusableResponse(response:Response,message:string):Error {
   return new Error(`The result ${bytes>=1e6?`is ${nativeResponseSize(bytes)}, more than the browser can read`:"could not be read by the browser, most likely because it is too large"}. Try again with fewer cases, for example after filtering the log.`);
 }
 export function nativeResponseSize(characters:number):string {return characters>=1e6?`${(characters/1e6).toFixed(1)} MB`:characters>=1e3?`${(characters/1e3).toFixed(1)} kB`:`${characters}-character`;}
-export function nativeResponseJson(value:object):string {return captures.get(value)?.raw??nativeJson(value,2);}
+export function nativeResponseJson(value:object):string {const capture=captures.get(value);return capture?.raw??nativeJson(value,capture?0:2);}
+/** Round PK: an answer that named its entries by reference holds them now (repeated-results.ts): it is written from what it holds, not as it was sent. */
+export function completedNativeResponse(value:object):void {const capture=captures.get(value);if(capture)capture.raw=null;}
+/** nativeResponseJson as a file: an answer longer than a string may be downloads too. */
+export function nativeResponseBlob(value:object):Blob {
+  const capture=captures.get(value),type="application/json",encoder=new TextEncoder();
+  return capture?.raw!=null?new Blob([capture.raw],{type}):nativeJsonBlob(value,capture?0:2,piece=>encoder.encode(piece),type);
+}
 export function nativeResponseRequest(value:object):NativeRequest|undefined {return captures.get(value)?.request;}
 /** Round NN: an answer that says the same as an earlier one, which is shown in its place: its text and request are that one's now. */
 export function moveNativeResponse(from:object,to:object):void {const capture=captures.get(from);if(capture)captures.set(to,capture);else captures.delete(to);}

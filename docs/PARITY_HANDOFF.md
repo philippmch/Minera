@@ -17502,6 +17502,47 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PK, the hundred-thirty-fifth usability round: the other views on a big log answer, and the page stands still for less than half a second
+(big logs/speed/memory line, on LM-C267). C++ and frontend.
+
+Every button of the views beside "In short" was pressed on 1,388,687 events (190,000 cases of failed payments, 15 columns) and the views were opened on 6.8 million parcel scans, on 16 GB and 4 cores.
+
+| 1.4 million events | before | now |
+|---|---|---|
+| DFG of the table as it is ("dataframe" input) | server killed above 9 GB | 9.7 s, 2.6 GB more |
+| Concept drift with the settings the page offers | refused | 9.8 s |
+| Evaluate model, the answer as text | 491 MB | 4.1 MB |
+| the same, longest stop of the page | 4.3 s | 0.4 s |
+| Evaluate model, Inductive | 9.6 s, 3.9 GB | 6.3 s, 3.2 GB |
+| Evaluate model, Alpha (the page's first choice), after PK's shorter answer | 15.7 s, 7.3 GB | 11.6 s, 4.8 GB |
+| Process tree alignment, longest stop of the page | 1.6 s | 0.5 s |
+| Decomposed alignment | 1.8 | 0.4 |
+| DFG alignment | 0.95 | 0.12 |
+| "Map" on Resources | 0.6 | 0.3 |
+| "Why?" on Timing | 0.4 | 0.2 |
+
+(Memory is the server's highest, with the log in it: 1.5 GB.) On 6.8 million events the longest stop in any of 13 views is 0.46 s, the page holds 1.0 to 1.8 GB after opening and the server 5.8, at most 7.1.
+
+What changed:
+- **Answers by reference** (json_export.cpp, repeated-results.ts). An alignment or a replay lists a result for each case, and most cases are alike. With the header `X-Minera-Repeated-Results: by-reference` each different result is written once, with the number of the one each case has; the page puts them together again and shares the entries. Without the header every answer is what it was. The raw response on the page and its download are written from the whole result, when they are asked for.
+- **Out of memory in words** (memory_watch.hpp). The server was killed with the open log in it. While it answers anything but a mine, an allocation that would leave too little ends that one request with a sentence that says so, and the log stays open. `MINERA_WATCHED_MEMORY_MB` sets the limit for tests.
+- **DFG of a table** builds rows without a copy of each event unless one is asked for. **Concept drift** allows as much work as its own first settings need on 190,000 cases. **XES downloads** are packed as they are written, instead of whole and then packed.
+- **Evaluation** hands its rows on instead of copying them. The replay of a CSV log on the Alpha or Heuristics net (csv_log_keyed_replay.hpp) read a frame of all columns and kept a cell of its own for each event, three times; it reads the columns it needs and keeps each different cell once.
+- **Resources and Timing** (work-on-map.ts, path-reasons.ts) read columns and numbers and give the page room in between.
+
+Checked: 45 requests recorded from the buttons, replayed on the server before and after, answer the same apart from the run's id, the two that did not answer before and one that draws at random. 3,168 evaluations of small logs with numbers, dates, truth values, mixed cells and gaps as activities (Alpha and Heuristics, four inputs, three families) answer the same, refusals included. The fixture replay 2,673 unchanged; the 562 of 949 backend tests that the change can reach pass (the bound of `test_concept_drift.cpp` moved with it), the others were not built; vitest 15,637 of 15,637 on LM-C267, tsc clean. New tests: `minera_review_pk_tests`, `minera_server_review_pk_tests`, `usability-pk.test.ts`.
+
+Lessons:
+- A limit by `RLIMIT_DATA` in a test makes later requests fail too, as freed memory stays counted: use `MINERA_WATCHED_MEMORY_MB`.
+- `thread_local` flags are false on the helper threads of `in_parallel_parts`: read them before the lambda.
+- A new way to answer goes in a header, not in the address: the lists of allowed parameters and the tests of exact addresses stay as they are.
+
+Ideas for PL, biggest first:
+- Find batches takes 2.2 GB more on 1.4 million events (an `IndexedEvent` of about 1.6 KB each), the social network 1.1.
+- Evaluate model, Alpha: 11.6 s, of which three replays that each hold a row per case; generalization needs only the transitions of them. `token_key_checks` reads the keyed log a second time.
+- 6.8 million events: Clustering 11 to 15 s, the first Query 7.5 s (the log is written to SQLite first), "Timing" 3.4 s.
+- From PI and PJ, still open: a step left out near the limit copies most events; reading an XES log of 24 attributes; waits inside a row ("queued_dttm" to "start_date"); "In short" after a filter, 6 s, flat.
+
 Round PJ, the hundred-thirty-fourth usability round: "In short" of a big log is there sooner, above all after a filter
 (big logs/speed/memory line, on LM-C264). Frontend only.
 

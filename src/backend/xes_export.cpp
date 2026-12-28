@@ -2,6 +2,8 @@
 #include "root_cause_trace_key.hpp"
 
 #include "gzip_codec.hpp"
+#include "gzip_parallel.hpp"
+#include "xes_gzip.hpp"
 #include "xml_pull_parser.hpp"
 
 #include <algorithm>
@@ -1187,13 +1189,28 @@ std::string to_xes(const EventLog& log, std::string_view name) {
   return out.str();
 }
 
-std::string serialize_xes(const EventLog& log,
-                           const XesExportOptions& options) {
+namespace {
+void write_xes_as_asked(std::ostream& out, const EventLog& log, const XesExportOptions& options) {
   (void)xes_export_variant_name(options.variant);
-  std::ostringstream out;
   write_xes_with_options(out, log, options.name, options.infer_metadata, options.variant, options.preserve_nulls,
                          options.standard_keys ? (options.standard_role_keys ? kStandardRoleKeys : 1) : 0,
                          options.utc_timestamps);
+}
+}  // namespace
+
+std::string detail::serialize_xes_gzip(const EventLog& log, const XesExportOptions& options, int level) {
+  GzipParallelBuffer buffer(level);
+  std::ostream out(&buffer);
+  // An error of the buffer is thrown as it is, not kept as a state of `out`.
+  out.exceptions(std::ios::badbit);
+  write_xes_as_asked(out, log, options);
+  return buffer.finish();
+}
+
+std::string serialize_xes(const EventLog& log,
+                           const XesExportOptions& options) {
+  std::ostringstream out;
+  write_xes_as_asked(out, log, options);
   // Moved out of the stream, not copied (a 580 MB document was copied twice).
   auto xml = std::move(out).str();
   if (!options.compress.value_or(false)) return xml;

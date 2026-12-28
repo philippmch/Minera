@@ -1,7 +1,10 @@
 import { useMemo, useRef, useState } from "react";
-import { alignmentCell, alignmentCsv, alignmentJson, alignmentReport, alignmentTables,
+import { alignmentCell, alignmentCsv, alignmentReportBlob, alignmentTables,
   alignmentTraceRows, alignmentMoves, alignmentPage, type AlignmentEntry, type AlignmentKind } from "../alignment-inspection";
 import { nativeJson } from "../native-json";
+import { nativeResponseBlob } from "../native-response";
+import { diagnosticRowCount } from "../model-diagnostics";
+import { NativeResultDetails } from "./RawJsonDetails";
 import { downloadQueryBlob } from "../log-query";
 import { shownLogName } from "../opened-log-file";
 
@@ -31,19 +34,19 @@ function ResultTables({ entry, dataset, tables }: { entry: AlignmentEntry; datas
   const [page, setPage] = useState(0); const [columnPage, setColumnPage] = useState(0); const [traceIndex, setTraceIndex] = useState(0); const [movePage, setMovePage] = useState(0);
   const table = tables.find(item => item.id === tableId) ?? tables[0];
   const traces = alignmentTraceRows(entry.result); const trace = traces[traceIndex]; const moves = trace ? alignmentMoves(trace) : [];
-  const download = (raw: string, suffix: string, type: string) => downloadQueryBlob(new Blob([raw], { type }), `minera-${entry.kind}-${suffix}`);
+  const download = (file: Blob, suffix: string) => downloadQueryBlob(file, `minera-${entry.kind}-${suffix}`);
   const pages = Math.max(1, Math.ceil(table.rows.length / 25)); const columnPages = Math.max(1, Math.ceil(table.columns.length / 8));
   const columns = alignmentPage(table.columns, columnPage, 8);
   const display = (value: unknown) => value === undefined ? "(absent)" : value === "" ? '""' : alignmentCell(value);
   return <>
     <p>Every returned entry is available below. Row indices are zero-based. Decomposed entries retain their native case counts; a blank or incomplete result stays visible.</p>
     <div className="query-actions">
-      <button className="btn-ghost" onClick={() => download(alignmentJson(entry.result), "native.json", "application/json")}>Download complete native JSON</button>
-      <button className="btn-ghost" onClick={() => download(alignmentReport(entry, dataset), "report.json", "application/json")}>Download alignment report</button>
-      <button className="btn-ghost" onClick={() => download(alignmentCsv(table), table.id + ".csv", "text/csv;charset=utf-8")}>Download complete table CSV</button>
+      <button className="btn-ghost" onClick={() => download(nativeResponseBlob(entry.result), "native.json")}>Download complete native JSON</button>
+      <button className="btn-ghost" onClick={() => download(alignmentReportBlob(entry, dataset), "report.json")}>Download alignment report</button>
+      <button className="btn-ghost" onClick={() => download(new Blob([alignmentCsv(table)], { type: "text/csv;charset=utf-8" }), table.id + ".csv")}>Download complete table CSV</button>
     </div>
     <label className="filters-field"><span>Result table</span><select value={table.id} onChange={event => { setTableId(event.target.value); setPage(0); setColumnPage(0); }}>
-      {tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}
+      {tables.map(item => <option key={item.id} value={item.id}>{item.title} · {diagnosticRowCount(item)} rows</option>)}
     </select></label>
     <p>{table.rows.length} rows · {table.columns.length} columns. CSV downloads include every row and column, including nested attributes as JSON.</p>
     <div className="query-table-wrap"><table className="activity-table"><caption>{table.title}</caption><thead><tr>{columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
@@ -61,6 +64,6 @@ function ResultTables({ entry, dataset, tables }: { entry: AlignmentEntry; datas
       {moves.length > 100 && <div className="query-actions"><button className="btn-ghost" disabled={!movePage} onClick={() => setMovePage(value => value - 1)}>Previous entry moves</button><span>Move page {movePage + 1} of {Math.ceil(moves.length / 100)}</span><button className="btn-ghost" disabled={(movePage + 1) * 100 >= moves.length} onClick={() => setMovePage(value => value + 1)}>Next entry moves</button></div>}
       <details><summary>Complete selected entry JSON</summary><pre>{nativeJson(trace, 2)}</pre></details>
     </details>}
-    <details><summary>Complete native result JSON</summary><pre>{alignmentJson(entry.result)}</pre></details>
+    <NativeResultDetails summary="Complete native result JSON" value={entry.result} />
   </>;
 }

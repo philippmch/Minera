@@ -3800,11 +3800,17 @@ export function isPetriUsageComparison(value: unknown): value is PetriUsageCompa
         rec.input === (kind !== "output");
     });
 }
+/** Whether each item passes `test`. Cases with the same result share it (repeated-results.ts): it is looked at once. */
+function everyOnce(items: readonly unknown[], test: (item: unknown) => boolean): boolean {
+  const passed = new Set<unknown>();
+  return items.every((item) => passed.has(item) || test(item) && Boolean(passed.add(item)));
+}
+
 export function isDfgAlignmentResult(value: unknown): value is DfgAlignmentResult {
   if (!isRecord(value) || value.family !== "DFG" || value.variant !== "CLASSIC" ||
       !Number.isSafeInteger(value.unique_variants) || (value.unique_variants as number) < 0 ||
       !Array.isArray(value.alignments) || (value.unique_variants as number) > value.alignments.length) return false;
-  return value.alignments.every((a) => {
+  return everyOnce(value.alignments, (a) => {
     if (!isRecord(a) || typeof a.computed !== "boolean") return false;
     if (!a.computed) return value.projected_dfg === undefined && value.projected_log === undefined &&
       ["cost", "internal_cost", "fitness", "best_worst_cost",
@@ -4172,7 +4178,7 @@ export function isProcessTreeAlignmentResult(value: unknown): value is ProcessTr
       !Array.isArray(value.traces)) return false;
   const d = value.diagnostics;
   if (!["visited_states", "queued_states", "traversed_arcs", "lp_solved", "traces_aligned"].every((key) => Number.isInteger(d[key]) && (d[key] as number) >= 0) || typeof d.message !== "string") return false;
-  return value.traces.every((trace) => isRecord(trace) && Array.isArray(trace.trace) &&
+  return everyOnce(value.traces, (trace) => isRecord(trace) && Array.isArray(trace.trace) &&
     trace.trace.every((activity) => typeof activity === "string") && finite(trace.cost) &&
     finite(trace.fitness) && typeof trace.completed === "boolean" && typeof trace.timed_out === "boolean" && Array.isArray(trace.moves) &&
     trace.moves.every((move) => isRecord(move) &&
@@ -4197,7 +4203,7 @@ export function isDecomposedAlignmentResult(value: unknown): value is Decomposed
   const d = value.diagnostics;
   if (!["decompositions", "components", "merges", "cache_hits", "cache_misses", "border_disagreements", "agreement_iterations", "visited_states", "queued_states", "traversed_arcs"]
     .every((key) => nonNegativeInt(d[key])) || typeof d.whole_net_fallback !== "boolean" || typeof d.note !== "string") return false;
-  return value.traces.every((trace) => isRecord(trace) && Array.isArray(trace.activities) && trace.activities.every((a) => typeof a === "string") &&
+  return everyOnce(value.traces, (trace) => isRecord(trace) && Array.isArray(trace.activities) && trace.activities.every((a) => typeof a === "string") &&
     nonNegativeInt(trace.count) && typeof trace.complete === "boolean" && typeof trace.timed_out === "boolean" && typeof trace.exhausted === "boolean" &&
     finite(trace.cost) && finite(trace.fitness) && finite(trace.best_worst_cost) &&
     ((Array.isArray(trace.moves) && trace.moves.every(validDecomposedMove)) || (Array.isArray(trace.alignment) && trace.alignment.every(validDecomposedMove))));

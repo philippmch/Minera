@@ -26,6 +26,9 @@
 namespace minera {
 namespace {
 
+ReplayFitnessResult replay_fitness_of(std::vector<TokenReplayTraceDiagnostics> results,
+                                      ReplayFitnessVariant variant);
+
 using Marking = std::vector<int>;
 struct MarkingHash { std::size_t operator()(const Marking& m) const noexcept {
   std::size_t h = 1469598103934665603ull; for (int x : m) h = (h ^ static_cast<unsigned>(x)) * 1099511628211ull; return h;
@@ -836,16 +839,17 @@ ReplayFitnessResult evaluate_replay_fitness(
       }
       rows = std::move(ordered);
     }
-    out = evaluate_replay_fitness(rows);
+    out = replay_fitness_of(std::move(rows), ReplayFitnessVariant::TOKEN_BASED);
+    const auto& kept = *out.token_result.trace_diagnostics;
     out.token_result.activity_attribute = alignment_options.activity_attribute;
     out.token_result.transition_frequencies.assign(net.transitions().size(), 0);
-    for (const auto& row : rows) {
+    for (const auto& row : kept) {
       for (const auto transition : row.activated_transitions)
         ++out.token_result.transition_frequencies.at(transition);
     }
     // Retain per-trace variant details rather than collapsing value-distinct
     // typed activities which share the same display spelling.
-    for (std::size_t i = 0; i < rows.size(); ++i) {
+    for (std::size_t i = 0; i < kept.size(); ++i) {
       auto& detail = out.token_result.variants[i];
       for (const auto& event : log.traces[trace_order ? (*trace_order)[i] : i].events) {
         const bool primary = options.activity_attribute.empty() ||
@@ -1034,6 +1038,15 @@ ReplayFitnessResult evaluate_replay_fitness(
 ReplayFitnessResult evaluate_replay_fitness(
     const std::vector<TokenReplayTraceDiagnostics>& results,
     ReplayFitnessVariant variant) {
+  return replay_fitness_of(results, variant);
+}
+
+namespace {
+
+// Round PK: `results` are kept in the answer; the caller that made them hands
+// them over (190,000 cases on an Alpha net have 1.8 GB of them).
+ReplayFitnessResult replay_fitness_of(std::vector<TokenReplayTraceDiagnostics> results,
+                                      ReplayFitnessVariant variant) {
   ReplayFitnessResult output;
   output.variant = variant;
   output.log_fitness_is_integer_zero = true;
@@ -1061,7 +1074,7 @@ ReplayFitnessResult evaluate_replay_fitness(
         VariantConformance{{}, 1, result.trace_fitness});
   }
   output.token_result.fitting_traces = output.fitting_traces;
-  output.token_result.trace_diagnostics = results;
+  output.token_result.trace_diagnostics = std::move(results);
   if (output.trace_count > 0 && output.token_result.consumed > 0 &&
       output.token_result.produced > 0) {
     output.average_trace_fitness = fitness_sum / double(output.trace_count);
@@ -1078,6 +1091,8 @@ ReplayFitnessResult evaluate_replay_fitness(
   output.token_result.fitness = output.fitness;
   return output;
 }
+
+}  // namespace
 
 ReplayFitnessResult evaluate_replay_fitness(const TokenReplayResult& results,
                                            ReplayFitnessVariant variant) {
@@ -2695,7 +2710,7 @@ CompositeEvaluationResult evaluate_composite_impl(
   generalization_options.max_rows_to_materialize =
       options.max_rows_to_materialize;
   copy_token_markings(options, generalization_options);
-  const auto fitness = evaluate_replay_fitness(
+  auto fitness = evaluate_replay_fitness(
       log, net, ReplayFitnessVariant::TOKEN_BASED, fitness_options);
   const auto precision = evaluate_precision(
       log, net, PrecisionVariant::ETCONFORMANCE_TOKEN, precision_options);
@@ -2705,7 +2720,6 @@ CompositeEvaluationResult evaluate_composite_impl(
   const auto simplicity = document
       ? evaluate_simplicity(*document, SimplicityVariant::ARC_DEGREE)
       : evaluate_simplicity(net, SimplicityVariant::ARC_DEGREE);
-  out.fitness_details = fitness;
   out.fitness = fitness.log_fitness;
   out.fitness_score = out.fitness;
   out.precision = precision.precision;
@@ -2728,6 +2742,7 @@ CompositeEvaluationResult evaluate_composite_impl(
     else if (!generalization.error.empty()) out.error = generalization.error;
     else out.error = simplicity.error;
   }
+  out.fitness_details = std::move(fitness);
   return out;
 }
 

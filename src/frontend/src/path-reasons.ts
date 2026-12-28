@@ -266,7 +266,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     /** A column by its texts, or by the ranges of its numbers. */
     const byRange = function* (level: "case" | "event", key: string, textAt: (position: number) => string | null | undefined): Slices<void> {
       yield;
-      const ranges = NOT_COMPARED.has(key) ? null : rangesOf(key, textAt);
+      const ranges = NOT_COMPARED.has(key) ? null : yield* rangesOf(key, textAt);
       if (!ranges) yield* take(level, key, () => byText(textAt));
       else if (ranges.size) yield* take(level, key, () => byText((position) => ranges.get(textAt(position) ?? "")?.label), new Map([...ranges.values()].map(({ label, value }) => [label, value])));
     };
@@ -328,11 +328,13 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
    * takes 37 minutes, its other times 45" was chance: of 95 ages one is far from the others, and whether the old take longer
    * was not asked.
    */
-  const rangesOf = (key: string, textAt: (position: number) => string | null | undefined): ReadonlyMap<string, { label: string; value: string }> | null => {
+  const rangesOf = function* (key: string, textAt: (position: number) => string | null | undefined): Slices<ReadonlyMap<string, { label: string; value: string }> | null> {
     if (NUMBERS_NAME.test(columnWords(key)) || personNamed(key) || subjectNamed(key)) return null;
     const caseOf = cases.all(), texts = new Map<string, number>();
     let before = -1, last: string | null | undefined, held = 0;
     for (let position = 0; position < caseOf.length; position++) {
+      // Round PK: 190,000 order numbers held the page for 0.6 s.
+      if (position % 16_384 === 16_383) yield;
       const text = textAt(position);
       // Once a case, unless it changes there.
       if (caseOf[position] === before && text === last) continue;
@@ -343,9 +345,12 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       texts.set(text, (count ?? 0) + 1); held++;
     }
     if (texts.size <= MOST_NUMBERS) return null;
+    yield;
     const numbers = [...texts].map(([text, count]): [number, number] => [Number(text), count]).sort((a, b) => a[0] - b[0]), whole = numbers.every(([value]) => Number.isInteger(value));
     if (whole && !amountKind(key) && (texts.size >= EVERY_CASE * held && !readsAsMeasure(key, numbers.map(([value]) => value)) || writtenAsCodes(key, [...texts.keys()].map((text) => text.trim())) || numbersOfThings(key, numbers.map(([value]) => value)))) return new Map();
+    yield;
     const bands = numberBandsOf(numbers), named = bands.map((band, at) => ({ label: bandLabel(band, whole, at === 0, at === bands.length - 1), value: `${band.min}..${band.max}` }));
+    yield;
     return new Map([...texts.keys()].map((text) => { const at = bands.findIndex(({ max }) => Number(text) <= max); return [text, named[at < 0 ? named.length - 1 : at]]; }));
   };
   let gathered = 0;

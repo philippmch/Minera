@@ -60,6 +60,8 @@ thread_local bool t_omit_analysis_overview = false;
 thread_local bool t_compact_analysis_lists = false;
 // Set while the per-case conformance lists are too (CaseResultsByReference).
 thread_local bool t_case_results_by_reference = false;
+// Set while entries that many cases share are too (RepeatedResultsByReference).
+thread_local bool t_repeated_results_by_reference = false;
 // Whether the long lists of pairs and rules are written by columns too
 // (JsonRecordList, round MP): the app asks for both at once.
 bool lists_by_columns() { return t_compact_analysis_lists && t_case_results_by_reference; }
@@ -187,6 +189,85 @@ std::string_view process_tree_alignment_move_type_name(ProcessTreeAlignmentMoveT
   return "sync";
 }
 
+// What `write(out, n)` writes for 0..count-1, each distinct text once and
+// which of them n is, in the order they first come.
+struct DistinctTexts {
+  std::vector<std::string> texts;
+  std::vector<std::size_t> of;
+};
+
+template <class Write>
+DistinctTexts distinct_texts(std::size_t count, Write&& write) {
+  // Round NB: the results are written in parts side by side (110,000 cases'
+  // Declare results took 0.35 s on one thread, the last section of the
+  // answer to be ready), each part listing its own distinct ones; the parts
+  // are then joined in case order, so the list is the one pass' list.
+  DistinctTexts all;
+  all.of.resize(count);
+  struct Part {
+    std::size_t begin = 0, end = 0;
+    std::vector<std::string> results;
+  };
+  std::vector<Part> parts;
+  std::mutex parts_mutex;
+  detail::in_parallel_parts(count, 10'000, [&](std::size_t begin, std::size_t end) {
+    Part part{begin, end, {}};
+    std::unordered_map<std::string, std::size_t> positions;
+    std::ostringstream text;
+    for (std::size_t n = begin; n < end; ++n) {
+      text.str({});
+      write(text, n);
+      const auto [it, inserted] = positions.emplace(std::move(text).str(), part.results.size());
+      if (inserted) part.results.push_back(it->first);
+      all.of[n] = it->second;
+    }
+    const std::lock_guard<std::mutex> lock(parts_mutex);
+    parts.push_back(std::move(part));
+  });
+  std::sort(parts.begin(), parts.end(), [](const Part& left, const Part& right) { return left.begin < right.begin; });
+  std::unordered_map<std::string_view, std::size_t> positions;
+  std::vector<std::string*> results;
+  for (auto& part : parts) {
+    std::vector<std::size_t> joined(part.results.size());
+    for (std::size_t k = 0; k < part.results.size(); ++k) {
+      const auto [it, inserted] = positions.emplace(part.results[k], results.size());
+      if (inserted) results.push_back(&part.results[k]);
+      joined[k] = it->second;
+    }
+    for (std::size_t n = part.begin; n < part.end; ++n) all.of[n] = joined[all.of[n]];
+  }
+  all.texts.reserve(results.size());
+  for (auto* text : results) all.texts.push_back(std::move(*text));
+  return all;
+}
+
+void write_numbers(std::ostream& out, const std::vector<std::size_t>& numbers) {
+  out << '[';
+  for (std::size_t n = 0; n < numbers.size(); ++n) out << (n != 0 ? ", " : "") << numbers[n];
+  out << ']';
+}
+
+// The list whose entry n `write(out, n)` writes: written out, or while
+// RepeatedResultsByReference lives each distinct entry once.
+template <class Write>
+void write_repeated(std::ostream& out, std::size_t count, std::string_view comma, Write&& write) {
+  if (!t_repeated_results_by_reference) {
+    out << '[';
+    for (std::size_t n = 0; n < count; ++n) {
+      if (n != 0) out << comma;
+      write(out, n);
+    }
+    out << ']';
+    return;
+  }
+  const auto found = distinct_texts(count, write);
+  out << "{\"results\": [";
+  for (std::size_t k = 0; k < found.texts.size(); ++k) out << (k != 0 ? ", " : "") << found.texts[k];
+  out << "], \"of_case\": ";
+  write_numbers(out, found.of);
+  out << '}';
+}
+
 void write_process_tree_alignment(std::ostream& out,
                                   const ProcessTreeAlignmentResult& result) {
   out << "{\"family\": \"PROCESS_TREE\", \"variant\": ";
@@ -206,10 +287,9 @@ void write_process_tree_alignment(std::ostream& out,
       << ", \"traces_aligned\": " << result.diagnostics.traces_aligned
       << ", \"message\": ";
   write_json_string(out, result.diagnostics.message);
-  out << "}, \"traces\": [";
-  for (std::size_t i = 0; i < result.traces.size(); ++i) {
+  out << "}, \"traces\": ";
+  write_repeated(out, result.traces.size(), ", ", [&](std::ostream& out, std::size_t i) {
     const auto& trace = result.traces[i];
-    if (i != 0) out << ", ";
     out << "{\"trace\": [";
     for (std::size_t j = 0; j < trace.trace.size(); ++j) {
       if (j != 0) out << ", ";
@@ -234,8 +314,8 @@ void write_process_tree_alignment(std::ostream& out,
       out << '}';
     }
     out << "]}";
-  }
-  out << "]}";
+  });
+  out << '}';
 }
 
 void write_powl_node(std::ostream& out, const PowlNode& node,
@@ -397,59 +477,24 @@ void write_log_skeleton_result(std::ostream& out, const LogSkeletonConformance& 
 template <class WriteResult>
 void write_case_results_by_reference(std::ostream& out, std::size_t count, bool declare,
                                      WriteResult&& result) {
-  // Round NB: the results are written in parts side by side (110,000 cases'
-  // Declare results took 0.35 s on one thread, the last section of the
-  // answer to be ready), each part listing its own distinct ones; the parts
-  // are then joined in case order, so the list is the one pass' list.
-  std::vector<std::size_t> traces(count), of_case(count);
+  std::vector<std::size_t> traces(count);
   bool in_order = true;
   for (std::size_t n = 0; n < count; ++n) {
     traces[n] = constraint_list_trace(n, count, declare);
     in_order = in_order && traces[n] == n;
   }
-  struct Part {
-    std::size_t begin = 0, end = 0;
-    std::vector<std::string> results;
-  };
-  std::vector<Part> parts;
-  std::mutex parts_mutex;
-  detail::in_parallel_parts(count, 10'000, [&](std::size_t begin, std::size_t end) {
-    Part part{begin, end, {}};
-    std::unordered_map<std::string, std::size_t> positions;
-    std::ostringstream text;
-    for (std::size_t n = begin; n < end; ++n) {
-      text.str({});
-      result(text, traces[n]);
-      const auto [it, inserted] = positions.emplace(std::move(text).str(), part.results.size());
-      if (inserted) part.results.push_back(it->first);
-      of_case[n] = it->second;
-    }
-    const std::lock_guard<std::mutex> lock(parts_mutex);
-    parts.push_back(std::move(part));
-  });
-  std::sort(parts.begin(), parts.end(), [](const Part& left, const Part& right) { return left.begin < right.begin; });
-  std::unordered_map<std::string_view, std::size_t> positions;
-  std::vector<const std::string*> results;
-  for (const auto& part : parts) {
-    std::vector<std::size_t> joined(part.results.size());
-    for (std::size_t k = 0; k < part.results.size(); ++k) {
-      const auto [it, inserted] = positions.emplace(part.results[k], results.size());
-      if (inserted) results.push_back(&part.results[k]);
-      joined[k] = it->second;
-    }
-    for (std::size_t n = part.begin; n < part.end; ++n) of_case[n] = joined[of_case[n]];
-  }
+  const auto found = distinct_texts(count, [&](std::ostream& text, std::size_t n) { result(text, traces[n]); });
   out << '{';
   if (!in_order) {
-    out << "\"order\": [";
-    for (std::size_t n = 0; n < count; ++n) out << (n != 0 ? ", " : "") << traces[n];
-    out << "], ";
+    out << "\"order\": ";
+    write_numbers(out, traces);
+    out << ", ";
   }
   out << "\"results\": [";
-  for (std::size_t k = 0; k < results.size(); ++k) out << (k != 0 ? ", {" : "{") << *results[k] << '}';
-  out << "], \"of_case\": [";
-  for (std::size_t n = 0; n < count; ++n) out << (n != 0 ? ", " : "") << of_case[n];
-  out << "]}";
+  for (std::size_t k = 0; k < found.texts.size(); ++k) out << (k != 0 ? ", {" : "{") << found.texts[k] << '}';
+  out << "], \"of_case\": ";
+  write_numbers(out, found.of);
+  out << '}';
 }
 
 void write_log_skeleton_conformance(
@@ -1823,17 +1868,22 @@ void write_token_replay_marking_domain(std::ostream& out,
   out << "]}";
 }
 
+// Without its case (`with_case` false) the entry of any case that replays alike.
 void write_token_replay_trace(std::ostream& out,
-                              const TokenReplayTraceDiagnostics& trace) {
+                              const TokenReplayTraceDiagnostics& trace, bool with_case = true) {
   if (!trace.reached_marking_keys.empty() &&
       trace.reached_marking_keys.size() != trace.reached_marking.size())
     throw std::invalid_argument("reached marking key count must match marking size");
   if (trace.marking_domain && trace.marking_domain->places.size() != trace.reached_marking.size())
     throw std::invalid_argument("reached marking domain must match marking size");
   const auto previous_precision = out.precision(std::numeric_limits<double>::max_digits10);
-  out << "{\"trace_index\": " << trace.trace_index << ", \"case_id\": ";
-  write_json_string(out, trace.case_id);
-  out << ", \"trace_is_fit\": " << (trace.trace_is_fit ? "true" : "false")
+  out << '{';
+  if (with_case) {
+    out << "\"trace_index\": " << trace.trace_index << ", \"case_id\": ";
+    write_json_string(out, trace.case_id);
+    out << ", ";
+  }
+  out << "\"trace_is_fit\": " << (trace.trace_is_fit ? "true" : "false")
       << ", \"trace_fitness\": " << trace.trace_fitness
       << ", \"produced\": " << trace.produced
       << ", \"consumed\": " << trace.consumed
@@ -2076,26 +2126,28 @@ void write_conformance(std::ostream& out,
   write_json_string(out, conformance.activity_attribute.empty()
                              ? "concept:name"
                              : conformance.activity_attribute);
-  out << ", \"variants\": [";
+  out << ", \"variants\": ";
   const auto& variants = conformance.variants;
-  std::vector<std::size_t> ids;
-  for (std::size_t i = 0; i < variants.size(); ++i) {
+  // Asked here, not in the lambda: it may run on helper threads.
+  const auto* const variant_positions = t_variant_positions;
+  const bool omit_traces = t_omit_analysis_traces;
+  write_repeated(out, variants.size(), ", ", [&](std::ostream& out, std::size_t i) {
     // A path the answer's "variants" list holds is named by its position
     // there (CompactAnalysisLists).
-    if (t_variant_positions != nullptr && variants[i].null_activity_indices.empty()) {
-      ids.clear();
+    if (variant_positions != nullptr && variants[i].null_activity_indices.empty()) {
+      std::vector<std::size_t> ids;
       for (const auto& activity : variants[i].activities) {
         const auto id = graph.activity_id(activity);
         if (!id) break;
         ids.push_back(*id);
       }
-      const auto found = ids.size() == variants[i].activities.size() ? t_variant_positions->find(ids)
-                                                                      : t_variant_positions->end();
-      if (found != t_variant_positions->end()) {
+      const auto found = ids.size() == variants[i].activities.size() ? variant_positions->find(ids)
+                                                                      : variant_positions->end();
+      if (found != variant_positions->end()) {
         out << "{\"variant\": " << found->second << ", \"count\": " << variants[i].count << ", \"fitness\": ";
         write_finite_or_null(out, variants[i].fitness);
-        out << '}' << (i + 1 < variants.size() ? ", " : "");
-        continue;
+        out << '}';
+        return;
       }
     }
     out << "{\"activities\": [";
@@ -2114,7 +2166,7 @@ void write_conformance(std::ostream& out,
     // id names it already (the app reads the id's name then): on BPIC 2019
     // the four models' replays repeated 11,973 paths as text, 45 MB of a
     // 68 MB answer (round LG). The complete answer keeps them.
-    bool names_needed = !t_omit_analysis_traces || !variants[i].null_activity_indices.empty();
+    bool names_needed = !omit_traces || !variants[i].null_activity_indices.empty();
     for (std::size_t j = 0; !names_needed && j < variants[i].activities.size(); ++j)
       names_needed = !graph.activity_id(variants[i].activities[j]);
     if (names_needed) {
@@ -2135,17 +2187,36 @@ void write_conformance(std::ostream& out,
     }
     out << ", \"count\": " << variants[i].count << ", \"fitness\": ";
     write_finite_or_null(out, variants[i].fitness);
-    out << '}' << (i + 1 < variants.size() ? ", " : "");
-  }
-  out << ']';
+    out << '}';
+  });
   if (conformance.trace_diagnostics) {
-    out << ", \"trace_diagnostics\": [";
+    out << ", \"trace_diagnostics\": ";
     const auto& traces = *conformance.trace_diagnostics;
-    for (std::size_t i = 0; i < traces.size(); ++i) {
-      if (i) out << ", ";
-      write_token_replay_trace(out, traces[i]);
+    if (t_repeated_results_by_reference) {
+      out << "{\"case_ids\": [";
+      bool counted = true;
+      std::vector<std::size_t> indices;
+      indices.reserve(traces.size());
+      for (std::size_t i = 0; i < traces.size(); ++i) {
+        if (i) out << ", ";
+        write_json_string(out, traces[i].case_id);
+        indices.push_back(traces[i].trace_index);
+        counted = counted && traces[i].trace_index == i;
+      }
+      out << "], ";
+      if (!counted) {
+        out << "\"trace_indices\": ";
+        write_numbers(out, indices);
+        out << ", ";
+      }
+      out << "\"entries\": ";
     }
-    out << ']';
+    // Asked here, not in the lambda: it may run on helper threads.
+    const bool with_case = !t_repeated_results_by_reference;
+    write_repeated(out, traces.size(), ", ", [&](std::ostream& text, std::size_t i) {
+      write_token_replay_trace(text, traces[i], with_case);
+    });
+    if (!with_case) out << '}';
   }
   if (conformance.duration_diagnostics) {
     out << ", \"duration_diagnostics\": ";
@@ -4933,6 +5004,15 @@ CaseResultsByReference::~CaseResultsByReference() {
   t_case_results_by_reference = previous_;
 }
 
+RepeatedResultsByReference::RepeatedResultsByReference(bool by_reference)
+    : previous_(t_repeated_results_by_reference) {
+  t_repeated_results_by_reference = previous_ || by_reference;
+}
+
+RepeatedResultsByReference::~RepeatedResultsByReference() {
+  t_repeated_results_by_reference = previous_;
+}
+
 AnalysisBatchFrameReferences::AnalysisBatchFrameReferences(bool frame)
     : previous_(t_batch_frame_references) {
   t_batch_frame_references = previous_ || frame;
@@ -6449,9 +6529,9 @@ std::string decomposed_alignment_json(const DecomposedAlignmentResult& result) {
       << ",\"fitness\":";
   write_round_trip_double(out, result.fitness);
   out << ",\"best_worst_cost\":" << result.best_worst_cost << ",\"trace_count\":" << result.trace_count << ",\"total_cost\":" << result.total_cost
-      << ",\"diagnostics\":{\"decompositions\":" << result.diagnostics.decompositions << ",\"components\":" << result.diagnostics.components << ",\"merges\":" << result.diagnostics.merges << ",\"cache_hits\":" << result.diagnostics.cache_hits << ",\"cache_misses\":" << result.diagnostics.cache_misses << ",\"border_disagreements\":" << result.diagnostics.border_disagreements << ",\"agreement_iterations\":" << result.diagnostics.agreement_iterations << ",\"visited_states\":" << result.diagnostics.visited_states << ",\"queued_states\":" << result.diagnostics.queued_states << ",\"traversed_arcs\":" << result.diagnostics.traversed_arcs << ",\"whole_net_fallback\":" << (result.diagnostics.whole_net_fallback?"true":"false") << ",\"note\":"; write_json_string(out,result.diagnostics.note); out << "},\"traces\":[";
-  for (std::size_t i=0;i<result.traces.size();++i) { if(i) out<<','; const auto& t=result.traces[i]; out<<"{\"activities\":["; for(std::size_t j=0;j<t.activities.size();++j){if(j)out<<',';write_json_string(out,t.activities[j]);} out<<"],\"count\":"<<t.count<<",\"complete\":"<<(t.complete?"true":"false")<<",\"timed_out\":"<<(t.timed_out?"true":"false")<<",\"exhausted\":"<<(t.exhausted?"true":"false")<<",\"cost\":"<<t.cost<<",\"fitness\":"; write_round_trip_double(out,t.fitness); out<<",\"best_worst_cost\":"<<t.best_worst_cost<<",\"moves\":["; for(std::size_t j=0;j<t.alignment.size();++j){if(j)out<<',';const auto&m=t.alignment[j];out<<"{\"log\":";if(m.log)write_json_string(out,*m.log);else out<<"null";out<<",\"model\":";if(m.model)write_json_string(out,*m.model);else out<<"null";out<<",\"transition\":"<<(m.transition==static_cast<std::size_t>(-1)?-1:static_cast<long long>(m.transition))<<"}";} out<<"]}"; }
-  out << "]}"; return out.str();
+      << ",\"diagnostics\":{\"decompositions\":" << result.diagnostics.decompositions << ",\"components\":" << result.diagnostics.components << ",\"merges\":" << result.diagnostics.merges << ",\"cache_hits\":" << result.diagnostics.cache_hits << ",\"cache_misses\":" << result.diagnostics.cache_misses << ",\"border_disagreements\":" << result.diagnostics.border_disagreements << ",\"agreement_iterations\":" << result.diagnostics.agreement_iterations << ",\"visited_states\":" << result.diagnostics.visited_states << ",\"queued_states\":" << result.diagnostics.queued_states << ",\"traversed_arcs\":" << result.diagnostics.traversed_arcs << ",\"whole_net_fallback\":" << (result.diagnostics.whole_net_fallback?"true":"false") << ",\"note\":"; write_json_string(out,result.diagnostics.note); out << "},\"traces\":";
+  write_repeated(out, result.traces.size(), ",", [&](std::ostream& out, std::size_t i) { const auto& t=result.traces[i]; out<<"{\"activities\":["; for(std::size_t j=0;j<t.activities.size();++j){if(j)out<<',';write_json_string(out,t.activities[j]);} out<<"],\"count\":"<<t.count<<",\"complete\":"<<(t.complete?"true":"false")<<",\"timed_out\":"<<(t.timed_out?"true":"false")<<",\"exhausted\":"<<(t.exhausted?"true":"false")<<",\"cost\":"<<t.cost<<",\"fitness\":"; write_round_trip_double(out,t.fitness); out<<",\"best_worst_cost\":"<<t.best_worst_cost<<",\"moves\":["; for(std::size_t j=0;j<t.alignment.size();++j){if(j)out<<',';const auto&m=t.alignment[j];out<<"{\"log\":";if(m.log)write_json_string(out,*m.log);else out<<"null";out<<",\"model\":";if(m.model)write_json_string(out,*m.model);else out<<"null";out<<",\"transition\":"<<(m.transition==static_cast<std::size_t>(-1)?-1:static_cast<long long>(m.transition))<<"}";} out<<"]}"; });
+  out << '}'; return out.str();
 }
 
 std::string petri_anti_alignment_json(const PetriAntiAlignmentResult& result) {
@@ -7062,15 +7142,14 @@ std::string dfg_alignment_json(const DfgAlignmentLogResult& result,
     throw std::invalid_argument("DFG alignment unique variants exceed trace count");
   std::ostringstream out;
   out << "{\"family\": \"DFG\", \"variant\": \"CLASSIC\", \"unique_variants\": "
-      << result.unique_variants << ", \"alignments\": [";
-  for (std::size_t i = 0; i < result.alignments.size(); ++i) {
+      << result.unique_variants << ", \"alignments\": ";
+  write_repeated(out, result.alignments.size(), ",", [&](std::ostream& out, std::size_t i) {
     const auto& a = result.alignments[i];
     if (!a.computed) {
       if (projection != nullptr || projected_log != nullptr)
         throw std::invalid_argument("DFG projection requires computed alignments");
       out << "{\"computed\": false}";
-      if (i + 1 < result.alignments.size()) out << ',';
-      continue;
+      return;
     }
     if (!std::isfinite(a.cost) || a.cost < 0 ||
         !std::isfinite(a.internal_cost) || a.internal_cost < 0 ||
@@ -7091,9 +7170,7 @@ std::string dfg_alignment_json(const DfgAlignmentLogResult& result,
       if (j + 1 < a.alignment.size()) out << ',';
     }
     out << "]}";
-    if (i + 1 < result.alignments.size()) out << ',';
-  }
-  out << ']';
+  });
   if (projection != nullptr) {
     out << ", \"projected_dfg\": {\"edges\": [";
     std::size_t n = 0;

@@ -22,7 +22,9 @@ namespace minera {
 namespace {
 
 constexpr std::size_t kMaxPermutations = 1'000'000;
-constexpr long double kMaxPermutationWork = 200'000'000.0L;
+// Round PK: ten times as much as before (the work stops with its request):
+// the default options on 190,000 cases were refused.
+constexpr long double kMaxPermutationWork = 2'000'000'000.0L;
 constexpr long double kMaxMaterializedTraceCopies = 2'000'000.0L;
 constexpr long double kMaxCumulativeEventCopies = 20'000'000.0L;
 

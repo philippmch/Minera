@@ -23,11 +23,15 @@
 #include "minera/activity_alias.hpp"
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "minera/dataframe_columns.hpp"
@@ -53,7 +57,10 @@ struct KeyedReplayCell {
 // The replay's variants (traces grouped by their tuples of cells) sorted by
 // (number of traces, tuple), descending, as Python sorts them: raises the
 // first comparison's TypeError between cells that do not order.
-inline void check_keyed_replay_variant_sort(const std::vector<std::vector<KeyedReplayCell>>& traces) {
+// `variants` are the distinct tuples in the order they first come, `counts`
+// their traces.
+inline void check_keyed_replay_variant_order(const std::vector<std::vector<const KeyedReplayCell*>>& variants,
+                                             const std::vector<std::size_t>& counts) {
   using Cell = KeyedReplayCell;
   using Gap = KeyedReplayCell::Gap;
   const auto type_of = [](const Cell& cell) -> std::string {
@@ -63,19 +70,6 @@ inline void check_keyed_replay_variant_sort(const std::vector<std::vector<KeyedR
     if (cell.gap == Gap::kNull) return "NoneType";
     return python::type_name(cell.value);
   };
-  std::vector<const std::vector<Cell>*> variants;
-  std::vector<std::size_t> counts;
-  std::map<std::vector<std::string>, std::size_t> index;
-  for (const auto& tuple : traces) {
-    std::vector<std::string> identity;
-    for (const auto& cell : tuple) identity.push_back(cell.identity);
-    const auto [it, added] = index.emplace(std::move(identity), variants.size());
-    if (added) {
-      variants.push_back(&tuple);
-      counts.push_back(0);
-    }
-    ++counts[it->second];
-  }
   const auto unorderable = [&](const Cell& a, const Cell& b) {
     throw std::invalid_argument("TypeError: '<' not supported between instances of '" + type_of(a) + "' and '" +
                                 type_of(b) + "'");
@@ -103,14 +97,59 @@ inline void check_keyed_replay_variant_sort(const std::vector<std::vector<KeyedR
   for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
   python::sort_reverse(order, [&](std::size_t a, std::size_t b) {
     if (counts[a] != counts[b]) return counts[a] < counts[b];
-    const auto& x = *variants[a];
-    const auto& y = *variants[b];
+    const auto& x = variants[a];
+    const auto& y = variants[b];
     for (std::size_t i = 0; i < x.size() && i < y.size(); ++i) {
-      if (x[i].identity == y[i].identity) continue;
-      return less(x[i], y[i]);
+      if (x[i]->identity == y[i]->identity) continue;
+      return less(*x[i], *y[i]);
     }
     return x.size() < y.size();
   });
+}
+
+inline void check_keyed_replay_variant_sort(const std::vector<std::vector<KeyedReplayCell>>& traces) {
+  std::vector<std::vector<const KeyedReplayCell*>> variants;
+  std::vector<std::size_t> counts;
+  std::map<std::vector<std::string>, std::size_t> index;
+  for (const auto& tuple : traces) {
+    std::vector<std::string> identity;
+    for (const auto& cell : tuple) identity.push_back(cell.identity);
+    const auto [it, added] = index.emplace(std::move(identity), variants.size());
+    if (added) {
+      auto& variant = variants.emplace_back();
+      for (const auto& cell : tuple) variant.push_back(&cell);
+      counts.push_back(0);
+    }
+    ++counts[it->second];
+  }
+  check_keyed_replay_variant_order(variants, counts);
+}
+
+// The same of traces that name their cells by position in `cells` (round PK:
+// a cell of its own for each of 1.4 million events took 0.7 GB, three times).
+inline void check_keyed_replay_variant_sort(const std::vector<KeyedReplayCell>& cells,
+                                            const std::vector<std::vector<std::uint32_t>>& traces) {
+  std::unordered_map<std::string_view, std::uint32_t> numbers;
+  std::vector<std::uint32_t> identity;
+  identity.reserve(cells.size());
+  for (const auto& cell : cells)
+    identity.push_back(numbers.emplace(cell.identity, static_cast<std::uint32_t>(numbers.size())).first->second);
+  std::vector<std::vector<const KeyedReplayCell*>> variants;
+  std::vector<std::size_t> counts;
+  std::map<std::vector<std::uint32_t>, std::size_t> index;
+  for (const auto& tuple : traces) {
+    std::vector<std::uint32_t> equal;
+    equal.reserve(tuple.size());
+    for (const auto id : tuple) equal.push_back(identity[id]);
+    const auto [it, added] = index.emplace(std::move(equal), variants.size());
+    if (added) {
+      auto& variant = variants.emplace_back();
+      for (const auto id : tuple) variant.push_back(&cells[id]);
+      counts.push_back(0);
+    }
+    ++counts[it->second];
+  }
+  check_keyed_replay_variant_order(variants, counts);
 }
 
 // The log to replay with "concept:name" in place of `key` (nullopt when the
@@ -123,7 +162,7 @@ inline void check_keyed_replay_variant_sort(const std::vector<std::vector<KeyedR
 inline void check_csv_keyed_heuristic_transitions(const EventLog& log, const FrameKeyedActivities& keyed,
                                                   const std::string& key, const HeuristicsNet& heuristics,
                                                   const PetriNet& net) {
-  const auto frame = dataframe_frame_event_log(log);
+  const auto frame = dataframe_frame_event_log(log, std::set<std::string>{key});
   const auto column = frame_column_type(frame, key);
   const bool text_column = column && (*column == DataFrameColumnType::kString || *column == DataFrameColumnType::kObject);
   if (keyed.any_missing && text_column) {
@@ -152,7 +191,7 @@ inline std::optional<EventLog> csv_log_keyed_replay_log(const EventLog& log, con
   auto keyed = frame_keyed_activities(log, key);
   if (!keyed) return std::nullopt;
   distinct_float_gap_labels(*keyed);
-  const auto frame = dataframe_frame_event_log(log);
+  const auto frame = dataframe_frame_event_log(log, std::set<std::string>{key});
   if (frame.traces.size() != log.traces.size()) return std::nullopt;
   const auto column = frame_column_type(frame, key);
   if (heuristics && net) check_csv_keyed_heuristic_transitions(log, *keyed, key, *heuristics, *net);
@@ -210,7 +249,9 @@ inline std::optional<FrameKeyedActivities> csv_log_keyed_replay_in(const EventLo
   if (!log.dataframe_columns || !log.dataframe_columns->csv_text) return std::nullopt;
   const auto standard = [](const std::string& k) { return k.empty() || k == "concept:name" || activity_alias_key(k); };
   if (standard(replay_key) && standard(model_key)) return std::nullopt;
-  const auto frame = dataframe_frame_event_log(log);
+  // Only the two keys' columns are read (round PK: the frame of 15 columns and
+  // 1.4 million events took more than the log).
+  auto frame = dataframe_frame_event_log(log, std::set<std::string>{replay_key, model_key});
   if (frame.traces.size() != log.traces.size()) return std::nullopt;
   // One cell's identity (equal objects alike) and printed text.
   struct Cell {
@@ -218,13 +259,34 @@ inline std::optional<FrameKeyedActivities> csv_log_keyed_replay_in(const EventLo
     bool gap = false;
     python::Scalar value;
   };
-  const auto cells_of = [&](const std::string& key, CsvFlatShape flat) -> std::optional<std::vector<std::vector<Cell>>> {
-    std::vector<std::vector<Cell>> out(frame.traces.size());
+  // Each different cell once, and which of them each event holds.
+  struct Cells {
+    std::vector<Cell> cells;
+    std::vector<std::vector<std::uint32_t>> of;
+  };
+  const auto cells_of = [&](const std::string& key, CsvFlatShape flat) -> std::optional<Cells> {
+    Cells out;
+    out.of.resize(frame.traces.size());
+    std::unordered_map<std::string, std::uint32_t> numbers;
+    std::string known;
+    const auto keep = [&](std::size_t t, Cell&& cell) {
+      known = cell.identity;
+      for (const auto* part : {&cell.shown, &cell.type}) {
+        known += '\0';
+        known += std::to_string(part->size());
+        known += '\0';
+        known += *part;
+      }
+      const auto [it, added] = numbers.emplace(known, static_cast<std::uint32_t>(out.cells.size()));
+      if (added) out.cells.push_back(std::move(cell));
+      out.of[t].push_back(it->second);
+    };
     const auto column = standard(key) ? std::optional<DataFrameColumnType>(DataFrameColumnType::kString)
                                       : frame_column_type(frame, key);
     if (!column) return std::nullopt;
     for (std::size_t t = 0; t < frame.traces.size(); ++t) {
       if (frame.traces[t].events.size() != log.traces[t].events.size()) return std::nullopt;
+      out.of[t].reserve(frame.traces[t].events.size());
       for (std::size_t e = 0; e < frame.traces[t].events.size(); ++e) {
         Cell cell;
         if (standard(key)) {
@@ -238,7 +300,7 @@ inline std::optional<FrameKeyedActivities> csv_log_keyed_replay_in(const EventLo
           cell.type = "NoneType";
           cell.shown = "None";
           cell.identity = "None";
-          out[t].push_back(std::move(cell));
+          keep(t, std::move(cell));
           continue;
         } else {
           cell.gap = true;
@@ -249,7 +311,7 @@ inline std::optional<FrameKeyedActivities> csv_log_keyed_replay_in(const EventLo
               : *column == DataFrameColumnType::kFloat64
                   ? (flat == CsvFlatShape::kLog ? "" : "flat#") + key + "#nan#" + std::to_string(t) + ":" + std::to_string(e)
               : "nan";
-          out[t].push_back(std::move(cell));
+          keep(t, std::move(cell));
           continue;
         }
         // The Polars copy holds an object column's cells as their str().
@@ -261,7 +323,7 @@ inline std::optional<FrameKeyedActivities> csv_log_keyed_replay_in(const EventLo
         if (cell.value.kind != python::Scalar::Kind::kText)
           cell.type = flat == CsvFlatShape::kPolars && cell.value.kind == python::Scalar::Kind::kDate
               ? "datetime.datetime" : python::type_name(cell.value);
-        out[t].push_back(std::move(cell));
+        keep(t, std::move(cell));
       }
     }
     return out;
@@ -269,60 +331,81 @@ inline std::optional<FrameKeyedActivities> csv_log_keyed_replay_in(const EventLo
   const auto model = cells_of(model_key, CsvFlatShape::kLog);
   const auto replay = cells_of(replay_key, shape);
   if (!model || !replay) return std::nullopt;
-  // The model's labels as its miner names them.
-  std::optional<FrameKeyedActivities> model_keyed;
-  if (!standard(model_key)) {
-    model_keyed = frame_keyed_activities(log, model_key);
-    if (!model_keyed) return std::nullopt;
-    distinct_float_gap_labels(*model_keyed);
-  }
+  frame = EventLog{};
   std::map<std::string, std::string> label_of;
   std::set<std::string> labels;
-  for (std::size_t t = 0; t < model->size(); ++t)
-    for (std::size_t e = 0; e < (*model)[t].size(); ++e) {
-      const auto& label = model_keyed ? model_keyed->log.traces[t].events[e].activity : (*model)[t][e].shown;
-      label_of.emplace((*model)[t][e].identity, label);
-      labels.insert(label);
+  if (standard(model_key)) {
+    for (const auto& cell : model->cells) {
+      label_of.emplace(cell.identity, cell.shown);
+      labels.insert(cell.shown);
     }
+  } else {
+    // The model's labels as its miner names them: one for each cell.
+    auto model_keyed = frame_keyed_activities(log, model_key);
+    if (!model_keyed) return std::nullopt;
+    distinct_float_gap_labels(*model_keyed);
+    std::vector<bool> named(model->cells.size(), false);
+    std::vector<std::string> name(model->cells.size());
+    for (std::size_t t = 0; t < model->of.size(); ++t)
+      for (std::size_t e = 0; e < model->of[t].size(); ++e) {
+        const auto id = model->of[t][e];
+        const auto& label = model_keyed->log.traces[t].events[e].activity;
+        if (named[id] && name[id] == label) continue;
+        named[id] = true;
+        name[id] = label;
+        label_of.emplace(model->cells[id].identity, label);
+        labels.insert(label);
+      }
+  }
   FrameKeyedActivities out;
   out.log = log;
   out.types.resize(log.traces.size());
   out.missing.resize(log.traces.size());
   std::map<std::string, std::string> fresh;
-  std::vector<std::vector<KeyedReplayCell>> sorted_cells(log.traces.size());
-  for (std::size_t t = 0; t < replay->size(); ++t)
-    for (std::size_t e = 0; e < (*replay)[t].size(); ++e) {
-      const auto& cell = (*replay)[t][e];
-      std::string label;
-      if (const auto found = label_of.find(cell.identity); found != label_of.end()) {
-        label = found->second;
-      } else if (const auto made = fresh.find(cell.identity); made != fresh.end()) {
-        label = made->second;
-      } else {
-        label = cell.shown;
-        while (labels.contains(label)) label += '\x1f';
-        labels.insert(label);
-        fresh.emplace(cell.identity, label);
+  // A replayed cell's label, found where it first comes.
+  std::vector<std::optional<std::string>> label(replay->cells.size());
+  for (std::size_t t = 0; t < replay->of.size(); ++t) {
+    out.types[t].reserve(replay->of[t].size());
+    for (std::size_t e = 0; e < replay->of[t].size(); ++e) {
+      const auto id = replay->of[t][e];
+      const auto& cell = replay->cells[id];
+      if (!label[id]) {
+        if (const auto found = label_of.find(cell.identity); found != label_of.end()) {
+          label[id] = found->second;
+        } else if (const auto made = fresh.find(cell.identity); made != fresh.end()) {
+          label[id] = made->second;
+        } else {
+          label[id] = cell.shown;
+          while (labels.contains(*label[id])) *label[id] += '\x1f';
+          labels.insert(*label[id]);
+          fresh.emplace(cell.identity, *label[id]);
+        }
       }
       auto& event = out.log.traces[t].events[e];
-      event.activity = label;
+      event.activity = *label[id];
       event.activity_state = FirstClassAttributeState::kPresent;
       event.activity_source_key.clear();
       event.activity_attribute.reset();
       out.types[t].push_back(cell.type);
       out.missing[t].push_back(cell.gap);
       out.any_missing = out.any_missing || cell.gap;
-      KeyedReplayCell sorted;
-      if (cell.gap) {
-        sorted.gap = cell.type == "NaTType" ? KeyedReplayCell::Gap::kNaT
-            : cell.type == "NoneType" ? KeyedReplayCell::Gap::kNull : KeyedReplayCell::Gap::kNaN;
-      } else {
-        sorted.value = cell.value;
-        if (cell.type == "datetime.datetime") sorted.type = cell.type;
-      }
-      sorted.identity = cell.identity;
-      sorted_cells[t].push_back(std::move(sorted));
     }
+  }
+  std::vector<KeyedReplayCell> cells;
+  cells.reserve(replay->cells.size());
+  for (const auto& cell : replay->cells) {
+    KeyedReplayCell sorted;
+    if (cell.gap) {
+      sorted.gap = cell.type == "NaTType" ? KeyedReplayCell::Gap::kNaT
+          : cell.type == "NoneType" ? KeyedReplayCell::Gap::kNull : KeyedReplayCell::Gap::kNaN;
+    } else {
+      sorted.value = cell.value;
+      if (cell.type == "datetime.datetime") sorted.type = cell.type;
+    }
+    sorted.identity = cell.identity;
+    cells.push_back(std::move(sorted));
+  }
+  auto sorted_cells = replay->of;
   if (shape == CsvFlatShape::kPandas) {
     // groupby(case) lists the cases in sorted order (format_dataframe's str
     // case ids, by code point).
@@ -332,7 +415,7 @@ inline std::optional<FrameKeyedActivities> csv_log_keyed_replay_in(const EventLo
       return log.traces[a].case_id < log.traces[b].case_id;
     });
     FrameKeyedActivities sorted_out = out;
-    std::vector<std::vector<KeyedReplayCell>> sorted_tuples(order.size());
+    std::vector<std::vector<std::uint32_t>> sorted_tuples(order.size());
     for (std::size_t i = 0; i < order.size(); ++i) {
       sorted_out.log.traces[i] = out.log.traces[order[i]];
       sorted_out.types[i] = out.types[order[i]];
@@ -342,7 +425,7 @@ inline std::optional<FrameKeyedActivities> csv_log_keyed_replay_in(const EventLo
     out = std::move(sorted_out);
     sorted_cells = std::move(sorted_tuples);
   }
-  if (sort_variants) check_keyed_replay_variant_sort(sorted_cells);
+  if (sort_variants) check_keyed_replay_variant_sort(cells, sorted_cells);
   return out;
 }
 

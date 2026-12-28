@@ -267,6 +267,7 @@ import {
 import { nativeJson } from "./native-json";
 import { readAlignmentResponse } from "./alignment-inspection";
 import { nativeResponseFailure, readNativeResponse } from "./native-response";
+import { expandRepeatedResults, repeatedResultsFetch } from "./repeated-results";
 import { importedModelFetch, importedModelIdOf, setImportedModelId } from "./imported-model-binding";
 import {cancelMiningRequest, isActiveSourceMining, miningSourceFields, miningSourceHash, type ActiveDatasetResult, type MiningInputOptions} from "./active-mining-source";
 import {markLiveTraces} from "./mine-traces";
@@ -2470,9 +2471,10 @@ export async function alignDfg(options: DfgAlignmentOptions = {}): Promise<DfgAl
   const query = dfgAlignmentQuery(options);
   const path = `/api/align-dfg${query ? `?${query}` : ""}`;
   let response: Response;
-  try { response = await importedModelFetch(path, { method: "POST" }); }
+  try { response = await repeatedResultsFetch(path); }
   catch { throw new Error("could not reach the Minera backend — is minera_server running?"); }
   const parsed = await readAlignmentResponse(response, { path });
+  expandRepeatedResults(parsed);
   if (response.ok && isUncomputedAlignmentPayload(parsed) && isDfgAlignmentResult(parsed)) return parsed;
   if (parsed && typeof parsed === "object" && "error" in parsed) throw new Error(String((parsed as { error: unknown }).error));
   if (!response.ok) throw new Error(`the Minera backend answered with status ${response.status}`);
@@ -2915,12 +2917,13 @@ export async function alignProcessTree(options: ProcessTreeAlignmentOptions = {}
   const path = `/api/align-process-tree${query ? `?${query}` : ""}`;
   let response: Response;
   try {
-    response = await importedModelFetch(path, { method: "POST" });
+    response = await repeatedResultsFetch(path);
   } catch (cause) {
     if (cause instanceof Error && cause.message.startsWith("pt_alignment_")) throw cause;
     throw new Error("could not reach the Minera backend — is minera_server running?");
   }
   const parsed = await readAlignmentResponse(response, { path });
+  expandRepeatedResults(parsed);
   if (response.ok && isUncomputedAlignmentPayload(parsed) && isProcessTreeAlignmentResult(parsed)) return parsed;
   if (parsed && typeof parsed === "object" && "error" in parsed) throw new Error(String((parsed as { error: unknown }).error));
   if (!response.ok) throw new Error(`the Minera backend answered with status ${response.status}`);
@@ -3660,8 +3663,9 @@ async function postChecked<T>(path: string, guard: (value: unknown) => value is 
 }
 async function postNativeChecked<T>(path:string,guard:(value:unknown)=>value is T,label:string):Promise<T> {
   let response:Response;
-  try{response=await importedModelFetch(path,{method:"POST"});}catch{throw new Error("could not reach the Minera backend — is minera_server running?");}
+  try{response=await repeatedResultsFetch(path);}catch{throw new Error("could not reach the Minera backend — is minera_server running?");}
   const parsed=await readNativeResponse(response,{path});
+  expandRepeatedResults(parsed);
   // Diagnostic results carry their own error field, including an empty string.
   // Preserve valid uncomputed/exhausted results for inspection and export.
   if(response.ok&&guard(parsed))return parsed;
@@ -3690,9 +3694,10 @@ export function reduceProcessTree(traceIndex: number, options: ProcessTreeReduct
 
 async function postAlignmentChecked<T>(path: string, guard: (value: unknown) => value is T, label: string): Promise<T> {
   let response: Response;
-  try { response = await importedModelFetch(path, { method: "POST" }); }
+  try { response = await repeatedResultsFetch(path); }
   catch { throw new Error("could not reach the Minera backend — is minera_server running?"); }
   const parsed = await readAlignmentResponse(response, { path });
+  expandRepeatedResults(parsed);
   // A valid uncomputed/exhausted result carries its reason in `error`; keep it.
   if (response.ok && isUncomputedAlignmentPayload(parsed) && guard(parsed)) return parsed;
   if (parsed && typeof parsed === "object" && "error" in parsed) throw new Error(String((parsed as { error: unknown }).error));

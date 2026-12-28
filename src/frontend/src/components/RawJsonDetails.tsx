@@ -1,4 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { nativeJsonPreview } from "../native-json";
+import { hasNativeResponse, nativeResponseJson } from "../native-response";
 
 // A complete native response can be tens of megabytes (a token replay of a
 // 4 MB XES log echoes its prepared log: 58 MB). Rendering that as one text
@@ -23,5 +25,20 @@ export function RawJsonDetails({ summary, text }: { summary: ReactNode; text: st
       <p className="conf-inline-note">This response is {megabytes(shown.length)}; the first {megabytes(RAW_JSON_PREVIEW_LIMIT)} are shown. Use the download buttons for the complete JSON.</p>
       <pre>{shown.slice(0, RAW_JSON_PREVIEW_LIMIT)}…</pre>
     </> : <pre>{shown}</pre>)}
+  </details>;
+}
+
+/** RawJsonDetails of a result as it is downloaded. Round PK: of a large one (234 MB for the alignments of 190,000 cases) only the part shown is ever written, once it is opened. */
+export function NativeResultDetails({ summary, value }: { summary: ReactNode; value: object }) {
+  const [open, setOpen] = useState(false);
+  const indent = hasNativeResponse(value) ? 0 : 2;
+  const large = useMemo(() => nativeJsonPreview(value, indent, RAW_JSON_INLINE_LIMIT).truncated, [value, indent]);
+  if (!large) return <RawJsonDetails summary={summary} text={nativeResponseJson(value)} />;
+  return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>{summary}</summary>
+    {open && <>
+      <p className="conf-inline-note">This result is longer than {megabytes(RAW_JSON_INLINE_LIMIT)}; the first {megabytes(RAW_JSON_PREVIEW_LIMIT)} are shown. Use the download buttons for the complete JSON.</p>
+      <pre>{nativeJsonPreview(value, indent, RAW_JSON_PREVIEW_LIMIT).text}…</pre>
+    </>}
   </details>;
 }

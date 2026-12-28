@@ -80,6 +80,25 @@ class CaseResultsByReference {
   bool previous_;
 };
 
+// While an instance lives on a thread, the answers that hold one entry per
+// case about its path (the alignments of a process tree, of a DFG and the
+// decomposed ones, and token replay's "variants" and "trace_diagnostics")
+// name them by reference (round PK): {"results": [{...}], "of_case": [k...]},
+// each distinct entry once; trace_diagnostics leads with "case_ids" and, where
+// they are not simply counted up, "trace_indices". 190,000 cases that walk
+// 3,700 paths were 434 MB written out. The app asks for it with a header
+// (repeated-results.ts) and puts the lists back in place.
+class RepeatedResultsByReference {
+ public:
+  explicit RepeatedResultsByReference(bool by_reference = true);
+  ~RepeatedResultsByReference();
+  RepeatedResultsByReference(const RepeatedResultsByReference&) = delete;
+  RepeatedResultsByReference& operator=(const RepeatedResultsByReference&) = delete;
+
+ private:
+  bool previous_;
+};
+
 // While an instance lives on a thread, analysis_json takes the batches as
 // they are: batches read from a CSV upload's frame (case: trace attributes,
 // @@ columns, typed cells) name the log's trace and event but group by

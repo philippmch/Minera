@@ -1,5 +1,5 @@
 import type { ModelEvaluation, PetriAnalysisResult, PublicEvaluationValue } from "./types";
-import { nativeCell, nativeFieldRecord, nativeJson } from "./native-json";
+import { nativeCell, nativeFieldRecord, nativeJson, nativeJsonBlob } from "./native-json";
 import { hasNativeResponse, nativeResponseRequest } from "./native-response";
 
 export interface DiagnosticEntry {
@@ -120,12 +120,14 @@ function savedEntry(entry: DiagnosticEntry) {
     origin: hasNativeResponse(entry.result) ? "native_http_response" : "embedded_result",
     request: nativeResponseRequest(entry.result) ?? null, native_result: entry.result };
 }
-export function diagnosticReport(entry: DiagnosticEntry): string {
-  return nativeJson({ family: "MODEL_DIAGNOSTICS_INSPECTION", ...savedEntry(entry) }, 2);
-}
-export function diagnosticComparisonReport(entries: DiagnosticEntry[]): string {
-  return nativeJson({ family: "MODEL_DIAGNOSTICS_COMPARISON", entries: entries.map(savedEntry) }, 2);
-}
+const reportOf = (entry: DiagnosticEntry) => ({ family: "MODEL_DIAGNOSTICS_INSPECTION", ...savedEntry(entry) });
+const comparisonOf = (entries: DiagnosticEntry[]) => ({ family: "MODEL_DIAGNOSTICS_COMPARISON", entries: entries.map(savedEntry) });
+export function diagnosticReport(entry: DiagnosticEntry): string { return nativeJson(reportOf(entry), 2); }
+export function diagnosticComparisonReport(entries: DiagnosticEntry[]): string { return nativeJson(comparisonOf(entries), 2); }
+/** The reports as files: that of a big log's evaluation is longer than a string may be. */
+const reportBlob = (value: object): Blob => { const encoder = new TextEncoder(); return nativeJsonBlob(value, 2, (piece) => encoder.encode(piece)); };
+export function diagnosticReportBlob(entry: DiagnosticEntry): Blob { return reportBlob(reportOf(entry)); }
+export function diagnosticComparisonReportBlob(entries: DiagnosticEntry[]): Blob { return reportBlob(comparisonOf(entries)); }
 export function diagnosticComparison(entries: DiagnosticEntry[]): DiagnosticTable {
   const rows = entries.map(entry => {
     const values: Record<string,unknown> = { id: entry.id, kind: entry.kind, dataset: entry.dataset,
