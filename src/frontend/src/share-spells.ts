@@ -9,6 +9,7 @@ import type { CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
 import { meansDiffer, sharesApart, type ComparisonText, type Told } from "./compare";
+import { leastGap } from "./least-gap";
 import { UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { againWords, deedSlices, endDeedSlices, kindDeedSlices, less, stepDeedSlices, tallySlices, wide, type CaseDeed, type Deeds, type Tally } from "./share-changes";
@@ -122,7 +123,7 @@ function* spellsOf(deeds: Deeds, parts: readonly LogPart[], { table, running }: 
       const side = does[index] ? 0 : 1;
       times[side]++; sums[side] += seconds[index]; squares[side] += seconds[index] ** 2;
     } });
-    const [doing, without] = [sums[0] / times[0], sums[1] / times[1]], timed = deeds.deeds[deed].kind !== "ends" && Math.min(...times) >= TIMED && Math.abs(doing - without) >= Math.max(60, 0.1 * Math.max(doing, without)) && meansDiffer(sums[0], squares[0], times[0], sums[1], squares[1], times[1], ERRORS);
+    const [doing, without] = [sums[0] / times[0], sums[1] / times[1]], timed = deeds.deeds[deed].kind !== "ends" && Math.min(...times) >= TIMED && Math.abs(doing - without) >= Math.max(leastGap(table), 0.1 * Math.max(doing, without)) && meansDiffer(sums[0], squares[0], times[0], sums[1], squares[1], times[1], ERRORS);
     out.push({
       deed: deeds.deeds[deed], group, when: whenWords(within, periods), from: periods[within[0]].from!, ...sides(own), others: rest && sides(rest), takes: timed ? [doing, without] : null, within, around, behind: Int32Array.from(behind),
       periods: periods.map(({ name }, at) => ({ name: name.short, cases: figures.timed[at], held: figures.sums[at], usable: usable(at), within: inside.has(at) })),

@@ -12,6 +12,7 @@ import { errorsAmong } from "./chance";
 import { MET, MISSED, OPEN, type CaseTarget, type TargetResult } from "./case-target";
 import { compareSlices, gapWords, sharesApart, timeWords, type ComparisonText } from "./compare";
 import type { FlatCases } from "./flat-cases";
+import { leastGap } from "./least-gap";
 import { shareOrAll, shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 
@@ -132,12 +133,12 @@ export function* lateWhySlices(table: FlatCases, result: TargetResult, measure: 
   yield;
   const compared = yield* compareSlices(yield* untilTarget(table, result), sides, measure);
   if (!compared) return why;
-  const longer = compared.groups[0].mean - compared.groups[1].mean;
+  const longer = compared.groups[0].mean - compared.groups[1].mean, least = leastGap(table);
   // Between two steps that follow each other there is nothing to find but the time itself.
   const itself = (from: number | null, to: number) => target.span !== null && from !== null && table.names[from] === target.span[0] && table.names[to] === target.span[1];
   const gaps = compared.times.map((time) => ({ from: time.from, to: time.to, gap: time.perCase[0] - time.perCase[1], notable: time.notable }))
-    .filter((time) => time.notable && time.gap >= Math.max(60, 0.1 * longer)).slice(0, TIMES);
-  const times = compared.meansApart && longer >= 60 && !(gaps.length === 1 && itself(gaps[0].from, gaps[0].to)) ? gaps.map(({ from, to, gap }) => ({ from, to, gap })) : [];
+    .filter((time) => time.notable && time.gap >= Math.max(least, 0.1 * longer)).slice(0, TIMES);
+  const times = compared.meansApart && longer >= least && !(gaps.length === 1 && itself(gaps[0].from, gaps[0].to)) ? gaps.map(({ from, to, gap }) => ({ from, to, gap })) : [];
   const share = (pair: readonly [number, number]) => pair[0] / late - pair[1] / inTime;
   const steps = compared.steps.flatMap((item) => [
     ...(item.notable ? [{ step: item.step, again: false, late: item.cases[0], met: item.cases[1], gap: share(item.cases) }] : []),
@@ -151,7 +152,8 @@ export function* lateWhySlices(table: FlatCases, result: TargetResult, measure: 
 }
 
 /** How long the late cases had from their start to their date, and the others, where the late ones had notably less. */
-function givenTime({ offsets, ends, starts, dates }: FlatCases, id: string, sides: Uint8Array, measure: SpanMeasure): LateWhy["given"] {
+function givenTime(table: FlatCases, id: string, sides: Uint8Array, measure: SpanMeasure): LateWhy["given"] {
+  const { offsets, ends, starts, dates } = table, least = leastGap(table);
   const due = dates?.get(id)?.at, all: number[] = [], late: number[] = [];
   if (!due) return null;
   for (let index = 0; index < sides.length; index++) {
@@ -163,7 +165,7 @@ function givenTime({ offsets, ends, starts, dates }: FlatCases, id: string, side
     all.push(seconds);
     if (sides[index] === 1) late.push(seconds);
   }
-  const found = compareMedians(Float64Array.from(all).sort(), Float64Array.from(late).sort());
+  const found = compareMedians(Float64Array.from(all).sort(), Float64Array.from(late).sort(), least);
   return found && found.median < found.othersMedian ? { late: found.median, met: found.othersMedian } : null;
 }
 

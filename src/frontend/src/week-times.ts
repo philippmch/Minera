@@ -39,6 +39,7 @@ import { errorsAmong } from "./chance";
 import type { CombinedCause } from "./combined-causes";
 import { sharesApart, type ComparisonText } from "./compare";
 import type { FlatCases } from "./flat-cases";
+import { leastGap } from "./least-gap";
 import { clockOffset, type LogClock } from "./log-clock";
 import { isMadeUp } from "./made-up-day";
 import type { LogCases } from "./over-time";
@@ -274,7 +275,7 @@ export const weekTimeSlices = ({ table, running }: Pick<LogCases, "table" | "run
   weekTimesOf(table, [running, clock, measure, working], () => { const own = () => findWeekTimes(table, running, clock, measure, working); return wanted ? helped("week", wanted, own, clock) : own(); });
 
 function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: LogClock, measure: SpanMeasure, working: boolean): Slices<WeekFinding[]> {
-  const units: readonly WeekWindow["unit"][] = [...weekUnits(table, clock), ...(hasMonths(table) ? ["month" as const] : [])], { names, offsets, steps, ends, starts, columns, people } = table, size = table.ids.length, width = names.length;
+  const units: readonly WeekWindow["unit"][] = [...weekUnits(table, clock), ...(hasMonths(table) ? ["month" as const] : [])], { names, offsets, steps, ends, starts, columns, people } = table, size = table.ids.length, width = names.length, least = leastGap(table);
   if (!units.length || size < 4 * FEWEST) return [];
   const moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at];
   // When everything was done, and what each step was done at.
@@ -380,7 +381,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
           const [own, others] = [true, false].map((side) => median(seconds.filter((_, place) => inside(best.window, asked.places[place]) === side)));
           // Round LM-C156: a supplier's answer that takes three days whatever the week takes fewer working hours over a weekend: that is the weekend's doing.
           const [thenAll, elseAll] = byHours ? [true, false].map((side) => median(calendar.filter((_, place) => inside(best.window, asked.places[place]) === side))) : [1, 0];
-          if (thenAll >= elseAll && own >= LONGER * others && (!byHours || unit !== "hour" || others >= 60) && own - others >= (byHours ? (unit === "hour" ? WHOLE_DAY : HALF_A_DAY) * office!.dayHours * 3600 : 60) && !((byHours || working) && byCalendar(asked, working ? elapsed() : calendar, best.window, working ? measure : office!.measure) >= EXPLAINS * (own - others))) found.push({ best, weight: best.weight, asked, seconds, office: byHours, what, ...(night ? { night } : {}) });
+          if (thenAll >= elseAll && own >= LONGER * others && (!byHours || unit !== "hour" || others >= least) && own - others >= (byHours ? (unit === "hour" ? WHOLE_DAY : HALF_A_DAY) * office!.dayHours * 3600 : least) && !((byHours || working) && byCalendar(asked, working ? elapsed() : calendar, best.window, working ? measure : office!.measure) >= EXPLAINS * (own - others))) found.push({ best, weight: best.weight, asked, seconds, office: byHours, what, ...(night ? { night } : {}) });
         }
         break;
       }

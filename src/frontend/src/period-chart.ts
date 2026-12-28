@@ -41,7 +41,7 @@ export interface PeriodChart {
 /** The bars of an overview of periods in a box from (left, top) to (right, floor); at most `labels` of them named. */
 export function periodChart(overview: GroupOverview, box: { left: number; right: number; top: number; floor: number }, labels: number): PeriodChart {
   const { rows } = overview, step = (box.right - box.left) / Math.max(1, rows.length), gap = Math.min(step * 0.25, 12);
-  const top = Math.max(1, ...rows.flatMap((row) => [row.mean, row.median]).filter((value) => !Number.isNaN(value)));
+  const top = Math.max(0, ...rows.flatMap((row) => [row.mean, row.median]).filter((value) => !Number.isNaN(value))) || 1;
   const high = (seconds: number) => (seconds / top) * (box.floor - box.top);
   const bars = rows.map((row, index): PeriodBar => {
     const parts: PeriodBar["parts"] = [];

@@ -9,6 +9,7 @@
 // what is left of it among cases that go on to the same step, to the same people and of the same kind.
 import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
 import { kindColumns } from "./case-columns";
+import { leastGap } from "./least-gap";
 import type { LogCases } from "./over-time";
 import type { SlowHands } from "./resource-waits";
 import { inChunks, type Slices } from "./slices";
@@ -38,7 +39,7 @@ export function* handsOverSlices({ table, running }: Pick<LogCases, "table" | "r
     if (doers.size < 2) continue;
     yield;
     const sorted = new Map([...doers].map(([who, { seconds }]) => [who, ascending(seconds)])), all = inOrder(joined([...sorted.values()]));
-    const longer = [...sorted].flatMap(([who, times]) => { const found = compareMedians(all, times, true, looked); return found && found.median > found.othersMedian ? [{ who, typical: found.median, times: times.length }] : []; });
+    const longer = [...sorted].flatMap(([who, times]) => { const found = compareMedians(all, times, leastGap(table), true, looked); return found && found.median > found.othersMedian ? [{ who, typical: found.median, times: times.length }] : []; });
     if (!longer.length) continue;
     const slower = new Set(longer.map(({ who }) => who)), rest = [...sorted].filter(([who]) => !slower.has(who));
     if (!rest.length || longer.length > rest.length + 1) continue;

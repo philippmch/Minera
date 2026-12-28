@@ -17502,6 +17502,52 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PB, the hundred-twenty-sixth usability round: logs whose cases are over in seconds or a minute say what is slow in them
+(big logs/speed/memory line, on LM-C250). Frontend only.
+
+PA's logs again and four processes that take seconds or milliseconds (`gen_pb.py`, what is planted is in its header; spans and chats were compared in node only, the rest in the browser): traces of a web shop's checkout (OpenTelemetry spans), card payments at a processor, self-checkout sessions, a support bot's chats.
+
+A difference of less than a minute was never told, whatever the log. So a log of payments that are over in one second had nothing to say on which bank answers slowly, and a self-checkout nothing on which kiosk is slow. What counts now is 3% of how long a case typically takes, a minute at most (`least-gap.ts`): logs whose cases typically take 33 minutes or more keep the minute.
+
+| "In short" | before | now |
+|---|---|---|
+| card payments | nothing on time | "Cases with issuer “BIN 417500” take longer: typically 2.2 seconds, the others 971 ms. Most of that is the wait from “Sent to issuer” to “Answered”: 1.5 seconds, the others 292 ms." |
+| checkout spans | nothing on time | region "ap-south" 864 against 627 ms, most of it in "Charge card"; "“Reserve stock” typically takes longer with service_version “2.4.1” (237 ms) than otherwise (79 ms)" |
+| self-checkouts | nothing on time | sessions of 15 items or more; "Age check" after 20:00 48 instead of 24 seconds; "Cases with Kiosk “K-17” typically wait 32 seconds from “Pay” to “Receipt printed”, the others 13 seconds" |
+| chats | nothing on time | intent "Refund" 1.2 minutes against 50 seconds; that answers in Portuguese take 15 seconds instead of 6 is in the report only, "In short" has no room left |
+| data pipeline | one wait in a slow queue not told | "Cases with pool “etl_small” typically wait 1 minute from “validate” to “load”, the others 12 seconds." |
+
+Calls, build jobs, delivery app, parking tickets, game and factory tests say the same as before.
+
+In Chrome with the real server, four cores, single runs in turn, "before" is LM-C250's page; cases shown / all of "In short":
+
+| | before | now |
+|---|---|---|
+| card payments (1.5 million events) | 8.3 s / 12.6 s | 8.2 s / 13.3 s |
+| self-checkouts (813,441) | 4.4 s / 8.1 s | 4.2 s / 8.9 s |
+| call center (1.46 million) | 10.9 s / 24.3 s | 11.2 s / 23.3 s |
+| build jobs | 6.8 s / 13.5 s | 7.1 s / 14.3 s |
+| delivery app | 9.7 s / 24.6 s | 9.6 s / 24.5 s |
+| data pipeline | 8.1 s / 12.9 s | 7.8 s / 12.8 s |
+| parking tickets | 13.5 s / 27.1 s | 13.6 s / 27.9 s |
+| game | 12.8 s / 20.2 s | 12.4 s / 21.9 s |
+| factory tests | 6.4 s / 12.2 s | 6.5 s / 12.5 s |
+
+So nothing is quicker in the browser. Two spots were rewritten with the same answers (`queueingKind`, `onlyBesideOne`: delivery app 27.2 -> 24.0 s, call center 29.8 -> 28.5 s in node on one thread, single runs); the helper threads hide that. Profiles of the three slowest show no single function that dominates: the largest finder, queues in the call center, was 5.7 of 36 s.
+
+**New.**
+- *`least-gap.ts`*: `leastGap(log)` reads up to 2,000 cases, once a log; `compareMedians` takes it as its third argument, so whoever compares durations has to say what counts. In all finders of durations and waits, in Compare, Cases by group and the period chart.
+- *`hardlyAny`*: a time is written as 0 when it is under a thousandth of a typical case, a second at most. It was a second in every log.
+- *`oneOfMany`* (`report.ts`): the one slow place of many is looked for among what is not told yet; a wait already named hid the slow kiosk.
+- Charts of durations no longer begin at one second.
+
+Checked: tsc; vitest on LM-C250: 15,347 of 15,347; on LM-C251 the 1,767 tests near either change. `nullox.ts 40`: 4 wrong lines, `nullov.ts 25`: none, `nullso.ts 80`: 3, and 77 of 80 plants, all as in PA. New `nullwait2.ts` (cases of any length, times rounded): of 25 logs of cases of a few seconds with nothing in them 2 durations and no wait, whole seconds 1 and 1; PA has 2 and none on cases of hours. Report, Timing, Compare, Resources and Behavior walked on payments and self-checkouts. No C++ changed, so no ctest or replay.
+
+Next round (PC), biggest first: "In short" on a million events still takes 10 to 28 s and no single function stands out any more, so only doing less helps (parking tickets: 14 s until the cases are shown, 4 of 32 s of its work is garbage collection); a game's level failed three times as often is still not told; that the tasks of one kind wait five times as long in one queue ("queued_dttm" to "start_date" in the same row) is not told, as a wait is only looked for between steps; "Cases with state “upstream_failed” on “test” take less time" says what is plain; "75% of the cases started in Feb 2025 were ones with weather “dry”" stands first in the delivery app's lines; the baggage log is close to the memory limit of a 16 GB machine; OZ's older leads stand.
+
+Tests: `usability-pb.test.ts`.
+Harness: `round-pb.tgz` (README.pb).
+
 Round PA, the hundred-twenty-fifth usability round: what comes of single steps is told, with what or by whom; one slow place among hundreds is found; one change is said once
 (big logs/speed/memory line, on LM-C249). Frontend only.
 

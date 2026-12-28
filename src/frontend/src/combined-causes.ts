@@ -26,6 +26,7 @@
 import { caseValues, compareMedians, countsUp, OWNER_KEY, itemColumns, restatesSpan, rowsOfCases, saysNothing, severalAmounts, tellingColumns, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type SpanMeasure } from "./attribute-breakdown";
 import { countsPieces, onlyLarger } from "./by-size";
 import { cameOfCases, saysOutcome } from "./case-columns";
+import { leastGap } from "./least-gap";
 import { comesOfWork } from "./numbers-by-value";
 import { paidForSteps } from "./paid-for";
 import { columnGrouping } from "./case-groups";
@@ -141,7 +142,7 @@ const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap
 interface Facet { of: Int16Array; bins: number; picks: readonly { from: number; to: number; cause: Cause }[]; /** For who did a step: where in the case it was first done. */ at?: Int32Array; step?: number; /** Earlier steps the same people do in the same cases. */ too?: number[]; /** Its values are people: whose case it is, not of what kind. */ people?: true; /** Round LM-C176: it is a number, looked at in ranges. */ number?: true; /** Round LM-C201: it comes of the work (scrap, a rating): no reason for how long that takes. */ result?: true; /** Round LM-C180: the number of each case. */ numbers?: Float64Array; /** Of a few values, each a bin of its own. */ few?: true; /** Round LM-C171: when the step was done, by the hour or the day. */ moment?: "hour" | "day"; /** Round LM-C189: whether the cases get their value only after a step: it is no reason for a wait up to there. */ after?: (step: number) => boolean; }
 
 /** Every step's and every way's figures of the cases looked at. */
-interface Read { size: number; steps: number[]; /** Round LM-C171: those some cases do more than once, by their places in `steps`: 1 where nearly all cases go through it, so that only doing it again is asked of it, 2 for the others. */ again: Uint8Array; /** What each case that is over did: the step's place in `steps` and the last time it did it. */ start: Int32Array; did: Int16Array; last: Int32Array; /** And the first time. */ first: Int32Array; over: Uint8Array; ways: (Way & { waits: Float64Array; /** Round LM-C204: the times as they are, where `waits` are those at the same count of a column (step-pace.ts). */ raw?: Float64Array; same?: Same })[]; periods: Int32Array; /** The week each case starts in, counted from the first. */ weeks: Int32Array; }
+interface Read { size: number; /** What is worth telling of a time (least-gap.ts). */ least: number; steps: number[]; /** Round LM-C171: those some cases do more than once, by their places in `steps`: 1 where nearly all cases go through it, so that only doing it again is asked of it, 2 for the others. */ again: Uint8Array; /** What each case that is over did: the step's place in `steps` and the last time it did it. */ start: Int32Array; did: Int16Array; last: Int32Array; /** And the first time. */ first: Int32Array; over: Uint8Array; ways: (Way & { waits: Float64Array; /** Round LM-C204: the times as they are, where `waits` are those at the same count of a column (step-pace.ts). */ raw?: Float64Array; same?: Same })[]; periods: Int32Array; /** The week each case starts in, counted from the first. */ weeks: Int32Array; }
 
 export function* combinedCauseSlices(traces: readonly Trace[], { table, running, later }: Pick<LogCases, "table" | "running" | "later">, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<CombinedCause[]> {
   if (traces.length < 3 * FEWEST) return [];
@@ -161,8 +162,8 @@ export function* combinedCauseSlices(traces: readonly Trace[], { table, running,
   return [...gaps, ...alone, ...pairs.filter((pair) => !byRule(pair)), ...again];
 }
 
-function* readCases({ table: { names, offsets, steps, ends, starts }, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure): Slices<Read> {
-  const size = offsets.length - 1, width = names.length, over = new Uint8Array(size), through = new Int32Array(width), seen = new Int32Array(width);
+function* readCases({ table, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure): Slices<Read> {
+  const { names, offsets, steps, ends, starts } = table, size = offsets.length - 1, width = names.length, over = new Uint8Array(size), through = new Int32Array(width), seen = new Int32Array(width);
   const ways = wayTable(width);
   let finished = 0;
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
@@ -200,7 +201,7 @@ function* readCases({ table: { names, offsets, steps, ends, starts }, running }:
   } });
   const began = numbersOf(Float64Array, size, (_, index) => offsets[index] < offsets[index + 1] ? ends[offsets[index]] : NaN), earliest = began.reduce((least, time) => time < least ? time : least, Infinity);
   const spent: Read["ways"] = [...longest.map(({ from, to, waits }) => ({ from, to, waits })), ...yield* workTimes({ names, offsets, steps, ends, starts }, measure), { from: null, to: null, waits: yield* caseTimes({ offsets, ends, starts }, over, measure) }];
-  return { size, steps: asked, again, start, did: did.slice(0, listed), last: last.slice(0, listed), first: first.slice(0, listed), over, ways: spent, periods: startPeriods(began), weeks: numbersOf(Int32Array, began, (time) => Number.isNaN(time) ? -1 : Math.floor((time - earliest) / WEEK)) };
+  return { size, least: leastGap(table), steps: asked, again, start, did: did.slice(0, listed), last: last.slice(0, listed), first: first.slice(0, listed), over, ways: spent, periods: startPeriods(began), weeks: numbersOf(Int32Array, began, (time) => Number.isNaN(time) ? -1 : Math.floor((time - earliest) / WEEK)) };
 }
 
 /** How long each case waits from one step to the next the first time it goes that way, NaN where it never does. */
@@ -319,6 +320,7 @@ const gapCause = (gap: MissingValues): Cause => fewerGiven(gap) && gap.only !== 
 
 /** The columns some cases have no value in, and what those cases come to or wait for more than the others; round LM-C177: and each of them as something to be looked at together with another (`lacking`): new patients who got no reminder. */
 function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], table: LogCases["table"], read: Read, kinds: readonly Facet[]): Slices<{ told: CombinedCause[]; lacking: Facet[] }> {
+  const shortest = Math.min(1, read.least);
   const { size, steps, again, start, did, over, ways, periods } = read, found = yield* missingValueSlices(traces, columns);
   interface Told { gap: (typeof found)[0]; weight: number; comes?: CombinedCause["comes"]; waits?: CombinedCause["waits"]; }
   const all: Told[] = [], lacking: Facet[] = [], errors = errorsAmong(Math.max(1, found.length * (steps.length + ways.length))) + SURER;
@@ -355,11 +357,11 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
       yield;
       // Where more of the others still run, theirs are the short ones that are over.
       if (way.to === null && unsure) continue;
-      const waits = way.waits, part = sorted(waits, (index) => lacks[index] === own), apart = compareMedians(sorted(waits, () => true), part, true, MOST_LOOKED * found.length * (steps.length + ways.length));
-      if (!apart || apart.cases < FEWEST || !far(apart.median, apart.othersMedian, longerOf(way)) || own === 1 && apart.median < apart.othersMedian
-        || byValue && oneValueDoes(byValue, (index) => !lacks[index] && !Number.isNaN(waits[index]), (among) => { const times = sorted(waits, among); return times.length < FEWEST ? null : far(middle(times), own === 1 ? apart.median : apart.othersMedian, longerOf(way)); })
+      const waits = way.waits, part = sorted(waits, (index) => lacks[index] === own), apart = compareMedians(sorted(waits, () => true), part, read.least, true, MOST_LOOKED * found.length * (steps.length + ways.length));
+      if (!apart || apart.cases < FEWEST || !far(apart.median, apart.othersMedian, longerOf(way), read.least) || own === 1 && apart.median < apart.othersMedian
+        || byValue && oneValueDoes(byValue, (index) => !lacks[index] && !Number.isNaN(waits[index]), (among) => { const times = sorted(waits, among); return times.length < FEWEST ? null : far(middle(times), own === 1 ? apart.median : apart.othersMedian, longerOf(way), read.least); })
         || !besideOthers((index) => Number.isNaN(waits[index]) ? -1 : lacks[index], periods) || onlyOtherMonths(waits.map((wait) => Number.isNaN(wait) ? 0 : wait), numbersOf(Int8Array, lacks, (side, index) => Number.isNaN(waits[index]) ? -1 : side), periods)) continue;
-      told.push({ gap, weight: Math.abs(Math.log(Math.max(1, apart.median) / Math.max(1, apart.othersMedian))) * Math.sqrt(apart.cases), waits: { from: way.from, to: way.to, ...apart, ...(way.same ? { same: way.same } : {}) } });
+      told.push({ gap, weight: Math.abs(Math.log(Math.max(shortest, apart.median) / Math.max(shortest, apart.othersMedian))) * Math.sqrt(apart.cases), waits: { from: way.from, to: way.to, ...apart, ...(way.same ? { same: way.same } : {}) } });
     }
     const [most] = told.sort((a, b) => b.weight - a.weight);
     if (most) all.push(most);
@@ -398,7 +400,8 @@ function besideOthers(side: (index: number) => number, periods: Int32Array): boo
   return beside >= 0.5 * all;
 }
 
-const far = (a: number, b: number, longer: number) => Math.max(a, b) >= longer * Math.max(60, Math.min(a, b));
+/** `least`: what is worth telling in this log (leastGap). */
+const far = (a: number, b: number, longer: number, least: number) => Math.max(a, b) >= longer * Math.max(least, Math.min(a, b));
 function sorted(values: Float64Array, which: (index: number) => boolean): Float64Array {
   const kept = new Float64Array(values.length);
   let many = 0;
@@ -768,7 +771,7 @@ function sortedBy(order: Int32Array, values: Float64Array, which: (index: number
 function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["table"], clock?: LogClock): Slices<CombinedCause[]> {
   const { size, steps, again, start, did, last, over, ways, periods } = read, every = Math.max(1, Math.ceil(size / SEARCHED));
   interface Candidate { a: Facet; b: Facet; own: Facet["picks"][number]; other: Facet["picks"][number]; step?: number; /** Round LM-C185: its place among the steps: only the cases that come to it are counted. */ gate?: number; way?: number; weight: number; }
-  const candidates: Candidate[] = [], logOf = (wait: number) => Math.log(60 + wait), logs = new Map<number, Float64Array>(), logsOf = (way: number) => logs.get(way) ?? logs.set(way, numbersOf(Float64Array, ways[way].waits, logOf)).get(way)!;
+  const candidates: Candidate[] = [], logOf = (wait: number) => Math.log(read.least + wait), logs = new Map<number, Float64Array>(), logsOf = (way: number) => logs.get(way) ?? logs.set(way, numbersOf(Float64Array, ways[way].waits, logOf)).get(way)!;
   // Round LM-C171: many times of the day are asked for, which must not hide what lies in the columns alone.
   const afters = new Map<Facet, Uint8Array>();
   let looked = 0, timed = 0;
@@ -965,11 +968,11 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       // Round LM-C180: "Cases with nights of 2 or more and total_price of 220 or more wait 2.8 days from “Check-in” to “Check-out”": they booked them.
       if ([a, b].some(({ numbers }) => numbers && restatesSpan(size, (index) => Number.isNaN(numbers[index]) ? null : String(numbers[index]), (index) => ways[way!].waits[index], 1))) continue;
       const { from, to, waits } = ways[way!], longer = longerOf(ways[way!]), part = (which: (index: number) => boolean) => sortedBy(placesOf(way!), waits, which), both = part((index) => side[index] === 0), alone = [1, 2].map((place) => part((index) => side[index] === place));
-      const apart = alone.map((rest) => compareMedians(merged(both, rest), both) && { cases: rest.length, median: middle(rest) });
-      if (!apart[0] || !apart[1] || apart.some((rest) => !far(middle(both), rest!.median, longer) || middle(both) < rest!.median)) continue;
+      const apart = alone.map((rest) => compareMedians(merged(both, rest), both, read.least) && { cases: rest.length, median: middle(rest) });
+      if (!apart[0] || !apart[1] || apart.some((rest) => !far(middle(both), rest!.median, longer, read.least) || middle(both) < rest!.median)) continue;
       const level = Math.max(...apart.map((rest) => rest!.median)), worst = worstWeeks(read, side, (index) => waits[index] > longer * level, (index) => !Number.isNaN(waits[index]), 0.25), rest = part((index) => side[index] === 0 && !worst.has(read.weeks[index]));
-      if (rest.length < FEWEST / 2 || !far(middle(rest), level, longer) || middle(rest) < level) continue;
-      if (told.length) { const left = part((index) => side[index] === 0 && !out[index]); if (left.length < FEWEST || !alone.every((rest) => far(middle(left), middle(rest), longer))) continue; }
+      if (rest.length < FEWEST / 2 || !far(middle(rest), level, longer, read.least) || middle(rest) < level) continue;
+      if (told.length) { const left = part((index) => side[index] === 0 && !out[index]); if (left.length < FEWEST || !alone.every((rest) => far(middle(left), middle(rest), longer, read.least))) continue; }
       // Round LM-C185: reports that are no emergency wait a day for somebody, those of a Friday 2.6: that is the weekend, not the Friday.
       if (clock && !(from === null && to !== null) && causes.some(({ kind }) => kind === "day")) {
         office ??= [yield* ownHours(table, clock)];
@@ -988,7 +991,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
     sides.push(side);
   }
   return withValuesJoined(told, sides, ({ comes }, side) => countSides(side, comes!.after === undefined ? over : overAt(steps.indexOf(comes!.after)), going(steps.indexOf(comes!.step), undefined)),
-    ({ waits }, side, causes) => { const way = ways.findIndex(({ from, to }) => from === waits!.from && to === waits!.to), times = timesTold(way, side, causes); return times.alone!.every(({ median }) => far(times.median, median, longerOf(ways[way]))) ? times : null; });
+    ({ waits }, side, causes) => { const way = ways.findIndex(({ from, to }) => from === waits!.from && to === waits!.to), times = timesTold(way, side, causes); return times.alone!.every(({ median }) => far(times.median, median, longerOf(ways[way]), read.least)) ? times : null; });
 }
 
 /** Round LM-C198: whether, where too few are left to tell, one of the two mostly says who comes to the step before at all: those without it do so far less often. */

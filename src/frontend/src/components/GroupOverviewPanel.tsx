@@ -5,6 +5,7 @@ import { ruleKey, ruleWords } from "../case-rules";
 import { amountShare, amountText } from "../case-amounts";
 import { targetHead } from "../case-target";
 import { overviewSentences, reasonWords, rowReasons, type GroupOverview, type OverviewRow } from "../group-overview";
+import { hardlyAny, leastGapBeside } from "../least-gap";
 import { CHART_TIMES as TIMES, otherTimes, OTHER_TIMES_COLOR as OTHER_COLOR, timeColor } from "../period-chart";
 import { dayWords } from "../case-groups";
 import type { FarCounts } from "../how-far";
@@ -48,8 +49,8 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
   const [all, setAll] = useState(false);
   const { rows, times, names, board } = overview, shown = all ? rows : rows.slice(0, ROWS), told = times.slice(0, TIMES);
   const sentences = useMemo(() => [...overviewSentences(overview, duration), ...(changes ?? []).map((item) => shareChangeSentence(item, names))], [overview, duration, changes, names]);
-  const time = (seconds: number) => Number.isNaN(seconds) ? "–" : seconds < 1 ? "0" : duration(seconds);
-  const longest = Math.max(1, ...rows.map((row) => row.mean || 0));
+  const time = (seconds: number) => Number.isNaN(seconds) ? "–" : hardlyAny(seconds, overview.all.mean) ? "0" : duration(seconds);
+  const longest = Math.max(0, ...rows.map((row) => row.mean || 0)) || 1;
   const signed = (seconds: number) => `${seconds > 0 ? "+" : "−"}${duration(Math.abs(seconds))}`;
   const { targets, change } = overview, kept = (row: Pick<OverviewRow, "targets">) => row.targets.map(({ met, missed }, place) => <td key={targets[place].id} className="num">{met + missed ? shareCell(met, met + missed) : "–"}</td>);
   const worth = ({ amount: own }: Pick<OverviewRow, "amount">) => overview.amount && <td className="num" title={own?.cases ? `${amountShare(own.total, overview.all.amount!.total) === null ? "" : `${shareCell(own.total, overview.all.amount!.total)} of all; `}typically ${amountText(own.median)} a case` : undefined}>{own?.cases ? amountText(own.total) : "–"}</td>;
@@ -127,7 +128,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
           <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th>{words.map((text, index) => <th key={index} className="num compare-time">{text}</th>)}{others && <th className="num">Everything else</th>}</tr></thead>
           <tbody>{shown.map((row) => <tr key={row.id} title={rowReasons(overview, row).map((index) => reasonWords(overview, row, index, duration)).join(", ") || undefined}>
             <td className="compare-label">{row.name.short}</td>
-            {told.map((_, index) => { const marked = row.notable[index] && Math.abs(row.gaps[index]) >= Math.max(60, 0.02 * overview.all.mean); return <td key={index} className={marked ? row.gaps[index] > 0 ? "num compare-more" : "num compare-less" : "num"}>{time(row.perCase[index])}{marked && <small>{signed(row.gaps[index])}</small>}</td>; })}
+            {told.map((_, index) => { const marked = row.notable[index] && Math.abs(row.gaps[index]) >= Math.max(leastGapBeside(overview.all.mean), 0.02 * overview.all.mean); return <td key={index} className={marked ? row.gaps[index] > 0 ? "num compare-more" : "num compare-less" : "num"}>{time(row.perCase[index])}{marked && <small>{signed(row.gaps[index])}</small>}</td>; })}
             {others && <td className="num">{time(otherTimes(row))}</td>}</tr>)}
           </tbody></table></div>
         {more}

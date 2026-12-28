@@ -12,6 +12,7 @@ import { helped, type HelpWanted } from "./finding-help";
 import type { FlatCases } from "./flat-cases";
 import { handsNextSlices, type HandsNext } from "./hands-next";
 import { handsOverSlices } from "./hands-over";
+import { leastGap } from "./least-gap";
 import type { LogCases } from "./over-time";
 import { pairedStarts, workName } from "./paired-steps";
 import { shareText } from "./share-words";
@@ -125,7 +126,7 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
   for (const [key, list] of workOn) { const who = Math.floor(key / width), step = key % width; if (!apart.has(people.names[who])) { addTo(workByStep, step, { who, sorted: ascending(list) }); compared++; } }
   for (const [step, doers, work] of [...[...byStep].map(([step, doers]) => [step, doers, false] as const), ...[...workByStep].map(([step, doers]) => [step, doers, true] as const)]) {
     if (doers.length < 2) continue;
-    const longerOf = (among: typeof doers) => { const all = inOrder(joined(among.map(({ sorted }) => sorted))); return among.flatMap(({ who, sorted }) => { const found = compareMedians(all, sorted, true, compared); return found && found.median > found.othersMedian ? [{ who, sorted, typical: found.median }] : []; }); };
+    const longerOf = (among: typeof doers) => { const all = inOrder(joined(among.map(({ sorted }) => sorted))); return among.flatMap(({ who, sorted }) => { const found = compareMedians(all, sorted, leastGap(asRead), true, compared); return found && found.median > found.othersMedian ? [{ who, sorted, typical: found.median }] : []; }); };
     const longer = longerOf(doers);
     // Whoever gets the large jobs hid the one who takes half as long again for each piece.
     if (work && longer.length) longer.push(...longerOf(doers.filter(({ who }) => !longer.some((item) => item.who === who))));

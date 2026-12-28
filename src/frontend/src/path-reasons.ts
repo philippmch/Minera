@@ -13,6 +13,7 @@
 // columns it carried and the case's own columns are compared the same way.
 
 import { cellAt, columnsOf, leanLog } from "./lean-cases";
+import { leastGap } from "./least-gap";
 import type { WeekFinding } from "./week-times";
 import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, numberOrClock, restatesSpan, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { caseStarts, codedColumn } from "./event-codes";
@@ -152,7 +153,7 @@ const FEW_COLUMNS = 6;
  * then tells which of them go with notably longer or shorter times.
  */
 function reasonCollector(traces: readonly Trace[], activities: readonly string[], subject: string, exclude: ReadonlySet<number>, work = false) {
-  const times = numberList();
+  const times = numberList(), least = leastGap(traces);
   /** The case (position in `traces`) of each time. */
   const cases = placeList();
   /** Where each time's event is among its case's, and who did it where only a field of its own says so, by their place among `people` (0: nobody). */
@@ -382,7 +383,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
       if (!comparable(waits.length, candidate.members.length) || !told(candidate) || paced && candidate.name === paced.label && candidate.level === paced.level) continue;
       const members = candidate.members.all();
       // Round NA: put in order only once they are known to lie apart.
-      const part = timesOf(members, room.subarray(0, members.length)), compared = apart(all, part, among) ? compareMedians(all, inOrder(part), false) : null;
+      const part = timesOf(members, room.subarray(0, members.length)), compared = apart(all, part, among) ? compareMedians(all, inOrder(part), least, false) : null;
       if (compared) found.push({ kind: candidate.kind, step: candidate.step, name: candidate.name, value: candidate.value, ...(candidate.level ? { level: candidate.level } : {}), label: candidate.label, short: candidate.short,
         times: compared.cases, median: compared.median, others: compared.others, othersMedian: compared.othersMedian, members, column: columnOf(candidate) });
     }
@@ -413,7 +414,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     // aside: too few were left to tell it apart, though its gap was as wide as before.
     const gapStays = (item: Found, rest: Float64Array, part: Float64Array) => {
       if (part.length < 2 * DURATION_CASES || rest.length - part.length < 2 * DURATION_CASES) return false;
-      const left = compareMedians(rest, part, false), before = item.median / item.othersMedian;
+      const left = compareMedians(rest, part, least, false), before = item.median / item.othersMedian;
       return left !== null && Number.isFinite(before) && before > 0 && Math.log(left.median / left.othersMedian) / Math.log(before) >= GAP_STAYS;
     };
     for (const item of shortlist) {
@@ -430,7 +431,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
         // Still apart, the same way, once the lead's times are set aside?
         const rest = restOf();
         const part = sorted(item.members.filter((position) => !marks[position]));
-        const again = apart(rest, part) ? compareMedians(rest, part, false) : null;
+        const again = apart(rest, part) ? compareMedians(rest, part, least, false) : null;
         if (again ? Math.sign(again.median - again.othersMedian) !== Math.sign(gap(item)) : !gapStays(item, rest, part)) { echo = true; break; }
       }
       if (!echo) kept.push(item);
@@ -457,7 +458,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
  * case's order of events with a time) takes notably longer or shorter, and
  * the values of the path's first step (who did it, a team, a channel) or of
  * its case that do: the same test as the stand-outs of the Event log (Mood's
- * test, medians 10 % and a minute apart), the most time apart first (the
+ * test, medians 10 % and leastGap apart), the most time apart first (the
  * gap over the smaller side's times), longer before shorter. One that
  * differs only through one named before it is left out (Web orders look
  * quick only beside slow Partner ones); one through nearly the same times is

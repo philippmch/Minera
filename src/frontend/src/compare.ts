@@ -21,6 +21,7 @@ import { endBehind } from "./ended-otherwise";
 import { NO_VALUE } from "./case-columns";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import type { FlatCases } from "./flat-cases";
+import { leastGap, leastGapBeside } from "./least-gap";
 import type { MissingValues } from "./missing-values";
 import { nextStepSlices, toldNext, type NextShare } from "./next-steps";
 import { keepsRange } from "./number-bands";
@@ -149,7 +150,7 @@ function* farSlices(table: FlatCases, sides: CaseSides, running: Uint8Array | nu
   const [one, two] = far.groups, took = [ascending(one.took), ascending(two.took)] as const;
   if (took.some((own) => own.length < FEWEST) || !one.left.some(Boolean) && !two.left.some(Boolean)) return null;
   const together = new Float64Array([...took[0], ...took[1]]); inOrder(together);
-  return { ...far, apart: farApart(one, two, sharesApart), typical: [middleOf(took[0]), middleOf(took[1])], durationsApart: compareMedians(together, took[0], false) !== null && apart(together, took[0]) };
+  return { ...far, apart: farApart(one, two, sharesApart), typical: [middleOf(took[0]), middleOf(took[1])], durationsApart: compareMedians(together, took[0], leastGap(table), false) !== null && apart(together, took[0]) };
 }
 
 const middle = (values: ArrayLike<number>) => {
@@ -225,7 +226,7 @@ export function eachTimeWhy(compared: Comparison, group: Pair<GroupName>, given?
 /** Of cases that mostly still run: the times both have been through often enough, the widest difference between two typical ones first. */
 export const timesEach = ({ times }: Pick<Comparison, "times">): TimeShare[] => {
   const gap = ({ median: [a, b] }: TimeShare) => Math.abs(a - b);
-  return times.filter(({ times: [a, b], median }) => Math.min(a, b) >= FEWEST && Math.max(...median) >= 1).sort((a, b) => gap(b) - gap(a));
+  return times.filter(({ times: [a, b], median }) => Math.min(a, b) >= FEWEST && Math.max(...median) > 0).sort((a, b) => gap(b) - gap(a));
 };
 
 /** Round LM-C122: picked by the step they end with, how they end is no finding. */
@@ -530,7 +531,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   return {
     names, groups: [figures[0], figures[1]], kinds, hands, numbers, next, far, ends: byEnd(by) ? { ...ended, steps: [] } : ended,
     // Round LM-C129: as the Event log tells it of the cases through a step, which said "7.1 days, the others 8.2: shorter" of what was "no more apart than chance would have them" here.
-    durationsApart: compareMedians(together, sorted[0], false) !== null && apart(together, sorted[0]),
+    durationsApart: compareMedians(together, sorted[0], leastGap(table), false) !== null && apart(together, sorted[0]),
     meansApart: meansDiffer(total(sorted[0]), squares(sorted[0]), timed[0], total(sorted[1]), squares(sorted[1]), timed[1]),
     steps: shares, times, overlapping, started: starts !== null, paths: common, targets: targets.map(({ target }, place) => ({ target, kept: kept[place] })), rules: ruled.map((item) => ({ ...item, notable: brokenApart(...item.kept, ruled.length) })),
     ...(amount && worth && worth[0].cases && worth[1].cases ? { amount: { label: amount.label, groups: [worth[0], worth[1]] as const, apart: worthApart(amount.values, sides) } } : {}),
@@ -540,7 +541,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
 /** Whether a typical case of the first group is worth notably more or less than one of the second. */
 function worthApart(values: Float64Array, sides: CaseSides): boolean {
   const own = values.filter((value, index) => sides[index] === 1 && !Number.isNaN(value)), all = values.filter((value, index) => sides[index] > 0 && !Number.isNaN(value));
-  return compareMedians(inOrder(all), inOrder(own)) !== null;
+  return compareMedians(inOrder(all), inOrder(own), 0) !== null;
 }
 
 export const compareCases = (table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = [], amount: ChosenAmount | null = null): Comparison | null => wholly(compareSlices(table, sides, measure, targets, amount));
@@ -672,17 +673,17 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     return [` They have ${more ? "more" : much ? "less" : "fewer"} ${namedWithUnit(of).name}${beside ? ` (${numbersBesideWords(beside, others)})` : ""}, and among cases with as ${much ? "much" : "many"} hardly any of ${parts.every(({ bySize }) => bySize) ? "that" : `the difference ${timeWords(part, names)}`} is left.`];
   };
   // Where the difference between the averages comes from: the notable parts that go its way.
-  const gap = a.mean - b.mean;
+  const gap = a.mean - b.mean, least = leastGapBeside(Math.min(a.median, b.median));
   // Of cases that end early, the waits they never come to made up all of it: where both wait, and how long.
   if (!open && byEnd) {
-    if (!beyond.length && !far && compared.meansApart && !compared.durationsApart && Math.abs(gap) >= 60) out.push(["On average they take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, "."]);
+    if (!beyond.length && !far && compared.meansApart && !compared.durationsApart && Math.abs(gap) >= least) out.push(["On average they take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, "."]);
     const waits = compared.times.filter((time) => time.notable && time.times[0] >= Math.max(FEWEST, OFTEN * a.cases) && time.times[1] >= FEWEST && Math.abs(time.median[0] - time.median[1]) >= A_LONGER * Math.min(...time.median)
       && Math.sign(time.median[0] - time.median[1]) === Math.sign(time.perCase[0] - time.perCase[1]) && duration(time.median[0]) !== duration(time.median[1])).slice(0, 2);
     for (const time of waits) out.push(["They typically spend ", { b: `${duration(time.median[0])} ${timeWords(time, names)}` }, `, ${others}${time.times[1] < OFTEN * b.cases ? " that come to both" : ""} ${duration(time.median[1])}.`]);
   }
   // Round LM-C177: where the time goes that nobody has who cancels is no question.
   else if (behind) { if (!compared.durationsApart) out.push(["On average they take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }, `, ${why}.`]); }
-  else if (!open && compared.meansApart && Math.abs(gap) >= 60) {
+  else if (!open && compared.meansApart && Math.abs(gap) >= least) {
     const parts = pastSkipped(compared).filter((time) => time.notable && Math.sign(time.perCase[0] - time.perCase[1]) === Math.sign(gap)
       && Math.abs(time.perCase[0] - time.perCase[1]) >= 0.1 * Math.abs(gap)).slice(0, 3);
     const line: ComparisonText[] = [`On average they take `, { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }];

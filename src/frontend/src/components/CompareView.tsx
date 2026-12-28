@@ -1,3 +1,4 @@
+import { hardlyAny } from "../least-gap";
 import { handsTogether, handSteps } from "../who-did";
 import { useMemo, useState } from "react";
 import { besideAtFirst, EVERY, everyGroup, LOGS, manyGroups, OTHERS, RULES, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
@@ -200,7 +201,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
 }) {
   const [a, b] = compared.groups, steps = compared.names, { ends, far } = compared;
   const sentences = useMemo(() => comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd, keptBy }), [compared, names, duration, given, byDuration, byEnd, keptBy]);
-  const time = (seconds: number) => Number.isNaN(seconds) ? "–" : duration(seconds), spent = (seconds: number) => seconds < 1 ? "0" : duration(seconds);
+  const time = (seconds: number) => Number.isNaN(seconds) ? "–" : duration(seconds), typical = Math.max(compared.groups[0].median, compared.groups[1].median), spent = (seconds: number) => hardlyAny(seconds, typical) ? "0" : duration(seconds);
   const timed = a.timed > 0 && b.timed > 0 && (a.max > 0 || b.max > 0);
   const figures: [string, string, string][] = [
     ["Cases", count(a.cases), count(b.cases)],
@@ -212,7 +213,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
     ...compared.targets.map(({ target, kept }) => [targetHead(target), ...kept.map(({ met, missed }) => met + missed ? shareCell(met, met + missed) : "–")] as [string, string, string]),
     ...(compared.amount ? amountLines(compared.amount) : []),
   ];
-  const widest = Math.max(1, ...compared.times.map((item) => Math.abs(item.perCase[0] - item.perCase[1])));
+  const widest = Math.max(0, ...compared.times.map((item) => Math.abs(item.perCase[0] - item.perCase[1]))) || 1;
   const heads = <><th className="num compare-a">{names[0].short}</th><th className="num">{names[1].short}</th></>;
   return (
     <>
@@ -247,7 +248,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
           const gap = item.perCase[0] - item.perCase[1];
           return <tr key={`${item.from}:${item.to}`} className={item.notable ? undefined : "compare-chance"} title={item.notable ? undefined : "No more than chance would have it"}>
             <td className="compare-label">{upper(timeWords(item, steps))}</td><td className="num compare-a">{spent(item.perCase[0])}</td><td className="num">{spent(item.perCase[1])}</td>
-            <td className="num">{Math.abs(gap) < 1 ? "0" : `${gap > 0 ? "+" : "−"}${duration(Math.abs(gap))}`}</td>
+            <td className="num">{hardlyAny(gap, typical) ? "0" : `${gap > 0 ? "+" : "−"}${duration(Math.abs(gap))}`}</td>
             <td className="compare-gap"><i className={gap > 0 ? "more" : "less"} style={{ width: `${50 * Math.abs(gap) / widest}%` }} /></td>
             <td className="num">{time(item.median[0])}</td><td className="num">{time(item.median[1])}</td></tr>;
         }} />}
@@ -258,7 +259,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
           intro={`From the first step of a phase until the first of another one${working ? ", in working hours" : ""}.${open ? " Most of these cases still run: what they have spent so far does not compare." : " A case that never comes to a phase spends no time there."}`}
           head={<tr><th>Phase</th>{!open && <>{heads}<th className="num">Difference</th><th aria-label="Difference as a bar" /></>}<th className="num">Typical, {names[0].short}</th><th className="num">Typical, {names[1].short}</th>{back && <><th className="num">Come back, {names[0].short}</th><th className="num">Come back, {names[1].short}</th></>}</tr>}
           row={({ name, perCase, median, cases, again, notable, notableAgain }) => { const gap = perCase[0] - perCase[1]; return <tr key={name} className={open || notable || notableAgain ? undefined : "compare-chance"} title={open || notable || notableAgain ? undefined : "No more than chance would have it"}>
-            <td className="compare-label">{name}</td>{!open && <><td className="num compare-a">{spent(perCase[0])}</td><td className="num">{spent(perCase[1])}</td><td className="num">{Math.abs(gap) < 1 ? "0" : `${gap > 0 ? "+" : "−"}${duration(Math.abs(gap))}`}</td>
+            <td className="compare-label">{name}</td>{!open && <><td className="num compare-a">{spent(perCase[0])}</td><td className="num">{spent(perCase[1])}</td><td className="num">{hardlyAny(gap, typical) ? "0" : `${gap > 0 ? "+" : "−"}${duration(Math.abs(gap))}`}</td>
               <td className="compare-gap"><i className={gap > 0 ? "more" : "less"} style={{ width: `${50 * Math.abs(gap) / far}%` }} /></td></>}
             {median.map((own, side) => <td key={side} className="num" title={`${count(cases[side])} of ${counted(side ? b.cases : a.cases)} come to it`}>{time(own)}</td>)}
             {back && again.map((own, side) => <td key={`back${side}`} className="num" title={`${count(own)} of the ${count(cases[side])} that come to it`}>{own ? shareCell(own, cases[side]) : "–"}</td>)}</tr>; }} />;

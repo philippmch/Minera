@@ -20,6 +20,7 @@ import { errorsAmong } from "./chance";
 import { sharesApart, type ComparisonText } from "./compare";
 import { helped, type HelpWanted } from "./finding-help";
 import type { FlatCases } from "./flat-cases";
+import { leastGap } from "./least-gap";
 import { clockDay, type LogClock } from "./log-clock";
 import type { LogCases } from "./over-time";
 import { startPeriods } from "./same-months";
@@ -156,8 +157,10 @@ function* findQueues(table: FlatCases, clock: LogClock, measure: SpanMeasure, da
         cases.forEach((index, place) => { if (of[index] !== NO_VALUE) { const sum = sums[of[index]]; sum.count++; sum.all += seconds[place]; } });
         const waited = own.all, wide = sums.flatMap(({ count, all }, value) => count >= FEWEST && count < cases.length && all >= HOLDS * time && all / count >= WAIT_MORE * (waited - all) / (cases.length - count) ? [value] : []);
         const among = function* (those: readonly number[]) {
-          const mine = <List extends Int32Array | Float64Array>(list: List) => list.filter((_: number, place: number) => those.includes(of[cases[place]])) as List;
-          return yield* lookAt(step, mine(since), mine(until), mine(cases), mine(seconds));
+          const mine = placeList();
+          for (let place = 0; place < cases.length; place++) if (those.includes(of[cases[place]])) mine.push(place);
+          const at = mine.all();
+          return yield* lookAt(step, numbersOf(Int32Array, at, (place) => since[place]), numbersOf(Int32Array, at, (place) => until[place]), numbersOf(Int32Array, at, (place) => cases[place]), numbersOf(Float64Array, at, (place) => seconds[place]));
         };
         const queueing: { value: number; one: Found }[] = [];
         for (const value of wide) { const one = yield* among([value]); if (one && one.close >= (everybody?.close ?? 0) + CLOSER) queueing.push({ value, one }); }
@@ -211,7 +214,7 @@ function* findQueues(table: FlatCases, clock: LogClock, measure: SpanMeasure, da
 
     function* behindSoMany({ cut, many, held }: (typeof looked)[0]): Slices<Found | null> {
       const behind = (place: number) => ahead[place] > cut, typical = [median(seconds.filter((_, place) => behind(place))), median(seconds.filter((_, place) => !behind(place)))] as const;
-      if (!(typical[0] >= LONGER * typical[1]) || typical[0] - typical[1] < (inDay === null ? 60 : 3600)) return null;
+      if (!(typical[0] >= LONGER * typical[1]) || typical[0] - typical[1] < (inDay === null ? leastGap(table) : 3600)) return null;
       yield;
       const pace = paceOf(order, joined, left, cut);
       if (pace.times < TIMES || !(pace.done[0] >= GOES_ON * pace.done[1])) return null;

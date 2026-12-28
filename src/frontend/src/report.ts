@@ -4,6 +4,7 @@
 // gathers what those views show (the same functions compute it) as blocks
 // that a page (report-html.ts) and a Word document (report-docx.ts) write.
 
+import { hardlyAny } from "./least-gap";
 import { handsTogether, handSteps } from "./who-did";
 import { cutName } from "./display-label";
 import type { FarDates } from "./far-dates";
@@ -371,7 +372,7 @@ export function variantsCovering(data: MineraExport, share: number): number {
 
 const longerWord = (median: number, others: number) => median > others ? "longer" : "less time";
 /** How many times as long the one half takes as the other. */
-const apart = ({ median, othersMedian }: { median: number; othersMedian: number }) => Math.max(median, othersMedian) / Math.max(1, Math.min(median, othersMedian));
+const apart = ({ median, othersMedian }: { median: number; othersMedian: number }) => Math.max(median, othersMedian) / Math.max(Math.min(1, Math.max(median, othersMedian) / 100) || 1, Math.min(median, othersMedian));
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
 interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "work" | "minor" | "slight" | "longer" | "plain" | "here"; /** The heading it stands under there. */ part?: string }
@@ -639,8 +640,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     "Cases with ", { b: item.label }, ` typically wait ${duration(item.median)} ${waitFor(item, activityNames)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]);
   // Round OY: one of 44 stations is on the scene after 8 minutes, the others after 3: too little of all the time for the lines above, and what a big log is opened for.
-  const oneOfMany = longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => item.median >= ONE_WAITS * item.othersMedian && item.cases >= Math.max(MANY_CASES, ONE_OF_MANY[0] * data.trace_count) && item.cases <= ONE_OF_MANY[1] * data.trace_count) }, 0, 0);
-  if (oneOfMany && ![held, alsoHeld, thirdHeld].includes(oneOfMany) && !told(oneOfMany) && oneOfMany.label !== value?.label && !newlyLonger(oneOfMany.label)) tell({ view: "log", kind: oneOfMany.median >= FAR_WAIT * oneOfMany.othersMedian ? "longer" : "here" }, [
+  const oneOfMany = longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => !told(item) && item.median >= ONE_WAITS * item.othersMedian && item.cases >= Math.max(MANY_CASES, ONE_OF_MANY[0] * data.trace_count) && item.cases <= ONE_OF_MANY[1] * data.trace_count) }, 0, 0);
+  if (oneOfMany && ![held, alsoHeld, thirdHeld].includes(oneOfMany) && oneOfMany.label !== value?.label && !newlyLonger(oneOfMany.label)) tell({ view: "log", kind: oneOfMany.median >= FAR_WAIT * oneOfMany.othersMedian ? "longer" : "here" }, [
     "Cases with ", { b: oneOfMany.label }, ` typically wait ${duration(oneOfMany.median)} ${waitFor(oneOfMany, activityNames)}, the others ${duration(oneOfMany.othersMedian)}.`,
   ]);
   // Round LM-C199: that milling takes 7.6 hours on one of four machines, 4.2 on the others, stood below the first lines, where whoever does the steps is another column.
@@ -1021,7 +1022,7 @@ function sinceBlocks({ since }: ReportFindings): ReportBlock[] {
 /** Two groups of cases side by side: the sentences and figures of the Compare view, and its first rows. */
 function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuration, byEnd }: ReportComparison): ReportBlock[] {
   const { duration } = f, [a, b] = compared.groups, steps = compared.names, time = (seconds: number) => Number.isNaN(seconds) ? "–" : duration(seconds);
-  const timed = a.timed > 0 && b.timed > 0 && (a.max > 0 || b.max > 0), spent = (seconds: number) => seconds < 1 ? "0" : duration(seconds);
+  const timed = a.timed > 0 && b.timed > 0 && (a.max > 0 || b.max > 0), took = Math.max(a.median, b.median), spent = (seconds: number) => hardlyAny(seconds, took) ? "0" : duration(seconds);
   const heads: ReportColumn[] = names.map((name) => ({ header: name.short, right: true }));
   // A few minutes beside days say nothing on a page.
   const gapOf = (item: { perCase: Pair<number> }) => Math.abs(item.perCase[0] - item.perCase[1]), least = 0.01 * gapOf(compared.times[0] ?? { perCase: [0, 0] });
@@ -1059,7 +1060,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       { kind: "subheading" as const, text: "How long they are in each phase" },
       { kind: "text" as const, small: true, text: [open ? "What each time in a phase typically took where it is over." : "The time an average case spends in each phase of the process."] },
       { kind: "table" as const, columns: [{ header: "Phase" }, ...heads, ...(open ? [] : [{ header: "Difference", right: true }])],
-        rows: compared.phases.map(({ name, perCase, median }) => { const gap = perCase[0] - perCase[1]; return open ? [name, ...median.map(time)] : [name, spent(perCase[0]), spent(perCase[1]), Math.abs(gap) < 1 ? "0" : `${gap > 0 ? "+" : "−"}${duration(Math.abs(gap))}`]; }) },
+        rows: compared.phases.map(({ name, perCase, median }) => { const gap = perCase[0] - perCase[1]; return open ? [name, ...median.map(time)] : [name, spent(perCase[0]), spent(perCase[1]), hardlyAny(gap, took) ? "0" : `${gap > 0 ? "+" : "−"}${duration(Math.abs(gap))}`]; }) },
     ] : []),
     ...(each.length ? [
       { kind: "subheading" as const, text: "How long each step is waited for" },
@@ -1221,7 +1222,7 @@ const OVERVIEW_ROWS = 20, OVERVIEW_TIMES = 4;
 
 /** Every group side by side: how long its cases take, and the times the groups differ most at. */
 function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverview; label: string }): ReportBlock[] {
-  const { duration } = f, time = (seconds: number) => Number.isNaN(seconds) ? "–" : seconds < 1 ? "0" : duration(seconds);
+  const { duration } = f, time = (seconds: number) => Number.isNaN(seconds) ? "–" : hardlyAny(seconds, value.all.mean) ? "0" : duration(seconds);
   const rows = value.rows.slice(0, OVERVIEW_ROWS), times = value.times.slice(0, OVERVIEW_TIMES), left = value.rows.length + value.more - rows.length;
   const worth = (own: AmountFigures | undefined) => value.amount ? [own?.cases ? amountText(own.total) : "–"] : [];
   const drawn = label === "When they started" ? periodsPicture(value, duration) : null, { board } = value, ended = board ? endsPicture(board) : null, unfinished = value.rows.some((row) => row.unfinished && !row.early), early = value.rows.some((row) => row.early);

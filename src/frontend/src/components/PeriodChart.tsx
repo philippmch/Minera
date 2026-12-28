@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import { targetHead, targetInLine } from "../case-target";
 import { timeWords } from "../compare";
 import type { GroupOverview } from "../group-overview";
+import { leastGapBeside } from "../least-gap";
 import { axisName, brokenLine, CHART_TIMES, otherTimes, periodChart, timeColor } from "../period-chart";
 import { shareText } from "../share-words";
 
@@ -21,7 +22,7 @@ export function PeriodChart({ overview, duration, onPick }: {
   const share = (kept: number) => SHARE.floor - kept * (SHARE.floor - SHARE.top);
   const shown = hover === null ? null : rows[hover];
   const largest = shown ? [...shown.perCase.slice(0, CHART_TIMES)].map((seconds, time) => ({ seconds, words: timeWords(times[time], names) })).concat({ seconds: otherTimes(shown), words: "everything else" })
-    .filter((part) => part.seconds >= 60).sort((a, b) => b.seconds - a.seconds).slice(0, 3) : [];
+    .filter((part) => part.seconds >= leastGapBeside(overview.all.mean)).sort((a, b) => b.seconds - a.seconds).slice(0, 3) : [];
   const hits = (height: number) => rows.map((row, index) => <rect key={row.id} x={BOX.left + index * step} y={0} width={step} height={height} className="work-hit period-hit"
     onMouseEnter={() => setHover(index)} onClick={() => onPick(row.id)}><title>{`Compare ${row.name.words} with the other cases`}</title></rect>);
   const labels = (y: number) => marks.map((index) => <text key={index} x={middle(index)} y={y} textAnchor="middle" className="work-tick">{axisName(rows[index].name.short, index)}</text>);

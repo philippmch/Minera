@@ -120,6 +120,6 @@ describe("the resource of a table", () => {
 it("tells times in whole days apart, though most take the same", () => {
   // Every third takes a day, the others six: the median itself, which none is above.
   const all = Float64Array.from({ length: 120 }, (_, i) => i < 40 ? DAY / 1000 : 6 * DAY / 1000);
-  expect(compareMedians(all, all.slice(0, 40))).toMatchObject({ median: 86400, othersMedian: 6 * 86400 });
-  expect(compareMedians(all, all.slice(35, 65))).toBeNull();
+  expect(compareMedians(all, all.slice(0, 40), 60)).toMatchObject({ median: 86400, othersMedian: 6 * 86400 });
+  expect(compareMedians(all, all.slice(35, 65), 60)).toBeNull();
 });

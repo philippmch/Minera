@@ -16,6 +16,7 @@ import { MET, NOT_FOR, OPEN, RUNNING, targetDoes, targetGoal, type CaseTarget, t
 import { looksLikeDate } from "./csv-column-guess";
 import { inFull, meansDiffer, sharesApart, texts, type ComparisonText, type GroupName, type Told } from "./compare";
 import { changePoint } from "./group-overview";
+import { leastGap } from "./least-gap";
 import { BY_ITSELF, A_FEW, FEWEST, sinceWords, TO_COME, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import { numbersOf } from "./number-list";
 import type { LogCases } from "./over-time";
@@ -691,7 +692,7 @@ export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<
     count[side]++; sums[side] += took; squares[side] += took * took;
   } });
   const does = sums[0] / count[0], others = sums[1] / count[1];
-  const told = Math.min(...count) >= TIMED && Math.abs(does - others) >= Math.max(60, 0.1 * Math.max(does, others)) && meansDiffer(sums[0], squares[0], count[0], sums[1], squares[1], count[1], ERRORS);
+  const told = Math.min(...count) >= TIMED && Math.abs(does - others) >= Math.max(leastGap(table), 0.1 * Math.max(does, others)) && meansDiffer(sums[0], squares[0], count[0], sums[1], squares[1], count[1], ERRORS);
   return told ? { ...change, takes: [does, others] } : change;
 }
 

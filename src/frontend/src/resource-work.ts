@@ -4,6 +4,7 @@
 // as the Event log and Timing measure a case), the steps the resource does most, and whether the cases they worked on
 // typically take notably longer or shorter than the cases they did not work on.
 
+import { leastGap } from "./least-gap";
 import type { Trace } from "./types";
 import { caseSpan, comparable, compareMedians, logStartSource, longerByChance } from "./attribute-breakdown";
 import { helped, type HelpWanted } from "./finding-help";
@@ -80,7 +81,7 @@ function* countResources(traces: readonly Trace[], activityNames: readonly strin
   const apart: { key: string; value: string; step: null; compared: NonNullable<ReturnType<typeof compareMedians>> }[] = [];
   for (const [value, person] of asked) {
     yield;
-    const compared = compareMedians(sortedAll, ascending(person.times), true, asked.length);
+    const compared = compareMedians(sortedAll, ascending(person.times), leastGap(traces), true, asked.length);
     if (compared) apart.push({ key: "", value, step: null, compared });
   }
   const chance = yield* longerByChance(traces, durations, apart, (events, at) => events[at].resource);

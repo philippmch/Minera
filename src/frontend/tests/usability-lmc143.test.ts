@@ -50,9 +50,9 @@ describe("a middle time between two days", () => {
     // Cases take about 1, 2, 3 or 4 days, hardly any between; of the part a few more take 2 than 3.
     const days = (counts: readonly number[]) => Float64Array.from(counts.flatMap((count, day) => Array.from({ length: count }, (_, at) => (day + 1 + 0.1 * at / count) * 86_400))).sort();
     const part = days([170, 200, 85, 260]), others = days([600, 500, 600, 700]), all = Float64Array.from([...part, ...others]).sort();
-    expect(compareMedians(all, part)).toBeNull();
+    expect(compareMedians(all, part, 60)).toBeNull();
     const slower = days([60, 90, 200, 365]);
-    expect(compareMedians(Float64Array.from([...slower, ...others]).sort(), slower)).not.toBeNull();
+    expect(compareMedians(Float64Array.from([...slower, ...others]).sort(), slower, 60)).not.toBeNull();
   });
   it("whose cases do take longer is still told", () => {
     const chance = dealer(11), traces = Array.from({ length: 900 }, (_, index) => {

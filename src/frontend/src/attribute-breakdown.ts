@@ -11,6 +11,7 @@ import { countsOn } from "./counts-on";
 import { askedAfterOf, asksCustomer } from "./asked-after";
 import { givenAfter, givenAtTheEnd } from "./given-late";
 import { cellAt, eventsOf, firstOf, leanLog, LeanTrace, stepAt, stepsIn, type LeanCases, eventsIn } from "./lean-cases";
+import { leastGap } from "./least-gap";
 import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
@@ -2773,16 +2774,16 @@ export const DURATION_CASES = 10;
 /**
  * The typical times of `part` against those of the rest of `all` (both
  * sorted; `part` a sub-multiset of `all`): their medians when 10 % or more
- * apart, at least a minute, and beyond chance (three standard errors of the
+ * apart, at least `least` seconds (leastGap, for durations), and beyond chance (three standard errors of the
  * two medians, from their spreads, and by Mood's test; more among many looked at, chance.ts); else null.
  */
-export function compareMedians(all: Float64Array, part: Float64Array | undefined, spreads = true, looked = 1): { cases: number; median: number; others: number; othersMedian: number } | null {
+export function compareMedians(all: Float64Array, part: Float64Array | undefined, least: number, spreads = true, looked = 1): { cases: number; median: number; others: number; othersMedian: number } | null {
   if (!part || part.length < DURATION_CASES || all.length - part.length < DURATION_CASES) return null;
   const others = othersQuartiles(all, part);
   if (!others) return null;
   const valueMedian = median(part)!, othersMedian = others[1];
   const gap = valueMedian - othersMedian, rank = () => rankScore(all, part) * Math.sign(gap);
-  if (Math.abs(gap) < 60 || Math.abs(gap) < 0.1 * Math.max(valueMedian, othersMedian)) return null;
+  if (Math.abs(gap) < least || Math.abs(gap) < 0.1 * Math.max(valueMedian, othersMedian)) return null;
   // Round LM-C22: steps go by Mood's test alone (a rare step's cases spread over weeks, yet nearly all lie above the typical case).
   if (!spreads) return { cases: part.length, median: valueMedian, others: all.length - part.length, othersMedian };
   const spread = (q1: number, q3: number, size: number) => 1.2533 * ((q3 - q1) / 1.349) / Math.sqrt(size);
@@ -2852,7 +2853,7 @@ type Compared = { key: string; level: "case" | "event"; step: number | null; med
  * way, from the cases left once the leader's are set aside. Only for values no two of
  * which a case can share (`disjoint`).
  */
-function withoutEchoes<T extends Compared>(found: T[], group: (item: T) => string, parts: ReadonlyMap<T, Float64Array>, allOf: (item: T) => Float64Array, disjoint: (item: T) => boolean): T[] {
+function withoutEchoes<T extends Compared>(least: number, found: T[], group: (item: T) => string, parts: ReadonlyMap<T, Float64Array>, allOf: (item: T) => Float64Array, disjoint: (item: T) => boolean): T[] {
   const gap = (item: T) => item.median - item.othersMedian;
   const leads = new Map<string, T>();
   // Round LM-C21: of two gaps within 5 % of each other, the one Mood's test puts further apart leads
@@ -2889,7 +2890,7 @@ function withoutEchoes<T extends Compared>(found: T[], group: (item: T) => strin
     // Round LM-C115: and those that stand out as the leader does: claims of 700 – 1,000 waited no longer than any other once both ranges a robot approves were set aside.
     const rest = leftBeside(lead, allOf(item), leadPart);
     // Still apart from the rest, and on the same side of it.
-    const again = apartInOrder(rest, part) ? compareMedians(rest, part) : null;
+    const again = apartInOrder(rest, part) ? compareMedians(rest, part, least) : null;
     return again !== null && Math.sign(again.median - again.othersMedian) === Math.sign(gap(item));
   });
 }
@@ -2897,7 +2898,7 @@ function withoutEchoes<T extends Compared>(found: T[], group: (item: T) => strin
 /**
  * Round LM-C19: the values whose cases typically take notably longer or
  * shorter than the other cases shown (median duration 10 % or more apart, at
- * least a minute, beyond chance: three standard errors of the two medians,
+ * least what leastGap says, beyond chance: three standard errors of the two medians,
  * from their spreads), longest gaps first, longer before shorter. Columns that
  * change within cases are read per step ("Team “Risk” on “Approve”"); a value
  * written on one step only is named once, with its step.
@@ -2977,7 +2978,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   const alone = single > none / 2;
   for (const { item: asked, part, base } of looked) {
     // Round LM-C20: also apart by Mood's median test (case durations gather around whole days too).
-    const compared = apartInOrder(base, part, looked.length) ? compareMedians(base, part) : null;
+    const compared = apartInOrder(base, part, looked.length) ? compareMedians(base, part, leastGap(traces)) : null;
     if (!compared || alone && (compared.median === 0 || compared.othersMedian === 0)) continue;
     const item: DurationStandOut = { ...asked, ...compared };
     found.push(item); parts.set(item, part); bases.set(item, base);
@@ -3011,16 +3012,16 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     && namesBoth(other, item));
   const perCase = new Set(breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list).map((entry) => `${entry.level}:${entry.key}`));
   const kept = found.filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(sameCases(item))) && !complement(item));
-  const told = withoutEchoes(sameCasesOnce(kept), (item) => `${item.level}:${item.key}\u0000${item.step ?? ""}`, parts, (item) => bases.get(item) ?? all,
+  const told = withoutEchoes(leastGap(traces), sameCasesOnce(kept), (item) => `${item.level}:${item.key}\u0000${item.step ?? ""}`, parts, (item) => bases.get(item) ?? all,
     // A column read on one step (its first value there) or one value per case: no case has two of its values.
     (item) => item.step !== null || perCase.has(`${item.level}:${item.key}`)).filter(numberEnds(kept)).sort(byGap).slice(0, STANDING_MOST);
   // A value read on a step is beside those of the whole case: both are about how long the case took.
   const own = yield* withoutStandIns(traces, told.filter((item) => item.step === null), breakdowns, () => ({ id: "", onStep: false }), () => timedCases(durationsOf));
   // Round LM-C169: and those on one side of a number that parts the cases by how long they take.
   const timesOfRow = ({ row }: DurationStandOut) => rowDurations.get(row) ?? new Float64Array(), baseOf = (item: DurationStandOut) => bases.get(item) ?? all;
-  const ranges = fromTheNumber(inARow(asOneFinding(own, breakdowns, traces.length, timesOfRow, baseOf), breakdowns, timesOfRow, baseOf), breakdowns, (entry, rows) => ascending(rows.flatMap((at) => Array.from(rowDurations.get(entry.values[at]) ?? []))),
-    (times, item) => compareMedians(bases.get(item) ?? all, times), (row, times) => rowDurations.set(row, times));
-  const onSteps = asOneOnStep(yield* notOfTheCase(traces, told.filter((item) => item.step !== null), own, breakdowns), () => true, (item) => parts.get(item) ?? new Float64Array(), baseOf, (step) => activities[step] ?? `step ${step + 1}`);
+  const ranges = fromTheNumber(inARow(leastGap(traces), asOneFinding(leastGap(traces), own, breakdowns, traces.length, timesOfRow, baseOf), breakdowns, timesOfRow, baseOf), breakdowns, (entry, rows) => ascending(rows.flatMap((at) => Array.from(rowDurations.get(entry.values[at]) ?? []))),
+    (times, item) => compareMedians(bases.get(item) ?? all, times, leastGap(traces)), (row, times) => rowDurations.set(row, times));
+  const onSteps = asOneOnStep(leastGap(traces), yield* notOfTheCase(traces, told.filter((item) => item.step !== null), own, breakdowns), () => true, (item) => parts.get(item) ?? new Float64Array(), baseOf, (step) => activities[step] ?? `step ${step + 1}`);
   const lines = toldOnce(numbersInOrder([...ranges, ...onSteps]
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), (item) => inNumbers(item, `${item.step ?? ""}`), (item) => left || item.step !== null ? null : numbersOfColumn(breakdowns.find((entry) => entry.key === item.key && entry.level === item.level))), limit, (item) => item.step === null)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
@@ -3050,7 +3051,7 @@ const ONE_RANGE = 0.25;
  * ranges of a number that go with about the same time: loans "under 70,000" and "in 70,000 – 99,999", decided in 2 days
  * where the others wait 12, are those under 100,000.
  */
-function inARow<T extends Compared & { label: string; value: string; cases: number; others: number; row: AttributeValueRow; also?: string[] }>(found: readonly T[], breakdowns: readonly AttributeBreakdown[], timesOf: (item: T) => Float64Array, allOf: (item: T) => Float64Array): T[] {
+function inARow<T extends Compared & { label: string; value: string; cases: number; others: number; row: AttributeValueRow; also?: string[] }>(least: number, found: readonly T[], breakdowns: readonly AttributeBreakdown[], timesOf: (item: T) => Float64Array, allOf: (item: T) => Float64Array): T[] {
   const longer = (item: T) => item.median > item.othersMedian, gap = (item: T) => Math.abs(item.median - item.othersMedian), out = [...found];
   const goesOn = (before: T, item: T) => longer(before) === longer(item) && !item.row.band === !before.row.band && (!item.row.band || Math.abs(before.median - item.median) <= ONE_RANGE * Math.max(gap(before), gap(item)));
   for (const entry of breakdowns) {
@@ -3060,7 +3061,7 @@ function inARow<T extends Compared & { label: string; value: string; cases: numb
     const close = () => {
       if (run.length > 1) {
         const rows = run.map(({ row }) => row), part = ascending(run.flatMap((item) => Array.from(timesOf(item))));
-        const compared = compareMedians(allOf(run[0]), part), first = rows[0], last = rows[rows.length - 1], sum = (of: (row: AttributeValueRow) => number) => rows.reduce((total, row) => total + of(row), 0);
+        const compared = compareMedians(allOf(run[0]), part, least), first = rows[0], last = rows[rows.length - 1], sum = (of: (row: AttributeValueRow) => number) => rows.reduce((total, row) => total + of(row), 0);
         if (compared) {
           const counted = { cases: sum((row) => row.cases), events: sum((row) => row.events), median: compared.median, mean: part.reduce((total, took) => total + took, 0) / part.length };
           const row: AttributeValueRow = first.band && last.band
@@ -3104,7 +3105,7 @@ const joinedLabel = (values: readonly string[]) => values.length > 2 ? `${values
  * 57 and 59 days, and took a line of its own. Where fewer values are left than are quicker together, those are told: not that orders of
  * “QuickBite”, “Foodora” or “Takeaway” take 19 minutes, but that those of the restaurant take 1.1 hours. `size`: how many cases there are.
  */
-function asOneFinding<T extends Compared & { label: string; value: string; cases: number; others: number; row: AttributeValueRow; onStep?: boolean; also?: string[] }>(found: readonly T[], breakdowns: readonly AttributeBreakdown[], size: number, timesOf: (item: T) => Float64Array, allOf: (item: T) => Float64Array): T[] {
+function asOneFinding<T extends Compared & { label: string; value: string; cases: number; others: number; row: AttributeValueRow; onStep?: boolean; also?: string[] }>(least: number, found: readonly T[], breakdowns: readonly AttributeBreakdown[], size: number, timesOf: (item: T) => Float64Array, allOf: (item: T) => Float64Array): T[] {
   let out = [...found];
   const gap = (item: Compared) => item.median - item.othersMedian;
   for (const entry of breakdowns) {
@@ -3117,7 +3118,7 @@ function asOneFinding<T extends Compared & { label: string; value: string; cases
       if (near.length < 2 || near.length > TOGETHER) continue;
       const together = ascending(near.flatMap((item) => Array.from(timesOf(item))));
       const left = entry.more || entry.cases < size ? [] : entry.values.filter((row) => !near.some((item) => item.row === row)), most = together.length > NOT_THE_USUAL * all.length, others = left.length > 0 && left.length < near.length && (most || sign < 0) && !left.some(({ value }) => saysNothing(value));
-      const part = others ? without(all, together) : together, compared = others || !most ? compareMedians(all, part) : null;
+      const part = others ? without(all, together) : together, compared = others || !most ? compareMedians(all, part, least) : null;
       if (!compared || Math.sign(gap({ ...lead, ...compared })) !== (others ? -sign : sign)) continue;
       const told = others ? left : near.map(({ row }) => row).sort((a, b) => entry.values.indexOf(a) - entry.values.indexOf(b)), values = told.map(({ value }) => value), label = joinedLabel(told.map((row) => row.label));
       const row: AttributeValueRow = told.length === 1 ? told[0] : { label, value: label, values, cases: told.reduce((sum, { cases }) => sum + cases, 0), events: told.reduce((sum, { events }) => sum + events, 0), median: compared.median, mean: part.reduce((sum, took) => sum + took, 0) / part.length };
@@ -3133,7 +3134,7 @@ function asOneFinding<T extends Compared & { label: string; value: string; cases
  * Round LM-C215: the same of values read on a step, as the machine a part was milled on: "Machine “M2” on “Milling”" and "“M5”" each
  * had the other among its "others". Where most cases have one of them they stay apart: the quick ones may be the exception then.
  */
-function asOneOnStep<T extends Compared & { label: string; value: string; cases: number; others: number; row: AttributeValueRow; direction?: "before" | "after" }>(found: readonly T[], isOnStep: (item: T) => boolean, partOf: (item: T) => Float64Array, allOf: (item: T) => Float64Array, name: (step: number) => string): T[] {
+function asOneOnStep<T extends Compared & { label: string; value: string; cases: number; others: number; row: AttributeValueRow; direction?: "before" | "after" }>(least: number, found: readonly T[], isOnStep: (item: T) => boolean, partOf: (item: T) => Float64Array, allOf: (item: T) => Float64Array, name: (step: number) => string): T[] {
   let out = [...found];
   const place = ({ key, step, direction, median, othersMedian }: T) => JSON.stringify([key, step, direction, median > othersMedian]);
   for (const at of new Set(found.filter(isOnStep).map(place))) {
@@ -3142,7 +3143,7 @@ function asOneOnStep<T extends Compared & { label: string; value: string; cases:
     if (own.length < 2 || own.every(({ value }) => Number.isFinite(Number(value)))) continue;
     const [lead] = own, all = allOf(lead), near = aboutAlike(own, all, partOf);
     if (near.length < 2 || near.length > TOGETHER) continue;
-    const together = ascending(near.flatMap((item) => Array.from(partOf(item)))), compared = together.length > NOT_THE_USUAL * all.length ? null : compareMedians(all, together);
+    const together = ascending(near.flatMap((item) => Array.from(partOf(item)))), compared = together.length > NOT_THE_USUAL * all.length ? null : compareMedians(all, together, least);
     if (!compared) continue;
     const values = near.map(({ value }) => value).sort((one, other) => one.localeCompare(other, "en", { numeric: true })), label = joinedLabel(values);
     const item: T = { ...lead, ...compared, value: label, label: `${lead.key} “${label}” on “${name(lead.step!)}”`, row: { ...stepRow(label, near.reduce((sum, { row }) => sum + row.cases, 0)), values } };
@@ -3195,7 +3196,7 @@ function* leaveOutWaits(traces: readonly Trace[], found: DurationStandOut[], bre
       if (!column) continue;
       const holds = rowTest(item.row), numberOf = caseValues(traces, column), all = numberList(), own = numberList();
       yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) { const took = without[index], value = numberOf(index); if (Number.isNaN(took) || !value) continue; all.push(took); if (holds(value)) own.push(took); } });
-      const sorted = inOrder(all.all()), part = inOrder(own.all()), again = apartInOrder(sorted, part) ? compareMedians(sorted, part) : null;
+      const sorted = inOrder(all.all()), part = inOrder(own.all()), again = apartInOrder(sorted, part) ? compareMedians(sorted, part, leastGap(traces)) : null;
       if (!again || Math.sign(again.median - again.othersMedian) !== Math.sign(item.median - item.othersMedian)) found.splice(at, 1);
     }
   }
@@ -3232,7 +3233,7 @@ function* leaveOutRunning(traces: readonly Trace[], found: DurationStandOut[], b
     } });
     if (item.median < item.othersMedian) { if (mostly(open, cases, openOthers, others)) found.splice(at, 1); continue; }
     if (!mostly(openOthers, others, open, cases)) continue;
-    const again = compareMedians(inOrder(over.all()), inOrder(own.all()));
+    const again = compareMedians(inOrder(over.all()), inOrder(own.all()), leastGap(traces));
     if (!again || again.median < again.othersMedian) found.splice(at, 1);
   }
 }
@@ -3262,7 +3263,7 @@ function* amongReached(traces: readonly Trace[], item: DurationStandOut, breakdo
     done.push(took);
     if (held) own.push(took);
   } });
-  return compareMedians(inOrder(done.all()), inOrder(own.all()));
+  return compareMedians(inOrder(done.all()), inOrder(own.all()), leastGap(traces));
 }
 
 /**
@@ -3853,7 +3854,7 @@ function* withoutStandIns<T extends { key: string; level: "case" | "event"; step
       if (!against.length) continue;
       yield;
       const beside = read.filter((_, at) => against.every(({ values }) => values[at] !== 1)), part = read.filter((_, at) => own.values[at] === 1 && against.every(({ values }) => values[at] !== 1));
-      const all = inOrder(Float64Array.from(beside)), held = inOrder(Float64Array.from(part)), left = apartInOrder(all, held) ? compareMedians(all, held) : null;
+      const all = inOrder(Float64Array.from(beside)), held = inOrder(Float64Array.from(part)), left = apartInOrder(all, held) ? compareMedians(all, held, leastGap(traces)) : null;
       if (!left || longer(item) !== left.median > left.othersMedian) out.add(item);
     }
   }
@@ -3949,6 +3950,7 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
 
 /** Round LM-C33: `waitStandOuts` in slices (see slices.ts). */
 export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<WaitStandOut[]> {
+  const least = leastGap(traces);
   const breakdowns = withoutInTime(tellingColumns(columns), traces.length), marks = yield* marksSlices(traces, breakdowns);
   // Round LM-C218: which etch a lot was held at is read on the step, not of the lot (marked-steps.ts).
   const oneTime = (entry: AttributeBreakdown) => entry.level === "event" && entry.perCase && marks.get(entry.key)?.oneTime === true;
@@ -4097,7 +4099,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       inOrder(part);
       const base = given;
       if (base !== all && !valued && !apartInOrder(base, part, looked)) continue;
-      const compared = compareMedians(base, part);
+      const compared = compareMedians(base, part, least);
       if (compared && valued) amongValued.set(valuedId(entry, step, way), valued);
       if (compared) keep({ key: entry.key, level: entry.level, step, direction: "before", neighbour: way, onStep: false, label: `${entry.key} ${valueWords(row)}`, value: row.band ? row.label : row.value, ...compared, ...(valued ? { among: `with ${withArticle(entry.key)}` } : {}), row }, part.slice());
       }
@@ -4136,7 +4138,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
           const part = samples[direction].all();
           if (!apart(all, part, looked)) continue;
           inOrder(part);
-          const compared = compareMedians(all, part);
+          const compared = compareMedians(all, part, least);
           if (compared) keep({ key, level: "event", step, direction, neighbour: null, onStep: true, label: `${key} “${value}” on “${name}”`, value, ...compared, ...(valuedOn.has(onStepId(key, step, direction)) ? { among: `with ${withArticle(key)} on “${name}”` } : {}), row: stepRow(value, samples.cases) }, part);
         }
       }
@@ -4148,7 +4150,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const allOfItem = (item: WaitStandOut) => item.onStep ? allOnStep(item.key, item.step, item.direction) : amongValued.get(valuedId(item, item.step, item.neighbour)) ?? wayOf(item)?.all ?? allOf(item.direction === "before" ? allBefore : allAfter, item.step);
   const at = ({ step, direction, neighbour }: WaitStandOut) => `${step}:${direction}${neighbour === null ? "" : `:${neighbour}`}`;
   // Each case has one value of a column there (its value, or the step's value the first time): none share.
-  const told = withoutEchoes(sameCasesOnce(withoutPrices(traces, found.filter((item) => !complement(item)), perCase, at), at), (item) => `${item.level}:${item.key}\u0000${at(item)}${item.row.item ? `\u0000${item.value}` : ""}`, parts,
+  const told = withoutEchoes(least, sameCasesOnce(withoutPrices(traces, found.filter((item) => !complement(item)), perCase, at), at), (item) => `${item.level}:${item.key}\u0000${at(item)}${item.row.item ? `\u0000${item.value}` : ""}`, parts,
     allOfItem, () => true)
     .sort(byGap).slice(0, STANDING_MOST);
   const timesOf = (item: WaitStandOut): TimesOfCases => wayOf(item)?.noted ?? (item.direction === "after" ? allAfter : allBefore).get(item.step)!;
@@ -4156,11 +4158,11 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   // Round LM-C141: ranges of a number beside each other that wait about as long for a step are one.
   const ranged = ({ step, neighbour }: WaitStandOut) => `${step}:${neighbour ?? ""}`;
   const partOf = (item: WaitStandOut) => parts.get(item) ?? new Float64Array();
-  const joinedOnStep = asOneOnStep(apartFrom, ({ onStep }) => onStep, partOf, allOfItem, (step) => activities[step] ?? `step ${step + 1}`);
-  const own = [...new Map(joinedOnStep.map((item) => [ranged(item), item])).values()].flatMap((asked) => fromTheNumber(inARow(asOneFinding(joinedOnStep.filter((item) => ranged(item) === ranged(asked)), perCase, traces.length, partOf, allOfItem), perCase, partOf, allOfItem), perCase, (entry, rows) => {
+  const joinedOnStep = asOneOnStep(least, apartFrom, ({ onStep }) => onStep, partOf, allOfItem, (step) => activities[step] ?? `step ${step + 1}`);
+  const own = [...new Map(joinedOnStep.map((item) => [ranged(item), item])).values()].flatMap((asked) => fromTheNumber(inARow(least, asOneFinding(least, joinedOnStep.filter((item) => ranged(item) === ranged(asked)), perCase, traces.length, partOf, allOfItem), perCase, partOf, allOfItem), perCase, (entry, rows) => {
     const { cases, times } = wayOf(asked)?.noted ?? allBefore.get(asked.step)!, row = rowsOfCases(traces, entry), within = new Set(rows);
     return inOrder(times.filter((_, at) => within.has(row[cases[at]])));
-  }, (times, item) => compareMedians(allOfItem(item), times))).sort(byGap).slice(0, WAITS_TOLD_APART);
+  }, (times, item) => compareMedians(allOfItem(item), times, least))).sort(byGap).slice(0, WAITS_TOLD_APART);
   // Round LM-C158: the wait after a step with one column's value and the wait before the next with another's may be the same waits of the same cases.
   const between = ({ step, neighbour, direction }: WaitStandOut) => neighbour === null ? `${step}:${direction}` : direction === "after" ? `${step}>${neighbour}` : `${neighbour}>${step}`;
   // Round LM-C199: and every number of a column with few of them by how long its cases wait there, as for how long they take (LM-C190): "affected_systems “6”"
@@ -4195,7 +4197,15 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     waitsOfItem(item, (_, value, wait) => { if (!value || saysNothing(value) || Number.isNaN(wait)) return; const own = byValue.get(value); if (own) own.push(wait); else byValue.set(value, [wait]); });
     const others = [...byValue].filter(([value]) => value !== item.value);
     if (others.length < 2 || others.length > WAIT_STEP_VALUES) return false;
-    return others.some(([one]) => { const rest = others.flatMap(([value, own]) => value === one ? [] : own); return rest.length >= DURATION_CASES && median(ascending(rest))! - item.median <= ONE_SLOW * (item.othersMedian - item.median); });
+    // Round PB: how many of each value's waits are that short says on which side the middle one of the rest is; only between the two are they put in order.
+    const near = (wait: number) => wait - item.median <= ONE_SLOW * (item.othersMedian - item.median);
+    const short = others.map(([, own]) => own.reduce((sum, wait) => sum + Number(near(wait)), 0)), all = others.reduce((sum, [, own]) => sum + own.length, 0), shorts = short.reduce((sum, count) => sum + count, 0);
+    return others.some(([one, held], at) => {
+      const size = all - held.length, below = shorts - short[at], middle = Math.floor(size / 2);
+      if (size < DURATION_CASES || below < middle) return false;
+      if (below > middle) return true;
+      return near(median(ascending(others.flatMap(([value, own]) => value === one ? [] : own)))!);
+    });
   };
   // Round OY: a line left out makes room for the next one, and the values of one column leave some to the others: calls of station 36, reached
   // after 8 minutes instead of 3, were not told, after three lines on which unit of a call was the fourth, fifth and sixth.
@@ -4429,7 +4439,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     if (part.length < DURATION_CASES || between < WAY_BY_WAY * item.others) return false;
     const all = new Float64Array(part.length + others.length), mine = inOrder(part.all());
     all.set(mine); all.set(others.all(), mine.length); inOrder(all);
-    const compared = apartInOrder(all, mine) ? compareMedians(all, mine) : null;
+    const compared = apartInOrder(all, mine) ? compareMedians(all, mine, leastGap(traces)) : null;
     return !compared || compared.median - compared.othersMedian < WAY_BY_WAY * (item.median - item.othersMedian);
   };
   /** The most of its cases that come on one way hardly any of the others take. */
@@ -4461,7 +4471,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     if (sides.others.length < DURATION_CASES) { kept.push(item); return; }
     const all = new Float64Array(sides.part.length + sides.others.length), part = inOrder(sides.part.all());
     all.set(part); all.set(sides.others.all(), part.length); inOrder(all);
-    const compared = apartInOrder(all, part) ? compareMedians(all, part) : null;
+    const compared = apartInOrder(all, part) ? compareMedians(all, part, leastGap(traces)) : null;
     if (compared && Math.sign(compared.median - compared.othersMedian) === Math.sign(item.median - item.othersMedian)) kept.push({ ...item, ...compared, neighbour: way });
   });
   // Round LM-C207: a repair that cost little is one not worth doing: which way its case came says how long the wait was, not the cost.
@@ -4553,7 +4563,7 @@ const SAME_STEP_CASES = 0.9;
 /**
  * Round LM-C22: the steps whose cases typically take notably longer or
  * shorter than the others (the same test as the columns' values: medians 10 %
- * or more and a minute apart, beyond chance by Mood's test and the medians'
+ * or more and leastGap apart, beyond chance by Mood's test and the medians'
  * spreads). A step is told apart from those named before it: cases through
  * "Add penalty" are long because most of them are then sent for collection,
  * so it is named only if its cases are still long without those sent; a step
@@ -4571,6 +4581,7 @@ export function stepStandOuts(traces: readonly Trace[], activities: readonly str
  * smaller side did not end.
  */
 export function* stepStandOutSlices(traces: readonly Trace[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar, unfinished?: () => Slices<ReadonlySet<string>>): Slices<StepStandOut[]> {
+  const least = leastGap(traces);
   const durations = yield* caseDurations(traces, measure);
   const timed: number[] = [];
   durations.forEach((value, index) => { if (value !== null) timed.push(index); });
@@ -4607,7 +4618,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
   for (const [step, members] of through) {
     if (members.length < DURATION_CASES || timed.length - members.length < DURATION_CASES || asked?.includes(step)) continue;
     const part = sortedOf(members);
-    const compared = apart(all, part, looked) ? compareMedians(all, part, false) : null;
+    const compared = apart(all, part, looked) ? compareMedians(all, part, least, false) : null;
     // Round LM-C188: "through “Phone screen”: typically 9.1 days, the other cases 0 seconds" is that the others were rejected in their only move.
     if (compared && (compared.median === 0 || compared.othersMedian === 0) && (atOnce ??= hasTimesOfDay(traces))) continue;
     if (compared) found.push({ step, kind: "through", label: `through ${name(step)}`, ...compared, ids: [], members, base: null });
@@ -4617,7 +4628,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
     // Round OQ: 11,918 of 11,989 accounts have more than one "Transfer in"; the 71 others were opened in the last weeks.
     if (members.length < DURATION_CASES || base.length - members.length < Math.max(DURATION_CASES, ONCE_ONLY * base.length)) continue;
     const baseSorted = sortedOf(base), part = sortedOf(members);
-    const compared = apart(baseSorted, part, looked) ? compareMedians(baseSorted, part, false) : null;
+    const compared = apart(baseSorted, part, looked) ? compareMedians(baseSorted, part, least, false) : null;
     if (compared) found.push({ step, kind: "again", label: `${name(step)} more than once`, ...compared, ...(base.length < timed.length ? { among: `with ${name(step)}` } : {}), ids: [], members, base });
   }
   const gap = (item: Found) => item.median - item.othersMedian;
@@ -4634,7 +4645,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
       const uneven = Math.abs(inside / item.members.length - (cutTimed - inside) / outside) >= STILL_RUNNING;
       if (!uneven && 2 * (smaller ? inside : cutTimed - inside) < (smaller ? item.members.length : timed.length - item.members.length)) return false;
       const part = sortedOf(item.members, cut);
-      const again = apart(endedAll, part) ? compareMedians(endedAll, part, false) : null;
+      const again = apart(endedAll, part) ? compareMedians(endedAll, part, least, false) : null;
       return !again || Math.sign(again.median - again.othersMedian) !== Math.sign(gap(item));
     };
     found.splice(0, found.length, ...found.filter((item) => !onlyUnfinished(item)));
@@ -4709,7 +4720,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
       // Still apart once the lead's cases are set aside, and the same way?
       const rest = sortedOf(item.base ?? timed, marks);
       const part = sortedOf(item.members, marks);
-      const again2 = apart(rest, part) ? compareMedians(rest, part, false) : null;
+      const again2 = apart(rest, part) ? compareMedians(rest, part, least, false) : null;
       if (!again2 || Math.sign(again2.median - again2.othersMedian) !== Math.sign(gap(item))) { echo = true; break; }
     }
     if (echo) continue;
@@ -4719,7 +4730,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
       const { further, past } = yield* cameFurther(item.step, item.members);
       const onTheWay = () => kept.some((lead) => { if (lead.kind !== "through" || gap(lead) <= 0) return false; marks.fill(0); for (const index of item.members) marks[index] = 1; return lead.members.reduce((sum, index) => sum + marks[index], 0) >= SAME_STEP_CASES * lead.members.length; });
       if (further && past.length >= DURATION_CASES) {
-        const part = sortedOf(item.members), fair = sortedOf([...item.members, ...past]), compared = apart(fair, part) ? compareMedians(fair, part, false) : null;
+        const part = sortedOf(item.members), fair = sortedOf([...item.members, ...past]), compared = apart(fair, part) ? compareMedians(fair, part, least, false) : null;
         if (!compared || compared.median <= compared.othersMedian) continue;
         kept.push({ ...item, ...compared, among: "that came as far" });
         continue;
@@ -4733,7 +4744,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
     if (item.kind !== "through" || item.among) continue;
     const ending = item.members.filter((index) => { const own = stepsIn(traces[index]); return own[own.length - 1] === item.step; });
     if (ending.length < DURATION_CASES || ending.length < NEARLY_ALL_END * item.members.length) continue;
-    const part = sortedOf(ending), compared = apart(all, part, looked) ? compareMedians(all, part, false) : null;
+    const part = sortedOf(ending), compared = apart(all, part, looked) ? compareMedians(all, part, least, false) : null;
     if (compared && Math.sign(compared.median - compared.othersMedian) === Math.sign(gap(item))) kept[at] = { ...item, ...compared, kind: "ends", label: `ending with ${name(item.step)}`, members: ending };
     yield;
   }

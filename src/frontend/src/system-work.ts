@@ -17,6 +17,7 @@ import { errorsAmong } from "./chance";
 import type { ComparisonText, GroupName } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import { changePoint } from "./group-overview";
+import { leastGap } from "./least-gap";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, FEWEST, sinceWords, UNFINISHED } from "./log-parts";
 import type { LogCases } from "./over-time";
@@ -298,7 +299,8 @@ function* waitedFor(table: FlatCases, running: Uint8Array, by: (who: number) => 
   return { waits, worked };
 }
 
-function* timesApart({ offsets, ends, starts, ids }: FlatCases, touched: Int32Array, measure: SpanMeasure): Slices<SystemWork["times"]> {
+function* timesApart(table: FlatCases, touched: Int32Array, measure: SpanMeasure): Slices<SystemWork["times"]> {
+  const { offsets, ends, starts, ids } = table, least = leastGap(table);
   const without: number[] = [], others: number[] = [];
   yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
     if (touched[index] < 0) continue;
@@ -313,7 +315,7 @@ function* timesApart({ offsets, ends, starts, ids }: FlatCases, touched: Int32Ar
   yield;
   const own = Float64Array.from(without).sort(), rest = Float64Array.from(others).sort();
   if (!own.length || !rest.length) return null;
-  return compareMedians(Float64Array.from([...own, ...rest]).sort(), own) ? [middleOf(own), middleOf(rest)] : null;
+  return compareMedians(Float64Array.from([...own, ...rest]).sort(), own, least) ? [middleOf(own), middleOf(rest)] : null;
 }
 
 const count = (value: number) => value.toLocaleString("en-US");

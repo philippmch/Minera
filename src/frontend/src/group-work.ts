@@ -6,6 +6,7 @@
 // the chain, as an event without a resource does for people).
 
 import { cellAt, leanLog } from "./lean-cases";
+import { leastGap } from "./least-gap";
 import type { MineraExport, Trace } from "./types";
 import { parseInstant } from "./log-clock";
 import { caseSpan, comparable, compareMedians, logStartSource, longerByChance } from "./attribute-breakdown";
@@ -227,7 +228,7 @@ export function* groupWorkSlices(traces: readonly Trace[], key: string): Slices<
   const apart: { key: string; value: string; step: null; othersMedian: number }[] = [];
   for (const [value, { caseTimes: withIt }] of asked) {
     yield;
-    const compared = compareMedians(sortedTimes, ascending(withIt), true, asked.length);
+    const compared = compareMedians(sortedTimes, ascending(withIt), leastGap(traces), true, asked.length);
     if (compared) apart.push({ key, value, step: null, othersMedian: compared.othersMedian });
   }
   const chance = yield* longerByChance(traces, durations, apart, (events, at) => {

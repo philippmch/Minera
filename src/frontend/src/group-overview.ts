@@ -16,6 +16,7 @@ import { farApart, farGaps, howFarSlices, type FarApart, type FarCounts } from "
 import { brokenApart, brokenSince, smallShare } from "./broken-rules";
 import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import type { FlatCases } from "./flat-cases";
+import { leastGap } from "./least-gap";
 import { numbersOf } from "./number-list";
 import { TO_COME } from "./log-parts";
 import { endBoardSentences, endBoardTables, type EndBoard } from "./how-they-end";
@@ -302,7 +303,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
       const own: { timed: ArrayLike<number>; sums: ArrayLike<number>; squares: ArrayLike<number> } = beside ?? { timed, sums, squares };
       const mine = own.timed[group], sum = own.sums[group], others = left.cases - mine;
       if (!meansDiffer(sum, own.squares[group], mine, left.sum - sum, left.squares - own.squares[group], others, errors)) continue;
-      const gap = sum / mine - (left.sum - sum) / others, weight = Math.abs(gap) < 60 ? 0 : gap * gap * mine * others / left.cases;
+      const gap = sum / mine - (left.sum - sum) / others, weight = Math.abs(gap) < leastGap(table) ? 0 : gap * gap * mine * others / left.cases;
       // Told is how it compares with all other cases, so that has to go the same way.
       if (beside && !(rows.find((row) => row.id === shown[group].id)!.gap * gap > 0)) continue;
       // Once a change is told, a month that is slow or quick like the others on its side of it is no news.

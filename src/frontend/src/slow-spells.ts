@@ -9,6 +9,7 @@ import { errorsAmong } from "./chance";
 import type { CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
 import { inFull, meansDiffer, reasonsText, texts, type ComparisonText, type Told } from "./compare";
+import { leastGap } from "./least-gap";
 import { FEWEST, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import { numbersOf } from "./number-list";
 import { clearestRun, joinedYears, over, passes, runsOf, whenWords, type Figures, type Run, type Sums } from "./spells";
@@ -58,13 +59,13 @@ const ALONE = 0.65, STILL = 0.3;
 interface Tally extends Sums { timed: number[]; sums: number[]; squares: number[]; still: number[]; }
 
 /** Whether the cases of two runs of periods take longer or less than each other. */
-const slower = (errors: number) => (a: Figures, b: Figures) => Math.abs(a.mean - b.mean) >= Math.max(60, WIDE * Math.min(a.mean, b.mean)) && meansDiffer(a.sum, a.square, a.cases, b.sum, b.square, b.cases, errors);
+const slower = (errors: number, least: number) => (a: Figures, b: Figures) => Math.abs(a.mean - b.mean) >= Math.max(least, WIDE * Math.min(a.mean, b.mean)) && meansDiffer(a.sum, a.square, a.cases, b.sum, b.square, b.cases, errors);
 
 /** The spells of a log and of its parts, those of all cases first. */
 export function* slowSpellSlices({ table, running }: Pick<LogCases, "table" | "running">, parts: readonly LogPart[], { periods, of, seconds, recent }: CasePeriods, measure: SpanMeasure): Slices<SlowSpell[]> {
   // Of days and hours the weekend and the night would be told.
   if (!passes(periods)) return [];
-  const size = table.ids.length, count = periods.length;
+  const size = table.ids.length, count = periods.length, least = leastGap(table);
   function* tally(members: Int32Array | null): Slices<Tally> {
     const to: Tally = { timed: periods.map(() => 0), sums: periods.map(() => 0), squares: periods.map(() => 0), still: periods.map(() => 0) };
     yield* inChunks(members?.length ?? size, (start, until) => { for (let place = start; place < until; place++) {
@@ -84,7 +85,7 @@ export function* slowSpellSlices({ table, running }: Pick<LogCases, "table" | "r
 
   const found: { part: LogPart | null; run: Run }[] = [], taken = new Set<number>(), usable = usableOf(whole);
   while (found.length < 2 * TOLD) {
-    const run = clearestRun(whole, usable, slower(Math.max(ERRORS, errorsAmong(tries))), taken);
+    const run = clearestRun(whole, usable, slower(Math.max(ERRORS, errorsAmong(tries)), least), taken);
     if (!run) break;
     for (const at of run.within) taken.add(at);
     // Where the others were as ever it is told of the part it lies in.
@@ -95,7 +96,7 @@ export function* slowSpellSlices({ table, running }: Pick<LogCases, "table" | "r
   }
   const candidates: { part: LogPart; run: Run }[] = [], errors = Math.max(PART_ERRORS, errorsAmong(Math.max(1, tries * parts.length)));
   for (const part of parts) {
-    const own = sums.get(part)!, rest = less(whole, own), run = clearestRun(own, usableOf(own), slower(errors), taken);
+    const own = sums.get(part)!, rest = less(whole, own), run = clearestRun(own, usableOf(own), slower(errors, least), taken);
     yield;
     if (!run || over(rest, run.within).cases < FEWEST || over(rest, run.around).cases < FEWEST) continue;
     const gap = run.mean[1] - run.mean[0], beside = gapOf(rest, run);

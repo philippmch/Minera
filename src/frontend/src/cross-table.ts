@@ -569,7 +569,7 @@ export function cellText({ kind, how }: Figure, cell: Cell, duration: (seconds: 
   if (Number.isNaN(cell.value)) return "–";
   if (kind === "count") return cell.value ? cell.value.toLocaleString("en-US") : "–";
   if (kind === "share") return how !== "share" && !cell.cases ? "–" : shareText(cell.value * cell.of, cell.of).replace("under ", "<").replace("over ", ">");
-  if (kind === "time") return cell.value < 1 ? "0" : duration(cell.value);
+  if (kind === "time") return cell.value < 0.001 ? "0" : duration(cell.value);
   if (kind === "hours") return hoursText(cell.value);
   return kind === "amount" ? amountText(cell.value) : cell.value.toLocaleString("en-US", { maximumFractionDigits: 1 });
 }
