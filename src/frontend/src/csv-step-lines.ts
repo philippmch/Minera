@@ -85,7 +85,7 @@ function numbersApart(rows: readonly (readonly string[])[], at: number, key: num
 
 const COMMA = /^[-+]?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d+)?$/;
 /** The amounts of columns written with a decimal comma as plain numbers ("1.234,50": "1234.50"), so they can be added up and listed. */
-function withPlainDecimals(rows: string[][], columns: number, kept: ReadonlySet<number>): void {
+export function withPlainDecimals(rows: string[][], columns: number, kept: ReadonlySet<number>): void {
   for (let at = 0; at < columns; at++) {
     if (kept.has(at) || !rows.some((row) => /,\d{1,2}$/.test((row[at] ?? "").trim())) || !rows.every((row) => !(row[at] ?? "").trim() || COMMA.test(row[at].trim()))) continue;
     for (const row of rows) if (row[at]) row[at] = row[at].trim().replace(/^\+/, "").replace(/\./g, "").replace(",", ".");

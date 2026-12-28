@@ -74,6 +74,13 @@ const SPLITS = 10, ERRORS_SINCE = 3;
 const SET_APART = 1 / 3;
 /** The part of what a typical case takes a time must have changed by to be told. */
 const LEAST_PART = 0.02;
+/**
+ * Round LM-C267: or how many times as long (or short) it takes since then, and by how many seconds at least: lorries that wait three hours to be
+ * weighed, 25 minutes before, are news to whoever sends them out, though what becomes of a container takes a month.
+ */
+const TIMES_OVER = 3;
+export const AN_HOUR = 3600;
+const farOver = ([before, since]: readonly [number, number]) => Math.abs(since - before) >= AN_HOUR && Math.max(before, since) >= TIMES_OVER * Math.min(before, since);
 /** Places in the process looked at: those the cases spend most time at. */
 const PLACES = 60;
 /** Times next to the one told that are named with it. */
@@ -262,7 +269,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       if (part?.sameWork?.(since[0]) === false) continue;
       if (values[one].kind === "time" && follows?.(values[one] as CaseTime, since[0], Boolean(part))) continue;
       const middle = middles(one, part?.cases ?? null, null, [before, since]);
-      if (tells(values[one], middle) && enoughFor(point.cases, middle) && Math.abs(middle[1] - middle[0]) >= least) all.push({ one, part, before, since, gap, weight, usable, settled: over, rest, ...(sure ? {} : { asked: Math.abs(gap) / Math.sqrt(variance || 1e-12) }) });
+      if (tells(values[one], middle) && enoughFor(point.cases, middle) && (Math.abs(middle[1] - middle[0]) >= least || values[one].kind === "time" && farOver(middle))) all.push({ one, part, before, since, gap, weight, usable, settled: over, rest, ...(sure ? {} : { asked: Math.abs(gap) / Math.sqrt(variance || 1e-12) }) });
     }
     yield;
   }
@@ -332,10 +339,14 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
   }
 }
 
+/** Round LM-C115: four minutes less before an X-ray are no news of visits that take four hours: the seconds a time must differ by. */
+export function leastTime({ seconds }: Pick<CasePeriods, "seconds">): number {
+  const took = seconds.filter((own) => !Number.isNaN(own)).sort();
+  return took.length ? LEAST_PART * middleOf(took) : 0;
+}
+
 /** The places in the process where cases typically spend more or less time since some period, the clearest first. */
 export function* timeChangeSlices(cases: Pick<LogCases, "table" | "running"> & Partial<Pick<LogCases, "end">>, parts: readonly LogPart[], when: CasePeriods, measure: SpanMeasure, follows?: (value: CaseTime, at: number, part: boolean) => boolean): Slices<ValueChange[]> {
-  // Round LM-C115: four minutes less before an X-ray are no news of visits that take four hours.
-  const took = when.seconds.filter((seconds) => !Number.isNaN(seconds)).sort();
   const numbers = yield* timeNumbers(cases, measure), size = cases.table.ids.length;
   function* holds({ one, part, before, since }: Pick<Candidate, "one" | "part" | "before" | "since">, gap: number): Slices<boolean> {
     if (gap >= 0) return true;
@@ -345,7 +356,7 @@ export function* timeChangeSlices(cases: Pick<LogCases, "table" | "running"> & P
     for (const at of since) side[at] = SINCE;
     return yield* timeHoldsSlices(gap, cases.table, (index) => when.of[index] >= 0 && (!own || own[index]) ? side[when.of[index]] : -1, cases.end, measure, from, to);
   }
-  return yield* valueChangesOf(numbers, cases.running, withRuns(parts), when, TIMES, 1, follows, took.length ? LEAST_PART * middleOf(took) : 0, holds);
+  return yield* valueChangesOf(numbers, cases.running, withRuns(parts), when, TIMES, 1, follows, leastTime(when), holds);
 }
 
 /** From this rank correlation on two amounts of a case are one finding ("Order value" and "Invoiced amount"). */

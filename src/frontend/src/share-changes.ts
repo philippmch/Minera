@@ -74,6 +74,8 @@ export interface ShareChange {
   lastDone?: LastDone;
   /** Round LM-C138: the part of the cases all of it lies in, and its shares before and since. */
   within?: { group: CaseGroup; shares: readonly [number, number] };
+  /** Round LM-C267: or the part it shows most in, where the others changed as well. */
+  above?: { group: CaseGroup; shares: readonly [number, number] };
   /** Round LM-C166: of cases that leave off at a step on the way: the share that gets to its last step, before and since. */
   reach?: { step: number; shares: readonly [number, number] };
   /** Round LM-C190: the periods are those the cases came to this step in, not those they started in. */
@@ -834,14 +836,16 @@ export const originShares = (origins: readonly ChangeOrigin[], names: readonly s
 export const shareChangeSentence = (change: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] => inFull(shareChangeTold(change, names, duration));
 
 const orderDone = ({ step, then }: { step: number; then: number }, names: readonly string[]): string => `do ${quoted(step, names)} before ${quoted(then, names)}`;
-export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, takesTo, along, origins, systems, limit, replaces, within, reach, stops, lastDone, after }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
+export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, takesTo, along, origins, systems, limit, replaces, within, above, reach, stops, lastDone, after }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
   // Round LM-C128: "Since May 2025 “Second approval” is for cases with Amount of 15,000 or more. Before, it was for those of 10,000 or more. 22% of all cases go through it since then, 48% before."
   if (limit && deed.kind === "through") return { why: [], head: [`Since ${limit.since} `, { b: `${limit.twin === undefined ? `${quoted(deed.step, names)} is` : `${quoted(deed.step, names)} and ${quoted(limit.twin, names)} are`} for cases with ${limit.key} ${limit.range}` }, limit.before === null ? `. ${held[0] ? "Hardly a" : "No"} case went through ${limit.twin === undefined ? "it" : "them"} before.` : `. Before, ${limit.twin === undefined ? "it was" : "they were"} for those ${limit.before}.`], rest: [` ${share(1)} of all cases go through ${limit.twin === undefined ? "it" : "them"} since then${limit.before === null ? "" : `, ${share(0)} before`}.`,
     // Round LM-C129: "Those of 10,000 – 14,999 take 2.4 days less since then: 5.2 days on average, 7.5 days before."
     ...(duration ? limit.spared ?? [] : []).flatMap(({ words, since: from, mean }) => [` ${words.charAt(0).toUpperCase()}${words.slice(1)} take `, { b: `${duration!(Math.abs(mean[1] - mean[0]))} ${mean[1] > mean[0] ? "longer" : "less"}` }, ` since ${from ?? "then"}: ${duration!(mean[1])} on average, ${duration!(mean[0])} before.`])] };
   // Round LM-C138: "That is among the cases with Region “West” alone: 82% of them, 38% before."
-  const none = (text: string) => text === "0%" ? "none" : text === "100%" ? "all" : text, where: ComparisonText[] = within ? [" That is among the ", { b: within.group.name.words }, ` alone: ${none(shareText(within.shares[1], 1))} of them, ${none(shareText(within.shares[0], 1))} before.`] : after ? moreAfterText(after, names) : [];
+  const none = (text: string) => text === "0%" ? "none" : text === "100%" ? "all" : text, where: ComparisonText[] = within ? [" That is among the ", { b: within.group.name.words }, ` alone: ${none(shareText(within.shares[1], 1))} of them, ${none(shareText(within.shares[0], 1))} before.`]
+    // Round LM-C267: "That is above all among the cases with Practice area “Family”: 37% of them, 9% before."
+    : above ? [" That is above all among the ", { b: above.group.name.words }, `: ${none(shareText(above.shares[1], 1))} of them, ${none(shareText(above.shares[0], 1))} before.`] : after ? moreAfterText(after, names) : [];
   // Round LM-C105: "Since Sep 2025 cases with Channel “Broker” make up 48% of all, 20% before. They take 4.9 days longer than the others: …"
   if (deed.kind === "of" && !group) {
     const take: ComparisonText[] = takes && duration ? [" They take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, ` than the others: ${duration(takes[0])} on average since then, the others ${duration(takes[1])}.`] : [];

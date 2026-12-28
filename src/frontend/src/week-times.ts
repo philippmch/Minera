@@ -132,6 +132,12 @@ const INSTEAD = 0.95;
 const NOT_AFTER = 0.2, SAME_HOURS = 0.5, HALF_DAY = 1.1, OFTENER = 1.6;
 /** How much longer the one may take to come than the other, but for an hour. */
 const ALIKE_LONG = 0.2;
+/** Round LM-C267: how long (hours) either is typically waited for at least: what comes minutes after the step before it was fixed for no hour. */
+const MADE_FOR = 6;
+/** Round LM-C267: of waits that may last over a night, the part that must be over the same day, on either side of a window; and how many times as long those inside it must take. */
+const SAME_DAY = 0.5, RUSH = 1.5;
+/** And of an even share of the next step, the part that must be done at those hours: at night there is none. */
+const AWAKE = 0.15;
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** A step has days of its own where at most so many days of the week hold this share of it, on this many dates, and at most the other share of what comes before it. */
 /** Of the month: days in a row that hold it, and months it is done in. */
@@ -394,10 +400,9 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
         const byHours = seconds !== calendar, overNight = (counts: (place: number) => boolean, of: number) => paused && !byHours && seconds.reduce((sum, value, place) => sum + Number(value >= OVER_NIGHT && counts(place)), 0) >= PAUSE * of;
         // Round LM-C156: what one radiologist gets after 17:00 is read the next morning, the others read theirs the same evening: no pause tells that.
         const one = what.kind !== "case" && what.kind !== "step" && what.who >= 0 && unit === "hour", nights = overNight(() => true, seconds.length);
-        if (nights && !one) continue;
-        const asked: Asked = { places: numbersOf(Uint8Array, cases.length, (_, place) => at(unit, place)), does: aboveOf(seconds), cases, when }, best = bestWindow(asked, unit, true, errors);
+        const asked: Asked = { places: numbersOf(Uint8Array, cases.length, (_, place) => at(unit, place)), does: aboveOf(seconds), cases, when }, best = nights && !one ? null : bestWindow(asked, unit, true, errors);
         const night = nights || Boolean(best && overNight((place) => inside(best.window, asked.places[place]), best.cases[0]));
-        if (night && !one) continue;
+        if (night && !one) { if (unit === "hour" && what.kind === "wait") sameDay(asked, seconds, until, what); continue; }
         if (best) {
           const [own, others] = [true, false].map((side) => median(seconds.filter((_, place) => inside(best.window, asked.places[place]) === side)));
           // Round LM-C156: a supplier's answer that takes three days whatever the week takes fewer working hours over a weekend: that is the weekend's doing.
@@ -407,6 +412,29 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
         break;
       }
     }
+  };
+  /**
+   * Round LM-C267: a pharmacy checks what was filled between 16:00 and 19:00 after three hours, else after twenty minutes. As some of that is left
+   * over for the next morning, nothing was told of it. What is over the same day is held against the same of other hours: the rest took longer still.
+   */
+  const sameDay = (asked: Asked, seconds: Float64Array, until: number, what: Candidate["what"]) => {
+    const kept = numberList(), short = (place: number) => seconds[place] < OVER_NIGHT;
+    for (let place = 0; place < seconds.length; place++) if (short(place)) kept.push(seconds[place]);
+    if (kept.length < SAME_DAY * seconds.length) return;
+    const middle = median(kept.all()), does = numbersOf(Uint8Array, seconds.length, (_, place) => Number(seconds[place] > middle)), all = new Float64Array(PLACES.hour), held = new Float64Array(PLACES.hour);
+    for (let place = 0; place < seconds.length; place++) if (short(place)) { all[asked.places[place]]++; held[asked.places[place]] += does[place]; }
+    const best = bestOfCounts(all, held, "hour", true, errors);
+    // What comes at night waits for the morning: somebody must do the next step at those hours too, if less than at others.
+    if (!best) return;
+    const at = (since ?? placeOf).hour;
+    let there = 0, done = 0;
+    for (let place = 0; place < steps.length; place++) if (steps[place] === until && !Number.isNaN(ends[place])) { done++; if (inside(best.window, at[place])) there++; }
+    if (there < AWAKE * best.window.length / 24 * done) return;
+    const sides = [numberList(), numberList()], early = [numberList(), numberList()];
+    for (let place = 0; place < seconds.length; place++) { const side = inside(best.window, asked.places[place]) ? 0 : 1; sides[side].push(seconds[place]); if (short(place)) early[side].push(seconds[place]); }
+    if (early.some(({ length }, side) => length < SAME_DAY * sides[side].length)) return;
+    const [own, others] = early.map((side) => median(side.all()));
+    if (own >= RUSH * others && own - others >= least) found.push({ best, weight: best.weight, asked: { ...asked, does }, seconds, what });
   };
   for (const times of longest) {
     const { from, step, who } = times, own = timesOf.get(keyOf(from, step, who))!;
@@ -625,6 +653,9 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       const [events, whose] = [at.all(), of.all()];
       for (let place = 0; place < events.length; place++) { const own = events[place]; if (own > offsets[whose[place]] && !Number.isNaN(ends[own - 1])) took[Number(steps[own] === step)].push(moment(own) - ends[own - 1]); }
       const quarters = took.map((times) => [0.25, 0.5, 0.75].map((share) => times.length ? quantile(ascending(times.all()), share) : 0));
+      // Round LM-C267: a prescription typed in wrongly is put right half an hour later, a right one goes to the insurer at once, or, where the doctor was
+      // asked, the next morning at eight: "comes instead 9% of the times between 9:00 and 21:00, 2% at other times" was only that.
+      if (quarters.some(([, middle]) => middle < MADE_FOR * HOUR)) continue;
       if (quarters[0].some((time, which) => Math.abs(time - quarters[1][which]) > ALIKE_LONG * Math.max(time, quarters[1][which]) + HOUR)) continue;
       const done = events, cases = whose, does = Uint8Array.from(done, (place) => Number(steps[place] === step)), hours = (since ?? placeOf).hour, days = (since ?? placeOf).day;
       // What a system notes at night was missed on the day before: the two must be things of the same hours.

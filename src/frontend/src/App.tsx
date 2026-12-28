@@ -260,6 +260,8 @@ import { WrongColumnsNotice } from "./components/WrongColumnsNotice";
 import { UsualOrderNotice } from "./components/UsualOrderNotice";
 import { fileInUsualOrder } from "./csv-usual-order";
 import { SnapshotsNotice } from "./components/SnapshotsNotice";
+import { WorkedSpellsNotice } from "./components/WorkedSpellsNotice";
+import { fileWithSpellsTogether } from "./csv-worked-spells";
 import { ReadingNotes } from "./components/ReadingNotes";
 import { LongNote } from "./components/LongNote";
 import { fileWithChangesOnly } from "./csv-snapshots";
@@ -2711,6 +2713,9 @@ export default function App() {
       {source && !mining && !filtersActive && canReadTogether && ["log", "dfg"].includes(shownTab) && (
         <DoubledRowsNotice key={`rows${cacheGeneration.current}`} data={data} file={source.file} lines={source.lifecycles.length > 1 || hasNoTimes(source.file, source.options?.timestampColumn) ? null : {delimiter: source.options?.delimiter ?? ",", roles: logColumnRoles(sourceHeader ?? [], source.options)}}
           onApply={() => { void readRewritten((file, _delimiter, _column, apart) => fileWithRowsOnce(file, apart)); }} onTogether={() => { void readRewritten((file, delimiter, _column, apart, roles) => fileWithStepLinesTogether(file, delimiter, roles, apart)); }} />
+      )}
+      {source && !mining && !filtersActive && canReadTogether && source.lifecycles.length < 2 && !hasNoTimes(source.file, source.options?.timestampColumn) && ["log", "dfg", "timing"].includes(shownTab) && (
+        <WorkedSpellsNotice key={`spells${cacheGeneration.current}`} data={data} onApply={(begun) => { void readRewritten((file, delimiter, _column, apart, roles) => fileWithSpellsTogether(file, delimiter, roles, begun, apart)); }} />
       )}
       {source && !mining && !filtersActive && canReadTogether && !hasNoTimes(source.file, source.options?.timestampColumn) && ["log", "dfg", "timing"].includes(shownTab) && (
         <SnapshotsNotice key={`states${cacheGeneration.current}`} data={data} step={logColumnRoles(sourceHeader ?? [], source.options).activityColumn} onApply={() => { void readRewritten((file, delimiter, column, apart, roles) => fileWithChangesOnly(file, delimiter, {id: column, step: roles.activityColumn ?? "", time: roles.timestampColumn ?? ""}, apart)); }} />

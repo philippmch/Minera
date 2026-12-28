@@ -20,7 +20,7 @@ import { ascending, shareRanks } from "./sorted";
 import { caseTimesWalk } from "./step-spans";
 import type { SpanMeasure } from "./attribute-breakdown";
 import { middleOf } from "./timing-overview";
-import { tells, wide, type CaseTime, type ValueChange } from "./value-changes";
+import { AN_HOUR, leastTime, tells, wide, type CaseTime, type ValueChange } from "./value-changes";
 
 /** Standard errors a change must have at least, as by when the cases started. */
 const ERRORS = 4.5;
@@ -51,8 +51,10 @@ export function* sinceTheyBeganSlices(times: readonly ValueChange[], cases: Pick
   const out: ValueChange[] = [];
   let place = 0;
   for (const change of times) out.push(change.value.kind === "time" ? (yield* sinceItBegan(waits[place++], change, cases, when, clock, ERRORS, ended))?.change ?? change : change);
-  const found: { change: ValueChange; clear: number }[] = [], errors = Math.max(ERRORS, errorsAmong(3 * others.length));
-  for (; place < waits.length; place++) { const one = yield* sinceItBegan(waits[place], null, cases, when, clock, errors, ended); if (one) found.push(one); }
+  // Round LM-C267: 43 minutes to weigh a lorry, 36 before, was told of containers that stand for a month. An hour is enough: claims settled
+  // three weeks later are news, though a policy runs for years.
+  const least = Math.min(leastTime(when), AN_HOUR), found: { change: ValueChange; clear: number }[] = [], errors = Math.max(ERRORS, errorsAmong(3 * others.length));
+  for (; place < waits.length; place++) { const one = yield* sinceItBegan(waits[place], null, cases, when, clock, errors, ended); if (one && Math.abs(one.change.median[1] - one.change.median[0]) >= least) found.push(one); }
   found.sort((a, b) => b.clear - a.clear);
   // The time to a step and the time from it to the next may both have changed: one finding.
   const kept: ValueChange[] = [];

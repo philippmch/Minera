@@ -31,6 +31,7 @@ import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
 import { beyondLuck, errorsAmong, fewestOf } from "./chance";
 import { sharesApart as apartByShare } from "./compare";
+import { fewerGiven, missingValueSlices, type MissingValues } from "./missing-values";
 import { SMALLEST } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { shareOfCases, shareText } from "./share-words";
@@ -106,6 +107,8 @@ const LEFT = 0.5;
 const KINDS = 20, SAME_KIND = 5, BESIDE_KIND = 0.6, LEFT_KIND = 0.4;
 /** Round LM-C203: what is left of the weight of a finding that larger cases come to a step more often, where each of their pieces does as often as any. */
 const ONLY_MORE = 0.4;
+/** Round LM-C267: columns looked at for cases that lack a value; the part of a value's cases that must have one; and what may be left of a difference among these for it to be the missing value's doing. */
+const MOST_GAPS = 60, HAVE_ONE = 0.5, SAID_BY_IT = 0.3, NOTED_AFTER = 0.03;
 /** Round LM-C176: how a column says no more than whether something was done. */
 const YES_NO = /^\s*(yes|no|true|false|y|n|ja|nein|j|nee|oui|non|s[iíì]|sim|n[ãa]o|0|1|x)\s*$/i;
 /** Round LM-C197: the one of the two that says it is not so. */
@@ -236,6 +239,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   }
 
   const pairs = new Map<number, "same" | "either" | null>();
+  let missing: MissingValues[] | null = null;
   interface Found { column: Column; row: number; step: number; held: number; cases: number; weight: number; }
   // A step taken from an amount on is taken more often where the amounts are higher: that follows from it.
   const byNumber = new Set(limited.length ? read.flatMap(({ entry }) => entry.limits?.map(({ step }) => step) ?? []) : []);
@@ -339,7 +343,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     if (told.some((other) => [other, ...more.get(other) ?? []].some(({ column, row }) => column === item.column && row === item.row))) continue;
     const twin = told.find((other) => sameCases(other, item));
     if (twin) { const list = also.get(twin) ?? []; if (list.length < 3 && !list.includes(labelOf(item))) also.set(twin, [...list, labelOf(item)]); continue; }
-    if (!byMonth(item) && stands(item) && !byItsKind(item) && !byItsSize(item)) {
+    if (!byMonth(item) && stands(item) && !byItsKind(item) && !byItsSize(item) && !(yield* byWhatIsMissing(item))) {
       told.push(item); withAlike(item);
       // That those of level 3 are discharged more often is that those of 4 and 5 leave, told after it.
       for (const other of told.filter((other) => other !== item && other.column === item.column)) if (standsWithout(other, other) === false) { told.splice(told.indexOf(other), 1); more.delete(other); further.delete(other); also.delete(other); }
@@ -840,6 +844,30 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (both.reduce((sum, [, own]) => sum + own, 0) < BESIDE_KIND * cases) return false;
       return both.reduce((sum, [others, own, theirs, ours]) => sum + (ours / own - theirs / others) * own * others / (own + others), 0) / weighed * Math.sign(gap) < LEFT_KIND * Math.abs(gap);
     });
+  }
+  /**
+   * Round LM-C267: a third of the calls to a town hall are noted without an address, and it is these that are asked back: "19% of the cases with Canal “Téléphone”
+   * go through “Demande de précisions”, 6% of the others" stood below that, and of the calls with an address it is 6% as well.
+   */
+  function* byWhatIsMissing({ column, row, step, held, cases }: Found): Slices<boolean> {
+    missing ??= yield* missingValueSlices(traces, tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list && !cameOfCases(entry, size) && !paidForSteps(traces, entry)).slice(0, MOST_GAPS));
+    const gap = held / cases - (column.allHeld[step] - held) / (column.all - cases);
+    for (const item of missing) {
+      if (item.key === column.entry.key) continue;
+      // Whether they lack a value, or, where few have one, that they have one.
+      const { lacks } = item, few = fewerGiven(item) ? 0 : 1, left = [0, 0], does = [0, 0];
+      yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
+        if (column.of[index] < 0 || lacks[index] === few) continue;
+        const side = Number(column.of[index] === row);
+        left[side]++;
+        for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === step) { does[side]++; break; }
+      } });
+      // A hospital is noted of those taken to one: what hardly any or nearly all of the rest come to is why the value is there, not what comes of it.
+      const come = (does[0] + does[1]) / (left[0] + left[1]);
+      if (come < NOTED_AFTER || come > 1 - NOTED_AFTER) continue;
+      if (Math.min(...left) >= Math.max(fewest, HAVE_ONE * cases) && (does[1] / left[1] - does[0] / left[0]) * Math.sign(gap) < SAID_BY_IT * Math.abs(gap)) return true;
+    }
+    return false;
   }
   /** Round LM-C203: the steps found that cases come to the more often the more pieces they have, each piece as often as any other, with the column that counts them. */
   function* sizesOf(): Slices<Map<number, { column: Column; numbers: Float64Array; does: Uint8Array }>> {

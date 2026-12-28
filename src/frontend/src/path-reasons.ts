@@ -17,7 +17,7 @@ import { leastGap } from "./least-gap";
 import type { WeekFinding } from "./week-times";
 import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, numberOrClock, restatesSpan, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { caseStarts, codedColumn } from "./event-codes";
-import { caseSteps, type StartSource, type StepInstance } from "./step-durations";
+import { caseSteps, HOLD_COLUMN, type StartSource, type StepInstance } from "./step-durations";
 import type { Trace, TraceEvent } from "./types";
 import { numberList, numbersOf, placeList, Runs } from "./number-list";
 import type { SheetTable } from "./sheet-export";
@@ -284,8 +284,12 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     };
     const persons = people.length > 1 ? who.all() : null;
     /** Round LM-C183: the time itself, as a column has it: "Minutes of 140 or more: “Repair” typically takes 2.9 hours" says nothing of what makes it longer. */
-    const seconds = times.all(), saysTime = (textAt: (position: number) => string | null | undefined) => restatesSpan(size, textAt, (position) => seconds[position], 1, true);
+    /** Round LM-C267: a step's time on hold, and its time without that (the hours clocked on a job card), are parts of the time it takes. */
+    const holds = work && eventKeys.includes(HOLD_COLUMN);
+    const seconds = times.all(), saysTime = (textAt: (position: number) => string | null | undefined) => restatesSpan(size, textAt, (position) => seconds[position], 1, true)
+      || holds && restatesSpan(size, textAt, (position) => seconds[position] - 3600 * (Number(cellAt(traces[caseOf[position]].events[at[position]], HOLD_COLUMN)) || 0), 1, true);
     for (const key of persons && !eventKeys.includes("org:resource") ? ["org:resource", ...eventKeys] : eventKeys) {
+      if (holds && key === HOLD_COLUMN) continue;
       const coded = persons && key === "org:resource" ? null : codedColumn(traces, key);
       if (!coded) {
         if (key !== "org:resource" && saysTime((position) => cellAt(traces[caseOf[position]].events[at[position]], key))) continue;

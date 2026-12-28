@@ -53,6 +53,27 @@ export function joinedShares(found: readonly ShareChange[], all: readonly LogPar
     out.push(change);
     if (part) parts.set(change, part);
   }
+  return withParts(out, sameDeed, gap);
+}
+
+/** Round LM-C267: of a change of all cases, the part by which those outside the one it shows most in must have changed. */
+const OTHERS_TOO = 0.5;
+/**
+ * Round LM-C267: "Since Jun 2025 12% of the cases go through “Hearing adjourned”, 4% before" and, two lines on, "Since Jul 2025 37% of the cases with
+ * Practice area “Family” go through “Hearing adjourned”, 9% before": the courts adjourn more, which is one thing. The part it shows most in goes with it.
+ */
+function withParts(found: ShareChange[], sameDeed: (one: ShareChange, other: ShareChange) => boolean, gap: (change: ShareChange) => number): ShareChange[] {
+  const out = [...found];
+  // Where the other cases stay as they were it is the part's change, and told as that.
+  const alsoOthers = ({ others }: ShareChange, whole: ShareChange) => Boolean(others) && (others!.held[1] / others!.cases[1] - others!.held[0] / others!.cases[0]) / gap(whole) >= OTHERS_TOO;
+  for (const whole of found) {
+    if (whole.group || whole.within || whole.limit || whole.deed.kind === "target") continue;
+    const own = out.filter((part) => part.group && !part.limit && sameDeed(whole, part) && Math.abs(part.at - whole.at) <= 1 && gap(part) * gap(whole) > 0 && Math.abs(gap(part)) > Math.abs(gap(whole)) && alsoOthers(part, whole));
+    if (!own.length) continue;
+    const [{ group, cases, held }] = own, place = Math.min(out.indexOf(whole), out.indexOf(own[0]));
+    out.splice(0, out.length, ...out.filter((change) => change !== whole && !own.includes(change)));
+    out.splice(place, 0, { ...whole, above: { group: group!, shares: [held[0] / cases[0], held[1] / cases[1]] } });
+  }
   return out;
 }
 
