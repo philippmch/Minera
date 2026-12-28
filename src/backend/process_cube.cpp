@@ -335,7 +335,7 @@ void append_utf8(std::string& output, std::uint32_t codepoint);
 class JsonParser {
  public:
   explicit JsonParser(std::string_view input) : input_(input) {
-    if (input_.size() > 32u * 1024u * 1024u)
+    if (input_.size() > 128u * 1024u * 1024u)
       throw std::invalid_argument("process cube JSON exceeds size limit");
   }
   JsonValue parse() {

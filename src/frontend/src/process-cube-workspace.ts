@@ -2,6 +2,7 @@ import { processCubeQuery, type ProcessCubeOptions } from "./api";
 import { backendFetch } from "./backend-fetch";
 import { isProcessCubeTable, isProcessCubeResult, type ProcessCubeTable, type ProcessCubeResult } from "./types";
 import { nativeCell, nativeJson, parseNativeJson } from "./native-json";
+import { cubeTableFile } from "./process-cube-log";
 import { type OcelPreparedTable } from "./ocel-preparation";
 import { isTransformationRun, type TransformationRun } from "./transformation-workspace";
 
@@ -81,7 +82,21 @@ export function cubeCellMembers(result: ProcessCubeResult, x: number, y: number)
   return { columns: ["x_index", "x_label", "y_index", "y_label", "member_position", "case_id"], count: ids.length,
     rowAt: index => [x, result.x_bins[x].label, y, result.y_bins[y].label, index, ids[index]] };
 }
-export async function requestCubeFile(file: File, form: CubeForm, signal?: AbortSignal): Promise<CubeRun> {
+/** Round PL: the columns of a table a cube is made of, all of them where one is a group of columns by their prefix. */
+export function cubeColumnsAsked(table: ProcessCubeTable, { x_col, y_col, x_cols, y_cols, agg_col }: ProcessCubeOptions): ProcessCubeTable {
+  const asked = new Set([x_col, y_col, agg_col, ...x_cols ?? [], ...y_cols ?? []].filter(name => name !== undefined));
+  const has = (columns: object | undefined, name: string) => Object.prototype.hasOwnProperty.call(columns ?? {}, name);
+  if (![...asked].every(name => has(table.columns, name) || has(table.categorical_columns, name))) return table;
+  const only = <T>(columns: Record<string, T>) => Object.fromEntries(Object.entries(columns).filter(([name]) => asked.has(name)));
+  return { case_ids: table.case_ids, columns: only(table.columns), categorical_columns: only(table.categorical_columns ?? {}) };
+}
+/** Round PL: a cube of the page's own table (the open log's cases, a CSV): only the columns it is made of are sent, 600,000 cases of all were refused. */
+export async function requestCubeOfTable(table: ProcessCubeTable, name: string, form: CubeForm, signal?: AbortSignal): Promise<CubeRun> {
+  const asked = cubeColumnsAsked(table, cubeOptions(form));
+  return requestCubeFile(await cubeTableFile(asked, name, signal), form, signal, asked);
+}
+/** `known`: the table the file was made of, which need not be read again. */
+export async function requestCubeFile(file: File, form: CubeForm, signal?: AbortSignal, known?: ProcessCubeTable): Promise<CubeRun> {
   signal?.throwIfAborted();
   const options = cubeOptions(form), query = processCubeQuery(options), bytes = await file.arrayBuffer();
   const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), value => value.toString(16).padStart(2, "0")).join("");
@@ -93,15 +108,16 @@ export async function requestCubeFile(file: File, form: CubeForm, signal?: Abort
   if (value && typeof value === "object" && "error" in value) throw new Error(String((value as { error: unknown }).error));
   if (!response.ok) throw new Error("Process cube returned " + response.status + ".");
   if (!isProcessCubeResult(value) || value.aggregation !== form.aggregation) throw new Error("The backend returned an invalid or different process cube.");
-  const text = new TextDecoder().decode(bytes); let input: unknown;
-  try { input = parseNativeJson(text); } catch { throw new Error("The cube input could not be inspected."); }
+  let input: unknown = known;
+  try { input ??= parseNativeJson(new TextDecoder().decode(bytes)); } catch { throw new Error("The cube input could not be inspected."); }
   if (!isProcessCubeTable(input)) throw new Error("The cube input must contain rectangular finite numeric or categorical columns.");
   const ids = new Set(input.case_ids);
   if (!value.case_ids.every(column => column.every(cell => new Set(cell).size === cell.length && cell.every(id => ids.has(id)))))
     throw new Error("The backend returned invalid process-cube membership.");
   const source = { name: file.name, size: bytes.byteLength, sha256 };
   return { result: value, input, raw, query, source, tables: cubeTables(value, input),
-    report_json: '{"family":"PROCESS_CUBE_REPORT","source":' + JSON.stringify(source) + ',"query":' + JSON.stringify(query) + ',"input":' + text + ',"response":' + raw + "}" };
+    // Put together when it is asked for: with the cases of a big log it is a hundred megabytes of text.
+    get report_json() { return '{"family":"PROCESS_CUBE_REPORT","source":' + JSON.stringify(source) + ',"query":' + JSON.stringify(query) + ',"input":' + new TextDecoder().decode(bytes) + ',"response":' + raw + "}"; } };
 }
 /** Preserve the case feature matrix's native numeric tokens when transposing it. */
 export function cubeFeatureFile(run: TransformationRun): File {

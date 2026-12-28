@@ -88,6 +88,7 @@ void keep_model_settings(MinedSession& session, const minera::MineParams& params
         session_log(session), params.token_replay, params.token_replay_activity_attribute_supplied);
   }
   session.inductive_options = params.inductive;
+  session.inductive_log_key = inductive_log_key;
   session.alpha_activity_attribute = params.alpha.activity_attribute;
   session.alpha_short_loops = params.alpha.short_loops;
   session.alpha_case_id_attribute = params.alpha.case_id_attribute;

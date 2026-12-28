@@ -13,8 +13,10 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -96,8 +98,14 @@ inline std::optional<minera::DataFrameColumn> csv_frame_column(const minera::Dat
 // CSV's own columns of those names are overwritten), which the DFG adapters
 // read. nullopt for other sources, or when the source's rows and events do
 // not pair up.
+//
+// Round PL: `only`, when given, names the columns whose cells the caller
+// reads: the others keep their name and hold no cells (6.8 million events of
+// 7 columns took 5 GB for a graph that reads three of them). See
+// csv_frame_read_columns.
 inline std::optional<minera::EventTable> csv_frame_table(const minera::ActiveEventSource& source,
-                                                         bool index_columns = true) {
+                                                         bool index_columns = true,
+                                                         const std::set<std::string>* only = nullptr) {
   if (source.file().format != "csv") return std::nullopt;
   const auto& log = source.checked_log();
   if (!log.dataframe_columns || !log.dataframe_columns->csv_text) return std::nullopt;
@@ -127,7 +135,14 @@ inline std::optional<minera::EventTable> csv_frame_table(const minera::ActiveEve
     attribute.typed_value = value;
     return attribute;
   };
+  std::vector<char> read(result.columns.size(), 1);
+  if (only)
+    for (std::size_t index = 0; index < read.size(); ++index) read[index] = only->contains(result.columns[index]);
   std::vector<std::pair<std::int64_t, std::size_t>> positions;  // (@@index, result row)
+  positions.reserve(table.rows.size());
+  result.rows.reserve(table.rows.size());
+  // The number of a case is one cell for all its rows.
+  std::pair<std::int64_t, minera::SharedCell> case_number{-1, {}};
   for (std::size_t t = 0; t < log.traces.size(); ++t) {
     const auto& events = log.traces[t].events;
     if (rows[t].size() != events.size()) return std::nullopt;
@@ -136,11 +151,22 @@ inline std::optional<minera::EventTable> csv_frame_table(const minera::ActiveEve
       if (!rows[t][e] || *rows[t][e] >= table.rows.size() || order >= frame.row_index.size() ||
           order >= frame.case_index.size())
         return std::nullopt;
-      auto row = table.rows[*rows[t][e]];
+      const auto& cells = table.rows[*rows[t][e]];
+      minera::EventTable::Row row;
+      row.reserve(std::max(cells.size(), result.columns.size()));
+      for (std::size_t index = 0; index < cells.size(); ++index) {
+        if (index >= read.size() || read[index]) row.push_back(cells[index]);
+        else row.emplace_back();
+      }
       if (index_columns) {
         row.resize(result.columns.size());
-        row[index_column] = cell("@@index", frame.row_index[order]);
-        row[case_index_column] = cell("@@case_index", frame.case_index[order]);
+        if (read[index_column]) row[index_column] = cell("@@index", frame.row_index[order]);
+        if (read[case_index_column]) {
+          const std::int64_t number = frame.case_index[order];
+          if (!case_number.second || case_number.first != number)
+            case_number = {number, minera::SharedCell(cell("@@case_index", number))};
+          row[case_index_column] = case_number.second;
+        }
       }
       positions.emplace_back(frame.row_index[order], result.rows.size());
       result.rows.push_back(std::move(row));
@@ -187,6 +213,24 @@ inline std::optional<minera::EventTable> csv_frame_table(const minera::ActiveEve
       if (index < row.size()) row.erase(row.begin() + static_cast<std::ptrdiff_t>(index));
   }
   return result;
+}
+
+// The columns of a CSV upload's frame that a function reads which selects
+// `keys` (round PL): those, the upload's selected columns, the standard names
+// and their aliases, under any of which a key may be found, and "@@index",
+// which breaks ties.
+inline std::set<std::string> csv_frame_read_columns(const minera::ActiveEventSource& source,
+                                                    const std::vector<std::string>& keys) {
+  const auto& selectors = source.selectors();
+  std::set<std::string> read(keys.begin(), keys.end());
+  for (const auto* key : {&selectors.case_id_key, &selectors.activity_key, &selectors.timestamp_key,
+                          &selectors.resource_key, &selectors.lifecycle_key})
+    read.insert(*key);
+  for (const char* name : {"case:concept:name", "case_id", "case", "case:id", "concept:name", "activity",
+                           "time:timestamp", "timestamp", "start_timestamp", "org:resource", "resource",
+                           "lifecycle:transition", "lifecycle", "@@index"})
+    read.insert(name);
+  return read;
 }
 
 // A CSV frame's cells that read_csv reads as NaN (a blank cell or a pandas
@@ -247,8 +291,9 @@ inline void type_csv_frame_cells(minera::EventTable& table, const minera::DataFr
 // The frame with format_dataframe's "@@index" and "@@case_index" columns,
 // whose "@@index" the batches read as the default event id, its NaN cells
 // null (round BN) and its cells typed (round BO); nullopt as csv_frame_table.
-inline std::optional<minera::EventTable> indexed_csv_frame_table(const minera::ActiveEventSource& source) {
-  auto table = csv_frame_table(source, true);
+inline std::optional<minera::EventTable> indexed_csv_frame_table(const minera::ActiveEventSource& source,
+                                                                 const std::set<std::string>* only = nullptr) {
+  auto table = csv_frame_table(source, true, only);
   if (!table) return table;
   mark_csv_nan_cells(*table, source.checked_log().dataframe_columns.get());
   const auto& log = source.checked_log();
@@ -265,9 +310,10 @@ inline std::optional<minera::EventTable> indexed_csv_frame_table(const minera::A
 // "1.0") and time:timestamp, then "@@index" and "@@case_index"; rows in the
 // frame's order (round CV, observed black-box: BOSE concept drift groups
 // and sorts by these keys). A header column of a copy's name is replaced by
-// the copy. nullopt as csv_frame_table.
-inline std::optional<minera::EventTable> formatted_csv_frame_table(const minera::ActiveEventSource& source) {
-  auto table = indexed_csv_frame_table(source);
+// the copy. nullopt and `only` as csv_frame_table.
+inline std::optional<minera::EventTable> formatted_csv_frame_table(const minera::ActiveEventSource& source,
+                                                                   const std::set<std::string>* only = nullptr) {
+  auto table = indexed_csv_frame_table(source, only);
   if (!table) return table;
   const auto& frame = *source.checked_log().dataframe_columns;
   const auto& selectors = source.selectors();
@@ -315,6 +361,7 @@ inline std::optional<minera::EventTable> formatted_csv_frame_table(const minera:
   // and one shared NaN object elsewhere (NaT in a date column stays null).
   for (std::size_t index = 0; index < table->columns.size(); ++index) {
     const auto& key = table->columns[index];
+    if (only && !only->contains(key)) continue;
     const auto column = csv_frame_column(frame, key);
     const bool date = column && column->type == minera::DataFrameColumnType::kDate;
     if (date || key == "@@index" || key == "@@case_index") continue;
@@ -347,16 +394,26 @@ inline std::optional<minera::EventTable> formatted_csv_frame_table(const minera:
     }
     const auto from = *find(selected);
     if (dtypes) table->dtypes[*target] = text ? std::string("string") : table->dtypes[from];
+    // Round PL: cells of one text give one copy (a case's id in each of its
+    // rows, a step's name in thousands).
+    std::unordered_map<std::string, minera::SharedCell> copies;
+    constexpr std::size_t kMostCopies = 4096;
     for (auto& row : table->rows) {
       if (from >= row.size() || *target >= row.size()) continue;
-      auto cell = row[from];
-      if (cell && !cell.read().is_null && text) {
-        const auto value = minera::python::str(minera::python::from_attribute(cell.read()));
-        cell = minera::EventAttribute{name, value, minera::AttributeKind::kString};
+      const auto cell = row[from];
+      if (cell && !cell->is_null && text) {
+        auto value = minera::python::str(minera::python::from_attribute(*cell));
+        if (copies.size() >= kMostCopies) copies.clear();
+        auto& copied = copies[value];
+        if (!copied) copied = minera::EventAttribute{name, value, minera::AttributeKind::kString};
+        row[*target] = copied;
       } else if (cell) {
-        cell->key = name;
+        auto copied = *cell;
+        copied.key = name;
+        row[*target] = std::move(copied);
+      } else {
+        row[*target] = std::nullopt;
       }
-      row[*target] = std::move(cell);
     }
   };
   copy("case:concept:name", selectors.case_id_key, true);

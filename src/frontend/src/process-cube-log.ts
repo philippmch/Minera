@@ -3,7 +3,10 @@
 // turned into the cube table the native /api/process-cube reads.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForHeader, suggestCsvColumns } from "./app-logic";
 import { requestLogQuery, type LogColumnRoles, type LogQueryResult, type LogQuerySchema, type QueryCell } from "./log-query";
-import { type ProcessCubeTable } from "./types";
+import { casesOfLogSlices } from "./flat-cases";
+import { inSlices, textParts, wholly, type Slices } from "./slices";
+import { loadedTraces, loadTraces, traceLoad } from "./mine-traces";
+import { type MineraExport, type ProcessCubeTable, type Trace } from "./types";
 
 export interface CubeLogRoles {
   caseColumn: string;
@@ -102,39 +105,85 @@ function cellText(cell: QueryCell | string): string | null {
  * column whose cells are all numbers is numeric, one with few distinct texts
  * is categorical (missing cells read "(missing)"); the rest are skipped.
  */
-export function cubeTableFromRows(columns: readonly string[], rows: readonly (readonly (QueryCell | string)[])[], caseColumn: string): CubeTableBuild {
+export const cubeTableFromRows = (columns: readonly string[], rows: readonly (readonly (QueryCell | string)[])[], caseColumn: string): CubeTableBuild =>
+  wholly(cubeTableSlices(columns, rows, caseColumn));
+
+/** Round PL: the same a column at a time: 600,000 cases of a dozen columns held the page for seconds. */
+function* cubeTableSlices(columns: readonly string[], rows: readonly (readonly (QueryCell | string)[])[], caseColumn: string): Slices<CubeTableBuild> {
   const caseIndex = columns.indexOf(caseColumn);
   if (caseIndex < 0) throw new Error(`The table has no case ID column "${caseColumn}".`);
-  const table: ProcessCubeTable = { case_ids: rows.map((row) => cellText(row[caseIndex]) ?? ""), columns: {}, categorical_columns: {} };
-  const numeric: string[] = [], dimensions: string[] = [], skipped: string[] = [];
-  columns.forEach((name, index) => {
-    if (index === caseIndex || !name) return;
-    const numbers = rows.map((row) => cellNumber(row[index]));
-    if (rows.length > 0 && numbers.every((value) => value !== null)) {
-      table.columns[name] = numbers as number[];
-      numeric.push(name);
-      dimensions.push(name);
-      return;
-    }
-    const texts = rows.map((row) => cellText(row[index]) ?? "(missing)");
-    const distinct = new Set(texts).size;
-    if (distinct >= 1 && distinct <= MAX_CATEGORIES && !(distinct === rows.length && rows.length > MAX_CATEGORIES)) {
-      table.categorical_columns![name] = texts;
-      dimensions.push(name);
-    } else skipped.push(name);
-  });
-  return { table, numeric, dimensions, skipped };
+  const build: CubeTableBuild = { table: { case_ids: rows.map((row) => cellText(row[caseIndex]) ?? ""), columns: {}, categorical_columns: {} }, numeric: [], dimensions: [], skipped: [] };
+  for (const [index, name] of columns.entries()) {
+    if (index === caseIndex || !name) continue;
+    yield;
+    addColumn(build, name, rows.map((row) => row[index]));
+  }
+  return build;
 }
 
-/** Runs the per-case query on the open log and builds its cube table. */
-export async function cubeTableFromOpenLog(schema: LogQuerySchema, signal?: AbortSignal): Promise<CubeTableBuild & { query: LogQueryResult }> {
+function addColumn({ table, numeric, dimensions, skipped }: CubeTableBuild, name: string, cells: readonly (QueryCell | string)[]): void {
+  const numbers = cells.map(cellNumber);
+  if (cells.length > 0 && numbers.every((value) => value !== null)) {
+    table.columns[name] = numbers as number[];
+    numeric.push(name);
+    dimensions.push(name);
+    return;
+  }
+  const texts = cells.map((cell) => cellText(cell) ?? "(missing)");
+  const distinct = new Set(texts).size;
+  if (distinct >= 1 && distinct <= MAX_CATEGORIES && !(distinct === cells.length && cells.length > MAX_CATEGORIES)) {
+    table.categorical_columns![name] = texts;
+    dimensions.push(name);
+  } else skipped.push(name);
+}
+
+/** The page's cases, none where it cannot hold them: the cube has the log's own figures then. */
+const pageCases = (data: MineraExport): Promise<readonly Trace[]> => loadTraces(data).then(() => loadedTraces(traceLoad(data)), () => []);
+
+/**
+ * Round PL: a table's own columns that say what kind of case each is ("service", "plan"), read from the page's cases:
+ * only columns named case:... were offered before, which a CSV rarely has.
+ */
+function* addKinds(build: CubeTableBuild, traces: readonly Trace[], activities: readonly string[]): Slices<void> {
+  if (traces.length !== build.table.case_ids.length) return;
+  const { ids, columns } = yield* casesOfLogSlices(traces, activities);
+  const places = new Map(ids.map((id, place) => [id, place]));
+  const own = build.table.case_ids.map((id) => places.get(id) ?? -1);
+  if (places.size !== ids.length || own.includes(-1)) return;
+  const taken = new Set([...build.dimensions, ...build.skipped]);
+  for (const [id, { label, values, of, tells }] of columns ?? []) {
+    if (!tells || !id.startsWith("event:") || taken.has(label)) continue;
+    yield;
+    // 255 stands for no value: past the end of the values.
+    addColumn(build, label, own.map((place) => values[of[place]] ?? null));
+  }
+}
+
+/** Runs the per-case query on the open log and builds its cube table; `data`: the log as the page has it. */
+export async function cubeTableFromOpenLog(schema: LogQuerySchema, signal?: AbortSignal, data?: MineraExport | null): Promise<CubeTableBuild & { query: LogQueryResult }> {
   const roles = cubeLogRoles(schema.columns, schema.roles);
   if (!roles) throw new Error("Could not tell which column of the open log holds the case IDs.");
   const sql = cubeLogSql(schema.columns, roles, schema.event_index_column);
   const limit = Math.min(1000000, Math.max(1, (schema.case_count ?? schema.event_count) + 1));
-  const query = await requestLogQuery(schema, "sqlite", sql, limit, signal);
+  const query = await requestLogQuery(schema, "sqlite", sql, limit, signal, true);
   if (query.output_truncated) throw new Error("The log has too many cases for a process cube (more than 1,000,000).");
-  return { ...cubeTableFromRows(query.columns, query.rows, "case_id"), query };
+  const build = await inSlices(cubeTableSlices(query.columns, query.rows, "case_id"), signal);
+  if (data) await inSlices(addKinds(build, await pageCases(data), data.activities.map(({ name }) => name)), signal);
+  return { ...build, query };
+}
+
+/** The table as a file, a column at a time. */
+export async function cubeTableFile({ case_ids, columns, categorical_columns }: ProcessCubeTable, name: string, signal?: AbortSignal): Promise<File> {
+  function* pieces(): Slices<string[]> {
+    const parts = ['{"case_ids":' + JSON.stringify(case_ids)];
+    for (const [key, group] of [["columns", columns], ["categorical_columns", categorical_columns ?? {}]] as const) {
+      parts.push(`,"${key}":{`);
+      for (const [index, column] of Object.keys(group).entries()) { yield; parts.push(`${index ? "," : ""}${JSON.stringify(column)}:${JSON.stringify(group[column])}`); }
+      parts.push("}");
+    }
+    return [...parts, "}"];
+  }
+  return new File(await textParts(await inSlices(pieces(), signal), signal), name, { type: "application/json" });
 }
 
 /** A CSV with one row per case into a cube table; the case column is guessed from the header. */

@@ -11,6 +11,8 @@
 #include <initializer_list>
 #include <limits>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -23,6 +25,7 @@
 #include <variant>
 
 #include "batches_typed.hpp"
+#include "dataframe_frame_in_place.hpp"
 #include "frame_cells.hpp"
 #include "frame_times.hpp"
 #include "minera/dataframe_columns.hpp"
@@ -54,22 +57,83 @@ int compare_scalars(const ScalarValue& a, const ScalarValue& b) {
   }
 }
 
+// Round PL: a value that many events hold once: a case's id, a step's or a
+// person's name (an event of 6.8 million took 640 bytes with its own copies of
+// them, 200 now).
+template <class T>
+class Held {
+ public:
+  Held() = default;
+  Held(T value) : value_(std::make_shared<const T>(std::move(value))) {}  // NOLINT: implicit like the value
+  [[nodiscard]] bool has_value() const noexcept { return value_ != nullptr; }
+  [[nodiscard]] const T& read() const noexcept {
+    static const T kNone{};
+    return value_ ? *value_ : kNone;
+  }
+  operator const T&() const noexcept { return read(); }  // NOLINT
+
+ private:
+  std::shared_ptr<const T> value_;
+};
+
+// The values one part of a log has met, so that its events share them.
+template <class T>
+class HeldValues {
+ public:
+  template <class Make>
+  const Held<T>& of(const std::string& key, Make&& make) {
+    if (last_ && *last_ == key) return *last_value_;
+    if (values_.size() >= kMost && !values_.contains(key)) values_.clear();
+    const auto [at, added] = values_.try_emplace(key);
+    if (added) at->second = Held<T>(make());
+    last_ = &at->first;
+    last_value_ = &at->second;
+    return at->second;
+  }
+
+ private:
+  static constexpr std::size_t kMost = 65536;
+  std::unordered_map<std::string, Held<T>> values_;
+  const std::string* last_ = nullptr;
+  const Held<T>* last_value_ = nullptr;
+};
+
+// A BatchEvent whose texts are held.
+struct HeldEvent {
+  double start = 0.0;
+  double complete = 0.0;
+  Held<std::string> case_id;
+  std::size_t trace_index = 0;
+  std::size_t event_index = 0;
+  Held<std::string> event_id;
+
+  HeldEvent() = default;
+  HeldEvent(double start_at, double complete_at, Held<std::string> case_text, std::size_t trace, std::size_t event,
+            Held<std::string> id)
+      : start(start_at), complete(complete_at), case_id(std::move(case_text)), trace_index(trace), event_index(event),
+        event_id(std::move(id)) {}
+  HeldEvent(BatchEvent&& event)  // NOLINT: implicit
+      : HeldEvent(event.start, event.complete, std::move(event.case_id), event.trace_index, event.event_index,
+                  event.event_id.empty() ? Held<std::string>() : Held<std::string>(std::move(event.event_id))) {}
+  [[nodiscard]] BatchEvent shown() const {
+    return {start, complete, case_id.read(), trace_index, event_index, event_id.read()};
+  }
+};
+
 struct IndexedEvent {
-  BatchEvent event;
-  std::string activity;
-  std::string resource;
+  HeldEvent event;
   // The selected event id, as a typed scalar (None for a null cell) when a
   // table adapter was given an event-id selector.
-  std::optional<ScalarValue> event_id;
+  Held<ScalarValue> event_id;
   // A pandas NaN case id is a float in the reference's event tuples.
   bool case_nan = false;
   // A NaN in a "str" column is pandas' one np.nan object, the same tuple
   // member in every row; any other NaN is a float of its own row.
   bool case_shared_nan = false;
   bool event_id_shared_nan = false;
-  ScalarValue case_value;
-  ScalarValue activity_value;
-  ScalarValue resource_value;
+  Held<ScalarValue> case_value;
+  Held<ScalarValue> activity_value;
+  Held<ScalarValue> resource_value;
   // The Polars adapter groups a null resource as its own key.
   bool resource_is_null = false;
   // A CSV frame log's missing activity or resource is NaN: pandas' one
@@ -620,9 +684,9 @@ std::optional<std::uint64_t> event_tuple_hash(const IndexedEvent& value) {
   std::vector<ScalarValue> items{python::real(value.event.start), python::real(value.event.complete)};
   if (value.case_nan) return std::nullopt;
   items.push_back(value.case_value);
-  if (value.event_id) {
-    if (!value.event.event_id.empty() && value.event.event_id == "NaT") return std::nullopt;
-    items.push_back(*value.event_id);
+  if (value.event_id.has_value()) {
+    if (value.event.event_id.read() == "NaT") return std::nullopt;
+    items.push_back(value.event_id);
   }
   std::vector<std::uint64_t> lanes;
   for (const auto& item : items) {
@@ -648,7 +712,7 @@ bool set_order_matters(const std::vector<IndexedEvent>& values, const std::vecto
   unsigned cases = 0, ids = 0;  // a bit for each kind met
   for (const auto row : rows) {
     cases |= 1U << (values[row].case_nan ? 0 : kind(values[row].case_value));
-    if (values[row].event_id) ids |= 1U << kind(*values[row].event_id);
+    if (values[row].event_id.has_value()) ids |= 1U << kind(values[row].event_id);
   }
   const auto mixed = [](unsigned kinds) { return kinds >= 4U || std::popcount(kinds) > 1; };
   return mixed(cases) || mixed(ids);
@@ -904,13 +968,13 @@ std::vector<std::uint32_t> event_identities(const std::vector<IndexedEvent>& val
       identities.push_back(next++);
       continue;
     }
-    const bool plain = !include_event_id && value.case_value.kind == ScalarValue::Kind::kText;
+    const bool plain = !include_event_id && value.case_value.read().kind == ScalarValue::Kind::kText;
     std::uint32_t owner = last_owner;
-    if (!plain || !last_case || *last_case != value.case_value.text) {
+    if (!plain || !last_case || *last_case != value.case_value.read().text) {
       auto key = tuple_member(value.case_value, case_identity_row(value, row), value.case_shared_nan);
-      if (include_event_id) key += tuple_member(value.event_id.value_or(python::none()), row, value.event_id_shared_nan);
+      if (include_event_id) key += tuple_member(value.event_id.read(), row, value.event_id_shared_nan);
       owner = owners.try_emplace(std::move(key), static_cast<std::uint32_t>(owners.size())).first->second;
-      last_case = plain ? &value.case_value.text : nullptr;
+      last_case = plain ? &value.case_value.read().text : nullptr;
       last_owner = owner;
     }
     auto at = hash_of(value.event.start, value.event.complete, owner) & (slots.size() - 1);
@@ -948,8 +1012,8 @@ int compare_events(const IndexedEvent& a, std::size_t row_a, const IndexedEvent&
     return compare_scalars(a.case_value, b.case_value);
   }
   if (!include_event_id) return 0;
-  const auto id_a = a.event_id.value_or(python::none());
-  const auto id_b = b.event_id.value_or(python::none());
+  const ScalarValue& id_a = a.event_id;
+  const ScalarValue& id_b = b.event_id;
   if (a.event_id_nat && b.event_id_nat) return 0;  // one NaT object
   if (same_member(id_a, row_a, a.event_id_shared_nan, id_b, row_b, b.event_id_shared_nan)) return 0;
   if (a.event_id_nat || b.event_id_nat) return nat_less(id_a, a.event_id_nat, id_b, b.event_id_nat) ? -1 : 0;
@@ -985,8 +1049,8 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
     std::map<std::pair<std::string_view, std::string_view>, std::size_t> texts;
     for (std::size_t row = 0; row < values.size(); ++row) {
       const auto& value = values[row];
-      if (value.activity_value.kind == ScalarValue::Kind::kText && value.resource_value.kind == ScalarValue::Kind::kText) {
-        const auto [it, added] = texts.try_emplace({value.activity_value.text, value.resource_value.text}, groups.size());
+      if (value.activity_value.read().kind == ScalarValue::Kind::kText && value.resource_value.read().kind == ScalarValue::Kind::kText) {
+        const auto [it, added] = texts.try_emplace({value.activity_value.read().text, value.resource_value.read().text}, groups.size());
         if (added) groups.push_back({{value.activity_value, value.resource_value}, {}});
         groups[it->second].rows.push_back(row);
         continue;
@@ -1015,7 +1079,7 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
     keys.reserve(values.size());
     bool nulls = false;
     for (const auto& value : values) {
-      keys.push_back({value.activity_value, value.resource_is_null ? python::none() : value.resource_value});
+      keys.push_back({value.activity_value, value.resource_is_null ? python::none() : value.resource_value.read()});
       nulls = nulls || value.resource_is_null;
     }
     try {
@@ -1056,7 +1120,7 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
       });
       Batch batch;
       batch.events.reserve(ordered.size());
-      for (const auto member : ordered) batch.events.push_back(values[member].event);
+      for (const auto member : ordered) batch.events.push_back(values[member].event.shown());
       batch.start = start;
       batch.complete = end;
       batch.type = classify(batch.events);
@@ -1197,6 +1261,7 @@ void append_log_events(
   }
   values.resize(total);
   detail::in_parallel_parts(log.traces.size(), 5000, [&](std::size_t begin, std::size_t end) {
+    HeldValues<ScalarValue> activities, resources;
     std::optional<std::string> traced;
     const auto read = [&](const Trace& trace, const Trace* frame_trace, const Event& event,
                           std::string_view key, std::string_view kind) -> const std::string& {
@@ -1212,6 +1277,8 @@ void append_log_events(
     for (std::size_t trace_index = begin; trace_index < end; ++trace_index) {
       const auto& trace = log.traces[trace_index];
       const Trace* frame_trace = frame ? &frame->traces[trace_index] : nullptr;
+      Held<std::string> case_text;
+      Held<ScalarValue> case_scalar;
       for (std::size_t event_index = 0; event_index < trace.events.size();
            ++event_index) {
         const auto& event = trace.events[event_index];
@@ -1247,11 +1314,14 @@ void append_log_events(
         // observed black-box).
         const auto& case_id = required_case_value(trace, event,
                                                   options.case_id_attribute);
-        BatchEvent batch_event{start, *complete, case_id, trace_index, event_index,
-                               {}};
+        if (!case_text.has_value() || case_text.read() != case_id) {
+          case_text = case_id;
+          case_scalar = text_scalar(case_id);
+        }
         values[offsets[trace_index] + event_index] =
-            IndexedEvent{std::move(batch_event), activity, resource, std::nullopt, false, false, false,
-                         text_scalar(case_id), text_scalar(activity), text_scalar(resource), false};
+            IndexedEvent{HeldEvent(start, *complete, case_text, trace_index, event_index, {}), {}, false, false, false,
+                         case_scalar, activities.of(activity, [&] { return text_scalar(activity); }),
+                         resources.of(resource, [&] { return text_scalar(resource); }), false};
       }
     }
   });
@@ -1280,7 +1350,10 @@ void append_frame_log_events(const EventLog& log, const BatchDiscoveryOptions& o
       for (const auto& event : trace.events)
         if (event.resource_source_key != last) framed.insert(last = event.resource_source_key.str());
   }
-  auto frame = dataframe_frame_event_log(log, framed);
+  // Round PL: a first event of each case tells the frame's keys and its case:
+  // cells; the events' own cells are framed below, a part of the cases at a
+  // time (all of them at once took 600 bytes an event).
+  const auto frame = dataframe_frame_part(log, 0, log.traces.size(), &framed, 1);
   // The event stream's keys: the events' columns and the case: ones (round FR).
   const auto keys = frame_keys(frame, FrameKeyScope::kDataFrame);
   // Minera's role names (activity, org:resource, ...) that the frame has no
@@ -1308,36 +1381,61 @@ void append_frame_log_events(const EventLog& log, const BatchDiscoveryOptions& o
       if (column.key == key.substr(5)) return true;
     return false;
   };
+  // A column's type is the same for all its cells: asked once (a bool column
+  // with a gap reads as objects, which is no float either).
+  std::map<std::string, bool, std::less<>> float_columns;
+  std::mutex float_mutex;
+  const auto float_column = [&](const std::string& key) {
+    const std::lock_guard<std::mutex> lock(float_mutex);
+    const auto [at, added] = float_columns.try_emplace(key, false);
+    if (added) at->second = frame_column_type(frame, key) == DataFrameColumnType::kFloat64;
+    return at->second;
+  };
   const auto typed = [&](std::size_t trace_index, const Trace& trace, const Event& event,
-                         const std::string& key, ScalarValue& value, bool& shared_nan,
-                         std::optional<std::size_t>& nan_trace, std::string& text) {
+                         const std::string& key, Held<ScalarValue>& held, bool& shared_nan,
+                         std::optional<std::size_t>& nan_trace, const EventLog& part, HeldValues<ScalarValue>& texts) {
     // A case: key is the trace's cell, which wins over the event's (round FR).
     const bool traced = key.starts_with("case:") && key != "case:concept:name" &&
                         trace.attribute(key.substr(5));
-    if (auto cell = frame_scalar(frame, trace, traced ? kNoEvent : event, key,
+    if (auto cell = frame_scalar(part, trace, traced ? kNoEvent : event, key,
                                  traced ? FrameKeyScope::kDataFrame : FrameKeyScope::kEventLog)) {
-      value = std::move(*cell);
+      if (cell->kind == ScalarValue::Kind::kText) {
+        const std::string text = cell->text;
+        held = texts.of(text, [&] { return std::move(*cell); });
+      } else {
+        held = std::move(*cell);
+      }
     } else {
-      value = python::real(std::numeric_limits<double>::quiet_NaN());
-      shared_nan = frame_column_type(frame, key) != DataFrameColumnType::kFloat64;
+      static const Held<ScalarValue> kNaN(python::real(std::numeric_limits<double>::quiet_NaN()));
+      held = kNaN;
+      shared_nan = !float_column(key);
       // A float NaN trace attribute is one object for the trace's events
       // (round FR, observed black-box: they share a group, other traces'
       // NaNs do not).
       if (case_key(key)) nan_trace = trace_index;
     }
-    text = python::str(value);
   };
   std::vector<std::size_t> rows;  // each trace's first
   rows.reserve(log.traces.size());
   std::size_t next_row = first;
   for (std::size_t t = 0; t < log.traces.size(); ++t) {
-    if (frame.traces[t].events.size() != log.traces[t].events.size()) return;
     rows.push_back(next_row);
     next_row += log.traces[t].events.size();
   }
+  std::set<std::string> valued{options.activity_attribute, options.resource_attribute};
+  if (resource_alias) valued.insert(framed.begin(), framed.end());
   detail::in_parallel_parts(log.traces.size(), 5000, [&](std::size_t begin, std::size_t end) {
+    HeldValues<ScalarValue> texts;
+    constexpr std::size_t kTracesAtOnce = 2000;
+    EventLog part;
+    std::size_t part_begin = begin, part_end = begin;
     for (std::size_t t = begin; t < end; ++t) {
-      const auto& trace = frame.traces[t];
+      if (t == part_end) {
+        part_begin = t;
+        part_end = std::min(end, t + kTracesAtOnce);
+        part = dataframe_frame_part(log, part_begin, part_end, &valued);
+      }
+      const auto& trace = part.traces[t - part_begin];
       for (std::size_t e = 0; e < trace.events.size(); ++e) {
         const auto& event = trace.events[e];
         // The log's own event names its selected columns (the frame view's
@@ -1348,19 +1446,14 @@ void append_frame_log_events(const EventLog& log, const BatchDiscoveryOptions& o
         if (!activity_key.empty() && !activity_alias && activity_key != "concept:name" &&
             activity_key != source.activity_source_key)
           typed(t, trace, event, activity_key, value.activity_value, value.activity_shared_nan,
-                value.activity_nan_trace, value.activity);
+                value.activity_nan_trace, part, texts);
         // An alias reads the selected resource column's typed cells.
         const auto& resource_key = resource_alias ? source.resource_source_key.str() : options.resource_attribute;
         if (!resource_key.empty() && keys.contains(resource_key))
           typed(t, trace, event, resource_key, value.resource_value, value.resource_shared_nan,
-                value.resource_nan_trace, value.resource);
+                value.resource_nan_trace, part, texts);
       }
     }
-  });
-  // The frame is let go in parts too (0.3 s of Road Traffic Fines' Find
-  // batches), once every part has read it: a column's type may ask all rows.
-  detail::in_parallel_parts(frame.traces.size(), 5000, [&](std::size_t begin, std::size_t end) {
-    for (std::size_t t = begin; t < end; ++t) frame.traces[t] = Trace{};
   });
 }
 
@@ -1602,7 +1695,7 @@ std::vector<IndexedEvent> table_events(const EventTable& table,
                                         : scalar_value(*case_cell);
     auto activity_value = scalar_value(*activity_cell);
     auto resource_value = null_resource ? python::none() : scalar_value(*resource_cell);
-    values.push_back(IndexedEvent{std::move(batch_event), activity, resource, std::move(event_id), pandas_case_nan,
+    values.push_back(IndexedEvent{std::move(batch_event), event_id ? Held<ScalarValue>(std::move(*event_id)) : Held<ScalarValue>(), pandas_case_nan,
                                   pandas_case_nan && case_str, event_id_shared_nan,
                                   std::move(case_value), std::move(activity_value), std::move(resource_value),
                                   null_resource});
@@ -1654,9 +1747,8 @@ BatchDiscovery discover_batches_typed(std::vector<BatchTypedEvent> events, Batch
     const auto id_text = !typed.event_id ? std::string() :
         !typed.event_id_text.empty() ? typed.event_id_text : python::str(*typed.event_id);
     BatchEvent event{typed.start, typed.complete, label, typed.trace_index, typed.event_index, id_text};
-    const auto resource = typed.resource_null ? std::string() : python::str(typed.resource);
-    values.push_back(IndexedEvent{std::move(event), python::str(typed.activity), resource,
-                                  std::move(typed.event_id), typed.case_nan, typed.case_nan && typed.case_shared_nan,
+    values.push_back(IndexedEvent{std::move(event),
+                                  typed.event_id ? Held<ScalarValue>(*typed.event_id) : Held<ScalarValue>(), typed.case_nan, typed.case_nan && typed.case_shared_nan,
                                   typed.event_id_shared_nan,
                                   std::move(case_value), std::move(typed.activity),
                                   typed.resource_null ? python::none() : std::move(typed.resource), typed.resource_null});

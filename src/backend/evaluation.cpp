@@ -2136,14 +2136,36 @@ GeneralizationResult evaluate_generalization(
                                           ? "concept:name"
                                           : options.activity_attribute;
   copy_token_markings(options, replay_options);
-  const auto replay = replay_token_result(log, net, replay_options);
+  // Round PL: cases that hold one list of events (steps_alone.hpp) fire the
+  // same transitions, so one of them is replayed for all. The first ones keep
+  // the order in which each transition first fires.
+  EventLog firsts;
+  std::vector<std::size_t> cases;
+  {
+    std::unordered_map<const Event*, std::size_t> place;
+    for (const auto& trace : log.traces) {
+      if (!trace.events.shared()) continue;
+      const auto [at, added] = place.try_emplace(trace.events.data(), firsts.traces.size());
+      if (added) {
+        firsts.traces.emplace_back().events.share(trace.events);
+        cases.push_back(0);
+      }
+      ++cases[at->second];
+    }
+    if (std::accumulate(cases.begin(), cases.end(), std::size_t{0}) != log.traces.size()) firsts.traces.clear();
+  }
+  const bool by_list = !firsts.traces.empty();
+  const auto replay = replay_token_result(by_list ? firsts : log, net, replay_options);
   // The reference sums the fired transitions in the order they first fire
   // (trace by trace), then 1 for each transition that never fires; in net
   // order the double sum can differ in its last bits (review V2, S-1).
   std::vector<std::size_t> first_fired;
   for (const auto& row : replay.traces)
-    for (const auto transition : row.activated_transitions)
-      if (out.transition_frequencies.at(transition)++ == 0) first_fired.push_back(transition);
+    for (const auto transition : row.activated_transitions) {
+      auto& fired = out.transition_frequencies.at(transition);
+      if (fired == 0) first_fired.push_back(transition);
+      fired += by_list ? cases[row.trace_index] : 1;
+    }
   if (out.transition_frequencies.size() < net.transitions().size())
     out.transition_frequencies.resize(net.transitions().size(), 0);
   for (const auto count : out.transition_frequencies)

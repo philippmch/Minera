@@ -9057,9 +9057,15 @@ TokenReplayResult replay_token_result(
   const auto& selector = options.activity_attribute;
   // Forward replay resolves selected keys across the complete log before
   // constructing hashable variants, including when grouping is disabled.
-  for (const auto& trace : log.traces)
+  // Round PL: cases that hold one list of events (steps_alone.hpp) are looked
+  // at once; `shared_variant` keeps the variant of each such list.
+  std::unordered_map<const Event*, std::size_t> shared_variant;
+  constexpr auto kNoVariant = static_cast<std::size_t>(-1);
+  for (const auto& trace : log.traces) {
+    if (trace.events.shared() && !shared_variant.emplace(trace.events.data(), kNoVariant).second) continue;
     for (const auto& event : trace.events)
       (void)selected_replay_activity(event, selector);
+  }
   struct FullVariant {
     std::vector<EventAttribute> activities;
     std::vector<std::size_t> sources;
@@ -9079,6 +9085,14 @@ TokenReplayResult replay_token_result(
     return *cell;
   };
   for (std::size_t source = 0; source < log.traces.size(); ++source) {
+    std::size_t* kept_variant = nullptr;
+    if (const auto& events = log.traces[source].events; events.shared()) {
+      kept_variant = &shared_variant[events.data()];
+      if (*kept_variant != kNoVariant) {
+        variants[*kept_variant].sources.push_back(source);
+        continue;
+      }
+    }
     FullVariant candidate;
     std::string fingerprint;
     for (const auto& event : log.traces[source].events) {
@@ -9101,6 +9115,7 @@ TokenReplayResult replay_token_result(
       variants.push_back(std::move(candidate));
     }
     variants[selected].sources.push_back(source);
+    if (kept_variant) *kept_variant = selected;
   }
   // Frequency ties compare activity tuples. Different frequencies do not need
   // cross-type ordering. Numeric equality includes bool/int/integral floats.

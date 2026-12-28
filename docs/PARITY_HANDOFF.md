@@ -17502,6 +17502,56 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PL, the hundred-thirty-sixth usability round: Evaluate, the DFG of the table, concept drift and process cubes work on 6.8 million events
+(big logs/speed/memory line, on LM-C271). C++ and frontend.
+
+Every button beside "In short" was pressed on 6.8 million parcel scans (600,000 cases) on 16 GB and 4 cores. What failed there copied the whole log to read two or three of its columns.
+
+| 6.8 million events | before | now |
+|---|---|---|
+| Evaluate model, Inductive | out of memory, refused | 13 s, 9.8 GB |
+| DFG of the table | out of memory, refused | 25 s, 11.7 GB |
+| Concept drift | out of memory, refused | 27 s, 11.3 GB |
+| Find batches | not tried | 15 s, 10.7 GB |
+| Process cubes (600,000 cases) | refused | 15 s after the click, 2 s for the next cube, no stop above 0.5 s |
+
+| 1.4 million events | before | now |
+|---|---|---|
+| Evaluate model, Alpha | 12.6 s, 5.5 GB | 3.7 s, 2.6 GB |
+| the same, Heuristics | 11.5 s, 5.5 GB | 3.7 s, 2.6 GB |
+| the same, POWL | 8.5 s, 5.1 GB | 4.1 s, 2.8 GB |
+| the same, Inductive | 5.9 s, 3.4 GB | 3.8 s, 2.7 GB |
+| DFG of the table | 9.4 s, 4.2 GB | 5.6 s, 2.7 GB |
+| Concept drift | 9.2 s, 4.0 GB | 7.3 s, 2.8 GB |
+| Find batches | 4.6 s, 3.8 GB | 4.2 s, 2.6 GB |
+
+(Memory is the server's highest, with the log in it: 1.6 GB of 1.4 million events, 6.0 of 6.8.)
+
+What changed:
+- **Steps alone** (tools/steps_alone.hpp). A check of a model reads each case's id and its steps. It gets a log of those, with one list of steps for all cases that take the same way (`EventList::share`), instead of a whole copy that differs in the name of a column (3.5 GB, kept with the session once made). Evaluate, the alignments, the anti and multi ones, decomposed, the extended marking equation and Monte Carlo use it. Where a log says more of its activities (missing, no text, several columns, an attribute of the same name) the copy is read as before.
+- **Once for a way** (conformance.cpp, evaluation.cpp). Token replay and generalization look at cases that hold one list of steps once and count them.
+- **Decisions and data Petri nets** read the log itself where its activities already are what the copy would say.
+- **Only the columns read** (csv_frame_table.hpp, `only` and `csv_frame_read_columns`). The table for concept drift and the reduced graph holds the columns their settings name; the others keep their name without cells. The number of a case is one cell for all its rows.
+- **DFG of a table** (dfg_dataframe.cpp): a row points at the table's row instead of copying it. **Find batches** (batches.cpp): the frame is read a part at a time and equal texts are held once.
+- **Process cubes** (process-cube-log.ts, process-cube-workspace.ts). The table of cases may be of any size (a query's 16 MB were the limit, and the 32 MB of the cube's own reader, 128 now) and only the columns a cube is made of are sent. A CSV's own columns that say what kind of case each is ("plan", "country") are dimensions now; only columns named "case:..." were. The whole answer is written on the page when it is opened.
+- "resource profiles: KeyError: "['resource'] not in index"" and its like say that the log has no such field.
+
+Checked: about 2,300 requests on small random logs with numbers, dates, truth values, gaps and mixed cells as activity, resource and case columns (DFG of the table, concept drift, batches, alignments, evaluation, decision tables, data Petri nets, Monte Carlo) answer the same on the server before and after, refusals included; so do all four miners' evaluations, the DFG, drift and batches of 1.4 million events. The fixture replay 2,673 unchanged. The 563 of 951 backend tests that the change can reach pass, the others were not built; vitest 15,671 of 15,671 on LM-C269, then tsc and the tests near both changes on LM-C271. The server's source also compiles with the words that Windows defines, and the changed core files with clang.
+
+Lessons:
+- What a tool reads of a log is often its steps and nothing else, and most cases take a way many others take: hand it `steps_alone_log`, and look a shared list up once by `events.data()`.
+- After every big request the server's memory stays high for a while (the allocator keeps it); measure one request in a fresh server before looking for what holds it.
+- Look at the page after a script says that something is there: the cube's table was read and the cube itself refused below it.
+- Scripts that compare two servers beside each other need ports of their own: two runs on one port "differed" in 200 answers.
+
+Ideas for PM, biggest first:
+- Resource profiles, the attribute network and the group diagnostics are still refused (in words) on 6.8 million events with a resource column, as they read a frame of whole events (`dataframe_frame_event_log`, some 700 bytes an event for three columns). `dataframe_frame_part`, as Find batches uses it now, or a frame of cells alone would do for them and for a dozen other tools that call it.
+- Monte Carlo on 6.8 million events: 21 s, the times between steps fitted on all of them.
+- Find batches answers 167 MB there; the page lists the first ones.
+- The DFG of the table is at 11.7 GB of the 12 that are let: its rows (`TableRow`) hold optional texts that most tables never fill.
+- The query behind a cube takes 7 s after 4 to write the log to SQLite; the page has all it asks for. "How cases end" (query-starters.ts) 7 s.
+- Clustering 9 to 15 s, "Timing" 3.4 s. From PI and PJ: a step left out near the limit, an XES log of 24 attributes, waits inside a row, "In short" after a filter.
+
 Round PK, the hundred-thirty-fifth usability round: the other views on a big log answer, and the page stands still for less than half a second
 (big logs/speed/memory line, on LM-C267). C++ and frontend.
 

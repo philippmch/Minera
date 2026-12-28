@@ -62,7 +62,10 @@ struct Selector {
 };
 
 struct TableRow {
-  EventTable::Row cells;
+  // The table's row, which outlives this one (round PL: a copy of each, and
+  // room for texts few calls have, were most of what a graph of 6.8 million
+  // events took).
+  const EventTable::Row* cells = nullptr;
   std::size_t original_position = 0;
   // The row as an event, for the pairs of the partial order and the
   // concurrency alone (round PK: the graph never looked at it, and 1.4
@@ -73,9 +76,9 @@ struct TableRow {
   std::optional<std::string> target_activity_value;
   std::optional<std::string> completion_text;
   std::optional<std::string> start_text;
-  std::optional<std::string> cost_text;
-  std::optional<std::string> index_text;
-  std::optional<EventAttribute> index_attribute;
+  HeapOptional<std::string> cost_text;
+  HeapOptional<std::string> index_text;
+  HeapOptional<EventAttribute> index_attribute;
   bool index_is_generated = true;
   std::optional<double> completion;
   std::optional<double> start;
@@ -88,7 +91,7 @@ struct TableRow {
   // An XES upload's typed case column (round IG, xes_frame_shifted_case.hpp):
   // the case's rank in pandas' sort and the key it compares by once shifted.
   std::optional<std::size_t> case_rank;
-  std::optional<std::string> shifted_case;
+  HeapOptional<std::string> shifted_case;
   bool typed_case = false;
   std::optional<double> cost;
   // This is assigned after adapter sorting. It is the fallback index used by
@@ -286,7 +289,7 @@ const EventAttribute* selected_cell(const TableRow& row, const EventTable& table
     }
     return role;
   }();
-  return row_cell(row.cells, table, selector, selected_role);
+  return row_cell(*row.cells, table, selector, selected_role);
 }
 
 std::optional<std::string> cell_text(const TableRow& row,
@@ -396,7 +399,7 @@ Event event_from_row(const EventTable::Row& row, const EventTable& table,
   }
   // One named row for every selector lookup: selected_cell returns a pointer
   // into the row, so it must outlive each dereference below.
-  const TableRow wrapped{row};
+  const TableRow wrapped{&row};
   const auto case_value = cell_text(
       wrapped, table, case_selector, FirstClassAttributeRole::kCaseId);
   if (case_value) {
@@ -727,7 +730,7 @@ std::vector<TableRow> read_rows(const EventTable& table,
   rows.reserve(table.rows.size());
   for (std::size_t i = 0; i < table.rows.size(); ++i) {
     TableRow result;
-    result.cells = table.rows[i];
+    result.cells = &table.rows[i];
     result.original_position = i;
     result.case_value = cell_text(result, table, case_selector,
                                   FirstClassAttributeRole::kCaseId);
@@ -787,7 +790,7 @@ std::vector<TableRow> read_rows(const EventTable& table,
     if (result.start) result.start_exact = parse_timestamp_exact(*result.start_text);
     result.cost = parse_number(result.cost_text);
     if (with_events)
-      result.event = event_from_row(result.cells, table, i, case_selector,
+      result.event = event_from_row(*result.cells, table, i, case_selector,
                                     activity_selector, timestamp_selector);
     rows.push_back(std::move(result));
   }
@@ -1031,7 +1034,7 @@ std::string output_index_text(const TableRow& row) {
 // pandas' dropna(): a missing cell, also an explicit NaN value of an XES
 // upload's float key (round JH, observed black-box: a NaN-only column).
 bool row_has_no_nulls(const TableRow& row) {
-  return std::all_of(row.cells.begin(), row.cells.end(), [](const auto& cell) {
+  return std::all_of(row.cells->begin(), row.cells->end(), [](const auto& cell) {
     if (!cell || cell->is_null) return false;
     const auto* number = std::get_if<double>(&cell->typed_value);
     return !(number && std::isnan(*number));
@@ -1407,8 +1410,8 @@ PairPositions graph_pairs(const std::vector<TableRow>& rows,
     for (std::size_t i = 0; i + options.window < rows.size() + 1; ++i) {
       const auto target = i + options.window;
       if (target >= rows.size()) break;
-      const auto& source = rows[i].typed_case ? rows[i].shifted_case : rows[i].case_value;
-      const auto& next = rows[target].typed_case ? rows[target].shifted_case : rows[target].case_value;
+      const auto& source = rows[i].typed_case ? rows[i].shifted_case.as_optional() : rows[i].case_value;
+      const auto& next = rows[target].typed_case ? rows[target].shifted_case.as_optional() : rows[target].case_value;
       if (source && next && *source == *next) pairs.emplace_back(i, target);
     }
     return pairs;
@@ -2541,7 +2544,7 @@ DfgTableResult discover_table_dfg(const EventTable& table,
       std::vector<std::string> failing;
       for (const auto& [source_position, target_position] : kept) {
         (void)source_position;
-        const auto& cells = rows[target_position].cells;
+        const auto& cells = *rows[target_position].cells;
         if (at >= cells.size() || !cells[at] || cells[at]->is_null) continue;
         std::string text = cells[at]->value;
         if (const auto* big = std::get_if<std::uint64_t>(&cells[at]->typed_value)) text = std::to_string(*big);
@@ -3810,7 +3813,7 @@ DfgConcurrentResult discover_concurrent_table(const EventTable& table,
     const auto plain_rows = read_rows(table, plain, backend, true, true, true, false, pandas, pandas);
     std::map<std::optional<std::string>, std::size_t> complete_rows;
     for (const auto& row : plain_rows) {
-      const auto& cells = row.cells;
+      const auto& cells = *row.cells;
       const bool start = numeric->column < cells.size() && cells[numeric->column] &&
                          !cells[numeric->column]->is_null && !cells[numeric->column]->value.empty();
       if (!start || !row.completion) continue;

@@ -30,6 +30,7 @@
 #include "imported_alignment.hpp"
 #include "heuristic_plus_csv_frame.hpp"
 #include "replay_input_options.hpp"
+#include "steps_alone.hpp"
 
 #include <regex>
 #include <algorithm>
@@ -1938,6 +1939,9 @@ struct MinedSession {
   // source key told apart, for the few routes that read it). Shared by
   // copies of the session.
   std::shared_ptr<LazyPreparedLog> inductive_log_lazy;
+  // Round PL: where that copy would tell nothing but another source key, the
+  // key the checked log's activities were read from; empty otherwise.
+  std::string inductive_log_key;
   std::shared_ptr<CsvFrameCache> csv_frame = std::make_shared<CsvFrameCache>();
   // Round LU: the Query view's SQLite table, loaded on the first query and
   // kept (each query loaded a fresh copy of the whole table: 10 s and 7 GB
@@ -2101,7 +2105,8 @@ std::optional<FrameStochasticFit> frame_stochastic_fit(const MinedSession& sessi
 minera::MonteCarloResult session_monte_carlo(const MinedSession& session, std::string_view miner,
                                              const minera::EventLog& log,
                                              const minera::PetriNet& net,
-                                             minera::MonteCarloOptions options) {
+                                             minera::MonteCarloOptions options,
+                                             const std::string& fit_key = {}) {
   const minera::PetriNet* fit_net = &net;
   if (options.place_names.empty() && options.transition_names.empty() &&
       !options.place_outgoing_transition_order)
@@ -2117,6 +2122,14 @@ minera::MonteCarloResult session_monte_carlo(const MinedSession& session, std::s
       }
       return source;
     };
+  // Round PL: the log holds its activities under `fit_key`, the runs name
+  // theirs by the options' own.
+  if (!fit_key.empty()) {
+    const auto shown = std::exchange(options.activity_key, fit_key);
+    auto fitted = minera::fit_monte_carlo_options(log, *fit_net, options);
+    fitted.activity_key = shown;
+    return minera::monte_carlo(net, fitted);
+  }
   if (fit_net != &net)
     return minera::monte_carlo(net, minera::fit_monte_carlo_options(log, *fit_net, options));
   return minera::monte_carlo(log, net, options);
@@ -3103,6 +3116,33 @@ const minera::EventLog* frame_session_model_log(const MinedSession& session, std
     if (!xes_frame_session(session)) throw;
     return &require_prepared_log(session);
   }
+}
+
+// Round PL: a model's log as a check needs it that reads nothing but each
+// case's id and steps under the key the model was mined by (steps_alone.hpp).
+// nullopt where the caller reads the model's own log: the request names a key,
+// or the log says more than its steps.
+std::optional<minera::EventLog> inductive_steps_alone(const MinedSession& session, std::string_view miner) {
+  if ((miner != "inductive" && miner != "process_tree") || !session.inductive_log_ready ||
+      session.inductive_log_key.empty() || session.inductive_options.activity_key != "concept:name")
+    return std::nullopt;
+  return minera::tools::steps_alone_log(require_prepared_log(session), session.inductive_log_key, "concept:name");
+}
+
+// The model's own log, or for a check that reads its steps alone those, kept
+// in `steps`. `keyed`: the request names an activity key.
+const minera::EventLog& checked_model_steps(const MinedSession& session, std::string_view miner, bool keyed,
+                                            std::optional<minera::EventLog>& steps) {
+  if (!keyed) steps = inductive_steps_alone(session, miner);
+  return steps ? *steps : cached_model_log(session, miner);
+}
+
+// Round PL: whether the checked log answers in place of the Inductive copy: a
+// decision mine reads Event::activity under the standard key, which both hold,
+// and a stochastic map can be fitted by the key the checked log holds.
+bool checked_log_for_inductive(const MinedSession& session, std::string_view miner, bool keyed) {
+  return !keyed && miner == "inductive" && session.inductive_log_ready && !session.inductive_log_key.empty() &&
+         session.inductive_options.activity_key == "concept:name";
 }
 
 // The Inductive prepared log under an explicit activity key other than the
@@ -4724,9 +4764,9 @@ void mark_frame_index_rows(const MinedSession& session, minera::TemporalProfileO
 
 using ::csv_frame_table;  // the source overloads (csv_frame_table.hpp)
 
-std::optional<minera::EventTable> csv_frame_table(const MinedSession& session) {
+std::optional<minera::EventTable> csv_frame_table(const MinedSession& session, const std::set<std::string>* only = nullptr) {
   if (!session.active_source) return std::nullopt;
-  return csv_frame_table(*session.active_source);
+  return csv_frame_table(*session.active_source, true, only);
 }
 
 // A CSV upload's event stream as pm4py's stream of format_dataframe's frame
@@ -16407,8 +16447,10 @@ void handle_align(const httplib::Request& request, httplib::Response& response) 
     // An XES frame session aligns the frame's cases (below, round IA), not
     // the miner's prepared log, which a trace without concept:name leaves
     // unavailable to Alpha.
-    const minera::EventLog* alignment_log =
-        xes_frame_session(*session) ? &require_prepared_log(*session) : &cached_model_log(*session, miner);
+    std::optional<minera::EventLog> steps_alone;
+    const minera::EventLog* alignment_log = xes_frame_session(*session)
+        ? &require_prepared_log(*session)
+        : &checked_model_steps(*session, miner, present("alignment_activity_attribute"), steps_alone);
     if (miner == "powl" && !present("alignment_activity_attribute")) {
       options.activity_attribute = session->powl_activity_key;
     }
@@ -16614,8 +16656,10 @@ void handle_concept_drift(const httplib::Request& request,
     const minera::EventTable* frame = nullptr;
     std::optional<minera::EventTable> upload_frame;
     if (log.dataframe_columns && session->active_source) {
+      const auto read = csv_frame_read_columns(
+          *session->active_source, {options.activity_attribute, options.timestamp_attribute, options.case_id_attribute});
       upload_frame = session->active_source->file().format == "csv"
-                         ? formatted_csv_frame_table(*session->active_source)
+                         ? formatted_csv_frame_table(*session->active_source, &read)
                          : formatted_xes_frame_table(*session->active_source);
       // read_xes's frame has no column for an attribute nobody carries
       // (round FX: the case column of an upload whose traces are all
@@ -18198,6 +18242,43 @@ void handle_precomputed_replay_fitness(const httplib::Request& request,
   }
 }
 
+// Round PL: what /api/evaluate reads of the log for a model whose key the
+// request leaves out: its cases and steps alone, under the names the whole
+// log would give them. `of_shape`: a CSV upload's log shape, whose Alpha and
+// Heuristics nets meet the frame's cells under concept:name; a text column's
+// cells are its texts, so nothing is left to look up in the frame.
+std::optional<minera::EventLog> evaluation_steps_alone(const MinedSession& session, std::string_view miner,
+                                                       bool& of_shape) {
+  if (miner == "inductive") return inductive_steps_alone(session, miner);
+  const auto& log = require_prepared_log(session);
+  std::string_view key;
+  if (miner == "powl") {
+    if (session.powl_activity_key != "concept:name" || session.powl_timestamp_key != "time:timestamp" ||
+        session.powl_case_id_key != "case:concept:name" || !session.powl_precision_error.empty())
+      return std::nullopt;
+  } else if (miner == "alpha") {
+    if (&cached_model_log(session, miner) != &log || session.alpha_activity_attribute != "concept:name") return std::nullopt;
+  } else if (miner == "heuristic") {
+    if (session.heuristic_activity_attribute != "concept:name") return std::nullopt;
+  } else {
+    return std::nullopt;
+  }
+  for (const auto& trace : log.traces)
+    if (!trace.events.empty()) {
+      key = trace.events.front().activity_source_key;
+      break;
+    }
+  if (key.empty() || key == "concept:name" || minera::activity_alias_key(key)) return std::nullopt;
+  if (miner != "powl" && session_log_shape(session)) {
+    if (!log.dataframe_columns || !log.dataframe_columns->csv_text ||
+        log.dataframe_columns->activity_type != minera::DataFrameColumnType::kString)
+      return std::nullopt;
+    of_shape = true;
+    return minera::tools::steps_alone_log(log, key, "");
+  }
+  return minera::tools::steps_alone_log(log, key, key, true);
+}
+
 void handle_evaluate(const httplib::Request& request,
                      httplib::Response& response) {
   std::shared_ptr<const MinedSession> session;
@@ -18246,8 +18327,13 @@ void handle_evaluate(const httplib::Request& request,
     std::optional<minera::EventLog> projected_powl_log;
     const bool model_only = params.family == minera::EvaluationFamily::kSimplicity;
     const minera::EventLog* evaluation_log = nullptr;
-    if (!model_only && adapter == "log") evaluation_log = &cached_model_log(*session, miner);
-    if (!model_only && adapter == "log" && miner == "powl") {
+    // Round PL: the steps alone, where the evaluation reads nothing else.
+    bool steps_of_shape = false;
+    auto steps_alone = model_only || adapter != "log" || present("evaluation_activity_attribute")
+        ? std::optional<minera::EventLog>{} : evaluation_steps_alone(*session, miner, steps_of_shape);
+    if (steps_alone) evaluation_log = &*steps_alone;
+    else if (!model_only && adapter == "log") evaluation_log = &cached_model_log(*session, miner);
+    if (!steps_alone && !model_only && adapter == "log" && miner == "powl") {
       projected_powl_log = project_powl_activity(
           require_prepared_log(*session), session->powl_activity_key,
           session->powl_timestamp_key, session->powl_case_id_key);
@@ -18264,9 +18350,10 @@ void handle_evaluate(const httplib::Request& request,
     if (!model_only && adapter == "log") {
     params = minera::tools::default_evaluation_input_params(
         *evaluation_log, std::move(params),
-        present("evaluation_activity_attribute"), model_activity);
-    evaluation_input = minera::tools::evaluation_input_log(
-        *evaluation_log, params.replay_fitness_options.activity_attribute);
+        present("evaluation_activity_attribute"), steps_of_shape ? std::string_view("concept:name") : model_activity);
+    if (!steps_alone)
+      evaluation_input = minera::tools::evaluation_input_log(
+          *evaluation_log, params.replay_fitness_options.activity_attribute);
     if (evaluation_input) evaluation_log = &*evaluation_input;
     // pm4py's replay fitness of an XES frame sums the per-case values in
     // case-id order (see session_case_order); the log is read in that order
@@ -18319,7 +18406,7 @@ void handle_evaluate(const httplib::Request& request,
           params.precision_variant != minera::PrecisionVariant::AUTOMATON_AFTER_ALIGN) ||
          params.family == minera::EvaluationFamily::kComposite))
       throw std::invalid_argument(session->powl_precision_error);
-    if (!model_only && adapter == "log" && (miner == "alpha" || miner == "heuristic"))
+    if (!steps_alone && !model_only && adapter == "log" && (miner == "alpha" || miner == "heuristic"))
       if (const auto* shape = session_log_shape(*session)) {
         const auto& replay_key = params.replay_fitness_options.activity_attribute;
         evaluation_alignment_key = replay_key;
@@ -18773,8 +18860,8 @@ void handle_petri_analysis(const httplib::Request& request,
       }
       case minera::PetriAnalysisFamily::kExtendedMarkingEquation: {
         std::optional<minera::EventLog> projected_powl_log;
-        const minera::EventLog* analysis_log =
-            &cached_model_log(*session, params.miner);
+        std::optional<minera::EventLog> steps_alone;
+        const minera::EventLog* analysis_log = &checked_model_steps(*session, params.miner, false, steps_alone);
         if (params.miner == "powl") {
           projected_powl_log = project_powl_activity(
               require_prepared_log(*session), session->powl_activity_key,
@@ -18947,7 +19034,8 @@ void handle_align_process_tree(const httplib::Request& request,
     };
     auto options = minera::parse_process_tree_alignment_params(lookup, present);
     options.cancelled = connection_cancel_hook(request);
-    const auto& alignment_log = cached_model_log(*session, "inductive");
+    std::optional<minera::EventLog> steps_alone;
+    const auto& alignment_log = checked_model_steps(*session, "inductive", present("pt_alignment_activity_attribute"), steps_alone);
     auto result = minera::align_process_tree(alignment_log,
                                              require_process_tree(*session),
                                              options);
@@ -18983,7 +19071,7 @@ void handle_align_decomposed(const httplib::Request& request, httplib::Response&
         throw std::invalid_argument(
             "unknown decomposed alignment parameter: " + key);
     }
-    const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_decomposed_alignment_params(lookup,present); o.cancelled=connection_cancel_hook(request); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; const minera::EventLog* alignment_log=&cached_model_log(*session,miner); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::align_decomposed(*alignment_log,it->second,o); auto body=minera::decomposed_alignment_json(r); reject_nonfinite_alignment_costs(body); response.set_content(std::move(body),"application/json"); }
+    const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_decomposed_alignment_params(lookup,present); o.cancelled=connection_cancel_hook(request); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; std::optional<minera::EventLog> steps_alone; const minera::EventLog* alignment_log=&checked_model_steps(*session,miner,present("activity_attribute"),steps_alone); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::align_decomposed(*alignment_log,it->second,o); auto body=minera::decomposed_alignment_json(r); reject_nonfinite_alignment_costs(body); response.set_content(std::move(body),"application/json"); }
   catch(const std::exception& e){response.status=400; response.set_content(error_json(e.what()),"application/json");}
 }
 
@@ -18991,14 +19079,14 @@ void handle_align_petri_anti(const httplib::Request& request, httplib::Response&
   std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
   if (!session) { response.status=409; response.set_content(error_json("no mined log; mine a log first"),"application/json"); return; }
   const auto miner=requested_miner(request); const auto it=session->nets.find(miner); if(it==session->nets.end()){response.status=400;response.set_content(error_json("unknown miner: "+miner),"application/json");return;}
-  try { static const std::set<std::string> allowed = {"miner", "variant", "exponent", "epsilon", "marking_limit", "max_states", "initial_marking", "final_marking", "activity_attribute"}; for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown Petri anti-alignment parameter: " + key); } const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_petri_anti_alignment_params(lookup,present); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; const minera::EventLog* alignment_log=&cached_model_log(*session,miner); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::anti_align_petri(it->second,*alignment_log,o); response.set_content(minera::petri_anti_alignment_json(r),"application/json"); } catch(const std::exception&e){response.status=400;response.set_content(error_json(e.what()),"application/json");}
+  try { static const std::set<std::string> allowed = {"miner", "variant", "exponent", "epsilon", "marking_limit", "max_states", "initial_marking", "final_marking", "activity_attribute"}; for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown Petri anti-alignment parameter: " + key); } const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_petri_anti_alignment_params(lookup,present); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; std::optional<minera::EventLog> steps_alone; const minera::EventLog* alignment_log=&checked_model_steps(*session,miner,present("activity_attribute"),steps_alone); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::anti_align_petri(it->second,*alignment_log,o); response.set_content(minera::petri_anti_alignment_json(r),"application/json"); } catch(const std::exception&e){response.status=400;response.set_content(error_json(e.what()),"application/json");}
 }
 
 void handle_align_petri_multi(const httplib::Request& request, httplib::Response& response) {
   std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
   if (!session) { response.status=409; response.set_content(error_json("no mined log; mine a log first"),"application/json"); return; }
   const auto miner=requested_miner(request); const auto it=session->nets.find(miner); if(it==session->nets.end()){response.status=400;response.set_content(error_json("unknown miner: "+miner),"application/json");return;}
-  try { static const std::set<std::string> allowed = {"miner", "variant", "exponent", "marking_limit", "max_states", "initial_marking", "final_marking", "activity_attribute"}; for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown Petri multi-alignment parameter: " + key); } const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_petri_multi_alignment_params(lookup,present); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; const minera::EventLog* alignment_log=&cached_model_log(*session,miner); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::multi_align_petri(it->second,*alignment_log,o); response.set_content(minera::petri_multi_alignment_json(r),"application/json"); } catch(const std::exception&e){response.status=400;response.set_content(error_json(e.what()),"application/json");}
+  try { static const std::set<std::string> allowed = {"miner", "variant", "exponent", "marking_limit", "max_states", "initial_marking", "final_marking", "activity_attribute"}; for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown Petri multi-alignment parameter: " + key); } const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_petri_multi_alignment_params(lookup,present); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; std::optional<minera::EventLog> steps_alone; const minera::EventLog* alignment_log=&checked_model_steps(*session,miner,present("activity_attribute"),steps_alone); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::multi_align_petri(it->second,*alignment_log,o); response.set_content(minera::petri_multi_alignment_json(r),"application/json"); } catch(const std::exception&e){response.status=400;response.set_content(error_json(e.what()),"application/json");}
 }
 
 void handle_reduce_process_tree(const httplib::Request& request, httplib::Response& response) {
@@ -19247,7 +19335,9 @@ void handle_decide(const httplib::Request& request,
       options.activity_attribute = session->powl_activity_key;
     std::optional<minera::EventLog> projected_powl_log;
     const minera::EventLog* decision_log =
-        &cached_model_log(*session, miner);
+        checked_log_for_inductive(*session, miner, supplies_model_field(request, key_field, "decision_activity_attribute"))
+            ? &require_prepared_log(*session)
+            : &cached_model_log(*session, miner);
     if (miner == "powl") {
       projected_powl_log = project_powl_activity(
           require_prepared_log(*session), options.activity_attribute,
@@ -19556,7 +19646,10 @@ void handle_monte_carlo_json(const httplib::Request& request,
     validate_monte_carlo_server_limits(options, selected);
     options.cancelled = connection_cancel_hook(request);
     std::optional<minera::EventLog> projected_powl_log;
-    const minera::EventLog* simulation_log = frame_session_model_log(*session, selected_miner);
+    const bool by_source_key = !xes_frame_session(*session) && options.activity_key == "concept:name" &&
+        checked_log_for_inductive(*session, selected_miner, present("monte_carlo_activity_key"));
+    const minera::EventLog* simulation_log = by_source_key ? &require_prepared_log(*session)
+                                                           : frame_session_model_log(*session, selected_miner);
     if (selected_miner == "powl") {
       if (!present("monte_carlo_activity_key"))
         options.activity_key = session->powl_activity_key;
@@ -19568,9 +19661,10 @@ void handle_monte_carlo_json(const httplib::Request& request,
           session->powl_case_id_key);
       simulation_log = &*projected_powl_log;
     }
-    default_monte_carlo_activity_key(present("monte_carlo_activity_key"), *simulation_log, options);
+    default_monte_carlo_activity_key(by_source_key || present("monte_carlo_activity_key"), *simulation_log, options);
     const auto result =
-        session_monte_carlo(*session, selected_miner, *simulation_log, selected, options);
+        session_monte_carlo(*session, selected_miner, *simulation_log, selected, options,
+                            by_source_key ? session->inductive_log_key : std::string());
     response.set_content(workspace ? simulation_workspace_json(
         result, selected, options, *session, selected_miner) :
         minera::monte_carlo_json(result), "application/json");
@@ -19635,7 +19729,9 @@ void handle_decision_tables(const httplib::Request& request,
     options.max_cells = std::max<std::uint64_t>(1, mine_memory_budget() / kBytesPerDecisionCell);
     std::optional<minera::EventLog> projected_powl_log;
     const minera::EventLog* decision_log =
-        &cached_model_log(*session, miner);
+        checked_log_for_inductive(*session, miner, supplies_model_field(request, key_field, "decision_activity_attribute"))
+            ? &require_prepared_log(*session)
+            : &cached_model_log(*session, miner);
     if (miner == "powl") {
       projected_powl_log = project_powl_activity(
           require_prepared_log(*session), mining.activity_attribute,
@@ -19699,7 +19795,9 @@ void handle_data_petri_net(const httplib::Request& request,
     options.decision_table_max_cells = std::max<std::uint64_t>(1, mine_memory_budget() / kBytesPerDecisionCell);
     std::optional<minera::EventLog> projected_powl_log;
     const minera::EventLog* decision_log =
-        &cached_model_log(*session, miner);
+        checked_log_for_inductive(*session, miner, supplies_model_field(request, key_field, "decision_activity_attribute"))
+            ? &require_prepared_log(*session)
+            : &cached_model_log(*session, miner);
     if (miner == "powl") {
       projected_powl_log = project_powl_activity(
           require_prepared_log(*session), options.decision_options.activity_attribute,
@@ -20049,7 +20147,10 @@ void handle_playout(const httplib::Request& request,
       std::optional<minera::EventLog> projected_powl_log;
       // As /api/monte-carlo (round ID): an XES frame session's Alpha fits
       // from the session log.
-      const minera::EventLog* simulation_log = frame_session_model_log(*session, selected_miner);
+      const bool by_source_key = !xes_frame_session(*session) && options.activity_key == "concept:name" &&
+          checked_log_for_inductive(*session, selected_miner, present("monte_carlo_activity_key"));
+      const minera::EventLog* simulation_log = by_source_key ? &require_prepared_log(*session)
+                                                             : frame_session_model_log(*session, selected_miner);
       if (selected_miner == "powl") {
         if (!present("monte_carlo_activity_key"))
           options.activity_key = session->powl_activity_key;
@@ -20061,9 +20162,10 @@ void handle_playout(const httplib::Request& request,
             session->powl_case_id_key);
         simulation_log = &*projected_powl_log;
       }
-      default_monte_carlo_activity_key(present("monte_carlo_activity_key"), *simulation_log, options);
+      default_monte_carlo_activity_key(by_source_key || present("monte_carlo_activity_key"), *simulation_log, options);
       const auto result =
-          session_monte_carlo(*session, selected_miner, *simulation_log, selected, options);
+          session_monte_carlo(*session, selected_miner, *simulation_log, selected, options,
+                            by_source_key ? session->inductive_log_key : std::string());
       response.set_content(
           minera::to_xes(result.log, selected_miner + " Monte Carlo playout"),
           "application/xml");
@@ -20793,8 +20895,25 @@ void handle_dfg_dataframe(const httplib::Request& request,
     // pandas reads a CSV upload as format_dataframe's frame (round BM), where
     // a cell read_csv reads as NaN is null: the adapters without column
     // reduction drop a row with any (round BN, observed black-box).
+    // The graph of a frame reduced to its columns reads those alone (round PL).
+    std::optional<std::set<std::string>> read_columns;
+    if (params.dfg_operation == minera::DfgTableOperation::kGraph && params.dfg_table_options.reduce_columns &&
+        session->active_source) {
+      const auto& options = params.dfg_table_options;
+      std::vector<std::string> keys{options.activity_attribute, options.timestamp_attribute, options.case_id_attribute,
+                                    options.target_activity_attribute};
+      for (const auto* key : {&options.start_timestamp_attribute, &options.cost_attribute})
+        if (*key) keys.push_back(**key);
+      read_columns = csv_frame_read_columns(*session->active_source, keys);
+      // A graph numbers no events; only a start column of no dates looks its
+      // rows up by their number (dfg_frame_start_ranks).
+      const auto order = std::find(keys.begin(), keys.end(), "@@index") == keys.end() && session->log_ready
+                             ? minera::frame_dfg_start_order(require_prepared_log(*session))
+                             : std::nullopt;
+      if (session->log_ready && (!order || order->subtraction_error.empty())) read_columns->erase("@@index");
+    }
     auto frame_table = params.dfg_backend == minera::DfgTableBackend::kPandas
-                           ? csv_frame_table(*session) : std::nullopt;
+                           ? csv_frame_table(*session, read_columns ? &*read_columns : nullptr) : std::nullopt;
     if (frame_table) mark_csv_nan_cells(*frame_table, session->active_source->checked_log().dataframe_columns.get());
     // pandas names the activities str() of the frame's cells (round BT).
     const minera::EventLog* csv_frame = frame_table ? &session->active_source->checked_log() : nullptr;
