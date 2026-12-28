@@ -390,6 +390,12 @@ export function dateStepColumns(names: readonly string[], rows: readonly string[
  */
 export const daysOfRows = ({ caseColumn, lines, dates }: MilestoneColumns, guessed: string | undefined): boolean => caseColumn !== null && (caseColumn === guessed || guessed !== undefined && !caseNamed(guessed) && !subjectNamed(guessed)) && !lines && dates.every((date) => !date.step || date.days);
 
+/**
+ * Round LM-C245: whether each row, with an id of its own, has three points in time or more besides ("Check-In Time", "Exam Start"
+ * and "Check-Out Time" of athenahealth's appointments), which say more than the date and the time it was planned for.
+ */
+export const timesOfRows = ({ caseColumn, lines, dates }: MilestoneColumns): boolean => caseColumn !== null && !lines && dates.filter((date) => date.step && !date.days && !date.notes).length >= 3;
+
 /** Dates a row has at least to be read as the way of one unit, one visit or one line of its case. */
 const ALONG = 4;
 /**
@@ -824,6 +830,12 @@ function sameAct(a: string, b: string): boolean {
 /** Round LM-C62: a column of people, named with the step they did ("Picking Operator", "Mitarbeiter Drehen"). */
 const PERSON_WORD = /^(operator|user|worker|employee|staff|agent|clerk|nurse|doctor|surgeon|technician|person|mitarbeiter|bearbeiter|werker)$/;
 
+/** Round LM-C245: who did a step, in one word: "Approver" beside "Approval Date". Not a "Receiver" or a "Shipper", who are companies as often. */
+const DOER = /^(?:approver|reviewer|verifier|validator|inspector|assessor|auditor|checker|examiner|tester|packer|picker|assigner|dispatcher|genehmiger|freigeber|prufer|approbateur|valideur|verificateur|aprobador|revisor|aprovador)$/;
+/** Round LM-C245: names in capitals without a gap: "INITIATEDBY" beside "DATETIMEINIT", "DISPATCHTO" beside "DATEDISPATCHTO" (Cityworks). */
+const gluedBy = (word: string): string[] => { const found = /^([a-z]{4,})(by)$/.exec(word); return found ? [found[1], found[2]] : [word]; };
+const gluedStep = (stem: string): string => /^(?:datetime|date)([a-z]{4,})$/.exec(stem)?.[1] ?? stem;
+
 /**
  * Round LM-C60: the column holding who did each step, where the table has one: "opened_by" for "opened_at",
  * "Resolved By" for "Resolved", "Approved by" for "Approval Date", "Freigegeben von" for "Freigabe am"; for the step
@@ -841,7 +853,8 @@ export function stepByColumns(names: readonly string[], rows: readonly string[][
   const people = names.filter((name) => !dated.has(name) && !notes.has(name) && !steps.includes(name) && !skip.includes(name) && filled(name));
   const byStem = new Map<string, string>();
   for (const name of people) {
-    const words = nameWords(name);
+    const said = nameWords(name), words = said.length === 1 ? gluedBy(said[0]) : said;
+    if (words.length === 1 && (DOER.test(words[0]) || /^(?:dispatch|assign|refer)(?:ed)?to$/.test(words[0]))) { if (!byStem.has(words[0])) byStem.set(words[0], name); continue; }
     if (words.length > 1 && words[words.length - 1] === "id" && words[words.length - 2] === "by") words.pop();
     const last = words[words.length - 1], leading = words.length > 1 && !PERSON_WORD.test(last) && PERSON_WORD.test(words[0]);
     if (words.length < 2 || !leading && !/^(by|von|door|par|por)$/.test(last) && !PERSON_WORD.test(last)) continue;
@@ -855,7 +868,7 @@ export function stepByColumns(names: readonly string[], rows: readonly string[][
     if (notes.has(step)) { found.set(step, step); continue; }
     const pair = pairs.find((item) => item.start === step || item.end === step);
     if (pair && found.has(pair.start === step ? pair.end : pair.start)) { found.set(step, found.get(pair.start === step ? pair.end : pair.start)!); continue; }
-    const stem = pair ? nameWords(pair.name).join(" ") : stepStem(step);
+    const stem = pair ? nameWords(pair.name).join(" ") : gluedStep(stepStem(step));
     const own = [...byStem].find(([by]) => sameAct(by, stem))?.[1];
     // Round LM-C119: "Contract signed, Signed by, Laptop ordered, Ordered by": beside its date, what was done is enough.
     const beside = names[names.indexOf(step) + 1], act = stem.split(" ").pop()!;

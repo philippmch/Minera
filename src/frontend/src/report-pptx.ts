@@ -1,12 +1,14 @@
 // Round LM-C230: the report as a PowerPoint presentation (.pptx). Whoever presents what a log says copied the report's
 // pictures and tables onto slides one by one. Here every section is a slide, or as many as it needs: titles, lists and
 // tables that can be edited, the pictures as PNG, in the reader's own theme once a design is picked in PowerPoint.
+// Round LM-C245: pictures that are charts are PowerPoint's own (office-chart.ts), with the figures behind them to edit.
 // Round LM-C243: or in a template of the reader's own, on its layouts, in its fonts and colours (slide-design.ts).
 
 import { leadsOn, type Report, type ReportBlock, type ReportText } from "./report";
 import { noteParagraphs } from "./report-html";
+import { CHART, chartPart, chartParts, chartsHeight, type ChartLook, type PlacedChart } from "./office-chart";
 import type { ReportPicture } from "./report-pictures";
-import { openOffice, child, localName, nodesOf, partXml, relationKind, relationsOf, without, writeOffice, writeXml, XML_HEAD, type NewPart, type OfficeFile, type Relation } from "./office-template";
+import { openOffice, child, localName, nodesOf, partXml, relationKind, relationsOf, relationsPart, relationsXml, without, writeOffice, writeXml, XML_HEAD, type NewPart, type OfficeFile, type Relation } from "./office-template";
 import { xmlEscape, zipBlob } from "./sheet-export";
 import { slideDesign, type SlideDesign, type TitleRoom } from "./slide-design";
 import { inColours } from "./template-colours";
@@ -47,24 +49,25 @@ const OWN = pen(), { emu, frame } = OWN;
 /** In a template: the text's own colour, paler. It stays readable on a dark slide, whose text is white. */
 const paler = (ink: string | null, much: number) => { const open = /^<((?:\w+:)?(?:schemeClr|srgbClr) val="\w+")\/>$/.exec(ink ?? `<a:schemeClr val="tx1"/>`)?.[1]; return open ? `<${open}><a:lumMod val="${100_000 - much}"/><a:lumOff val="${much}"/></${open.split(" ")[0]}>` : ink!; };
 
-interface Slide { title: string; shapes: string[]; pictures: number[]; y: number; }
+interface Slide { title: string; shapes: string[]; pictures: number[]; charts: number[]; y: number; /** Its charts, `to` the shapes they end with, drawn again as high as they are told. */ grown: { height: number; to: number; draw: (height: number) => void }[]; }
+const CHART_LETTER = 11;
 
 /** The slides, without their files: one opening the presentation, then those of each section; `design`: on the layouts of a template. */
-export function reportSlides(report: Report, design: SlideDesign | null = null): { slides: string[]; pictures: ReportPicture[]; used: number[][] } {
+export function reportSlides(report: Report, design: SlideDesign | null = null): { slides: string[]; pictures: ReportPicture[]; used: number[][]; /** The charts, those of each slide, and how they look. */ charts: PlacedChart[]; charted: number[][]; look: ChartLook } {
   const k = design ? Math.sqrt((design.width / SLIDE.width) * (design.height / SLIDE.height)) : 1, own = design ? pen(k, design.letter, paler(design.ink, 35_000), paler(design.ink, 75_000), design.ink ?? "") : OWN, { emu, run, runs, high, frame, space } = own;
   const [LEFT, WIDTH, TOP, BOTTOM] = design ? [design.area.x / k, design.area.width / k, design.area.y / k, (design.area.y + design.area.height) / k] : [OWN_LEFT, OWN_WIDTH, OWN_TOP, OWN_BOTTOM];
   const measured = (table: Pick<Extract<ReportBlock, { kind: "table" }>, "columns" | "rows">) => measuredIn(own, WIDTH, table);
-  const pictures: ReportPicture[] = [], slides: Slide[] = [];
+  const pictures: ReportPicture[] = [], charts: PlacedChart[] = [], slides: Slide[] = [];
   let slide!: Slide;
   /** The heading what follows stands under: said again on the next slide where it goes on there. */
   let under = "";
-  const start = (title: string) => { slides.push(slide = { title, shapes: [], pictures: [], y: TOP }); };
+  const start = (title: string) => { slides.push(slide = { title, shapes: [], pictures: [], charts: [], y: TOP, grown: [] }); };
   const further = () => { start(slide.title); if (under) heading(under, true); };
   const room = () => BOTTOM - slide.y;
   const id = () => slide.shapes.length + 3;
   const box = (content: string, height: number, x = LEFT, width = WIDTH, y = slide.y) => slide.shapes.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id()}" name="Text ${id()}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${frame(x, y, width, height)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${content}</p:txBody></p:sp>`);
   /** What a block needs of a slide at least, for the words that lead on to it. */
-  const least = (block: ReportBlock | undefined): number => !block ? 0 : block.kind === "picture" ? Math.min(220, block.height * POINT) : block.kind === "table" ? ((tall) => tall > BOTTOM - TOP - 30 ? 100 : tall)(measured(block).all) : block.kind === "figures" ? 66 : block.kind === "subheading" ? 60 : 40;
+  const least = (block: ReportBlock | undefined): number => !block ? 0 : block.kind === "picture" ? Math.min(220, block.charts ? charted(block) : block.height * POINT) : block.kind === "table" ? ((tall) => tall > BOTTOM - TOP - 30 ? 100 : tall)(measured(block).all) : block.kind === "figures" ? 66 : block.kind === "subheading" ? 60 : 40;
   const full = () => slide.y > TOP + (under ? 8 + high(under, 18, WIDTH) : 0) + 1;
   const heading = (words: string, again = false) => { box(paragraph(run(words, { size: 18, bold: true, soft: again })), high(words, 18, WIDTH)); slide.y += high(words, 18, WIDTH) + 8; };
 
@@ -112,8 +115,30 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
       if (from < rows.length) further();
     }
   };
+  /** Round LM-C245: a chart is drawn by PowerPoint: as wide as the slide allows, and as high as its rows and legend need. */
+  const charted = (own: ReportPicture) => Math.min(BOTTOM - TOP - (under ? 34 : 0), Math.max(own.height * POINT * LARGEST, chartsHeight(own.charts!, CHART_LETTER, WIDTH)));
   const picture = (own: ReportPicture) => {
     const wide = own.width * POINT, tall = own.height * POINT, fits = (height: number) => Math.min(LARGEST, WIDTH / wide, height / tall);
+    if (own.charts) {
+      // Charts below each other that a slide has no room for go on slides of their own.
+      if (own.charts.length > 1 && own.charts.every(({ place }) => place?.width === 1) && chartsHeight(own.charts, CHART_LETTER, WIDTH) > BOTTOM - TOP) {
+        for (const chart of own.charts) picture({ ...own, height: own.height * chart.place!.height, charts: [{ ...chart, place: undefined }] });
+        return;
+      }
+      if (full() && room() < 0.8 * charted(own)) further();
+      const height = Math.min(room(), charted(own));
+      const { shapes, y: top } = slide, from = shapes.length, first = charts.length;
+      const draw = (height: number) => own.charts!.forEach((chart, at) => {
+        const { x, y, width: across, height: down } = chart.place ?? { x: 0, y: 0, width: 1, height: 1 }, number = first + at + 1, name = from + at + 3;
+        charts[first + at] = { chart, number, width: across * WIDTH * k, height: down * height * k };
+        shapes[from + at] = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${name}" name="Chart ${name}" descr="${xmlEscape(chart.title ? `${own.alt}: ${chart.title}` : own.alt)}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>${frame(LEFT + x * WIDTH, top + y * height, across * WIDTH, down * height, "p")}<a:graphic><a:graphicData uri="${CHART}"><c:chart xmlns:c="${CHART}" r:id="chart${number}"/></a:graphicData></a:graphic></p:graphicFrame>`;
+      });
+      draw(height);
+      slide.charts.push(...own.charts.map((_, at) => first + at + 1));
+      slide.grown.push({ height, to: shapes.length, draw });
+      slide.y += height + GAP;
+      return;
+    }
     // On a slide of its own where it would be much smaller beside what is there.
     if (full() && fits(room()) < Math.min(0.72 * fits(BOTTOM - TOP), 1)) further();
     const scale = fits(room()), width = wide * scale, height = tall * scale, number = pictures.push(own), name = id();
@@ -142,6 +167,8 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
       }
     });
   }
+  // The one chart a slide ends with takes some of the room left below it.
+  for (const { grown: [last, more], shapes, y } of slides) if (last && !more && last.to === shapes.length) last.draw(Math.max(last.height, Math.min(last.height * 2.2, WIDTH * 0.42, last.height + BOTTOM - y + GAP)));
   // Notes that do not fit under the title are a slide of their own, before all others.
   const about = report.about, notes = noteParagraphs(report.notes), long = notes.reduce((sum, part) => sum + high(part, BODY, 780) + 8, 0) > 170, sections = slides.splice(0);
   if (long) { start("Notes"); for (const part of notes) for (const piece of pieces(part)) text([piece], false, 0); }
@@ -149,7 +176,8 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
   if (placed?.further.length) { const later = slides.splice(0); start("About this report"); for (const line of placed.further) text(line, false, 0); slides.push(...later); }
   const opening = placed?.shapes ?? `${titleShape(report.title, "ctrTitle")}${paragraphs(about.map((line) => runs(line, { size: 14, soft: true })), 4, 250, 24 + about.reduce((sum, line) => sum + high(plain(line), 14, 780), 0))}${long || !notes.length ? "" : paragraphs(notes.map((part) => run(part, { size: BODY })), 5, 330, 180)}`;
   const every = [...slides, ...sections], ends = (at: number) => design ? `${design.footer ? footer(design.footer) : ""}${design.number ? number(at, design.number) : ""}` : number(at);
-  return { pictures, used: [[], ...every.map((own) => own.pictures)], slides: [opening, ...every.map((own, index) => titleShape(own.title, "title", design ? titleSize(own.title, design.sectionRoom, design.titleLetter) : null) + own.shapes.join("") + ends(index + 2))].map((shapes) => `${XML}<p:sld ${SPACES}><p:cSld>${TREE}${shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`) };
+  const look: ChartLook = { ink: own.dark, soft: design ? paler(design.ink, 35_000) : `<a:schemeClr val="${SOFT}"/>`, rule: own.rule, size: CHART_LETTER * k, colours: design?.colours ?? null, themed: true };
+  return { pictures, charts, look, charted: [[], ...every.map((own) => own.charts)], used: [[], ...every.map((own) => own.pictures)], slides: [opening, ...every.map((own, index) => titleShape(own.title, "title", design ? titleSize(own.title, design.sectionRoom, design.titleLetter) : null) + own.shapes.join("") + ends(index + 2))].map((shapes) => `${XML}<p:sld ${SPACES}><p:cSld>${TREE}${shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`) };
 }
 
 /** Round LM-C243: the size a title needs in a template's room for it, in points; null where its own is right. */
@@ -240,7 +268,7 @@ const LEFT_OUT = new Set(["slide", "viewProps", "presProps", "commentAuthors", "
 
 /** Round LM-C243: the slides on the layouts of a template; its masters, theme and pictures stay as they are. */
 async function inTemplate(template: OfficeFile, report: Report, draw: (picture: ReportPicture) => Promise<Uint8Array>): Promise<Blob> {
-  const design = await slideDesign(template), { slides, pictures, used } = reportSlides(report, design), at = (index: number) => `ppt/slides/slide${index + 1}.xml`, relation = (id: string, type: string, target: string): Relation => ({ id, type: `${OFFICE}/${type}`, target, external: false });
+  const design = await slideDesign(template), { slides, pictures, used, charts, charted, look } = reportSlides(report, design), at = (index: number) => `ppt/slides/slide${index + 1}.xml`, relation = (id: string, type: string, target: string): Relation => ({ id, type: `${OFFICE}/${type}`, target, external: false });
   const kept = (await relationsOf(template, template.main)).filter((own) => !own.external && !LEFT_OUT.has(relationKind(own)) && template.parts.has(own.target));
   const presentation = await partXml(template, template.main), list = { name: "p:sldIdLst", attributes: ` ${SPACES}`, children: slides.map((_, index) => `<p:sldId id="${256 + index}" r:id="reportSlide${index + 1}"/>`) };
   // Sections and shows of one's own name slides that are no longer there; the list of slides stands after the masters'.
@@ -251,7 +279,8 @@ async function inTemplate(template: OfficeFile, report: Report, draw: (picture: 
   const last = presentation.children.reduce((found, own, index) => typeof own !== "string" && /^(?:sldMasterIdLst|notesMasterIdLst|handoutMasterIdLst)$/.test(localName(own.name)) ? index : found, -1);
   presentation.children.splice(last + 1, 0, list);
   const fresh = new Map<string, NewPart>([[template.main, { data: XML_HEAD + writeXml(presentation), relations: [...kept, ...slides.map((_, index) => relation(`reportSlide${index + 1}`, "slide", at(index)))] }]]);
-  slides.forEach((data, index) => fresh.set(at(index), { data, type: `${PARTS}.slide+xml`, relations: [relation("layout", "slideLayout", index ? design.section : design.opening), ...used[index].map((own) => relation(`picture${own}`, "image", `ppt/media/reportPicture${own}.png`))] }));
+  slides.forEach((data, index) => fresh.set(at(index), { data, type: `${PARTS}.slide+xml`, relations: [relation("layout", "slideLayout", index ? design.section : design.opening), ...used[index].map((own) => relation(`picture${own}`, "image", `ppt/media/reportPicture${own}.png`)), ...charted[index].map((own) => relation(`chart${own}`, "chart", chartPart("ppt", own)))] }));
+  for (const [name, part] of await chartParts(charts, "ppt", look)) fresh.set(name, part);
   for (const [index, picture] of pictures.entries()) fresh.set(`ppt/media/reportPicture${index + 1}.png`, { data: await draw(inColours(picture, design.colours)), type: "image/png", relations: [] });
   // A link on a layout to one of the template's slides leads to the first one.
   return writeOffice(template, fresh, report.title, PPTX_TYPE, (_, own) => relationKind(own) === "slide" ? { ...own, target: at(0) } : own);
@@ -260,12 +289,12 @@ async function inTemplate(template: OfficeFile, report: Report, draw: (picture: 
 /** The report as a .pptx file; `draw` turns a picture into PNG bytes (pictureBytes in the browser); `template`: in the design of that file. */
 export async function reportPptx(report: Report, draw: (picture: ReportPicture) => Promise<Uint8Array>, template: File | null = null): Promise<Blob> {
   if (template) return inTemplate(await openOffice(template), report, draw);
-  const { slides, pictures, used } = reportSlides(report), drawn: Uint8Array[] = [];
+  const { slides, pictures, used, charts, charted, look } = reportSlides(report), drawn: Uint8Array[] = [], drawings = [...await chartParts(charts, "ppt", look)];
   for (const picture of pictures) drawn.push(await draw(picture));
   const now = new Date().toISOString().replace(/\.\d+Z$/, "Z"), part = (name: string, xml: string) => ({ name, data: [xml] }), main = PARTS;
   const override = (name: string, type: string) => `<Override PartName="/${name}" ContentType="${type}"/>`;
   return zipBlob([
-    part("[Content_Types].xml", `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>${override("ppt/presentation.xml", `${PPTX_TYPE}.main+xml`)}${override("ppt/slideMasters/slideMaster1.xml", `${main}.slideMaster+xml`)}${[1, 2].map((at) => override(`ppt/slideLayouts/slideLayout${at}.xml`, `${main}.slideLayout+xml`)).join("")}${override("ppt/theme/theme1.xml", "application/vnd.openxmlformats-officedocument.theme+xml")}${slides.map((_, at) => override(`ppt/slides/slide${at + 1}.xml`, `${main}.slide+xml`)).join("")}${override("docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml")}</Types>`),
+    part("[Content_Types].xml", `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>${override("ppt/presentation.xml", `${PPTX_TYPE}.main+xml`)}${override("ppt/slideMasters/slideMaster1.xml", `${main}.slideMaster+xml`)}${[1, 2].map((at) => override(`ppt/slideLayouts/slideLayout${at}.xml`, `${main}.slideLayout+xml`)).join("")}${override("ppt/theme/theme1.xml", "application/vnd.openxmlformats-officedocument.theme+xml")}${slides.map((_, at) => override(`ppt/slides/slide${at + 1}.xml`, `${main}.slide+xml`)).join("")}${drawings.map(([name, { type }]) => override(name, type!)).join("")}${override("docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml")}</Types>`),
     part("_rels/.rels", relations([["rId1", "officeDocument", "ppt/presentation.xml"], ["rId2", "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties", "docProps/core.xml"]])),
     part("docProps/core.xml", `${XML}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xmlEscape(report.title)}</dc:title><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created></cp:coreProperties>`),
     part("ppt/presentation.xml", `${XML}<p:presentation ${SPACES}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="master"/></p:sldMasterIdLst><p:sldIdLst>${slides.map((_, at) => `<p:sldId id="${256 + at}" r:id="slide${at + 1}"/>`).join("")}</p:sldIdLst><p:sldSz cx="${emu(SLIDE.width)}" cy="${emu(SLIDE.height)}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`),
@@ -273,7 +302,8 @@ export async function reportPptx(report: Report, draw: (picture: ReportPicture) 
     part("ppt/theme/theme1.xml", THEME), part("ppt/slideMasters/slideMaster1.xml", MASTER),
     part("ppt/slideMasters/_rels/slideMaster1.xml.rels", relations([["rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"], ["rId2", "slideLayout", "../slideLayouts/slideLayout2.xml"], ["rId3", "theme", "../theme/theme1.xml"]])),
     ...[TITLE_LAYOUT, SECTION_LAYOUT].flatMap((xml, at) => [part(`ppt/slideLayouts/slideLayout${at + 1}.xml`, xml), part(`ppt/slideLayouts/_rels/slideLayout${at + 1}.xml.rels`, relations([["rId1", "slideMaster", "../slideMasters/slideMaster1.xml"]]))]),
-    ...slides.flatMap((xml, at) => [part(`ppt/slides/slide${at + 1}.xml`, xml), part(`ppt/slides/_rels/slide${at + 1}.xml.rels`, relations([["layout", "slideLayout", `../slideLayouts/slideLayout${at ? 2 : 1}.xml`], ...used[at].map((own) => [`picture${own}`, "image", `../media/picture${own}.png`] as const)]))]),
+    ...slides.flatMap((xml, at) => [part(`ppt/slides/slide${at + 1}.xml`, xml), part(`ppt/slides/_rels/slide${at + 1}.xml.rels`, relations([["layout", "slideLayout", `../slideLayouts/slideLayout${at ? 2 : 1}.xml`], ...used[at].map((own) => [`picture${own}`, "image", `../media/picture${own}.png`] as const), ...charted[at].map((own) => [`chart${own}`, "chart", `/${chartPart("ppt", own)}`] as const)]))]),
+    ...drawings.flatMap(([name, { data, relations: own }]) => [{ name, data: [data] }, ...(own?.length ? [{ name: relationsPart(name), data: [relationsXml(own)] }] : [])]),
     ...drawn.map((data, at) => ({ name: `ppt/media/picture${at + 1}.png`, data: [data] })),
   ], PPTX_TYPE);
 }

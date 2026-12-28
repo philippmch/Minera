@@ -142,9 +142,10 @@ describe("round LM-C65: the report's files", () => {
   });
 
   it("writes a Word document with headings, tables and its pictures", async () => {
-    const { xml, pictures } = reportDocument(report({ notes: "A note" })), found = elements(xml);
+    const { xml, pictures, charts } = reportDocument(report({ notes: "A note" })), found = elements(xml);
     expect(xml.match(/<w:pStyle w:val="Heading1"\/>/g)).toHaveLength(9);
-    expect(pictures).toHaveLength(4);
+    // Round LM-C245: the charts are Word's own, the map a picture.
+    expect([pictures.length, charts.length]).toEqual([1, 3]);
     expect(many(found, "w:drawing")).toBe(4);
     for (const [table] of xml.matchAll(/<w:tbl>.*?<\/w:tbl>/gs)) {
       const columns = table.split("<w:gridCol ").length;
@@ -152,8 +153,8 @@ describe("round LM-C65: the report's files", () => {
     }
     const file = new File([await reportDocx(report(), async () => new Uint8Array([137, 80, 78, 71]))], "report.docx");
     const entries = await archiveEntries(file);
-    expect(entries.map((entry) => entry.path)).toEqual(["[Content_Types].xml", "_rels/.rels", "docProps/core.xml", "word/document.xml", "word/styles.xml", "word/numbering.xml", "word/_rels/document.xml.rels", ...[1, 2, 3, 4].map((at) => `word/media/picture${at}.png`)]);
-    for (const entry of entries.filter((item) => !item.path.endsWith(".png"))) elements(await (await extractEntry(file, entry)).text());
+    expect(entries.map((entry) => entry.path)).toEqual(["[Content_Types].xml", "_rels/.rels", "docProps/core.xml", "word/document.xml", "word/styles.xml", "word/numbering.xml", "word/_rels/document.xml.rels", ...[1, 2, 3].flatMap((at) => [`word/charts/reportChart${at}.xml`, `word/charts/_rels/reportChart${at}.xml.rels`, `word/embeddings/reportFigures${at}.xlsx`]), "word/media/picture1.png"]);
+    for (const entry of entries.filter((item) => !/\.(png|xlsx)$/.test(item.path))) elements(await (await extractEntry(file, entry)).text());
   });
 });
 

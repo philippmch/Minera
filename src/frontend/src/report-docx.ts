@@ -4,11 +4,12 @@
 
 import { leadsOn, type Report, type ReportBlock, type ReportText } from "./report";
 import { noteParagraphs } from "./report-html";
-import { attribute, child, localName, nodesOf, openOffice, parseXml, partXml, relationKind, relationsOf, within, without, writeOffice, writeXml, XML_HEAD, type NewPart, type OfficeFile, type XmlNode } from "./office-template";
+import { attribute, child, localName, nodesOf, openOffice, parseXml, partXml, relationKind, relationsOf, relationsPart, relationsXml, within, without, writeOffice, writeXml, XML_HEAD, type NewPart, type OfficeFile, type XmlNode } from "./office-template";
+import { CHART, chartPart, chartParts, chartsHeight, type ChartLook, type PlacedChart } from "./office-chart";
 import type { ReportPicture } from "./report-pictures";
 import { xmlEscape, zipBlob } from "./sheet-export";
 import { letterWidth } from "./slide-design";
-import { documentColours, inColours } from "./template-colours";
+import { documentColours, inColours, mixed } from "./template-colours";
 import { withUnits } from "./unit-words";
 
 export const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -77,6 +78,19 @@ function drawing(picture: ReportPicture, id: number, { width: PAGE, tallest: TAL
   return paragraph(`<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}" descr="${alt}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="picture${id}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="picture${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`, `${own ? `<w:spacing w:before="60" w:after="120" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:right="0" w:firstLine="0"/>` : ""}<w:jc w:val="center"/>`);
 }
 
+/** Round LM-C245: a picture that is a chart as Word's own, as wide as the page; charts that stand beside or below each other keep their places in it as well as a line of text can. */
+function chartDrawing(picture: ReportPicture, first: number, drawn: number, { width: PAGE, tallest: TALLEST, own }: Page): { xml: string; charts: PlacedChart[] } {
+  const height = Math.min(TALLEST, Math.max(picture.height * 15 * Math.min(1, PAGE / (picture.width * 15)), chartsHeight(picture.charts!, CHART_LETTER, PAGE / 20) * 20)), charts: PlacedChart[] = [];
+  const xml = picture.charts!.map((chart, at) => {
+    const { width: across, height: down } = chart.place ?? { width: 1, height: 1 }, cx = Math.floor(across * PAGE) * EMU, cy = Math.round(down * height) * EMU, number = first + at;
+    charts.push({ chart, number, width: across * PAGE / 20, height: down * height / 20 });
+    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${1000 + drawn + number}" name="Chart ${number}" descr="${xmlEscape(chart.title ? `${picture.alt}: ${chart.title}` : picture.alt)}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="${CHART}"><c:chart xmlns:c="${CHART}" r:id="chart${number}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+  }).join("");
+  return { charts, xml: paragraph(xml, `${own ? `<w:spacing w:before="60" w:after="120" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:right="0" w:firstLine="0"/>` : ""}<w:jc w:val="left"/>`) };
+}
+const CHART_LETTER = 9, coloured = (hex: string) => `<a:srgbClr val="${hex.replace("#", "").toUpperCase()}"/>`;
+const PLAIN_LOOK: ChartLook = { ink: coloured("201D18"), soft: coloured(SOFT), rule: coloured("D9D4C8"), size: CHART_LETTER, colours: null, themed: false, font: "Calibri" };
+
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri" w:eastAsia="Calibri"/><w:sz w:val="22"/><w:lang w:val="en-GB"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
 <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>
@@ -88,17 +102,17 @@ const NUMBERING = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="360" w:hanging="260"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`;
 
 /** The document's body and the pictures it refers to, in order ("picture1", ...). */
-export function reportDocument(report: Report): { xml: string; pictures: ReportPicture[] } {
-  const { body, pictures } = reportBody(report, PLAIN);
-  return { pictures, xml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document ${WORD_SPACES}><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>` };
+export function reportDocument(report: Report): { xml: string; pictures: ReportPicture[]; charts: PlacedChart[] } {
+  const { body, pictures, charts } = reportBody(report, PLAIN);
+  return { pictures, charts, xml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document ${WORD_SPACES}><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>` };
 }
 
 const WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main", OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const WORD_SPACES = `xmlns:w="${WORD}" xmlns:r="${OFFICE}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"`;
 
-function reportBody(report: Report, page: Page): { body: string; pictures: ReportPicture[] } {
+function reportBody(report: Report, page: Page): { body: string; pictures: ReportPicture[]; charts: PlacedChart[] } {
   const { styles } = page, between = page.between ? `<w:spacing w:after="${page.between}"/>` : "";
-  const pictures: ReportPicture[] = [];
+  const pictures: ReportPicture[] = [], charts: PlacedChart[] = [];
   const block = (item: ReportBlock, index: number, blocks: readonly ReportBlock[]): string => {
     switch (item.kind) {
       case "text": return paragraph(runs(item.text, item.small ? { size: 19, color: SOFT } : {}), (leadsOn(blocks, index) ? "<w:keepNext/>" : "") + between);
@@ -107,7 +121,7 @@ function reportBody(report: Report, page: Page): { body: string; pictures: Repor
       case "figures": return figures(item.items, page);
       case "table": return table([item.columns.map((column) => ({ text: [column.header], right: column.right, head: true })), ...item.rows.map((row) => row.map((cell, i) => ({ text: [cell], right: item.columns[i].right })))],
         columnWidths([item.columns.map((column) => column.header), ...item.rows], item.columns.map((column) => Boolean(column.right)), page.width, page.letter ?? 1), page);
-      case "picture": pictures.push(item); return drawing(item, pictures.length, page);
+      case "picture": if (item.charts) { const own = chartDrawing(item, charts.length + 1, pictures.length, page); charts.push(...own.charts); return own.xml; } pictures.push(item); return drawing(item, pictures.length, page);
     }
   };
   const body = [
@@ -116,7 +130,7 @@ function reportBody(report: Report, page: Page): { body: string; pictures: Repor
     ...noteParagraphs(report.notes).map((part) => paragraph(run(part), between)),
     ...report.sections.map((section) => paragraph(run(section.title), `<w:pStyle w:val="${styles.heading1}"/>`) + section.blocks.map(block).join("")),
   ].join("");
-  return { body, pictures };
+  return { body, pictures, charts };
 }
 
 // --- in a template (round LM-C243) ------------------------------------------------------------------
@@ -185,9 +199,12 @@ async function inTemplate(template: OfficeFile, report: Report, draw: (picture: 
     fresh.set(settings, { data: XML_HEAD + writeXml(own), type: type("settings"), relations: [] });
   }
 
-  const { body, pictures } = reportBody(report, { width, tallest: Math.max(3_000, Math.min(12_200, height - 1_800)), own: true, letter: letterWidth(font), bullets, between: Number(after ?? 0) < 60 ? 120 : undefined, styles: { title: ids.Title, heading1: ids.Heading1, heading2: ids.Heading2, bullet: ids.ListBullet } });
+  const { body, pictures, charts } = reportBody(report, { width, tallest: Math.max(3_000, Math.min(12_200, height - 1_800)), own: true, letter: letterWidth(font), bullets, between: Number(after ?? 0) < 60 ? 120 : undefined, styles: { title: ids.Title, heading1: ids.Heading1, heading2: ids.Heading2, bullet: ids.ListBullet } });
   const colours = documentColours(look, letterWidth(font) <= 1.1 ? font : "");
   for (const [index, picture] of pictures.entries()) { const part = `word/media/reportPicture${index + 1}.png`; fresh.set(part, { data: await draw(inColours(picture, colours)), type: "image/png", relations: [] }); kept.push({ id: `picture${index + 1}`, type: `${OFFICE}/image`, target: part, external: false }); }
+  const charted: ChartLook = { ink: coloured(colours.ink), soft: coloured(mixed(colours.ink, colours.paper, 0.3)), rule: coloured(mixed(colours.ink, colours.paper, 0.8)), size: CHART_LETTER, colours, themed: Boolean(theme), ...(font ? { font } : theme ? {} : { font: "Calibri" }) };
+  for (const [name, part] of await chartParts(charts, "word", charted)) fresh.set(name, part);
+  kept.push(...charts.map(({ number: at }) => ({ id: `chart${at}`, type: `${OFFICE}/chart`, target: chartPart("word", at), external: false })));
   // The document's own spaces, for what its page says, and those the report is written with.
   const spaces = [...WORD_SPACES.matchAll(/(xmlns:\w+)="[^"]*"/g)].filter(([, name]) => attribute(document, name) === undefined).map(([own]) => ` ${own}`).join("");
   fresh.set(template.main, { data: `${XML_HEAD}<${document.name}${document.attributes.trimEnd()}${spaces}><w:body>${body}${writeXml(section)}</w:body></${document.name}>`, relations: kept });
@@ -197,19 +214,20 @@ async function inTemplate(template: OfficeFile, report: Report, draw: (picture: 
 /** The report as a .docx file; `draw` turns a picture into PNG bytes (pictureBytes in the browser); `template`: with the styles and the page of that file. */
 export async function reportDocx(report: Report, draw: (picture: ReportPicture) => Promise<Uint8Array>, template: File | null = null): Promise<Blob> {
   if (template) return inTemplate(await openOffice(template), report, draw);
-  const { xml, pictures } = reportDocument(report);
+  const { xml, pictures, charts } = reportDocument(report), drawings = [...await chartParts(charts, "word", PLAIN_LOOK)];
   const drawn: Uint8Array[] = [];
   for (const picture of pictures) drawn.push(await draw(picture));
   const relation = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
   return zipBlob([
-    { name: "[Content_Types].xml", data: [`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="${DOCX_TYPE}.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`] },
+    { name: "[Content_Types].xml", data: [`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="${DOCX_TYPE}.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>${drawings.map(([name, { type }]) => `<Override PartName="/${name}" ContentType="${type}"/>`).join("")}<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`] },
     { name: "_rels/.rels", data: [`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relation}/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`] },
     { name: "docProps/core.xml", data: [`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xmlEscape(report.title)}</dc:title><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created></cp:coreProperties>`] },
     { name: "word/document.xml", data: [xml] },
     { name: "word/styles.xml", data: [STYLES] },
     { name: "word/numbering.xml", data: [NUMBERING] },
-    { name: "word/_rels/document.xml.rels", data: [`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="styles" Type="${relation}/styles" Target="styles.xml"/><Relationship Id="numbering" Type="${relation}/numbering" Target="numbering.xml"/>${drawn.map((_, i) => `<Relationship Id="picture${i + 1}" Type="${relation}/image" Target="media/picture${i + 1}.png"/>`).join("")}</Relationships>`] },
+    { name: "word/_rels/document.xml.rels", data: [`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="styles" Type="${relation}/styles" Target="styles.xml"/><Relationship Id="numbering" Type="${relation}/numbering" Target="numbering.xml"/>${drawn.map((_, i) => `<Relationship Id="picture${i + 1}" Type="${relation}/image" Target="media/picture${i + 1}.png"/>`).join("")}${charts.map(({ number }) => `<Relationship Id="chart${number}" Type="${relation}/chart" Target="/${chartPart("word", number)}"/>`).join("")}</Relationships>`] },
+    ...drawings.flatMap(([name, { data, relations }]) => [{ name, data: [data] }, ...(relations?.length ? [{ name: relationsPart(name), data: [relationsXml(relations)] }] : [])]),
     ...drawn.map((data, i) => ({ name: `word/media/picture${i + 1}.png`, data: [data] })),
   ], DOCX_TYPE);
 }

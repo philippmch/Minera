@@ -50,7 +50,7 @@ import {fileCaseColumn, fileCasesText} from "../csv-file-cases";
 import {stepTexts, stepTextsText} from "../csv-step-texts";
 import {shortenedIds, shortenedIdsText} from "../csv-short-ids";
 import {repeatedColumnsText, type RepeatedColumn} from "../csv-repeated";
-import {dateStepColumns, daysOfRows, fileWithMilestoneSteps, fileWithNumberedSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, namesOwnRows, stepByColumns, stepUnits, type MilestoneColumns, type RowsAgain} from "../csv-milestones";
+import {dateStepColumns, timesOfRows, daysOfRows, fileWithMilestoneSteps, fileWithNumberedSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, namesOwnRows, stepByColumns, stepUnits, type MilestoneColumns, type RowsAgain} from "../csv-milestones";
 import {caseBesideText, fileWithJoinedCase, guessedCaseBeside, MOST_BESIDE} from "../csv-case-join";
 import {versionAuthor, versionTime} from "../record-versions";
 import {EACH_ROW, filledInBy, fileWithRowNumbers, measuresOnly, rowColumnOf} from "../csv-each-row";
@@ -432,7 +432,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       // A table whose case repeats (an order's lines) offers its date columns as steps without picking them.
       const sheet = result ? milestoneColumns(result.names, rows) : null;
       // Round LM-C71: a sheet of times of day on one date is read time by time, not as one date and time joined.
-      const table = result ? (!dateTime || sheet && daysOfRows(sheet, roles.caseColumn) || sheet?.dates.some(date => date.day) ? sheet : null) ?? (dateTime ? null : dateStepColumns(result.names, rows)) : null;
+      const table = result ? (!dateTime || sheet && (daysOfRows(sheet, roles.caseColumn) || timesOfRows(sheet)) || sheet?.dates.some(date => date.day) ? sheet : null) ?? (dateTime ? null : dateStepColumns(result.names, rows)) : null;
       setMilestones(table);
       setStepColumns(initialSteps ? [...initialSteps] : table ? table.dates.filter(date => date.step).map(date => date.name) : []);
       const inStatus = result && !dateTime ? statusTimes(result.names, rows) : null;

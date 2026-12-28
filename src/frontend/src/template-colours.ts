@@ -13,6 +13,8 @@ export interface PictureColours {
   paper: string; ink: string; accent: string;
   /** For what is told apart by colour, as many as OBJECT_TYPE_COLORS. */
   series: readonly string[];
+  /** Round LM-C245: the theme's own colours by what they look like ("#00695c" is "accent1"): a chart names them, and changes with the theme. */
+  named: ReadonlyMap<string, string>;
   /** Words in a picture are written in the template's font, where the computer has it. */
   font: string;
 }
@@ -105,7 +107,7 @@ export function pictureColours(theme: ReadonlyMap<string, string>, { paper: said
   }
   // Fewer where too many are alike: the first ones again, between themselves and the text.
   for (let at = 0; series.length < OBJECT_TYPE_COLORS.length; at++) series.push(mixed(series[at], ink, 0.45));
-  return { paper, ink, accent, series, font };
+  return { paper, ink, accent, series, font, named: new Map([6, 5, 4, 3, 2, 1].flatMap((at) => { const own = theme.get(`accent${at}`); return own ? [[own, `accent${at}`] as const] : []; })) };
 }
 
 /** The template's text colour, font and theme, for the pages of a Word document. */
@@ -117,14 +119,42 @@ export function documentColours(theme: XmlNode | null, font: string): PictureCol
 /** The green of what was in time stays, and so does the copper of what was late beside it: they are read as such. */
 const EARLY = "#3f7d4f", COPPER = "#b04a1e", STEP = "#c98a63";
 
-/** A picture of the report in a template's colours, on nothing: what it lies on shows through. */
-export function inColours(source: ReportPicture, { paper, ink, accent, series, font }: PictureColours): ReportPicture {
-  const judged = source.svg.includes(EARLY);
-  const own = new Map<string, string>([
+/** What Minera's own colours are in a template's; `judged`: some of them say late or in time. */
+export function recoloured({ paper, ink, accent, series }: PictureColours, judged: boolean): ReadonlyMap<string, string> {
+  return new Map<string, string>([
     ["#201d18", ink], ["#6b655b", mixed(ink, paper, 0.3)], ["#d9d4c8", mixed(ink, paper, 0.8)], ["#fbf9f4", mixed(ink, paper, 0.96)],
     [COPPER, judged ? seen(COPPER, paper, 3) : accent], [EARLY, seen(EARLY, paper, 3)], [STEP, mixed(accent, paper, 0.35)], ["#e6c5b7", mixed(judged ? COPPER : accent, paper, 0.7)],
     ["#fff", paper], [OTHER_TIMES_COLOR.toLowerCase(), mixed(ink, paper, 0.6)], ...OBJECT_TYPE_COLORS.map((colour, at) => [colour.toLowerCase(), series[at]] as const),
   ]);
+}
+
+/** A picture of the report in a template's colours, on nothing: what it lies on shows through. */
+export function inColours(source: ReportPicture, colours: PictureColours): ReportPicture {
+  const own = recoloured(colours, source.svg.includes(EARLY)), { font } = colours;
   const svg = source.svg.replace(/(fill|stroke)="(#[\da-f]+)"/gi, (whole, name: string, hex: string) => { const to = own.get(hex.toLowerCase()); return to ? `${name}="${to}"` : whole; });
   return { ...source, clear: true, svg: font ? svg.replace(`font-family="`, `font-family="'${font.replace(/["'<>&]/g, "")}', `) : svg };
+}
+
+// --- charts (round LM-C245) ------------------------------------------------------------------------
+
+/** Minera's colours as the theme of its own presentation names them, so a chart takes on the design picked in PowerPoint. */
+const OWN_NAMED: ReadonlyMap<string, string> = new Map([[COPPER, `accent1`], ["#0072b2", "accent2"], ["#009e73", "accent3"], ["#cc79a7", "accent4"], ["#e69f00", "accent5"], ["#56b4e9", "accent6"]]);
+const named = (name: string, more = "") => `<a:schemeClr val="${name}">${more}</a:schemeClr>`, lighter = (keep: number) => `<a:lumMod val="${keep * 1000}"/><a:lumOff val="${100_000 - keep * 1000}"/>`;
+const written = (hex: string) => `<a:srgbClr val="${hex.slice(1).toUpperCase()}">`;
+export type Paint = (hex: string, alpha?: number) => string;
+
+/**
+ * How a chart's colours are written: as those of the theme where they are, so they change with it. What is late or in
+ * time (`judged`) keeps its own. `themed`: whether the file has Minera's theme, as its presentation has and its
+ * document has not.
+ */
+export function chartPaint(colours: PictureColours | null, colorsUsed: readonly string[], themed: boolean): Paint {
+  const used = colorsUsed.map((hex) => hex.toLowerCase()), judged = used.includes(EARLY), own = colours && recoloured(colours, judged), names = colours ? colours.named : themed ? OWN_NAMED : new Map<string, string>();
+  return (source, alpha = 1) => {
+    const hex = source.toLowerCase(), now = own?.get(hex) ?? hex, clear = alpha < 1 ? `<a:alpha val="${Math.round(alpha * 100_000)}"/>` : "";
+    if (!judged && !colours && themed && hex === STEP) return named("accent1", lighter(60) + clear);
+    if (!judged && !colours && themed && hex === "#e6c5b7") return named("accent1", lighter(25) + clear);
+    const name = judged ? undefined : names.get(now);
+    return name ? named(name, clear) : `${written(now)}${clear}</a:srgbClr>`;
+  };
 }

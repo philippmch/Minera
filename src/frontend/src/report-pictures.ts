@@ -9,17 +9,18 @@ import { barPlaces, barTicks, type CrossBars } from "./cross-bars";
 import { fewIn, tickText, type Figure } from "./cross-table";
 import { placeMapLabels } from "./edge-labels";
 import { figureY, nameY, type GraphLayout } from "./layout";
+import { reportChart, type ChartKind, type ChartSeries, type DurationWords, type ReportChart } from "./report-charts";
 import { xmlEscape } from "./sheet-export";
 import { timeWords } from "./compare";
 import { targetHead, targetInLine } from "./case-target";
 import type { GroupOverview } from "./group-overview";
 import type { EndBoard } from "./how-they-end";
-import { axisName, brokenLine, CHART_TIMES, endBars, endColor, periodChart, timeColor } from "./period-chart";
+import { axisName, brokenLine, CHART_TIMES, endBars, endColor, otherTimes, periodChart, timeColor } from "./period-chart";
 import type { DurationBucket } from "./timing-overview";
 import { numberFormat } from "./types";
 import { workLabel, workTicks, type WorkOverTime } from "./work-over-time";
 
-export interface ReportPicture { svg: string; width: number; height: number; alt: string; /** Drawn on nothing, for a slide or page of another colour (round LM-C244). */ clear?: boolean; }
+export interface ReportPicture { svg: string; width: number; height: number; alt: string; /** Drawn on nothing, for a slide or page of another colour (round LM-C244). */ clear?: boolean; /** The same as charts that PowerPoint and Word draw themselves (round LM-C245); several stand below or beside each other. */ charts?: ReportChart[]; }
 
 export const REPORT_FONT = `"Familjen Grotesk", "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
 const INK = "#201d18", SOFT = "#6b655b", COPPER = "#b04a1e", LINE = "#d9d4c8", PALE = "#fbf9f4", STEP = "#c98a63", EARLY = "#3f7d4f", GO_ON = "#e6c5b7";
@@ -67,7 +68,13 @@ export function bucketsPicture(buckets: readonly (Partial<DurationBucket> & { la
       + (bucket.left ? `<rect x="${at(left + long * (1 - bucket.left / bucket.count))}" y="${y + 5}" width="${at(long * bucket.left / bucket.count)}" height="${row - 9}" fill="${COPPER}"/>` : "")
       + text(left + long + 7, y + 16, numberFormat.format(bucket.count), `font-size="12"`);
   }).join("");
-  return picture(width, buckets.length * row + 2, alt, body);
+  const parted = buckets.some((bucket) => bucket.left !== undefined), colors = parted ? undefined : buckets.map((bucket) => bucket.late === undefined ? null : bucket.late ? COPPER : EARLY);
+  const chart = reportChart({
+    head: "Duration", names: buckets.map(({ label }) => label), kind: "count", lying: true, ...(parted ? { piled: "sum" } : { labels: true }),
+    series: parted ? [{ name: "Cases that get to the end", values: buckets.map(({ count, left: gone = 0 }) => count - gone), color: GO_ON, as: "bar" }, { name: "Cases that leave off on the way", values: buckets.map(({ left: gone = 0 }) => gone), color: COPPER, as: "bar" }]
+      : [{ name: "Cases", values: buckets.map(({ count }) => count), color: STEP, as: "bar", colors }],
+  });
+  return { ...picture(width, buckets.length * row + 2, alt, body), charts: [chart] };
 }
 
 /** One figure of Work over time per period: bars, or a filled line for the cases in progress. */
@@ -98,11 +105,12 @@ export function workPicture(work: WorkOverTime, of: "events" | "open", label: st
     parts.push(`<line x1="${at(middle)}" x2="${at(middle)}" y1="${floor}" y2="${floor + 4}" stroke="${INK}"/>`);
     if (middle - half > left + names[0].length * letter && middle + half < width - right - names[names.length - 1].length * letter) parts.push(text(middle, floor + 17, label, `font-size="11" fill="${SOFT}" text-anchor="middle"`));
   }
-  return picture(width, height, label, parts.join(""));
+  const chart = reportChart({ head: work.period.charAt(0).toUpperCase() + work.period.slice(1), names: work.buckets.map((bucket) => workLabel(work, bucket.start)), kind: own ? "amount" : "count", series: [{ name: label, values: work.buckets.map((_, i) => value(i)), color: STEP, as: of === "events" ? "bar" : "area" }] });
+  return { ...picture(width, height, label, parts.join("")), charts: [chart] };
 }
 
 /** Round LM-C68: the average duration by when cases started, made up of its times, the typical one as a line; the share keeping a target below. */
-export function periodsPicture(overview: GroupOverview, duration: (seconds: number) => string): ReportPicture | null {
+export function periodsPicture(overview: GroupOverview, duration: DurationWords): ReportPicture | null {
   const { rows, times, names, targets } = overview;
   if (rows.length < 2) return null;
   const width = 720, box = { left: 78, right: 712, top: 10, floor: 170 };
@@ -117,7 +125,8 @@ export function periodsPicture(overview: GroupOverview, duration: (seconds: numb
     ...bars.flatMap((bar, index) => bar.median === null ? [] : [`<circle cx="${at(middle(index))}" cy="${at(bar.median)}" r="2.6" fill="${INK}"/>`]), rule(box.floor, INK), labels(box.floor + 16));
   let y = box.floor + 40;
   const key = (color: string, words: string) => { parts.push(`<rect x="${box.left}" y="${y - 9}" width="10" height="10" fill="${color}"/>`, text(box.left + 16, y, oneLine(words), `font-size="11.5"`)); y += 17; };
-  times.slice(0, CHART_TIMES).forEach((time, index) => { const words = timeWords(time, names); key(timeColor(index), words.charAt(0).toUpperCase() + words.slice(1)); });
+  const timesNamed = times.slice(0, CHART_TIMES).map((time) => { const words = timeWords(time, names); return words.charAt(0).toUpperCase() + words.slice(1); });
+  timesNamed.forEach((words, index) => key(timeColor(index), words));
   if (times.length > CHART_TIMES) key(timeColor(CHART_TIMES), "Everything else");
   parts.push(`<line x1="${box.left}" x2="${box.left + 10}" y1="${y - 4}" y2="${y - 4}" stroke="${INK}" stroke-width="1.8"/>`, text(box.left + 16, y, "Typical duration (half finish within)", `font-size="11.5"`));
   targets.forEach((target, place) => {
@@ -127,11 +136,18 @@ export function periodsPicture(overview: GroupOverview, duration: (seconds: numb
       ...bars.flatMap((bar, index) => bar.kept[place] === null ? [] : [`<circle cx="${at(middle(index))}" cy="${at(share(bar.kept[place]!))}" r="3" fill="${COPPER}"${rows[index].unfinished ? ` fill-opacity="0.4"` : ""}/>`]), labels(floor + 16));
     y = floor + 16;
   });
-  return picture(width, y + 8, `Average duration by when cases started${targets.map((target) => `, and the share ${targetInLine(target)}`).join("")}`, parts.join(""));
+  const over = { head: "Started in", names: rows.map((row) => row.name.short) }, pale = rows.map((row) => row.unfinished), whole = y + 8, first = box.floor + 40 + 17 * (Math.min(times.length, CHART_TIMES + 1) + 1);
+  const charts = [reportChart({ ...over, kind: "time", piled: "sum", series: [
+    ...timesNamed.map((name, index): ChartSeries => ({ name, values: rows.map((row) => row.cases ? row.perCase[index] : null), color: timeColor(index), as: "bar", pale })),
+    ...(times.length > CHART_TIMES ? [{ name: "Everything else", values: rows.map((row) => row.cases ? otherTimes(row) : null), color: timeColor(CHART_TIMES), as: "bar" as const, pale }] : []),
+    { name: "Typical duration (half finish within)", values: rows.map((row) => row.median), color: INK, as: "line" },
+  ], ...(targets.length ? { place: { x: 0, y: 0, width: 1, height: first / whole } } : {}) }, duration.dayHours),
+  ...targets.map((target, place) => reportChart({ ...over, title: targetHead(target), kind: "share", most: 1, series: [{ name: targetHead(target), values: bars.map((bar) => bar.kept[place]), color: COPPER, as: "line", pale }], place: { x: 0, y: (first + place * (whole - first) / targets.length) / whole, width: 1, height: (whole - first) / targets.length / whole } }))];
+  return { charts, ...picture(width, y + 8, `Average duration by when cases started${targets.map((target) => `, and the share ${targetInLine(target)}`).join("")}`, parts.join("")) };
 }
 
 /** Round LM-C230: a table of one's own over time. */
-export function crossPicture(chart: CrossChart, figure: Figure, title: string, duration: (seconds: number) => string, /** One of several: lower, and named. */ beside = false): ReportPicture {
+export function crossPicture(chart: CrossChart, figure: Figure, title: string, duration: DurationWords, /** One of several: lower, and named. */ beside = false): ReportPicture {
   const width = 720, box = beside ? { left: 78, right: 712, top: 28, floor: 128 } : { left: 78, right: 712, top: 10, floor: 180 }, { bars, lines, ticks, zero, middle, named } = chartMarks(chart, box, 8, (cell) => fewIn(figure, cell)), { series, periods } = chart;
   const parts = ticks.map(({ value, y }) => `<line x1="${box.left}" x2="${box.right}" y1="${at(y)}" y2="${at(y)}" stroke="${LINE}"/>` + text(box.left - 7, y + 4, tickText(figure, value, duration), `text-anchor="end" font-size="11" fill="${SOFT}"`));
   if (beside) parts.push(text(box.left, 14, title, `font-size="12" font-weight="600"`));
@@ -145,11 +161,15 @@ export function crossPicture(chart: CrossChart, figure: Figure, title: string, d
     parts.push(`<rect x="${at(x)}" y="${y - 9}" width="10" height="10" fill="${color}"/>`, text(x + 16, y, words, `font-size="11.5"`));
     x += wide;
   }
-  return picture(width, series.length > 1 ? y + 8 : box.floor + 24, `${title}, over time`, parts.join(""));
+  const own = reportChart({
+    ...(beside ? { title } : {}), head: "Period", names: periods.map(({ name }) => name), kind: figure.kind, ...(chart.stacked ? { piled: "sum" } : {}), ...(figure.kind === "share" && chart.top > 0.8 ? { most: 1 } : {}),
+    series: series.map(({ name, color, points }) => ({ name: series.length > 1 ? cutName(name, 60) : figure.label, values: points.map((cell) => cell && cell.value), color, as: chart.stacked ? "bar" : "line", pale: points.map((cell, period) => periods[period].short || cell !== null && !chart.stacked && fewIn(figure, cell)) })),
+  }, duration.dayHours);
+  return { ...picture(width, series.length > 1 ? y + 8 : box.floor + 24, `${title}, over time`, parts.join("")), charts: [own] };
 }
 
 /** Round LM-C231: a table of one's own as bars, or the dots of its columns, a row each. */
-export function barsPicture({ rows, fields, series }: CrossBars, title: string, duration: (seconds: number) => string): ReportPicture {
+export function barsPicture({ rows, fields, series }: CrossBars, title: string, duration: DurationWords): ReportPicture {
   const width = 720, names = 170, step = 21, gap = 20, several = fields.length > 1, wide = (width - 8 - names - gap * (fields.length - 1)) / fields.length, parts: string[] = [];
   let head = 4, x = names;
   for (const { name, color } of series) {
@@ -170,7 +190,24 @@ export function barsPicture({ rows, fields, series }: CrossBars, title: string, 
     field.words.forEach((words, row) => { if (words) parts.push(text(of(Math.max(0, ...field.marks.filter((mark) => mark.row === row).map(({ to }) => to))) + 5, middle(row) + 4, words, `font-size="11" fill="${SOFT}"`)); });
     parts.push(`<line x1="${at(of(0))}" x2="${at(of(0))}" y1="${head}" y2="${floor}" stroke="${INK}"/>`);
   });
-  return picture(width, floor + (several || !barTicks(fields[0]).length ? 4 : 20), title, parts.join(""));
+  const tall = floor + (several || !barTicks(fields[0]).length ? 4 : 20), own = barCharts({ rows, fields, series }, duration, names / width, wide / width, gap / width);
+  return { ...picture(width, tall, title, parts.join("")), ...(own ? { charts: own } : {}) };
+}
+
+/** Dots of more rows and columns than these cannot be told apart as bars beside each other: they stay a picture. */
+const MOST_BESIDE = 42;
+function barCharts({ rows, fields, series }: Omit<CrossBars, "left">, duration: DurationWords, forNames: number, wide: number, gap: number): ReportChart[] | null {
+  const names = rows.map(({ name }) => cutName(oneLine(name), 60));
+  if (fields.some(({ dots }) => dots) && rows.length * series.length > MOST_BESIDE) return null;
+  return fields.map((field, place): ReportChart => {
+    const { figure, marks, dots, words } = field, piled = series.length > 0 && !dots, columns = [...new Set(marks.map(({ column }) => column))].sort((a, b) => (a < 0 ? 1 : 0) - (b < 0 ? 1 : 0) || a - b);
+    const of = (column: number, row: number) => marks.find((mark) => mark.column === column && mark.row === row), named = (color: string) => series.find((own) => own.color === color)?.name ?? figure.label;
+    return reportChart({
+      head: "Group", names, kind: figure.kind, lying: true, ...(piled ? { piled: "sum" } : { labels: dots || words.some(Boolean) }), ...(figure.kind === "share" && field.top > 0.8 ? { most: 1 } : {}),
+      series: columns.map((column) => { const own = rows.map((_, row) => of(column, row)), color = own.find(Boolean)!.color; return { name: named(color), values: own.map((mark) => mark ? mark.to - (dots ? 0 : mark.from) : null), color, as: "bar", pale: own.map((mark) => Boolean(mark?.few)) }; }),
+      ...(fields.length > 1 ? { title: figure.label, forNames: place ? 0 : forNames / (forNames + wide), place: place ? { x: forNames + place * (wide + gap), y: 0, width: wide, height: 1 } : { x: 0, y: 0, width: forNames + wide, height: 1 } } : {}),
+    }, duration.dayHours);
+  });
 }
 
 /** Round LM-C123: how the cases started in each period ended, a full bar a period. */
@@ -183,20 +220,27 @@ export function endsPicture(board: EndBoard): ReportPicture | null {
   for (const index of marks) parts.push(text(bars[index].x + bars[index].width / 2, box.floor + 16, axisName(periods[index].name, index), `text-anchor="middle" font-size="11" fill="${SOFT}"`));
   let y = box.floor + 40;
   ends.forEach(({ name }, end) => { parts.push(`<rect x="${box.left}" y="${y - 9}" width="10" height="10" fill="${endColor(ends, end)}"/>`, text(box.left + 16, y, oneLine(name), `font-size="11.5"`)); y += 17; });
-  return picture(width, y - 4, "How the cases ended, by when they started", parts.join(""));
+  const pale = periods.map((period) => Boolean(period.unfinished));
+  const chart = reportChart({ head: "Started in", names: periods.map(({ name }) => name), kind: "count", piled: "share", series: ends.map(({ name }, end) => ({ name, values: periods.map(({ cases }) => cases[end] ?? 0), color: endColor(ends, end), as: "bar", pale })) });
+  return { ...picture(width, y - 4, "How the cases ended, by when they started", parts.join("")), charts: [chart] };
 }
 
 /** Round LM-C103: a finding's figure for each period, those since the change in colour, as Timing draws them. */
-export function changePicture(values: readonly { name: string; value: number; words: string; counted: boolean }[], since: number | ((at: number) => boolean), label: string): ReportPicture {
+export function changePicture(values: readonly { name: string; value: number; words: string; counted: boolean }[], since: number | ((at: number) => boolean), label: string, /** What the figures are; times need the words they are told in. */ kind: ChartKind | DurationWords = "number"): ReportPicture {
+  const later = (at: number) => typeof since === "number" ? at >= since : since(at);
   const width = 720, left = 10, right = 712, top = 18, floor = 96, step = (right - left) / values.length, wide = Math.min(46, step * 0.8), most = Math.max(...values.map(({ value }) => value || 0)) || 1;
   // Names and figures where there is room for them: every period, or every second or third.
   const each = Math.ceil(58 / step), figures = Math.ceil(44 / step);
   const body = values.map(({ name, value, words, counted }, at) => {
     const middle = left + (at + 0.5) * step, height = Math.max(1, ((floor - top) * (value || 0)) / most);
-    return `<rect x="${(middle - wide / 2).toFixed(1)}" y="${(floor - height).toFixed(1)}" width="${wide.toFixed(1)}" height="${height.toFixed(1)}" fill="${(typeof since === "number" ? at >= since : since(at)) ? COPPER : STEP}"${counted ? "" : ` fill-opacity="0.4"`}/>`
+    return `<rect x="${(middle - wide / 2).toFixed(1)}" y="${(floor - height).toFixed(1)}" width="${wide.toFixed(1)}" height="${height.toFixed(1)}" fill="${later(at) ? COPPER : STEP}"${counted ? "" : ` fill-opacity="0.4"`}/>`
       + (at % figures === 0 ? text(middle, floor - height - 5, words, `text-anchor="middle" font-size="11"`) : "") + (at % each === 0 ? text(middle, floor + 15, name, `text-anchor="middle" font-size="11" fill="${SOFT}"`) : "");
   }).join("");
-  return picture(width, floor + 22, label, `${body}<line x1="${left}" x2="${right}" y1="${floor}" y2="${floor}" stroke="${INK}"/>`);
+  const chart = reportChart({
+    head: "Period", names: values.map(({ name }) => name), kind: typeof kind === "string" ? kind : "time", labels: true,
+    series: [{ name: label, values: values.map(({ value, words }) => words === "–" ? null : value), color: STEP, as: "bar", colors: values.map((_, at) => later(at) ? COPPER : null), pale: values.map(({ counted }) => !counted) }],
+  }, typeof kind === "string" ? undefined : kind.dayHours);
+  return { ...picture(width, floor + 22, label, `${body}<line x1="${left}" x2="${right}" y1="${floor}" y2="${floor}" stroke="${INK}"/>`), charts: [chart] };
 }
 
 /** The picture as PNG bytes, drawn by the browser at twice its size (less for a very large map). */

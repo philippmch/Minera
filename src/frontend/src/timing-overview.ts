@@ -1,5 +1,6 @@
 // How long cases take and where the waiting happens, read from the opened
 // log, so the Timing view answers before any setting is touched (round KP).
+import type { DurationWords } from "./report-charts";
 import type { MineraExport, Trace } from "./types";
 import { eventsIn } from "./lean-cases";
 import { parseInstant } from "./log-clock";
@@ -374,6 +375,9 @@ export function workingDuration(seconds: number, dayHours: number): string {
   const days = round(hours / dayHours);
   return `${days} working day${days === "1" ? "" : "s"}`;
 }
+
+/** Round LM-C245: the same as a function that says how long a day is: charts of times are drawn in these days. */
+export const workingWords = (dayHours: number): DurationWords => Object.assign((seconds: number) => workingDuration(seconds, dayHours), { dayHours });
 
 const WORKING_STEPS = [60, 5 * 60, 15 * 60, 30 * 60, 3600, 2 * 3600, 4 * 3600], WORKING_DAYS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 

@@ -515,8 +515,10 @@ An opened log shows the raw events first; the views are:
   paths, durations, waits, differences, work over time, steps, people), with a
   title and notes of your own and the sections you pick. Download it for Word,
   for PowerPoint or as a web page, print it or save it as PDF, and take every
-  figure behind it as an Excel workbook. It follows the filters and the working
-  hours set. **Use your own Word or PowerPoint template** takes a .dotx, .docx,
+  figure behind it as an Excel workbook. The charts in the Word and PowerPoint
+  files are Office's own: click one to change its colours, names or kind, or
+  its figures with "Edit Data"; the process map is a picture. It follows the
+  filters and the working hours set. **Use your own Word or PowerPoint template** takes a .dotx, .docx,
   .potx or .pptx of yours: the report then has its styles or slide layouts,
   fonts, colours, logo, header and footer. The text and slides in the template,
   its macros and the address it is kept at are left out. The template stays in

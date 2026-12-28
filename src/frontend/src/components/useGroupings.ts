@@ -13,7 +13,7 @@ import { begunCaseSlices } from "../open-cases";
 import { shownLogName } from "../opened-log-file";
 import { known, SLICED_EVENTS, type Slices } from "../slices";
 import { handsGrouping, outsideAmong, systemsAmong, systemWorkSlices, useSystemMarks, type SystemWork } from "../system-work";
-import { calendarSeconds, dayDuration, longDuration, workingDuration, type Measure } from "../timing-overview";
+import { calendarSeconds, dayDuration, longDuration, workingWords, type Measure } from "../timing-overview";
 import type { MineraExport, Trace } from "../types";
 import { useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
 import { useAmountPicks } from "./AmountSelect";
@@ -31,7 +31,7 @@ const inDays = (seconds: number) => seconds === 0 ? "0 days" : dayDuration(secon
 function durationWords(schedule: WorkingSchedule | null, dateOnly: boolean): (seconds: number) => string {
   if (!schedule) return dateOnly ? inDays : longDuration;
   let words = inHours.get(schedule);
-  if (!words) inHours.set(schedule, words = (seconds) => workingDuration(seconds, schedule.dayHours));
+  if (!words) inHours.set(schedule, words = workingWords(schedule.dayHours));
   return words;
 }
 function groupsByHands(work: SystemWork | null, activities: readonly string[]): Grouping | null {

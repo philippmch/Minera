@@ -78,7 +78,8 @@ const letter = () => zipped("Letter.dotx", {
 const report = (picture: ReportPicture) => ({ title: "Claims", about: [], notes: "", sections: [{ id: "map", title: "Durations", blocks: [{ kind: "picture", ...picture }] }] }) as unknown as Report;
 
 describe("round LM-C244: the report's pictures in a template", () => {
-  const picture = bucketsPicture([{ label: "1 day", count: 3 }])!;
+  // Round LM-C245: what is a chart is drawn by the program itself; a picture without one stays a picture.
+  const picture: ReportPicture = { ...bucketsPicture([{ label: "1 day", count: 3 }])!, charts: undefined };
   const drawn = async (write: typeof reportPptx, template: File | null) => { const seen: ReportPicture[] = []; await write(report(picture), async (own) => { seen.push(own); return new Uint8Array([137]); }, template); return seen[0]; };
   it("are light on a dark slide", async () => {
     const { colours } = await slideDesign(await openOffice(await deck()));
