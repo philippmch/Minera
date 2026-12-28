@@ -2,6 +2,7 @@ import { useState } from "react";
 import { clockDay, clockText, type LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { growingCasesWords, growingSentence, growingWorkWords, type GrowingWait } from "../growing-waits";
+import { onPlanCases, onPlanSentence, type OnPlan } from "../on-plan";
 import { queueCasesWords, queueCourseSlices, queueMostWords, queueSentence, queueWhose, type QueueCourse, type QueueFinding } from "../queue-waits";
 import { newStepCases, newStepSentence, type NewStep } from "../new-steps";
 import { standstillCases, standstillSentence, type Standstill } from "../standstills";
@@ -33,6 +34,22 @@ export function QueueWaits({ items, cases, names, clock, duration, small, busy, 
       <QueueChart item={item} cases={cases} name={names[item.step]} clock={clock} small={small} />
     </div></li>)}</ul>
     <p className="query-intro">Compared with waits of the same months, hours and weekdays that began behind fewer cases. What helps then is more hands for the step or fewer cases sent there at once.</p>
+  </div>;
+}
+
+/** Round LM-C268: the steps that have a planned time, and how many come later. */
+export function OnPlanTimes({ items, cases, names, busy, onFilterCases }: {
+  items: readonly OnPlan[]; cases: LogCases; names: readonly string[]; busy?: boolean;
+  onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
+}) {
+  if (!items.length) return null;
+  return <div className="what-changed queue-waits">
+    <h3>Planned and real times</h3>
+    <ul>{items.map((item) => <li key={item.label}><div className="queue-wait">
+      <p>{onPlanSentence(item, names).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
+        {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${onPlanCases(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.late, (index) => cases.table.ids[index]), true, onPlanCases(item, names))}>Keep only those {count(item.late.length)}</button>}</p>
+    </div></li>)}</ul>
+    <p className="query-intro">Each planned time is held against the step that usually comes nearest to it.</p>
   </div>;
 }
 

@@ -758,7 +758,10 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   // Round LM-C136: and in whose hands they are.
   // Round LM-C176: of the bookings kept for their source “Booking.com”, "Booking.com does “Booking created” in 100% of them" is the filter over again.
   const pickedBy = [...keptBy, ...group.map(({ words }) => words)].join(" ").toLowerCase();
-  out.push(...whoDidLines(compared.hands.filter(({ who }) => !pickedBy.includes(`“${who.toLowerCase()}”`)), [a.cases, b.cases], names, others, share, kinds.map(({ cases }) => cases), compared.times.filter((time) => time.notable && time.perCase[0] > time.perCase[1]).map(({ to }) => to)));
+  // Round LM-C268: nor is what one of them does in every case the filters keep ("Press 2 does “Printing” in 100% of them" of
+  // the cases kept from a finding about Press 2, whose filter lists cases and names no press).
+  const handPicked = ({ who, cases, of }: HandShare) => pickedBy.includes(`“${who.toLowerCase()}”`) || keptBy.length > 0 && cases[0] === of[0];
+  out.push(...whoDidLines(compared.hands.filter((hand) => !handPicked(hand)), [a.cases, b.cases], names, others, share, kinds.map(({ cases }) => cases), compared.times.filter((time) => time.notable && time.perCase[0] > time.perCase[1]).map(({ to }) => to)));
   // What (nearly) as many of both do is one thing: whoever goes through "Reopened" does "Closed" more than once (round
   // LM-C106), and where "Documents requested" stands, "Documents checked" does too (round LM-C113).
   const alike = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= 0.05 * Math.max(count, y[side]) + 1);

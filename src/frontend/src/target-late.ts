@@ -80,12 +80,12 @@ function* untilTarget(table: FlatCases, { target, met }: TargetResult): Slices<F
 const OUTCOME = /(?:^|[^a-z])(?:sla|(?:is)?late|on[ _-]?time|in[ _-]?time|met|missed)(?:$|[^a-z])|breach|overdue|delay|versp[aä]t|verzug|p[uü]nktlich|termintreu|retard|retras|te laat/iu;
 
 /** The value whose cases miss the target most often, weighed by its cases; null when none does beyond chance. */
-function mostOften({ target, met }: TargetResult, table: FlatCases): LateWhy["often"] {
+export function mostOften({ target, met }: Pick<TargetResult, "met"> & { target?: Pick<CaseTarget, "by"> }, table: FlatCases): LateWhy["often"] {
   const found: { often: NonNullable<LateWhy["often"]>; weight: number }[] = [];
   let looked = 0;
   for (const [id, column] of table.columns ?? []) {
     // Where the target differs by a column, Timing has a table of its values beside it.
-    if (!column.tells || id === target.by?.id) continue;
+    if (!column.tells || id === target?.by?.id) continue;
     const late = new Int32Array(column.values.length), of = new Int32Array(column.values.length);
     let allLate = 0, all = 0;
     for (let index = 0; index < met.length; index++) {

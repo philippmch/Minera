@@ -63,7 +63,7 @@ export function TargetControl({ settings, onChange, working, steps, columns, tab
   const [picked, setPicked] = useState(false), usual = useMemo(() => table ? usualUnit(table) : NO_TARGET.unit, [table]);
   const whole = !picked && settings[0].amount === "" && !settings[0].by && settings[0].unit === NO_TARGET.unit ? { ...settings[0], unit: usual } : settings[0];
   // The log's deadlines no target is set by yet: the first is offered by its name.
-  const dates = [...table?.dates ?? []], offered = dates.find(([id, { named }]) => named && !settings.some((setting) => setting.due === id));
+  const dates = [...table?.dates ?? []].filter(([id, { begins }]) => !begins || settings.some((setting) => setting.due === id)), offered = dates.find(([id, { named }]) => named && !settings.some((setting) => setting.due === id));
   const dueRow = (setting: TargetSetting, place: number) => {
     const { step: held, ...ends } = setting, label = columnLabel(setting.due!);
     return <div key={place} className="timing-working-hours target-control" role="group" aria-label={`${held || "The end of the case"} by ${label}`}>

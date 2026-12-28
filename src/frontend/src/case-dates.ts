@@ -8,6 +8,7 @@ import { dateWall, dayFirstDates, deadlineName, readsAsDate, startDateName, step
 import { clockWall, parseInstant, wallToInstant, type LogClock } from "./log-clock";
 import { readColumns } from "./event-codes";
 import { cellAt, eventsIn, leanLog } from "./lean-cases";
+import { plannedColumnName } from "./csv-column-guess";
 import { SEEN_UNTIL } from "./step-durations";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
@@ -19,6 +20,8 @@ export interface CaseDate {
   at: Float64Array;
   /** Its name says that it is a deadline. */
   named: boolean;
+  /** Round LM-C268: it says when the case, or a step, was to begin ("Scheduled start"): nothing cases are to be done by, but the step has a plan (on-plan.ts). */
+  begins: boolean;
   /** Round LM-C71: its dates are days, without a time of day. */
   days: boolean;
 }
@@ -60,8 +63,8 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
   const found = new Map<string, CaseDate>();
   for (const [id, { level, key, filled: cells, dates }] of seen) {
     if (key === SEEN_UNTIL) continue;
-    const named = deadlineName(key);
-    if (dates < 0.9 * cells || (!named && startDateName(key))) continue;
+    const begins = startDateName(key) && plannedColumnName(key), named = !begins && deadlineName(key);
+    if (dates < 0.9 * cells || (!named && !begins && startDateName(key))) continue;
     yield;
     const texts: (string | null)[] = new Array(size).fill(null);
     let dated = 0, moved = 0;
@@ -102,7 +105,7 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
       }
     });
     // A birth date or the day a contract began is nothing cases are to be done by.
-    if (known && 2 * before <= known) found.set(id, { label: key, at, named, days });
+    if (known && (begins || 2 * before <= known)) found.set(id, { label: key, at, named, begins, days });
   }
   return new Map([...found].sort(([, a], [, b]) => Number(b.named) - Number(a.named)));
 }

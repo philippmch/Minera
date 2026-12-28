@@ -31,6 +31,7 @@ import { whereLongerWords, type PlacedTimes } from "./where-longer";
 import { againIds, casesAt, casesOfGroup, casesOfStep, casesWithIds, casesWithValue, type FoundCases } from "./finding-cases";
 import { growingCasesWords, growingSentence, type GrowingWait } from "./growing-waits";
 import { newStepCases, newStepsBesides, newStepSentence, type NewStep } from "./new-steps";
+import { onPlanCases, onPlanSentence, type OnPlan } from "./on-plan";
 import { behindStandstill, standstillCases, standstillSentence, type Standstill } from "./standstills";
 import { queueCasesWords, queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
 import type { RepeatsOf } from "./repeats-by-kind";
@@ -206,6 +207,8 @@ export interface ReportFindings {
     /** Round LM-C94: what the late cases are worth. */
     lateAmount?: AmountFigures }[];
   /** Round LM-C136: a deadline the log names for each case, which no target is set by yet: how many keep it, and the targets with it added. */
+  /** Round LM-C268: the steps that come later than planned (on-plan.ts). */
+  onPlan?: readonly OnPlan[];
   ownDate?: { target: CaseTarget; kept: TargetCount; lateness: number; set: readonly TargetSetting[] } | null;
   /** Round LM-C94: what the cases are worth (`reading`: how a case's own is read where it changes), and all of the log's when they are a part of it. */
   amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null; /** Round LM-C96: what went out beside what came in, and what is left. */ other?: ReturnType<typeof otherSide>; /** Round LM-C97: what was planned beside what it came to. */ plan?: AgainstPlan | null; /** Round LM-C202: "1.6% of the Quantity". */ share?: string | null; /** Round LM-C98: the case furthest from its plan. */ furthest?: { id: string; planned: number; actual: number } };
@@ -389,7 +392,7 @@ const apart = ({ median, othersMedian }: { median: number; othersMedian: number 
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
 interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "work" | "minor" | "slight" | "longer" | "plain" | "here"; /** The heading it stands under there. */ part?: string }
-const WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait", STANDSTILL_PART = "When a step stood still", NEW_PART = "Steps that are new";
+const WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait", STANDSTILL_PART = "When a step stood still", NEW_PART = "Steps that are new", PLAN_PART = "Planned and real times";
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[]; /** Round LM-C253: the cases it is about. */ cases?: FoundCases }
 
@@ -549,6 +552,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (alone) tell({ view: "resources", ...(f.systems!.work.without < 0.05 * f.systems!.work.cases ? { kind: "minor" } as const : {}) }, alone);
   for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) tell({ view: "timing", kind: "held" }, line); }
   if (f.ownDate) { const { target, kept, lateness, set } = f.ownDate, line = targetSentence(kept, target, kept.missed ? duration(lateness) : undefined); if (line) items.push({ at: { view: "timing", kind: "held" }, text: line, hold: set }); }
+  for (const item of f.onPlan ?? []) { tell({ view: "timing", kind: "held", part: PLAN_PART }, onPlanSentence(item, activityNames)); of(casesAt(item.late, onPlanCases(item, activityNames), total)); }
   for (const { result } of (f.rules ?? []).filter(({ result: { kept } }) => kept.missed).slice(0, 3)) { tell({ view: "rules", kind: "held" }, ruleSentence(result)!); of(casesAt(result.broken, brokenWords(result.rule), total)); }
   if (f.ownApprovals) { tell({ view: "rules", kind: "held" }, ownApprovalSentence(f.ownApprovals.result, f.ownApprovals.often)); of(casesAt(f.ownApprovals.result.broken, brokenWords(f.ownApprovals.result.rule), total)); }
   tellNews(news.filter(({ first }) => !first));
@@ -1071,6 +1075,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (f.standstills?.length) differences.push({ kind: "text", text: ["Steps nobody did for some time, while cases waited for them:"] }, { kind: "list", items: f.standstills.map((item) => standstillSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
   const begun = newStepsBesides(f.newSteps ?? [], f.changes);
   if (begun.length) differences.push({ kind: "text", text: ["Steps that came in while the log went on:"] }, { kind: "list", items: begun.map((item) => newStepSentence(item, data.activities.map((activity) => activity.name), f.clock)) });
+  if (f.onPlan?.length) differences.push({ kind: "text", text: ["Steps come later than they were planned for:"] }, { kind: "list", items: f.onPlan.map((item) => onPlanSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.growing?.length) differences.push({ kind: "text", text: ["Ever more cases wait for some steps:"] }, { kind: "list", items: f.growing.map((item) => growingSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
   if (f.queues?.length) differences.push({ kind: "text", text: ["Some steps keep cases waiting because many wait for them at once:"] }, { kind: "list", items: f.queues.map((item) => [...queueSentence(item, data.activities.map((activity) => activity.name), duration), ` ${queueMostWords(item, f.clock)}`]) });
   if (f.weekTimes?.length) differences.push({ kind: "text", text: ["At some times of the day, the week or the month it goes otherwise:"] }, { kind: "list", items: f.weekTimes.map((item) => weekSentence(item, data.activities.map((activity) => activity.name), duration)) });

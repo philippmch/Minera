@@ -7,13 +7,14 @@ import { dataClock, sentenceTime } from "../log-clock";
 import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
 import { anyChange, changeTables, logChangeSlices } from "../log-changes";
 import { WhatChanged } from "./WhatChanged";
-import { GrowingWaits, NewSteps, QueueWaits, Standstills } from "./QueueWaits";
+import { GrowingWaits, NewSteps, OnPlanTimes, QueueWaits, Standstills } from "./QueueWaits";
 import { LateOutcomes } from "./LateOutcomes";
 import { WeekTimes } from "./WeekTimes";
 import { lateOutcomeTable } from "../late-outcomes";
 import { growingTable, growingWaitSlices } from "../growing-waits";
 import { smallBeside, wholeFlatCases } from "../flat-cases";
 import { newStepsBesides, newStepSlices, newStepTable } from "../new-steps";
+import { onlyLate, onPlanSlices, onPlanTable } from "../on-plan";
 import { standstillsKeptSlices, standstillSlices, standstillTable } from "../standstills";
 import { queueTable, queueWaitSlices } from "../queue-waits";
 import { weekCountTableSlices, weekTable, weekUnits } from "../week-times";
@@ -174,6 +175,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const queues = useSliced(() => cases && !filtered ? queueWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);
   // Round LM-C158: and where more come than get done.
   const standstills = useSliced(() => !cases ? known(null) : !filtered ? standstillSlices(cases, clock, measure) : whole ? standstillsKeptSlices(whole, cases.table, clock, measure) : known(null), [cases, filtered, whole, clock, measure], small && smallBeside(whole));
+  const onPlan = useSliced(function* () { return cases ? (yield* onPlanSlices(cases.table)).filter((item) => !(filtered && onlyLate(item))) : null; }, [cases, filtered], small);
   // Round LM-C262: and the steps that came in while the log went on.
   const begun = useSliced(function* () { return cases && changes && !filtered ? newStepsBesides(yield* newStepSlices(cases), changes) : null; }, [cases, changes, filtered], small);
   const growing = useSliced(() => cases && !filtered ? growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);
@@ -248,6 +250,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       ...(spans?.length ? [stepSpansTable(spans, activityNames, Boolean(schedule))] : []),
       ...(lateOutcomes?.length ? [lateOutcomeTable(lateOutcomes, activityNames)] : []),
       ...(standstills?.length ? [standstillTable(standstills, activityNames, Boolean(schedule))] : []),
+      ...(onPlan?.length ? [onPlanTable(onPlan, activityNames)] : []),
       ...(begun?.length ? [newStepTable(begun, activityNames)] : []),
       ...(growing?.length ? [growingTable(growing, activityNames, Boolean(schedule))] : []),
       ...(queues?.length ? [queueTable(queues, activityNames, Boolean(schedule))] : []),
@@ -292,6 +295,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
         late={late} onCompareLate={onCompareLate && ((target) => onCompareLate(target.id))} onKeepBand={onFilterCases && ((target, band) => onFilterCases(band.cases.map((index) => cases!.table.ids[index]), true, `cases ${target.due!.step ? `with “${target.due!.step}” ` : ""}${band.label}${band.label === "on the day" ? " of" : " for"} their ${target.due!.label}`))} />}
       {cases && phaseStays && <PhaseTimes phases={phases} stays={phaseStays} cases={cases} duration={shown} working={Boolean(schedule)} busy={busy} fileBase={fileBase} onFilterCases={onFilterCases} onCondition={onCondition} onTable={onTable && ((phase) => onTable(PHASE_FIGURE + phase))} button={phasesButton} />}
       {cases && <WhatChanged periods={periods} changes={changes} names={activityNames} ids={cases.table.ids} duration={shown} busy={busy} onFilterCases={onFilterCases} onShowMonths={onShowMonths} onCompareSince={onCompareSince} />}
+      {cases && onPlan && <OnPlanTimes items={onPlan} cases={cases} names={activityNames} busy={busy} onFilterCases={onFilterCases} />}
       {cases && standstills && <Standstills items={standstills} cases={cases} names={activityNames} clock={clock} duration={shown} busy={busy} onFilterCases={onFilterCases} fileBase={fileBase} list={standing ? (places) => workList(onlyThese(standing, places)) : undefined} />}
       {cases && begun && <NewSteps items={begun} cases={cases} names={activityNames} clock={clock} busy={busy} onFilterCases={onFilterCases} />}
       {cases && growing && <GrowingWaits items={growing} cases={cases} names={activityNames} clock={clock} duration={shown} busy={busy} onFilterCases={onFilterCases} />}

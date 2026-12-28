@@ -17,6 +17,7 @@ import { caseTargets, countTarget, MISSED, MOST_TARGETS, NO_TARGET, targetByValu
 import { answersLast, askedAfterOf, asksCustomer, ownWaits } from "./asked-after";
 import { askAhead, helped, nextFinding, type FindingJob } from "./finding-help";
 import { stepOfDate } from "./case-dates";
+import { onlyLate, onPlanSlices, onPlanTable } from "./on-plan";
 import { comparisonTables } from "./compare";
 import { sinceTables } from "./since-export";
 import { overviewTables } from "./group-overview";
@@ -329,6 +330,8 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const { traces } = request;
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const ownDate = yield* ownDateSlices(cases, request.targets ?? [], measure);
+  // Round LM-C268: but not what the line above says by the same date already.
+  const told = ownDate?.target.due?.label, onPlan = (yield* onPlanSlices(cases.table)).filter((item) => item.label !== told && !(request.allCases && onlyLate(item)));
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
   const { named, outsiders, nobodyIs } = whoIs(request);
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
@@ -349,7 +352,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const own = yield* ownApprovalSlices(traces, cases.table, cases.running, endings.open?.start?.ids);
   const ownApprovals = own && !(request.rules ?? []).some(({ kind, a, b }) => kind === "people" && [a, b].sort().join("\u0000") === [own.rule.a, own.rule.b].sort().join("\u0000")) ? { result: own, often: brokenMostOften(own, traces, cases.table) } : null;
   const found = {
-    rules, ownApprovals, ownDate, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+    rules, ownApprovals, ownDate, onPlan, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, standing, comesNext,
   };
   return { found, changes: () => logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }) };
@@ -432,6 +435,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     const begun = newStepsBesides(findings.newSteps ?? [], findings.changes);
     if (begun.length) tables.push(newStepTable(begun, activities));
     if (findings.growing?.length) tables.push(growingTable(findings.growing, activities, working));
+    if (findings.onPlan?.length) tables.push(onPlanTable(findings.onPlan, activities));
     if (findings.queues?.length) tables.push(queueTable(findings.queues, activities, working));
     if (findings.weekTimes?.length) tables.push(weekTable(findings.weekTimes, activities, findings.duration, working));
     if (findings.longer.length) tables.push(inUnit(durationStandOutTable(findings.longer)));

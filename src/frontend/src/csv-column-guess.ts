@@ -321,7 +321,8 @@ const CHANGED_HINT = /(^|[^a-z])(modified|changed|edited|geandert|modifie|modifi
 // Round LM-C101: a ship's "ATA" and "ATD", when it did arrive and depart, beside "ETA" and "ETD", when it was to.
 // Round LM-C145: "处理时间", when an office's step was dealt with, beside "接收时间", when it came in.
 // Round LM-C111: "Closed date" of a task beside "Received date".
-const END_HINT = /(^|[^a-z])closed([^a-z]|$)|(^|[^a-z])atd$|(^|[^a-z])(afgerond|voltooid|beeindigd|avslutad|avsluttet|afsluttet)([^a-z]|$)|end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)|(^|[^a-z])out([^a-z]|$)|outtime|depart|abfahrt|discharg|(^|[^a-z])exit|abmeld|(^|[^a-z])(fin|fine|einde|slut|koniec|zakonczeni[ea]|termino|log[ -]?out|check[ -]?out)([^a-z]|$)|(?:处理|办理|審批|审批|完成|结束|結束)(?:时间|時間|日期)|(?:完了|終了|処理)(?:日時|時刻|日)/;
+// Round LM-C268: "Fertig" beside "Begonnen": the starts were taken for the times of the steps, and how long each took was not known.
+const END_HINT = /(^|[^a-z])closed([^a-z]|$)|(^|[^a-z])atd$|(^|[^a-z])(afgerond|voltooid|beeindigd|avslutad|avsluttet|afsluttet)([^a-z]|$)|end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)|(^|[^a-z])out([^a-z]|$)|outtime|depart|abfahrt|discharg|(^|[^a-z])exit|abmeld|(^|[^a-z])(fin|fine|einde|slut|koniec|zakonczeni[ea]|termino|log[ -]?out|check[ -]?out)([^a-z]|$)|(^|[^a-z])(fertig(?:gestellt)?|abgeschlossen|done(?![ _-]?by)|termine|finalizad[oa]|terminad[oa]|concluid[oa]|completat[oa]|terminat[oa]|finit[oa]|gereed|klaar|zakonczono|ukonczono|dokonceno)([^a-z]|$)|(?:处理|办理|審批|审批|完成|结束|結束)(?:时间|時間|日期)|(?:完了|終了|処理)(?:日時|時刻|日)/;
 // Round LM-C7: a plan beside the facts ("Planned End" before "Actual End", "Due date", "Soll-Ende"): the log is what
 // happened, so a planned, scheduled or due time is taken only when no other column reads as dates.
 // Round LM-C101: "CRS_DEP_TIME", the timetable's of US flights. Round LM-C235: "Basic fin. date" and "Eckendtermin" of an SAP order.
