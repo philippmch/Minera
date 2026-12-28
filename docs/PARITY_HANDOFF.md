@@ -17511,7 +17511,7 @@ Round PJ, the hundred-thirty-fourth usability round: "In short" of a big log is 
 | the same, from the click | 12.2 and 12.7 | 11.0 and 10.8 |
 | the whole log opened: from the table to all of "In short" | 18.3 and 18.3 | 15.4 and 16.0 |
 
-On 23 other logs everything the page finds takes 5 to 15% less time in Node (a small one, retail, is unchanged).
+On 23 other logs all of "In short" takes 2 to 13% less time in Node, 7% on average.
 
 What changed, all with the same answers:
 - **Times put in order** (sorted.ts, `sinceFirst`). Milliseconds since 1970 are too large for the radix sort and were sorted by both halves of how they are held, or by the browser. They are sorted as whole seconds (or milliseconds) since the first of them now, three to five times as fast. Queues, the week and what is late gain by it.
