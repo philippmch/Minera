@@ -34,6 +34,8 @@ export interface TreeLayout {
 }
 
 const LEVEL_Y = 92; // centre-to-centre distance between depth levels
+/** Round LM-C258: a tree of more levels stands closer, with this much between a circle and the box below it: a log of 24 steps opened on 6 of them. */
+const FEW_LEVELS = 5, CLOSE_GAP = 27;
 const OP_R = 18; // operator node radius
 const LEAF_H = 38;
 const TAU_W = 34;
@@ -135,9 +137,12 @@ export function computeTreeLayout(
       right: [OP_R, ...right.map((value) => value - middle)]};
   };
 
+  const whole = build(root), tallest = (subtree: Subtree): number => Math.max(subtree.h, ...subtree.children.map(tallest));
+  const levelY = whole.left.length <= FEW_LEVELS ? LEVEL_Y : Math.min(LEVEL_Y, OP_R + CLOSE_GAP + tallest(whole) / 2);
+
   const place = (subtree: Subtree, x: number, depth: number): { id: number; topY: number } => {
     const id = nextId++;
-    const y = depth * LEVEL_Y;
+    const y = depth * levelY;
     nodes.push({id, kind: subtree.kind, label: subtree.label, lines: subtree.lines, operator: subtree.node.operator,
       x, y, w: subtree.w, h: subtree.h});
     subtree.children.forEach((child, index) => {
@@ -153,7 +158,7 @@ export function computeTreeLayout(
     return {id, topY: y - subtree.h / 2};
   };
 
-  place(build(root), 0, 0);
+  place(whole, 0, 0);
 
   let minX = Infinity;
   let maxX = -Infinity;

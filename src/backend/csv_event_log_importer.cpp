@@ -35,6 +35,7 @@
 #include <utility>
 #include <vector>
 
+#include "minera/blank_starts.hpp"
 #include "minera/csv_ids_as_written.hpp"
 #include "minera/filtering_common.hpp"
 #include "minera/timestamp.hpp"
@@ -3618,6 +3619,7 @@ CsvEventData import_csv_event_data_impl(
   std::unordered_map<std::string, std::unordered_set<std::string>> case_na_texts;
   if (reference_batch) {
     auto columns = std::make_shared<DataFrameColumns>();
+    columns->blank_starts_at_end = blank_starts_at_end();
     std::unordered_set<std::string> keys;
     bool unique = true;
     const auto column_type = [](ReferenceCsvColumnKind kind, bool ints) {

@@ -1,6 +1,7 @@
 import { type MineraExport, START, END, numberFormat } from "./types";
 import { oneLine } from "./display-label";
-import { variantSteps } from "./variant-steps";
+import { MOVE_WORTH, settledOrder } from "./map-order";
+import { mapVariants, variantSteps } from "./variant-steps";
 
 export interface NodeLayout {
   id: number;
@@ -254,10 +255,11 @@ function segmentsPath(segments: readonly Segment[]): string {
 
 /**
  * Activities in the order they usually happen: by their mean relative position in the cases (each variant weighted
- * by its cases; hidden activities left out of the cases), earlier first; ties by frequency. Undefined without variants.
+ * by its cases; hidden activities left out of the cases), earlier first; ties by frequency; then moved to where most
+ * paths go on (map-order.ts). Undefined without variants.
  */
-function activityOrder(data: MineraExport, hidden?: ReadonlySet<number>): Map<number, number> | undefined {
-  const variants = data.variants ?? [];
+function activityOrder(data: MineraExport, hidden?: ReadonlySet<number>, worth = MOVE_WORTH): Map<number, number> | undefined {
+  const variants = mapVariants(data) ?? [];
   if (variants.length === 0) return undefined;
   const { steps, from, count, size } = variantSteps(variants), off = new Uint8Array(size);
   for (const id of hidden ?? []) if (id < size) off[id] = 1;
@@ -280,7 +282,7 @@ function activityOrder(data: MineraExport, hidden?: ReadonlySet<number>): Map<nu
   const mean = (id: number) => sum[id] / Math.max(1, weight[id]);
   const ordered = ids.filter((id) => data.activities[id] !== undefined)
     .sort((a, b) => mean(a) - mean(b) || data.activities[b].count - data.activities[a].count || a - b);
-  return new Map(ordered.map((id, index) => [id, index]));
+  return new Map(settledOrder(ordered, data.edges, worth * data.trace_count, (id) => data.activities[id].start_count > 0).map((id, index) => [id, index]));
 }
 
 const NAME_FONT = '600 12.5px "Familjen Grotesk", sans-serif';
@@ -456,7 +458,7 @@ function foldRows(layers: readonly (readonly number[])[], boxes: Map<number, Box
 }
 
 /** `hidden` activities are left off the map (the Process map's activity slider; their paths are already gone); `gapY` px lie between two rows. Round LM-C246: `across`: from left to right, for a slide; round LM-C247: a `Fold`: in several lines below each other. */
-export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, gapY = GAP_Y, way: boolean | Fold = false): GraphLayout {
+export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, gapY = GAP_Y, way: boolean | Fold = false, worth?: number): GraphLayout {
   const across = Boolean(way);
   // From left to right it is laid out downwards with its boxes on their sides, and turned at the end.
   const upright = activityBoxes(data, across), boxOf = across ? (id: number) => { const { w, h, lines } = upright(id); return { w: h, h: w, lines }; } : upright;
@@ -484,7 +486,7 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, 
   for (const list of out.values()) list.sort((a, b) => b.count - a.count);
 
   const finish: number[] = [];
-  const rank = activityOrder(data, hidden);
+  const rank = activityOrder(data, hidden, worth);
   if (rank) {
     const order = [START, ...[...rank.keys()].filter((id) => out.has(id)), ...ids.filter((id) => id !== START && id !== END && !rank.has(id)), END];
     const position = new Map(order.map((id, index) => [id, index]));

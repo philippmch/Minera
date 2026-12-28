@@ -7,6 +7,7 @@
 
 import { edgeKey } from "./layout";
 import { END, START, type DurationStats, type MineraExport } from "./types";
+import { mapVariants } from "./variant-steps";
 
 export interface ActivityDetails {
   id: number;
@@ -38,8 +39,8 @@ export interface PathDetails {
   direct: boolean;
 }
 
-function variantSteps(data: MineraExport, hidden?: ReadonlySet<number>): Array<{steps: number[]; count: number}> {
-  return (data.variants ?? []).map((variant) => ({
+function variantSteps(variants: MineraExport["variants"] | undefined, hidden?: ReadonlySet<number>): Array<{steps: number[]; count: number}> {
+  return (variants ?? []).map((variant) => ({
     steps: hidden?.size ? variant.activities.filter((id) => !hidden.has(id)) : variant.activities,
     count: variant.count,
   }));
@@ -48,7 +49,7 @@ function variantSteps(data: MineraExport, hidden?: ReadonlySet<number>): Array<{
 /** Details of activity `id` on the map drawn from `data` (with `hidden` activities left off). */
 export function activityDetails(data: MineraExport, id: number, hidden?: ReadonlySet<number>): ActivityDetails {
   const activity = data.activities[id];
-  const variants = variantSteps(data, hidden);
+  const variants = variantSteps(data.variants, hidden);
   const totalCases = variants.reduce((sum, variant) => sum + variant.count, 0);
   const cases = variants.length ? variants.reduce((sum, variant) => sum + (variant.steps.includes(id) ? variant.count : 0), 0) : null;
   const service = data.performance?.activities?.find((entry) => entry.activity === id)?.stats;
@@ -66,7 +67,7 @@ export function activityDetails(data: MineraExport, id: number, hidden?: Readonl
  */
 export function pathDetails(shown: MineraExport, original: MineraExport, source: number, target: number, hidden?: ReadonlySet<number>): PathDetails {
   const name = (id: number) => id === START ? "START" : id === END ? "END" : shown.activities[id]?.name ?? String(id);
-  const variants = variantSteps(shown, hidden);
+  const variants = variantSteps(source === START || target === END ? shown.variants : mapVariants(shown), hidden);
   const totalCases = variants.reduce((sum, variant) => sum + variant.count, 0);
   const hasPath = (steps: readonly number[]) => {
     if (source === START) return steps[0] === target;

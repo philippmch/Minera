@@ -6000,6 +6000,19 @@ void write_analysis_json(std::ostream& out,
       }
       out << "  ]";
     }
+    // Round LM-C258: the ways the edges were counted on, where steps have
+    // starts and the app asks for them (blank_starts.hpp).
+    if (const auto& paths = graph.path_variants(); !paths.empty()) {
+      out << ",\n  \"path_variants\": ";
+      detail::JsonRecordList list(out, lists_by_columns(), paths.size(), {"activities", "count"});
+      for (const auto& path : paths)
+        list.row([&](std::ostream& to) {
+          to << '[';
+          for (std::size_t i = 0; i < path.activities.size(); ++i) to << (i ? ", " : "") << path.activities[i];
+          to << ']';
+        }, path.count);
+      list.finish();
+    }
   }
 
   if (temporal_profile != nullptr) {

@@ -64,10 +64,23 @@ function table(rows: readonly (readonly { text: ReportText[]; right?: boolean; h
       paragraph(runs(cell.text, { size: 18, ...(cell.head ? { bold: true, color: SOFT } : {}) }), reset(page, 40, 40, cell.right))}</w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>${paragraph("", `<w:spacing w:after="80"/>`)}`;
 }
 
+/** A figure's letters in twentieths of a point at 15 pt bold, and the room beside it. */
+const FIGURE = 160, FIGURE_ROOM = 120;
+/**
+ * Round LM-C258: figures share a row evenly where each has room for its number; "177,634,511" beside five others broke after its eighth
+ * digit. Such a one takes what the short ones leave, and where they do not leave enough all are written smaller.
+ */
+export function figureColumns(values: readonly string[], page: number): { widths: number[]; size: number } {
+  const even = Math.floor(page / values.length), needs = values.map((value) => value.length * FIGURE + FIGURE_ROOM), all = needs.reduce((a, b) => a + b, 0);
+  if (needs.every((need) => need <= even)) return { widths: values.map(() => even), size: 30 };
+  if (all <= page) return { widths: needs.map((need) => need + Math.floor((page - all) / values.length)), size: 30 };
+  return { widths: needs.map((need) => Math.floor(need * page / all)), size: Math.max(16, Math.floor(30 * page / all)) };
+}
+
 function figures(items: readonly { value: string; label: string }[], page: Page): string {
-  const PAGE = page.width, width = Math.floor(PAGE / items.length);
-  return `<w:tbl><w:tblPr><w:tblW w:w="${PAGE}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${items.map(() => `<w:gridCol w:w="${width}"/>`).join("")}</w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>${
-    items.map((item) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/></w:tcPr>${paragraph(run(item.value, { bold: true, size: 30 }), `<w:keepNext/>${reset(page, 0, 0)}`)}${paragraph(run(item.label, { size: 18, color: SOFT }), reset(page, 0, 60))}</w:tc>`).join("")}</w:tr></w:tbl>${paragraph("", `<w:spacing w:after="80"/>`)}`;
+  const PAGE = page.width, { widths, size } = figureColumns(items.map(({ value }) => value), PAGE);
+  return `<w:tbl><w:tblPr><w:tblW w:w="${PAGE}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((width) => `<w:gridCol w:w="${width}"/>`).join("")}</w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>${
+    items.map((item, at) => `<w:tc><w:tcPr><w:tcW w:w="${widths[at]}" w:type="dxa"/></w:tcPr>${paragraph(run(item.value, { bold: true, size }), `<w:keepNext/>${reset(page, 0, 0)}`)}${paragraph(run(item.label, { size: 18, color: SOFT }), reset(page, 0, 60))}</w:tc>`).join("")}</w:tr></w:tbl>${paragraph("", `<w:spacing w:after="80"/>`)}`;
 }
 
 function drawing(picture: ReportPicture, id: number, { width: PAGE, tallest: TALLEST, own }: Page): string {

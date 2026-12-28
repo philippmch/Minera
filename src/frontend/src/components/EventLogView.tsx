@@ -94,6 +94,14 @@ export function spanTime(value: string, other: string, dateOnly = false, wholeMi
   return formatTimestamp(value !== other && value.slice(0, 16) === other.slice(0, 16) ? value : value.replace(/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)\.\d+/, "$1"), dateOnly, wholeMinutes, unnamed);
 }
 
+/** Round LM-C258: a case's first and last time, the zone they share written once: "2011-10-01 00:38:44 → 2011-10-13 10:37:37 +02:00". */
+export function spanWords(first: string, last: string, dateOnly = false, wholeMinutes = false, unnamed = false): string {
+  const from = spanTime(first, last, dateOnly, wholeMinutes, unnamed);
+  if (!last || last === first) return from;
+  const to = spanTime(last, first, dateOnly, wholeMinutes, unnamed), zone = / (?:UTC|[+-]\d\d:?\d\d)$/.exec(to)?.[0];
+  return `${zone && from.endsWith(zone) ? from.slice(0, -zone.length) : from} → ${to}`;
+}
+
 /**
  * Round LM-C36: a time written at midnight on its own clock ("2005-11-21",
  * "2005-11-21 00:00:00", "2006-07-24T00:00:00.000+02:00"). A log whose every
@@ -206,7 +214,7 @@ export function CaseRow({
   const first = started && firstEnd && started.first < (eventTimes(trace)[0] ?? NaN) ? timeLike(started.first, firstEnd, clock!) : firstEnd;
   const duration = caseDurationSeconds(trace, working?.schedule.measure, startSource);
   const calendar = working ? caseDurationSeconds(trace, undefined, startSource) : duration;
-  const spanWords = startSource?.kind === "column" ? "first step start to last event" : "first to last event";
+  const spanTitle = startSource?.kind === "column" ? "first step start to last event" : "first to last event";
 
   const measure = working?.schedule.measure;
   const same = useMemo(() => open && showAttributes ? sameThroughout(trace) : [], [open, showAttributes, trace]), once = new Set(same.map(([key]) => key));
@@ -229,12 +237,11 @@ export function CaseRow({
         </span>
         {worth && <span className="case-worth" title={worth.label}>{worth.value === null ? "" : worth.text(worth.value)}</span>}
         <span className="case-span">
-          {spanTime(first, last, dateOnly, wholeMinutes, unnamed)}
-          {last && last !== first ? ` → ${spanTime(last, first, dateOnly, wholeMinutes, unnamed)}` : ""}
+          {spanWords(first, last, dateOnly, wholeMinutes, unnamed)}
         </span>
         {working ? calendar !== undefined && calendar > 0 && duration !== undefined && (
-          <span className="case-duration" title={`${spanWords} in working hours (${working.words}); ${longDuration(calendar)} on the calendar`}>{workingDuration(duration, working.schedule.dayHours)}</span>
-        ) : duration !== undefined && duration > 0 && <span className="case-duration" title={spanWords}>{dateOnly ? dayDuration(duration) : longDuration(duration)}</span>}
+          <span className="case-duration" title={`${spanTitle} in working hours (${working.words}); ${longDuration(calendar)} on the calendar`}>{workingDuration(duration, working.schedule.dayHours)}</span>
+        ) : duration !== undefined && duration > 0 && <span className="case-duration" title={spanTitle}>{dateOnly ? dayDuration(duration) : longDuration(duration)}</span>}
         {running && <span className={running === "stopped" ? "case-running case-stopped" : "case-running"} title={running === "end"
           ? "Probably still running when the log ends: its last step has not ended, or it stopped at one most cases go on from, less than its usual wait before the end, so its duration is cut short"
           : running === "start" ? "Probably already running when the log begins: it starts at a step most cases come to from an earlier one, less than its usual wait after the start, so its duration is cut short"

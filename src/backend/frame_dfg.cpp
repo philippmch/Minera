@@ -143,6 +143,13 @@ std::optional<FrameDfgStartOrder> frame_dfg_start_order(const EventLog& log, boo
     result.business_hours_error = "AttributeError: Can only use .dt accessor with datetimelike values";
   }
   if (own_timestamps && !polars && order_by_own_timestamps(log, result)) return result;
+  const auto set_own_time = [](python::Scalar& scalar, const Event& event) {
+    const auto instant = parse_timestamp_exact(event.timestamp);
+    if (!instant) return;
+    scalar.kind = python::Scalar::Kind::kDate;
+    scalar.date = *instant;
+    scalar.text = event.timestamp;
+  };
   // pandas sorts the whole frame: the start column's ranks over every row.
   detail::FrameKeyColumn cells;
   for (std::size_t t = 0; t < log.traces.size(); ++t) {
@@ -151,17 +158,37 @@ std::optional<FrameDfgStartOrder> frame_dfg_start_order(const EventLog& log, boo
     for (std::size_t e = 0; e < events.size(); ++e) {
       python::Scalar scalar;
       if (own_timestamps) {
-        if (const auto instant = parse_timestamp_exact(events[e].timestamp)) {
-          scalar.kind = python::Scalar::Kind::kDate;
-          scalar.date = *instant;
-          scalar.text = events[e].timestamp;
-        }
+        set_own_time(scalar, events[e]);
       } else {
         scalar = sort_cell(frame, *column, dataframe_event_cell(frame, *column, events[e]));
       }
       if (dates && !detail::frame_key_missing(scalar) && scalar.kind == python::Scalar::Kind::kDate)
         result.start[t][e] = scalar.date;
       cells.cells.push_back(std::move(scalar));
+    }
+  }
+  // Round LM-C258: a row without a start begins when it ends. A time without a
+  // zone is one of UTC, as in the durations below, whichever of the two columns
+  // names one; starts of both kinds are ranked as pandas ranks them.
+  if (dates && frame.blank_starts_at_end && !own_timestamps) {
+    bool aware = false, naive = false;
+    for (const auto& starts : result.start)
+      for (const auto& start : starts)
+        if (start) (start->timezone_aware ? aware : naive) = true;
+    if (aware != naive) {
+      std::size_t flat = 0;
+      for (std::size_t t = 0; t < log.traces.size(); ++t) {
+        const auto& events = log.traces[t].events;
+        for (std::size_t e = 0; e < events.size(); ++e, ++flat) {
+          if (!detail::frame_key_missing(cells.cells[flat])) continue;
+          python::Scalar own;
+          set_own_time(own, events[e]);
+          if (own.kind != python::Scalar::Kind::kDate) continue;
+          own.date.timezone_aware = aware;
+          result.start[t][e] = own.date;
+          cells.cells[flat] = std::move(own);
+        }
+      }
     }
   }
   if (polars) {
@@ -324,7 +351,13 @@ DirectlyFollowsGraph frame_dfg_graph(const DirectlyFollowsGraph& graph, const Ev
       for (const auto e : order.order[t]) cases[t].push_back(log.traces[t].events[e].activity);
     }
   });
-  return graph.with_edges_from(cases);
+  // Round LM-C258: the app draws the map without some of the steps, for which
+  // it needs the cases' ways in this order where it is not that of the log.
+  const bool keep_paths = log.dataframe_columns && log.dataframe_columns->blank_starts_at_end &&
+                          std::any_of(order.order.begin(), order.order.end(), [](const auto& events) {
+                            return !std::is_sorted(events.begin(), events.end());
+                          });
+  return graph.with_edges_from(cases, keep_paths);
 }
 
 std::vector<FrameDfgPair> frame_dfg_pairs(const EventLog& log, const FrameDfgStartOrder& order) {

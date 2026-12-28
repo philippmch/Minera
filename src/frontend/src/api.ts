@@ -2188,6 +2188,8 @@ function mineFields(fileName: string, options: MineOptions & MineResponseOptions
   if (dropsUnreadableTimes(fileName, options)) fields.push(["csv_drop_unreadable_times", "true"]);
   // Round LM-C150: the order "0000004711" and the step "0100" stay as the file writes them (the reference reads numbers: "4711").
   if (dropsUnreadableTimes(fileName, options) && !/\.xes(\.gz)?$/i.test(fileName)) fields.push(["csv_ids_as_written", "true"]);
+  // Round LM-C258: a step without a start, beside steps that have one, stands where it happened (the reference puts it last in its case).
+  if (dropsUnreadableTimes(fileName, options)) fields.push(["blank_starts_at_end", "true"]);
   return fields;
 }
 

@@ -1526,10 +1526,9 @@ main p, main li, main summary { overflow-wrap: break-word; }
   display: flex;
   gap: 3px;
   align-items: center;
-  flex-shrink: 0;
-  /* A long case on a narrow screen clips its strip instead of widening the page. */
-  /* A third: the start and end times of a long case stay whole beside it (round LM-C). */
-  max-width: 33%;
+  /* A long case's strip clips and never widens the page. Round LM-C258: where the row is full only the strip gives way (a pixel off the times is enough to cut them), not the time the case ends at. */
+  flex-shrink: 1000000;
+  min-width: 40px;
   overflow: hidden;
 }
 .case-seq-dot { flex-shrink: 0; }

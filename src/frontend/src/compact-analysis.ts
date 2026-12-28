@@ -99,7 +99,7 @@ export function expandCompactAnalysis(value: unknown): void {
  * for such a list. json_export.cpp writes them (JsonRecordList).
  */
 const COLUMN_LISTS = [
-  "edges", "variants", "performance.edges", "temporal_profile", "eventually_follows", "declare_deviation_rules", "transition_system.transitions",
+  "edges", "variants", "path_variants", "performance.edges", "temporal_profile", "eventually_follows", "declare_deviation_rules", "transition_system.transitions",
   "declare.*", "log_skeleton.*", "footprints.discovery.*.*", "conformance.*.footprints.*",
   "heuristics_net.*", "heuristics_net.classic_public_fields.*", "heuristics_net.plusplus_public_fields.*",
   "resources.handovers",

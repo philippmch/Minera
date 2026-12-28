@@ -376,6 +376,8 @@ std::string import_reuse_key(bool xes, bool allow_legacy_csv_log, bool xes_legac
   flag(minera::csv_drop_unreadable_times());
   // So does keeping case ids and activities as written (round LM-C150).
   flag(minera::csv_ids_as_written());
+  // And when a step without a start begins (round LM-C258).
+  flag(minera::blank_starts_at_end());
   if (xes) {
     const auto& x = params.xes;
     key += std::to_string(static_cast<int>(x.variant));

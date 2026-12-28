@@ -462,12 +462,35 @@ function pagePaths(data: MineraExport, all: boolean): { shown: Set<string>; tota
   return paths;
 }
 
+interface PageMap { layout: GraphLayout; note: string | null }
+/** Lays a map out; `worth` as `computeLayout` takes it. */
+type PageBuild = (data: MineraExport, hidden?: ReadonlySet<number>, gapY?: number, worth?: number) => GraphLayout;
+/** So many times the steps on a page are worth an order with a few more arrows going back up: by this share of all. */
+const MORE_STEPS = 1.3, MORE_BACK = 0.1;
+/** The share of the ways between two steps that a map draws against its direction, or along a row of it. */
+function drawnBack({ nodes, edges, across }: GraphLayout): number {
+  const at = new Map(nodes.map((node) => [node.id, across ? node.x : node.y])), between = edges.filter(({ source, target }) => source !== target && at.has(source) && at.has(target));
+  const sum = (own: typeof edges) => own.reduce((all, { count }) => all + count, 0);
+  return sum(between.filter(({ source, target }) => at.get(target)! < at.get(source)! + 5)) / Math.max(1, sum(between));
+}
+const downwards: PageBuild = (data, hidden, gapY, worth) => computeLayout(data, hidden, gapY, false, worth);
+
 /**
  * The process map with as many of the steps most cases have as can be read on a page, at the path detail the Process map
  * opens with, and in words what it leaves off. `build` lays a map out (tests pass a stand-in). Round LM-C108: in closer
- * rows where that keeps more of them (a permit's map ended at its reviews, without the decision).
+ * rows where that keeps more of them (a permit's map ended at its reviews, without the decision). Round LM-C258: in the order most
+ * cases take (map-order.ts), whose maps are longer; where a page then holds far fewer steps, by their mean place in the cases, in fewer rows, if hardly more
+ * of the work goes back up in it.
  */
-export function pageMap(data: MineraExport, build: (data: MineraExport, hidden?: ReadonlySet<number>, gapY?: number) => GraphLayout = computeLayout, page: { width: number; height: number } = PAGE_MAP): { layout: GraphLayout; note: string | null } {
+export function pageMap(data: MineraExport, build: PageBuild = downwards, page: { width: number; height: number } = PAGE_MAP): PageMap {
+  const own = fittedMap(data, build, page), steps = own.layout.nodes.length;
+  // A map in several lines goes back at the end of each.
+  if (steps === data.activities.length || own.layout.folded) return own;
+  const short = fittedMap(data, (log, hidden, gapY) => build(log, hidden, gapY, Infinity), page);
+  return short.layout.nodes.length >= MORE_STEPS * steps && drawnBack(short.layout) <= drawnBack(own.layout) + MORE_BACK ? short : own;
+}
+
+function fittedMap(data: MineraExport, build: PageBuild, page: { width: number; height: number }): PageMap {
   const total = data.activities.length, common = total > 40 ? withCommonVariants(data, 40) : data;
   for (let steps = Math.min(total, 40); ; steps--) {
     const activities = activitiesAtDetail(common, (100 * steps) / total, "cases"), fits = ({ fit }: GraphLayout) => fit.w <= page.width && fit.h <= page.height;
@@ -497,8 +520,8 @@ export function slideMap(data: MineraExport): { layout: GraphLayout; note: strin
     const { x, y, w, h } = layout.fit, aside = layout.across ? ACROSS_MARGIN : MARGIN;
     return { note, layout: { ...layout, fit: { x: x + aside, y: y + MARGIN, w: w - 2 * aside, h: h - 2 * MARGIN } } };
   };
-  const turned = (way: true | Fold) => (own: MineraExport, hidden?: ReadonlySet<number>) => computeLayout(own, hidden, ACROSS_GAP, way);
-  const down = trimmed(pageMap(data, computeLayout, SLIDE_MAP)), across = trimmed(pageMap(data, turned(true), SLIDE_ACROSS)), folded = trimmed(pageMap(data, turned(SLIDE_FOLD), FOLDED));
+  const turned = (way: true | Fold): PageBuild => (own, hidden, _, worth) => computeLayout(own, hidden, ACROSS_GAP, way, worth);
+  const down = trimmed(pageMap(data, downwards, SLIDE_MAP)), across = trimmed(pageMap(data, turned(true), SLIDE_ACROSS)), folded = trimmed(pageMap(data, turned(SLIDE_FOLD), FOLDED));
   const size = ({ layout: { fit } }: typeof down) => Math.min(SLIDE_MAP.width / fit.w, SLIDE_MAP.height / fit.h, LARGE);
   const better = (own: typeof down, than: typeof down, larger = 1) => { const steps = own.layout.nodes.length - than.layout.nodes.length; return steps > 0 || steps === 0 && size(own) >= size(than) * larger; };
   const straight = better(across, down) ? across : down;

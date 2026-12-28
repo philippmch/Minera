@@ -7164,6 +7164,8 @@ export interface MineraExport {
   activities: ActivityStat[];
   edges: EdgeStat[];
   variants: VariantStat[];
+  /** Round LM-C258: the ways of the cases as `edges` counts them, by when each step started, where that is not the order of `variants`. */
+  path_variants?: VariantStat[];
   /** Discovered process tree; absent in exports from older minera versions. */
   process_tree?: ProcessTreeNode;
   /**

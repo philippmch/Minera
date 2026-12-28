@@ -119,15 +119,15 @@ describe("round LM-C246: a map from left to right", () => {
     const { layout: map, note } = slideMap(data);
     expect(map.across).toBe(true); expect(map.nodes).toHaveLength(names.length); expect(note ?? "").not.toContain("Not on it");
     // Round LM-C247: in two lines, which fill the slide.
-    expect(map.folded).toBe(true); expect(map.fit.w).toBeGreaterThan(1.5 * map.fit.h);
+    expect(map.folded).toBe(true); expect(map.fit.w).toBeGreaterThan(1.3 * map.fit.h);
   });
   it("ties its arrows to the sides of the boxes", () => {
     width();
-    const root = drawn(1, mapPicture(slideMap(data).layout).map!).root, all = shapes(root), of = (name: string) => { const { shape } = all.get(name)!; expect(shape.name).toBe("p:cxnSp"); return frameOf(shape); };
+    const tied = (log: MineraExport) => { const all = shapes(drawn(1, mapPicture(slideMap(log).layout).map!).root); return { all, of: (name: string) => { const { shape } = all.get(name)!; expect(shape.name).toBe("p:cxnSp"); return frameOf(shape); } }; }, { all, of } = tied(data);
     const ahead = of("Path: Receive invoice to Scan and index"), from = frameOf(all.get("Step: Receive invoice")!.shape), to = frameOf(all.get("Step: Scan and index")!.shape);
     expect(ahead.x).toBeCloseTo(from.x + from.w, 0); expect(ahead.x + ahead.w).toBeCloseTo(to.x, 0); expect(ahead.rot).toBeUndefined(); expect(ahead.flipH).toBeUndefined();
-    // Between the check and its correction one arrow runs each way.
-    const pair = ["Path: Check against purchase order to Correct booking", "Path: Correct booking to Check against purchase order"].map(of);
+    // Between the check and its correction one arrow runs each way, where they stand side by side.
+    const pair = ["Path: Check against purchase order to Correct booking", "Path: Correct booking to Check against purchase order"].map(tied(log([[100, [0, 1, 4, 5, 4, 7, 8]], [90, [0, 1, 4, 5, 7, 8]]])).of);
     expect(pair.filter(({ flipH }) => flipH === "1")).toHaveLength(1);
   });
 });

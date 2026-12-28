@@ -208,6 +208,7 @@
 #include "minera/time_analysis_workbench_json.hpp"
 #include "minera/structural_inputs_json.hpp"
 #include "minera/genetic_matrix_conversion.hpp"
+#include "minera/blank_starts.hpp"
 #include "minera/csv_ids_as_written.hpp"
 #include "minera/csv_row_selection.hpp"
 #include "minera/csv_untimed_rows.hpp"
@@ -7701,6 +7702,16 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     }();
     std::optional<minera::CsvIdsAsWrittenScope> written_ids;
     if (ids_as_written) written_ids.emplace();
+    // Round LM-C258: in the app a step without a start, beside steps that have
+    // one, begins when it ends (pm4py puts it after all others of its case).
+    const bool blank_starts = active_source_supplied(request, "blank_starts_at_end") && [&] {
+      const auto value = active_source_field(request, "blank_starts_at_end");
+      if (value != "true" && value != "false")
+        throw std::invalid_argument("blank_starts_at_end expects true or false");
+      return value == "true";
+    }();
+    std::optional<minera::BlankStartsAtEndScope> starts_at_end;
+    if (blank_starts) starts_at_end.emplace();
     // Round MN: the log is one this server wrote and still has; the "log"
     // part then carries its file name alone.
     const auto kept_id = audit_fields && active_source_supplied(request, "kept_upload")

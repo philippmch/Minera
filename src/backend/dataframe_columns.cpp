@@ -1,4 +1,5 @@
 #include "minera/dataframe_columns.hpp"
+#include "minera/blank_starts.hpp"
 #include "dataframe_frame_in_place.hpp"
 #include "key_places.hpp"
 #include "parallel_parts.hpp"
@@ -20,6 +21,15 @@
 #include <vector>
 
 namespace minera {
+
+namespace {
+thread_local bool g_blank_starts_at_end = false;
+}  // namespace
+
+BlankStartsAtEndScope::BlankStartsAtEndScope() : previous_(g_blank_starts_at_end) { g_blank_starts_at_end = true; }
+BlankStartsAtEndScope::~BlankStartsAtEndScope() { g_blank_starts_at_end = previous_; }
+bool blank_starts_at_end() { return g_blank_starts_at_end; }
+
 namespace {
 
 // The Python type a typed (XES) value has in the frame.
@@ -436,6 +446,7 @@ DataFrameColumns xes_dataframe_columns(const EventLog& log) {
   }
   DataFrameColumns result;
   result.csv_text = false;
+  result.blank_starts_at_end = blank_starts_at_end();
   result.columns = typed_columns(seen.columns(), events);
   result.trace_columns = typed_columns(trace_seen.columns(), traces);
   return result;

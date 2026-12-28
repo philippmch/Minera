@@ -23,6 +23,12 @@ struct TraceVariant {
   std::uint64_t count = 0;
 };
 
+// One way through the graph as its edges were counted, by activity ids.
+struct PathVariant {
+  std::vector<std::size_t> activities;
+  std::uint64_t count = 0;
+};
+
 class DirectlyFollowsGraph {
  public:
   // Construct an exact declared graph without manufacturing event traces.
@@ -46,6 +52,13 @@ class DirectlyFollowsGraph {
     return variants_;
   }
 
+  // The cases' ways in the order the edges were counted in, the most frequent
+  // first, where with_edges_from was asked to keep them (round LM-C258); empty
+  // when they are the variants.
+  [[nodiscard]] const std::vector<PathVariant>& path_variants() const noexcept {
+    return path_variants_;
+  }
+
   [[nodiscard]] std::optional<std::size_t> activity_id(
       std::string_view activity) const;
 
@@ -61,9 +74,9 @@ class DirectlyFollowsGraph {
   // DFG over a start column, frame_dfg.hpp), the edges in order of first
   // appearance. Activities, their counts, start and end activities, rework
   // and variants stay as they are; an activity the registry lacks pairs
-  // with nothing.
+  // with nothing. `keep_paths` lists the cases' ways too (path_variants()).
   [[nodiscard]] DirectlyFollowsGraph with_edges_from(
-      const std::vector<std::vector<std::string_view>>& cases) const;
+      const std::vector<std::vector<std::string_view>>& cases, bool keep_paths = false) const;
   // The same with the start and end activity counts recounted from `cases`
   // too (round IP: pm4py's DFG of an XES upload's EventStream, glued back by
   // case:concept:name). Activity counts, rework and variants stay.
@@ -100,6 +113,7 @@ class DirectlyFollowsGraph {
   std::unordered_map<std::uint64_t, std::size_t> edge_ids_;
   std::vector<TraceVariant> variants_;
   std::unordered_map<std::string, std::size_t> variant_ids_;
+  std::vector<PathVariant> path_variants_;
 };
 
 [[nodiscard]] DirectlyFollowsGraph discover_directly_follows_graph(

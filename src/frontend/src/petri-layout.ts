@@ -1,5 +1,6 @@
 import { NAME_LINE_H, nameLines, type ViewBox } from "./layout";
 import { oneLine } from "./display-label";
+import { joinStops, placeInColumns, stopIn, type Stop } from "./column-lanes";
 import { type PetriNetModel } from "./types";
 
 export interface PetriPlaceLayout {
@@ -67,10 +68,12 @@ export interface PetriLayout {
   unconnectedY: number | null;
 }
 
-const COL_GAP = 78; // horizontal gap between the inner edges of adjacent layers
+const COL_GAP = 56; // horizontal gap between the inner edges of adjacent layers
 const ROW_H = 84; // vertical distance between nodes within a layer
 const PLACE_R = 14;
 const TRANS_H = 38;
+/** The lanes laid out at most, over all arcs and columns. */
+const MOST_LANES = 6000;
 const LANE_GAP = 88; // distance from the main net down to the unconnected lane
 
 const measureCtx = document.createElement("canvas").getContext("2d")!;
@@ -115,6 +118,21 @@ function skipPath(
   return `M ${x1} ${y1} C ${c1} ${cy}, ${c2} ${cy}, ${x2} ${y2}`;
 }
 
+/** Through its lane in every column it passes: straight across the column, and a curve in the gap to the next where they are not level. */
+function lanePath(s: { x: number; y: number }, t: { x: number; y: number }, lanes: readonly { from: number; to: number; y: number }[]): string {
+  let path = `M ${s.x} ${s.y}`, at = s;
+  const curve = (x: number, y: number) => { path += at.y === y ? ` L ${x} ${y}` : ` C ${(at.x + x) / 2} ${at.y}, ${(at.x + x) / 2} ${y}, ${x} ${y}`; at = { x, y }; };
+  for (const { from, to, y } of lanes) {
+    const [near, far] = t.x >= s.x ? [from, to] : [to, from];
+    curve(near, y);
+    path += ` L ${far} ${y}`;
+    at = { x: far, y };
+  }
+  // A curve at the end always, for the arrowhead's direction.
+  path += ` C ${(at.x + t.x) / 2} ${at.y}, ${(at.x + t.x) / 2} ${t.y}, ${t.x} ${t.y}`;
+  return path;
+}
+
 // Unified node used during layering; a place or a transition keyed uniquely.
 interface Node {
   key: string;
@@ -123,7 +141,6 @@ interface Node {
   halfW: number;
   halfH: number;
   layer: number;
-  order: number;
   x: number;
   y: number;
 }
@@ -150,7 +167,6 @@ export function computePetriLayout(
       halfW: PLACE_R,
       halfH: PLACE_R,
       layer: -1,
-      order: 0,
       x: 0,
       y: 0,
     });
@@ -168,20 +184,16 @@ export function computePetriLayout(
       halfW: box.w / 2,
       halfH: box.h / 2,
       layer: -1,
-      order: 0,
       x: 0,
       y: 0,
     });
   });
 
   // Directed arcs: input places feed a transition, which feeds its output
-  // places. Adjacency in both directions drives layering and crossing
-  // reduction.
+  // places. Which node leads to which drives the layering.
   const succ = new Map<string, string[]>();
-  const pred = new Map<string, string[]>();
   const link = (from: string, to: string) => {
     (succ.get(from) ?? succ.set(from, []).get(from)!).push(to);
-    (pred.get(to) ?? pred.set(to, []).get(to)!).push(from);
   };
   // One drawn arc per arc object, labelled with its weight (see
   // petriSideArcs): a weight-2 arc is one arrow marked 2, two parallel arcs
@@ -249,27 +261,21 @@ export function computePetriLayout(
   for (const node of nodes.values()) layers[node.layer].push(node);
   for (const layer of layers) layer.sort((a, b) => a.ref - b.ref);
 
-  // Barycenter sweeps: order each layer by the mean position of its neighbours
-  // in the adjacent layer to pull connected nodes level and cut crossings.
-  const setOrder = (layer: Node[]) =>
-    layer.forEach((node, index) => (node.order = index));
-  layers.forEach(setOrder);
-  const barycenter = (node: Node, neighbours: Map<string, string[]>) => {
-    const ns = neighbours.get(node.key) ?? [];
-    if (ns.length === 0) return node.order;
-    const sum = ns.reduce((acc, key) => acc + nodes.get(key)!.order, 0);
-    return sum / ns.length;
-  };
-  for (let pass = 0; pass < 4; pass++) {
-    for (let l = 1; l <= maxLayer; l++) {
-      layers[l].sort((a, b) => barycenter(a, pred) - barycenter(b, pred));
-      setOrder(layers[l]);
-    }
-    for (let l = maxLayer - 1; l >= 0; l--) {
-      layers[l].sort((a, b) => barycenter(a, succ) - barycenter(b, succ));
-      setOrder(layers[l]);
-    }
-  }
+  // An arc that passes columns has a lane through each of them; those that pass the fewest first, as long as the net stays small enough to
+  // be laid out while one waits. The rest run below the net.
+  const layerOf = (key: string) => nodes.get(key)!.layer;
+  const stops = new Map<string, Stop>([...nodes.values()].map((node) => [node.key, stopIn(node.layer, node.halfH)]));
+  const columns: Stop[][] = layers.map((layer) => layer.map((node) => stops.get(node.key)!));
+  const lanes = new Map<number, Stop[]>(), below: number[] = [];
+  let free = MOST_LANES;
+  arcs.map((arc, index) => ({ arc, index, span: Math.abs(layerOf(arc.to) - layerOf(arc.from)) })).sort((p, q) => p.span - q.span).forEach(({ arc, index, span }) => {
+    free -= span - 1;
+    if (free < 0) { below.push(index); return; }
+    const from = layerOf(arc.from), way = Math.sign(layerOf(arc.to) - from), own = Array.from({ length: Math.max(0, span - 1) }, (_, at) => stopIn(from + way * (at + 1), 0, true));
+    for (const stop of own) columns[stop.column].push(stop);
+    if (own.length) lanes.set(index, own);
+    [stops.get(arc.from)!, ...own, stops.get(arc.to)!].forEach((stop, at, all) => { if (at) { const before = all[at - 1]; if (way > 0) joinStops(before, stop); else if (way < 0) joinStops(stop, before); } });
+  });
 
   // Width-aware columns: each layer's x accounts for the widest node in it and
   // its neighbour, so wide activity labels never overlap the next column.
@@ -286,13 +292,10 @@ export function computePetriLayout(
   // Boxes of several lines keep the distance those of one line have.
   let rowH = ROW_H;
   for (const box of boxes.values()) rowH = Math.max(rowH, ROW_H + box.h - TRANS_H);
-  for (let l = 0; l <= maxLayer; l++) {
-    const layer = layers[l];
-    const offset = ((layer.length - 1) * rowH) / 2;
-    layer.forEach((node, index) => {
-      node.x = layerX[l];
-      node.y = index * rowH - offset;
-    });
+  placeInColumns(columns, rowH);
+  for (const node of nodes.values()) {
+    node.x = layerX[node.layer];
+    node.y = stops.get(node.key)!.y;
   }
 
   const places: PetriPlaceLayout[] = [];
@@ -339,28 +342,21 @@ export function computePetriLayout(
       minY = Math.min(minY, node.y - node.halfH);
       maxY = Math.max(maxY, node.y + node.halfH);
     }
+    for (const { y } of [...lanes.values()].flat()) {
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
     return { minX, maxX, minY, maxY };
   };
   const b = bounds();
 
-  // Skip edges span more than one column (e.g. an early-exit branch jumping to
-  // the far-right sink). Drawn straight they cut through every node between
-  // their ends, so route each through a curved lane below the net — a deeper
-  // lane for a longer span so nested skip edges never overlap one another.
-  const layerOf = (key: string) => nodes.get(key)!.layer;
+  // The arcs without lanes: each through a curve below the net, a deeper one
+  // for a longer arc, so that nested ones never overlap one another.
   const SKIP_BASE = 46;
   const SKIP_STEP = 30;
-  const skipFloor = new Map<number, number>();
-  arcs
-    .map((arc, index) => ({
-      index,
-      span: Math.abs(layerOf(arc.to) - layerOf(arc.from)),
-    }))
-    .filter(({ span }) => span > 1)
-    .sort((p, q) => q.span - p.span)
-    .forEach(({ index }, rank) =>
-      skipFloor.set(index, b.maxY + SKIP_BASE + rank * SKIP_STEP),
-    );
+  const skipFloor = new Map<number, number>(
+    below.map((index, rank) => [index, b.maxY + SKIP_BASE + rank * SKIP_STEP]),
+  );
   const deepestSkip = Math.max(b.maxY, ...skipFloor.values());
 
   // Unconnected lane: short-loop transitions laid out in a row below everything.
@@ -408,12 +404,14 @@ export function computePetriLayout(
     const a = nodes.get(from)!;
     const c = nodes.get(to)!;
     const sourceSide: 1 | -1 = c.x >= a.x ? 1 : -1;
-    addAttach(from, { side: sourceSide, index, isSource: true, otherY: c.y });
+    // The points stand in the order the arcs leave in: by their first lane, or their other end.
+    const own = lanes.get(index);
+    addAttach(from, { side: sourceSide, index, isSource: true, otherY: own?.[0].y ?? c.y });
     addAttach(to, {
       side: (-sourceSide) as 1 | -1,
       index,
       isSource: false,
-      otherY: a.y,
+      otherY: own?.[own.length - 1].y ?? a.y,
     });
   });
 
@@ -450,18 +448,19 @@ export function computePetriLayout(
     const s = srcPoint[index];
     const t = tgtPoint[index];
     const floor = skipFloor.get(index);
+    const own = lanes.get(index), middle = own?.[Math.floor(own.length / 2)];
     const path =
-      floor === undefined
-        ? arcPath(s.x, s.y, t.x, t.y)
-        : skipPath(s.x, s.y, t.x, t.y, floor);
+      floor !== undefined ? skipPath(s.x, s.y, t.x, t.y, floor)
+      : own ? lanePath(s, t, own.map(({ column, y }) => ({ from: layerX[column] - layerHalfW[column], to: layerX[column] + layerHalfW[column], y })))
+      : arcPath(s.x, s.y, t.x, t.y);
     const input = from.startsWith("p");
     return {
       key: `${from}-${to}-${index}`, path, input,
       transition: Number((input ? to : from).slice(1)),
       place: Number((input ? from : to).slice(1)),
       weight: weight === "1" ? null : weight,
-      labelX: (s.x + t.x) / 2,
-      labelY: floor === undefined ? (s.y + t.y) / 2 - 5 : floor - 5,
+      labelX: middle ? layerX[middle.column] : (s.x + t.x) / 2,
+      labelY: middle ? middle.y - 5 : floor === undefined ? (s.y + t.y) / 2 - 5 : floor - 5,
     };
   });
 

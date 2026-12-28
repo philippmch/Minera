@@ -36,15 +36,17 @@ export function ProcessTree({ layout, title, actions }: ProcessTreeProps) {
     const rect = svg.getBoundingClientRect();
     const width = Math.min(layout.fit.w, rect.width * 1.35);
     const height = Math.min(layout.fit.h, rect.height * 1.35);
-    const xs = layout.nodes
-      .filter((node) => node.y - node.h / 2 < layout.fit.y + height)
-      .map((node) => node.x - node.w / 2);
+    const seen = layout.nodes.filter((node) => node.y - node.h / 2 < layout.fit.y + height);
+    const xs = seen.map((node) => node.x - node.w / 2), right = Math.max(...seen.map((node) => node.x + node.w / 2));
     // The root stays on the first screen (round LM-B): IMf's tree of receipt is wider to the left of its root
     // than a screen, and opened on a deep left branch with the root and the first step off to the right.
     const root = layout.nodes[0];
     let left = xs.length ? Math.min(...xs) - 40 : undefined;
     if (left !== undefined && root && root.x + root.w / 2 + 40 > left + width) left = root.x - width * 0.3;
-    setView(readableViewBox(layout.fit, rect, left !== undefined ? left + width / 2 : undefined));
+    const opened = readableViewBox(layout.fit, rect, left !== undefined ? left + width / 2 : undefined);
+    // Round LM-C258: rows that take less than the width stand in its middle, not at its left with half of the panel empty.
+    const from = left !== undefined && right + 40 - left < width && opened.h < layout.fit.h && opened.y === layout.fit.y ? (left + right + 40 - opened.w) / 2 : opened.x;
+    setView({ ...opened, x: from });
   }, [layout]);
 
   // React attaches wheel listeners as passive; a manual non-passive listener is

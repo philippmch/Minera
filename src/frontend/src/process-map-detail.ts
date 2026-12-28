@@ -9,7 +9,7 @@
 
 import { edgeKey } from "./layout";
 import { END, START, type MineraExport } from "./types";
-import { variantSteps } from "./variant-steps";
+import { mapVariants, variantSteps } from "./variant-steps";
 
 interface PathEdge {source: number; target: number; count: number}
 
@@ -120,23 +120,30 @@ export function activitiesAtDetail(data: MineraExport, percent: number, by: "eve
   // Which of the edges runs from one step to another, counted from one: a table for all but a log of very many steps.
   const wide = keep + 1, known = wide <= 2048 ? new Int32Array(wide * wide) : new Map<number, number>();
   const edgeAt = (key: number) => (known instanceof Map ? known.get(key) : known[key]) ?? 0;
-  for (let variant = 0; variant < count.length; variant += 1) {
+  // Round LM-C258: the paths by when steps started, where they have starts; what a case begins and ends with by when they ended, as on the whole map.
+  const ways = mapVariants(data), own = ways === data.variants;
+  if (!own) for (let variant = 0; variant < count.length; variant += 1) {
+    let first = -1, last = -1;
+    for (let at = from[variant]; at < from[variant + 1]; at += 1) if (kept[steps[at]]) { if (first < 0) first = steps[at]; last = steps[at]; }
+    if (last >= 0) { starts[first] += count[variant]; ends[last] += count[variant]; }
+  }
+  const path = variantSteps(ways);
+  for (let variant = 0; variant < path.count.length; variant += 1) {
     let last = -1;
-    for (let at = from[variant]; at < from[variant + 1]; at += 1) {
-      const id = steps[at];
+    for (let at = path.from[variant]; at < path.from[variant + 1]; at += 1) {
+      const id = path.steps[at];
       if (!kept[id]) continue;
-      if (last < 0) starts[id] += count[variant];
-      else {
+      if (last < 0) { if (own) starts[id] += path.count[variant]; } else {
         const key = kept[last] * wide + kept[id], edge = edgeAt(key);
-        if (edge) edges[edge - 1].count += count[variant];
+        if (edge) edges[edge - 1].count += path.count[variant];
         else {
-          edges.push({source: last, target: id, count: count[variant]});
+          edges.push({source: last, target: id, count: path.count[variant]});
           if (known instanceof Map) known.set(key, edges.length); else known[key] = edges.length;
         }
       }
       last = id;
     }
-    if (last >= 0) ends[last] += count[variant];
+    if (own && last >= 0) ends[last] += path.count[variant];
   }
   const before = new Map(data.edges.map((edge) => [edgeKey(edge.source, edge.target), edge.count]));
   return {
@@ -193,26 +200,29 @@ const MANY_VARIANTS = 5_000;
  */
 export function withCommonVariants(data: MineraExport, most: number): MineraExport {
   if (data.variants.length < MANY_VARIANTS) return data;
-  const { steps, from, count, size, cases } = variantSteps(data.variants), shown = new Uint16Array(Math.max(size, data.activities.length));
+  const { size, cases } = variantSteps(data.variants), shown = new Uint16Array(Math.max(size, data.activities.length));
   data.activities.map((_, id) => id)
     .sort((a, b) => (cases[b] ?? 0) - (cases[a] ?? 0) || data.activities[b].count - data.activities[a].count || a - b)
     .slice(0, most).forEach((id, place) => { shown[id] = place + 1; });
-  const merged = new Map<string, MineraExport["variants"][number]>();
-  for (let variant = 0; variant < count.length; variant += 1) {
-    const activities: number[] = [];
-    let key = "";
-    for (let at = from[variant]; at < from[variant + 1]; at += 1) {
-      const id = steps[at];
-      if (shown[id]) { activities.push(id); key += String.fromCharCode(shown[id]); }
+  const joined = (variants: MineraExport["variants"]): MineraExport["variants"] => {
+    const { steps, from, count } = variantSteps(variants), merged = new Map<string, MineraExport["variants"][number]>();
+    for (let variant = 0; variant < count.length; variant += 1) {
+      const activities: number[] = [];
+      let key = "";
+      for (let at = from[variant]; at < from[variant + 1]; at += 1) {
+        const id = steps[at];
+        if (shown[id]) { activities.push(id); key += String.fromCharCode(shown[id]); }
+      }
+      if (!key) continue;
+      const same = merged.get(key);
+      if (same) same.count += count[variant];
+      else merged.set(key, { ...variants[variant], activities, count: count[variant] });
     }
-    if (!key) continue;
-    const same = merged.get(key);
-    if (same) same.count += count[variant];
-    else merged.set(key, { ...data.variants[variant], activities, count: count[variant] });
-  }
+    return [...merged.values()];
+  };
   // Round OP: nor are the paths of the other steps asked for: 730,000 of them were put in a table for each try.
   const among = <Edge extends { source: number; target: number }>(edges: readonly Edge[]) => edges.filter(({ source, target }) => shown[source] > 0 && shown[target] > 0);
-  return { ...data, variants: [...merged.values()], edges: among(data.edges), ...(data.performance ? { performance: { ...data.performance, edges: among(data.performance.edges) } } : {}) };
+  return { ...data, variants: joined(data.variants), ...(data.path_variants ? { path_variants: joined(data.path_variants) } : {}), edges: among(data.edges), ...(data.performance ? { performance: { ...data.performance, edges: among(data.performance.edges) } } : {}) };
 }
 
 /** A picked variant's steps as the map draws its cases: through the shown activities only. */

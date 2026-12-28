@@ -97,6 +97,10 @@ struct DataFrameColumns {
   // black-box). Empty for XES frames, whose order is the first appearance of
   // each key over the converted event stream.
   std::vector<std::string> order;
+  // A row without a start_timestamp begins when it ends, in the order and the
+  // times of the frame's directly-follows graph (round LM-C258,
+  // blank_starts.hpp); false keeps pm4py's order, such rows last.
+  bool blank_starts_at_end = false;
 };
 
 // Whether `key` names a CSV event (or case:) column read_csv keeps as

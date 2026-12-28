@@ -7,6 +7,12 @@ export interface VariantSteps { steps: Int32Array; from: Int32Array; count: Floa
 const kept = new WeakMap<MineraExport["variants"], VariantSteps>();
 
 /**
+ * Round LM-C258: the cases' ways through the map. Where steps have starts, the paths go by when each step started and the variants by
+ * when it ended: the map without its rare steps was drawn from the variants, and most of its paths changed.
+ */
+export const mapVariants = (data: Pick<MineraExport, "variants" | "path_variants">): MineraExport["variants"] => data.path_variants ?? data.variants;
+
+/**
  * Round MZ: the variants for a pass that is made over and over (the report's map is laid out with one activity fewer
  * until it fits its page): on a log with a hundred thousand variants a pass over their own lists stopped the page.
  */

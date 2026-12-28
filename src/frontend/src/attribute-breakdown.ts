@@ -429,6 +429,9 @@ function* caseDurations(traces: readonly Trace[], measure: SpanMeasure = calenda
   return durations;
 }
 
+/** A column that fewer of the cases have a value in stands behind the others. */
+const HARDLY_ANY = 0.05;
+
 /**
  * Each column of the log's events and cases by value. `traces` are the cases
  * shown (after filters), so the figures follow them.
@@ -1237,7 +1240,8 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
   // Round LM-C91: one value for every case tells no case from another ("payment_sequential": 1).
-  const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 4 : entry.restates || sameInEveryCase(entry, size) ? 3 : entry.values[0].band || entry.datePeriod ? 1 : REMARKS.test(plainWords(entry.key).trim()) ? 2.5 : entry.perCase ? 0 : 2;
+  // Round LM-C258: nor does a column hardly any case has a value in come first: 69 of 13,087 loan applications have a "step outcome".
+  const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 4 : entry.restates || sameInEveryCase(entry, size) ? 3 : entry.cases < HARDLY_ANY * size ? 2.7 : entry.values[0].band || entry.datePeriod ? 1 : REMARKS.test(plainWords(entry.key).trim()) ? 2.5 : entry.perCase ? 0 : 2;
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
 }
 

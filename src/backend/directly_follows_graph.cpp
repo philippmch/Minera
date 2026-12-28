@@ -119,8 +119,9 @@ std::uint64_t DirectlyFollowsGraph::edge_count(
 }
 
 DirectlyFollowsGraph DirectlyFollowsGraph::with_edges_from(
-    const std::vector<std::vector<std::string_view>>& cases) const {
+    const std::vector<std::vector<std::string_view>>& cases, bool keep_paths) const {
   DirectlyFollowsGraph result = *this;
+  result.path_variants_.clear();
   result.edges_.clear();
   result.edge_ids_.clear();
   // Counted in parts on several threads (round OA), each part's edges in the
@@ -145,6 +146,22 @@ DirectlyFollowsGraph DirectlyFollowsGraph::with_edges_from(
       if (inserted) result.edges_.push_back(DirectlyFollowsEdge{edge.source, edge.target, 0});
       result.edges_[found->second].count += edge.count;
     }
+  if (keep_paths) {
+    // A case's steps as the bytes of their numbers name its way.
+    std::unordered_map<std::string, std::size_t> known;
+    std::vector<std::size_t> steps;
+    for (const auto& activities : cases) {
+      steps.clear();
+      for (const auto& activity : activities)
+        if (const auto id = activity_id(activity)) steps.push_back(*id);
+      const std::string key(reinterpret_cast<const char*>(steps.data()), steps.size() * sizeof(std::size_t));
+      const auto [found, inserted] = known.emplace(key, result.path_variants_.size());
+      if (inserted) result.path_variants_.push_back({steps, 0});
+      ++result.path_variants_[found->second].count;
+    }
+    std::stable_sort(result.path_variants_.begin(), result.path_variants_.end(),
+                     [](const PathVariant& a, const PathVariant& b) { return a.count > b.count; });
+  }
   return result;
 }
 
