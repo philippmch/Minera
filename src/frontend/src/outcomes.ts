@@ -18,7 +18,7 @@
 // cancelled, 4% of the others" hid at which step they part, and where few cases come to that step nothing was said at all.
 import { bandWords } from "./number-bands";
 import { givenAfter } from "./given-late";
-import { comesAfterSlices } from "./comes-after";
+import { SOME_TAKE, comesAfterSlices } from "./comes-after";
 import { numbersOf } from "./number-list";
 import { bothWays } from "./where-longer";
 import { limitRow } from "./limit-sides";
@@ -182,7 +182,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
 
   // Round LM-C145: the steps each asked one comes only after, the one the fewest cases take first. What a case did is in the
   // order it first came to it.
-  const gates = yield* comesAfterSlices(from, did, over, asked.length), ways = yield* waysTo(), waysOf: number[][] = asked.map(() => []);
+  const everyGate = yield* comesAfterSlices(from, did, over, asked.length, 1), gates = everyGate.map((own) => own.filter((gate) => through[asked[gate]] <= SOME_TAKE * over.length)), ways = yield* waysTo(), waysOf: number[][] = asked.map(() => []);
   ways.forEach(({ step }, way) => waysOf[step].push(way));
   // The ways each finished case went, one case after another.
   const wayFrom = new Int32Array(size + 1), went: number[] = [];
@@ -204,6 +204,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
       // Of a column with many values only the most frequent are listed. The cases with the rest are "the others" too: 7% of
       // the cases with one product were held against 45% of 651 others, those with the products listed, not 37% of all 1,432.
+      // Round LM-C266: nor one that does nothing here, where a step is asked about of those that come to it alone (done-again.ts).
+      if (offsets[index] === offsets[index + 1]) continue;
       let row = rows.length, without = false;
       grouping.placesOf!(index, (at) => { if (at >= rows.length) without = !entry.list; else if (row === rows.length) row = at; });
       if (without || row < rows.length && !told[row]) continue;
@@ -249,6 +251,24 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     entry.values.forEach((other, at) => { if (at !== row && other.band && other.band.min >= from === band.min >= from) { beside += cases[at]; through += held[at * asked.length + step]; } });
     return beside >= fewest && !wide(share, through / beside);
   });
+  // Round LM-C266: which of the treatments need the laboratory is laid out too, though only of the plans that are accepted: "85% of the cases with Estimate of 1,000 or
+  // more that come to “Plan accepted” go on to “Impression taken”, 15% of the others" stood in place of the two in five of these that are declined.
+  const laidBy = new Map<Column, Set<number>>(), laid = new Set<number>();
+  for (const column of read) {
+    // From which number on a step is taken is worth knowing: "amount of 5,000 or more: 83% go through “Second approval”, none of the others".
+    if (column.entry.list || column.cases.length < 3 || column.entry.values.some(({ band }) => band)) continue;
+    const own = new Set<number>();
+    everyGate.forEach((before, step) => {
+      if (ends.has(asked[step])) return;
+      if (before.some((gate) => {
+        const shares = Array.from(column.cases, (_, row) => [column.held[row * asked.length + gate], column.held[row * asked.length + step]]).filter(([came]) => came >= fewest), came = shares.reduce((sum, [cases]) => sum + cases, 0), each = shares.map(([cases, held]) => held / cases);
+        return shares.length >= 3 && came >= ALWAYS * column.allHeld[gate] && each.every((share) => share >= ALWAYS || share <= NEVER) && Math.max(...each) >= ALWAYS && Math.min(...each) <= NEVER;
+      })) own.add(step);
+    });
+    for (const step of [...own]) asked.forEach((_, other) => { if (!own.has(other) && !ends.has(asked[other]) && together(step, other) === "same") own.add(other); });
+    if (own.size) laidBy.set(column, own);
+    for (const step of own) laid.add(step);
+  }
   const found: Found[] = [], errors = errorsAmong(Math.max(1, looked)), someErrors = errorsAmong(Math.max(1, looked + alsoLooked)), decides = new Map<Column, Set<number>>();
   for (const column of read) {
     yield;
@@ -272,6 +292,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       const shares = large.map((row) => column.held[row * asked.length + step] / column.cases[row]);
       return !ends.has(name) && shares.every((share) => share >= ALWAYS || share <= NEVER) && Math.max(...shares) >= ALWAYS && Math.min(...shares) <= NEVER ? [step] : [];
     });
+    shared.push(...laidBy.get(column) ?? []);
+    if (!laidBy.has(column)) for (const step of laid) decided.add(step);
     if (own.some(({ step }) => !decided.has(step) && !shared.includes(step))) for (const step of shared) decided.add(step);
     // A column that decides how cases end mostly says how they ended ("Decision"). Round LM-C182: but what is eaten at a table is
     // paid last, and all else handed over: that one app's orders are cooked again six times as often as the others handed over still tells something.

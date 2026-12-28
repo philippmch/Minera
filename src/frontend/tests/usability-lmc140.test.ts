@@ -121,7 +121,8 @@ describe("what changed", () => {
       return [[0, 0], [1, 1 + chance()], [2, 1 + chance()], ...(denied && late ? [[3, 3 + chance()] as Step] : []), [denied ? 4 : 5, chance()]];
     }), NAMES);
     expect((changes.onward ?? []).filter(({ deed }) => "step" in deed && deed.step === 4)).toEqual([]);
-    expect(brief.filter((text) => text.includes("Denied"))).toEqual([]);
+    // Round LM-C266: those with a talk are held against the others that are denied, which names the step and says nothing of how many are.
+    expect(brief.filter((text) => text.replace(/than the others that come to “Denied”/, "").includes("Denied"))).toEqual([]);
     expect(brief.filter((text) => text.includes("Peer talk"))).toHaveLength(1);
   });
   it("more denials among those that come to the director are still told", () => {

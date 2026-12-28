@@ -5,6 +5,9 @@
 // 42% of those with a dial meter on the night tariff were visited twice, 5% of the others, and nothing told so. Each step
 // that some cases do more than once is held here against the columns, one value and two together, as the steps are that a
 // case comes to (outcomes.ts, combined-causes.ts): "again" is a step of its own in a table made for them.
+//
+// Round LM-C266: a step few cases come to is asked of those that do. One applicant in six gets as far as a second interview, and of these 30% of the
+// remote ones have two of them, 7% of the others: among all applicants that is 5% and 1%, and nothing was said of it.
 import { requestTest, type AttributeBreakdown } from "./attribute-breakdown";
 import { RUNNING as OPEN } from "./case-target";
 import { sharesApart } from "./compare";
@@ -23,6 +26,9 @@ const ALIKE = 0.95;
 const LEFT = 0.5;
 /** And by how many standard errors: this is asked beside all that is asked of the steps themselves. */
 const SURE = 3.75;
+
+/** Round LM-C266: the part of all cases that come to a step at most for it to be asked of those alone, and how many such steps are. */
+const FEW_COME = 0.6, MOST_FEW = 3;
 
 type AgainTable = Pick<FlatCases, "names" | "ids" | "offsets" | "steps" | "ends" | "starts">;
 
@@ -58,10 +64,11 @@ function* stepsAgain({ names, offsets, steps }: LogCases["table"], running: Uint
 }
 
 /** Each case as what it does again: a first step they all have, then one for each of `asked` it does more than once. */
-function* againTable({ names, ids, offsets, steps, ends }: LogCases["table"], asked: readonly number[]): Slices<AgainTable> {
+function* againTable({ names, ids, offsets, steps, ends }: LogCases["table"], asked: readonly number[], /** Round LM-C266: the cases it is asked of; the others do nothing in it. */ those?: Uint8Array): Slices<AgainTable> {
   const size = offsets.length - 1, place = new Int32Array(names.length), start = new Int32Array(size + 1), did: number[] = [], when: number[] = [], times = new Int32Array(asked.length + 1), seen = new Int32Array(asked.length + 1);
   asked.forEach((step, at) => { place[step] = at + 1; });
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+    if (those && !those[index]) { start[index + 1] = did.length; continue; }
     if (offsets[index] < offsets[index + 1]) { did.push(0); when.push(ends[offsets[index]]); }
     for (let at = offsets[index]; at < offsets[index + 1]; at++) {
       const own = place[steps[at]];
@@ -119,7 +126,34 @@ export function* againCauseSlices(traces: readonly Trace[], { table, running, la
     yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) if (holds(traces[index])) ids.push(index); });
     told.push({ causes: [{ kind: "value", key, words }], ids: Int32Array.from(ids), comes: { step: own, again: true, ...yield* sharesAgain(made.table, running, ids, step) } });
   }
+  if (told.length < TOLD) for (const item of yield* amongThoseSlices(traces, { table, running, later }, breakdowns, asked.filter((step) => !told.some(({ comes }) => comes!.step === step)))) if (told.length < TOLD) told.push(item);
   const kept: CombinedCause[] = [];
   for (const item of told) if (yield* amongDoers(table, running, item, kept.filter(({ comes }) => comes!.step === item.comes!.step))) kept.push(item);
   return kept.slice(0, TOLD);
+}
+
+/** Round LM-C266: of each step only some cases come to, the value whose cases do it again more often than the others that come to it. */
+function* amongThoseSlices(traces: readonly Trace[], { table, running, later }: Pick<LogCases, "table" | "running" | "later">, breakdowns: readonly AttributeBreakdown[], asked: readonly number[]): Slices<CombinedCause[]> {
+  const { offsets, steps } = table, size = offsets.length - 1, out: CombinedCause[] = [];
+  let looked = 0;
+  for (const step of asked) {
+    if (looked === MOST_FEW) break;
+    const comes = new Uint8Array(size);
+    let all = 0, there = 0;
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+      if (offsets[index] === offsets[index + 1]) continue;
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) { comes[index] = 1; break; }
+      if (running[index] !== OPEN) { all++; there += comes[index]; }
+    } });
+    if (there > FEW_COME * all) continue;
+    looked++;
+    const made = yield* againTable(table, [step], comes);
+    const [first] = (yield* outcomeStandOutSlices(traces, { table: made, running, later }, breakdowns.map((entry) => entry.limits ? { ...entry, limits: undefined } : entry), TOLD)).filter(({ after, limit, cases, held, others, othersHeld }) => !after && !limit && held * others > othersHeld * cases);
+    if (!first) continue;
+    const { key, level, row, label } = first, holds = requestTest({ key, level, row }), ids: number[] = [];
+    if (!holds) continue;
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (comes[index] && holds(traces[index])) ids.push(index); });
+    out.push({ causes: [{ kind: "value", key, words: label.slice(key.length + 1) }], ids: Int32Array.from(ids), comes: { step, after: step, again: true, ...yield* sharesAgain(made, running, ids, 1) } });
+  }
+  return out;
 }

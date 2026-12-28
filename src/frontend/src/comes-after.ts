@@ -4,7 +4,8 @@
 import { inChunks, type Slices } from "./slices";
 
 /** Of a step's cases so many have been at the other before, and that one is asked for where no more than so many of all cases take it. */
-const ONLY_AFTER = 0.95, SOME_TAKE = 0.7;
+const ONLY_AFTER = 0.95;
+export const SOME_TAKE = 0.7;
 /** Different steps looked at at most: each is held against each. */
 const MOST = 400;
 

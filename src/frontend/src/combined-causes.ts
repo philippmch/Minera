@@ -553,12 +553,16 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
   // The first time each step is done in each case; of two steps the same people do in the same cases, the later one.
   const does = new Int32Array(names.length), spots = new Float64Array(names.length);
   for (let index = 0; index < size; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (people.of[at] >= 0) { does[steps[at]]++; spots[steps[at]] += at - offsets[index]; }
-  const hands: Facet[] = [];
+  const hands: Facet[] = [], through = new Int32Array(names.length), seen = new Int32Array(names.length).fill(-1);
+  for (let index = 0; index < size; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index) { seen[steps[at]] = index; through[steps[at]]++; }
+  // Round LM-C266: the paper jams on the press that prints, before "Printing" is done: what only some cases go through and the same one does right before a step came of
+  // their having it by then. That it is one press with one paper was said nowhere, as what goes wrong there comes before the step they are known by.
+  const begun = (index: number, at: number): number => { const last = at; while (at > offsets[index] + 1 && people.of[at - 1] === people.of[at] && steps[at - 1] !== steps[at] && through[steps[at - 1]] <= USUAL * size) at--; return at === last ? at : at - 1; };
   for (const step of names.map((_, step) => step).filter((step) => does[step] >= 2 * FEWEST).sort((a, b) => spots[b] / does[b] - spots[a] / does[a])) {
     if (hands.length === MOST_HANDS) break;
     yield;
     const who = new Int32Array(size).fill(-1), where = new Int32Array(size).fill(-1), counts = new Map<number, number>();
-    for (let index = 0; index < size; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step && people.of[at] >= 0) { who[index] = people.of[at]; where[index] = at; counts.set(who[index], (counts.get(who[index]) ?? 0) + 1); break; }
+    for (let index = 0; index < size; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step && people.of[at] >= 0) { who[index] = people.of[at]; where[index] = begun(index, at); counts.set(who[index], (counts.get(who[index]) ?? 0) + 1); break; }
     const busy = [...counts].filter(([, cases]) => cases >= FEWEST).sort(([, a], [, b]) => b - a).slice(0, 20).map(([person]) => person);
     if (busy.length < 2) continue;
     const bin = binsOf(people.names.length, busy), of = numbersOf(Int16Array, who, (person) => person < 0 ? -1 : bin[person]);
@@ -1308,7 +1312,7 @@ export function causeSentence(item: CombinedCause, names: readonly string[], dur
   if (comes) {
     const { step, again, cases, held, alone } = comes;
     // Round LM-C183: "where Hold B does “Reparation” do it more than once", not its name twice in a row.
-    return [{ b: shareOfCases(held, cases, true) }, " of the cases ", ...runs, `${also}${amongWords(item, names)} ${comes.after !== undefined ? `go on to ${twinWords(names, step, comes.twin)}` : again ? `do ${plain(runs).includes(`“${names[step]}”`) ? "it" : `“${names[step]}”`} more than once` : comesTo(names, comes)}${alone && comes.othersHeld ? `; ${onlyOne(item, names, [shareOfCases(alone[0].held, alone[0].cases), shareOfCases(alone[1].held, alone[1].cases)], (share, rest) => `${share} of the others ${rest}`)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
+    return [{ b: shareOfCases(held, cases, true) }, " of the cases ", ...runs, `${also}${amongWords(item, names)} ${comes.after !== undefined && !again ? `go on to ${twinWords(names, step, comes.twin)}` : again ? `do ${comes.after !== undefined || plain(runs).includes(`“${names[step]}”`) ? "it" : `“${names[step]}”`} more than once` : comesTo(names, comes)}${alone && comes.othersHeld ? `; ${onlyOne(item, names, [shareOfCases(alone[0].held, alone[0].cases), shareOfCases(alone[1].held, alone[1].cases)], (share, rest) => `${share} of the others ${rest}`)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
   }
   const { from, to, median, othersMedian, alone, mostly, same } = waits!;
   if (to !== null && from === null) {

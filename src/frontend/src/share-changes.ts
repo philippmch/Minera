@@ -52,6 +52,10 @@ export interface ShareChange {
   behind: Int32Array;
   /** Round LM-C104: how long the finished cases started from then on take on average that do it, and those that do not, where that is not the same. */
   takes?: readonly [number, number] | null;
+  /** Round LM-C266: the step both sides of `takes` come to, where the others that never got so far would have made up the difference. */
+  takesTo?: number;
+  /** Round LM-C266: what else changed with it, where (nearly) every case does it since then, or none does: no others are left to say whether that comes of it. */
+  along?: { deed: CaseDeed; shares: readonly [number, number] };
   /** Round LM-C105: which other change it comes from. */
   origins?: readonly ChangeOrigin[];
   /** Round LM-C115: of two steps that changed places, the one that moved. */
@@ -91,6 +95,10 @@ const SPLITS = 10, ERRORS_SINCE = 3;
 const ASKED_SINCE: ReadonlySet<CaseDeed["kind"]> = new Set(["through", "again", "ends", "target"]);
 /** Of a change in one part of the cases, how much of it there may be among the others for it to lie there alone, and the part of all the cases' change it must account for. */
 const ELSEWHERE = 0.25, MOST_OF_IT = 0.75;
+/** Round LM-C266: the part of the cases a step has at least, before and since, for it neither to have come nor to have gone with another. */
+const STILL_THERE = 0.02;
+/** And of the cases of either side, the part that must be left without the change told for them to say whether another comes of it. */
+const FEW_LEFT = 0.15;
 /** Cases that do it, on the side where more do. */
 const HOLDERS = 10;
 
@@ -246,6 +254,7 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
     // Whoever does what is told does whatever goes with it: another finding must hold for the other cases as well.
     // Round LM-C117: of the same deed it must hold outside the parts it was told of: a take-home assignment only engineers got,
     // and nobody gets any more, was told of the engineers, of those recommended by a colleague, and of all applicants.
+    let along: Candidate | null = null;
     const left: Candidate[] = [], tallies = new Map<LogPart | null, Tally>(), outside = new Map<LogPart | null, Tally>(), inside = best.part ? within.get(best.deed) ?? new Uint8Array(size) : null;
     if (best.part && inside) { for (const index of best.part.cases) inside[index] = 1; within.set(best.deed, inside); }
     // And that fewer of the copper orders are from the West is the same once more, read the other way.
@@ -260,10 +269,24 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
       let others = tallies.get(item.part);
       if (!others) tallies.set(item.part, others = yield* tallySlices(deeds, when, told, item.part?.cases ?? null));
       if (Math.min(sum(others.all, item.before), sum(others.all, item.after)) >= HOLDERS && change(others, item) >= 0.5 * Math.abs(item.gap)) left.push(item);
+      else if ([item.before, item.after].some((side) => sum(others!.all, side) < Math.max(HOLDERS, FEW_LEFT * sum(item.own.all, side))) && goesAlong(item, best, finding) && (!along || telling(item) > telling(along))) along = item;
     }
+    if (along && (yield* holds(along))) found[found.length - 1] = { ...found[found.length - 1], along: { deed: deeds.deeds[along.deed], shares: [shareOf(along.own, along.deed, along.before, along.gap < 0), shareOf(along.own, along.deed, along.after, along.gap < 0)] } };
     candidates = left;
   }
   return found;
+
+  /**
+   * Round LM-C266: a surgery sends no reminders since September, and 19% of the appointments are missed since then, 7% before. As no case has a
+   * reminder any more there is none to hold the others against, and nothing was said of the appointments. What came with the step, or went with it, is no news:
+   * fewer contracts are signed where fewer applications are approved. Told is what went the other way.
+   */
+  function goesAlong(item: Candidate, best: Candidate, { instead }: ShareChange): boolean {
+    const [own, main] = [deeds.deeds[item.deed], deeds.deeds[best.deed]];
+    if (main.kind !== "through" || own.kind !== "through" && own.kind !== "again" || own.step === main.step || instead?.step === own.step || Math.sign(item.gap) === Math.sign(best.gap) || item.part !== best.part || Math.abs(item.after[0] - best.after[0]) > 1) return false;
+    const since = shareOf(best.own, best.deed, best.after);
+    return (best.gap < 0 ? since : 1 - since) <= FEW_LEFT && Math.min(...[item.before, item.after].map((side) => shareOf(item.own, item.deed, side))) >= STILL_THERE;
+  }
 
   /** Whether a change is the cases' own, and not that the file was made before all of them were over (as-soon.ts). */
   function* holds({ deed, part, before, after, gap }: Candidate): Slices<boolean> {
@@ -705,11 +728,15 @@ export function* deedSlices(deed: CaseDeed, table: LogCases["table"]): Slices<Ui
 const TIMED = 20;
 /** Of how long the ones take, what the others take at most that went no way at all. */
 const HARDLY_ANY = 0.01;
+/** Round LM-C266: of the cases that do a step, the part that comes to the one after it, and of the others the part from which on they are as far. */
+const GOES_ON = 0.9, AS_FAR_ON = 0.75;
 /** Round LM-C104: the finding with what it comes to: of the cases started since then, how long those take that do it, and the others. */
 export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<LogCases, "table" | "running" | "later" | "goOn">, { periods, of, seconds, recent }: CasePeriods): Slices<ShareChange> {
   const { deed, group } = change;
   // How long a case takes that went no further is how far it came.
   if (deed.kind === "target" || deed.kind === "order" || deed.kind === "ends" || deed.kind === "next") return change;
+  // Round LM-C266: of a step given up those that still did it are the ones that began first: how long either took says nothing of it.
+  if (change.lastDone) return change;
   const count = [0, 0], sums = [0, 0], squares = [0, 0], doing = yield* deedSlices(deed, table);
   // Round LM-C137: which cases came is known of the last months too, how long they take is not.
   const started = periods.map(() => 0), still = periods.map(() => 0);
@@ -717,17 +744,48 @@ export function* shareTakesSlices(change: ShareChange, { table, running }: Pick<
   const unfinished = periods.map((_, at) => deed.kind === "of" && (still[at] >= UNFINISHED * Math.max(1, started[at]) || Boolean(recent?.[at])));
   // Round LM-C129: a step in another's place is held against the cases that went through that one before. Without it are now only those that never came so far.
   const replaced = change.replaces && change.instead ? yield* deedSlices({ kind: "through", step: change.instead.step }, table) : null;
+  // Round LM-C266: applicants' references are asked for since October, just before the offer: "those that do take 50 days longer: 59 days, 8.9 without it" was
+  // that all others had been turned down long before. Held against each other are those that come to the step after it, with earlier ones where hardly any is without it since then.
+  const beyond = deed.kind === "through" && !replaced && risen(change) ? yield* stepAfterSlices(deed.step, doing, table, running) : null;
+  const counts = (index: number) => !(running[index] === RUNNING || of[index] < 0 || !change.periods[of[index]].usable || unfinished[of[index]] || group && !group.holds(index) || Number.isNaN(seconds[index]));
+  let without = 0;
+  if (beyond) yield* inChunks(doing.length, (from, to) => { for (let index = from; index < to; index++) if (!doing[index] && beyond.comes[index] && of[index] >= change.at && counts(index)) without++; });
   yield* inChunks(doing.length, (from, to) => { for (let index = from; index < to; index++) {
-    if (replaced ? of[index] < 0 || (of[index] < change.at ? !replaced[index] : !doing[index]) : of[index] < change.at) continue;
-    if (running[index] === RUNNING || !change.periods[of[index]].usable || unfinished[of[index]] || group && !group.holds(index)) continue;
-    const side = (replaced ? of[index] >= change.at : doing[index]) ? 0 : 1, took = seconds[index];
-    if (Number.isNaN(took)) continue;
+    if (!counts(index)) continue;
+    const since = of[index] >= change.at;
+    if (replaced ? !since ? !replaced[index] : !doing[index] : beyond ? !beyond.comes[index] || !since && (doing[index] === 1 || without >= TIMED) : !since) continue;
+    const side = (replaced ? since : doing[index]) ? 0 : 1, took = seconds[index];
     count[side]++; sums[side] += took; squares[side] += took * took;
   } });
   const does = sums[0] / count[0], others = sums[1] / count[1];
   // Round LM-C261: "1.1 hours on average since then, 0 seconds without it": those without it stopped at their first step.
   const told = Math.min(...count) >= TIMED && Math.min(does, others) > HARDLY_ANY * Math.max(does, others) && Math.abs(does - others) >= Math.max(leastGap(table), 0.1 * Math.max(does, others)) && meansDiffer(sums[0], squares[0], count[0], sums[1], squares[1], count[1], ERRORS);
-  return told ? { ...change, takes: [does, others] } : change;
+  return told ? { ...change, takes: [does, others], ...(beyond ? { takesTo: beyond.step } : {}) } : change;
+}
+
+const risen = ({ cases, held }: ShareChange) => held[1] / cases[1] > held[0] / cases[0];
+
+/**
+ * Round LM-C266: the step (nearly) all cases that do `step` come to next, and which cases come to it; null where there is none, or the others mostly come as far
+ * as the step before it: a parcel that is lost takes 15 days longer than those that arrive, which are never refunded.
+ */
+function* stepAfterSlices(step: number, doing: Uint8Array, { names, offsets, steps }: LogCases["table"], running: LogCases["running"]): Slices<{ step: number; comes: Uint8Array } | null> {
+  const next = new Int32Array(names.length), prior = new Int32Array(names.length), most = (counts: Int32Array) => counts.reduce((best, cases, other) => cases > counts[best] ? other : best, 0);
+  yield* inChunks(doing.length, (from, to) => { for (let index = from; index < to; index++) if (doing[index]) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) {
+    if (at > offsets[index]) prior[steps[at - 1]]++;
+    if (at + 1 < offsets[index + 1] && steps[at + 1] !== step) next[steps[at + 1]]++;
+    break;
+  } });
+  const after = most(next), before = most(prior), comes = new Uint8Array(doing.length), cases = [0, 0], held = [0, 0];
+  if (!next[after] || !prior[before]) return null;
+  let far = 0;
+  yield* inChunks(doing.length, (from, to) => { for (let index = from; index < to; index++) {
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === after) { comes[index] = 1; break; }
+    if (running[index] === RUNNING) continue;
+    cases[1 - doing[index]]++; held[1 - doing[index]] += comes[index];
+    if (!doing[index]) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === before) { far++; break; }
+  } });
+  return held[0] >= GOES_ON * cases[0] && far < AS_FAR_ON * cases[1] ? { step: after, comes } : null;
 }
 
 /** "more than once", "3 times or more". */
@@ -776,7 +834,7 @@ export const originShares = (origins: readonly ChangeOrigin[], names: readonly s
 export const shareChangeSentence = (change: ShareChange, names: readonly string[], duration?: (seconds: number) => string): ComparisonText[] => inFull(shareChangeTold(change, names, duration));
 
 const orderDone = ({ step, then }: { step: number; then: number }, names: readonly string[]): string => `do ${quoted(step, names)} before ${quoted(then, names)}`;
-export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, origins, systems, limit, replaces, within, reach, stops, lastDone, after }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
+export function shareChangeTold({ deed, group, since, cases, held, others, instead, takes, takesTo, along, origins, systems, limit, replaces, within, reach, stops, lastDone, after }: ShareChange, names: readonly string[], duration?: (seconds: number) => string): Told {
   const share = (side: 0 | 1, from = { cases, held }) => shareText(from.held[side], from.cases[side]);
   // Round LM-C128: "Since May 2025 “Second approval” is for cases with Amount of 15,000 or more. Before, it was for those of 10,000 or more. 22% of all cases go through it since then, 48% before."
   if (limit && deed.kind === "through") return { why: [], head: [`Since ${limit.since} `, { b: `${limit.twin === undefined ? `${quoted(deed.step, names)} is` : `${quoted(deed.step, names)} and ${quoted(limit.twin, names)} are`} for cases with ${limit.key} ${limit.range}` }, limit.before === null ? `. ${held[0] ? "Hardly a" : "No"} case went through ${limit.twin === undefined ? "it" : "them"} before.` : `. Before, ${limit.twin === undefined ? "it was" : "they were"} for those ${limit.before}.`], rest: [` ${share(1)} of all cases go through ${limit.twin === undefined ? "it" : "them"} since then${limit.before === null ? "" : `, ${share(0)} before`}.`,
@@ -805,6 +863,7 @@ export function shareChangeTold({ deed, group, since, cases, held, others, inste
   if (systems) rest.push(` Since then systems do ${shareText(systems.shares[1], 1)} of ${quoted(systems.step, names)}, ${systems.shares[0] > 0 ? shareText(systems.shares[0], 1) : "none"} before.`);
   if (takes && duration && replaces && instead) take.push(" They take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average, ${duration(takes[1])} with ${quoted(instead.step, names)}.`);
   else if (takes && duration && deed.kind === "of") take.push(" These take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average since then, the rest of them ${duration(takes[1])}.`);
+  else if (takes && duration && takesTo !== undefined) take.push(" They take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, ` than the others that come to ${quoted(takesTo, names)}: ${duration(takes[0])} on average since then, the others ${duration(takes[1])}.`);
   else if (takes && duration) take.push(` Those ${instead && !replaces && (deed.kind === "through" || deed.kind === "ends" || deed.kind === "next") ? `with ${quoted(deed.step, names)}` : "that do"} take `, { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, `: ${duration(takes[0])} on average since then, ${duration(takes[1])} without it.`);
   const from = texts(origins?.length && originShares(origins, names));
   // Round LM-C191: "… 13% of the cases go through “Archive Repair”, 99% before. 64% go no further than “Test Repair”, under 1% before, and 20% no further than “Inform User”, under 1% before."
@@ -812,6 +871,8 @@ export function shareChangeTold({ deed, group, since, cases, held, others, inste
   far.push(...stop);
   // Round LM-C213: "“Archive Repair” was last done on 22 Jan 2026, 20:13, 1.5 days before the log ends."
   if (lastDone && deed.kind === "through") far.unshift(` ${quoted(deed.step, names)} was last done on ${lastDone.when}${duration ? `, ${duration(lastDone.before)} before the log ends` : ""}.`);
+  // Round LM-C266: "Since then 19% go through “Missed appointment”, 7% before."
+  if (along && (along.deed.kind === "through" || along.deed.kind === "again")) far.push(" Since then ", { b: `${shareText(along.shares[1], 1)} ${along.deed.kind === "through" ? `go through ${quoted(along.deed.step, names)}` : `do ${quoted(along.deed.step, names)} ${againWords(along.deed)}`}` }, `, ${shareText(along.shares[0], 1)} before.`);
   rest.push(...far, ...where, ...take, ...from);
   if (others) { const now = said(share(1, others), "none"), then = said(share(0, others), "none"); rest.push(` Of the other cases ${now} do, ${now === then ? "as" : then} before.`); }
   return { head: line, rest, why: [...far, ...where, ...(take.length ? take : from)] };

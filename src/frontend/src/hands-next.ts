@@ -248,21 +248,26 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
         if (count >= FEWEST && others.of >= FEWEST && wide(times / count, others.times / others.of) && sharesApart(times, count, others.times, others.of, errors)) likely.push({ doer, then, times, of: count, others });
       }
     }
-    const told = new Set(before.flatMap((item) => item.people.map(({ name }) => name))), known = new Set(before.map(({ then }) => then)), out: HandsNext[] = [];
+    // Round LM-C266: a lorry finds one container in six behind a locked gate, the others one in twenty-five: "“No access” is done again right away more often
+    // after HH-3 (20% of the times)" is what happens to it on its second try too, and hid how often it does.
+    const twice = (item: HandsNext, { doer, then }: Found) => item.step === then && item.then === then && !item.less && item.people.length === 1 && item.people[0].name === people!.names[Math.floor(doer / width)];
+    const told = new Set(before.flatMap((item) => item.people.map(({ name }) => name))), known = new Set(before.map(({ then }) => then)), out: HandsNext[] = [], again = new Set<HandsNext>();
     const rare = ({ doer, then }: Found) => { const all = deciders.get(doer % width * width + then)!; return all.reduce((sum, { times }) => sum + times, 0) <= 0.5 * all.reduce((sum, { of: count }) => sum + count, 0); };
     const usual = likely.filter(rare).sort((a, b) => (b.times / b.of - b.others.times / b.others.of) - (a.times / a.of - a.others.times / a.others.of) || b.of - a.of);
     for (const item of usual) {
       if (out.length === OWN_TOLD) break;
       const step = item.doer % width, name = people!.names[Math.floor(item.doer / width)];
-      if (told.has(name) || known.has(item.then)) continue;
+      const same = before.find((other) => twice(other, item)), others = before.filter((other) => other !== same);
+      if (same ? item.doer % width === item.then || out.some((other) => other.then === item.then) || others.some((other) => other.then === item.then || other.people.some((one) => one.name === name)) : told.has(name) || known.has(item.then)) continue;
       const among = new Set(deciders.get(step * width + item.then)!.map(({ doer }) => doer)), every = new Float64Array(width), ways = new Float64Array(width * width);
       const theirs: Walk = (visit) => taken((index, at, who, thens) => { if (among.has(who * width + at)) visit(index, at, who, thens); });
       every[step] = item.of + item.others.of; ways[step * width + item.then] = item.times + item.others.times;
       if (!(yield* onSameCases([item], theirs, (at) => every[at], ways)).length || comesAnyway(step, item.then)) continue;
       told.add(name); known.add(item.then);
+      if (same) again.add(same);
       out.push({ own: true, step, then: item.then, people: [{ name, times: item.times, of: item.of }], others: item.others });
     }
-    return [...before, ...out];
+    return [...before.filter((item) => !again.has(item)), ...out];
   }
 
   /** Whether most of the cases that go on from `step` to something else come to `then` later: which of the two is done first is no decision. */

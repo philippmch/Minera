@@ -40,6 +40,8 @@ const USUAL = 0.6;
 const HALF = 0.25, HALF_WIDE = { times: 2.5, apart: 0.2 };
 /** Cases that go on to a step for it to be asked about. */
 const HOLDERS = 20;
+/** Round LM-C266: steps left out together at most, and the part of the cases without a step that had the one before it, or both were left out. */
+const TOGETHER = 3, WITHOUT_BOTH = 0.5;
 /** What the others go on to half of the time comes anyway. */
 const COMES_ANYWAY = 0.5;
 /** Of the cases without a step, the share that did some other step there instead, which hardly any of the others do. */
@@ -63,6 +65,8 @@ const TOO_SOON = 0.8;
 const SOME = 0.75, LAID_OUT = 0.01;
 /** Round LM-C264: so it is where most of those with it go on and hardly any of the others: only a deposit that was paid is given back. A step after which most go on to another is the way there. And from what part on it is news that cases are given up after a step, though no others are. */
 const MOST_GO = 0.5, HARDLY = 0.03, SOMETIMES = 0.1;
+/** Round LM-C266: how often, beside those with a step, the others must come to what mostly follows on it. */
+const AS_THEM = 0.5;
 /** A case that somebody gave up. Not one that was refused: that follows on a review as much as an approval does. */
 const GIVEN_UP = /cancel|withdr[ae]w|abandon|abort|storn|abgebrochen|abgesagt|zurückgezogen|annul|ingetrokken|anulow|desist/i;
 
@@ -104,11 +108,12 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
   const found: Found[] = [];
   let looked = 0;
   for (let step = 0; step < width; step++) {
-    const from = most(prior, step), to = most(next, step);
-    if (from < 0 || to < 0 || from === to) continue;
+    const prev = most(prior, step), to = most(next, step);
+    if (prev < 0 || to < 0 || prev === to) continue;
     const had = earlier[step * width + to], lacking = reached[to] - had;
     // Done after the next step instead, it is not left out.
     if (lacking < FEWEST || had < HALF * reached[to] || earlier[to * width + step] >= 0.5 * lacking) continue;
+    const from = yield* sharedBefore(step, prev, to, lacking);
     // The cases on this way, whether each came without the step, and where it came to the next one.
     const along: number[] = [], skipped: number[] = [], arrived: number[] = [], between = [new Int32Array(width), new Int32Array(width)], mark = new Int32Array(width).fill(-1);
     yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) {
@@ -169,6 +174,28 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
   const whose = new Map<Found, SkippedStep["mostly"]>();
   for (const item of told) if (!item.extra) whose.set(item, (yield* mostlyOf(item)) ?? mostlyBy(item));
   return told.map((all) => { const { weight: _, along: _along, skipped: _skipped, did: _did, ...item } = all, mostly = whose.get(all), twin = firstTwin(table, item.then); return { ...item, ...(twin === undefined || twin === item.to || twin === item.step ? {} : { twin }), ...(mostly ? { mostly } : {}) }; });
+
+  /**
+   * Round LM-C266: the step before one that those without it did as well: whoever sends no proof has none approved either, and of the jobs with an approved
+   * proof and those without all had been checked before. So 29% complaints about the ones and 5% about the others were held against each other nowhere.
+   */
+  function* sharedBefore(step: number, before: number, to: number, lacking: number): Slices<number> {
+    let from = before;
+    for (let tries = 0; tries < TOGETHER; tries++) {
+      let came = 0;
+      yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) {
+        if (!asked(index)) continue;
+        let there = false, at = offsets[index];
+        for (; at < offsets[index + 1] && steps[at] !== to && steps[at] !== step; at++) there ||= steps[at] === from;
+        if (there && at < offsets[index + 1] && steps[at] === to) came++;
+      } });
+      if (came >= WITHOUT_BOTH * lacking) return from;
+      const earlierOne = most(prior, from);
+      if (earlierOne < 0 || earlierOne === step || earlierOne === to) return before;
+      from = earlierOne;
+    }
+    return before;
+  }
 
   /** Round LM-C263: the step of those that follow on `step` that cases come to more often without it. */
   function* branchAt(step: number): Slices<Found | undefined> {
@@ -246,6 +273,15 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
     const along = cases.all(), went = onward.all(), arrive = arrived.all(), leave = left.all();
     // Round PJ: where a case first does a step, on the side of `to` asked for (-1: not there). Looked up for the few steps that may be told, not kept for all events.
     const placeOf = (place: number, step: number, later: boolean) => { for (let at = offsets[along[place]]; at < leave[place]; at++) if (steps[at] === step) return at > arrive[place] === later ? at : -1; return -1; };
+    /** Whether the cases without the step go on to what mostly follows on it as well. */
+    const elsewhereAlike = (key: number) => {
+      const step = key % width, later = key >= width, follows = new Int32Array(width), did = new Uint8Array(along.length);
+      let own = 0, others = 0, rest = 0, onOwn = 0;
+      along.forEach((index, place) => { const at = placeOf(place, step, later); if (at < 0) return; did[place] = 1; for (let next = at + 1; next < offsets[index + 1]; next++) if (steps[next] !== step && steps[next] !== then) { follows[steps[next]]++; break; } });
+      const usual = follows.reduce((best, cases, other) => cases > follows[best] ? other : best, 0);
+      along.forEach((index, place) => { let comes = 0; for (let at = arrive[place]; at < offsets[index + 1]; at++) if (steps[at] === usual) { comes = 1; break; } if (did[place]) { own++; onOwn += comes; } else { rest++; others += comes; } });
+      return follows[usual] > 0 && others / rest >= AS_THEM * onOwn / own;
+    };
     const all = went.reduce((sum, own) => sum + own, 0), out: Found[] = [];
     for (let key = 0; key < 2 * width; key++) {
       const step = key % width, after = key >= width, own = had[key], rest = along.length - own, others = all - held[key];
@@ -254,6 +290,8 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
       // Round LM-C264: all orders that customers cancel were on back-order. That a case is given up only after a step is laid out in no process.
       const givenUp = GIVEN_UP.test(names[then]) && held[key] >= SOMETIMES * own;
       if (!givenUp && others < Math.max(2, LAID_OUT * rest) || others > COMES_ANYWAY * rest || !wide(held[key] / own, others / rest) || held[key] >= MOST_GO * own && (after || others <= HARDLY * rest)) continue;
+      // Round LM-C266: only who is made an offer withdraws after it, and the others were turned down before: such a step is the way on, not something that happened to some.
+      if (givenUp && others < Math.max(2, LAID_OUT * rest) && !elsewhereAlike(key)) continue;
       if (after) {
         // A visit that was cancelled soon had no time for the step, nor for what comes later: only cases that went on as long are asked.
         const when = numberList();
