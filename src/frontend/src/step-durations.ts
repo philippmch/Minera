@@ -233,7 +233,9 @@ const WRITTEN_DOWN = /^(?:stored|(?:record[ _-]?)?(?:ingest(?:ed|ion)|insert(?:e
  */
 export function sampleEndColumn(names: readonly string[], rows: readonly string[][], start: string | undefined, caseColumn?: string): string | null {
   if (start === undefined) return null;
-  return names.find((name) => name !== start && !WRITTEN_DOWN.test(name.trim()) && name !== caseColumn && sampleStartColumn(names, rows, name, caseColumn) === start) ?? null;
+  // Round LM-C244: nor does a call end when it is answered, where a column says how long it lasted.
+  const lasted = names.some((name) => /^(?:(?:call|talk)[ _-]?)?duration(?:\W|$)/i.test(name.trim()));
+  return names.find((name) => name !== start && !WRITTEN_DOWN.test(name.trim()) && !(lasted && /^(?:answer|connect)(?:ed)?[ _-]?(?:time|at)?$/i.test(name.trim())) && name !== caseColumn && sampleStartColumn(names, rows, name, caseColumn) === start) ?? null;
 }
 
 /**

@@ -19,7 +19,7 @@ import type { DurationBucket } from "./timing-overview";
 import { numberFormat } from "./types";
 import { workLabel, workTicks, type WorkOverTime } from "./work-over-time";
 
-export interface ReportPicture { svg: string; width: number; height: number; alt: string; }
+export interface ReportPicture { svg: string; width: number; height: number; alt: string; /** Drawn on nothing, for a slide or page of another colour (round LM-C244). */ clear?: boolean; }
 
 export const REPORT_FONT = `"Familjen Grotesk", "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
 const INK = "#201d18", SOFT = "#6b655b", COPPER = "#b04a1e", LINE = "#d9d4c8", PALE = "#fbf9f4", STEP = "#c98a63", EARLY = "#3f7d4f", GO_ON = "#e6c5b7";
@@ -44,9 +44,15 @@ export function mapPicture(layout: GraphLayout, boxes?: readonly string[], what 
     + text(node.x, figureY(node), boxes?.[node.id] ?? numberFormat.format(node.count), `text-anchor="middle" font-size="10.5" fill="${SOFT}"`));
   // The figures last, with a pale edge so a path crossing one does not strike it through.
   const spots = layout.showLabels ? placeMapLabels(layout, layout.edges, (key) => figures.get(key) ?? null) : null;
-  if (spots) for (const edge of edges) parts.push(text(spots.get(edge.key)?.x ?? edge.label.x, (spots.get(edge.key)?.y ?? edge.label.y) + 3.5, numberFormat.format(edge.count), `font-size="10" fill="${INK}" stroke="#fff" stroke-width="3" paint-order="stroke"`));
+  // Round LM-C244: a figure beside the outermost path, such as that of a step repeated at once, was cut off at the picture's edge.
+  let right = fit.x + fit.w;
+  if (spots) for (const edge of edges) {
+    const { x, y } = spots.get(edge.key) ?? edge.label, words = numberFormat.format(edge.count);
+    right = Math.max(right, x + words.length * 6.2 + 3);
+    parts.push(text(x, y + 3.5, words, `font-size="10" fill="${INK}" stroke="#fff" stroke-width="3" paint-order="stroke"`));
+  }
   const names = layout.nodes.map((node) => oneLine(node.name));
-  return picture(fit.w, fit.h, `Process map with ${numberFormat.format(names.length)} ${what}: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`, parts.join(""), `${at(fit.x)} ${at(fit.y)} ${at(fit.w)} ${at(fit.h)}`);
+  return picture(right - fit.x, fit.h, `Process map with ${numberFormat.format(names.length)} ${what}: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`, parts.join(""), `${at(fit.x)} ${at(fit.y)} ${at(right - fit.x)} ${at(fit.h)}`);
 }
 
 /** Cases per band of duration, a bar each. */
@@ -208,7 +214,7 @@ export async function pictureBytes(source: ReportPicture): Promise<Uint8Array<Ar
     canvas.width = Math.max(1, Math.round(source.width * scale)); canvas.height = Math.max(1, Math.round(source.height * scale));
     const context = canvas.getContext("2d");
     if (!context) throw new Error("the browser could not draw one of the pictures");
-    context.fillStyle = "#fff"; context.fillRect(0, 0, canvas.width, canvas.height);
+    if (!source.clear) { context.fillStyle = "#fff"; context.fillRect(0, 0, canvas.width, canvas.height); }
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob) throw new Error("the browser could not draw one of the pictures");

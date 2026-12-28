@@ -8,6 +8,7 @@ import { attribute, child, localName, nodesOf, openOffice, parseXml, partXml, re
 import type { ReportPicture } from "./report-pictures";
 import { xmlEscape, zipBlob } from "./sheet-export";
 import { letterWidth } from "./slide-design";
+import { documentColours, inColours } from "./template-colours";
 import { withUnits } from "./unit-words";
 
 export const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -162,7 +163,7 @@ async function inTemplate(template: OfficeFile, report: Report, draw: (picture: 
   /** What a style says, or those it is based on. */
   const said = <T>(id: string | undefined, of: (style: XmlNode) => T | undefined): T | undefined => { for (let at = id, steps = 0; at && steps < 20; steps++) { const style = byId.get(at), own = style && of(style); if (own !== undefined) return own; at = value(style ?? null, "basedOn"); } return undefined; };
   const defaults = child(styles, "docDefaults", "pPrDefault"), after = said(normal && attribute(normal, "styleId"), (style) => attribute(child(style, "pPr", "spacing"), "after")) ?? attribute(child(defaults, "pPr", "spacing"), "after");
-  const theme = partOf("theme"), fonts = child(normal ?? null, "rPr", "rFonts") ?? child(styles, "docDefaults", "rPrDefault", "rPr", "rFonts"), font = attribute(fonts, "ascii") ?? (theme ? attribute(child(await partXml(template, theme), "themeElements", "fontScheme", "minorFont", "latin"), "typeface") : undefined) ?? "";
+  const theme = partOf("theme"), look = theme ? await partXml(template, theme) : null, fonts = child(normal ?? null, "rPr", "rFonts") ?? child(styles, "docDefaults", "rPrDefault", "rPr", "rFonts"), font = attribute(fonts, "ascii") ?? attribute(child(look, "themeElements", "fontScheme", "minorFont", "latin"), "typeface") ?? "";
   add("styles", XML_HEAD + writeXml(styles));
 
   // A list's bullets are those of the template's "List Bullet"; where it has none, ours are added to its lists.
@@ -185,7 +186,8 @@ async function inTemplate(template: OfficeFile, report: Report, draw: (picture: 
   }
 
   const { body, pictures } = reportBody(report, { width, tallest: Math.max(3_000, Math.min(12_200, height - 1_800)), own: true, letter: letterWidth(font), bullets, between: Number(after ?? 0) < 60 ? 120 : undefined, styles: { title: ids.Title, heading1: ids.Heading1, heading2: ids.Heading2, bullet: ids.ListBullet } });
-  for (const [index, picture] of pictures.entries()) { const part = `word/media/reportPicture${index + 1}.png`; fresh.set(part, { data: await draw(picture), type: "image/png", relations: [] }); kept.push({ id: `picture${index + 1}`, type: `${OFFICE}/image`, target: part, external: false }); }
+  const colours = documentColours(look, letterWidth(font) <= 1.1 ? font : "");
+  for (const [index, picture] of pictures.entries()) { const part = `word/media/reportPicture${index + 1}.png`; fresh.set(part, { data: await draw(inColours(picture, colours)), type: "image/png", relations: [] }); kept.push({ id: `picture${index + 1}`, type: `${OFFICE}/image`, target: part, external: false }); }
   // The document's own spaces, for what its page says, and those the report is written with.
   const spaces = [...WORD_SPACES.matchAll(/(xmlns:\w+)="[^"]*"/g)].filter(([, name]) => attribute(document, name) === undefined).map(([own]) => ` ${own}`).join("");
   fresh.set(template.main, { data: `${XML_HEAD}<${document.name}${document.attributes.trimEnd()}${spaces}><w:body>${body}${writeXml(section)}</w:body></${document.name}>`, relations: kept });

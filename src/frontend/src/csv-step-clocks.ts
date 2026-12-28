@@ -8,7 +8,7 @@
 // here, under the step's name, which is then read as a milestone like any other.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { fileRewrittenInPieces, looksLikeDateOnly, looksLikeTimeOfDay } from "./csv-date-time";
-import { clockMilestones } from "./csv-milestones";
+import { clockMilestones, milestoneColumns } from "./csv-milestones";
 
 const DAY_WORD = /(?:^|[\s_-])(?:date|datum|day|tag|fecha|data)(?=$|[\s_-])/iu, CLOCK_WORD = /(?:^|[\s_-])(?:time|zeit|uhrzeit|clock|hora|heure|tijd|ora)(?=$|[\s_-])/iu;
 /** The start and the end of one step, or two views of it, are read together elsewhere. */
@@ -17,6 +17,22 @@ const stemOf = (name: string, word: RegExp) => word.test(name) ? name.replace(wo
 const midnight = (value: string) => value.replace(/[ T]00:00(?::00(?:\.0+)?)?$/, "");
 
 export interface StepClock { name: string; day: number; clock: number }
+
+/** What each row is of: "Reservation ID" beside "Date" and "Time", which are when it is for. */
+const ROW_OF = /^(?:.*[\s_-])?(reservation|booking|appointment|visit|event|session|class|lesson|delivery|inspection|viewing|interview|meeting|termin|buchung|reservierung)[\s_-]*(?:id|no|nr|number|ref|reference|code|key|#)?\.?$/i;
+/**
+ * Round LM-C244: a restaurant's or a clinic's list (SevenRooms) has the day and the time of the visit apart and the other moments whole ("Created",
+ * "Seated Time", "Left Time"). It opened with one step a case, as the first two were taken for the time of the row.
+ */
+function ownClock(names: readonly string[], rows: readonly (readonly string[])[], cells: (at: number) => string[]): StepClock | null {
+  const day = names.findIndex((name) => /^(?:date|datum|fecha|data)$/i.test(name.trim())), clock = names.findIndex((name) => /^(?:time|zeit|uhrzeit|hora|heure|tijd|ora)$/i.test(name.trim()));
+  const whole = (at: number) => { const values = cells(at); return values.length >= rows.length * 0.2 && values.filter((value) => /\d[-./]\d.*\d:\d\d/.test(value)).length >= values.length * 0.95; };
+  if (day < 0 || clock < 0 || rows.length < 10 || cells(day).length < rows.length || cells(clock).length < rows.length || !cells(clock).every(looksLikeTimeOfDay) || !cells(day).every((value) => looksLikeDateOnly(midnight(value))) || names.filter((_, at) => whole(at)).length < 2) return null;
+  const of = names.flatMap((name, at) => { const word = ROW_OF.exec(name.trim())?.[1]; return word && new Set(cells(at)).size === rows.length ? [word] : []; })[0], name = of && `${of.charAt(0).toUpperCase()}${of.slice(1)} time`;
+  if (!name || names.includes(name)) return null;
+  const sheet = milestoneColumns(names.map((own, at) => at === day ? name : own), rows.map((row) => row.map((value, at) => at === day ? `${midnight(value.trim())} ${(row[clock] ?? "").trim()}` : at === clock ? "" : value)));
+  return sheet?.caseColumn && sheet.dates.some((date) => date.name === name && date.step) && sheet.dates.filter((date) => date.step).length >= 3 ? { name, day, clock } : null;
+}
 
 /** The steps with a day and a time of day in a column each; empty where fewer than two have them. */
 export function stepClocks(names: readonly string[], rows: readonly (readonly string[])[]): StepClock[] {
@@ -31,6 +47,7 @@ export function stepClocks(names: readonly string[], rows: readonly (readonly st
     if (day < 0 || found.some((pair) => pair.day === day) || !all(clock, looksLikeTimeOfDay) || !all(day, (value) => looksLikeDateOnly(midnight(value)))) return;
     found.push({ name: stem, day, clock });
   });
+  if (!found.length) { const own = ownClock(names, rows, cells); return own ? [own] : []; }
   if (found.length < 2 || !found.every(({ name }, at) => !names.some((other, own) => own !== found[at].day && other.trim().toLowerCase() === name.toLowerCase()))) return [];
   // Round LM-C242: a restaurant's reservations (OpenTable) have "Visit Date", "Visit Time", "Created Date" and "Created Time", and "Seated Time" and
   // "Done Time" on the day of the visit. Joined, the pairs left these without a day; the sheet is read whole, each time on its day.
@@ -64,6 +81,7 @@ export async function fileWithStepClocks(file: File, sample: string, truncated: 
 export function stepClocksText(file: File | null | undefined): string {
   const names = file && read.get(file);
   if (!names) return "";
+  if (names.length === 1) return `The date and the time of day of each row stand in two columns; they are read as one, “${names[0]}”.`;
   const shown = names.slice(0, 4).map((name) => `“${name}”`), rest = names.length - shown.length, list = [...shown, ...(rest ? [`${rest} more`] : [])];
   return `The day and the time of day of ${list.slice(0, -1).join(", ")} and ${list[list.length - 1]} stand in two columns each; they are read as one.`;
 }

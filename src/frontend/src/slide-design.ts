@@ -1,7 +1,8 @@
 // Round LM-C243: what a PowerPoint template says of its slides: how large they are, which layouts open a presentation
 // and hold a slide with a title, and where on them there is room (see office-template.ts and report-pptx.ts).
 
-import { attribute, child, nodesOf, partXml, relationKind, relationOf, relationsOf, textOf, within, writeXml, type OfficeFile, type XmlNode } from "./office-template";
+import { attribute, child, nodesOf, partXml, relationKind, relationOf, relationsOf, textOf, within, writeXml, type OfficeFile, type XmlNode, parseXml } from "./office-template";
+import { backdropOf, colourOf, namedBy, pictureColours, themeColours, type ColourNames, type PictureColours } from "./template-colours";
 
 /** Points. */
 export interface Place { x: number; y: number; width: number; height: number; }
@@ -26,6 +27,8 @@ export interface SlideDesign {
   letter: number; titleLetter: number;
   /** The colour of a slide's text, as the template writes it; null: that of all text ("tx1"). */
   ink: string | null;
+  /** Those of the pictures (round LM-C244). */
+  colours: PictureColours;
 }
 
 const EMU = 12_700;
@@ -62,7 +65,7 @@ const TITLE_ONLY = /title only|nur titel|titre seul|(?:solo|só|somente|sólo) t
 /** What stands in a footer that nobody has written. */
 const NO_FOOTER = /^<.*>$|^[‹«]|footer|fu(?:ß|ss)zeile|pied de page|pie de p[aá]gina|pi[eè] di pagina|voettekst|rodap[eé]/i;
 
-interface Layout { part: string; type: string; name: string; holders: Holder[]; master: { holders: Holder[]; titleSize: number; color: string | null }; fonts: { title: string; text: string }; }
+interface Layout { part: string; type: string; name: string; holders: Holder[]; master: { holders: Holder[]; titleSize: number; color: string | null }; fonts: { title: string; text: string }; theme: Map<string, string>; names: ColourNames; /** Behind its slides; null: a picture. */ paper: string | null; }
 
 /** Reads the layouts, or says why slides cannot be made from the file. */
 export async function slideDesign(file: OfficeFile): Promise<SlideDesign> {
@@ -72,13 +75,13 @@ export async function slideDesign(file: OfficeFile): Promise<SlideDesign> {
     const at = relations.find((relation) => relation.id === id)?.target;
     if (!at || !file.parts.has(at)) continue;
     const master = await partXml(file, at), own = await relationsOf(file, at), theme = own.find((relation) => relationKind(relation) === "theme")?.target;
-    const fonts = theme && file.parts.has(theme) ? child(await partXml(file, theme), "themeElements", "fontScheme") : null, font = (kind: string) => attribute(child(fonts, kind, "latin"), "typeface") ?? "";
+    const look = theme && file.parts.has(theme) ? await partXml(file, theme) : null, colours = themeColours(look), fonts = child(look, "themeElements", "fontScheme"), font = (kind: string) => attribute(child(fonts, kind, "latin"), "typeface") ?? "";
     const known = { holders: holders(master), titleSize: sizeOf(child(master, "txStyles", "titleStyle")) ?? 44, color: colorOf(child(master, "txStyles", "bodyStyle")) };
     for (const listed of nodesOf(child(master, "sldLayoutIdLst")).map(relationOf)) {
       const part = own.find((relation) => relation.id === listed)?.target;
       if (!part || !file.parts.has(part)) continue;
-      const layout = await partXml(file, part);
-      layouts.push({ part, type: attribute(layout, "type") ?? "", name: attribute(child(layout, "cSld"), "name") ?? "", holders: holders(layout), master: known, fonts: { title: font("majorFont"), text: font("minorFont") } });
+      const layout = await partXml(file, part), names = namedBy(child(layout, "clrMapOvr", "overrideClrMapping") ?? child(master, "clrMap")), paper = backdropOf(layout, colours, names);
+      layouts.push({ part, type: attribute(layout, "type") ?? "", name: attribute(child(layout, "cSld"), "name") ?? "", holders: holders(layout), master: known, fonts: { title: font("majorFont"), text: font("minorFont") }, theme: colours, names, paper: paper === undefined ? backdropOf(master, colours, names) ?? null : paper });
     }
   }
   const inherited = ({ master }: Layout, { type }: Holder) => master.holders.find((own) => own.type === (FROM_MASTER[type] ?? "body"));
@@ -119,10 +122,12 @@ export async function slideDesign(file: OfficeFile): Promise<SlideDesign> {
     .filter(({ holder, place }) => holder.place && place.width >= 0.25 * width && (!firstTitle || holder.type === "subTitle" || place.y >= firstTitle.y))
     .sort((a, b) => Number(b.holder.type === "subTitle") - Number(a.holder.type === "subTitle") || b.place.width * b.place.height - a.place.width * a.place.height)[0];
   const number = section.layout.holders.find(({ type }) => type === "sldNum"), footer = section.layout.holders.find(({ type, words }) => type === "ftr" && words && !NO_FOOTER.test(words));
+  const { fonts, theme, names, paper } = section.layout, written = section.layout.holders.find(({ type, color }) => (type === "body" || type === "obj") && color)?.color ?? section.layout.master.holders.find(({ type, color }) => type === "body" && color)?.color ?? section.layout.master.color;
   return {
     width, height, opening: opening.part, section: section.layout.part, openingTitle: titleOf(opening)!.type as "title" | "ctrTitle", openingRoom: room(opening), under: under ? { holder: holderOf(under.holder), place: under.place } : null,
     sectionRoom: room(section.layout), area: section.area, number: number ? holderOf(number) : null, footer: footer ? { holder: holderOf(footer), words: footer.words } : null,
-    letter: letterWidth(section.layout.fonts.text), titleLetter: letterWidth(section.layout.fonts.title),
-    ink: section.layout.holders.find(({ type, color }) => (type === "body" || type === "obj") && color)?.color ?? section.layout.master.holders.find(({ type, color }) => type === "body" && color)?.color ?? section.layout.master.color,
+    letter: letterWidth(fonts.text), titleLetter: letterWidth(fonts.title),
+    ink: written,
+    colours: pictureColours(theme, { paper, ink: colourOf(written ? parseXml(written) : parseXml(`<a:schemeClr val="tx1"/>`), theme, names), font: letterWidth(fonts.text) <= 1.1 ? fonts.text : "" }),
   };
 }

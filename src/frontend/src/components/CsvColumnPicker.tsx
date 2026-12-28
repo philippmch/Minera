@@ -2,6 +2,7 @@ import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import {MINE_AHEAD_FROM, type MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
+import {callTime, callWentTo, pieceBeside} from "../csv-call-legs";
 import {itemBeside} from "../csv-shifts-and-prospects";
 import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
@@ -172,8 +173,12 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   // Round LM-C82: ids Excel shortened look alike, so the status was taken for the case and the ids for the steps.
   if (picked.activityColumn && picked.caseColumn && !named.caseColumn && shortenedIds(names, rows).some(({column}) => column === picked.activityColumn)) [picked.caseColumn, picked.activityColumn] = [picked.activityColumn, picked.caseColumn];
   // Round LM-C242: nor is a project the case where the log says which to-do of it each step was done to.
-  picked.caseColumn = itemBeside(names, rows, picked.caseColumn, picked.activityColumn) ?? picked.caseColumn;
+  // Round LM-C244: nor an order of ten pieces where each of them has its own way through the line.
+  picked.caseColumn = itemBeside(names, rows, picked.caseColumn, picked.activityColumn) ?? pieceBeside(names, rows, picked.caseColumn) ?? picked.caseColumn;
   if (picked.caseColumn === undefined) delete picked.caseColumn;
+  // Round LM-C244: the legs of a call go by where it went, not by "Answered" or their number.
+  const went = callWentTo(names, rows, picked.caseColumn, picked.activityColumn);
+  if (went) { picked.activityColumn = went.place; if (went.agent && picked.resourceColumn === undefined || picked.resourceColumn === went.place) picked.resourceColumn = went.agent; }
   // Round LM-C117: whom a request is about ("Employee") gives way to who did its steps ("Action By").
   picked.resourceColumn = doerBeside(names, rows, picked) ?? picked.resourceColumn ?? nameBeside(names, rows, picked) ?? machineBeside(names, rows, picked) ?? undefined;
   // Round LM-C210: nor is it the customer a case is of.
@@ -191,6 +196,8 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   const until = picked.timestampColumn === undefined || picked.timestampColumn === COMBINED_TIMESTAMP || milestoneColumns(names, rows)?.caseColumn ? null : sampleEndColumn(names, rows, picked.timestampColumn, picked.caseColumn);
   // Round LM-C140: nor is a booking's "Check-In" the end of what was recorded as "Created At": it stays the same through each case.
   if (until !== null && !(caseAt >= 0 && caseLevelDate(rows, caseAt, names.indexOf(until))) && !plannedColumnName(until) && !Object.values(picked).includes(until) && 2 * rows.filter(row => (row[names.indexOf(until)] ?? "").trim() !== "").length >= rows.length) picked.timestampColumn = until;
+  // Round LM-C244: nor is a call over when it is answered.
+  picked.timestampColumn = callTime(names, rows, picked.timestampColumn) ?? picked.timestampColumn;
   // Round LM-C148: of two columns of one name ("status" and "status (2)" of a query over orders and their history) the one that changes within the cases tells their steps.
   if (picked.caseColumn) for (const role of ["activityColumn", "timestampColumn", "resourceColumn"] as const) picked[role] &&= twinWithinCases(names, rows, picked[role]!, names.indexOf(picked.caseColumn));
   // Round LM-C71: app analytics (Amplitude's "user_id" beside "device_id" and "session_id"): the user is the case, not who did it.

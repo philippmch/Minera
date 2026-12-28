@@ -518,7 +518,8 @@ bool same_cell(const std::optional<EventAttribute>& left, const std::optional<Ev
   return left.has_value() == right.has_value() && (!left || same_cell(*left, *right));
 }
 
-bool same_event(const Event& left, const Event& right) {
+// Everything of two events but their attributes.
+bool same_event_itself(const Event& left, const Event& right) {
   return left.case_id == right.case_id && left.activity == right.activity &&
          left.timestamp == right.timestamp && left.resource == right.resource &&
          left.input_order == right.input_order && left.lifecycle == right.lifecycle &&
@@ -535,8 +536,29 @@ bool same_event(const Event& left, const Event& right) {
          same_cell(left.resource_attribute, right.resource_attribute) &&
          same_cell(left.lifecycle_attribute, right.lifecycle_attribute) &&
          left.first_class_source_positions == right.first_class_source_positions &&
-         left.case_row_attributes == right.case_row_attributes &&
-         same_cells(left.attributes, right.attributes);
+         left.case_row_attributes == right.case_row_attributes;
+}
+
+bool same_event(const Event& left, const Event& right) {
+  return same_event_itself(left, right) && same_cells(left.attributes, right.attributes);
+}
+
+// Round LM-C244: whether an event is its source with attributes added behind
+// its own, of names nothing else of it has (columns of the reader's own for
+// each step).
+bool same_event_and_more(const Event& left, const Event& right) {
+  const AttributeView cells = left.attributes, source = right.attributes;
+  if (cells.size() <= source.size()) return false;
+  for (std::size_t index = 0; index < source.size(); ++index)
+    if (!same_cell(cells[index], source[index])) return false;
+  for (std::size_t added = source.size(); added < cells.size(); ++added) {
+    const auto& key = cells[added].key;
+    if (key.str().starts_with("case:") || key == left.case_id_source_key || key == left.activity_source_key ||
+        key == left.timestamp_source_key || key == left.resource_source_key || key == left.lifecycle_source_key) return false;
+    for (std::size_t index = 0; index < added; ++index)
+      if (cells[index].key == key) return false;
+  }
+  return same_event_itself(left, right);
 }
 
 bool same_case(const Trace& left, const Trace& right) {
@@ -583,6 +605,118 @@ struct ChangedEvents {
   // case alone, all in the same cells: one of them is converted.
   std::optional<std::size_t> pattern;
   std::vector<ProjectedOccurrence*> alike;
+  // Round LM-C244: the events that differ by attributes added to each of them,
+  // of the same names in the same order. The first is converted; where its
+  // cells came out as the attributes themselves, so do those of the others.
+  struct Added {
+    std::size_t first;      // in `events`
+    std::size_t from;       // where the added attributes of the first begin
+    std::vector<std::pair<ProjectedOccurrence*, std::pair<const Event*, const Event*>>> others;
+  };
+  std::vector<Added> added;
+  // The names and kinds of such attributes that came out as they are in a case
+  // like its source's, and the order their cells are listed in: kept from case
+  // to case, so that a million events do not convert one of each case.
+  struct Plain {
+    std::vector<std::pair<CompactString, AttributeKind>> attributes;
+    std::vector<std::size_t> order;
+  };
+  std::vector<Plain> plain;
+  // How many attributes the compared case has beyond its source's.
+  std::size_t of_case = 0;
+
+  static bool named_like(const AttributeView& cells, const CompactString& key) {
+    for (std::size_t index = 0; index < cells.size(); ++index)
+      if (cells[index].key == key) return true;
+    return false;
+  }
+
+  // Lists an event with such attributes: behind the first of its kind, or as one.
+  void add(const Event& before, const Event& after, ProjectedOccurrence& occurrence) {
+    const AttributeView cells = after.attributes;
+    const std::size_t from = before.attributes.size(), more = cells.size() - from;
+    if (of_case == 0)
+      for (const auto& known : plain) {
+        if (known.attributes.size() != more) continue;
+        bool same = true;
+        for (std::size_t index = 0; same && index < more; ++index) {
+          const auto& cell = cells[from + index];
+          same = known.attributes[index].first == cell.key && known.attributes[index].second == cell.kind && plainly_written(cell) &&
+                 !named_like(source->attributes, cell.key) && !named_like(source->properties, cell.key);
+        }
+        if (!same) continue;
+        occurrence.changes.reserve(more);
+        for (const auto index : known.order) occurrence.changes.emplace_back(cells[from + index].key, EventTable::Row::value_type(cells[from + index]));
+        return;
+      }
+    for (auto& kind : added) {
+      const AttributeView own = events[kind.first].second->attributes;
+      if (own.size() - kind.from != more) continue;
+      bool alike_names = true;
+      for (std::size_t index = 0; alike_names && index < more; ++index)
+        alike_names = own[kind.from + index].key == cells[from + index].key && own[kind.from + index].kind == cells[from + index].kind &&
+                      plainly_written(own[kind.from + index]) && plainly_written(cells[from + index]);
+      if (!alike_names) continue;
+      kind.others.push_back({&occurrence, {&before, &after}});
+      return;
+    }
+    added.push_back({events.size(), from, {}});
+    events.emplace_back(&before, &after);
+    occurrences.push_back(&occurrence);
+  }
+
+  static bool plainly_written(const EventAttribute& cell) {
+    return !cell.is_null && cell.children.empty() && cell.first_class_role == FirstClassAttributeRole::kNone;
+  }
+
+  // Gives the others of each kind their cells; false: one of them needs converting.
+  bool shared_cells() {
+    std::vector<std::pair<ProjectedOccurrence*, std::pair<const Event*, const Event*>>> rest;
+    for (auto& kind : added) {
+      const auto& changes = occurrences[kind.first]->changes;
+      const AttributeView own = events[kind.first].second->attributes;
+      const std::size_t more = own.size() - kind.from;
+      // Which attribute each cell is; those that are none are the case's.
+      std::vector<std::optional<std::size_t>> which(changes.size());
+      std::size_t told = 0;
+      for (std::size_t cell = 0; cell < changes.size(); ++cell)
+        for (std::size_t index = 0; index < more; ++index)
+          if (changes[cell].first == own[kind.from + index].key && changes[cell].second && equal_attribute(*changes[cell].second, own[kind.from + index])) {
+            which[cell] = index;
+            ++told;
+            break;
+          }
+      if (told != more || changes.size() != more + of_case) {
+        rest.insert(rest.end(), kind.others.begin(), kind.others.end());
+        continue;
+      }
+      if (of_case == 0) {
+        Plain known;
+        bool keep = true;
+        for (std::size_t index = 0; index < more; ++index) {
+          const auto& cell = own[kind.from + index];
+          known.attributes.emplace_back(cell.key, cell.kind);
+          keep = keep && plainly_written(cell) && !named_like(source->attributes, cell.key) && !named_like(source->properties, cell.key);
+        }
+        for (const auto& index : which) known.order.push_back(*index);
+        if (keep && plain.size() < 8) plain.push_back(std::move(known));
+      }
+      for (auto& [occurrence, pair] : kind.others) {
+        const AttributeView cells = pair.second->attributes;
+        occurrence->changes.reserve(changes.size());
+        for (std::size_t cell = 0; cell < changes.size(); ++cell)
+          occurrence->changes.emplace_back(changes[cell].first, which[cell] ? EventTable::Row::value_type(cells[pair.first->attributes.size() + *which[cell]]) : changes[cell].second);
+      }
+    }
+    added.clear();
+    events.clear();
+    occurrences.clear();
+    for (auto& [occurrence, pair] : rest) {
+      events.push_back(pair);
+      occurrences.push_back(occurrence);
+    }
+    return rest.empty();
+  }
 
   void convert(const Trace& filtered, const LogConversionOptions& options) {
     if (events.empty()) return;
@@ -605,10 +739,9 @@ struct ChangedEvents {
     for (std::size_t i = 0; i < occurrences.size(); ++i)
       occurrences[i]->changes = record_changes(before.events.at(i), after.events.at(i));
     for (auto* occurrence : alike) occurrence->changes = occurrences[*pattern]->changes;
-    events.clear();
-    occurrences.clear();
     pattern.reset();
     alike.clear();
+    if (!shared_cells()) convert(filtered, options);
   }
 };
 
@@ -653,6 +786,7 @@ std::optional<std::vector<ProjectedOccurrence>> compared_occurrences(
           changed.convert(filtered, source.options);
           case_same = same_case(filtered, source_trace);
           case_more = !case_same && same_case_and_more(filtered, source_trace);
+          changed.of_case = case_more ? AttributeView(filtered.attributes).size() - AttributeView(source_trace.attributes).size() : 0;
           compared_case = changed.source = &source_trace;
         }
         auto& occurrence = occurrences[first[trace] + event];
@@ -665,6 +799,10 @@ std::optional<std::vector<ProjectedOccurrence>> compared_occurrences(
             continue;
           }
           changed.pattern = changed.events.size();
+        }
+        if ((case_same || (case_more && !holds_case_field(before))) && same_event_and_more(filtered.events[event], before)) {
+          changed.add(before, filtered.events[event], occurrence);
+          continue;
         }
         changed.events.emplace_back(&before, &filtered.events[event]);
         changed.occurrences.push_back(&occurrence);

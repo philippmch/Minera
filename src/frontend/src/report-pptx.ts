@@ -9,6 +9,7 @@ import type { ReportPicture } from "./report-pictures";
 import { openOffice, child, localName, nodesOf, partXml, relationKind, relationsOf, without, writeOffice, writeXml, XML_HEAD, type NewPart, type OfficeFile, type Relation } from "./office-template";
 import { xmlEscape, zipBlob } from "./sheet-export";
 import { slideDesign, type SlideDesign, type TitleRoom } from "./slide-design";
+import { inColours } from "./template-colours";
 import { withUnits } from "./unit-words";
 
 export const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
@@ -251,7 +252,7 @@ async function inTemplate(template: OfficeFile, report: Report, draw: (picture: 
   presentation.children.splice(last + 1, 0, list);
   const fresh = new Map<string, NewPart>([[template.main, { data: XML_HEAD + writeXml(presentation), relations: [...kept, ...slides.map((_, index) => relation(`reportSlide${index + 1}`, "slide", at(index)))] }]]);
   slides.forEach((data, index) => fresh.set(at(index), { data, type: `${PARTS}.slide+xml`, relations: [relation("layout", "slideLayout", index ? design.section : design.opening), ...used[index].map((own) => relation(`picture${own}`, "image", `ppt/media/reportPicture${own}.png`))] }));
-  for (const [index, picture] of pictures.entries()) fresh.set(`ppt/media/reportPicture${index + 1}.png`, { data: await draw(picture), type: "image/png", relations: [] });
+  for (const [index, picture] of pictures.entries()) fresh.set(`ppt/media/reportPicture${index + 1}.png`, { data: await draw(inColours(picture, design.colours)), type: "image/png", relations: [] });
   // A link on a layout to one of the template's slides leads to the first one.
   return writeOffice(template, fresh, report.title, PPTX_TYPE, (_, own) => relationKind(own) === "slide" ? { ...own, target: at(0) } : own);
 }
