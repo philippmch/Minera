@@ -164,7 +164,7 @@ describe("round LM-C199: of two ways to end", () => {
 describe("round LM-C199: a slow machine", () => {
   it("is among the first lines though somebody else does the steps", () => {
     const found = findingsOf(Array.from({ length: 300 }, (_, index): Made => ({ steps: [["Sawing", 0], ["Milling", 5 + index % 7], ["Packing", 3]] })));
-    const slow = (median: number) => inShort({ ...found, stepDurations: [{ activity: "Milling", total: 5_000_000, count: 300, median: 15_000, mean: 16_000 }], stepsLonger: [{ step: 1, reason: { kind: "value", level: "event", name: "Machine", value: "M4", short: "Machine “M4”", cases: 80, times: 80, others: 220, median, othersMedian: 14_400 } }] } as never).shown.map(({ text }) => plainText(text)).filter((line) => /M4/.test(line));
+    const slow = (median: number) => inShort({ ...found, stepDurations: [{ activity: "Milling", total: 5_000_000, count: 300, median: 15_000, mean: 16_000 }], stepsLonger: [{ step: 1, reason: { kind: "value", level: "event", name: "Machine", value: "M4", short: "Machine “M4”", label: "Machine “M4”", ids: Array.from({ length: 80 }, (_, index) => `C${index}`), cases: 80, times: 80, others: 220, median, othersMedian: 14_400 } }] } as never).shown.map(({ text }) => plainText(text)).filter((line) => /M4/.test(line));
     expect(slow(27_360)).toEqual(["“Milling” typically takes longer with Machine “M4” (7.6 hours) than otherwise (4 hours)."]);
     // A quarter longer is for the report.
     expect(slow(18_000)).toEqual([]);

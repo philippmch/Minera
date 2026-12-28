@@ -4,6 +4,10 @@ import type { LogCases } from "../over-time";
 import { growingCasesWords, growingSentence, growingWorkWords, type GrowingWait } from "../growing-waits";
 import { queueCasesWords, queueCourseSlices, queueMostWords, queueSentence, queueWhose, type QueueCourse, type QueueFinding } from "../queue-waits";
 import { standstillCases, standstillSentence, type Standstill } from "../standstills";
+import { fileSafe } from "../download";
+import type { SheetTable } from "../sheet-export";
+import type { Slices } from "../slices";
+import { WorkListButton } from "./StandingCases";
 import { useSliced } from "./useSliced";
 import { withUnits } from "../unit-words";
 
@@ -32,18 +36,23 @@ export function QueueWaits({ items, cases, names, clock, duration, small, busy, 
 }
 
 /** Round LM-C250: the steps nobody did for some time, and the cases that waited for them. */
-export function Standstills({ items, cases, names, clock, duration, busy, onFilterCases }: {
+export function Standstills({ items, cases, names, clock, duration, busy, onFilterCases, fileBase, list }: {
   items: readonly Standstill[]; cases: LogCases; names: readonly string[]; clock: LogClock;
   duration: (seconds: number) => string;
   busy?: boolean;
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
+  fileBase?: string;
+  /** Round LM-C253: the cases at these places as a list to work through. */
+  list?: (places: Int32Array) => Slices<SheetTable[]>;
 }) {
   if (!items.length) return null;
   return <div className="what-changed queue-waits">
     <h3>When a step stood still</h3>
     <ul>{items.map((item) => <li key={`${item.step}:${item.where ?? ""}`}><div className="queue-wait">
       <p>{standstillSentence(item, names, clock, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
-        {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${standstillCases(item, names, clock)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, standstillCases(item, names, clock))}>Keep only those {count(item.ids.length)}</button>}</p>
+        {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${standstillCases(item, names, clock)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, standstillCases(item, names, clock))}>Keep only those {count(item.ids.length)}</button>}
+        {/* Round LM-C253: whoever stands in needs to know which ones. */}
+        {item.still && fileBase !== undefined && list && <>{" "}<WorkListButton file={`${fileBase} - waiting for ${fileSafe(item.name ?? names[item.step])}`} label={`the ${count(item.ids.length)} ${standstillCases(item, names, clock)}`} tables={() => list(item.ids)} /></>}</p>
     </div></li>)}</ul>
     <p className="query-intro">Told of working days in a row on which a step was not done, though it usually is several times by then and the other steps went on. Someone to stand in keeps such cases moving.</p>
   </div>;

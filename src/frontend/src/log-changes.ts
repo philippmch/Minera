@@ -30,7 +30,7 @@ import type { LogCases } from "./over-time";
 import { onwardChangeSlices } from "./onward-changes";
 import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
 import { withSameWorkSlices } from "./same-work";
-import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, originTimes, replacedSteps, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
+import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, originTimes, replacedSteps, shareChangeCases, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { amongCases } from "./share-words";
@@ -412,7 +412,7 @@ export function wholeChangeTold(periods: GroupOverview | null | undefined, chang
 /** How much more or less often cases do something from which on that is news beside two steps that changed places. */
 const FAR_APART = 0.2;
 /** A line of what changed in short, and whether it is told before what cases do otherwise (as `passedSpells` and `passedShares` are). */
-export interface BriefChange { first: boolean; text: ComparisonText[]; }
+export interface BriefChange { first: boolean; text: ComparisonText[]; /** Round LM-C253: the cases it is told of, by their places in the log or as a part of it, and in words. */ cases?: { places: ArrayLike<number>; words: string } | { group: CaseGroup } }
 
 /**
  * Round LM-C136: what changed, in short: each change with what it comes from, once. "Cases take longer: that comes from
@@ -421,7 +421,9 @@ export interface BriefChange { first: boolean; text: ComparisonText[]; }
  */
 export function changesInBrief(periods: GroupOverview | null | undefined, changes: LogChanges, names: readonly string[], duration: (seconds: number) => string): BriefChange[] {
   const out: BriefChange[] = [], within = new Set<ShareChange>(), named = new Set<CaseDeed>(), all = [...shareChanges(changes), ...limitMoves(changes)];
-  const tell = (first: boolean, told: Told | null) => { if (told) out.push({ first, text: inBrief(told) }); };
+  const tell = (first: boolean, told: Told | null, cases?: BriefChange["cases"]) => { if (told) out.push({ first, text: inBrief(told), ...(cases ? { cases } : {}) }); };
+  // Round LM-C253: those "What changed" keeps with its buttons.
+  const partOf = (group: CaseGroup | null) => group ? { group } : undefined, sharedBy = (share: ShareChange) => share.behind.length ? { places: share.behind, words: shareChangeCases(share, names) } : partOf(share.group);
   // How many cases do what a change of these cases comes from, where that began with it.
   const sharesOf = (group: CaseGroup | null, at: (share: ShareChange) => number) => (deed: CaseDeed): string => {
     const share = all.find((change) => change.deed === deed && change.group === group && !change.limit && Math.abs(change.at - at(change)) <= 1);
@@ -436,7 +438,7 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   const wait = inPart ? undefined : mainWait(periods, changes);
   if (inPart) {
     for (const change of all) if (change === inPart || change.deed === inPart.deed && !change.group && !change.limit) within.add(change);
-    named.add(inPart.deed); tell(true, shareChangeTold(inPart, names, duration));
+    named.add(inPart.deed); tell(true, shareChangeTold(inPart, names, duration), sharedBy(inPart));
   } else if (wait && periods?.change) {
     const [before, since] = periods.change.mean;
     tell(true, { ...valueChangeTold(wait, names, duration), why: [` That makes cases take ${duration(Math.abs(since - before))} ${since > before ? "longer" : "less"}: ${duration(since)} on average, ${duration(before)} before.`] });
@@ -444,21 +446,21 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
     const whole = wholeChangeTold(periods, changes, names, duration, sharesOf(null, ({ periods: own }) => own.findIndex(({ name }) => name === start)));
     const more = main && main.mean[1] > main.mean[0];
     // Round LM-C249: that a few cases move the average of all is said of these cases.
-    if (main || changes.whole.length || !changes.besides?.beyond) tell(true, whole && main ? { ...whole, why: [" Most of that comes from ", { b: main.group.name.words }, `, which take ${duration(Math.abs(main.mean[1] - main.mean[0]))} ${more ? "longer" : "less"}.`, ...partTold(main).why] } : whole);
+    if (main || changes.whole.length || !changes.besides?.beyond) tell(true, whole && main ? { ...whole, why: [" Most of that comes from ", { b: main.group.name.words }, `, which take ${duration(Math.abs(main.mean[1] - main.mean[0]))} ${more ? "longer" : "less"}.`, ...partTold(main).why] } : whole, main && partOf(main.group));
   }
-  for (const share of limitMoves(changes)) tell(true, shareChangeTold(share, names, duration));
+  for (const share of limitMoves(changes)) tell(true, shareChangeTold(share, names, duration), sharedBy(share));
   // Round LM-C140: a review now stands before every denial, and those with one take longer: that denied cases do is the same change.
   const stepNamed = ({ ofStep, origins }: PartChange) => Boolean(ofStep && origins?.length && origins.every(({ deed }) => all.some((share) => !share.group && share.deed === deed && share.takes)));
-  for (const part of changes.parts) if (part !== main && !stepNamed(part)) tell(true, partTold(part));
-  for (const { told } of passedSpells(changes, names, duration)) tell(true, told);
+  for (const part of changes.parts) if (part !== main && !stepNamed(part)) tell(true, partTold(part), partOf(part.group));
+  for (const { told, behind, cases } of passedSpells(changes, names, duration)) tell(true, told, { places: behind, words: cases });
   // The first two in short; "What changed" has them all.
-  for (const change of furtherTimes(periods, changes).filter((other) => other !== wait).slice(0, 2)) tell(true, valueChangeTold(change, names, duration));
+  for (const change of furtherTimes(periods, changes).filter((other) => other !== wait).slice(0, 2)) tell(true, valueChangeTold(change, names, duration), partOf(change.group));
   // Round LM-C250: refunded before the parcel is opened, hardly any case is sent an exchange: "What changed" has both.
   const besideOrder = ({ deed, group, at, cases, held }: ShareChange) => deed.kind !== "order" && deed.kind !== "of" && group !== null && Math.abs(held[1] / cases[1] - held[0] / cases[0]) < FAR_APART && Boolean(changes.order?.some((order) => order.group?.id === group.id && Math.abs(order.at - at) <= 1));
   // More brokers make the cases longer, and more of them hand in papers: what follows from a cause named already is no news of its own.
-  for (const share of shareChanges(changes)) if (!within.has(share) && !besideOrder(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration));
-  for (const change of changes.amounts) tell(false, valueChangeTold(change, names, duration));
-  for (const { told } of passedShares(changes, names, duration)) tell(false, told);
+  for (const share of shareChanges(changes)) if (!within.has(share) && !besideOrder(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration), sharedBy(share));
+  for (const change of changes.amounts) tell(false, valueChangeTold(change, names, duration), partOf(change.group));
+  for (const { told, behind, cases } of passedShares(changes, names, duration)) tell(false, told, { places: behind, words: cases });
   return out;
 }
 

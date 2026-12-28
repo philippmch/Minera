@@ -77,7 +77,9 @@ describe("the lines of “In short” as they are found (round PC)", () => {
   it("are found the same whether somebody follows them or not", () => {
     const alone = wholly(reportFindingSlices(requestOf(orders()))), followed: ReportFindings[] = [], request = requestOf(orders());
     const all = wholly(reportFindingSlices(request, undefined, (now) => { followed.push(now); }));
-    expect(inShort(all)).toEqual(inShort(alone));
+    // With the cases each line keeps (round LM-C253), which are asked for by a function.
+    const said = (findings: ReportFindings) => { const { shown, more } = inShort(findings); return { more, shown: shown.map(({ cases, ...line }) => ({ ...line, cases: cases && { count: cases.count, words: cases.words, kept: cases.request(request.traces) } })) }; };
+    expect(said(all)).toEqual(said(alone));
     // A finding that is told only beside another one waits for it.
     for (const now of followed) if (now.byStep?.length) expect(now.longer).toEqual(all.longer);
   });

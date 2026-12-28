@@ -314,18 +314,22 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     let first = Infinity;
     yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step && started[at] < first) first = started[at]; });
     const cases = [0, 0], held = [0, 0];
+    let ownHeld = 0;
+    const own: { at: number; held: boolean }[] = [];
     yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
       if (of[index] < 0 || !(started[offsets[index]] >= first)) continue;
       const side = Number(of[index] === item.row);
       cases[side]++;
       for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === item.step) { held[side]++; break; }
+      if (side) own.push({ at: started[offsets[index]], held: held[1] > ownHeld });
+      ownHeld = held[1];
     } });
     const before = item.cases - cases[1], share = Math.max(...[0, 1].map((side) => held[side] / Math.max(1, cases[side])));
     // Round NO: the cases that began before its first day and went through it all the same: only a few that were still running where it came during
     // the log, as many as ever where the log's first cases had just not come to it yet ("since January 2022 …; before that no case did" of a log that begins in January 2022).
     const all = item.column.all - cases[0] - cases[1], earlier = item.column.allHeld[item.step] - held[0] - held[1], always = earlier * 2 > all * (held[0] + held[1]) / (cases[0] + cases[1]);
     // So many would have gone through it before, had it been there, that none did is no luck.
-    if (!always && Math.min(before, ...cases) >= fewest && share * Math.min(before, all) >= CAME && wide(held[1] / cases[1], held[0] / cases[0])) came.set(item, { cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], moved: { was: null, since: movedWords(first) } });
+    if (!always && Math.min(before, ...cases) >= fewest && share * Math.min(before, all) >= CAME && wide(held[1] / cases[1], held[0] / cases[0]) && fromTheStart(own)) came.set(item, { cases: cases[1], held: held[1], others: cases[0], othersHeld: held[0], moved: { was: null, since: movedWords(first) } });
   }
   const twins = new Map<number, number | undefined>();
   for (const { step } of [...told, ...further.values()]) if (!twins.has(asked[step])) { twins.set(asked[step], firstTwin(table, asked[step])); yield; }
@@ -837,3 +841,13 @@ export const alwaysThere = (item: OutcomeStandOut): boolean => { const { held, c
 
 /** Round LM-C168: what all, none or only some cases with a value ever do is how the process is laid out: listed after what is news ("Second assessment" from 25,000 on stood before the branch that loses every third applicant). */
 export const newsFirst = (items: readonly OutcomeStandOut[]): OutcomeStandOut[] => { const laidOut = (item: OutcomeStandOut) => !item.moved && (item.limit === true || alwaysThere(item) || forSomeOnly(item)); return [...items.filter((item) => !laidOut(item)), ...items.filter(laidOut)]; };
+
+/**
+ * Round LM-C253: whether the cases since a step first came took it from then on. Where a few did in March and most only from June,
+ * "since March 2025 …; before that no case did" gave March beside the line that says "since June", so no month is said there.
+ */
+function fromTheStart(cases: { at: number; held: boolean }[]): boolean {
+  const sorted = cases.sort((left, right) => left.at - right.at), third = Math.floor(sorted.length / 3);
+  const rate = (part: typeof sorted) => part.filter(({ held }) => held).length / Math.max(1, part.length);
+  return rate(sorted.slice(0, third)) * 2 >= rate(sorted.slice(third));
+}

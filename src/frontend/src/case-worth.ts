@@ -25,6 +25,8 @@ export interface StepStanding {
   since: number[];
   /** Those there longer than nearly all cases that went on from it needed: probably stuck, or given up. */
   long: number;
+  /** Round LM-C253: which of `cases` those are, in the same order. */
+  late?: readonly boolean[];
   /** Typically, and the longest. */
   median: number;
   max: number;
@@ -113,8 +115,9 @@ function* findStanding(table: FlatCases, running: Uint8Array, end: number, measu
     yield;
     cases.sort((a, b) => since[b] - since[a] || a - b);
     const worth = amount && amountFigures(cases.map((index) => amount.values[index]));
+    const late = cases.map((index) => running[index] === STOPPED || stalled.has(index));
     const ongoing = unended ? cases.reduce((sum, index) => sum + unended[index], 0) : 0;
-    rows.push({ ...(ongoing ? { ongoing } : {}), activity: table.names[step], cases, since: cases.map((index) => since[index]), long: cases.reduce((sum, index) => sum + (running[index] === STOPPED || stalled.has(index) ? 1 : 0), 0), median: middleOf(Float64Array.from(cases, (index) => since[index]).sort()), max: since[cases[0]], worth });
+    rows.push({ ...(ongoing ? { ongoing } : {}), activity: table.names[step], cases, since: cases.map((index) => since[index]), long: late.reduce((sum, own) => sum + Number(own), 0), late, median: middleOf(Float64Array.from(cases, (index) => since[index]).sort()), max: since[cases[0]], worth });
   }
   const total = (row: StepStanding) => row.worth?.total ?? 0;
   return rows.sort((a, b) => total(b) - total(a) || b.cases.length - a.cases.length || a.activity.localeCompare(b.activity));

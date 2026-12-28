@@ -3159,6 +3159,7 @@ details.batch-card[open] > summary::before { content: "▾"; }
 /* Round LM-C13: Copy / Excel beside a statistics table. */
 .table-export { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
 .table-export .btn-ghost { padding: 3px 8px; }
+.timing-table-head .table-export + .table-export { margin-left: 6px; }
 .table-export-note { font-size: 12px; color: var(--ink-70); }
 .timing-table-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
 .saved-filters-files { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 4px; }
@@ -3552,6 +3553,8 @@ a.btn-ghost { text-decoration: none; }
 .in-short a { color: var(--accent); text-decoration: underline dotted; }
 .in-short .compare-sentences a { white-space: nowrap; font-size: 13px; }
 .in-short .compare-sentences .btn-ghost { margin-left: 8px; }
+.in-short .in-short-keep { white-space: nowrap; font-size: 13px; }
+.in-short a + .in-short-keep { margin-left: 10px; }
 .in-short-more { margin: 0; }
 /* Round LM-C178: on a phone Compare's figures stand on the screen as a whole: headings break between words, and the bars, which say the shares over again, are left out. Groups side by
  * side are wider: their names stay in view while the figures are moved past them. */

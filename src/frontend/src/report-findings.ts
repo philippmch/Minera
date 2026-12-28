@@ -5,6 +5,7 @@ import { handsGroupsSlices } from "./hands-group";
 import { sheetWithUnits } from "./unit-words";
 import { shownEndMarks } from "./end-marks";
 import { type AttributeBreakdown, attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable, withoutOnesOfValues, type SpanMeasure } from "./attribute-breakdown";
+import { listedInWorkbook, workListSlices } from "./work-list";
 import { keptStateSlices, standingKeptSlices, standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
 import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountPicks, amountValues, chosenAmount, otherSide, type CaseAmounts, type ChosenAmount } from "./case-amounts";
 import { breaches, brokenMostOften, brokenOverTimeSlices, ruleTables } from "./broken-rules";
@@ -221,7 +222,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
     ? repeatedSteps(traces.map((trace) => ({ steps: caseSteps(trace, source).map((step) => step.activity), cases: 1 })), activities)
     : repeatedSteps(data.variants.map((variant) => ({ steps: variant.activities, cases: variant.count })), activities);
   yield;
-  const repeats = again && { ...again, by: yield* repeatsBySlices(cases.table, again.step) };
+  const repeats = again && { ...again, ...(source?.kind === "lifecycle" ? { twoRows: true as const } : {}), by: yield* repeatsBySlices(cases.table, again.step) };
   const endings = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure), reached = request.stoppedFiltered ? null : reachedEnd(durations, buckets, endings);
   const asked = { traces, activities, logSpan: request.logSpan, measure: schedule?.measure };
   // Round NH: helper threads begin with the differences now, if there are any; the page then does the rest first.
@@ -384,7 +385,13 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     const cases = request.whole ? yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null) : null, states = cases && (yield* keptStateSlices(request.whole!, cases));
     const durations = (by: Measure) => column ? caseDurationWithStartSlices(traces, column, by) : caseDurationSlices(traces, by);
     tables.push(yield* caseDurationTableSlices(traces, yield* durations(measure), working ? yield* durations(calendarSeconds) : null, yield* caseEndWordSlices(traces, activities, findings.endings, states && { ids: cases!.table.ids, states }), source, findings.targetColumns));
-    if (findings.standing?.length) tables.push(standingTable(findings.standing, findings.amount?.label ?? null, working));
+    if (findings.standing?.length) {
+      tables.push(standingTable(findings.standing, findings.amount?.label ?? null, working));
+      if (listedInWorkbook(findings.standing)) {
+        const own = cases ?? (yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null)), amount = findings.amount ? chosenAmount(own.table.amounts) : null;
+        tables.push(yield* workListSlices(findings.standing, traces, own.table, request.whole ?? null, { activities, clock: findings.clock, startSource: source, working, amount }));
+      }
+    }
     if (findings.phases) tables.push(...phaseSheets(findings.phases.stays, findings.phases.ids, findings.phases.phases, working));
     if (findings.changes) tables.push(...changeTables(findings.periods, findings.changes, activities, findings.duration, working).map(sheetWithUnits));
   }

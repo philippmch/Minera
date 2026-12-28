@@ -5,7 +5,7 @@ import { caseSpan, eventTimes, logStartSource, type BreakdownFilterRequest } fro
 import type { StartSource } from "../step-durations";
 import { type CSSProperties, Fragment, type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { readStored, writeStored } from "../storage";
-import { csvBlob, csvBlobInTurns, downloadBlob } from "../download";
+import { csvBlob, csvBlobInTurns, downloadBlob, fileSafe } from "../download";
 import { caseRowEntries, caseSearchIndex } from "../app-logic";
 import { columnValues, findCases, latestWall, parseCaseQuery, queryColumnNames, queryReading, searchFilters } from "../case-search";
 import type { FilterOptions, TimeFilterMode } from "../api";
@@ -605,12 +605,6 @@ function DfgButton({ dataset, available = true, filtered = false }: { dataset: s
   );
 }
 
-/** Round LM-C53: a file name part from a search ("VPN" stays, "a/b" -> "a-b"). */
-function fileSafe(text: string): string {
-  // Round LM-C54: "Category: VPN" names the file "Category VPN".
-  return text.replace(/\s*:\s*/g, " ").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").slice(0, 40).trim();
-}
-
 /**
  * Round LM-C53: above the case list, the cases it shows as a table (Copy / Excel, one row per case), and with a
  * search, Keep the cases it found or Leave them out.
@@ -950,7 +944,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
     {carried && !part && manyRounds === false && <CarriedCasesNote ids={Array.from(carried.cases, (index) => traces[index].case_id)} of={traces.length} day={dayWords(clockDay(clock, carried.at))} typical={[longDuration(carried.typical[0]), longDuration(carried.typical[1])]} onFilter={filterIds} busy={busy} />}
     {endings && manyRounds === false && <CaseEndNotes fileBase={fileBase} endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
       onFilter={filterIds} onDropSteps={onDropSteps} />}
-    {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filters={filterWords} filtered={part} wholeId={wholeId} stoppedFiltered={stoppedFiltered} />}
+    {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filters={filterWords} filtered={part} wholeId={wholeId} stoppedFiltered={stoppedFiltered} onFilter={onFilterAttribute} busy={busy} />}
     {load.status === "ready" && <AttributeBreakdownPanel onFilterSteps={onFilterSteps} traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} part={part} filterWords={filterWords} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} logSpan={logSpan} renames={appliedFilters} />}
     <section className="panel log-panel reveal" ref={casesPanel}>
       <div className="panel-head">

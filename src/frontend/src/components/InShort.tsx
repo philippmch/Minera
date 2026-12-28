@@ -7,6 +7,8 @@ import { tooManySteps } from "../finding-help";
 import { known, SLICED_EVENTS } from "../slices";
 import { readStored, writeStored } from "../storage";
 import { VIEWS } from "../tools";
+import type { BreakdownFilterRequest } from "../attribute-breakdown";
+import type { FoundCases } from "../finding-cases";
 import type { MineraExport, Trace } from "../types";
 import { openAtPart } from "./PageSections";
 import { TooManySteps } from "./TooManySteps";
@@ -28,8 +30,9 @@ const AFTER_THE_PAGE = 1000;
  * they wait) stood on Timing or in the report, for whoever went there. The first things of it are said at the top now,
  * each with the view that has its figures.
  */
-export function InShort({ data, traces, logSpan, allCases, filters = NONE, filtered, wholeId, stoppedFiltered }: {
+export function InShort({ data, traces, logSpan, allCases, filters = NONE, filtered, wholeId, stoppedFiltered, onFilter, busy = false }: {
   data: MineraExport; traces: readonly Trace[]; logSpan?: readonly [number, number] | null; allCases: number | null; /** The filters in words. */ filters?: readonly string[]; filtered: boolean; wholeId?: string; stoppedFiltered: boolean;
+  /** Round LM-C253: keeps the cases a sentence is about. */ onFilter?: (request: BreakdownFilterRequest) => void; busy?: boolean;
 }) {
   const [open, setOpen] = useState(() => readStored(CLOSED_KEY) !== "1"), [asked, setAsked] = useState(false), [painted, setPainted] = useState(() => foundBefore(traces));
   // The page first, then this.
@@ -46,6 +49,7 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
   // Round PC: and each further line once it is found, below those before it: they came all at once, ten seconds and more after the first two.
   const lines = useRef<{ first: readonly SummaryItem[]; items: SummaryItem[] }>({ first, items: first });
   const before = useMemo(() => { if (lines.current.first !== first) lines.current = { first, items: first }; return each ? lines.current.items = inShortSoFar(each, lines.current.items) : lines.current.items; }, [first, each]);
+  const keep = onFilter && ((cases: FoundCases) => onFilter(cases.request(traces)));
   if (said && !said.shown.length) return null;
   return (
     <details className="panel in-short reveal" open={open} aria-label="In short" onToggle={(event) => {
@@ -54,14 +58,14 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
     }}>
       <summary><h2>In short</h2></summary>
       {said ? <>
-        <Sentences items={said.shown} hold={setTargets} />
+        <Sentences items={said.shown} hold={setTargets} keep={keep} busy={busy} />
         <p className="in-short-more"><a href="#/view/report">{said.more ? `${said.more} more in the report` : "The whole report"}</a></p>
       </> : few ? <>
-        {few.length > 0 && <Sentences items={few} hold={setTargets} />}
+        {few.length > 0 && <Sentences items={few} hold={setTargets} keep={keep} busy={busy} />}
         <TooManySteps data={data} />
       </> : wanted ? <>
         <p className="empty-note" role="status">{before.length ? "Looking for what else stands out…" : "Looking for what stands out…"}</p>
-        {before.length > 0 && <Sentences items={before} hold={setTargets} />}
+        {before.length > 0 && <Sentences items={before} hold={setTargets} keep={keep} busy={busy} />}
       </>
         : <p><button type="button" className="btn-ghost" onClick={() => setAsked(true)}>Find what stands out</button></p>}
     </details>
@@ -70,11 +74,13 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
 const NONE: readonly string[] = [];
 
 /** What was found, a line each, with the view that has its figures. */
-function Sentences({ items, hold: holdTo }: { items: readonly SummaryItem[]; hold: (targets: NonNullable<SummaryItem["hold"]>) => void }) {
+function Sentences({ items, hold: holdTo, keep, busy }: { items: readonly SummaryItem[]; hold: (targets: NonNullable<SummaryItem["hold"]>) => void; keep?: (cases: FoundCases) => void; busy: boolean }) {
   return (
-    <ul className="compare-sentences">{items.map(({ at, text, hold }, index) => (
+    <ul className="compare-sentences">{items.map(({ at, text, hold, cases }, index) => (
       <li key={index}>{text.map((run, place) => typeof run === "string" ? withUnits(run) : <strong key={place}>{withUnits(run.b)}</strong>)}{" "}
         {at!.view !== "log" && <a href={`#/view/${at!.view}`} onClick={(event) => { if (at!.part && !event.ctrlKey && !event.metaKey && !event.shiftKey) openAtPart(at!.part); }}>{VIEWS.find(({ id }) => id === at!.view)!.title}</a>}
+        {/* Round LM-C253: "Timing" led to a page where the sentence had to be found again before its cases could be kept. */}
+        {keep && cases && <button type="button" className="link-button in-short-keep" disabled={busy} title={`Filter the log to the ${cases.words}, on every view. Undo brings the others back.`} onClick={() => keep(cases)}>{cases.count === 1 ? "Keep only that one" : `Keep only those ${cases.count.toLocaleString("en-US")}`}</button>}
         {hold && <button type="button" className="btn-ghost" title="Sets it as a target: Timing then says who is late, by how much and since when, Compare which groups are, and the report has it too" onClick={() => holdTo(hold)}>Hold cases to it</button>}</li>))}</ul>
   );
 }

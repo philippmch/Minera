@@ -53,7 +53,8 @@ const WHY_LARGE_LOG = 300_000;
 import { caseDurationTableSlices, stepDurationTable, waitTable } from "../stat-tables";
 import { stepStaySlices, stepStayTable } from "../step-stays";
 import { amountText } from "../case-amounts";
-import { ALL_STAND, keptStateSlices, standingKeptSlices, standingSlices, standingTable, standingTotal, tiedUpSlices } from "../case-worth";
+import { ALL_STAND, keptStateSlices, standingKeptSlices, standingSlices, standingTable, standingTotal, tiedUpSlices, type StepStanding } from "../case-worth";
+import { listedInWorkbook, onlyThese, workListSlices } from "../work-list";
 import { useChosenAmount } from "./AmountSelect";
 import { StandingCases } from "./StandingCases";
 import { PhasesButton, PhaseTimes } from "./Phases";
@@ -246,9 +247,13 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       ...(queues?.length ? [queueTable(queues, activityNames, Boolean(schedule))] : []),
       ...(weekTimes?.length ? [weekTable(weekTimes, activityNames, shown, Boolean(schedule))] : []),
       ...(cases && weekUnits(cases.table, clock).length === 2 ? [yield* weekCountTableSlices(cases.table, clock)] : []),
-      ...(standing?.length ? [standingTable(standing, amount?.label ?? null, Boolean(schedule))] : []),
+      ...(standing?.length ? [standingTable(standing, amount?.label ?? null, Boolean(schedule)), ...(listedInWorkbook(standing) ? yield* workList(standing) : [])] : []),
       ...(changes ? changeTables(periods, changes, activityNames, shown, Boolean(schedule)) : []),
     ];
+  };
+  // Round LM-C253: unfinished cases, a row each, for whoever sees to them.
+  const workList = function* (rows: readonly StepStanding[]): Slices<SheetTable[]> {
+    return cases ? [yield* workListSlices(rows, traces, cases.table, whole, { activities: activityNames, clock, startSource, working: Boolean(schedule), amount })] : [];
   };
   const workingControl = <WorkingHoursControl working={working} setWorking={setWorking} schedule={schedule} clock={clock} />;
   if (data.performance && data.performance.timed_traces === 0)
@@ -280,7 +285,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
         late={late} onCompareLate={onCompareLate && ((target) => onCompareLate(target.id))} onKeepBand={onFilterCases && ((target, band) => onFilterCases(band.cases.map((index) => cases!.table.ids[index]), true, `cases ${target.due!.step ? `with “${target.due!.step}” ` : ""}${band.label}${band.label === "on the day" ? " of" : " for"} their ${target.due!.label}`))} />}
       {cases && phaseStays && <PhaseTimes phases={phases} stays={phaseStays} cases={cases} duration={shown} working={Boolean(schedule)} busy={busy} fileBase={fileBase} onFilterCases={onFilterCases} onCondition={onCondition} onTable={onTable && ((phase) => onTable(PHASE_FIGURE + phase))} button={phasesButton} />}
       {cases && <WhatChanged periods={periods} changes={changes} names={activityNames} ids={cases.table.ids} duration={shown} busy={busy} onFilterCases={onFilterCases} onShowMonths={onShowMonths} onCompareSince={onCompareSince} />}
-      {cases && standstills && <Standstills items={standstills} cases={cases} names={activityNames} clock={clock} duration={shown} busy={busy} onFilterCases={onFilterCases} />}
+      {cases && standstills && <Standstills items={standstills} cases={cases} names={activityNames} clock={clock} duration={shown} busy={busy} onFilterCases={onFilterCases} fileBase={fileBase} list={standing ? (places) => workList(onlyThese(standing, places)) : undefined} />}
       {cases && growing && <GrowingWaits items={growing} cases={cases} names={activityNames} clock={clock} duration={shown} busy={busy} onFilterCases={onFilterCases} />}
       {cases && queues && <QueueWaits items={queues} cases={cases} names={activityNames} clock={clock} duration={shown} small={small} busy={busy} onFilterCases={onFilterCases} />}
       {cases && lateOutcomes && <LateOutcomes items={lateOutcomes} names={activityNames} ids={cases.table.ids} first={firstStep} busy={busy} onFilterCases={onFilterCases} onTarget={spanTarget} />}
@@ -289,7 +294,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     {summary && load.status === "ready" && <StepSpanTiming traces={traces} activities={activityNames} measure={schedule?.measure} working={Boolean(schedule)} dayHours={schedule?.dayHours} dateOnly={dateOnly}
       shown={shown} onFilter={onFilter} busy={busy} onTarget={spanTarget} spans={spans} fileBase={fileBase} />}
     {standing && cases && <StandingCases rows={standing} cases={cases} amounts={cases.table.amounts} amount={amount} inProgress={tied?.all ?? null} duration={shown} working={Boolean(schedule)}
-      endText={sentenceTime(clock, cases.end, dateOnly)} onFilterCases={onFilterCases} busy={busy} fileBase={fileBase} />}
+      endText={sentenceTime(clock, cases.end, dateOnly)} onFilterCases={onFilterCases} busy={busy} fileBase={fileBase} list={workList} />}
     {onMergeSteps && <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} where="The tables below" />}
     {steps && steps.durations.length > 0 && <>
       <h3>How long each step takes</h3>

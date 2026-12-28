@@ -45,3 +45,9 @@ export async function csvBlobInTurns(parts: readonly string[], signal?: AbortSig
   for (const part of parts) { foreign ||= beyondAscii(part); blobs.push(new Blob([part])); await turn(); }
   return new Blob(foreign && !parts[0].startsWith("\uFEFF") ? ["\uFEFF", ...blobs] : blobs, { type: "text/csv;charset=utf-8" });
 }
+
+/** Round LM-C53: a file name part from a search or a step ("VPN" stays, "a/b" -> "a-b"). */
+export function fileSafe(text: string): string {
+  // Round LM-C54: "Category: VPN" names the file "Category VPN".
+  return text.replace(/\s*:\s*/g, " ").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").slice(0, 40).trim();
+}
