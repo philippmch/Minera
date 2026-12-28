@@ -41,13 +41,15 @@ export interface LayoutBuilders {
 /** Between two rows of a map drawn closer, room for one path's number (`GAP_Y` of layout.ts otherwise). */
 const CLOSE_GAP = 36;
 /** The scale up to which a map opens whole (readableViewBox), and how much of the window is the map's (.map-wrap in styles.css), without the line below it. */
-const OPENS_WHOLE = 1.35, mapRoom = (): number => typeof window === "undefined" || !window.innerHeight ? Infinity : (Math.min(0.78 * window.innerHeight, 760) - 26) * OPENS_WHOLE;
+const OPENS_WHOLE = 1.35, mapRoom = (larger = 1): number => typeof window === "undefined" || !window.innerHeight ? Infinity : (Math.min(0.78 * window.innerHeight, 760) - 26) * OPENS_WHOLE * larger;
+/** Round LM-C257: a map from top to bottom may be this much smaller again for its end to be in sight: eleven steps of an invoice opened on the first six. */
+const FOR_ITS_END = 1.12;
 
 /**
  * Round LM-C172: a map a little too long for the window is drawn in closer rows, as close as it takes to open with all
  * its steps: on a laptop a process of eight steps opened on its first four, the end of it out of sight.
  */
-export function mapInRoom(data: MineraExport, hidden?: ReadonlySet<number>, room = mapRoom(), build: typeof computeLayout = computeLayout): GraphLayout {
+export function mapInRoom(data: MineraExport, hidden?: ReadonlySet<number>, room = mapRoom(FOR_ITS_END), build: typeof computeLayout = computeLayout): GraphLayout {
   const wide = build(data, hidden);
   // Closer rows save less than half of the height.
   if (wide.fit.h <= room || wide.fit.h > 2 * room) return wide;
@@ -59,7 +61,7 @@ export function mapInRoom(data: MineraExport, hidden?: ReadonlySet<number>, room
 
 /** Into how many lines a map from left to right is folded on the screen, and how many paths may lead from one to the next. */
 const SCREEN_FOLD: Omit<Fold, "wider"> = { lines: 5, bundle: 8 };
-/** The scale up to which a map in several lines opens whole: a little smaller than others, as its lines are followed from one end to the other. */
+/** The scale up to which a map in several lines opens whole: a little smaller than others, as its lines are followed from one end to the other. Round LM-C257: any map, as a little less would cut off its outermost steps and paths. */
 export const FOLDED_WHOLE = 1.65;
 /** How much narrower than the window's a map's lines are asked to be where it cannot be read whole in them: it is dragged down then. */
 const TALLER = 0.6;

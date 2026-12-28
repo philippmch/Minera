@@ -41,8 +41,11 @@ export interface LateOutcome { from: number | null; to: number; then: number; /*
 const MOST_STEPS = 40, BEFORE = 3, TOLD = 3;
 /** Cases that do, and do not, go through a step for it to be asked about. */
 const HOLDERS = 20;
-/** The share of the cases on either side of a time, at least. */
-const SIDE = 0.08;
+/**
+ * The share of the cases that are sooner than a time, and that are later, at least. Round LM-C257: few cases wait very long, and it is
+ * they that something comes of: where 5% waited over five days and 70% of them were charged for it, "more than 4 days: 24%" was told.
+ */
+const SIDE = 0.08, LATE_SIDE = 0.02;
 /** Two steps in the other order this often run beside each other: a late one has the other behind it already. */
 const EITHER_WAY = 0.1;
 const MOST_DOERS = 2000;
@@ -108,7 +111,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
     const ways = yield* waysTo(to, from), place = new Int32Array(width).fill(-1);
     later.forEach((step, at) => { place[step] = at; });
     for (const way of ways) {
-      const sorted = ascending(way.seconds), low = quantile(sorted, SIDE), high = quantile(sorted, 1 - SIDE), cuts = times.filter(({ seconds }) => seconds >= low && seconds < high);
+      const sorted = ascending(way.seconds), low = quantile(sorted, SIDE), high = quantile(sorted, 1 - LATE_SIDE), cuts = times.filter(({ seconds }) => seconds >= low && seconds < high);
       yield;
       if (!cuts.length || way.cases.length < 2 * FEWEST) continue;
       const held = new Float64Array((cuts.length + 1) * later.length), all = new Float64Array(cuts.length + 1), mark = new Int32Array(later.length).fill(-1);
@@ -183,7 +186,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
     if (step === way.to && !after) return;
     const kept = numbersOf(Int32Array, way.cases, (_, at) => at).filter((at) => column.of[way.cases[at]] !== NO_VALUE);
     if (kept.length < 2 * FEWEST) return;
-    const own: Way = { from: way.from, to: way.to, cases: kept.map((at) => way.cases[at]), seconds: Float64Array.from(kept, (at) => way.seconds[at]) }, sorted = ascending(own.seconds), low = quantile(sorted, SIDE), high = quantile(sorted, 1 - SIDE), cuts = times.filter(({ seconds }) => seconds >= low && seconds < high);
+    const own: Way = { from: way.from, to: way.to, cases: kept.map((at) => way.cases[at]), seconds: Float64Array.from(kept, (at) => way.seconds[at]) }, sorted = ascending(own.seconds), low = quantile(sorted, SIDE), high = quantile(sorted, 1 - LATE_SIDE), cuts = times.filter(({ seconds }) => seconds >= low && seconds < high);
     yield;
     for (const said of values) {
       let best: Found | null = null, total = 0;

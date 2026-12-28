@@ -56,18 +56,24 @@ export function pathsAtDetail(data: MineraExport, percent: number, extra?: Reado
   return {shown, total: paths.length};
 }
 
+/** A path of fewer cases than one in so many is a trickle: the map opens without it unless it is a step's only way in or out. */
+const TRICKLE = 100;
+
 /**
  * The detail a map opens at: all of it when it has at most about two and a half paths per activity beside loops,
  * else the detail that shows about two paths per activity (never less than each activity's way in and out).
+ * Round LM-C257: never the paths under 1% of the cases take: the few still running at each step drew a line from every
+ * box to the end, round the whole map, and the way of nearly all cases was one line among them.
  */
-export function defaultPathDetail(data: MineraExport): number {
+export function defaultPathDetail(data: MineraExport, /** Trickles too, as on a page that has the room. */ trickles = false): number {
   // The activities on the map (an activity slider leaves some off) and start and end.
   const paths = mapPaths(data), nodes = new Set(paths.flatMap((path) => [path.source, path.target])).size;
   const crossing = paths.filter((path) => path.source !== path.target).length;
-  if (crossing <= 2.5 * nodes) return 100;
-  const kept = backbone(paths).size, rest = paths.length - kept;
+  const main = backbone(paths), kept = main.size, rest = paths.length - kept;
   if (rest <= 0) return 100;
-  return Math.min(100, Math.max(0, Math.round((2 * nodes - kept) / rest * 100)));
+  const taken = trickles ? 100 : Math.round(100 * ranked(paths, main).filter(({ count }) => !(count * TRICKLE < data.trace_count)).length / rest);
+  if (crossing <= 2.5 * nodes) return taken;
+  return Math.min(taken, Math.max(0, Math.round((2 * nodes - kept) / rest * 100)));
 }
 
 /** The analysis with only the shown paths, for laying out the map from them (activities and their counts unchanged). */
@@ -147,14 +153,34 @@ export function activitiesAtDetail(data: MineraExport, percent: number, by: "eve
   };
 }
 
+/** Up to this many steps a map is opened with all of them: it can be seen whole. */
+const FEW_ACTIVITIES = 15;
+/** A step in fewer than one of so many cases is a rare one, by how often it is done; and so much of the log the rare ones may hold together. */
+const RARE = 20, RARE_EVENTS = 0.1;
+/** At least so many steps stay on the map, and for fewer than so many rare ones none is left off. */
+const LEAST_KEPT = 5, LEAST_RARE = 4;
+
 /**
  * The share of the activities a map opens with: all of them up to 100, above that the 50 most frequent ones.
  * Round OG: a column of remarks taken for the step made a map of 2,000 boxes nobody can read, and the page stood still
  * for 26 seconds. Round ON: nobody read the 300 boxes it opened with after that either. The slider still goes to all.
+ * Round LM-C257: and without the rare steps where there are many: a town's permits have six steps every case goes through and 21
+ * that 1 to 4% do, and the map opened on ten boxes of 27, most of them rare ones, with the way of nearly all cases out of sight.
  */
 export function defaultActivityDetail(data: MineraExport): number {
   const total = data.activities.length;
-  return total <= 100 ? 100 : 5_000 / total;
+  if (total > 100) return 5_000 / total;
+  if (total <= FEW_ACTIVITIES) return 100;
+  const rare = data.activities.filter(({ count }) => count * RARE < data.trace_count), kept = total - rare.length;
+  const events = rare.reduce((sum, { count }) => sum + count, 0);
+  return rare.length < LEAST_RARE || kept < LEAST_KEPT || events > RARE_EVENTS * data.event_count ? 100 : 100 * kept / total;
+}
+
+/** What is said beside a map that opened without some of the steps, and whether all of them can be asked for at once; null where it opened with all. */
+export function rareStepsNote(data: MineraExport, { hidden, total }: ActivityDetail): { text: string; all: boolean } | null {
+  if (!hidden.size) return null;
+  const rare = [...hidden].every((id) => data.activities[id].count * RARE < data.trace_count);
+  return { text: `${hidden.size.toLocaleString("en-US")} ${rare ? `rare steps are left off, each in under ${100 / RARE}% of the cases.` : "steps done less often are left off."}`, all: total <= 100 };
 }
 
 /** From here on (variants) the walks over them are worth shortening. */

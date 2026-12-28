@@ -1,4 +1,4 @@
-// The Behavior view's typical time between the steps of the open log's cases,
+// The Behavior view's average time between the steps of the open log's cases,
 // and the cases whose timing is unusual. Round KO: the view used to show only
 // the native form. Round OM: the server measures both in one answer
 // (GET /api/step-times). The view had counted them out of the temporal profile
@@ -53,7 +53,7 @@ const record = (value: unknown): value is Record<string, unknown> => !!value && 
 const stepTimesPath = (sourceId: string, measure: StepMeasure, zeta: number, list = false) =>
   "/api/step-times?" + new URLSearchParams({ source_id: sourceId, measure, zeta: String(zeta), ...(list ? { list: "csv" } : {}) });
 
-/** The typical time between every two steps; `zeta` is how many standard deviations from it count as unusual. */
+/** The average time between every two steps; `zeta` is how many standard deviations from it count as unusual. */
 export async function requestStepTimes(sourceId: string, measure: StepMeasure, zeta: number, signal?: AbortSignal): Promise<StepTimes> {
   const path = stepTimesPath(sourceId, measure, zeta), response = await backendFetch(path, { signal });
   const value = await readNativeResponse(response, { path });

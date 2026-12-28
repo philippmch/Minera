@@ -55,7 +55,7 @@ import { SampleFrameChooser } from "./components/SampleFrameChooser";
 import { OwnColumnsChooser } from "./components/OwnColumnsChooser";
 import { isXesName, narrowedLogFile, narrowedLogOf, narrowedNotice, type NarrowedLog } from "./own-columns";
 import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, SAMPLED_NOTE, samplesLog, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
-import { activitiesAtDetail, defaultActivityDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
+import { activitiesAtDetail, defaultActivityDetail, defaultPathDetail, pathsAtDetail, rareStepsNote, variantStepsOnMap } from "./process-map-detail";
 import { TextEncodingNotice } from "./components/TextEncodingNotice";
 import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole, type PreparedTable } from "./components/CsvColumnPicker";
 import { joinedFileChoice, rememberJoinedFile, type JoinedFileChoice } from "./csv-activity-join";
@@ -2194,7 +2194,7 @@ export default function App() {
         case "anonymization": return <main className="layout-log original-anonymization-workspace"><OriginalAnonymizationWorkspace standalone/></main>;
         case "clustering": return <main className="layout-log original-clustering-workspace"><OriginalClusteringWorkspace standalone/></main>;
         case "organizational": return <main className="layout-log original-organizational-workspace"><ToolShortcut title="Who works with whom" file={source?.file??null} action="Open in Resources" onOpen={openShortcut("resources")}>Minera shows who performs the work, how cases are handed from one person to the next, and the handover network with its strongest ties first. Roles and resource profiles are folded below it.</ToolShortcut><Advanced title="Reference API: Social networks and roles" hint="Every organizational mining call on an independent log, with every native option"><OriginalOrganizationalWorkspace standalone/></Advanced></main>;
-        case "temporal": return <main className="layout-log original-temporal-workspace"><ToolShortcut title="Typical time between steps" file={source?.file??null} action="Open in Behavior" onOpen={openShortcut("behavior")}>Minera measures the average time between every two steps of a case and how much it varies, then lists the cases whose timing is unusually long or short.</ToolShortcut><Advanced title="Reference API: Temporal profiles" hint="Discover, check, parse and serialize profiles on independent inputs, call by call"><OriginalTemporalWorkspace standalone/></Advanced></main>;
+        case "temporal": return <main className="layout-log original-temporal-workspace"><ToolShortcut title="Average time between steps" file={source?.file??null} action="Open in Behavior" onOpen={openShortcut("behavior")}>Minera measures the average time between every two steps of a case and how much it varies, then lists the cases whose timing is unusually long or short.</ToolShortcut><Advanced title="Reference API: Temporal profiles" hint="Discover, check, parse and serialize profiles on independent inputs, call by call"><OriginalTemporalWorkspace standalone/></Advanced></main>;
         case "timing": return <main className="layout-log original-timing-workspace"><OriginalTimingWorkspace standalone/></main>;
         case "time-analysis": return <main className="layout-log original-time-analysis-workspace"><OriginalTimeAnalysisWorkspace standalone/></main>;
         case "quality": return <main className="layout-log original-quality-workspace"><ToolShortcut title="How well a model fits a log" file={source?.file??null} model="optional" action="Open in Conformance" onOpen={openShortcut("conformance")}>Conformance replays or aligns the log on your model (or one Minera discovers) and scores fitness and precision; generalization and simplicity are under More conformance tools there.</ToolShortcut><Advanced title="Reference API: Model quality" hint="Each evaluator and overload on independent inputs, with every native option"><OriginalQualityWorkspace standalone/></Advanced></main>;
@@ -2866,7 +2866,8 @@ export default function App() {
             maxEdgeCount={maxEdgeCount(data)}
             onThresholdChange={() => {}}
             paths={mapPaths ? {percent: mapDetail, shown: mapPaths.shown.size, total: mapPaths.total, onChange: setPathDetail} : undefined}
-            activities={mapActivities && mapActivities.total > 2 ? {percent: activityDetail, shown: mapActivities.shown, total: mapActivities.total, onChange: (percent) => {setActivityDetail(percent); setPathDetail(null);}} : undefined}
+            activities={mapActivities && mapActivities.total > 2 ? {percent: activityDetail, shown: mapActivities.shown, total: mapActivities.total, onChange: (percent) => {setActivityDetail(percent); setPathDetail(null);},
+              leftOff: chosenActivityDetail === null ? rareStepsNote(data, mapActivities) : null} : undefined}
             selection={selection}
             focus={mapFocus && selectedVariant === null ? {
               counts: focusOnMap.work ? new Map(focusOnMap.work.steps.map((step) => [step.activity, step.events])) : null,

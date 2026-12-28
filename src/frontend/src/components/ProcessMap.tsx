@@ -200,7 +200,7 @@ interface ProcessMapProps {
   /** A path-detail slider (0-100%) in place of the count threshold: the layout then holds only the paths shown. */
   paths?: {percent: number; shown: number; total: number; onChange: (percent: number) => void};
   /** An activity slider (0-100%): only the most frequent activities, with the paths through the others. */
-  activities?: {percent: number; shown: number; total: number; onChange: (percent: number) => void};
+  activities?: {percent: number; shown: number; total: number; onChange: (percent: number) => void; /** Round LM-C257: the rare steps it opened without. */ leftOff?: { text: string; all: boolean } | null};
   /** Details on click of an activity or a path. */
   details?: MapDetailsSource;
   /** Round LM-C9: working hours in the performance view. */
@@ -306,8 +306,8 @@ export function ProcessMap({
     const centerX = boxes.length ? (Math.min(...boxes.map((box) => box.x - box.w / 2)) + Math.max(...boxes.map((box) => box.x + box.w / 2))) / 2 : undefined;
     // Round LM-C247: from left to right it opens on its left end.
     const begin = layout.terminals.find((box) => box.id === START)?.y ?? layout.fit.y + layout.fit.h / 2;
-    const room = svg?.getBoundingClientRect(), whole = layout.folded && room && Math.max(layout.fit.w / room.width, layout.fit.h / room.height) <= FOLDED_WHOLE;
-    setView(!svg ? layout.fit : layout.across ? readableViewBoxAt(layout.fit, svg.getBoundingClientRect(), begin, whole ? FOLDED_WHOLE : undefined) : readableViewBox(layout.fit, svg.getBoundingClientRect(), centerX));
+    const room = svg?.getBoundingClientRect(), whole = room && (layout.folded || !layout.across) && Math.max(layout.fit.w / room.width, layout.fit.h / room.height) <= FOLDED_WHOLE;
+    setView(!svg ? layout.fit : layout.across ? readableViewBoxAt(layout.fit, svg.getBoundingClientRect(), begin, whole ? FOLDED_WHOLE : undefined) : readableViewBox(layout.fit, svg.getBoundingClientRect(), centerX, whole ? FOLDED_WHOLE : undefined));
   }, [layout]);
 
   // A map that begins from left to right (as it was left the last time) learns here how wide it is.
@@ -613,6 +613,7 @@ export function ProcessMap({
           </g>
         </svg>
         <div className="map-hint">
+          {activities?.leftOff && <span className="map-hidden">{activities.leftOff.text} {activities.leftOff.all && <button type="button" onClick={() => activities.onChange(100)}>Show them</button>}</span>}
           {hidden && <span className="map-hidden">{hidden} <button type="button" onClick={() => setView(layout.fit)}>Show the whole map</button></span>}
           <span>scroll to zoom · drag to pan{pickable ? ` · click ${thing} or an arrow for details` : ""}</span>
         </div>

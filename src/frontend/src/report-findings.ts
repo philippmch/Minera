@@ -452,7 +452,7 @@ const TRICKLE = 0.01;
 
 /** The paths of a page's map (`all`: every one its detail shows): a case or two that stop at each step draw a line from every one of them to the end. */
 function pagePaths(data: MineraExport, all: boolean): { shown: Set<string>; total: number } {
-  const paths = pathsAtDetail(data, defaultPathDetail(data)), least = all ? 0 : TRICKLE * data.trace_count;
+  const paths = pathsAtDetail(data, defaultPathDetail(data, true)), least = all ? 0 : TRICKLE * data.trace_count;
   const shown = data.edges.filter(({ source, target }) => source !== target && paths.shown.has(edgeKey(source, target)));
   const into = new Set(shown.map(({ target }) => target)), out = new Set(shown.map(({ source }) => source));
   data.activities.forEach((activity, id) => {

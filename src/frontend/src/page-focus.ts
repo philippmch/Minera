@@ -21,6 +21,21 @@ function chosenByKey(doc: Document): boolean {
 /** Whether the element shows the keyboard's ring; false where the browser does not know the selector. */
 function isMarked(at: Element): boolean { try { return at.matches(":focus-visible"); } catch { return false; } }
 
+/** Round LM-C257: whether the page is used with the keyboard. A browser takes whoever has pressed nothing yet for a user of the keyboard, and so for whoever dropped a file on the page: its title stood in a ring. */
+let byKey = false;
+const pressed = ({ key }: KeyboardEvent) => {
+  if (/^(Shift|Control|Alt|Meta)$/.test(key)) return;
+  byKey = true;
+  document.querySelectorAll("[data-quiet-focus]").forEach((quiet) => quiet.removeAttribute("data-quiet-focus"));
+};
+const pointed = () => { byKey = false; }, POINTED = ["pointerdown", "dragenter", "drop"];
+function useKeysOrNot(): void {
+  useEffect(() => {
+    document.addEventListener("keydown", pressed, true); for (const kind of POINTED) document.addEventListener(kind, pointed, true);
+    return () => { document.removeEventListener("keydown", pressed, true); for (const kind of POINTED) document.removeEventListener(kind, pointed, true); };
+  }, []);
+}
+
 let searched = false;
 /** The next page is one searched for: the search hands the focus back to where it was opened, which is not what the person asked for. */
 export const pageSearched = (): void => { searched = true; };
@@ -31,9 +46,12 @@ export function focusOn(places: readonly string[], doc: Document = document): bo
   for (const place of places) {
     const found = doc.querySelector<HTMLElement>(place);
     if (!found) continue;
-    if (!/^(BUTTON|A|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(found.tagName) && !found.hasAttribute("tabindex")) found.setAttribute("tabindex", "-1");
+    if (!/^(BUTTON|A|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(found.tagName)) {
+      if (!found.hasAttribute("tabindex")) found.setAttribute("tabindex", "-1");
+      if (!byKey) found.setAttribute("data-quiet-focus", "");
+    }
     found.focus({ preventScroll: true });
-    if (isMarked(found)) found.scrollIntoView?.({ block: "nearest" });
+    if (byKey && isMarked(found)) found.scrollIntoView?.({ block: "nearest" });
     return true;
   }
   return false;
@@ -100,6 +118,7 @@ export function placesFor(before: PageShown | null, now: PageShown, /** Whether 
 export function usePageFocus(now: PageShown): void {
   const shown = useRef<PageShown | null>(null), worked = useRef(false);
   const { log, view, cases, events, total, name, busy, asking } = now;
+  useKeysOrNot();
   useEffect(() => {
     if (busy) { worked.current = true; return; }
     const before = shown.current, places = placesFor(before, now, worked.current), words = shownWords(before, now);

@@ -209,7 +209,7 @@ export const VIEWS: readonly ViewSpec[] = [
   { id: "dfg", group: "discover", title: "Process map", summary: "How cases go from step to step (the directly-follows graph), their paths and how often each step is done." },
   { id: "model", group: "discover", title: "Process models", summary: "Mine Petri nets, trees, POWL, Declare and other models." },
   { id: "timing", group: "discover", title: "Timing", summary: "How long cases take, where they wait, and what changed since when." },
-  { id: "behavior", group: "discover", title: "Behavior", summary: "Typical times between any two steps, cases with unusual ones, and which steps go together." },
+  { id: "behavior", group: "discover", title: "Behavior", summary: "Average times between any two steps, cases with unusual ones, and which steps go together." },
   { id: "conformance", group: "check", title: "Conformance", summary: "Replay and align the log against the mined or an imported model." },
   { id: "rules", group: "check", title: "Rules", summary: "What every case should keep to, and the cases that do not: paid before approved, entered and approved by one person, the same invoice twice." },
   { id: "compare", group: "analyze", title: "Compare", summary: "Groups of cases, or two logs, side by side: how long they take, where the difference comes from, what each does." },

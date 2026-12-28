@@ -13,6 +13,10 @@ const CLOSES = new RegExp(String.raw`(?<!\p{L})(?:(?:auto)?clos(?:e|ed|es|ing|ur
 const WORDS = 4, OPENS = /(?<!\p{L})(?:not|un|re-?|nicht|no|non|request(?:ed)?|before|vor|won|lost)(?!\p{L})|reopen/iu;
 export const closesCases = (name: string): boolean => CLOSES.test(name) && name.trim().split(/[\s_-]+/).length <= WORDS && !OPENS.test(name);
 
+/** Round LM-C257: a stage a case is still at, in the languages of CLOSES: that a ticket was "Waiting" or "In progress" when it was closed is not what became of it. */
+const STAGE = new RegExp(String.raw`(?<!\p{L})(?:wait(?:s|ing)?|awaiting|pending|on[ _-]hold|hold|in[ _-](?:progress|work|process|bearbeitung|arbeit|corso|behandeling|review)|work[ _-]in[ _-]progress|open(?:ed)?|new|assign(?:ed|ment)?|started|wart(?:et|en|end)|wartestellung|zugewiesen|offen|zurückgestellt|en (?:cours|attente|curso|espera|proceso)|em (?:andamento|espera)|pendiente|pendente|asignad[oa]|atribuíd[oa]|assigné[e]?|affecté[e]?|in attesa|assegnat[oa]|wachten|wacht|toegewezen|w toku|oczekuje|väntar|pågående|venter)(?!\p{L})`, "iu");
+const isStage = (name: string): boolean => STAGE.test(name) && name.trim().split(/[\s_-]+/).length <= WORDS;
+
 /** The part of the cases that are over that must end with it; what is before it: how large each way is to count, how many there are at most, and how much of all they are. */
 const MOST = 0.5, A_WAY = 0.02, WAYS = 6, NEARLY_ALL = 0.9;
 /** Fewest cases of a way. */
@@ -22,7 +26,7 @@ const PASSED = 0.5;
 
 /**
  * The step that closes most of the cases that are over (`over`), where what comes before it tells how they ended: two to six
- * ways that make up nearly all, of which no two are only steps done in either order.
+ * ways that make up nearly all, of which no two are only steps done in either order, and most of them no mere stage.
  */
 export function closingStep({ names, offsets, steps, ids }: Pick<FlatCases, "names" | "offsets" | "steps" | "ids">, over: (index: number) => boolean): number | null {
   if (!names.some(closesCases)) return null;
@@ -45,6 +49,7 @@ export function closingStep({ names, offsets, steps, ids }: Pick<FlatCases, "nam
   const listed = names.map((_, step) => step).filter((step) => ways[step] >= FEWEST && ways[step] >= A_WAY * told);
   // Changes that are done and closed, or else rejected and not closed, say it with their last step already.
   if (listed.filter((step) => closed[step] >= FEWEST).length < 2 || listed.length > WAYS || listed.reduce((sum, step) => sum + ways[step], 0) < NEARLY_ALL * told) return null;
+  if (listed.reduce((sum, step) => sum + (isStage(names[step]) ? ways[step] : 0), 0) > MOST * told) return null;
   return listed.filter((step) => passed[step] >= PASSED * (told - ways[step])).length > 1 ? null : closing;
 }
 

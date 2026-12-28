@@ -48,6 +48,11 @@
 .query-table-wrap td { max-width: 380px; overflow-wrap: anywhere; }
 /* Round LM-C147: two steps named by whole sentences pushed the figures and "Why?" out of the table's right edge. */
 .query-table-wrap .timing-waits td:nth-child(-n+2) { max-width: 260px; }
+/* Round LM-C257: long names of steps take a second line, so that "Why?" and "Cases" at the end of the row are in sight on a laptop. */
+.query-table-wrap .timing-waits { width: 100%; }
+.timing-waits > tbody > tr > td { white-space: nowrap; }
+.timing-waits > tbody > tr > td:nth-child(-n+2), .timing-waits > tbody > tr > td[colspan] { white-space: normal; }
+.timing-waits > tbody > tr > td:nth-child(-n+2):not([colspan]) { min-width: 8.5rem; }
 .anonymization-workspace { min-width: 0; padding-bottom: 24px; }
 .anonymization-workspace legend { font-weight: 600; padding-top: 20px; }
 .anonymization-workspace fieldset { border-top: 1px solid var(--line-soft); }
@@ -157,6 +162,7 @@
 .social-network-controls summary { cursor: pointer; }
 .social-network-fields { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 12px; }
 .social-network-fields .filters-field input { width: 170px; }
+.temporal-overview .filters-field input { width: 220px; }
 .social-network-check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .model-resource-inspector { margin: 12px 16px; }
 @media (max-width: 760px) {
@@ -244,6 +250,8 @@
   outline-offset: 2px;
   border-radius: 2px;
 }
+/* Round LM-C257: the page's title takes the focus after a log is dropped on the page, but the ring is for whoever uses the keyboard. */
+[data-quiet-focus]:focus-visible { outline: none; }
 /* The pannable map fills its frame, so tuck its ring just inside the border. */
 .map-wrap svg:focus-visible { outline-offset: -3px; }
 /* File pickers styled as a button, card or drop zone keep their input
@@ -1263,6 +1271,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
 
 .miner-card {
   position: relative;
+  font-family: inherit;
+  color: inherit;
   text-align: left;
   display: flex;
   flex-direction: column;
@@ -3249,6 +3259,8 @@ a.btn-ghost { text-decoration: none; }
 .resource-table th .resource-sort { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; }
 .resource-table th .resource-sort[aria-pressed="true"] { color: var(--accent); }
 .resource-table .resource-steps { font-size: 12px; color: var(--muted); min-width: 170px; }
+/* Round LM-C257: up to a wide screen the steps have the room of the bar, which says again what the events do: they took five lines a person. */
+@media (max-width: 1600px) { .resource-table:has(.resource-steps) .bar-col { display: none; } }
 /* Round LM-C114: how long the cases typically wait for a resource, under their share. */
 .resource-table .resource-wait { display: block; font-size: 12px; color: var(--muted); }
 .resource-waits { margin-top: 12px; font-size: 14px; }
@@ -3428,7 +3440,7 @@ a.btn-ghost { text-decoration: none; }
 @media (max-width: 700px) { .what-changed li { flex-direction: column; align-items: flex-start; gap: 4px; } .change-bars { max-width: 100%; } }
 /* Round LM-C127: what happens at which hour of the week. */
 .week-grid { max-width: 44rem; margin: 10px 0 0; font-size: 13px; }
-.week-grid select { max-width: min(420px, 60vw); margin-left: 4px; }
+.week-grid select { max-width: min(340px, 60vw); margin-left: 4px; }
 .week-grid table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 2px; margin: 8px 0 2px; }
 .week-grid thead td, .week-grid tbody th { width: 2.4rem; }
 .week-grid th, .week-grid td { border: 0; }
