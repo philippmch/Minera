@@ -6,9 +6,9 @@
 // of the log, of the few pairs of steps whose order changed for some of the cases.
 import { errorsAmong } from "./chance";
 import { changePoint } from "./group-overview";
-import { FEWEST, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
+import { FEWEST, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
-import { orderIn, type OrderTally, type ShareChange } from "./share-changes";
+import { orderIn, orderKnown, type OrderTally, type ShareChange } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
 
 /** By how much the order of all cases must have moved for a pair to be looked at, the pairs at most, and how alike two of them are for the one with less between its steps to be told. */
@@ -19,13 +19,13 @@ const TURNED = 0.4, STILL = 0.25;
 const ERRORS = 4.5;
 const PERIODS = 4;
 
-export function* partOrderSlices({ table }: Pick<LogCases, "table">, parts: readonly LogPart[], { periods, of }: CasePeriods, { looked, both, before, all, open }: OrderTally): Slices<ShareChange[]> {
-  const width = looked.length, count = periods.length, size = table.ids.length, sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
-  const usable = periods.map((_, at) => at).filter((at) => open[at] < UNFINISHED * Math.max(1, all[at]));
-  if (!parts.length || usable.length < PERIODS) return [];
+export function* partOrderSlices({ table }: Pick<LogCases, "table">, parts: readonly LogPart[], { periods, of }: CasePeriods, tally: OrderTally): Slices<ShareChange[]> {
+  const { looked, both, before } = tally, width = looked.length, count = periods.length, size = table.ids.length, sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
+  const known = (row: number) => periods.map((_, at) => at).filter((at) => both[row + at] > 0 && orderKnown(tally, row, at));
+  if (!parts.length) return [];
   const pairs: { a: number; b: number; weight: number }[] = [];
   for (let a = 0; a < width; a++) for (let b = a + 1; b < width; b++) {
-    const row = (a * width + b) * count, own = usable.filter((at) => both[row + at] > 0), cases = own.map((at) => both[row + at]), does = own.map((at) => before[row + at]);
+    const row = (a * width + b) * count, own = known(row), cases = own.map((at) => both[row + at]), does = own.map((at) => before[row + at]);
     if (own.length < PERIODS) continue;
     const found = changePoint(cases, does, does, ERRORS, (from, to) => Math.abs(to - from) >= MOVED);
     if (found) pairs.push({ a, b, weight: Math.abs(found.mean[1] - found.mean[0]) * Math.sqrt(sum(found.cases)) });
@@ -44,7 +44,7 @@ export function* partOrderSlices({ table }: Pick<LogCases, "table">, parts: read
     for (const part of parts) {
       const cases = new Float64Array(count), held = new Float64Array(count);
       yield* inChunks(part.cases.length, (from, to) => { for (let place = from; place < to; place++) { const index = part.cases[place], way = order[index]; if (way >= 0) { cases[of[index]]++; held[of[index]] += way; } } });
-      const own = usable.filter((at) => cases[at] > 0), does = own.map((at) => held[at]);
+      const own = known((a * width + b) * count).filter((at) => cases[at] > 0), does = own.map((at) => held[at]);
       if (own.length < PERIODS) continue;
       const change = changePoint(own.map((at) => cases[at]), does, does, errors, (from, to) => Math.abs(to - from) >= TURNED);
       if (!change || Math.min(...change.cases) < FEWEST) continue;

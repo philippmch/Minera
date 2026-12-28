@@ -93,7 +93,7 @@ export type ReportBlock =
 
 export type ReportSectionId = "summary" | "map" | "variants" | "durations" | "waits" | "rules" | "work" | "differences" | "ends" | "comparison" | "tables" | "steps" | "resources";
 
-export interface ReportSection { id: ReportSectionId; title: string; blocks: ReportBlock[]; }
+export interface ReportSection { id: ReportSectionId; title: string; blocks: ReportBlock[]; /** Round LM-C272: only if it is asked for: a time sheet's paths and waits. */ asked?: true; }
 
 export interface Report {
   title: string;
@@ -449,6 +449,8 @@ function endsThere({ variants }: MineraExport, step: number): boolean {
 
 /** What is told first of a time sheet that is of no process; the rest of it is in the report. */
 const SHEET_KINDS: ReadonlySet<ToldAt["kind"]> = new Set(["booked", "news", "held"]);
+/** Round LM-C272: the sections about a process. Where entries follow in no order they say nothing, and are there for who asks for them. */
+const OF_PROCESS: ReadonlySet<ReportSectionId> = new Set(["map", "variants", "durations", "waits", "ends", "differences"]);
 function summaryItems(f: ReportFindings): SummaryItem[] {
   const { data, duration } = f, items: SummaryItem[] = [];
   const tell = (at: ToldAt | null, ...lines: ReportText[][]) => { for (const text of lines) items.push({ at, text }); };
@@ -477,7 +479,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (stand && f.summary && f.summary.max > 0) tell(null, [
     "Up to the last step so far half the cases took ", { b: duration(f.summary.median) }, ` or less, nine in ten ${duration(f.summary.p90)} or less; the longest ${duration(f.summary.max)}.`,
   ]);
-  else if (f.summary && f.summary.max > 0 && !f.reached) tell(null, [
+  else if (f.summary && f.summary.max > 0 && !f.reached && !f.booked?.noProcess) tell(null, [
     "Half the cases finish within ", { b: duration(f.summary.median) }, `, nine in ten within ${duration(f.summary.p90)}; the longest took ${duration(f.summary.max)}.`,
   ]);
   if (f.amount) {
@@ -876,8 +878,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C252: whose cases do a step again is among the first lines, unless another line tells what is with these cases, or since when more do it.
   if (repeated?.at && !repeated.at.kind && !newly.some((line) => line.includes(`do “${f.repeats!.step}” more than once`)) && !items.some((item) => item !== repeated && item.at && item.text.some((run) => (typeof run === "string" ? run : run.b).includes(f.repeats!.by!.label)))) repeated.at = { ...repeated.at, kind: "plain" };
   // Round LM-C271: that no two projects take the same path, or how long goes by from one entry to the next, is nothing a time sheet is opened for.
-  if (f.booked?.noProcess) for (const item of items) if (item.at && !SHEET_KINDS.has(item.at.kind)) item.at = { ...item.at, kind: "minor" };
-  return items.map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
+  // Round LM-C272: nor in the report, where all of it still stood.
+  return (f.booked?.noProcess ? items.filter(({ at }) => !at || SHEET_KINDS.has(at.kind)) : items).map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
 }
 
 /** Round LM-C262: the numbers that stand out, without how often a round's steps are done by someone of whom it is told what comes next there each time: whoever finds nobody at home delivers less. */
@@ -967,8 +969,10 @@ const SO_FAR_BESIDE: ReadonlySet<ToldAt["kind"]> = new Set(["news", "plain"]);
  * Round PC: the lines of `inShort` for what is found so far (reportFindingSlices, `tellEach`) below those that stand there already
  * (`before`), which stay in their place as long as they hold, also where they say more by now: whoever reads them is not to look for them again.
  * Round PE: with a filter's `comparison` they begin with what sets its cases apart, as `inShort` does.
+ * Round LM-C272: what comes of a value "above all where ana does it" waits for the pairs: told as one of them, its line was gone again.
  */
-export function inShortSoFar(f: ReportFindings, before: readonly SummaryItem[]): SummaryItem[] {
+export function inShortSoFar(found: ReportFindings, before: readonly SummaryItem[]): SummaryItem[] {
+  const f = found.combined || !found.outcomes ? found : { ...found, outcomes: found.outcomes.filter(({ within }) => !within) };
   const written = ({ text }: SummaryItem) => text.map((run) => typeof run === "string" ? run : run.b).join(""), beside = besideTheRest(f), all = [...beside, ...summaryItems(f).filter(({ at }) => at !== null)], kinds = beside.length ? SO_FAR_BESIDE : SO_FAR;
   const stay = before.flatMap((item) => all.find((now) => written(now).startsWith(written(item))) ?? []), there = new Set(stay.map(written));
   return [...stay, ...inShort(f).shown.filter((item) => (kinds.has(item.at!.kind) || beside.some((own) => written(own) === written(item))) && !there.has(written(item)))].slice(0, Math.max(MOST_SO_FAR, stay.length));
@@ -984,7 +988,7 @@ export const firstSections = (f: ReportFindings): ReportSection[] =>
 export function reportSections(f: ReportFindings): ReportSection[] {
   const { data, duration } = f, sections: ReportSection[] = [];
   const add = (id: ReportSectionId, blocks: ReportBlock[]) => {
-    if (blocks.length) sections.push({ id, title: REPORT_SECTIONS.find((section) => section.id === id)!.title, blocks });
+    if (blocks.length) sections.push({ id, title: REPORT_SECTIONS.find((section) => section.id === id)!.title, blocks, ...(f.booked?.noProcess && OF_PROCESS.has(id) ? { asked: true as const } : {}) });
   };
   const measured = f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : "";
   const name = (id: number) => data.activities[id]?.name ?? "?";

@@ -96,6 +96,8 @@ const TOLD_BY_STEP = 2, USUAL = 1 / 3;
 const MONTHLY = 0.5;
 /** Values of a column at most for the cases of each to be looked at by themselves, and how many times as long as the others' theirs must take on average. */
 const MOST_KINDS = 12, TAKE_MORE = 1.1;
+/** Round LM-C272: the parts of the day a value's times are looked at in, how many times as long they must be in one, and the values asked about for it. */
+const DAY_PARTS = 8, FAR_LONGER = 2, MOST_AT_HOURS = 6;
 /** The longest windows looked at, and the shortest one of hours. */
 const HOURS = [2, 12] as const, DAYS = [1, 3] as const, MONTH_DAYS = [1, 10] as const;
 /** How many places each has. */
@@ -330,6 +332,8 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     if (places) places[key] = spots.push(first) - 1;
   };
   const doer = (at: number) => people ? people.of[at] : -1;
+  /** Round LM-C272: those asked about for a part of the day alone: what is left over in the evening is no news of theirs. */
+  const partly = new Set<number>();
   const pairs = yield* stepPairSlices(table), paired = new Set(pairs.map(({ to }) => to)), spans = pairs.length ? pairTimes(table, pairs, measure) : null;
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
     const first = offsets[index], last = offsets[index + 1] - 1;
@@ -399,7 +403,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
         // Round LM-C144: so are waits of minutes. What is left over in the evening is a few of all, but most of those then.
         const byHours = seconds !== calendar, overNight = (counts: (place: number) => boolean, of: number) => paused && !byHours && seconds.reduce((sum, value, place) => sum + Number(value >= OVER_NIGHT && counts(place)), 0) >= PAUSE * of;
         // Round LM-C156: what one radiologist gets after 17:00 is read the next morning, the others read theirs the same evening: no pause tells that.
-        const one = what.kind !== "case" && what.kind !== "step" && what.who >= 0 && unit === "hour", nights = overNight(() => true, seconds.length);
+        const one = what.kind !== "case" && what.kind !== "step" && what.who >= 0 && unit === "hour" && !partly.has(what.kind === "wait" ? keyOf(what.from, what.to, what.who) : keyOf(-1, what.step, what.who)), nights = overNight(() => true, seconds.length);
         const asked: Asked = { places: numbersOf(Uint8Array, cases.length, (_, place) => at(unit, place)), does: aboveOf(seconds), cases, when }, best = nights && !one ? null : bestWindow(asked, unit, true, errors);
         const night = nights || Boolean(best && overNight((place) => inside(best.window, asked.places[place]), best.cases[0]));
         if (night && !one) { if (unit === "hour" && what.kind === "wait") sameDay(asked, seconds, until, what); continue; }
@@ -809,20 +813,31 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     return column.of[index] === value;
   }
 
-  /** Round LM-C159: the longest of these waits (and works) by each value of the columns, where they take those cases longer than the others. */
+  /**
+   * Round LM-C159: the longest of these waits (and works) by each value of the columns, where they take those cases longer than the others.
+   * Round LM-C272: or where they take them longer at some part of the day only. Critical tickets are taken up within half an hour, sooner than any
+   * others, and after five hours when they come at night: as they wait less on the whole they were not asked about at all.
+   */
   function* ofEachValue(those: readonly Spent[]): Slices<Spent[]> {
-    const rows = new Map(those.map(({ from, step }, row) => [(from + 1) * width + step, row])), counts = new Float64Array(those.length * valued.length), all = new Float64Array(counts.length);
+    const rows = new Map(those.map(({ from, step }, row) => [(from + 1) * width + step, row])), counts = new Float64Array(those.length * valued.length), all = new Float64Array(counts.length), byHour = units.includes("hour"), inPart = new Float64Array(byHour ? counts.length * DAY_PARTS : 0), logs = new Float64Array(inPart.length);
     const at = noted.at.all(), done = noted.done.all(), cases = noted.cases.all(), seconds = noted.seconds.all();
     yield* inChunks(at.length, (lower, upper) => { for (let place = lower; place < upper; place++) {
       const row = rows.get((at[place] === done[place] ? 0 : steps[at[place]] + 1) * width + steps[done[place]]);
       if (row === undefined) continue;
+      const part = Math.floor((at[place] === done[place] ? since! : placeOf).hour[at[place]] * DAY_PARTS / 24), log = Math.log(least + seconds[place]);
       let first = row * valued.length;
-      for (const { values, of } of kindsOf) { const value = of[cases[place]]; if (value !== NO_VALUE) { counts[first + value]++; all[first + value] += seconds[place]; } first += values.length; }
+      for (const { values, of } of kindsOf) { const value = of[cases[place]]; if (value !== NO_VALUE) { counts[first + value]++; all[first + value] += seconds[place]; if (byHour) { const cell = (first + value) * DAY_PARTS + part; inPart[cell]++; logs[cell] += log; } } first += values.length; }
     } });
     const found = those.flatMap(({ from, step, count, all: total }, row) => valued.flatMap((_, value): Spent[] => {
       const own = counts[row * valued.length + value], took = all[row * valued.length + value];
       return own >= 4 * FEWEST && count - own >= FEWEST && took / own >= TAKE_MORE * (total - took) / (count - own) ? [{ from, step, who: staff + value, count: own, all: took }] : [];
     })).sort((a, b) => b.all - a.all), told = [false, true].flatMap((work) => found.filter(({ from }) => from < 0 === work).slice(0, MOST_WAITS));
+    if (byHour) told.push(...those.flatMap(({ from, step, count }, row) => valued.flatMap((_, value): (Spent & { longer: number })[] => {
+      const cell = row * valued.length + value, own = counts[cell], parts = Array.from({ length: DAY_PARTS }, (_, part) => cell * DAY_PARTS + part);
+      if (own < 4 * FEWEST || count - own < FEWEST || told.some((item) => item.from === from && item.step === step && item.who === staff + value)) return [];
+      const usual = parts.reduce((sum, part) => sum + logs[part], 0) / own, longer = Math.max(...parts.filter((part) => inPart[part] >= FEWEST).map((part) => logs[part] / inPart[part] - usual));
+      return longer >= Math.log(FAR_LONGER) ? [{ from, step, who: staff + value, count: own, all: all[cell], longer }] : [];
+    })).sort((a, b) => b.longer - a.longer).slice(0, MOST_AT_HOURS).map(({ longer: _, ...item }) => { partly.add(keyOf(item.from, item.step, item.who)); return item; }));
     for (const item of told) spent.set(keyOf(item.from, item.step, item.who), item);
     return told;
   }

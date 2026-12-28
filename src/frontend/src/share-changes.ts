@@ -651,6 +651,9 @@ export function orderIn({ offsets, steps, ends }: LogCases["table"], index: numb
 
 /** Steps whose order is looked at, those most cases go through, and by how much the share of the cases must change. */
 const ORDERED = 30, TURNED = 0.4;
+/** Round LM-C272: a third of a museum's loans are looked at only once they are shipped, since September: a change of so much is one too where the other order was hardly ever taken before, or is hardly any more, and no part of the cases explains it. */
+const TURNED_SOME = 0.15, HARDLY_EVER = 0.1;
+const turns = (from: number, to: number) => Math.abs(to - from) >= TURNED || Math.abs(to - from) >= TURNED_SOME && [from, 1 - from, to, 1 - to].some((share) => share <= HARDLY_EVER);
 
 /**
  * Round LM-C115: two steps that change places. Since June the nurse orders the blood tests at the desk, before the doctor
@@ -659,18 +662,19 @@ const ORDERED = 30, TURNED = 0.4;
  * a step that moved changes places with it as well.
  */
 export function* orderChangeSlices(cases: Pick<LogCases, "table" | "running" | "later" | "goOn">, when: CasePeriods, /** Round LM-C250: the parts of the log to look at where the order of all cases stayed. */ parts: readonly LogPart[] = []): Slices<ShareChange[]> {
-  const { table } = cases, { periods, of } = when, count = periods.length, size = table.ids.length, tally = yield* orderTallySlices(cases, when), { looked, both, before, all, open } = tally, width = looked.length;
+  const { table } = cases, { periods, of } = when, count = periods.length, size = table.ids.length, tally = yield* orderTallySlices(cases, when), { looked, both, before } = tally, width = looked.length;
   const errors = Math.max(ERRORS, errorsAmong(3 * width * width));
-  let best: { a: number; b: number; usable: number[]; at: number; weight: number; flip: boolean } | null = null;
+  let best: { a: number; b: number; usable: number[]; at: number; weight: number; flip: boolean; some: boolean } | null = null;
   for (let a = 0; a < width; a++) for (let b = a + 1; b < width; b++) {
-    const row = (a * width + b) * count, usable = periods.map((_, at) => at).filter((at) => both[row + at] > 0 && open[at] < UNFINISHED * Math.max(1, all[at]));
+    const row = (a * width + b) * count, usable = periods.map((_, at) => at).filter((at) => both[row + at] > 0 && orderKnown(tally, row, at));
     if (usable.length < 4) continue;
-    const cases = usable.map((at) => both[row + at]), does = usable.map((at) => before[row + at]), found = changePoint(cases, does, does, errors, (from, to) => Math.abs(to - from) >= TURNED);
+    const cases = usable.map((at) => both[row + at]), does = usable.map((at) => before[row + at]), found = changePoint(cases, does, does, errors, turns);
     if (!found || Math.min(...found.cases) < FEWEST) continue;
     const gap = found.mean[1] - found.mean[0], weight = Math.abs(gap) * Math.sqrt(sum(found.cases, [0, 1]));
-    if (!best || weight > best.weight) best = { a, b, usable, at: found.at, weight, flip: gap < 0 };
+    if (!best || weight > best.weight) best = { a, b, usable, at: found.at, weight, flip: gap < 0, some: Math.abs(gap) < TURNED };
   }
-  if (!best) return yield* partOrderSlices(cases, parts, when, tally);
+  const ofPart = !best || best.some ? yield* partOrderSlices(cases, parts, when, tally) : [];
+  if (!best || ofPart.length) return ofPart;
   const { a, b, usable, at, flip } = best, row = (a * width + b) * count, deed = { kind: "order", step: looked[flip ? b : a], then: looked[flip ? a : b] } as const, start = usable[at];
   const heldIn = (period: number) => flip ? both[row + period] - before[row + period] : before[row + period], sides = (value: (period: number) => number) => [usable.slice(0, at), usable.slice(at)].map((side) => side.reduce((total, period) => total + value(period), 0)) as unknown as readonly [number, number];
   // The one that moved stands elsewhere among the other steps, too.
@@ -686,7 +690,12 @@ export function* orderChangeSlices(cases: Pick<LogCases, "table" | "running" | "
 }
 
 /** How many of the cases of each period do both steps of a pair, and how many the first of the two before the other: `(a * width + b) * periods + period`, a before b in `looked`. */
-export interface OrderTally { looked: readonly number[]; both: Float64Array; before: Float64Array; all: Float64Array; open: Float64Array; }
+export interface OrderTally { looked: readonly number[]; both: Float64Array; before: Float64Array; all: Float64Array; open: Float64Array; /** Round LM-C272: of `both`, the cases that still run. */ still: Float64Array; }
+/**
+ * Round LM-C272: whether enough of the cases of a period are as far as their order shows. A museum's loans last half a year, so of those since
+ * August most still run, though they were shipped long ago and it is known whether the paintings were looked at before: that was never told.
+ */
+export const orderKnown = ({ all, open, still }: OrderTally, row: number, period: number): boolean => open[period] - still[row + period] < UNFINISHED * Math.max(1, all[period]);
 function* orderTallySlices({ table, running }: Pick<LogCases, "table" | "running">, { periods, of }: CasePeriods): Slices<OrderTally> {
   const { names, offsets, steps, ends, ids } = table, count = periods.length, size = ids.length, seen = new Int32Array(names.length).fill(-1), through = new Int32Array(names.length);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index) { seen[steps[at]] = index; through[steps[at]]++; } });
@@ -695,18 +704,19 @@ function* orderTallySlices({ table, running }: Pick<LogCases, "table" | "running
   // Round LM-C262: a step that is new since July comes after all that was done before then: of the cases that began earlier nothing is known of its order.
   const since = yield* newSinceSlices(table), fresh = looked.map((step) => since[step]), anyNew = fresh.some((day) => !Number.isNaN(day));
   // For each pair and period the cases with both, and those with the first of the pair before the second.
-  const both = new Float64Array(width * width * count), before = new Float64Array(width * width * count), all = new Float64Array(count), open = new Float64Array(count), first = new Float64Array(width);
+  const both = new Float64Array(width * width * count), before = new Float64Array(width * width * count), all = new Float64Array(count), open = new Float64Array(count), still = new Float64Array(both.length), first = new Float64Array(width);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
     const period = of[index];
     if (period < 0) continue;
     all[period]++;
-    if (running[index] === RUNNING) open[period]++;
+    const runs = running[index] === RUNNING;
+    if (runs) open[period]++;
     first.fill(NaN);
     for (let at = offsets[index]; at < offsets[index + 1]; at++) { const one = place[steps[at]]; if (one >= 0 && Number.isNaN(first[one])) first[one] = ends[at]; }
     if (anyNew) { const began = ends[offsets[index]]; for (let a = 0; a < width; a++) if (began < fresh[a]) first[a] = NaN; }
-    for (let a = 0; a < width; a++) if (!Number.isNaN(first[a])) for (let b = a + 1; b < width; b++) if (first[a] !== first[b] && !Number.isNaN(first[b])) { const cell = (a * width + b) * count + period; both[cell]++; if (first[a] < first[b]) before[cell]++; }
+    for (let a = 0; a < width; a++) if (!Number.isNaN(first[a])) for (let b = a + 1; b < width; b++) if (first[a] !== first[b] && !Number.isNaN(first[b])) { const cell = (a * width + b) * count + period; both[cell]++; if (runs) still[cell]++; if (first[a] < first[b]) before[cell]++; }
   } });
-  return { looked, both, before, all, open };
+  return { looked, both, before, all, open, still };
 }
 
 /** Whether a case does it, asked of every case at once. */

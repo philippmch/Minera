@@ -333,7 +333,8 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const ownDate = yield* ownDateSlices(cases, request.targets ?? [], measure);
   // Round LM-C268: but not what the line above says by the same date already.
-  const told = ownDate?.target.due?.label, onPlan = (yield* onPlanSlices(cases.table, yield* casePeriodSlices(cases.table, clock, measure, cases.later))).filter((item) => item.label !== told && !(request.allCases && onlyLate(item)));
+  // Round LM-C272: nor what a target says that was set by it, now that a "Decide by" is a plan as well.
+  const told = new Set([ownDate?.target.due?.label, ...results.map(({ target }) => target.due?.label)]), onPlan = (yield* onPlanSlices(cases.table, yield* casePeriodSlices(cases.table, clock, measure, cases.later))).filter((item) => !told.has(item.label) && !(request.allCases && onlyLate(item)));
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
   const { named, outsiders, nobodyIs } = whoIs(request);
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;

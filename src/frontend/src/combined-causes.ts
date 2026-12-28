@@ -1031,7 +1031,8 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
     let side = sidesOf(a, own, b, other);
     // Both: 0; the first alone: 1; the second alone: 2; neither: 3.
     let causes: readonly [Cause, Cause] = [own.cause, other.cause];
-    const kinds = a.number || b.number ? asKinds.filter((kind) => kind !== a && kind !== b) : [];
+    // Round LM-C272: a hotel's floor 3 and its room 301 together are its suites, which take longer on every floor: that is asked of any two values, not only of numbers.
+    const kinds = asKinds.filter((kind) => kind !== candidate.a && kind !== candidate.b);
     // Round LM-C263: values side by side are told together only where each of them is so by itself, beside those of the other thing without them.
     if (([[a, own], [b, other]] as const).some(([facet, range]) => facet.counted && range.from !== range.to && !eachAlike(facet, range, side, step === undefined ? (index) => ways[way!].waits[index] : ((does) => (index: number) => over[index] ? does[index] : NaN)(going(step, undefined)), step === undefined))) continue;
     if (step !== undefined) {

@@ -10,14 +10,19 @@
 // them then, and which others are late after them.
 //
 // Round LM-C270: and since when. That Norda boards late in 14% of its cases reads as how Norda is; it was 8% until October and is 31% since.
+//
+// Round LM-C272: and where the plan is a day: a painting is lent until the end of April, and one borrower in three weeks of its own sends it
+// back in May. "Loan end" is no word for a deadline to the target that is offered, and a day was left out here, as of nine o'clock on it nobody
+// can say whether that was late. The day after it is.
 
 import type { CaseDate } from "./case-dates";
+import { saysNothing, stepsNamedLike } from "./attribute-breakdown";
 import { NO_VALUE, type CaseColumns } from "./case-columns";
 import { MET, MISSED, OPEN } from "./case-target";
+import { errorsAmong } from "./chance";
 import type { ComparisonText, GroupName } from "./compare";
 import { plannedColumnName } from "./csv-column-guess";
-import type { FlatCases } from "./flat-cases";
-import { stepsNamedLike } from "./attribute-breakdown";
+import { flatSpan, type FlatCases } from "./flat-cases";
 import { changePoint } from "./group-overview";
 import type { CasePeriods } from "./log-parts";
 import { shareText } from "./share-words";
@@ -44,8 +49,8 @@ export interface OnPlan {
   late: Int32Array;
   /** The value whose cases are late most often. */
   often: LateWhy["often"];
-  /** Round LM-C270: the period since which it is late more, or less, often: with the value above alone (`of`: "often"), or in all cases; the shares before and since. */
-  since?: { name: GroupName; of: "often" | "all"; shares: readonly [number, number] };
+  /** Round LM-C270: the period since which it is late more, or less, often: with the value above alone (`of`: "often"), in all cases, or (round LM-C272) with a value of its own; the shares before and since. */
+  since?: { name: GroupName; of: "often" | "all" | { label: string; value: string }; shares: readonly [number, number] };
   /** Round LM-C269: each step has a planned time of its own, on its row. */
   own?: true;
   /** Planned are days: late is what comes after them. */
@@ -77,6 +82,11 @@ const END_NAMED = /end|finish|complet|due|deadline|until|\bby\b|fertig|ende|fäl
 
 const middle = (numbers: number[]) => { const sorted = ascending(numbers); return sorted[Math.ceil(0.5 * sorted.length) - 1]; };
 
+/** Round LM-C272: the day something is over by its name: "Loan end", "Rented until", "Mietende", "Gültig bis"; most cases must keep to it for it to be a plan. */
+const OVER_NAMED = /(?:^|[^a-z])(?:end|ends|ending|until|till|expiry|expires|expiration|return date|ende|bis|ablauf|einde|tot|fin|fine|fim|hasta|jusqu'?au|scadenza|slut|koniec)(?:[^a-z]|$)|[a-z]{3}(?:ende|ablauf|einde)$/;
+const plainName = (label: string) => label.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase();
+const KEPT = 0.6;
+
 /** When a case first came to a step (ms), or began it; NaN where it did not. */
 function firstTime({ offsets, steps, ends, starts }: FlatCases, index: number, step: number, begun: boolean): number {
   let first = NaN;
@@ -88,9 +98,12 @@ function firstTime({ offsets, steps, ends, starts }: FlatCases, index: number, s
   return first;
 }
 
-/** The step whose times lie nearest to the planned ones, by name where the column's says which one it is. */
-function* nearestStep(table: FlatCases, { label, at }: CaseDate): Slices<{ step: number; begun: boolean; apart: number } | null> {
-  const { names, offsets, steps, ends, starts } = table, size = table.ids.length, like = stepsNamedLike(label, names), stride = Math.max(1, size / SAMPLED);
+/**
+ * The step whose times lie nearest to the planned ones, by name where the column's says which one it is. Round LM-C272: of days the one that keeps
+ * to them best: a loan is closed a few days after it was returned, which may be as near to the day it ends.
+ */
+function* nearestStep(table: FlatCases, { label, at, days }: CaseDate, named = true): Slices<{ step: number; begun: boolean; apart: number } | null> {
+  const { names, offsets, steps, ends, starts } = table, size = table.ids.length, like = named ? stepsNamedLike(label, names) : null, stride = Math.max(1, size / SAMPLED);
   const apart = Array.from({ length: 2 * names.length }, (): number[] => []);
   let dated = 0;
   for (let place = 0; place < size; place += stride) {
@@ -102,16 +115,17 @@ function* nearestStep(table: FlatCases, { label, at }: CaseDate): Slices<{ step:
       const step = steps[event];
       if (seen.has(step) || like && !like[step]) continue;
       seen.add(step);
-      if (!Number.isNaN(ends[event])) apart[2 * step].push(Math.abs(ends[event] - planned) / 1000);
-      if (starts && !Number.isNaN(starts[event])) apart[2 * step + 1].push(Math.abs(starts[event] - planned) / 1000);
+      if (!Number.isNaN(ends[event])) apart[2 * step].push((ends[event] - planned) / 1000);
+      if (starts && !Number.isNaN(starts[event])) apart[2 * step + 1].push((starts[event] - planned) / 1000);
     }
   }
   yield;
-  let best: { step: number; begun: boolean; apart: number } | null = null;
+  let best: { step: number; begun: boolean; apart: number } | null = null, least = Infinity;
   apart.forEach((own, place) => {
     if (!own.length || own.length < COME_TO_IT * dated) return;
-    const typical = middle(own);
-    if (!best || typical < best.apart) best = { step: place >> 1, begun: place % 2 === 1, apart: typical };
+    const typical = middle(own.map(Math.abs)), usual = days ? middle(own) : 0, spread = days ? middle(own.map((off) => Math.abs(off - usual))) : typical;
+    if (days && typical > LEEWAYS.at(-1)![0] || best && spread >= least) return;
+    best = { step: place >> 1, begun: place % 2 === 1, apart: typical }; least = spread;
   });
   return best;
 }
@@ -121,28 +135,63 @@ export const onlyLate = ({ late, cases }: OnPlan): boolean => late.length === ca
 
 /** Of a change where one value is late most often, how much of it there may be among the others for it to be told of that value alone. */
 const ELSEWHERE = 0.25;
+/** Cases before and since of a value that is not the one late most often, and how many of them must be late. */
+const FEWEST_SINCE = 30, LATE_SINCE = 15;
+/** So many late ones would be expected on either side if nothing had changed: that none of fifty was late where one in ten is says little. */
+const LATE_EXPECTED = 8;
 const moreOrLess = (before: number, since: number) => Math.abs(since - before) >= Math.max(0.05, 0.25 * Math.min(before, since));
 
-/** Since when a step comes late more or less often: with the value that has it most, where the others go on as before, or in all cases. */
+/** Cases by period, and how many of them are late. */
+interface Tally { cases: number[]; late: number[] }
+const share = ({ cases, late }: Tally, from: number, to: number) => { const sum = (counts: number[]) => counts.slice(from, to).reduce((all, count) => all + count, 0); return sum(late) / sum(cases); };
+const without = (all: Tally, own: Tally): Tally => ({ cases: all.cases.map((count, at) => count - own.cases[at]), late: all.late.map((count, at) => count - own.late[at]) });
+/** Since when the cases of one side come late more or less often, where the others go on as before. */
+function changeOf(own: Tally, others: Tally, errors: number): NonNullable<ReturnType<typeof changePoint>> | null {
+  const found = changePoint(own.cases, own.late, own.late, errors, moreOrLess);
+  if (!found) return null;
+  const gap = found.mean[1] - found.mean[0], moved = share(others, found.at, own.cases.length) - share(others, 0, found.at);
+  return moved * Math.sign(gap) <= ELSEWHERE * Math.abs(gap) ? found : null;
+}
+
+/**
+ * Since when a step comes late more or less often: with the value that has it most, where the others go on as before, or in all cases. Round LM-C272:
+ * or with another value than that: one borrower had always sent its loans back late, and nothing was said of the one that has since August.
+ */
 function sinceWhen(met: ArrayLike<number>, often: OnPlan["often"], columns: CaseColumns | undefined, when: CasePeriods | null): Pick<OnPlan, "since"> {
   if (!when) return {};
-  const column = often && [...columns?.values() ?? []].find(({ label }) => label === often.label), place = column ? column.values.indexOf(often!.value) : -1, wide = when.periods.length;
-  /** Cases by period, and how many of them are late: with the value, and the others. */
-  const cases = [new Array<number>(wide).fill(0), new Array<number>(wide).fill(0)], late = [new Array<number>(wide).fill(0), new Array<number>(wide).fill(0)];
-  for (let index = 0; index < met.length; index++) {
-    const period = when.of[index], side = column && place >= 0 && column.of[index] === place ? 0 : 1;
-    if (period < 0 || met[index] !== MET && met[index] !== MISSED) continue;
-    cases[side][period]++;
-    if (met[index] === MISSED) late[side][period]++;
+  const wide = when.periods.length, none = (): Tally => ({ cases: new Array<number>(wide).fill(0), late: new Array<number>(wide).fill(0) }), all = none();
+  const counted = (index: number) => when.of[index] >= 0 && (met[index] === MET || met[index] === MISSED);
+  for (let index = 0; index < met.length; index++) if (counted(index)) { all.cases[when.of[index]]++; if (met[index] === MISSED) all.late[when.of[index]]++; }
+  const values = [...columns?.values() ?? []].filter(({ tells }) => tells).map((column) => {
+    const own = column.values.map(none);
+    for (let index = 0; index < met.length; index++) if (column.of[index] !== NO_VALUE && counted(index)) { const tally = own[column.of[index]]; tally.cases[when.of[index]]++; if (met[index] === MISSED) tally.late[when.of[index]]++; }
+    return { column, own };
+  });
+  const name = (at: number) => when.periods[at].name, most = often && values.find(({ column }) => column.label === often.label), usual = most?.own[most.column.values.indexOf(often!.value)];
+  const own = usual && changeOf(usual, without(all, usual), 4);
+  if (own) return { since: { name: name(own.at), of: "often", shares: own.mean } };
+  const errors = Math.max(4, errorsAmong(wide * values.reduce((sum, { own }) => sum + own.length, 1)));
+  let best: { weight: number; since: NonNullable<OnPlan["since"]> } | null = null;
+  for (const { column, own } of values) for (const [place, tally] of own.entries()) {
+    if (tally === usual || saysNothing(column.values[place]) || column.label === BY) continue;
+    const found = changeOf(tally, without(all, tally), errors), fewer = found ? Math.min(...found.cases) : 0, latest = found ? found.cases[0] * found.mean[0] + found.cases[1] * found.mean[1] : 0, enough = found && fewer >= FEWEST_SINCE && fewer * latest >= LATE_EXPECTED * (found.cases[0] + found.cases[1]) && Math.max(...found.cases.map((cases, side) => cases * found.mean[side])) >= LATE_SINCE, weight = found && enough ? Math.abs(found.mean[1] - found.mean[0]) * Math.sqrt(found.cases[0] + found.cases[1]) : 0;
+    if (found && weight > (best?.weight ?? 0)) best = { weight, since: { name: name(found.at), of: { label: column.label, value: column.values[place] }, shares: found.mean } };
   }
-  const both = (counts: number[][]) => counts[0].map((count, at) => count + counts[1][at]), share = (from: number, to: number) => { const sum = (counts: number[]) => counts.slice(from, to).reduce((all, count) => all + count, 0); return sum(late[1]) / sum(cases[1]); };
-  const own = place >= 0 ? changePoint(cases[0], late[0], late[0], 4, moreOrLess) : null;
-  if (own) {
-    const gap = own.mean[1] - own.mean[0], others = share(own.at, wide) - share(0, own.at);
-    if (others * Math.sign(gap) <= ELSEWHERE * Math.abs(gap)) return { since: { name: when.periods[own.at].name, of: "often", shares: own.mean } };
-  }
-  const all = changePoint(both(cases), both(late), both(late), 4, moreOrLess);
-  return all ? { since: { name: when.periods[all.at].name, of: "all", shares: all.mean } } : {};
+  if (best) return { since: best.since };
+  const every = changePoint(all.cases, all.late, all.late, 4, moreOrLess);
+  return every ? { since: { name: name(every.at), of: "all", shares: every.mean } } : {};
+}
+
+/**
+ * Round LM-C272: the cases it can be known of whether they are late. What was due last week and is not back yet is missing among the late ones, so
+ * the last months of every log looked better than they were: only what was due long enough before the log's end counts for since when, as long as nine
+ * in ten of the late ones take.
+ */
+function longDue(met: Int8Array, plannedAt: (index: number) => number, offs: readonly number[], leeway: number, table: FlatCases): Int8Array {
+  const lates = ascending(offs.filter((off) => off > leeway)), end = flatSpan(table)?.[1];
+  if (!lates.length || end === undefined) return met;
+  const until = end - 1000 * lates[Math.ceil(0.9 * lates.length) - 1];
+  return met.map((state, index) => state !== OPEN && plannedAt(index) > until ? OPEN : state);
 }
 
 const plansOf = sharedSlices<OnPlan[]>();
@@ -152,24 +201,25 @@ export const onPlanSlices = (table: FlatCases, when: CasePeriods | null = null):
 function* findPlans(table: FlatCases, when: CasePeriods | null): Slices<OnPlan[]> {
   const found: OnPlan[] = [], size = table.ids.length;
   for (const date of table.dates?.values() ?? []) {
-    // Of a day alone nobody can say whether nine o'clock was late.
-    if (date.days || !plannedColumnName(date.label)) continue;
-    const near = yield* nearestStep(table, date), leeway = near && LEEWAYS.find(([typical]) => near.apart <= typical)?.[1];
+    // Of a day alone nobody can say whether nine o'clock was late: the day after it is.
+    const { days } = date, planned = plannedColumnName(date.label);
+    if (!planned && !(days && (date.named || OVER_NAMED.test(plainName(date.label))))) continue;
+    const near = (yield* nearestStep(table, date)) ?? (days ? yield* nearestStep(table, date, false) : null), leeway = near && (days ? 0 : LEEWAYS.find(([typical]) => near.apart <= typical)?.[1]);
     if (!near || leeway === undefined || leeway === null || found.some(({ step, begun }) => step === near.step && begun === near.begun)) continue;
     const { step, begun } = near, met = new Int8Array(size).fill(OPEN), offs: number[] = [], late: number[] = [];
     let early = 0;
     yield* inChunks(size, (from, to) => {
       for (let index = from; index < to; index++) {
-        const off = (firstTime(table, index, step, begun) - date.at[index]) / 1000;
+        const exact = (firstTime(table, index, step, begun) - date.at[index]) / 1000, off = days ? DAY * Math.ceil(exact / DAY) : exact;
         if (Number.isNaN(off)) continue;
         offs.push(off);
         met[index] = off > leeway ? MISSED : MET;
         if (off > leeway) late.push(index); else if (off < -leeway) early++;
       }
     });
-    if (offs.length < FEWEST || late.length < Math.max(FEWEST_LATE, LATE * offs.length)) continue;
+    if (offs.length < FEWEST || late.length < Math.max(FEWEST_LATE, LATE * offs.length) || days && offs.length - late.length < KEPT * offs.length) continue;
     const often = mostOften({ met }, table);
-    found.push({ label: date.label, step, begun, leeway, typical: middle(offs), cases: offs.length, early, late: Int32Array.from(late), often, ...sinceWhen(met, often, table.columns, when) });
+    found.push({ label: date.label, step, begun, leeway, typical: middle(offs), cases: offs.length, early, late: Int32Array.from(late), often, ...sinceWhen(longDue(met, (index) => date.at[index], offs, leeway, table), often, table.columns, when), ...(days ? { days } : {}) });
   }
   for (const plan of yield* stepPlanSlices(table)) found.push(...yield* ownPlans(table, plan, when));
   return found;
@@ -211,7 +261,7 @@ function* ownPlans(table: FlatCases, { label, at: planned, days }: StepPlan, whe
     if (leeway === undefined || apart > LEEWAYS.at(-1)![0]) continue;
     const met = Int8Array.from(places, (at) => at < 0 ? OPEN : offOf(at, begun) > leeway ? MISSED : MET), late = Int32Array.from(met.keys()).filter((index) => met[index] === MISSED);
     const quiet = late.length < Math.max(FEWEST_LATE, LATE * offs.length), columns = withPeople(table, places), often = quiet ? null : mostOften({ met }, { ...table, columns });
-    found.push({ label, step, begun, leeway, typical: middle(offs), cases: offs.length, early: offs.filter((off) => off < -leeway).length, late, often, ...(quiet ? {} : sinceWhen(met, often, columns, when)), own: true, ...(offs.length < NEARLY_ALL * size ? { some: true as const } : {}), ...(days ? { days } : {}), ...(quiet ? { quiet } : {}) });
+    found.push({ label, step, begun, leeway, typical: middle(offs), cases: offs.length, early: offs.filter((off) => off < -leeway).length, late, often, ...(quiet ? {} : sinceWhen(longDue(met, (index) => planned[places[index]], offs, leeway, table), often, columns, when)), own: true, ...(offs.length < NEARLY_ALL * size ? { some: true as const } : {}), ...(days ? { days } : {}), ...(quiet ? { quiet } : {}) });
     states.push(met);
   }
   // What is late only since a step before it was says nothing by itself.
@@ -237,10 +287,10 @@ const leewayWords = (leeway: number) => leeway < HOUR ? `${leeway / MINUTE} minu
 /** "4 minutes after it", "at that time". */
 const offWords = (typical: number, days?: boolean) => Math.abs(typical) < MINUTE ? days ? "on that day" : "at that time" : `${longDuration(Math.abs(typical))} ${typical < 0 ? "before" : "after"} it`;
 /** "is more than 15 minutes later than “Scheduled start”", "is done after its “Due date”". */
-const lateWords = ({ label, begun, leeway, own, days }: OnPlan) => days ? `${begun ? "begins" : "is done"} after ${own ? "its " : ""}“${label}”` : `${begun ? "begins" : "is"} more than ${leewayWords(leeway)} later than “${label}”`;
+const lateWords = ({ label, begun, leeway, own, days }: OnPlan) => days ? `${begun ? "begins" : own ? "is done" : "comes"} after ${own ? "its " : ""}“${label}”` : `${begun ? "begins" : "is"} more than ${leewayWords(leeway)} later than “${label}”`;
 
 /** Round LM-C270: " Since Oct 2025 it is 31% there, 8% before." */
-const sinceText = ({ since, often }: OnPlan): ComparisonText[] => since ? [` Since ${since.name.since ?? since.name.short} it is `, { b: `${Math.round(100 * since.shares[1])}%` }, `${since.of === "often" ? often!.label === BY ? " when they do it" : " there" : often ? " in all cases" : ""}, ${since.shares[0] ? `${Math.round(100 * since.shares[0])}%` : "never"} before.`] : [];
+const sinceText = ({ since, often }: OnPlan): ComparisonText[] => since && typeof since.of === "object" ? [` Since ${since.name.since ?? since.name.short} it is `, { b: `${Math.round(100 * since.shares[1])}%` }, " with ", { b: `${since.of.label} “${since.of.value}”` }, `, ${since.shares[0] ? `${Math.round(100 * since.shares[0])}%` : "never"} before.`] : since ? [` Since ${since.name.since ?? since.name.short} it is `, { b: `${Math.round(100 * since.shares[1])}%` }, `${since.of === "often" ? often!.label === BY ? " when they do it" : " there" : often ? " in all cases" : ""}, ${since.shares[0] ? `${Math.round(100 * since.shares[0])}%` : "never"} before.`] : [];
 
 /** "“Wheels in” is more than 15 minutes later than its “Scheduled start” in 23% of the cases, typically 4 minutes after it. With Room “OR 3” that is 41%, with the others 17%." */
 export function onPlanSentence(item: OnPlan, names: readonly string[]): ComparisonText[] {

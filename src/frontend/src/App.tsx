@@ -2715,7 +2715,7 @@ export default function App() {
           onApply={() => { void readRewritten((file, _delimiter, _column, apart) => fileWithRowsOnce(file, apart)); }} onTogether={() => { void readRewritten((file, delimiter, _column, apart, roles) => fileWithStepLinesTogether(file, delimiter, roles, apart)); }} />
       )}
       {source && !mining && !filtersActive && canReadTogether && source.lifecycles.length < 2 && !hasNoTimes(source.file, source.options?.timestampColumn) && ["log", "dfg", "timing"].includes(shownTab) && (
-        <WorkedSpellsNotice key={`spells${cacheGeneration.current}`} data={data} onApply={(begun) => { void readRewritten((file, delimiter, _column, apart, roles) => fileWithSpellsTogether(file, delimiter, roles, begun, apart)); }} />
+        <WorkedSpellsNotice key={`spells${cacheGeneration.current}`} data={data} onApply={({ begun, again }) => { void readRewritten((file, delimiter, _column, apart, roles) => fileWithSpellsTogether(file, delimiter, roles, begun, apart, !again)); }} />
       )}
       {source && !mining && !filtersActive && canReadTogether && !hasNoTimes(source.file, source.options?.timestampColumn) && ["log", "dfg", "timing"].includes(shownTab) && (
         <SnapshotsNotice key={`states${cacheGeneration.current}`} data={data} step={logColumnRoles(sourceHeader ?? [], source.options).activityColumn} onApply={() => { void readRewritten((file, delimiter, column, apart, roles) => fileWithChangesOnly(file, delimiter, {id: column, step: roles.activityColumn ?? "", time: roles.timestampColumn ?? ""}, apart)); }} />

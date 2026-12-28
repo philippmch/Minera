@@ -106,7 +106,11 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const [notes, setNotes] = useState(kept?.notes ?? "");
   useEffect(() => { keepReportWords(name, { title, notes }); }, [name, title, notes]);
   const [off, setOff] = useState<ReadonlySet<ReportSectionId>>(() => new Set(leftOut));
+  /** Round LM-C272: the sections a log has only for who asks for them, and those asked for. */
+  const [asked, setAsked] = useState<ReadonlySet<ReportSectionId>>(new Set());
+  const isOff = ({ id, asked: only }: Pick<ReportSection, "id" | "asked">) => only ? !asked.has(id) : off.has(id);
   const toggle = (id: ReportSectionId) => {
+    if (sections?.some((section) => section.id === id && section.asked)) { setAsked((before) => { const after = new Set(before); if (!after.delete(id)) after.add(id); return after; }); return; }
     if (leftOut.has(id)) leftOut.delete(id); else leftOut.add(id);
     writeStored(LEFT_OUT_KEY, [...leftOut].join(","));
     setOff(new Set(leftOut));
@@ -127,11 +131,11 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const sections = useMemo(() => findings && !waiting ? withOwnTables(many ? firstSections(findings) : reportSections(findings), own) : null, [findings, many, waiting, own]);
   const written = (from: ReportFindings, all: readonly ReportSection[]): Report => ({
     title: title?.trim() || `${name}: process report`, about: reportAbout(from, shownLogName(data.dataset), new Date()), notes,
-    sections: all.filter((section) => !off.has(section.id)),
+    sections: all.filter((section) => !isOff(section)),
   });
-  const report = useMemo<Report | null>(() => findings && sections ? written(findings, sections) : null, [findings, sections, title, notes, off, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
+  const report = useMemo<Report | null>(() => findings && sections ? written(findings, sections) : null, [findings, sections, title, notes, off, asked, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
   // Round ND: what is known at once on a big log, while the rest is worked out.
-  const begun = useMemo<Report | null>(() => first && !report ? written(first, firstSections(first)) : null, [first, report, title, notes, off, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
+  const begun = useMemo<Report | null>(() => first && !report ? written(first, firstSections(first)) : null, [first, report, title, notes, off, asked, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
   const titleField = useRef<HTMLInputElement | null>(null);
   const [state, setState] = useState<{ busy?: "docx" | "pptx"; error?: string } | null>(null);
   const [templates, setTemplates] = useReportTemplates();
@@ -167,10 +171,10 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
         {sections && (
           <fieldset className="report-sections">
             <legend className="filters-label">Include</legend>
-            {REPORT_SECTIONS.filter(({ id }) => sections.some((section) => section.id === id)).map(({ id, title: words }) => (
-              <label key={id}><input type="checkbox" checked={!off.has(id)} onChange={() => toggle(id)} /> {words}</label>
+            {REPORT_SECTIONS.flatMap(({ id }) => sections.find((section) => section.id === id) ?? []).map((section) => (
+              <label key={section.id}><input type="checkbox" checked={!isOff(section)} onChange={() => toggle(section.id)} /> {section.title}</label>
             ))}
-            {differs && !off.has("map") && <label title="The map holds the steps that can be read on a page; tick this to take the Process map as you set it there, with its steps and paths">
+            {differs && report?.sections.some(({ id }) => id === "map") && <label title="The map holds the steps that can be read on a page; tick this to take the Process map as you set it there, with its steps and paths">
               <input type="checkbox" checked={viewMap} onChange={() => setViewMap(!viewMap)} /> Map as set on the Process map view</label>}
           </fieldset>
         )}

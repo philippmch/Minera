@@ -9,6 +9,9 @@
 // Round LM-C268: where work goes round the clock the next shift goes on with the step under its own names. 96% of a
 // brewery's batches seemed to do a step more than once, "Maischen" above all where it was begun shortly before six. Such
 // rows are told from a step done again by somebody else by when it happens: at the few times a day at which shifts change.
+//
+// Round LM-C272: and what two do side by side. A hotel's suites are cleaned by two at once, each with a row, a cast is poured by a crew: "Cleaning" was
+// done more than once by all of the suites. Where nearly every row that comes again for a step is of somebody else at the same time, they are one step.
 import { csvHeaderNames, csvRecords } from "./app-logic";
 import { eventTimes } from "./attribute-breakdown";
 import { gatheredLineSlices } from "./case-lines";
@@ -36,18 +39,42 @@ function follows(rows: readonly Spell[], before: number, at: number): boolean {
   return true;
 }
 
+/** Whether two people were at the step at once, for at least half of the shorter of the two times. */
+const sideBySide = (one: Spell, other: Spell): boolean => {
+  const shorter = Math.min(one.end - one.start, other.end - other.start);
+  return shorter > 0 && one.step === other.step && one.who !== "" && other.who !== "" && one.who !== other.who && Math.min(one.end, other.end) - Math.max(one.start, other.start) >= shorter / 2;
+};
+/** Round LM-C272: how often a step comes again in a case, and how often that is somebody else beside the one before. */
+type Beside = Map<Spell["step"], { again: number; beside: number }>;
+function countBeside(rows: readonly Spell[], counts: Beside): void {
+  const last = new Map<Spell["step"], Spell>();
+  for (const row of rows) {
+    const before = last.get(row.step);
+    last.set(row.step, row);
+    if (!before) continue;
+    let own = counts.get(row.step);
+    if (!own) counts.set(row.step, own = { again: 0, beside: 0 });
+    own.again++;
+    if (sideBySide(before, row)) own.beside++;
+  }
+}
+/** The part of a step's further rows that must be so, and how many of them; and of all rows, for it to be said. */
+const MOSTLY_BESIDE = 0.7, FEWEST_BESIDE = 20, BESIDE_ROWS = 0.01;
+const jointSteps = (counts: Beside): Set<Spell["step"]> => new Set([...counts].filter(([, { again, beside }]) => beside >= FEWEST_BESIDE && beside >= MOSTLY_BESIDE * again).map(([step]) => step));
+
 /**
  * For each row of a case (in the order they ended) the first row of the step it goes on with, or its own place: the same
  * step by the same person, begun after they had stopped, with no other step of the case begun in between. Where one was,
  * they came back to the step, which is its own news. With `handed` also by the next shift's person.
  */
-export function goesOnWith(rows: readonly Spell[], handed?: Handed): Int32Array {
+export function goesOnWith(rows: readonly Spell[], handed?: Handed, /** Round LM-C272: the steps that several people do side by side. */ joint?: ReadonlySet<Spell["step"]>, /** Only what is done side by side, no spells. */ alone = false): Int32Array {
   const first = Int32Array.from(rows, (_, at) => at), last = new Map<string, number>(), lastOf = new Map<number | string, number>();
   rows.forEach((row, at) => {
     if (!(row.start <= row.end)) return;
     const key = `${row.step}\u0001${row.who}`, own = last.get(key), before = lastOf.get(row.step);
     last.set(key, at); lastOf.set(row.step, at);
-    if (own !== undefined && follows(rows, own, at)) first[at] = first[own];
+    if (!alone && own !== undefined && follows(rows, own, at)) first[at] = first[own];
+    else if (joint?.has(row.step) && before !== undefined && sideBySide(rows[before], row)) first[at] = first[before];
     else if (handed && before !== undefined && rows[before].who && row.who && rows[before].who !== row.who && handed(rows[before].end, row.start) && follows(rows, before, at)) first[at] = first[before];
   });
   return first;
@@ -99,8 +126,8 @@ function byAnother(rows: readonly Spell[]): [at: number, stopped: number, begun:
   return found;
 }
 
-/** `begun`: the column each row's start is in; `handed`: how many of the rows are by another person, of the next shift. */
-export interface WorkedSpells { again: number; handed: number; rows: number; begun: string }
+/** `begun`: the column each row's start is in; `handed`: how many of the rows are by another person, of the next shift; `beside`: round LM-C272: how many more are of somebody at the same step at the same time. */
+export interface WorkedSpells { again: number; handed: number; beside: number; rows: number; begun: string }
 /** The part of the rows that go on with a step, and of the steps where some do: one step that is often tried again is no break in the work. */
 const ENOUGH = 0.1, MOST_STEPS = 0.5, OF_STEP = 0.05, OFTEN = 20;
 /** The part of the rows that must go on with a step of the shift before: when they were begun already says that they are no steps done again. */
@@ -114,12 +141,14 @@ export function* workedSpellSlices(traces: readonly Trace[]): Slices<WorkedSpell
   if (source?.kind !== "column") return null;
   const steps = new Map<number, { rows: number; again: number }>();
   const others: [activity: number, stopped: number, begun: number][] = [];
+  const besides: Beside = new Map();
   let rows = 0, again = 0, asked = false, few = false;
   yield* inChunks(traces.length, (from, to) => {
     for (let place = from; place < to && !few; place++) {
-      if (!asked && rows >= ASKED_FIRST) { asked = true; few = again < rows * ENOUGH / 2 && others.length < rows * HANDED / 2; }
+      if (!asked && rows >= ASKED_FIRST) { asked = true; few = again < rows * ENOUGH / 2 && others.length < rows * HANDED / 2 && [...besides.values()].reduce((sum, { beside }) => sum + beside, 0) < rows * BESIDE_ROWS / 2; }
       const trace = traces[place], ends = eventTimes(trace), starts = eventStarts(trace, source);
       const spells = trace.events.map(({ activity, resource }, at) => ({ step: activity, who: resource ?? "", start: starts[at], end: ends[at] })), first = goesOnWith(spells);
+      countBeside(spells, besides);
       for (const [at, stopped, begun] of byAnother(spells)) others.push([trace.events[at].activity, stopped, begun]);
       trace.events.forEach(({ activity }, at) => {
         let own = steps.get(activity);
@@ -133,10 +162,11 @@ export function* workedSpellSlices(traces: readonly Trace[]): Slices<WorkedSpell
   const changed = shiftChanges(others.map(([, stopped, begun]) => [stopped, begun]));
   let handed = 0;
   if (changed) for (const [activity, stopped, begun] of others) if (changed(stopped, begun)) { handed++; again++; steps.get(activity)!.again++; }
-  if (handed >= rows * HANDED) return { again, handed, rows, begun: source.key };
+  const joint = [...jointSteps(besides)].reduce<number>((sum, step) => sum + besides.get(step)!.beside, 0), beside = joint >= rows * BESIDE_ROWS ? joint : 0, atOnce = beside ? { again: 0, handed: 0, beside, rows, begun: source.key } : null;
+  if (handed >= rows * HANDED) return { again, handed, beside, rows, begun: source.key };
   const often = [...steps.values()].filter((step) => step.rows >= OFTEN);
-  if (again < rows * ENOUGH || often.length < 2 || often.filter((step) => step.again >= step.rows * OF_STEP).length < often.length * MOST_STEPS) return null;
-  return { again, handed, rows, begun: source.key };
+  if (again < rows * ENOUGH || often.length < 2 || often.filter((step) => step.again >= step.rows * OF_STEP).length < often.length * MOST_STEPS) return atOnce;
+  return { again, handed, beside, rows, begun: source.key };
 }
 
 const HOURS = /(^|[^a-z])(hours?|hrs?|minutes?|mins?|duration|stunden|std|minuten|dauer|heures?|duree|horas?|minutos|duracion|uren|duur)([^a-z]|$)/, RATE = /(^|[^a-z])(per|pro|par|por|rate|satz|planned|plan|soll|budget|estimated|standard|allowed|quoted|target)([^a-z]|$)|%/;
@@ -146,7 +176,7 @@ const JOIN = "\u0001";
 const hours = (ms: number) => String(Math.round(ms / 3_600_000 * 10_000) / 10_000);
 
 /** The table with the spells of each step as one row; `begun` is the column each row's start is in, `apart` the file as picked, to go back to. */
-export async function fileWithSpellsTogether(file: File, delimiter: string, roles: StepRoles, begun: string, apart: File): Promise<File> {
+export async function fileWithSpellsTogether(file: File, delimiter: string, roles: StepRoles, begun: string, apart: File, /** Round LM-C272: only what several people did at the same time. */ alone = false): Promise<File> {
   if (file.size > MOST_LINE_BYTES) return file;
   const rows: string[][] = [];
   let names: string[] = [];
@@ -171,13 +201,14 @@ export async function fileWithSpellsTogether(file: File, delimiter: string, role
   // The rows of each step, by its first; a row without a case or a time stays one of its own.
   const spells = new Map<number, number[]>(), firstOf = Int32Array.from(rows, (_, at) => at);
   const spellsOf = (own: readonly number[]) => own.map((at) => ({ step: rows[at][step].trim(), who: who < 0 ? "" : rows[at][who].trim(), start: starts[at], end: ends[at] }));
-  const others: [number, number][] = [];
+  const others: [number, number][] = [], besides: Beside = new Map();
   for (const own of cases.values()) {
     own.sort((a, b) => ends[a] - ends[b] || a - b);
-    if (who >= 0) for (const [, stopped, begunAgain] of byAnother(spellsOf(own))) others.push([stopped, begunAgain]);
+    if (who >= 0) countBeside(spellsOf(own), besides);
+    if (who >= 0 && !alone) for (const [, stopped, begunAgain] of byAnother(spellsOf(own))) others.push([stopped, begunAgain]);
   }
-  const handed = shiftChanges(others);
-  for (const own of cases.values()) goesOnWith(spellsOf(own), handed).forEach((first, place) => { firstOf[own[place]] = own[first]; });
+  const handed = shiftChanges(others), joint = jointSteps(besides);
+  for (const own of cases.values()) goesOnWith(spellsOf(own), handed, joint, alone).forEach((first, place) => { firstOf[own[place]] = own[first]; });
   const inTurn = [...cases.values()].flat(), told = new Set(inTurn), order = [...inTurn, ...rows.flatMap((_, at) => told.has(at) ? [] : [at])];
   for (const at of order) { const own = spells.get(firstOf[at]); if (own) own.push(at); else spells.set(firstOf[at], [at]); }
   const groups = [...spells.values()];
@@ -191,7 +222,7 @@ export async function fileWithSpellsTogether(file: File, delimiter: string, role
   const place = (column: number) => gathered.names.indexOf(names[column]), worked = names.flatMap((name, index) => !roleColumns.has(index) && HOURS.test(plain(name)) && !RATE.test(plain(name)) && place(index) >= 0 && rows.every((row) => !row[index].trim() || NUMBER.test(row[index].trim())) ? [index] : []);
   gathered.rows.forEach((row, group) => {
     const own = groups[group];
-    row[place(from)] = rows[own[0]][from]; row[place(until)] = rows[own.at(-1)!][until];
+    row[place(from)] = rows[own.reduce((first, at) => starts[at] < starts[first] ? at : first, own[0])][from]; row[place(until)] = rows[own.at(-1)!][until];
     for (const index of worked) { const values = own.map((at) => rows[at][index].trim()).filter(Boolean); if (values.length) row[place(index)] = String(Number(values.reduce((sum, value) => sum + Number(value), 0).toFixed(6))); }
     if (helped) {
       const worked = new Map<string, number>();
@@ -199,14 +230,19 @@ export async function fileWithSpellsTogether(file: File, delimiter: string, role
       const [most, ...rest] = [...worked].sort((a, b) => b[1] - a[1]);
       row[place(who)] = most[0]; row.push(rest.map(([name]) => name).filter(Boolean).join(", "));
     }
-    row.push(Number.isNaN(starts[own[0]]) ? "" : hours(own.slice(1).reduce((sum, at, before) => sum + starts[at] - ends[own[before]], 0)));
+    if (!alone) {
+      // Two at once: the time between is where neither works.
+      let until = ends[own[0]], held = 0;
+      for (const at of [...own].sort((a, b) => starts[a] - starts[b])) { if (starts[at] > until) held += starts[at] - until; if (!(ends[at] <= until)) until = ends[at]; }
+      row.push(Number.isNaN(starts[own[0]]) ? "" : hours(held));
+    }
   });
-  gathered.names.push(...(helped ? [withColumn] : []), HOLD_COLUMN);
+  gathered.names.push(...(helped ? [withColumn] : []), ...(alone ? [] : [HOLD_COLUMN]));
   // How many spells it took only says again how long it took.
   const drop = new Set([JOIN, "spells (count)"].map((name) => gathered.names.lastIndexOf(name))), cell = (value: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
   const line = (row: readonly string[]) => row.filter((_, index) => !drop.has(index)).map(cell).join(delimiter), parts = [`${line(gathered.names)}\n`];
   await inSlices((function* () { for (let at = 0; at < gathered.rows.length; at += 5000) { parts.push(`${gathered.rows.slice(at, at + 5000).map(line).join("\n")}\n`); yield; } })());
   const written = new File(parts, file.name, { type: file.type, lastModified: file.lastModified }), sums = worked.map((index) => `“${names[index]}”`);
-  keepStepsTogether(written, { apart, text: `The spells of work on one step are read as one: ${gathered.rows.length.toLocaleString("en-US")} steps from ${rows.length.toLocaleString("en-US")} rows, each from the first start to the last end, the time between as “${HOLD_COLUMN}”.${sums.length ? ` ${sums.join(" and ")} ${sums.length > 1 ? "are" : "is"} added up.` : ""}${helped ? ` Where several people worked on a step, it is that of the one who did most of it, with the others in “${withColumn}”.` : ""}`, back: "Read each spell" });
+  keepStepsTogether(written, { apart, text: `${alone ? "What several people did at one step at the same time is read as one" : "The spells of work on one step are read as one"}: ${gathered.rows.length.toLocaleString("en-US")} steps from ${rows.length.toLocaleString("en-US")} rows, each from the first start to the last end${alone ? "" : `, the time between as “${HOLD_COLUMN}”`}.${sums.length ? ` ${sums.join(" and ")} ${sums.length > 1 ? "are" : "is"} added up.` : ""}${helped ? ` Where several people worked on a step, it is that of the one who did most of it, with the others in “${withColumn}”.` : ""}`, back: alone ? "Read each row" : "Read each spell" });
   return written;
 }
