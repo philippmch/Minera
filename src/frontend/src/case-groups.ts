@@ -11,7 +11,7 @@ import { brokenWords, ruleKey, ruleWords, type CaseRule, type RuleResult } from 
 import { countTarget, MET, MISSED, RUNNING, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
 import { AN_END, type CaseSides, type GroupName, type Pair } from "./compare";
 import { beforeClosing, closingStep } from "./closing-step";
-import { clockDay, clockText, type LogClock } from "./log-clock";
+import { clockDay, clockOffset, clockText, UTC_CLOCK, type LogClock } from "./log-clock";
 import { joinedGroup } from "./joined-parts";
 import { cellAt, leanLog } from "./lean-cases";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
@@ -161,7 +161,7 @@ export function dayWords(day: string): string {
   return time && date === MADE_UP_DAY ? time : `${number} ${MONTHS[month - 1]} ${year}${time ? `, ${time}` : ""}`;
 }
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], DAY = 86_400_000;
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], DAY = 86_400_000, MINUTES = 1440;
 
 /** How the periods of when cases started are told: which one a time ("2025-03-04T14:05") falls in, its name and its first moment. */
 interface StartPeriods { of: (time: string) => string; name: (period: string) => GroupName; from: (period: string) => string; }
@@ -256,46 +256,60 @@ export function startGroupingSlices(spans: CaseSpans, clock: LogClock, since: st
 const groupByStartOf = sharedSlices<Grouping | null>();
 
 function* groupByStart(spans: CaseSpans, clock: LogClock, since: string | null, byMonth: boolean): Slices<Grouping | null> {
-  const size = spans.first.length, times: string[] = new Array<string>(size).fill("");
-  let first = "", last = "", cases = 0, clocked = false;
+  // Round PJ: each case's start as a number of minutes on the log's clock. They were texts, each cut up and put together again to be told its week: 0.5 s of 600,000 cases, for everyone who asked.
+  const size = spans.first.length, times = new Float64Array(size).fill(NaN);
+  let earliest = Infinity, latest = -Infinity, cases = 0, clocked = false;
   yield* inChunks(size, (from, to) => {
     for (let index = from; index < to; index++) {
       const time = spans.first[index];
       if (Number.isNaN(time)) continue;
-      const text = times[index] = clockText(clock, time, "minute").replace(" ", "T");
-      if (!cases++ || text < first) first = text;
-      if (text > last) last = text;
-      clocked ||= !text.endsWith("T00:00");
+      const minute = times[index] = Math.floor((time + clockOffset(clock, time) * 60_000) / 60_000);
+      cases++;
+      if (minute < earliest) earliest = minute;
+      if (minute > latest) latest = minute;
+      clocked ||= minute % MINUTES !== 0;
     }
   });
   if (!cases || beginTogether(spans)) return null;
-  const periods = startPeriods(first, last, byMonth, !byMonth, clocked), larger = startPeriods(first, last, byMonth), wholes = [first, last].every((time) => larger.name(larger.of(time)).short === periods.name(periods.of(time)).short) ? null : new Map<string, number>(), whole: string[] = wholes ? new Array<string>(size).fill("") : [];
+  const textOf = (minute: number) => clockText(UTC_CLOCK, minute * 60_000, "minute").replace(" ", "T"), first = textOf(earliest), last = textOf(latest);
+  const periods = startPeriods(first, last, byMonth, !byMonth, clocked), larger = startPeriods(first, last, byMonth), wholes = [first, last].every((time) => larger.name(larger.of(time)).short === periods.name(periods.of(time)).short) ? null : new Map<string, number>();
   // A day's cases are parted at an hour (or a part of one), longer logs at a day.
   const oneDay = withinADay(first, last), moment = oneDay ? periods.of : (time: string) => time.slice(0, 10);
   if (moment(first) === moment(last)) return null;
-  const counts = new Map<string, number>(), moments = new Map<string, number>(), own: string[] = new Array<string>(size).fill("");
+  // All minutes of a day are in the same periods; those of a day itself, and of the few days told by their parts, are looked at one by one.
+  const together = oneDay || Math.floor(latest / MINUTES) - Math.floor(earliest / MINUTES) < PARTS_TOLD ? 1 : MINUTES, placeOf = new Map<number, number>(), held: number[] = [], own = new Int32Array(size).fill(-1);
   yield* inChunks(size, (lower, upper) => {
     for (let index = lower; index < upper; index++) {
-      const time = times[index];
-      if (!time) continue;
-      const period = own[index] = periods.of(time), at = moment(time);
-      counts.set(period, (counts.get(period) ?? 0) + 1);
-      moments.set(at, (moments.get(at) ?? 0) + 1);
-      if (wholes) { const name = whole[index] = larger.of(time); wholes.set(name, (wholes.get(name) ?? 0) + 1); }
+      if (Number.isNaN(times[index])) continue;
+      const span = Math.floor(times[index] / together);
+      let place = placeOf.get(span);
+      if (place === undefined) { placeOf.set(span, place = held.length); held.push(0); }
+      own[index] = place;
+      held[place]++;
     }
   });
+  const counts = new Map<string, number>(), moments = new Map<string, number>(), periodAt: string[] = [], wholeAt: string[] = [], more = (all: Map<string, number>, name: string, place: number) => { all.set(name, (all.get(name) ?? 0) + held[place]); return name; };
+  for (const [span, place] of placeOf) {
+    const time = textOf(span * together);
+    periodAt[place] = more(counts, periods.of(time), place);
+    more(moments, moment(time), place);
+    if (wholes) wholeAt[place] = more(wholes, larger.of(time), place);
+  }
   const from = since && since > first && since <= last ? since : middleOf(moments, cases);
   const madeUp = !oneDay && madeUpLog(first, last), said = (day: string) => madeUp ? `day ${madeUpDay(Date.parse(day))}` : dayWords(day);
+  // The first minute that is not before it.
+  let begin = earliest, until = latest + 1;
+  while (begin < until) { const mid = Math.floor((begin + until) / 2); if (textOf(mid) >= from) until = mid; else begin = mid + 1; }
   let later = 0;
-  for (const time of times) if (time && time >= from) later++;
-  const groupsOf = (counted: ReadonlyMap<string, number>, by: StartPeriods, held: readonly string[], more: Partial<CaseGroup> = {}) => counted.size > 1 ? [...counted].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([period, cases]): CaseGroup => {
-    const name = by.name(period);
-    return { id: `period:${name.short}`, cases, from: by.from(period), holds: (index) => held[index] === period, name, ...more };
+  for (let index = 0; index < size; index++) if (times[index] >= begin) later++;
+  const groupsOf = (counted: ReadonlyMap<string, number>, by: StartPeriods, periodAt: readonly string[], more: Partial<CaseGroup> = {}) => counted.size > 1 ? [...counted].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([period, cases]): CaseGroup => {
+    const name = by.name(period), those = Uint8Array.from(periodAt, (one) => Number(one === period));
+    return { id: `period:${name.short}`, cases, from: by.from(period), holds: (index) => those[own[index]] === 1, name, ...more };
   }) : [];
   return { id: "start", label: "When they started", column: false, groups: [
-    { id: "since", from, cases: later, holds: (index) => times[index] !== "" && times[index] >= from, name: { short: `From ${said(from)} on`, words: `cases started from ${said(from)} on` } },
-    { id: "before", from, cases: cases - later, holds: (index) => times[index] !== "" && times[index] < from, name: { short: `Before ${said(from)}`, words: `cases started before ${said(from)}` } },
-    ...(wholes ? groupsOf(wholes, larger, whole, { whole: true }) : []), ...groupsOf(counts, periods, own),
+    { id: "since", from, cases: later, holds: (index) => times[index] >= begin, name: { short: `From ${said(from)} on`, words: `cases started from ${said(from)} on` } },
+    { id: "before", from, cases: cases - later, holds: (index) => times[index] < begin, name: { short: `Before ${said(from)}`, words: `cases started before ${said(from)}` } },
+    ...(wholes ? groupsOf(wholes, larger, wholeAt, { whole: true }) : []), ...groupsOf(counts, periods, periodAt),
   ] };
 }
 

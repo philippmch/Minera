@@ -51,7 +51,7 @@ import { slowHandsSentences, type SlowHands } from "./resource-waits";
 import { slowWorkers, slowWorkSentence, type StepDurationStandOut } from "./path-reasons";
 import { shareOfCases, shareText } from "./share-words";
 import { hours as hoursCell, type SheetCell, type SheetTable } from "./sheet-export";
-import { inChunks, sharedSlices, type Slices } from "./slices";
+import { inChunks, sharedOnce, sharedSlices, type Slices } from "./slices";
 import { besideEachOther, momentSteps, momentTallySlices, stepsDoneAgain } from "./step-moments";
 import { ascending, placed } from "./sorted";
 import { pairTimes, stepPairSlices } from "./step-spans";
@@ -185,7 +185,10 @@ function isMonthly(ends: ArrayLike<number>, first: number, last: number): boolea
 }
 
 /** Which of the two can be told from a log's times: not the hour of dates without one, nor the weekday of made-up days or of a few weeks. */
-export function weekUnits({ ends }: Pick<FlatCases, "ends">, clock: LogClock): readonly ("hour" | "day")[] {
+export const weekUnits = ({ ends }: Pick<FlatCases, "ends">, clock: LogClock): readonly ("hour" | "day")[] => unitsOf(ends, [clock], () => findUnits(ends, clock));
+/** Round PJ: asked by four findings of the same log, each time of every event. */
+const unitsOf = sharedOnce<Float64Array, readonly ("hour" | "day")[]>(), monthsOf = sharedOnce<Float64Array, boolean>();
+function findUnits(ends: Float64Array, clock: LogClock): readonly ("hour" | "day")[] {
   let first = Infinity, last = -Infinity, midnight = 0, all = 0;
   for (const time of ends) if (!Number.isNaN(time)) { all++; if (time < first) first = time; if (time > last) last = time; if ((time + clockOffset(clock, time) * 60_000) % DAY === 0) midnight++; }
   if (!all || isMadeUp(first, last) || isMonthly(ends, first, last)) return [];
@@ -193,7 +196,8 @@ export function weekUnits({ ends }: Pick<FlatCases, "ends">, clock: LogClock): r
 }
 
 /** Whether a log lasts over enough ends of months for one to be told from any other week. */
-export function hasMonths({ ends }: Pick<FlatCases, "ends">): boolean {
+export const hasMonths = ({ ends }: Pick<FlatCases, "ends">): boolean => monthsOf(ends, [], () => findMonths(ends));
+function findMonths(ends: Float64Array): boolean {
   let first = Infinity, last = -Infinity;
   for (const time of ends) { if (time < first) first = time; if (time > last) last = time; }
   return last - first > 125 * DAY && !isMadeUp(first, last) && !isMonthly(ends, first, last);

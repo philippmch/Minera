@@ -44,10 +44,34 @@ function byDigits(values: ArrayLike<number>, places: boolean): { keys: Uint32Arr
   return { keys, order };
 }
 
+/** Below this a number is held exactly. */
+const EXACT = 2 ** 53;
+/** Units of a time in milliseconds, the longest first: seconds of 136 years are few enough numbers, milliseconds of 49 days. */
+const OF_TIMES = [1000, 1];
+/**
+ * Round PJ: times (milliseconds since 1970) as whole seconds since the first of them, or as milliseconds: they are too large
+ * for `byDigits`, and were sorted by both halves of how they are held, or by the browser, in three to five times as long.
+ */
+function sinceFirst(values: ArrayLike<number>): { whole: Float64Array; from: number; unit: number } | null {
+  const size = values.length;
+  let from = Infinity, to = -Infinity;
+  for (let at = 0; at < size; at++) { const value = values[at]; if (value !== Math.floor(value)) return null; if (value < from) from = value; if (value > to) to = value; }
+  if (!(Math.max(-from, to) < EXACT)) return null;
+  const whole = new Float64Array(size);
+  for (const unit of OF_TIMES) {
+    if ((to - from) / unit >= 2 ** 32) return null;
+    let at = 0;
+    for (; at < size; at++) { const own = (values[at] - from) / unit; if (own !== Math.floor(own)) break; whole[at] = own; }
+    if (at === size) return { whole, from, unit };
+  }
+  return null;
+}
 /** Round NW: amounts with cents as the whole numbers of cents they are, which sort as quickly as seconds do; null where one is no such number, or the list is short. Round OT: and seconds with milliseconds. */
-function inUnits(values: ArrayLike<number>): { whole: Float64Array; unit: number } | null {
+function inUnits(values: ArrayLike<number>): { whole: Float64Array; from?: number; unit: number } | null {
   const size = values.length;
   if (size < FEWEST) return null;
+  const times = sinceFirst(values);
+  if (times) return times;
   const whole = new Float64Array(size);
   for (const unit of [100, 1000]) {
     let at = 0;
@@ -68,8 +92,9 @@ export function inOrder(values: Float64Array): Float64Array {
   if (digits) { values.set(digits.keys); return values; }
   const units = inUnits(values);
   if (!units) return values.sort();
-  const { keys } = byDigits(units.whole, false)!;
-  for (let at = 0; at < keys.length; at++) values[at] = keys[at] / units.unit;
+  const { keys } = byDigits(units.whole, false)!, { from, unit } = units;
+  if (from === undefined) for (let at = 0; at < keys.length; at++) values[at] = keys[at] / unit;
+  else for (let at = 0; at < keys.length; at++) values[at] = from + keys[at] * unit;
   return values;
 }
 /** The numbers from the lowest up, as a list of their own (NaN last). */
@@ -82,8 +107,6 @@ function firstFrom(sorted: Float64Array, value: number): number {
   return low;
 }
 
-/** Below this a number is held exactly. */
-const EXACT = 2 ** 53;
 /**
  * Round NK: whole numbers from 0 on (seconds, nearly always) with their places in one number each, which sorts both at
  * once: looking a hundred thousand numbers up among the sorted ones took as long again as sorting them. Null for others.

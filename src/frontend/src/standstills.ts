@@ -133,11 +133,10 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
   if (beginTogether(yield* caseSpanSlices(table, measure))) return [];
   const moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at];
   // The events of each step in the order they were done, with the case of each; and how many of all fall on each day.
-  const often = new Int32Array(width), caseOf = new Int32Array(steps.length);
+  const often = new Int32Array(width);
   let first = Infinity, final = -Infinity;
-  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+  yield* inChunks(size, (from, to) => { for (let at = offsets[from]; at < offsets[to]; at++) {
     const time = moment(at);
-    caseOf[at] = index;
     if (Number.isNaN(time)) continue;
     often[steps[at]]++;
     if (time < first) first = time;
@@ -146,26 +145,38 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
   const dayOf = (time: number) => Math.floor((time + clockOffset(clock, time) * 60_000) / DAY), begin = first < final ? dayOf(first) : 0, days = first < final ? dayOf(final) - begin + 1 : 0;
   if (days < 4 * 7 || days > 40_000) return [];
   const every = new Int32Array(days), ofStep = new Int32Array(days), columns = kindColumns(table.columns, people?.names ?? []).slice(0, MOST_COLUMNS), found: Found[] = [];
-  yield* inChunks(size, (from, to) => { for (let at = offsets[from]; at < offsets[to]; at++) { const time = moment(at); if (!Number.isNaN(time)) every[dayOf(time) - begin]++; } });
+  // Round PJ: each event's case and day once, and the events of all steps in one go: the whole log was read again for every step, and the day of each worked out four times.
+  const wanted = names.map((_, step) => often[step] >= FEWEST && !(notSince && !notSince.has(step))), eventsOf = wanted.map((own, step) => new Int32Array(own ? often[step] : 0)), filled = new Int32Array(width);
+  const caseOf = new Int32Array(steps.length), dayAt = new Uint16Array(steps.length);
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+    const time = moment(at), step = steps[at];
+    caseOf[at] = index;
+    if (Number.isNaN(time)) continue;
+    every[dayAt[at] = dayOf(time) - begin]++;
+    if (wanted[step]) eventsOf[step][filled[step]++] = at;
+  } });
   for (let step = 0; step < width; step++) {
-    if (often[step] < FEWEST || notSince && !notSince.has(step)) continue;
-    const events = new Int32Array(often[step]);
-    let filled = 0;
-    yield* inChunks(size, (from, to) => { for (let at = offsets[from]; at < offsets[to]; at++) if (steps[at] === step && !Number.isNaN(moment(at))) events[filled++] = at; });
+    if (!wanted[step]) continue;
+    const events = eventsOf[step];
     const before = found.length;
     ofStep.fill(0);
-    for (const at of events) ofStep[dayOf(moment(at)) - begin]++;
+    for (let place = 0; place < events.length; place++) ofStep[dayAt[events[place]]]++;
     found.push(...ofThese(step, events));
     yield;
     // Of one value only where all cases together went on.
     if (found.length > before) continue;
     for (const { label, values, of } of columns) {
-      const own = values.map((): number[] => []), latest = notSince ? new Float64Array(values.length).fill(-Infinity) : null;
+      const many = new Int32Array(values.length), latest = notSince ? new Float64Array(values.length).fill(-Infinity) : null;
       // Round LM-C251: asked of every log as it opens, only those are gathered that have not been done for some days.
       if (latest) for (const at of events) { const value = of[caseOf[at]]; if (value !== NO_VALUE && moment(at) > latest[value]) latest[value] = moment(at); }
       if (latest?.every((time) => final - time < DAYS * DAY)) continue;
-      for (const at of events) { const value = of[caseOf[at]]; if (value !== NO_VALUE && value < own.length && !(latest && final - latest[value] < DAYS * DAY)) own[value].push(at); }
-      for (const [value, list] of own.entries()) if (list.length >= FEWEST && list.length < 0.9 * events.length) found.push(...ofThese(step, Int32Array.from(list), `${label} “${values[value]}”`, (index) => of[index] === value));
+      for (let place = 0; place < events.length; place++) { const value = of[caseOf[events[place]]]; if (value < many.length) many[value]++; }
+      // Those of a value are gathered only where they are looked at.
+      const own = Array.from(many, (count, value) => count >= FEWEST && count < 0.9 * events.length && !(latest && final - latest[value] < DAYS * DAY) ? new Int32Array(count) : null);
+      if (own.every((list) => !list)) continue;
+      many.fill(0);
+      for (let place = 0; place < events.length; place++) { const at = events[place], value = of[caseOf[at]], list = value < own.length ? own[value] : null; if (list) list[many[value]++] = at; }
+      for (const [value, list] of own.entries()) if (list) found.push(...ofThese(step, list, `${label} “${values[value]}”`, (index) => of[index] === value));
       yield;
     }
   }
@@ -175,7 +186,8 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
   function ofThese(step: number, events: Int32Array, where?: string, among?: (index: number) => boolean): Found[] {
     // Only its days are read here: a log of millions is sorted for the few steps that did rest.
     const done = new Int32Array(days), week = new Float64Array(7);
-    for (const at of events) { const day = dayOf(moment(at)) - begin; done[day]++; week[weekday(day + begin)]++; }
+    for (let place = 0; place < events.length; place++) done[dayAt[events[place]]]++;
+    for (let day = 0; day < days; day++) week[weekday(day + begin)] += done[day];
     const busiest = Math.max(...week), usual = Array.from(week, (count) => count >= DONE_ON * busiest), own = (day: number) => usual[weekday(day + begin)] && every[day] > 0;
     let from = 0, to = days - 1;
     while (!done[from]) from++;
@@ -198,7 +210,7 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
     const due = usually / Math.max(1, outside) * inside;
     if (where && due >= DUE_FOR_OTHERS && forOthers < GOES_ON * due) return [];
     let last = -Infinity, next = Infinity;
-    for (const at of events) { const time = moment(at), day = dayOf(time) - begin; if (day === longest.after && time > last) last = time; if (day === longest.until && time < next) next = time; }
+    for (const at of events) { const time = moment(at), day = dayAt[at]; if (day === longest.after && time > last) last = time; if (day === longest.until && time < next) next = time; }
     // Who came to it while it stood still, and how long all others wait.
     const held: number[] = [], waits: number[] = [], otherwise: number[] = [], earlier: number[] = [], later: number[] = [], beside = BESIDE * (next - last);
     for (const at of events) {

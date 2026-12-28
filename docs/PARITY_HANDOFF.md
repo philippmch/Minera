@@ -17502,6 +17502,39 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PJ, the hundred-thirty-fourth usability round: "In short" of a big log is there sooner, above all after a filter
+(big logs/speed/memory line, on LM-C264). Frontend only.
+
+| in Chrome, on 16 GB and 4 cores, 6.8 million parcel scans, two runs each | before | now |
+|---|---|---|
+| "Keep only" (2.2 million kept): from the table to all of "In short" | 7.4 and 7.6 s | 6.1 and 5.7 s |
+| the same, from the click | 12.2 and 12.7 | 11.0 and 10.8 |
+| the whole log opened: from the table to all of "In short" | 18.3 and 18.3 | 15.4 and 16.0 |
+
+On 23 other logs everything the page finds takes 5 to 15% less time in Node (a small one, retail, is unchanged).
+
+What changed, all with the same answers:
+- **Times put in order** (sorted.ts, `sinceFirst`). Milliseconds since 1970 are too large for the radix sort and were sorted by both halves of how they are held, or by the browser. They are sorted as whole seconds (or milliseconds) since the first of them now, three to five times as fast. Queues, the week and what is late gain by it.
+- **When cases started** (case-groups.ts, `groupByStart`). Each case's start is a number of minutes instead of a text; a period is worked out once per day. 1.3 s of 600,000 cases to 0.05 s.
+- **Steps left out** (skipped-steps.ts). Cases are kept in lists of numbers, not as an object each, and `extraAt` looks up what a case did for the few steps that may be told instead of keeping every event's. 2.8 to 0.6 s.
+- **Standstills** (standstills.ts). The log was read again for each step; its events are handed out to all steps in one go, with the day of each worked out once. 1.6 to 0.5 s.
+- **What comes next** (work-list.ts). Outcomes are counted by numbers from 0 on in lists instead of Maps. 1.6 to 1.1 s.
+- **Two parts side by side** (compare.ts, `timesBySize`). Each case's times are only worked out once a size may be behind one of them. 2.3 to 1.5 s.
+- `weekUnits` and `hasMonths` are kept for a log's times: four findings each read all of them.
+
+Checked: `page.ts` (each finding by itself, by its hash) and all of "In short" as text on 24 logs, before and after: no difference. vitest 15,594 of 15,594, tsc clean. No C++ changed.
+
+Lessons:
+- LM-C264 rewrote `extraBefore` while this round had: the merge kept its rules and only its lists changed. Compare again after such a merge, against main as it then is.
+- An opening in Chrome that seems 1 s slower can be the web font: look at when it arrived (`und.js` prints it) before looking at the code.
+
+Ideas for PK, biggest first:
+- After a filter 6 s are left between the table and all of "In short", 3 of them the page's own: what comes next 0.8, standstills 0.6, periods side by side 0.3, the week-end and night work 0.2, and the comparison with the cases left out 1.8 beside them. The helpers are done a second earlier. On 8 cores or more the comparison could go to a helper.
+- The whole log: the week 3.3 s, what is late 1.4, how all cases end and carried over in the page 1 to 2.
+- Queues (queue-waits.ts, `queueingKind`): `lookAt` for each value of each column.
+- Reading a table's cells on logs of wide tables (hpd, calls): 3 to 6 s in Node.
+- From PI, still open: a step left out near the limit copies most events; reading an XES log of 24 attributes; waits inside a row ("queued_dttm" to "start_date").
+
 Round PI, the hundred-thirty-third usability round: taking a filter off a big log shows the whole log again at once, and large files are on the screen sooner
 (big logs/speed/memory line, on LM-C263). C++ and frontend.
 

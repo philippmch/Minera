@@ -298,19 +298,26 @@ const SIZED = 3;
 function* timesBySize(table: FlatCases, sides: CaseSides, by: string | null, measure: SpanMeasure, times: readonly TimeShare[]): Slices<void> {
   const counts = countsOfCases(table.amounts).filter(({ id }) => id !== by), asked = counts.length ? times.filter(({ notable }) => notable).slice(0, SIZED) : [];
   if (!asked.length) return;
-  const own = asked.map(() => new Float64Array(table.ids.length).fill(NaN)), place = new Map(asked.map(({ from, to }, at) => [`${from}>${to}`, at])), walk = yield* partedTimesWalk(table, measure);
-  yield* inChunks(table.ids.length, (lower, upper) => { for (let index = lower; index < upper; index++) {
-    if (!sides[index]) continue;
-    const timed = walk(index, (from, to, _shown, seconds, part) => { if (part === "piece") return; const at = place.get(`${from}>${to}`); if (at !== undefined) own[at][index] = (own[at][index] || 0) + seconds; });
-    // As the averages told have it: a case without the time spends none on it.
-    for (const seconds of own) if (Number.isNaN(timed)) seconds[index] = NaN; else if (Number.isNaN(seconds[index])) seconds[index] = 0;
-  } });
+  // Round PJ: each case's times only once a size may be behind one of them.
+  let own: Float64Array[] | null = null;
   for (const { label, sizes } of counts) {
     const alike = alikeInSize(sizes);
     yield;
     if (!alike) continue;
     const middles = [1, 2].map((side) => middleOf(ascending(sizes.filter((size, index) => size > 0 && sides[index] === side))));
-    asked.forEach((time, at) => { if (!time.bySize && Math.sign(middles[0] - middles[1]) === Math.sign(time.perCase[0] - time.perCase[1]) && onlyBySize(alike, own[at], sides)) time.bySize = { of: label, more: middles[0] > middles[1] }; });
+    for (const [at, time] of asked.entries()) if (!time.bySize && Math.sign(middles[0] - middles[1]) === Math.sign(time.perCase[0] - time.perCase[1]) && onlyBySize(alike, (own ??= yield* eachOf(asked))[at], sides)) time.bySize = { of: label, more: middles[0] > middles[1] };
+  }
+
+  function* eachOf(times: readonly TimeShare[]): Slices<Float64Array[]> {
+    // Time `at` of those asked, by the steps it lies between (`from` none: 0).
+    const width = table.names.length, keyOf = (from: number | null, to: number) => ((from ?? -1) + 1) * width + to, place = new Map(times.map(({ from, to }, at) => [keyOf(from, to), at])), own = times.map(() => new Float64Array(table.ids.length).fill(NaN)), walk = yield* partedTimesWalk(table, measure);
+    yield* inChunks(table.ids.length, (lower, upper) => { for (let index = lower; index < upper; index++) {
+      if (!sides[index]) continue;
+      const timed = walk(index, (from, to, _shown, seconds, part) => { if (part === "piece") return; const at = place.get(keyOf(from, to)); if (at !== undefined) own[at][index] = (own[at][index] || 0) + seconds; });
+      // As the averages told have it: a case without the time spends none on it.
+      for (const seconds of own) if (Number.isNaN(timed)) seconds[index] = NaN; else if (Number.isNaN(seconds[index])) seconds[index] = 0;
+    } });
+    return own;
   }
 }
 

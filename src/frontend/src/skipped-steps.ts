@@ -21,12 +21,13 @@ import { errorsAmong } from "./chance";
 import { sharesApart, type ComparisonText } from "./compare";
 import type { SheetTable } from "./sheet-export";
 import { FEWEST, UNFINISHED, type CasePeriods } from "./log-parts";
-import { numbersOf } from "./number-list";
+import { numberList, numbersOf, placeList, type Numbers } from "./number-list";
 import type { LogCases } from "./over-time";
 import { caseKindSlices, leftOnKinds } from "./same-kinds";
 import { shareText } from "./share-words";
 import { OWNER_KEY } from "./owner-key";
 import { inChunks, type Slices } from "./slices";
+import { ascending } from "./sorted";
 import { firstTwin, twinWords } from "./step-twins";
 
 /** Of the cases that come from `from` to `to`, those without `step` between or before (`without`) and the others (`rest`): how many go on to `then` later. */
@@ -80,7 +81,8 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
   // Of the cases started last only the quick ones are over (as in late-outcomes.ts).
   const open = when?.periods.map(() => [0, 0]);
   if (open) for (let index = 0; index < size; index++) if (when!.of[index] >= 0) { open[when!.of[index]][0]++; if (running[index] === RUNNING) open[when!.of[index]][1]++; }
-  const asked = (index: number) => running[index] !== RUNNING && !(when && when.of[index] >= 0 && (when.recent?.[when.of[index]] || open![when.of[index]][1] > UNFINISHED * open![when.of[index]][0]));
+  // Round PJ: which they are once: every step asks it of all cases, up to three times.
+  const those = numbersOf(Uint8Array, size, (_, index) => Number(running[index] !== RUNNING && !(when && when.of[index] >= 0 && (when.recent?.[when.of[index]] || open![when.of[index]][1] > UNFINISHED * open![when.of[index]][0])))), asked = (index: number) => those[index] === 1;
 
   // How many cases come to each step first after each other, and what stands right before and after it then.
   const reached = new Int32Array(width), earlier = new Int32Array(width * width), prior = new Int32Array(width * width), next = new Int32Array(width * width), seen = new Int32Array(width), firsts: number[] = [];
@@ -130,7 +132,7 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
         const then = steps[at];
         if (stamp[then] === place) continue;
         stamp[then] = place; held[skipped[place]][then]++; after[then] += at - begin;
-        if (steps.subarray(offsets[index], begin).includes(then)) before[then]++;
+        for (let own = offsets[index]; own < begin; own++) if (steps[own] === then) { before[then]++; break; }
       }
     } });
     const likely = names.map((_, then) => then).filter((then) => {
@@ -179,7 +181,7 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
     const follows = names.map((_, other) => !here.includes(other) && earlier[other * width + step] < EITHER_WAY * (earlier[other * width + step] + earlier[step * width + other] || Infinity) && here.reduce((sum, own) => sum + next[own * width + other], 0) >= Math.max(HOLDERS / 2, FOLLOWS * reached[step]));
     if (follows.filter(Boolean).length < 2) return undefined;
     // Where each case leaves the step before it, whether it does this one, and which of those that follow it comes to, how much later.
-    const cases: { index: number; at: number; did: boolean; went: number }[] = [], took: number[] = [];
+    const came = { index: placeList(), at: placeList(), did: placeList(), went: numberList() }, took = numberList();
     yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) {
       if (!asked(index)) continue;
       let at = offsets[index];
@@ -187,13 +189,18 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
       const left = at;
       let did = false;
       for (at++; at < offsets[index + 1] && !follows[steps[at]]; at++) if (steps[at] === step) { if (!did) took.push(ends[at] - ends[left]); did = true; }
-      if (at < offsets[index + 1]) cases.push({ index, at, did, went: ends[at] - ends[left] });
+      if (at < offsets[index + 1]) { came.index.push(index); came.at.push(steps[at]); came.did.push(Number(did)); came.went.push(ends[at] - ends[left]); }
     } });
-    const needs = TOO_SOON * middle(took), early = follows.map((is, other) => is && other !== to && middle(cases.filter(({ at, did }) => !did && steps[at] === other).map(({ went }) => went)) < needs);
-    const kept = cases.filter(({ at }) => !early[steps[at]]), without = kept.filter(({ did }) => !did), rest = kept.length - without.length;
+    // Round PJ: in lists of numbers, `at` being the step they come to: an object for each of 600,000 cases and step took most of this finding's time.
+    const cases = { index: came.index.all(), at: came.at.all(), did: came.did.all(), went: came.went.all() }, lacking = names.map((_, other) => follows[other] && other !== to ? numberList() : null);
+    for (let place = 0; place < cases.at.length; place++) if (!cases.did[place]) lacking[cases.at[place]]?.push(cases.went[place]);
+    const needs = TOO_SOON * middle(took), early = lacking.map((went) => went !== null && middle(went) < needs), kept = placeList(), without = placeList();
+    for (let place = 0; place < cases.at.length; place++) if (!early[cases.at[place]]) { kept.push(place); if (!cases.did[place]) without.push(cases.index[place]); }
+    const rest = kept.length - without.length;
     if (without.length < FEWEST || rest < FEWEST || without.length > (1 - HALF) * kept.length) return undefined;
+    const all = kept.all();
     const own = new Int32Array(width), others = new Int32Array(width), half = without.length > (1 - USUAL) * kept.length;
-    for (const { at, did } of kept) (did ? others : own)[steps[at]]++;
+    for (const place of all) (cases.did[place] ? others : own)[cases.at[place]]++;
     if (own[to] < SAME_WAY * without.length) return undefined;
     const gap = (then: number) => own[then] / without.length - others[then] / rest;
     const [then] = names.map((_, other) => other).filter((other) => {
@@ -202,8 +209,8 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
       return (half ? halfWide : wide)(own[other] / without.length, others[other] / rest);
     }).sort((a, b) => gap(b) - gap(a));
     if (then === undefined) return undefined;
-    return { step, from, to, then, branch: true, without: { cases: without.length, held: own[then] }, rest: { cases: rest, held: others[then] }, ...(half ? { half } : {}), ids: numbersOf(Int32Array, without, ({ index }) => index), weight: gap(then) * without.length,
-      along: numbersOf(Int32Array, kept, ({ index }) => index), skipped: Uint8Array.from(kept, ({ did }) => Number(!did)), did: Uint8Array.from(kept, ({ at }) => Number(steps[at] === then)) };
+    return { step, from, to, then, branch: true, without: { cases: without.length, held: own[then] }, rest: { cases: rest, held: others[then] }, ...(half ? { half } : {}), ids: without.all(), weight: gap(then) * without.length,
+      along: numbersOf(Int32Array, all, (place) => cases.index[place]), skipped: numbersOf(Uint8Array, all, (place) => 1 - cases.did[place]), did: numbersOf(Uint8Array, all, (place) => Number(cases.at[place] === then)) };
   }
 
   /**
@@ -222,17 +229,23 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
 
   /** Of the cases that come to `to`, each step done before it, or after it and before `then` (`only`: this one alone), and how many go on to `then` with it and without. */
   function* extraAt(then: number, to: number, only?: number): Slices<Found[]> {
-    const along: number[] = [], went: number[] = [], done: number[] = [], when: number[] = [], long: number[] = [], from = [0], mark = new Int32Array(width).fill(-1), had = new Int32Array(2 * width), held = new Int32Array(2 * width);
+    const cases = placeList(), onward = placeList(), arrived = placeList(), left = placeList(), mark = new Int32Array(width).fill(-1), had = new Int32Array(2 * width), held = new Int32Array(2 * width);
     yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) {
       if (!asked(index)) continue;
-      let at = offsets[index];
-      while (at < offsets[index + 1] && steps[at] !== to) at++;
-      if (at === offsets[index + 1] || steps.subarray(offsets[index], at).includes(then)) continue;
-      const comes = steps.subarray(at + 1, offsets[index + 1]).indexOf(then), on = Number(comes >= 0), stop = on ? at + 1 + comes : offsets[index + 1];
+      const begin = offsets[index], end = offsets[index + 1];
+      let at = begin, on = 0;
+      while (at < end && steps[at] !== to && steps[at] !== then) at++;
+      if (at === end || steps[at] === then) continue;
+      let stop = at + 1;
+      while (stop < end && steps[stop] !== then) stop++;
+      if (stop < end) on = 1;
       // A step done before and after it is one done before.
-      for (let place = offsets[index]; place < stop; place++) if (mark[steps[place]] !== index) { const own = steps[place] + (place > at ? width : 0); mark[steps[place]] = index; had[own]++; held[own] += on; done.push(own); when.push(ends[place] - ends[at]); }
-      long.push(ends[Math.min(stop, offsets[index + 1] - 1)] - ends[at]); along.push(index); went.push(on); from.push(done.length);
+      for (let place = begin; place < stop; place++) if (mark[steps[place]] !== index) { const own = steps[place] + (place > at ? width : 0); mark[steps[place]] = index; had[own]++; held[own] += on; }
+      cases.push(index); onward.push(on); arrived.push(at); left.push(stop);
     } });
+    const along = cases.all(), went = onward.all(), arrive = arrived.all(), leave = left.all();
+    // Round PJ: where a case first does a step, on the side of `to` asked for (-1: not there). Looked up for the few steps that may be told, not kept for all events.
+    const placeOf = (place: number, step: number, later: boolean) => { for (let at = offsets[along[place]]; at < leave[place]; at++) if (steps[at] === step) return at > arrive[place] === later ? at : -1; return -1; };
     const all = went.reduce((sum, own) => sum + own, 0), out: Found[] = [];
     for (let key = 0; key < 2 * width; key++) {
       const step = key % width, after = key >= width, own = had[key], rest = along.length - own, others = all - held[key];
@@ -243,13 +256,15 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
       if (!givenUp && others < Math.max(2, LAID_OUT * rest) || others > COMES_ANYWAY * rest || !wide(held[key] / own, others / rest) || held[key] >= MOST_GO * own && (after || others <= HARDLY * rest)) continue;
       if (after) {
         // A visit that was cancelled soon had no time for the step, nor for what comes later: only cases that went on as long are asked.
-        const needs = TOO_SOON * middle(when.filter((_, place) => done[place] === key));
+        const when = numberList();
+        for (let place = 0; place < along.length; place++) { const at = placeOf(place, step, after); if (at >= 0) when.push(ends[at] - ends[arrive[place]]); }
+        const needs = TOO_SOON * middle(when);
         let asLong = 0, came = 0;
-        along.forEach((_, place) => { if (long[place] < needs) return; for (let at = from[place]; at < from[place + 1]; at++) if (done[at] === key) return; asLong++; came += went[place]; });
+        for (let place = 0; place < along.length; place++) if (!(ends[Math.min(leave[place], offsets[along[place] + 1] - 1)] - ends[arrive[place]] < needs) && placeOf(place, step, after) < 0) { asLong++; came += went[place]; }
         if (asLong < FEWEST || !wide(held[key] / own, came / asLong)) continue;
       }
-      const did = Uint8Array.from(along, (_, place) => { for (let at = from[place]; at < from[place + 1]; at++) if (done[at] === key) return 1; return 0; });
-      out.push({ step, from: step, to, then, extra: true, ...(after ? { after: true as const } : {}), without: { cases: own, held: held[key] }, rest: { cases: rest, held: others }, ids: numbersOf(Int32Array, along.filter((_, place) => did[place]), (index) => index), weight: (held[key] / own - others / rest) * own, along: Int32Array.from(along), skipped: did, did: Uint8Array.from(went) });
+      const did = numbersOf(Uint8Array, along, (_, place) => Number(placeOf(place, step, after) >= 0));
+      out.push({ step, from: step, to, then, extra: true, ...(after ? { after: true as const } : {}), without: { cases: own, held: held[key] }, rest: { cases: rest, held: others }, ids: along.filter((_, place) => did[place]), weight: (held[key] / own - others / rest) * own, along, skipped: did, did: Uint8Array.from(went) });
       yield;
     }
     return out;
@@ -307,7 +322,7 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
   }
 }
 
-const middle = (values: number[]): number => values.length ? values.sort((a, b) => a - b)[values.length >> 1] : NaN;
+const middle = (values: Numbers): number => values.length ? ascending(values.all())[values.length >> 1] : NaN;
 
 /** The part of the shorter list that is in the longer one as well; both in order. */
 function overlap(a: Int32Array, b: Int32Array): number {

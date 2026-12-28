@@ -13,6 +13,7 @@ import type { FlatCases } from "./flat-cases";
 import { timeLike } from "./log-clock";
 import { hours, wallClockMs, type SheetCell, type SheetColumn, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, SLICE_CASES, type Slices } from "./slices";
+import { placeList, type Places } from "./number-list";
 import { orderOf } from "./sorted";
 import { middleOf } from "./timing-overview";
 import { firstStamp } from "./lean-cases";
@@ -40,11 +41,16 @@ type Counts = ReadonlyMap<number, number>;
  * to a team lead. Round PE: in slices, as it held the page for 0.4 s on a big log.
  */
 export function* likeOnesSlices(table: Pick<FlatCases, "columns" | "amounts" | "people">, cases: ArrayLike<number>, outcomes: ArrayLike<number>): Slices<(index: number) => Counts> {
-  const every = countsOf(outcomes), size = cases.length, most = (counts: Counts) => Math.max(0, ...counts.values());
+  // Round PJ: the outcomes by numbers from 0 on, counted in lists: a Map asked twice for each case and column was 0.6 s of what a filtered big log's "In short" waited for.
+  const size = cases.length, codeOf = new Map<number, number>(), coded = new Int32Array(size), named: number[] = [];
+  yield* inChunks(size, (from, to) => { for (let at = from; at < to; at++) { let code = codeOf.get(outcomes[at]); if (code === undefined) { codeOf.set(outcomes[at], code = named.length); named.push(outcomes[at]); } coded[at] = code; } });
+  const width = named.length, counted = (part: Int32Array): Counts => { const counts = new Int32Array(width), order: number[] = []; for (let at = 0; at < part.length; at++) if (!counts[part[at]]++) order.push(part[at]); return new Map(order.map((code) => [named[code], counts[code]] as const)); };
+  const every = counted(coded), most = (counts: Counts) => Math.max(0, ...counts.values());
   let best = most(every) + SURER * size, like = (_: number): Counts => every;
   for (const { values, of } of kindColumns(table.columns, table.people?.names ?? []).slice(0, MOST_COLUMNS)) {
-    const own = values.map(() => new Map<number, number>());
-    yield* inChunks(size, (from, to) => { for (let at = from; at < to; at++) { const value = of[cases[at]]; if (value !== NO_VALUE && value < own.length) own[value].set(outcomes[at], (own[value].get(outcomes[at]) ?? 0) + 1); } });
+    const held = new Int32Array(values.length * width), order = values.map((): number[] => []);
+    yield* inChunks(size, (from, to) => { for (let at = from; at < to; at++) { const value = of[cases[at]]; if (value < values.length && value !== NO_VALUE && !held[value * width + coded[at]]++) order[value].push(coded[at]); } });
+    const own = order.map((codes, value): Counts => new Map(codes.map((code) => [named[code], held[value * width + code]] as const)));
     let right = 0, known = 0;
     for (const counts of own) { right += most(counts); for (const count of counts.values()) known += count; }
     // Of those without a value nothing is known but what all do.
@@ -61,15 +67,10 @@ export function* likeOnesSlices(table: Pick<FlatCases, "columns" | "amounts" | "
     if (count < 2 * OF_KIND) continue;
     const order = orderOf(held.subarray(0, count));
     yield;
-    const amounts = new Float64Array(order.length), came = new Int32Array(order.length), codes = new Map<number, number>();
-    for (let place = 0; place < order.length; place++) {
-      const from = order[place], outcome = outcomes[having[from]];
-      let code = codes.get(outcome);
-      if (code === undefined) codes.set(outcome, code = codes.size);
-      amounts[place] = held[from]; came[place] = code;
-    }
+    const amounts = new Float64Array(order.length), came = new Int32Array(order.length);
+    for (let place = 0; place < order.length; place++) { const from = order[place]; amounts[place] = held[from]; came[place] = coded[having[from]]; }
     yield;
-    const below = new Float64Array(codes.size), above = new Float64Array(codes.size), rest = (size - order.length) * most(every) / size;
+    const below = new Float64Array(width), above = new Float64Array(width), rest = (size - order.length) * most(every) / size;
     for (const code of came) above[code]++;
     // Only the few outcomes most cases have decide which side says more.
     const often = [...above.keys()].sort((a, b) => above[b] - above[a]).slice(0, 6), top = (counts: Float64Array) => { let high = 0; for (const code of often) if (counts[code] > high) high = counts[code]; return high; };
@@ -79,13 +80,12 @@ export function* likeOnesSlices(table: Pick<FlatCases, "columns" | "amounts" | "
       below[came[place]]++; above[came[place]]--;
     } });
     if (!cut) continue;
-    const named = [...codes.keys()], split = amounts[cut], counted = (part: Int32Array) => new Map([...countsOf(part)].map(([code, count]) => [named[code], count] as const));
+    const split = amounts[cut];
     const under = counted(came.subarray(0, cut)), from = counted(came.subarray(cut));
     like = (index) => Number.isNaN(last[index]) ? every : last[index] >= split ? from : under;
   }
   return like;
 }
-const countsOf = (outcomes: ArrayLike<number>): Map<number, number> => { const counts = new Map<number, number>(); for (let at = 0; at < outcomes.length; at++) counts.set(outcomes[at], (counts.get(outcomes[at]) ?? 0) + 1); return counts; };
 const sum = (counts: Counts): number => { let all = 0; for (const count of counts.values()) all += count; return all; };
 const ranked = (counts: Counts) => [...counts].sort((a, b) => b[1] - a[1]);
 
@@ -94,17 +94,17 @@ export interface NextStep { steps: string[]; who: string[]; }
 
 /** For unfinished cases, by their step and their place in `table` (the log as opened, so that a filter on the cases that wait does not hide what others did). */
 export function* nextStepSlices(table: FlatCases, standing: ReadonlyMap<string, readonly number[]>): Slices<Map<number, NextStep>> {
-  const { names, offsets, steps, ends, people } = table, size = table.ids.length, out = new Map<number, NextStep>(), at = new Map<number, { cases: number[]; next: number[] }>();
-  for (const name of standing.keys()) { const step = names.indexOf(name); if (step >= 0) at.set(step, { cases: [], next: [] }); }
+  const { names, offsets, steps, ends, people } = table, size = table.ids.length, out = new Map<number, NextStep>(), at: ({ cases: Places; next: Places } | null)[] = names.map(() => null);
+  for (const name of standing.keys()) { const step = names.indexOf(name); if (step >= 0) at[step] = { cases: placeList(), next: placeList() }; }
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let event = offsets[index]; event + 1 < offsets[index + 1]; event++) {
-    const own = at.get(steps[event]);
+    const own = at[steps[event]];
     if (own) { own.cases.push(index); own.next.push(steps[event + 1]); }
   } });
   const doers = new Map<number, (index: number) => string[]>();
   for (const [name, waiting] of standing) {
-    const own = at.get(names.indexOf(name));
+    const own = at[names.indexOf(name)];
     if (!own || own.cases.length < SEEN) continue;
-    const like = yield* likeOnesSlices(table, own.cases, own.next);
+    const like = yield* likeOnesSlices(table, own.cases.all(), own.next.all());
     yield;
     let done = 0;
     for (const index of waiting) {

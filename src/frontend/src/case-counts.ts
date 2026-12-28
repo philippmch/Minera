@@ -8,6 +8,7 @@
 import { caseValues, rowsOfCases, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
 import { amountKind, type CaseAmounts } from "./case-amounts";
 import { personNamed, subjectNamed } from "./csv-column-guess";
+import { numbersOf as listOf } from "./number-list";
 import { ascending, shareRanks } from "./sorted";
 import { mayCount, together } from "./step-pace";
 import type { Trace } from "./types";
@@ -29,7 +30,7 @@ export function alikeInSize(sizes: Float64Array): Int32Array | null {
   const known = ascending(sizes.filter((size) => size > 0)), each = [...new Set(known)];
   if (each.length < 2) return null;
   const cuts = each.length <= EACH ? each : [...new Set(Array.from({ length: GROUPS }, (_, at) => known[Math.floor(at * known.length / GROUPS)]))];
-  return Int32Array.from(sizes, (size) => {
+  return listOf(Int32Array, sizes, (size) => {
     if (!(size > 0)) return -1;
     let low = 0, high = cuts.length;
     while (high - low > 1) { const middle = (low + high) >> 1; if (cuts[middle] <= size) low = middle; else high = middle; }

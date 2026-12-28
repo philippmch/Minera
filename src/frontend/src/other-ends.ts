@@ -20,18 +20,20 @@ export function* otherEndSlices({ cases, names, length, step }: CaseSteps, last:
   if (!places.length || 2 * names.reduce((sum, _, place) => sum + (usual[place] ? ending[place] : 0), 0) < cases) return null;
   const slot = new Int8Array(steps).fill(-1), met = new Uint32Array(steps * places.length), stayed = new Uint32Array(steps * places.length), all = new Uint32Array(places.length), stays = new Uint32Array(places.length);
   places.forEach((place, at) => { slot[place] = at; });
-  const seen = new Int32Array(steps).fill(-1), before: number[] = [];
+  const seen = new Int32Array(steps).fill(-1), before: number[] = [], ends = new Int32Array(places.length);
   /** Calls `visit` with every place a case comes to and the steps it took before it came there last. */
   const gone = (index: number, visit: (at: number, place: number) => void) => {
-    const size = length(index), ends = new Int32Array(places.length).fill(-1);
+    const size = length(index);
+    ends.fill(-1);
     for (let own = 0; own < size; own++) { const at = slot[step(index, own)] ?? -1; if (at >= 0) ends[at] = own; }
-    ends.forEach((until, at) => {
-      if (until < 0) return;
+    for (let at = 0; at < ends.length; at++) {
+      const until = ends[at];
+      if (until < 0) continue;
       before.length = 0;
       for (let own = 0; own < until; own++) { const took = step(index, own); if (took >= 0 && took < steps && took !== places[at] && seen[took] !== index) { seen[took] = index; before.push(took); } }
       visit(at, places[at]);
       for (const took of before) seen[took] = -1;
-    });
+    }
   };
   yield* inChunks(cases, (from, to) => { for (let index = from; index < to; index++) gone(index, (at, place) => {
     const stands = last[index] === place;
