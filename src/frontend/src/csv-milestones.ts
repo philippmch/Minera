@@ -75,6 +75,23 @@ export interface MilestoneColumns {
   dayFirst: boolean;
   /** Round LM-C65: some dates stand for "none yet" ("9999-12-31"): no step is made of them. */
   fillers?: boolean;
+  /** Round OY: what the rows without any of the dates are where a yes-or-no column says so (`calledOff`). */
+  calledOff?: CalledOff;
+}
+
+/** Round OY: a yes-or-no column of what was called off ("CANCELLED"), and the planned time (with a time of day alone, the column of its day) it stands at. */
+export interface CalledOff { flag: string; at: string; day?: string }
+const CALLED_OFF = /^(?:is[ _]|was[ _])?(?:cancell?ed|aborted|withdrawn|storniert|abgesagt|annul[ée]e?|cancelad[oa]|annullat[oa]|geannuleerd)\??$/i;
+const IS_SO = /^(?:1(?:\.0+)?|true|t|yes|y|x|ja|j|oui|s[iíì]|sim)$/i, IS_NOT_SO = /^(?:0(?:\.0+)?|false|f|no|n|nein|nee|non|n[ãa]o)?$/i;
+/**
+ * Round OY: a cancelled flight has no time but the planned one, and 12,549 of 420,000 were left out as rows without a date: every flight
+ * took the same path, and that one airline cancels four times as many as the others could not be seen. Such a row is a case of one step,
+ * called as its column, at the time that was planned.
+ */
+function calledOff(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[]): { calledOff?: CalledOff } {
+  const flag = names.find((name, at) => CALLED_OFF.test(name.trim()) && rows.every((row) => { const text = (row[at] ?? "").trim(); return IS_SO.test(text) || IS_NOT_SO.test(text); }) && rows.some((row) => (row[at] ?? "").trim()));
+  const planned = flag === undefined ? undefined : dates.find((date) => date.why === "plan" && !date.notes && date.filled >= 0.95 * rows.length);
+  return planned ? { calledOff: { flag: flag!, at: planned.name, ...(planned.day ? { day: planned.day } : {}) } } : {};
 }
 
 /** Round LM-C216: "NA" where a trip that was cancelled never ended: no date, as an empty cell is none. */
@@ -482,13 +499,17 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
   const apart = (column: { values: string[] }) => unique(pairsOf(column).map((pair, row) => pair && `${pair}\u0000${facts.map((clock) => clock.values[row]).find(Boolean) ?? ""}`));
   const again = own || ofDay || suggestCsvColumns(names).activityColumn ? undefined : others.filter((column) => perDay(column) >= 0.6 * rows.length && apart(column))
     .sort((a, b) => perDay(b) - perDay(a))[0];
-  const caseColumn = own ?? ofDay ?? again;
+  // Round OY: a kitchen's tickets, a line for each dish of a check: "Brownie 01/01/2024 (2)" was a case, as few dishes come twice a day in
+  // the rows read here. The number that stands on several rows of its day names none of them, but says that what is on them does not either.
+  const dish = ofDay ?? again, lines = !!dish && !idNamed(dish.name) && !personNamed(dish.name) && new Set(dish.values).size <= 0.1 * rows.length && others.some((column) => column !== dish && idNamed(column.name) && new Set(column.values).size >= 0.2 * rows.length && !unique(pairsOf(column)));
+  const caseColumn = own ?? (lines ? undefined : dish);
   // Round LM-C219: where nothing says whose a row is (a practice's day sheet, whose patients are called Bella and Max), each is a case of its own.
-  const eachRow = !caseColumn && facts.length >= CLOCKS && rows.length >= 5 && !suggestCsvColumns(names).activityColumn && !names.some((name) => caseNamed(name));
+  const eachRow = !caseColumn && facts.length >= CLOCKS && rows.length >= 5 && !suggestCsvColumns(names).activityColumn && (lines || !names.some((name) => caseNamed(name)));
   if (!caseColumn && !eachRow) return null;
+  const dates = clocks.map((clock): MilestoneDate => ({ name: clock.name, filled: clock.values.filter(Boolean).length, step: !clock.planned, ...(clock.planned ? { why: "plan" as const } : {}), day: dayOf(clock).name }));
   return {
-    caseColumn: caseColumn?.name ?? null, ...(eachRow ? { likely: true, eachRow } : own ? {} : { caseDay: main.name }), ...(again ? { again: true } : {}), dayFirst: slashDatesDayFirst(days.flatMap((column) => column.values.filter(Boolean))),
-    dates: clocks.map((clock) => ({ name: clock.name, filled: clock.values.filter(Boolean).length, step: !clock.planned, ...(clock.planned ? { why: "plan" as const } : {}), day: dayOf(clock).name })),
+    caseColumn: caseColumn?.name ?? null, ...(eachRow ? { likely: true, eachRow } : own ? {} : { caseDay: main.name }), ...(again && !lines ? { again: true } : {}), dayFirst: slashDatesDayFirst(days.flatMap((column) => column.values.filter(Boolean))),
+    dates, ...calledOff(names, rows, dates),
   };
 }
 
@@ -573,7 +594,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const begins = unique.find((id) => id.name === names[0] && !/^(?:row|sys|record|line)?[ _]?(?:id|key|no|nr|uuid|guid)$/i.test(id.name.trim()) && !whoseCase(id.name));
   const caseColumn = (begins ?? unique.find((id) => id.name === named) ?? unique.find((id) => !whoseCase(id.name)) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates, dayFirst) ?? titleAgain(names, rows, dates, dayFirst) : undefined);
   if (!caseColumn) return null;
-  return { caseColumn, dates, dayFirst, ...filler };
+  return { caseColumn, dates, dayFirst, ...filler, ...calledOff(names, rows, dates) };
 }
 
 const STATUS_COLUMN = /(^|[^a-z])(status|state|zustand|statut|estado|stato)$/;
@@ -923,6 +944,8 @@ export interface MilestonePlan {
   ownRows?: boolean;
   /** Round OX: of steps named by a status, its column and the values that are no step, in the order of `steps`. */
   status?: Array<{ column: string; told: readonly string[] } | null>;
+  /** Round OY: what a row without any of the dates is, and the name of that step. */
+  calledOff?: CalledOff & { name: string };
 }
 
 /** A column name the table does not have yet, from the candidates. */
@@ -936,6 +959,12 @@ const freeName = (names: readonly string[], candidates: readonly string[]): stri
 };
 
 const statusOfStep = (columns: MilestoneColumns, step: string) => { const date = columns.dates.find((item) => item.name === step); return date?.status === undefined ? null : { column: date.status, told: date.told ?? [] }; };
+/** Round OY: the step of what was called off, unless the table has a date of it, or its planned date is a step. */
+const offStep = ({ calledOff: off }: MilestoneColumns, steps: readonly string[]): (CalledOff & { name: string }) | null => {
+  if (!off || steps.includes(off.at)) return null;
+  const [name] = stepNames([/[a-z]/.test(off.flag) ? off.flag : off.flag.toLowerCase()]), shown = name.replace(/\?$/, "").replace(/^(?:is|was)[ _]/i, "");
+  return steps.some((step) => plain(step).includes(plain(shown).slice(0, 6))) ? null : { ...off, name: shown.charAt(0).toUpperCase() + shown.slice(1) };
+};
 const dayOfStep = (columns: MilestoneColumns, step: string) => columns.dates.find((date) => date.name === step)?.day ?? null;
 
 /** The plan for the picked step columns, and the case column picked. */
@@ -961,6 +990,7 @@ export function milestonePlan(names: readonly string[], columns: MilestoneColumn
     ...(ordered.some((step) => dayOfStep(columns, step)) ? { days: ordered.map((step) => dayOfStep(columns, step)) } : {}),
     ...(columns.dates.some((date) => date.days && ordered.includes(date.name)) ? { dayOnly: ordered.filter((step) => columns.dates.some((date) => date.days && date.name === step)) } : {}),
     ...(columns.dates.some((date) => date.far && ordered.includes(date.name)) ? { far: ordered.filter((step) => columns.dates.some((date) => date.far && date.name === step)) } : {}),
+    ...(offStep(columns, ordered) ? { calledOff: offStep(columns, ordered)! } : {}),
     ...(columns.caseDay && caseColumn === columns.caseColumn ? { caseDay: columns.caseDay, caseName: freeName([...names, stepName, timeName], ["Case", "Case ID"]) } : {}) };
 }
 
@@ -1114,6 +1144,15 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const said = new Set(plan.said?.map((name) => plan.steps.indexOf(name)));
   const farAt = new Set(plan.far?.map((name) => header.indexOf(name)));
   const dateIn = (value: string | undefined, column: number) => { const text = (value ?? "").trim(); return NO_VALUE.test(text) || text && !farAt.has(column) && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? (/^1\d{12}$/.test(text) ? anyUnixTimeText(text) ?? text : text); };
+  const off = plan.calledOff, [flagAt, offAt, offDayAt] = [off?.flag, off?.at, off?.day].map((name) => name === undefined ? -1 : header.indexOf(name));
+  /** When a row that was called off had been planned for, "" for any other. */
+  const plannedFor = (values: readonly string[]): string => {
+    if (flagAt < 0 || offAt < 0 || !IS_SO.test((values[flagAt] ?? "").trim())) return "";
+    const text = (values[offAt] ?? "").trim();
+    if (offDayAt < 0) return dateIn(text, offAt);
+    const day = (values[offDayAt] ?? "").trim();
+    return day && !Number.isNaN(clockSeconds(text)) ? joinedDayClock(day, text) : "";
+  };
   const plainLines = plan.ownRows || caseDayAt >= 0 || dayAt || header.length < 2 || header.some((name, at) => header.indexOf(name) !== at) ? null
     : plainRows(delimiter, { width: header.length, kept, steps: stepAt, startOf, startOrders, by: byAt, other: otherAt, starts: !!plan.startName, texts: !!plan.textName, place, dayOnly, dayFirst: plan.dayFirst,
       names: named.map((name) => cell(name, delimiter)), statusOf, statusAt, dateIn });
@@ -1186,6 +1225,12 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
         // Round LM-C62: work logged ran from its date for the seconds it names.
         : { order, text: laterTime(note.date, note.seconds, plan.dayFirst), note, start: note.date }) : [{ order, text }];
     });
+    const planned = filled.length ? "" : plannedFor(values);
+    if (planned) {
+      const key = `${id}\u0000off\u0000${planned}`;
+      if (!seen.has(key)) { seen.add(key); lines.push(`${rest}${kept.length ? delimiter : ""}${[off!.name, planned, ...(plan.startName ? [""] : []), ...(byAt ? [(values[otherAt] ?? "").trim()] : []), ...(plan.textName ? [""] : [])].map((value) => cell(value, delimiter)).join(delimiter)}`); }
+      continue;
+    }
     if (!filled.length) { if (values.some((value) => value.trim())) counted.undated = (counted.undated ?? 0) + 1; continue; }
     const times = filled.map((item) => changeTime(item.text, plan.dayFirst));
     // Round LM-C91: a day without a time, on a day that has steps with one, stands at the step before it that day, else at the
@@ -1338,7 +1383,8 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   const days = [...new Set(steps.flatMap((step) => dateOf(step)?.day ?? []))];
   const dayText = days.length ? ` The times of day are read on the day in ${quoted(days)}, past midnight on the next one.` : "";
   const dayOnly = steps.filter((step) => dateOf(step)?.days), placed = dayOnly.length > 0 && dayOnly.length < steps.length ? ` ${quoted(dayOnly)} ${dayOnly.length === 1 ? "holds a day" : "hold days"} without a time: on a day with other steps ${dayOnly.length === 1 ? "it stands" : "they stand"} beside them.` : "";
-  const notesText = pairText + fillerText + dayText + placed + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
+  const off = offStep(columns, steps), offText = off ? ` A row with none of them whose “${off.flag}” says so is the step “${off.name}”, at “${off.at}”.` : "";
+  const notesText = pairText + fillerText + dayText + placed + offText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
     + (saying.length ? ` Each line of ${quoted(saying)} is a step of its own, on the day it starts with and called by what it says.` : "")
     + (worked.length ? ` Each entry of ${quoted(worked)} is a step of its own, from its start for the time logged.` : "");
   const byText = notesText + (own.length ? ` Each step's resource from its own column: ${own.join(", ")}${others && resource ? `; the other${others === 1 ? "" : "s"} by “${resource}”` : ""}.` : "");

@@ -27,7 +27,7 @@ import { longDuration, middleOf } from "./timing-overview";
 import { amountKind } from "./case-amounts";
 import { countsWork, NUMBERS_NAME, withoutPrices } from "./case-counts";
 import { personNamed, subjectNamed } from "./csv-column-guess";
-import { numbersOfThings, readsAsMeasure } from "./measures";
+import { numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
 import { bareNumber, numbersInOrder, withNumbers, otherNumbersWords, type OtherNumber } from "./numbers-in-order";
 import { bandLabel, bandWords, fromWords, numberBandsOf } from "./number-bands";
 import { atUsual, paceOf, paceWords, sameWords, scaleOf, type Pace, type PaceFound } from "./step-pace";
@@ -338,7 +338,7 @@ function reasonCollector(traces: readonly Trace[], activities: readonly string[]
     }
     if (texts.size <= MOST_NUMBERS) return null;
     const numbers = [...texts].map(([text, count]): [number, number] => [Number(text), count]).sort((a, b) => a[0] - b[0]), whole = numbers.every(([value]) => Number.isInteger(value));
-    if (whole && !amountKind(key) && (texts.size >= EVERY_CASE * held && !readsAsMeasure(key, numbers.map(([value]) => value)) || numbersOfThings(key, numbers.map(([value]) => value)))) return new Map();
+    if (whole && !amountKind(key) && (texts.size >= EVERY_CASE * held && !readsAsMeasure(key, numbers.map(([value]) => value)) || writtenAsCodes(key, [...texts.keys()].map((text) => text.trim())) || numbersOfThings(key, numbers.map(([value]) => value)))) return new Map();
     const bands = numberBandsOf(numbers), named = bands.map((band, at) => ({ label: bandLabel(band, whole, at === 0, at === bands.length - 1), value: `${band.min}..${band.max}` }));
     return new Map([...texts.keys()].map((text) => { const at = bands.findIndex(({ max }) => Number(text) <= max); return [text, named[at < 0 ? named.length - 1 : at]]; }));
   };

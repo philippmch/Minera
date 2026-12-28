@@ -74,11 +74,16 @@ const valueOf = (event: Trace["events"][number], key: string): string | null => 
   return value === null || value === undefined || value === "" ? null : value;
 };
 
-function median(values: number[]): number | null {
+function median(values: readonly number[]): number | null {
   if (!values.length) return null;
-  values.sort((a, b) => a - b);
-  const mid = values.length >> 1;
-  return values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+  const sorted = ascending(values), mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+/** Round OY: the medians of many lists, with a pause between two: those of 1.4 million events held the page for a second. */
+function* medians(lists: readonly (readonly number[])[]): Slices<(number | null)[]> {
+  const found: (number | null)[] = [];
+  for (const list of lists) { found.push(median(list)); yield; }
+  return found;
 }
 
 /** Whether the column's value changes within at least one case (else it is a case's attribute: no handovers). */
@@ -219,21 +224,24 @@ export function* groupWorkSlices(traces: readonly Trace[], key: string): Slices<
   const sortedTimes = ascending(caseTimes);
   // Round LM-C78: a handover's cases are not longer only because long cases are handed on more often (longerByChance).
   const asked = [...handovers].filter(([, { caseTimes: withIt }]) => comparable(caseTimes.length, withIt.length));
-  const apart = asked.flatMap(([value, { caseTimes: withIt }]) => {
+  const apart: { key: string; value: string; step: null; othersMedian: number }[] = [];
+  for (const [value, { caseTimes: withIt }] of asked) {
+    yield;
     const compared = compareMedians(sortedTimes, ascending(withIt), true, asked.length);
-    return compared ? [{ key, value, step: null, othersMedian: compared.othersMedian }] : [];
-  });
+    if (compared) apart.push({ key, value, step: null, othersMedian: compared.othersMedian });
+  }
   const chance = yield* longerByChance(traces, durations, apart, (events, at) => {
     const from = at > 0 ? valueOf(events[at - 1], key) : null, to = from === null ? null : valueOf(events[at], key);
     return to === null || from === to ? null : `${from}\u0000${to}`;
   });
   const othersTime = new Map(apart.filter((item) => !chance.has(item)).map((item) => [item.value, item.othersMedian]));
   const returns = [...bounceTriples.values()].sort((a, b) => b.cases - a.cases || byName(a.path.join("\u0000"), b.path.join("\u0000"))).slice(0, GROUP_RETURNS);
+  const times = yield* medians([...groups.values()].map((group) => group.times)), waited = yield* medians([...handovers.values()].map(({ waits }) => waits)), taken = yield* medians([...handovers.values()].map((handover) => handover.caseTimes));
   return {
     key,
-    groups: [...groups.entries()].map(([name, group]) => ({ name, events: group.events, cases: group.cases, people: group.people.size, time: median(group.times) }))
+    groups: [...groups.entries()].map(([name, group], at) => ({ name, events: group.events, cases: group.cases, people: group.people.size, time: times[at] }))
       .sort((a, b) => b.events - a.events || byName(a.name, b.name)),
-    handovers: [...handovers].map(([id, { from, to, times, cases, waits, caseTimes: withIt }]) => ({ from, to, times, cases, wait: median(waits), caseTime: median(withIt), othersTime: othersTime.get(id) ?? null }))
+    handovers: [...handovers].map(([id, { from, to, times, cases }], at) => ({ from, to, times, cases, wait: waited[at], caseTime: taken[at], othersTime: othersTime.get(id) ?? null }))
       .sort((a, b) => b.times - a.times || byName(a.from, b.from) || byName(a.to, b.to)),
     total,
     casesHanded,

@@ -13,6 +13,7 @@ import { readComings } from "./csv-visits";
 import { codedEvents } from "./event-codes";
 import { parseInstant } from "./log-clock";
 import { inChunks, inSlices, sharedSlices, type Slices } from "./slices";
+import { ascending } from "./sorted";
 import type { ActivityStat, Trace } from "./types";
 import { element, EVENT, rewrittenXes, valueOf, withValue } from "./xes-text";
 
@@ -51,7 +52,7 @@ function* findAgain(traces: readonly Trace[], activities: readonly ActivityStat[
     spans.push(times[times.length - 1] - times[begun]);
   } });
   if (!returns.length) return null;
-  const long = spans.filter((span) => span >= 0).sort((a, b) => a - b), gap = Math.max(LEAST, TIMES * (long[Math.floor(NEARLY_ALL * (long.length - 1))] ?? 0)), far = returns.filter(({ wait }) => wait > gap);
+  const long = ascending(spans.filter((span) => span >= 0)), gap = Math.max(LEAST, TIMES * (long[Math.floor(NEARLY_ALL * (long.length - 1))] ?? 0)), far = returns.filter(({ wait }) => wait > gap);
   // Where cases often begin again soon after they were over, one that does so late is one more of them.
   if (!far.length || 2 * (returns.length - far.length) > far.length || far.length >= (COMES_BACK - 1) * cases) return null;
   const { index, at, wait } = far[0], trace = traces[index], named = (step: number) => activities[step].name;

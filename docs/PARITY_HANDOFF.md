@@ -17502,6 +17502,51 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round OY, the hundred-twenty-third usability round: one slow place among dozens is found; cancelled flights stay in the log; how late a case was is no cause of its waits; Resources and Compare no longer stop the page for a second
+(big logs/speed/memory line, on LM-C247). Frontend only.
+
+Eleven more kinds of big logs made up after their columns (`gen_oy.py`, `gen_oy2.py`): purchase orders (1.38 million events), US flights (BTS on-time table), San Francisco fire calls, laboratory results, a chip plant's lots, a mobile game's events, parking tickets, Brazilian shop orders (Olist), port calls, a restaurant chain's kitchen tickets, a refinery's alarms. What was planted in them is in the header of `gen_oy2.py`.
+
+| "In short" and the picker | before | now |
+|---|---|---|
+| flights | "Cases with DEP DELAY under 8 and ARR DELAY of 8 or more typically wait 31 minutes from “Dep” to “Wheels off” …" and two more of the kind | "Cases with ORIGIN “ORD” typically wait 35 minutes from “Dep” to “Wheels off”, the others 17 minutes" |
+| flights, 12,549 of 420,000 cancelled | left out as rows without a date; "Every case takes the same path" | cases of one step "Cancelled" at the planned time; "9% of the cases with OP UNIQUE CARRIER “NK” end with “Cancelled”, 2% of the others" |
+| fire calls | "Battalion “B07” and Station Area of 27 or more"; "Call Type Group" as the resource | "Cases with Station Area “36” typically wait 8.2 minutes from “Response” to “On Scene”, the others 3 minutes"; no resource |
+| chip plant | not told | "25% of the cases with TOOL ID “ETCH07” on “ETCH_A0” do it more than once, 3% of the others" |
+| kitchen tickets | a case was "Brownie 01/01/2024 (2)"; "Since May 2024 12% of the cases with Check # “1097” have Order Type “Delivery”" | each row a case; "Cases with Store “Store 14” that start on a Friday typically take 11 minutes", the others 8.6 and 8.7 |
+
+In Chrome with the real server, four cores, one after the other, "before" is OX's page; cases shown / all of "In short":
+
+| | before | now |
+|---|---|---|
+| purchase orders: longest stop on opening Resources | 1,034 ms | 166 ms |
+| flights (now with the cancelled ones) | 17.3 s / 23.4 s | 18.0 s / 25.3 s |
+| fire calls | 13.3 s / 26.1 s | 13.2 s / 24.7 s |
+| kitchen tickets | 13.5 s / 19.6 s | 11.6 s / 18.8 s |
+| chip plant | 7.2 s / 13.2 s | 7.4 s / 13.6 s |
+| permits | 20.8 s / 30.2 s | 20.3 s / 30.9 s |
+| shop orders | 8.4 s / 14.5 s | 7.8 s / 14.4 s |
+| alarms | 5.7 s / 7.0 s | 5.2 s / 7.0 s |
+| parking tickets | 12.9 s / 25.0 s | 13.9 s / 25.1 s |
+
+Single runs. Permits, alarms, parking tickets and shop orders say the same as before. Opening a log has not become quicker. Compare by people shares the cause of the stop and its fix (`group-work.ts`), but was not measured again.
+
+**New.**
+- *100 values of a column instead of 25* (`BREAKDOWN_VALUES`): which of 44 stations, 50 states or 35 tools is slow was asked of the 25 with the most cases only. Items of lists stay at 25. The table still shows as many rows as before until "show all".
+- *The five waits told* (`waitStandOutSlices`): one left out makes room for the next, and at most two values of a column come before the other columns (`OF_ONE_COLUMN`). A number that is the wait itself ("TAXI_OUT") is left out before the others are weighed.
+- *One of many* (`oneOfMany` in `report.ts`): a wait 2.5 times as long is told in "In short" where 1 to 10% of the cases, 500 at least, have it.
+- *How late it was* (`saysDelay`, `case-columns.ts`): numbers named ARR_DELAY, "Days overdue", "Verspätung in Minuten" are results. "review_score" is the customer's opinion.
+- *Called off* (`calledOff`, `csv-milestones.ts`): a row without any date whose yes-or-no column "Cancelled" says yes is that step at its planned time. The picker says so.
+- *Codes and places* (`measures.ts`): numbers written with zeros in front ("01" to "44"), districts, beats, rooms and "Station Area" are no amounts. Numbers of one ("Check #") with more than 100 values are not asked since when they changed.
+- *Rounds* (`log-rounds.ts`): alarm, acknowledgement and return are offered as rounds although some are never acknowledged.
+
+Checked: tsc, vitest 15,250 of 15,250 together with LM-C246, and 2,837 near the change with LM-C247. `nullox.ts 40`: 4 wrong lines as in OX, with 0.5 told in 20; `nullov.ts`: none; `nullwait.ts 25` (no column has to do with the times, 300 values in five columns): no wait, 2 durations told wrongly in 25 logs. No C++ changed, so no ctest or replay.
+
+Next round (OZ), biggest first: parking tickets say nothing of what came of them (dismissed 30% downtown, 8% elsewhere), as "ticket_queue" does not read as an outcome (`said-outcomes.ts`); a seller's city whose parcels reach the carrier half as fast is not told (olist); "Unit ID" as the resource of the fire calls was tried and taken back, as medics who come second then fill "In short"; a level failed three times as often is told as a range (game); a vendor is listed above its group though it does not differ within it; "review score under 3" is still told to take longer, which has it the wrong way round; OX's leads stand (changes near the end of a file, combined changes, the page's 10 s to "In short", 1.4 s on one thread in `import_csv_event_data_impl`).
+
+Tests: `usability-oy.test.ts`.
+Harness: `round-oy.tgz` (README.oy).
+
 Round OX, the hundred-twenty-second usability round: a file made before all its cases were over no longer says that cases have become quicker; columns that only say how far a case has come are no causes; what came of the cases is told where a column says it; and the number of a site is no amount
 (big logs/speed/memory line, on LM-C244). Frontend only.
 

@@ -13,8 +13,8 @@ import { cellAt, eventsOf, firstOf, leanLog, LeanTrace, stepAt, stepsIn, type Le
 import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
-import { measureNamed, numbersOfThings, readsAsMeasure } from "./measures";
-import { saysInTime, saysOutcome } from "./case-columns";
+import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
+import { saysDelay, saysInTime, saysOutcome } from "./case-columns";
 import { paidForSteps } from "./paid-for";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
@@ -156,7 +156,7 @@ export const OWNER_KEY = "Case owner";
 /** An event's value in a column, whoever did it in that of the owners. */
 const cellOf = (event: Trace["events"][number], key: string): string | null | undefined => cellAt(event, key) ?? (key === OWNER_KEY ? event.resource : undefined);
 /** Round LM-C216: a column that says whether a case was in time ("made_sla") is no reason why it took long: it follows from that. */
-const withoutInTime = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter(({ key, distinct, howFar }) => !howFar && !judgedByTime(key) && (distinct > MOST_IN_TIME || !saysInTime(key)));
+const withoutInTime = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter(({ key, distinct, howFar, numeric }) => !howFar && !judgedByTime(key) && (distinct > MOST_IN_TIME || !saysInTime(key)) && !(numeric && saysDelay(key)));
 /** In time, late, and not yet known: one of more values says something else. */
 const MOST_IN_TIME = 4;
 export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter((entry) => !entry.restates && !onlyOffsets(entry.values.map(({ value }) => value)));
@@ -240,8 +240,13 @@ export interface BreakdownOptions {
   lists?: ReadonlyMap<string, string>;
 }
 
-/** Values listed per column; the rest are counted in one line. */
-export const BREAKDOWN_VALUES = 25;
+/**
+ * Values listed per column; the rest are counted in one line. Round OY: 100 instead of 25: a town's 44 fire stations, the 50 states, a plant's
+ * tools: the one that is slow or whose work comes back was looked for among the 25 with the most cases alone.
+ */
+export const BREAKDOWN_VALUES = 100;
+/** And of a column of lists, its items. */
+const LIST_ITEMS = 25;
 const DATE = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2})?|\d{1,2}[./]\d{1,2}[./]\d{2,4}(?:,? \d{1,2}:\d{2})?|\d{1,2}[-/ ][a-z]{3}[a-z]*\.?[-/ ]\d{2,4}\b|[a-z]{3}[a-z]*\.? \d{1,2},? \d{4}\b)/iu;
 /** Round LM-C69: a line of a system's log begins with its time ("2025-01-02T08:05:00 INC001498 opened by ana") and is none. */
 const LONGEST_DATE = 36;
@@ -1147,7 +1152,7 @@ function* rowsOfColumns(columns: readonly Column[], { traces, durations, starts,
     // Round LM-C128: whole numbers of euros are as different from case to case as ids are; their name tells them.
     const mayName = numeric && !amountKind(entry.key) && tallies.every(([value]) => WHOLE_NUMBER.test(value.trim()));
     // Round OP: nor are the numbers of customers who come back.
-    const idLike = mayName && ((perCase ? tallies.length >= 0.9 * entry.cases && !readsAsMeasure(entry.key, tallies.map(([value]) => Number(value))) : everyRow) || numbersOfThings(entry.key, tallies.map(([value]) => Number(value))));
+    const idLike = mayName && ((perCase ? tallies.length >= 0.9 * entry.cases && !readsAsMeasure(entry.key, tallies.map(([value]) => Number(value))) : everyRow) || writtenAsCodes(entry.key, tallies.map(([value]) => value.trim())) || numbersOfThings(entry.key, tallies.map(([value]) => Number(value))));
     let build: () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period?: DatePeriod } = () => ({ values: [], more: null });
     let limits: readonly StepLimit[] = [], jump: number | null = null;
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.
@@ -1385,7 +1390,7 @@ function listItems(values: ReadonlyArray<readonly [string, number]>, separator: 
     weight.set(part, (weight.get(part) ?? 0) + cases);
   }
   const order = [...members.keys()].sort((a, b) => weight.get(b)! - weight.get(a)! || (a < b ? -1 : 1));
-  const listed = order.slice(0, BREAKDOWN_VALUES);
+  const listed = order.slice(0, LIST_ITEMS);
   const slot = new Map(listed.map((item, index) => [item, index]));
   const others = order.length > listed.length ? listed.length : -1;
   const grouped = defer(listed.length + (others >= 0 ? 1 : 0), (text) => {
@@ -1820,12 +1825,12 @@ export function dueDateRows(traces: readonly Trace[], entry: Pick<AttributeBreak
   return words.flatMap(([value, label, text], index) => {
     const found = groups[index];
     if (index === 2 && found.ids.length === 0) return [];
-    const sorted = found.durations.sort((a, b) => a - b), said = rule(index);
+    const sorted = ascending(found.durations), said = rule(index);
     return [{
       label, value, cases: found.ids.length, events: found.events,
       median: median(sorted), mean: sorted.length ? sorted.reduce((sum, item) => sum + item, 0) / sorted.length : null,
       picked: { ids: found.ids, text, ...(said ? { rule: said } : {}) },
-      lateBy: index === 1 ? median(found.late.sort((a, b) => a - b)) : null,
+      lateBy: index === 1 ? median(ascending(found.late)) : null,
     }];
   });
 }
@@ -1881,7 +1886,7 @@ export function dateColumnKind(traces: readonly Trace[], entry: Pick<AttributeBr
     const first = clockWall(clock, span.first).getTime();
     if (Math.floor(first / 86_400_000) >= Math.floor(start / 86_400_000)) { onOrBefore += 1; lags.push(first - start); }
   });
-  if (dated && onOrBefore >= dated * 0.9 && (median(lags.sort((a, b) => a - b)) ?? Infinity) <= 31 * 86_400_000) return "start";
+  if (dated && onOrBefore >= dated * 0.9 && (median(ascending(lags)) ?? Infinity) <= 31 * 86_400_000) return "start";
   return "deadline";
 }
 
@@ -1924,15 +1929,15 @@ export function startDateRows(traces: readonly Trace[], entry: Pick<AttributeBre
   const rows = words.flatMap(([value, label, text], index) => {
     const found = groups[index];
     if (index === 2 && found.ids.length === 0) return [];
-    const sorted = found.durations.sort((a, b) => a - b);
+    const sorted = ascending(found.durations);
     return [{
       label, value, cases: found.ids.length, events: found.events,
       median: median(sorted), mean: sorted.length ? sorted.reduce((sum, item) => sum + item, 0) / sorted.length : null,
       picked: { ids: found.ids, text },
-      lateBy: index === 0 ? null : median(found.lags.sort((a, b) => a - b)),
+      lateBy: index === 0 ? null : median(ascending(found.lags)),
     }];
   });
-  return { rows, toEnd: median(toEnd.sort((a, b) => a - b)) };
+  return { rows, toEnd: median(ascending(toEnd)) };
 }
 
 /** Round LM-C23: words that name a deadline rather than what it is for ("Planned delivery date" names delivery). */
@@ -2662,7 +2667,7 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
   for (const [key, bySteps] of yield* stepCounts(traces, varying)) for (const [step, values] of bySteps) {
     const name = activities[step] ?? `step ${step + 1}`;
     // Too many values on a step to be read (an id per event) are not compared.
-    if (values.size > BREAKDOWN_VALUES * 4) continue;
+    if (values.size > BREAKDOWN_VALUES) continue;
     const wholeValues = whole.steps.get(key)?.get(step);
     if (wholeValues && values.size < wholeValues.size) filteredBy(`event:${key}:${step}`, wholeValues, (value) => values.has(value));
     for (const [value, cases] of values) consider(key, "event", step, `${key} “${value}” on “${name}”`, value, cases, whole.steps.get(key)?.get(step)?.get(value) ?? 0, stepRow(value, cases));
@@ -2943,7 +2948,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   const counted = yield* stepDurations(traces, varying, measure), valuedOnly = yield* casesWithValue(traces, counted, durationsOf), { byKey, withStep } = counted;
   for (const [key, bySteps] of byKey) for (const [step, values] of bySteps) {
     yield;
-    if (values.size > BREAKDOWN_VALUES * 4) continue;
+    if (values.size > BREAKDOWN_VALUES) continue;
     const name = activities[step] ?? `step ${step + 1}`;
     // Round LM-C21: against the other cases with the step (all of them when every case has it).
     const stepCases = withStep.get(step);
@@ -3552,7 +3557,7 @@ function* stepDurations(traces: readonly Trace[], keys: ReadonlySet<string>, mea
 function* casesWithValue(traces: readonly Trace[], { byKey, withStep }: StepDurations, durations: readonly (number | null)[]): Slices<Map<string, Map<number, Float64Array>>> {
   const asked = new Map<string, Map<number, { list: ReturnType<typeof numberList>; last: number }>>();
   for (const [key, bySteps] of byKey) for (const [step, values] of bySteps) {
-    if (values.size > BREAKDOWN_VALUES * 4) continue;
+    if (values.size > BREAKDOWN_VALUES) continue;
     let telling = 0, held = 0;
     for (const [value, own] of values) if (!saysNothing(value)) { telling++; held += own.length; }
     if (telling < 2 || held >= (withStep.get(step)?.length ?? 0)) continue;
@@ -3915,7 +3920,7 @@ export function waitWords(item: Pick<WaitStandOut, "step" | "direction" | "neigh
 }
 
 /** Steps with more different values than this on a column are not compared (an id per event). */
-const WAIT_STEP_VALUES = BREAKDOWN_VALUES * 4;
+const WAIT_STEP_VALUES = BREAKDOWN_VALUES;
 
 /**
  * Round LM-C20: the values whose cases typically wait notably longer or
@@ -4056,6 +4061,8 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       const told = (row: number) => comparable(all.length, counts[row]) && !saysNothing(entry.values[row].value);
       if (!entry.values.some((_, row) => told(row))) continue;
       yield;
+      // Round OY: a number that is this wait ("TAXI_OUT") says nothing of it, and took the place of what does (the airport that is slow).
+      if (entry.numeric) { const valueOf = caseValues(traces, entry); if (restatesSpan(cases.length, (at) => valueOf(cases[at]), (at) => times[at], 1)) continue; }
       let taken = 0;
       const parts = Array.from(counts, (count) => room.subarray(taken, taken += count)), filled = new Int32Array(counts.length);
       for (let at = 0; at < cases.length; at++) { const row = rows[cases[at]]; if (row >= 0) parts[row][filled[row]++] = times[at]; }
@@ -4156,8 +4163,8 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     return waits.every((wait) => wait !== null) ? column.map((own, at) => ({ ...own, median: waits[at]! })) : null;
   };
   const picked = oneLineAValue(numbersInOrder(toldOnce(sameCasesOnce((yield* alongTheSameWay(traces, own, perCase, timesOf, waits)).sort((a, b) => Number(a.onStep) - Number(b.onStep)), between)
-    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), WAITS_TOLD_APART, (item) => !item.onStep), (item) => inNumbers(item, [item.onStep, item.step, item.direction, item.neighbour].join()), numbersOfWait), limit)
-    .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
+    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), WAITS_TOLD_APART, (item) => !item.onStep), (item) => inNumbers(item, [item.onStep, item.step, item.direction, item.neighbour].join()), numbersOfWait), Infinity);
+  const inPlace = (lines: readonly WaitStandOut[]) => [...lines].sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   const waitsOfItem = (item: WaitStandOut, own: (index: number, value: string | null | undefined, wait: number) => void) => {
     const valueOf = item.onStep ? null : caseValues(traces, item);
     traces.forEach((trace, index) => {
@@ -4179,9 +4186,19 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     if (others.length < 2 || others.length > WAIT_STEP_VALUES) return false;
     return others.some(([one]) => { const rest = others.flatMap(([value, own]) => value === one ? [] : own); return rest.length >= DURATION_CASES && median(ascending(rest))! - item.median <= ONE_SLOW * (item.othersMedian - item.median); });
   };
-  const standing: WaitStandOut[] = [];
-  for (const item of picked) { if (!onlyBesideOne(item)) standing.push(item); yield; }
-  return yield* placed(traces, standing.map((item) => toldByGap(traces, item, perCase)), breakdowns, (item) => {
+  // Round OY: a line left out makes room for the next one, and the values of one column leave some to the others: calls of station 36, reached
+  // after 8 minutes instead of 3, were not told, after three lines on which unit of a call was the fourth, fifth and sixth.
+  const standing: WaitStandOut[] = [], over: WaitStandOut[] = [], ofColumn = new Map<string, number>();
+  for (const item of picked) {
+    if (standing.length >= limit) break;
+    const id = `${item.level}:${item.key}`, before = ofColumn.get(id) ?? 0;
+    if (before >= OF_ONE_COLUMN) { over.push(item); continue; }
+    yield;
+    if (onlyBesideOne(item)) continue;
+    ofColumn.set(id, before + 1); standing.push(item);
+  }
+  for (const item of over) { if (standing.length >= limit) break; yield; if (!onlyBesideOne(item)) standing.push(item); }
+  return yield* placed(traces, inPlace(standing).map((item) => toldByGap(traces, item, perCase)), breakdowns, (item) => {
     if (item.row.picked) return null;
     const times = new Float64Array(traces.length).fill(NaN), own = new Int8Array(traces.length).fill(-1), holds = item.onStep ? null : rowTest(item.row);
     waitsOfItem(item, (index, value, wait) => {
@@ -4205,6 +4222,8 @@ function toldByGap(traces: readonly Trace[], item: WaitStandOut, breakdowns: rea
     ...(further ? { further: further.map((one) => toldByGap(traces, one, breakdowns)) } : {}) };
 }
 
+/** Round OY: the most values of one column among the waits told, as long as others have something to say. */
+const OF_ONE_COLUMN = 2;
 /** Round LM-C182: what is left of a value's shorter wait beside the others without the slowest of them, for it to be that one's. */
 const ONE_SLOW = 0.25;
 

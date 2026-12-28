@@ -15,6 +15,7 @@ import { clockDay, clockText, type LogClock } from "./log-clock";
 import { joinedGroup } from "./joined-parts";
 import { cellAt, leanLog } from "./lean-cases";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
+import { numberOfOne } from "./measures";
 import { namesPeriods } from "./period-values";
 import { askedAfterOf } from "./asked-after";
 import { saidOverOf } from "./said-over";
@@ -630,11 +631,13 @@ function saidParts(grouping: Grouping | null, { level, perCase }: AttributeBreak
   return { ...grouping, groups: grouping.groups.filter((_, at) => place[at] >= 0), ...(placesOf ? { placesOf: (index, into) => placesOf(index, (at) => { if (place[at] >= 0) into(place[at]); }) } : {}) };
 }
 
+/** Round OY: of a number that says which one a case is, as many as may be asked each since when it is not as before. */
+const MOST_NUMBERED = 100;
 /** Round LM-C102: the parts of a log a change may be in: the cases with a column's value, through a step, or a person's. */
 export function* partGroupingSlices(traces: readonly Trace[], cases: FlatCases, breakdowns: readonly AttributeBreakdown[]): Slices<Grouping[]> {
   const found: (Grouping | null)[] = [];
   // A date's values are periods themselves, and so are those of an intake or a fiscal year.
-  for (const entry of comparedColumns(breakdowns)) if (!namesPeriods(entry) && entry.key !== OWNER_KEY) { found.push(saidParts(columnGrouping(traces, entry), entry)); yield; }
+  for (const entry of comparedColumns(breakdowns)) if (!namesPeriods(entry) && entry.key !== OWNER_KEY && !(entry.numeric && entry.distinct > MOST_NUMBERED && numberOfOne(entry.key))) { found.push(saidParts(columnGrouping(traces, entry), entry)); yield; }
   const steps = stepGrouping(cases);
   // The groups by a step repeated come after these: placesOf goes on naming the right ones.
   if (steps) found.push({ ...steps, groups: steps.groups.filter((group) => group.id.startsWith("through:")) });

@@ -6,6 +6,7 @@
 import { cellAt } from "./lean-cases";
 import type { Trace } from "./types";
 import { END, START } from "./types";
+import { ascending } from "./sorted";
 import { edgeKey } from "./layout";
 import { parseInstant } from "./log-clock";
 
@@ -97,13 +98,12 @@ export function workOnMap(traces: readonly Trace[], who: MapWho, value: string, 
     if (beforeMine) light(edgeKey(before, END));
     if (inCase) cases++;
   }
-  waits.sort((a, b) => a - b);
-  const mid = waits.length >> 1;
+  const sorted = ascending(waits), mid = sorted.length >> 1;
   return {
     nodes, edges, edgeCounts, events, cases,
     edgeWaits: new Map([...waitSums].map(([key, entry]) => [key, entry.sum / entry.count])), total: traces.length,
     steps: [...theirs].map(([activity, count]) => ({ activity, events: count, all: all.get(activity) ?? count }))
       .sort((a, b) => b.events - a.events || a.activity - b.activity),
-    pickup: waits.length ? { median: waits.length % 2 ? waits[mid] : (waits[mid - 1] + waits[mid]) / 2, count: waits.length } : null,
+    pickup: waits.length ? { median: sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2, count: waits.length } : null,
   };
 }

@@ -39,8 +39,8 @@ export const CHANGING = 0.1;
 const OUTCOME = /(^|[^a-z])(outcome|result|resultat|ergebnis|esito|resultado|wynik|status|state|stato|statut|estado|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)/i;
 /** Round LM-C162: "Accepted: true" by itself is one, "Approved by" and "Approved amount" are not. */
 const CAME_OF_IT = /^(case:)?(is[ _]?)?(accepted|approved|rejected|refused|declined|cancell?ed|selected|withdrawn|granted|denied|won|lost)\??$/i;
-/** Round LM-C201: what the customer thought of it, given once all was done: a rating only of theirs, as a borrower's, a hotel's or an employee's is there before. */
-const OPINION = /(^|[^\p{L}])(satisfaction|satisfied|csat|nps|net promoter|ces|feedback|\p{L}*zufriedenheit|kunden(bewertung|feedback)|satisfacción|tevredenheid|soddisfazione)([^\p{L}]|$)|(^|[^\p{L}])(customer|client|guest|patient|user|visitor|passenger|buyer|survey|service|agent|driver|delivery|overall)s?['’]?s?\s+(ratings?|stars|scores?)([^\p{L}]|$)/iu;
+/** Round LM-C201: what the customer thought of it, given once all was done: a rating only of theirs, as a borrower's, a hotel's or an employee's is there before. Round OY: a shop's "review_score" too. */
+const OPINION = /(^|[^\p{L}])(satisfaction|satisfied|csat|nps|net promoter|ces|feedback|\p{L}*zufriedenheit|kunden(bewertung|feedback)|satisfacción|tevredenheid|soddisfazione)([^\p{L}]|$)|(^|[^\p{L}])(customer|client|guest|patient|user|visitor|passenger|buyer|survey|service|agent|driver|delivery|overall)s?['’]?s?\s+(ratings?|stars|scores?)([^\p{L}]|$)|^((order|product) )?reviews? (scores?|ratings?|stars)$/iu;
 /** A "Rating" by itself: a loan's is known before anything else, a customer's after the last step. */
 const RATING = /^(ratings?|rated|bewertung(en)?|valoración|note client|beoordeling|valutazione)(\s*\(.*\))?$/iu;
 /** Round LM-C206: what was charged once the work was done: "Bill", "Amount billed", "Final cost", "Actual costs". A "Cost" or an invoice's amount may be there from the start, and decide who approves it. */
@@ -54,6 +54,13 @@ const IN_TIME = /(^|[^\p{L}])(sla (met|missed|breach(ed)?|made|kept|violat(ed|io
 const ABOUT_IT = /(^|[^\p{L}])(reasons?|causes?|codes?|days?|hours?|minutes?|by|fees?|dates?|at|since|grund|gr[üu]nde|tage|raison|motivo)([^\p{L}]|$)/iu;
 /** Whether a column says whether a case was in time. */
 export const saysInTime = (label: string): boolean => IN_TIME.test(spaced(label)) && !ABOUT_IT.test(spaced(label));
+/** Round OY: "ARR_DELAY", "NAS_DELAY", "Delay (min)", "Days overdue", "Verspätung in Minuten": how late it was. */
+const HOW_LATE = /(^|[^\p{L}])(delay|lateness|tardiness|retard|ritardo|retraso|vertraging|versp[äa]tung(sminuten)?)( ?(in )?\(?(s|sec|secs|seconds?|m|min|mins|minutes?|h|hrs?|hours?|d|days?|sekunden|minuten|stunden|tagen?|jours?|giorni|d[íi]as?|dagen)\)?)?$|(^|[^\p{L}])(days|hours|minutes|mins?|tage) (late|overdue|delayed|past due|versp[äa]tet|[üu]berf[äa]llig)$/iu;
+/**
+ * Round OY: whether a column of numbers says how late a case was. "Cases with NAS_DELAY “0.00” typically wait 22 minutes from “Dep” to “Wheels
+ * off”, the others 17" has it the wrong way round, and hid that the flights from Chicago do.
+ */
+export const saysDelay = (label: string): boolean => HOW_LATE.test(spaced(label));
 /** Round LM-C217: "arrival_date_week_number", "Order month", "Quartal": which part of the year it was. */
 const WHEN = /(^|[^\p{L}])(week|month|quarter|year|kw|kalenderwoche|woche|monat|quartal|jahr|semaine|mois|trimestre|ann[ée]e|semana|mes|a[ñn]o)( (number|no|nr|num|of (the )?year))?$/iu;
 /** Whether a column only says when: "Since January 81% of the cases with week under 15 …" tells that January has the weeks under 15. */
@@ -72,7 +79,7 @@ export const saysBilled = (label: string): boolean => BILLED.test(spaced(label))
  * Round LM-C206: nor what it was billed: "92% of the cases with Bill of 244 or more go through “Surgery”".
  */
 /** Round OX: "ViolationStatus" and "LoanStatus" as well. */
-export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || OUTCOME.test(spaced(label)) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label) || saysInTime(label) || judgedByTime(label);
+export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || OUTCOME.test(spaced(label)) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label) || saysInTime(label) || saysDelay(label) || judgedByTime(label);
 /** Round LM-C201: the same of a column of a log of so many cases: a bare "Rating" or "Bewertung" is the customers' where many cases have none. */
 export const cameOfCases = ({ key, cases }: { key: string; cases: number }, size: number): boolean => saysOutcome(key) || RATING.test(spaced(key)) && cases < GIVEN_TO_ALL * size;
 

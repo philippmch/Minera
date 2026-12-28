@@ -271,6 +271,8 @@ const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().t
 const WAIT_LOST = 0.05, WAIT_LONGER = 1.5;
 /** Round LM-C155: and where it is that many times as long, a smaller part: a site that takes three times as long as the others to look at returns held 4% of the time, and was not told. */
 const FAR_LOST = 0.03, FAR_WAIT = 2.5;
+/** Round OY: a value that many cases of a big log have, and few of all of them. */
+const MANY_CASES = 500, ONE_OF_MANY = [0.01, 0.1] as const;
 /** Round LM-C174: and where nothing holds that much and there is room: one district's flats waited four days for their contract and the others one, but only a third of the applicants come that far. */
 const ROOM_LOST = 0.01;
 /** Round LM-C182: a sale's leasehold flats waited 70 days for their contracts and the others 41, 4% of the log's time: with two lines "In short" kept silent about it. */
@@ -617,6 +619,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const told = (item: WaitStandOut | undefined) => item !== undefined && (item === lostAt || value && opens && (value.label === item.label || Boolean(value.within)));
   for (const [at, item] of [held, alsoHeld, thirdHeld].entries()) if (item && !told(item) && !newlyLonger(item.label)) tell({ view: "log", kind: at ? "here" : "longer" }, [
     "Cases with ", { b: item.label }, ` typically wait ${duration(item.median)} ${waitFor(item, activityNames)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
+  ]);
+  // Round OY: one of 44 stations is on the scene after 8 minutes, the others after 3: too little of all the time for the lines above, and what a big log is opened for.
+  const oneOfMany = longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => item.median >= FAR_WAIT * item.othersMedian && item.cases >= Math.max(MANY_CASES, ONE_OF_MANY[0] * data.trace_count) && item.cases <= ONE_OF_MANY[1] * data.trace_count) }, 0, 0);
+  if (oneOfMany && ![held, alsoHeld, thirdHeld].includes(oneOfMany) && !told(oneOfMany) && oneOfMany.label !== value?.label && !newlyLonger(oneOfMany.label)) tell({ view: "log", kind: "longer" }, [
+    "Cases with ", { b: oneOfMany.label }, ` typically wait ${duration(oneOfMany.median)} ${waitFor(oneOfMany, activityNames)}, the others ${duration(oneOfMany.othersMedian)}.`,
   ]);
   // Round LM-C199: that milling takes 7.6 hours on one of four machines, 4.2 on the others, stood below the first lines, where whoever does the steps is another column.
   // Round LM-C204: that painting takes 42 minutes for each part comes after a machine that is slower at the same number of them.

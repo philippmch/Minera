@@ -40,8 +40,26 @@ const NUMBER_OF_ONE = /(?:nummer|number|numero)$/, FEWEST_NUMBERED = 50, FROM_ON
 /**
  * Round OX: "Site" 114 of a trial, a hotel's "agent" 9, "Store no.": where or through whom, however few there are and wherever they begin.
  * In ranges ("Site 110 – 114") the one site that answers four times as slowly was a fifth of its range, and told nowhere.
+ * Round OY: a town's districts, police beats, rooms and gates as well.
  */
-const NUMBERED_PLACE = /(?:^|[^a-z])(?:site|store|shop|branch|warehouse|depot|plant|clinic|hospital|ward|office|terminal|machine|agent|agency|filiale|standort|werk|lager|maschine|agentur|praxis|klinik|magasin|agence|tienda|sucursal|negozio)(?:[ _-]?(?:id|no|nr|num|number|nummer|code)\.?)?$/;
+const NUMBERED_PLACE = /(?:^|[^a-z])(?:site|store|shop|branch|warehouse|depot|plant|clinic|hospital|ward|office|terminal|machine|agent|agency|filiale|standort|werk|lager|maschine|agentur|praxis|klinik|magasin|agence|tienda|sucursal|negozio|station|district|precinct|beat|battalion|sector|region|zone|route|room|gate|berth|bezirk|revier|wache|raum|gebiet)(?:[ _-]?(?:id|no|nr|num|number|nummer|code)\.?)?$/;
+
+/** Round OY: "Check #", "Flight number": which one of many. That one check number of 900 has fewer deliveries since May says nothing. */
+export const numberOfOne = (name: string): boolean => { const own = folded(name.replace(/^\w+:/u, "")).trim(); return NUMBER_OF_ONE.test(own) || /#$/.test(own); };
+
+/** Round OY: "Station area", "Community Area": which one, not how large. */
+const NUMBERED_AREA = /(?:^|[^a-z])(?:station|community|service|patrol|sales|response|delivery|planning|council)[ _-]areas?$/;
+/** Round OY: "Hour" 08, "Month" 03, and a time as "0830": in their order for all their zeros. */
+const IN_ORDER = /(^|[^a-z])(?:hours?|hr|month|week|day|year|time|minutes?|stunde|monat|woche|tag|uhrzeit|heure|mois|hora|mes)([^a-z]|$)/;
+/**
+ * Round OY: whether whole numbers are written as codes are: all as long, the small ones with zeros in front ("01" to "44"). A fire
+ * service's "Station Area" went in ranges, and that station 36 takes nearly three times as long to arrive was told of "27 or more".
+ */
+export function writtenAsCodes(name: string, texts: readonly string[]): boolean {
+  if (texts.length < 2 || IN_ORDER.test(folded(name.replace(/^\w+:/u, "")))) return false;
+  const [{ length }] = texts;
+  return length > 1 && texts.every((text) => text.length === length && /^\d+$/.test(text)) && texts.some((text) => text[0] === "0" && Number(text) > 0);
+}
 
 /**
  * Round OP: whether the whole numbers of a column are those of people or things that come back in other cases: a website's
@@ -50,8 +68,9 @@ const NUMBERED_PLACE = /(?:^|[^a-z])(?:site|store|shop|branch|warehouse|depot|pl
  */
 export function numbersOfThings(name: string, numbers: readonly number[]): boolean {
   const own = name.replace(/^\w+:/u, "");
-  if (numbers.length >= FEWEST_NUMBERED && NUMBER_OF_ONE.test(folded(own).trim()) && !measureNamed(own) && Math.min(...numbers.slice(0, SO_MANY_NUMBERED)) >= FROM_ONE_ON) return true;
+  if (numbers.length >= FEWEST_NUMBERED && numberOfOne(own) && !measureNamed(own) && Math.min(...numbers.slice(0, SO_MANY_NUMBERED)) >= FROM_ONE_ON) return true;
   if (numbers.length > 1 && NUMBERED_PLACE.test(folded(own).trim()) && !measureNamed(own)) return true;
+  if (numbers.length > 1 && NUMBERED_AREA.test(folded(own).trim())) return true;
   if (numbers.length < SO_MANY_NUMBERED || !(caseNamed(own) || personNamed(own) || subjectNamed(own) || SOMEBODY.test(folded(own))) || measureNamed(own) || OF_IT.test(folded(own))) return false;
   const sorted = [...numbers].sort((a, b) => a - b), at = (share: number) => sorted[Math.floor(share * (sorted.length - 1))];
   return sorted[0] >= 0 && at(0.99) < SKEWED * at(0.5);

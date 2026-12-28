@@ -72,7 +72,7 @@ export function* roundsOfRuns(runs: readonly Run[], names: readonly string[]): S
     }
   });
   const kinds = Math.max(...counts.keys()) + 1;
-  const candidates = [...counts].filter(([, count]) => count >= ENOUGH && count >= EACH * runs.length && count * STEPS <= events)
+  const candidates = [...counts].filter(([, count]) => count >= ENOUGH && count >= EACH * runs.length && count * (STEPS - 0.2) <= events)
     .sort(([a, m], [b, n]) => (first.get(b) ?? 0) - (first.get(a) ?? 0) || n - m).slice(0, LOOKED_AT);
   const found: { step: number; cases: number; wait: number; begins: number; regular: number }[] = [];
   for (const [start, count] of candidates) {

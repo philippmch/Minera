@@ -895,7 +895,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Round LM-C88: under any name the texts that can only be people, where they change within the cases (a customer's address does not).
     guess.resourceColumn ??= notDates().find(column => column.distinct > 1 && column.distinct < column.filled && addressed(rows, column.index) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index))?.name;
     // Round LM-C134: and those that read as people's names, where cases go from one to another.
-    if (!guess.resourceColumn) { const people = peopleBeside(names, rows, guess.caseColumn); guess.resourceColumn = notDates().find(column => people.has(column.name))?.name; }
+    if (!guess.resourceColumn) { const people = peopleBeside(names, rows, guess.caseColumn); guess.resourceColumn = notDates().find(column => people.has(column.name) && !SORT_OF.test(folded(column.name)))?.name; }
     // Round LM-C137: "Bearbeitung" of a German office's list, where cases go from one name to another ("Vogt", "Fachamt"): its states are no names.
     guess.resourceColumn ??= notDates().find(column => /^\W*bearbeitung\W*$/i.test(column.name) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= column.filled * 0.5 && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index) &&
       !rows.some(row => WORK_STATE.test(folded(row[column.index] ?? ""))))?.name;
@@ -923,6 +923,9 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
   if (!guess.lifecycleColumn) delete guess.lifecycleColumn;
   return guess;
 }
+
+/** Round OY: "Call Type Group" with "Potentially Life-Threatening" is a sort of call, though its values are written as names are. */
+const SORT_OF = /(^|[^a-z])(?:type|category|class|priority|severity|status|kategorie|klasse|prioritat)([^a-z]|$)/;
 
 /** Round LM-C210: a "user_id", "Login" or "Member", which may be who works on a case or whose case it is; not "user_by" or "assigned_user". */
 const SOME_USER = /^(?:(?:app|web|end|external|distinct|anonymous)[ _-]?)?(?:users?|usr|login|member|person|nutzer|benutzer|usuario|utilisateur|utente|gebruiker)[ _-]?(?:id|name|nr|no|number|key|uuid|e-?mail|code)?$/;
