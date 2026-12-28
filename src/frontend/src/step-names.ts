@@ -72,15 +72,17 @@ export function stepSpelling(name: string): string {
   return name.toLowerCase()
     .replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
     .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    // Round OW: between two numbers they do count ("Check 1.10" and "Check 11.0" are two steps).
+    .replace(/(?<=\d)[\s\-_.,·/]+(?=\d)/g, "|")
     .replace(/[\s\-_.,·/]+/g, "");
 }
 
 /**
  * Round LM-C44: a resource's spelling, as a step's but its words in any order ("Huber, Anna" and "Anna Huber" are
- * one person, as are "huber" and "Huber ").
+ * one person, as are "huber" and "Huber "). Round OW: numbers stay apart: "crc_110_2" and "crc_102_1" are two people.
  */
 export function resourceSpelling(name: string): string {
-  return name.split(/[\s,;\-_.·/]+/u).map(stepSpelling).filter(Boolean).sort().join("");
+  return name.split(/[\s,;\-_.·/]+/u).map(stepSpelling).filter(Boolean).sort().join(" ").replace(/(?<!\d) | (?!\d)/g, "");
 }
 
 export interface LookalikeSteps {

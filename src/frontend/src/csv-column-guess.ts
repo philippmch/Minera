@@ -3,6 +3,7 @@ import {looksLikeLooseTime} from "./loose-times";
 import { sageColumns } from "./csv-sage";
 import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-logic";
 import {isDomainColumn} from "./mail-domains";
+import {SALE_COLUMN, salesColumns} from "./sales-lines";
 import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn, writtenTimeText} from "./csv-date-time";
 import {zonedTimeText} from "./zoned-times";
 import {changeLogColumns, oldValueColumn} from "./csv-activity-join";
@@ -440,6 +441,9 @@ export function withoutOther(roles: CsvRoleColumns, names: readonly string[], ro
   }
   const session = sessionOfLegs(names)?.session;
   if (session && session === runs) return {...roles, caseColumn: runs};
+  // Round OW: a shop's sales, by whose they are (sales-lines.ts).
+  const sales = names.at(-1) === SALE_COLUMN ? salesColumns(names.slice(0, -1), rows.map(row => row.slice(0, -1))) : null;
+  if (sales) return {caseColumn: sales.customer, activityColumn: SALE_COLUMN, timestampColumn: sales.date};
   const engine = engineRoles(names, rows);
   if (engine) return {...roles, ...engine};
   if (roles.resourceColumn && calledForItsKind(names, rows, roles.resourceColumn)) { const {resourceColumn: _, ...rest} = roles; roles = rest; }
@@ -1039,6 +1043,8 @@ function addressed(rows: readonly string[][], index: number): boolean {
 /** Whether texts read as people: nearly all of them, by at least two different first words ("Check Invoice", "Check Order" are steps). */
 export function peopleValues(values: readonly string[]): boolean {
   if (!values.length || values.filter(value => FULL_NAME.test(value) || LOGIN.test(value)).length < values.length * 0.9) return false;
+  // Round OW: "NOT COMPETED" and "FULL AND OPEN COMPETITION" of the government's contracts were who did the steps.
+  if (values.some(value => /\s(?:and|or|of|the|for|with|not)\s|^not\s/i.test(value))) return false;
   const all = [...new Set(values)], firsts = new Set(all.map(value => value.split(/[\s,._@]+/)[0])), lasts = new Set(all.map(value => value.split("@")[0].split(/[\s,._]+/).pop()));
   return firsts.size >= all.length * 0.6 && lasts.size >= all.length * 0.6;
 }

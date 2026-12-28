@@ -102,7 +102,7 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
     const who = Math.floor(key / width), step = key % width, sorted = ascending(list);
     if (waited === lists) waitFor(who, step, sorted);
     // A robot's approvals in a second make no one slow, nor does what a customer takes.
-    if (!apart.has(people.names[who])) { byStep.set(step, [...byStep.get(step) ?? [], { who, sorted }]); compared++; }
+    if (!apart.has(people.names[who])) { addTo(byStep, step, { who, sorted }); compared++; }
     yield;
   }
   if (waited !== lists) for (const [key, list] of waited) { waitFor(Math.floor(key / width), key % width, ascending(list)); yield; }
@@ -122,7 +122,7 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
   // Round LM-C206: the solar panels one crew mounts take 8 hours, the others' 6, after a wait of a week for either: beside that
   // week nobody was slow. The work by itself is held against the others' work, and must cost a part of all the work.
   const workByStep = new Map<number, { who: number; sorted: Float64Array }[]>();
-  for (const [key, list] of workOn) { const who = Math.floor(key / width), step = key % width; if (!apart.has(people.names[who])) { workByStep.set(step, [...workByStep.get(step) ?? [], { who, sorted: ascending(list) }]); compared++; } }
+  for (const [key, list] of workOn) { const who = Math.floor(key / width), step = key % width; if (!apart.has(people.names[who])) { addTo(workByStep, step, { who, sorted: ascending(list) }); compared++; } }
   for (const [step, doers, work] of [...[...byStep].map(([step, doers]) => [step, doers, false] as const), ...[...workByStep].map(([step, doers]) => [step, doers, true] as const)]) {
     if (doers.length < 2) continue;
     const longerOf = (among: typeof doers) => { const all = inOrder(joined(among.map(({ sorted }) => sorted))); return among.flatMap(({ who, sorted }) => { const found = compareMedians(all, sorted, true, compared); return found && found.median > found.othersMedian ? [{ who, sorted, typical: found.median }] : []; }); };
@@ -220,6 +220,13 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
   }
   const later = yield* handsOverSlices({ table, running }, measure, apart, total);
   return { total, nobody, worked, of, ...(larger.length ? { larger: larger.sort((a, b) => b.weight - a.weight).slice(0, LARGER_TOLD).map(({ weight: _, ...item }) => item) } : {}), next: yield* handsNextSlices(table, running, apart, systems), slow: [...slow.map(({ weight, ...item }) => ({ ...item, lost: weight / total })), ...later].sort((a, b) => b.lost - a.lost).slice(0, STEPS_TOLD) };
+}
+
+/** Round OW: added in place: a shop's 133,000 visitors at one step took 22 seconds, the list being copied for each. */
+function addTo<T>(lists: Map<number, T[]>, key: number, item: T): void {
+  const list = lists.get(key);
+  if (list) list.push(item);
+  else lists.set(key, [item]);
 }
 
 function joined(parts: readonly Float64Array[]): Float64Array {

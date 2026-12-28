@@ -38,6 +38,8 @@ import {datevText} from "../csv-datev";
 import {outlineText} from "../csv-outline";
 import {splitNamesText} from "../csv-split-names";
 import {mailDomainsText} from "../mail-domains";
+import {salesLinesText} from "../sales-lines";
+import {blankStepsText} from "../csv-blank-steps";
 import {statusRowsText} from "../csv-status-rows";
 import {relativeTimesText} from "../csv-relative-times";
 import {clockTimesText} from "../csv-clock-times";
@@ -727,6 +729,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {timeRangesText(file) && <p className="filters-hint">{timeRangesText(file)}</p>}
     {rowZonesText(file) && <p className="filters-hint">{rowZonesText(file)}</p>}
     {mailDomainsText(file) && <p className="filters-hint">{mailDomainsText(file)}</p>}
+    {blankStepsText(file) && <p className="filters-hint">{blankStepsText(file)}</p>}
+    {salesLinesText(file) && <p className="filters-hint">{salesLinesText(file)}</p>}
     {oldDatesText(file) && <p className="filters-hint">{oldDatesText(file)}</p>}
     {dayClocksText(file) && <p className="filters-hint">{dayClocksText(file)}</p>}
     {unknownMarksText(file) && <p className="filters-hint">{unknownMarksText(file)}</p>}

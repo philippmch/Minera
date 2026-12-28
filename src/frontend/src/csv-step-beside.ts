@@ -52,6 +52,22 @@ function stateOf(names: readonly string[], rows: readonly string[][], caseIndex:
   });
 }
 
+/**
+ * Round OW: a standard's codes for the message sent ("B1" a claim, "B2" its reversal, of a pharmacy's claims) beside what became of it
+ * ("PAID", "REJECTED", "REVERSED"): the status says all the code does and more.
+ */
+function cameOf(names: readonly string[], rows: readonly string[][], at: number, caseIndex: number): string | undefined {
+  const codes = new Set(rows.map((row) => (row[at] ?? "").trim()));
+  if (codes.size > 4 || ![...codes].every((code) => /^[A-Z]{1,2}\d{1,3}$/.test(code))) return undefined;
+  return names.find((name, index) => {
+    if (index === at || index === caseIndex || !STATE.test(folded(name).trim())) return false;
+    const states = new Set(rows.map((row) => (row[index] ?? "").trim()));
+    return !states.has("") && states.size > codes.size && states.size <= 40 && [...states].every((state) => /^\p{L}{2}/u.test(state)) &&
+      changes(rows, index, caseIndex) > changes(rows, at, caseIndex) &&
+      new Set(rows.map((row) => `${(row[index] ?? "").trim()}\n${(row[at] ?? "").trim()}`)).size === states.size;
+  });
+}
+
 /** Round LM-C133: "Moved to step", "Stage changed" on every row but a case's first: where to stands beside it ("Step": "1st Interview"). */
 const MOVED = /^(?:(?:moved|advanced|changed|transitioned|sent|set)(?: to| into)?(?: (?:the|a|an|new|next))* (?:step|stage|status|state|phase)|(?:step|stage|status|state|phase) (?:changed|change|moved|updated|set))$/i, MADE = /^(?:\S+ )?(?:created|submitted|opened|added|received)$/i;
 const WHERE_TO = /^(?:(?:new|to|current|recruiting|workflow|hiring)[ _-]?)?(?:step|stage|status|state|phase)(?:[ _-]?(?:name|to))?$/;
@@ -120,6 +136,8 @@ export function stepBeside(names: readonly string[], rows: readonly string[][], 
   if (ran) return ran;
   const state = at >= 0 && caseIndex >= 0 && rows.length >= 10 && rows.every((row) => DONE_TO_ROW.test((row[at] ?? "").trim())) ? stateOf(names, rows, caseIndex) : undefined;
   if (state) return state;
+  const came = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? cameOf(names, rows, at, caseIndex) : undefined;
+  if (came) return came;
   const step = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? movedTo(names, rows, at, caseIndex) : undefined;
   if (step) return step;
   // Round LM-C106: nor is "PASS" of a product's tests or "success" of a job's models a step, beside the station or the model.

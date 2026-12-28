@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–OV (2026-11-05 to 2026-12-27, cloud container)
+## Review-fix loop, rounds T–OW (2026-11-05 to 2026-12-27, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,43 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round OW, the hundred-twenty-first usability round: a shop's sales are read by customer, purchases and returns; an audit trail keeps its own actions as steps; contracts keep their award; and big tables are put together on several threads
+(big logs/speed/memory line, on LM-C243). C++ (`csv_event_log_importer.cpp`) and frontend.
+
+Eight public datasets, made up after their columns and as large as the real ones or larger, opened as a person would: UCI Online Retail (542,000 rows), REES46 shop clicks (1.59 million), hotel bookings, MIMIC-IV transfers, San Francisco building permits, USAspending contract transactions, a clinical trial's audit trail and pharmacy claims; and the bikes again.
+
+| | before | now |
+|---|---|---|
+| retail: read as | invoice, a step for each article | customer, "Purchase" and "Return" (`sales-lines.ts`) |
+| pharmacy claims | claim, message code (B1, B2), no clock, member as resource | prescription, PAID/REJECTED/REVERSED, date and clock together |
+| clinical trial | "changed: Field to New Value" | its own actions (Data Entered, Query Opened), user as resource |
+| contracts | 150,000 awards without a type left out; "NOT COMPETED" as a person | "(no action type)" as the first step (`csv-blank-steps.ts`); no resource |
+| transfers | patient as the case | the hospital stay |
+| bikes (2.2 million rows), the server's answer alone, middle of three | 7.0 s | 6.1 s |
+| bikes in the browser: cases shown; all of "In short" | 16.4 s; 25.7 s | 16.1 s; 25.4 s |
+| shop clicks: the same | 12.9 s; 21.7 s | 12.4 s; 21.4 s |
+| shop clicks with the visitor (133,000) as the resource: all of "In short"; the page's memory | 57.8 s; 4.5 GB | 24.6 s; 2.7 GB |
+
+So the server's gain hardly shows in the browser, where the page itself has the most to do.
+
+**New.**
+- *Sales lines* (`sales-lines.ts`): invoice, article, quantity, date and customer and nothing that says what happened: a column "Purchase or return" is added, by the sign of the quantity, and the customer is the case.
+- *A first step without a name* (`csv-blank-steps.ts`): where nearly every case begins with a row whose step is empty, those rows are read as "(no action type)".
+- *An audit trail is no change history* (`actsBeside` in `csv-activity-join.ts`): an Action column with kinds that give no new value ("Query Opened", "Form Verified") is the step; a table of field changes alone is read as before.
+- *Status beside a message's code* (`cameOf` in `csv-step-beside.ts`); *"DATE_OF_SERVICE" with "TRANSACTION_TIME"* where they are the only date and clock (`csv-date-time.ts`); no person has "and", "of", "not" in the name (`peopleValues`); a file above 8 MB whose cases do not come back in its first 2 MB is looked at in eight places (`csv-guess-rows.ts`), but not where sessions come back in the first rows: a web shop's visitors became its staff in between, which only the comparison with OV's app showed.
+- *Numbers in names stay apart* (`step-names.ts`): "crc_110_2" and "crc_102_1" were offered to be merged as one person, "Check 1.10" and "Check 11.0" as one step.
+
+**How.**
+- *Cases of the parts brought together* (`first_of_same_text`): each thread takes its share of the hashes (655 -> 188 ms on the bikes). *Cases in the order of their ids* (`order_of_texts`): eight bytes after the ids' common beginning are compared as a number, sorted in parts and merged (546 -> 443 ms with what is around it). About 1.4 of the 6 s are still on one thread, 0.5 of them the upload.
+- *Whom cases wait for* (`resource-waits.ts`): the list of a step's people was copied for each person, 22 s with 133,000 visitors at one step. It is added to in place.
+
+Checked: ctest 940 of 940, 2,673 of 2,673 recorded answers, tsc, vitest 15,172 of 15,172 (C++ on LM-C241's code; LM-C242 and LM-C243 changed none). The Event log's whole text on bikes and shop clicks is the same as OV's, as is every case the server gives for the bikes.
+
+Next round (OX), biggest first: a column that only counts how far a case has got is told as a cause ("FILL NUMBER 2 … take longer", "modification number P00022 …", "Visit Baseline on Data Entered …", "rows (count)" of put-together lines); not told in "In short": one site that answers queries four times slower, plan checks that take longer since a month (permits), one agent's cancellations (hotel); contracts stop the page once for 1.4 s; what is left on one thread in `import_csv_event_data_impl`; OV's leads stand (a sensor's numbers as steps, a column of coordinates taking a helper 1.5-2 s, "Read Beat as the case" with one row per id).
+
+Tests: `test_review_ow.cpp`, `usability-ow.test.ts`.
+Harness: `round-ow.tgz` (README.ow; `gen_ow.py` for the eight logs, `runs2.sh` to open logs with a given server and page, `srvs.sh` for the server's passes, `perfone.sh` for what runs while only one thread is busy, `csvo.sh` to build the importer alone).
 
 Round OV, the hundred-twentieth usability round: a wait that has become longer is told since the month it did, not since the month the cases began that ran into it; an inspection's violations are one step; terms and quarters are read as days; and the columns of a big log are counted by two helper threads
 (big logs/speed/memory line, on LM-C240). Frontend only.

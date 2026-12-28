@@ -79,6 +79,9 @@ const PAIR_END = /ied[dz]|clock[ _-]?out(?:[^a-z]|$)|(?:^|[^a-z])(?:ist)?(?:end|
 // A plan or a deadline beside the facts ("Fällig am", "Due date", "Planned Start"): not the event's time.
 const PAIR_PLAN = /plan|schedul|target|(?:^|[^a-z])due(?:[^a-z]|$)|expected|deadline|soll|geplant|frist|fallig|faellig|termin|wunsch/;
 
+/** Words for when a row itself happened, whichever of them its day and its time of day go by. */
+const HAPPENED = /^(?:transaction|trans|txn|event|entry|service|record|business|activity|scan)$/;
+
 /** Round LM-C62: a birthday, no step of the process it is recorded in. */
 export const BIRTH_NAME = /birth|geburt|geboren|naissance|nacimiento|nascimento|nascita|geboorte|urodzen|(^|[^a-z])(dob|born|geb)([^a-z]|$)/;
 /** Round LM-C62: a date something runs out on, ahead of the case as a due date is ("Expiry date", "Valid until"). */
@@ -135,7 +138,9 @@ export function splitDateTimeColumns(names: readonly string[], rows: readonly st
       // only where it is the one date and says nothing of its own beyond them.
       const score = (own && of === own ? 1000 : !own || !of ? 100 : of.split(" ")[0] === own.split(" ")[0] ? 400
         // Round LM-C120: "Start date, Start time, End time": the day it started is the only one there is.
-        : dates.length === 1 && PAIR_START.test(fold(names[date])) && PAIR_END.test(fold(names[time])) ? 100 : -1000) - (plan(date) ? 500 : 0)
+        : dates.length === 1 && PAIR_START.test(fold(names[date])) && PAIR_END.test(fold(names[time])) ? 100
+        // Round OW: "DATE_OF_SERVICE" and "TRANSACTION_TIME" of a pharmacy's claims, the only day and the only clock of a row.
+        : dates.length === 1 && times.length === 1 && HAPPENED.test(own) && HAPPENED.test(of) ? 100 : -1000) - (plan(date) ? 500 : 0)
         + (date < time ? 50 - (time - date) : -(date - time) * 2);
       if (!best || score > best.score) best = {date, score};
     }

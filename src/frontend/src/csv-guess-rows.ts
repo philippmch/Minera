@@ -104,7 +104,16 @@ export const oneStepOnly = (names: readonly string[], rows: readonly (readonly s
   const first = (rows[0][at] ?? "").trim();
   return first !== "" && surelyStep(name) && !looksLikeDate(first) && rows.every((row) => (row[at] ?? "").trim() === first);
 });
-async function rowsAllOver(file: File, names: readonly string[], delimiter: string): Promise<string[][] | null> {
+/**
+ * Round OW: whether these rows hold sessions that come back: those are the cases, then. Looking all over a web shop's file for its products,
+ * which do not come back, gave rows of 245 different sessions, and the visitors became the people who do the steps.
+ */
+const sessionsComeBack = (names: readonly string[], rows: readonly (readonly string[])[]): boolean => names.some((name, at) => {
+  if (!/session/i.test(name)) return false;
+  const filled = values(rows, at).filter(Boolean), distinct = new Set(filled).size;
+  return filled.length >= rows.length * 0.9 && distinct > HANDFUL && distinct <= filled.length * AGAIN;
+});
+async function rowsAllOver(file: File, names: readonly string[], delimiter: string, comeBackOnly = false): Promise<string[][] | null> {
   const found = await Promise.all(Array.from({ length: PLACES }, async (_, place) => {
     const from = Math.floor(file.size * place / PLACES), text = await file.slice(from, from + EACH).text();
     // From one whole line to another; what stood in the middle of a quoted text has other columns.
@@ -121,6 +130,7 @@ async function rowsAllOver(file: File, names: readonly string[], delimiter: stri
     for (const [value, count] of counts) if (count > 1 && count < ROWS / 4 && sum < ROWS) { taken.add(value); sum += count; }
     if (sum > best.length) best = rows.filter((row) => taken.has((row[at] ?? "").trim()));
   }
+  if (comeBackOnly) return best.length >= ENOUGH ? best.slice(0, 2 * ROWS) : null;
   const looked = best.length >= ENOUGH ? best.slice(0, 2 * ROWS) : found.flatMap((of) => of.slice(0, ROWS / PLACES));
   return looked.length >= ENOUGH && !oneStepOnly(names, looked) ? looked : null;
 }
@@ -131,7 +141,8 @@ export async function rowsToGuessBy(file: File, names: readonly string[], rows: 
   let looked = rows;
   if (lonely.length || long.length) {
     const more = csvRecords(await file.slice(0, MORE).text(), file.size > MORE, Number.POSITIVE_INFINITY).slice(1).map((record) => csvHeaderNames(record, delimiter));
-    looked = (lonely.length ? rowsOfCases(more, lonely) : rowsOfLongCases(more, long)) ?? rows;
+    // Round OW: a pharmacy's prescriptions are filled again after a month, 30 MB further on: each claim was a case of one step.
+    looked = (lonely.length ? rowsOfCases(more, lonely) ?? (file.size > 4 * MORE && !sessionsComeBack(names, rows) ? await rowsAllOver(file, names, delimiter, true) : null) : rowsOfLongCases(more, long)) ?? rows;
   }
   return file.size > MORE && oneStepOnly(names, looked) ? await rowsAllOver(file, names, delimiter) ?? looked : looked;
 }

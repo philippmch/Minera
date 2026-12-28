@@ -96,6 +96,35 @@ export interface ChangeLogColumns {
   preferred: string | null;
 }
 
+/** What an audit trail says was done ("Action", "Audit event", "Operation type"). */
+const ACTED = /^(?:audit[ _-]?|event[ _-]?)?(?:action|activity|event|operation)(?:[ _-]?(?:type|name))?$/i;
+/** What is done with a record besides changing it. */
+const CHECKED = /\b(?:query|queries|verified|signed|e-?signature|locked|unlocked|frozen|reviewed)\b/i;
+/**
+ * Round OW: a clinical trial's audit trail names the field and its new value of each entry, and in "Action" what was done: "Data
+ * Entered", "Query Opened", "Query Answered", "Form Verified". Its steps were "Weight changed" and "Heart Rate changed". Where two
+ * kinds of rows or more give no new value at all, the rows tell more than changes of fields.
+ */
+function actsBeside(names: readonly string[], rows: readonly string[][], valueAt: number): boolean {
+  return names.some((name, at) => {
+    if (!ACTED.test(name.trim())) return false;
+    const kinds = new Map<string, { rows: number; told: number }>();
+    for (const row of rows) {
+      const kind = (row[at] ?? "").trim();
+      if (!kind) return false;
+      const seen = kinds.get(kind) ?? { rows: 0, told: 0 };
+      seen.rows += 1;
+      if ((row[valueAt] ?? "").trim()) seen.told += 1;
+      kinds.set(kind, seen);
+    }
+    if (kinds.size < 2 || kinds.size > 40) return false;
+    // The first rows of a trail sorted by time are nearly all of data entered.
+    if ([...kinds].some(([kind, { told }]) => told === 0 && CHECKED.test(kind))) return true;
+    const silent = [...kinds.values()].filter((kind) => kind.rows > 1 && kind.told === 0);
+    return kinds.size > 2 && silent.length > 1 && silent.reduce((sum, kind) => sum + kind.rows, 0) >= rows.length * 0.1;
+  });
+}
+
 /** Round LM-C57: whether the file is a change history (a field column beside a new-value column), from its names and sampled rows. */
 export function changeLogColumns(names: readonly string[], rows: readonly string[][]): ChangeLogColumns | null {
   let fieldAt = names.findIndex((name) => FIELD_NAME.test(name.trim()));
@@ -140,6 +169,7 @@ export function changeLogColumns(names: readonly string[], rows: readonly string
   const preferred = fields.find((field) => STATE_FIELD.test(field.name))?.name ?? fields.find((field) => OWN_STATE_FIELD.test(field.name))?.name ?? fields.find((field) => WORD_STATE_FIELD.test(field.name))?.name ?? (measured ? fields.find((field) => /\b(?:state|status|stage)(?: duration)?$/i.test(field.name.trim()))?.name : undefined) ?? null;
   // Named so, it could be measurements ("name": "temperature"): a history of records has a field with their state.
   if (lone && !preferred) return null;
+  if (!preferred && actsBeside(names, rows, valueAt)) return null;
   return { field: names[fieldAt], value: names[valueAt], old, fields, preferred };
 }
 

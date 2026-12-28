@@ -2822,6 +2822,97 @@ void run_parts(std::size_t threads, const Bounds& bounds, const Part& part) {
     if (failure) std::rethrow_exception(failure);
 }
 
+// Round OW: of each text of `parts` lists (texts(t), each text once in its
+// own), where it stands first: the list and the place in it. A million cases
+// were looked up in one table on one thread; each thread takes the texts of
+// its share of the hashes here.
+template <typename Texts>
+std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> first_of_same_text(std::size_t parts, const Texts& texts) {
+  std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> first(parts);
+  if (parts == 0) return first;
+  std::vector<std::vector<std::size_t>> hashes(parts);
+  const auto each = [](std::size_t t) { return t; };
+  run_parts(parts, each, [&](std::size_t t, std::size_t, std::size_t) {
+    const std::vector<std::string_view>& own = texts(t);
+    first[t].resize(own.size());
+    hashes[t].reserve(own.size());
+    for (const auto& text : own) hashes[t].push_back(std::hash<std::string_view>{}(text));
+  });
+  run_parts(parts, each, [&](std::size_t share, std::size_t, std::size_t) {
+    std::size_t count = 0;
+    for (const auto& own : hashes)
+      for (const auto hash : own) count += (hash >> 40) % parts == share;
+    // Open addressing: a slot holds a list and a place in it, by the hash.
+    std::size_t slots = 16;
+    while (slots < count * 2) slots *= 2;
+    constexpr std::pair<std::uint32_t, std::uint32_t> kFree{std::numeric_limits<std::uint32_t>::max(), 0};
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> held(slots, kFree);
+    for (std::uint32_t t = 0; t < parts; ++t) {
+      const std::vector<std::string_view>& own = texts(t);
+      for (std::uint32_t c = 0; c < own.size(); ++c) {
+        const auto hash = hashes[t][c];
+        if ((hash >> 40) % parts != share) continue;
+        auto slot = hash & (slots - 1);
+        while (held[slot] != kFree &&
+               (hashes[held[slot].first][held[slot].second] != hash || texts(held[slot].first)[held[slot].second] != own[c]))
+          slot = (slot + 1) & (slots - 1);
+        if (held[slot] == kFree) held[slot] = {t, c};
+        first[t][c] = held[slot];
+      }
+    }
+  });
+  return first;
+}
+
+// Round OW: the places of `count` different texts in the order of their
+// bytes, empty where they stand in it already. Ids begin alike ("CASE-0001"),
+// so what follows their common beginning is compared as a number, eight
+// bytes at once, and each thread sorts its share before they are merged.
+template <typename Text>
+std::vector<std::size_t> order_of_texts(std::size_t count, const Text& text) {
+  struct Key {
+    std::uint64_t start;
+    std::size_t at;
+  };
+  std::vector<std::size_t> order;
+  if (count < 2) return order;
+  const std::string_view one = text(0);
+  std::size_t alike = one.size();
+  bool sorted = true;
+  for (std::size_t at = 1; at < count; ++at) {
+    const std::string_view own = text(at);
+    alike = static_cast<std::size_t>(std::mismatch(one.begin(), one.begin() + static_cast<std::ptrdiff_t>(std::min(alike, own.size())), own.begin()).first - one.begin());
+    sorted = sorted && text(at - 1) < own;
+  }
+  if (sorted) return order;
+  const std::size_t threads = read_threads(count, 65536);
+  const auto bounds = [&](std::size_t t) { return count * t / threads; };
+  const auto before = [&](const Key& lhs, const Key& rhs) {
+    return lhs.start != rhs.start ? lhs.start < rhs.start : text(lhs.at) < text(rhs.at);
+  };
+  std::vector<Key> keys(count);
+  run_parts(threads, bounds, [&](std::size_t, std::size_t begin, std::size_t end) {
+    for (std::size_t at = begin; at < end; ++at) {
+      const std::string_view own = text(at);
+      std::uint64_t start = 0;
+      // A text that ends counts as if zero bytes followed; equal starts are told apart by the texts.
+      for (std::size_t i = alike; i < alike + 8; ++i) start = start << 8 | (i < own.size() ? static_cast<unsigned char>(own[i]) : 0U);
+      keys[at] = {start, at};
+    }
+    std::sort(keys.begin() + static_cast<std::ptrdiff_t>(begin), keys.begin() + static_cast<std::ptrdiff_t>(end), before);
+  });
+  for (std::size_t width = 1; width < threads; width *= 2) {
+    const std::size_t pairs = (threads + 2 * width - 1) / (2 * width);
+    run_parts(pairs, [](std::size_t p) { return p; }, [&](std::size_t p, std::size_t, std::size_t) {
+      const auto place = [&](std::size_t t) { return keys.begin() + static_cast<std::ptrdiff_t>(bounds(std::min(t, threads))); };
+      std::inplace_merge(place(2 * width * p), place(2 * width * p + width), place(2 * width * (p + 1)), before);
+    });
+  }
+  order.reserve(count);
+  for (const auto& key : keys) order.push_back(key.at);
+  return order;
+}
+
 // The rows of a file in order, held by the part that built them (as
 // run_rows_in_order deals them out), so that each thread is the first to
 // touch the memory of its own.
@@ -4100,8 +4191,8 @@ CsvEventData import_csv_event_data_impl(
   // cases.
   std::vector<std::size_t> kept_before(kept_parts.size() + 1), case_ends;
   std::vector<std::vector<std::size_t>> part_cases(kept_parts.size());
+  const auto first_cases = first_of_same_text(kept_parts.size(), [&](std::size_t t) -> const auto& { return kept_parts[t].cases; });
   {
-    std::unordered_map<std::string_view, std::size_t> cases;
     for (std::size_t t = 0; t < kept_parts.size(); ++t) {
       auto& part = kept_parts[t];
       kept_before[t + 1] = kept_before[t] + part.rows.size();
@@ -4123,7 +4214,8 @@ CsvEventData import_csv_event_data_impl(
       }
       part_cases[t].reserve(part.cases.size());
       for (std::size_t c = 0; c < part.cases.size(); ++c) {
-        const auto found = cases.try_emplace(part.cases[c], case_ends.size()).first->second;
+        const auto [first_part, first_place] = first_cases[t][c];
+        const auto found = first_part == t && first_place == c ? case_ends.size() : part_cases[first_part][first_place];
         if (found == case_ends.size()) case_ends.push_back(0);
         case_ends[found] += part.case_counts[c];
         part_cases[t].push_back(found);
@@ -4343,14 +4435,11 @@ CsvEventData import_csv_event_data_impl(
   if (reference_batch) {
     // Sorted by place, then each case moved once (round LY: a Trace is
     // large to move, and the sort moved each about log2(cases) times).
-    std::vector<std::pair<std::string_view, std::size_t>> order;
-    order.reserve(log.traces.size());
-    for (std::size_t at = 0; at < log.traces.size(); ++at) order.emplace_back(log.traces[at].case_id, at);
-    if (!std::is_sorted(order.begin(), order.end())) {
-      std::sort(order.begin(), order.end());  // a case id is there once
+    const auto order = order_of_texts(log.traces.size(), [&](std::size_t at) -> std::string_view { return log.traces[at].case_id; });
+    if (!order.empty()) {
       std::vector<Trace> sorted;
       sorted.reserve(order.size());
-      for (const auto& [name, at] : order) sorted.push_back(std::move(log.traces[at]));
+      for (const auto at : order) sorted.push_back(std::move(log.traces[at]));
       log.traces = std::move(sorted);
     }
   }
