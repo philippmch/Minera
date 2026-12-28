@@ -138,7 +138,7 @@ describe("the number at which a step's share jumps", () => {
   const found = (traces: Trace[]) => wholly(stepLimitSlices(traces, { key: "amount", level: "case" }));
   it("begins a range there, by which the finding is told", () => {
     const traces = orders((amount) => amount > 80 ? 0.3 : 0.03);
-    expect(found(traces)).toEqual({ limits: [], jump: 80 });
+    expect(found(traces)).toEqual({ limits: [], jump: 80, after: null });
     const told = wholly(outcomeStandOutSlices(traces, wholly(logCasesSlices(traces, NAMES)), attributeBreakdowns(traces)));
     expect(told[0]).toMatchObject({ label: expect.stringMatching(/80 or more/) });
   });

@@ -4,7 +4,7 @@
 // them without the app's style sheet.
 
 import { cutName, oneLine } from "./display-label";
-import { chartMarks, type CrossChart } from "./cross-chart";
+import { chartMarks, periodMark, type CrossChart } from "./cross-chart";
 import { barPlaces, barTicks, type CrossBars } from "./cross-bars";
 import { fewIn, tickText, type Figure } from "./cross-table";
 import { placeMapLabels } from "./edge-labels";
@@ -157,12 +157,13 @@ export function periodsPicture(overview: GroupOverview, duration: DurationWords)
 
 /** Round LM-C230: a table of one's own over time. */
 export function crossPicture(chart: CrossChart, figure: Figure, title: string, duration: DurationWords, /** One of several: lower, and named. */ beside = false): ReportPicture {
-  const width = 720, box = beside ? { left: 78, right: 712, top: 28, floor: 128 } : { left: 78, right: 712, top: 10, floor: 180 }, { bars, lines, ticks, zero, middle, named } = chartMarks(chart, box, 8, (cell) => fewIn(figure, cell)), { series, periods } = chart;
+  const width = 720, box = beside ? { left: 78, right: 712, top: 28, floor: 128 } : { left: 78, right: 712, top: 10, floor: 180 }, { bars, lines, ticks, zero, middle, named, gaps } = chartMarks(chart, box, 8, (cell) => fewIn(figure, cell)), { series, periods } = chart;
   const parts = ticks.map(({ value, y }) => `<line x1="${box.left}" x2="${box.right}" y1="${at(y)}" y2="${at(y)}" stroke="${LINE}"/>` + text(box.left - 7, y + 4, tickText(figure, value, duration), `text-anchor="end" font-size="11" fill="${SOFT}"`));
   if (beside) parts.push(text(box.left, 14, title, `font-size="12" font-weight="600"`));
+  for (const { x, width: wide } of gaps) parts.push(`<rect x="${at(x)}" y="${box.top}" width="${at(wide)}" height="${box.floor - box.top}" fill="${LINE}" fill-opacity="0.45"/>`);
   for (const bar of bars) parts.push(`<rect x="${at(bar.x)}" y="${bar.y.toFixed(2)}" width="${at(bar.width)}" height="${Math.max(0.5, bar.height - (bar.height > 3 ? 0.8 : 0)).toFixed(2)}" fill="${series[bar.series].color}"${periods[bar.period].short ? ` fill-opacity="0.45"` : ""}/>`);
   for (const { series: own, path, dots } of lines) parts.push(`<path d="${path}" fill="none" stroke="${series[own].color}" stroke-width="2"/>`, ...dots.map((dot) => `<circle cx="${at(dot.x)}" cy="${at(dot.y)}" r="3" fill="${series[own].color}"${dot.few || periods[dot.period].short ? ` fill-opacity="0.45"` : ""}/>`));
-  parts.push(`<line x1="${box.left}" x2="${box.right}" y1="${at(zero)}" y2="${at(zero)}" stroke="${INK}"/>`, ...named.map((period, index) => text(middle(period), box.floor + 16, axisName(periods[period].name, index), `text-anchor="middle" font-size="11" fill="${SOFT}"`)));
+  parts.push(`<line x1="${box.left}" x2="${box.right}" y1="${at(zero)}" y2="${at(zero)}" stroke="${INK}"/>`, ...named.map((period, index) => text(middle(period), box.floor + 16, periodMark(periods[period], index), `text-anchor="middle" font-size="11" fill="${SOFT}"`)));
   let y = box.floor + 38, x = box.left;
   if (series.length > 1) for (const { name, color } of series) {
     const words = cutName(oneLine(name), 60), wide = 16 + words.length * 6.3 + 18;
@@ -171,7 +172,7 @@ export function crossPicture(chart: CrossChart, figure: Figure, title: string, d
     x += wide;
   }
   const own = reportChart({
-    ...(beside ? { title } : {}), head: "Period", names: periods.map(({ name }) => name), kind: figure.kind, ...(chart.stacked ? { piled: "sum" } : {}), ...(figure.kind === "share" && chart.top > 0.8 ? { most: 1 } : {}),
+    ...(beside ? { title } : {}), head: "Period", names: periods.map(({ name, empty }) => empty ? "…" : name), kind: figure.kind, ...(chart.stacked ? { piled: "sum" } : {}), ...(figure.kind === "share" && chart.top > 0.8 ? { most: 1 } : {}),
     series: series.map(({ name, color, points }) => ({ name: series.length > 1 ? cutName(name, 60) : figure.label, values: points.map((cell) => cell && cell.value), color, as: chart.stacked ? "bar" : "line", pale: points.map((cell, period) => periods[period].short || cell !== null && !chart.stacked && fewIn(figure, cell)) })),
   }, duration.dayHours);
   return { ...picture(width, series.length > 1 ? y + 8 : box.floor + 24, `${title}, over time`, parts.join("")), charts: [own] };

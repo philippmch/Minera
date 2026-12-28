@@ -60,7 +60,7 @@ describe("two things that only matter together", () => {
   it("are told of two columns, with each alone beside them", () => {
     const pair: Kind = { refused: ({ office, tariff }) => office === "Ulm" && tariff === "Green" ? 0.5 : 0.07 }, [item, ...more] = found(pair);
     expect(more).toEqual([]);
-    expect(said(pair)[0]).toMatch(/^[45]\d% of the cases with Tariff “Green” and Office “Ulm” end with “Refused”; \d% of the others with Tariff “Green”, \d% of the others with Office “Ulm”\.$/);
+    expect(said(pair)[0]).toMatch(/^[45]\d% of the cases with Tariff “Green” and Office “Ulm” end with “Refused”; with only (?:one of the two it is \d+%|the first of the two it is \d+%, with only the second \d+%)\.$/);
     const { cases, others, alone } = item.comes!;
     expect(cases + others).toBe(1600);
     expect(alone![0].cases + alone![1].cases).toBeLessThan(others);
@@ -70,10 +70,10 @@ describe("two things that only matter together", () => {
     expect(saysPartOf(item, 3, { label: "Office “Ulm”" })).toBe(false);
   });
   it("are told of who does a step, of the weekday and of an amount", () => {
-    expect(said({ refused: ({ office, who }) => office === "Ulm" && who === "Ben" ? 0.6 : 0.07 })[0]).toMatch(/of the cases with Office “Ulm” where Ben does “Checked” end with “Refused”; \d+% of the others with Office “Ulm”, \d+% of the others where Ben does “Checked”\.$/);
+    expect(said({ refused: ({ office, who }) => office === "Ulm" && who === "Ben" ? 0.6 : 0.07 })[0]).toMatch(/of the cases with Office “Ulm” where Ben does “Checked” end with “Refused”; with only (?:one of the two it is \d+%|the first of the two it is \d+%, with only the second \d+%)\.$/);
     expect(said({ refused: ({ tariff, start }) => tariff === "Green" && new Date(start).getUTCDay() === 5 ? 0.6 : 0.07 })[0]).toMatch(/of the cases with Tariff “Green” that start on a Friday end with “Refused”; /);
     expect(said({ refused: ({ office, amount }) => office === "Ulm" && amount >= 400 ? 0.6 : 0.07 })[0]).toMatch(/of the cases with Office “Ulm” and Amount of [34]\d0 or more end with “Refused”; /);
-    expect(said({ waits: ({ office, tariff }) => office === "Ulm" && tariff === "Green" ? 60 : 8 })[0]).toMatch(/^Cases with Tariff “Green” and Office “Ulm” typically wait 1\.\d days from “Registered” to “Checked”; the others with Tariff “Green” \d(\.\d)? hours, /);
+    expect(said({ waits: ({ office, tariff }) => office === "Ulm" && tariff === "Green" ? 60 : 8 })[0]).toMatch(/^Cases with Tariff “Green” and Office “Ulm” typically wait 1\.\d days from “Registered” to “Checked”; with only (?:one|the first) of the two it is \d(\.\d)? hours/);
   });
   it("are not told where each matters by itself, where two weeks make it, or where nothing does", () => {
     for (let seed = 1; seed < 5; seed++) {

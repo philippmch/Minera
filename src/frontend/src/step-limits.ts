@@ -395,18 +395,27 @@ function* jumpAmong(read: Read, order: Int32Array, asked: readonly number[]): Sl
   return jumpAt(read, order, close, surestOf(close, closely), closely);
 }
 
+/** So many of the cases lie between two numbers a column is told by at least, as a part of all. */
+const ANOTHER = 0.05;
 /** Round LM-C145: the same among the cases that come to the step before one that comes only after it: the wagons with a crack are scrapped from 26 years on. */
-function* jumpAfter(read: Read, order: Int32Array | readonly number[], asked: readonly number[]): Slices<Jump | null> {
+function* jumpAfter(read: Read, order: Int32Array | readonly number[], asked: readonly number[], known: readonly number[] = []): Slices<Jump | null> {
   const { from, did } = read, gates = yield* comesAfterSlices(from, did, order, read.most);
   let best: Jump | null = null;
   for (const step of asked) {
     const [gate = -1] = gates[step];
     if (gate < 0) continue;
     const there = Int32Array.from(Array.from(order).filter((index) => { for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === gate) return true; return false; })), jump = there.length < 2 * LIMIT_CASES ? null : yield* jumpAmong(read, there, [step]);
-    if (jump && jump.sure > (best?.sure ?? 0)) best = jump;
+    if (jump && jump.sure > (best?.sure ?? 0) && known.every(elsewhere(read.values, order, jump.at))) best = jump;
   }
   return best;
 }
+
+/** Whether enough cases lie between a number and another. */
+const elsewhere = (values: Float64Array, order: ArrayLike<number>, at: number) => (other: number): boolean => {
+  let between = 0;
+  for (let place = 0; place < order.length; place++) { const value = values[order[place]]; if (value >= at !== value >= other) between++; }
+  return between >= Math.max(LIMIT_CASES, ANOTHER * order.length);
+};
 
 /** How far apart the waits on both sides of a number are at least, in standard deviations of their places in order. */
 const WAITS_APART = 0.5;
@@ -486,16 +495,18 @@ function* readInOrder(went: Went, cases: Int32Array, values: Float64Array, throu
   return { values, from, did, starts, whole: values.every((value) => Number.isInteger(value)), went, cases, most, few };
 }
 
-/** The limits of a column with one number a case, the ones that part most cases first; and the number at which the share of another step, or the wait for one, jumps. */
-export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<AttributeBreakdown, "key" | "level">, few = false): Slices<{ limits: StepLimit[]; jump: number | null }> {
+/** The limits of a column with one number a case, the ones that part most cases first; and the number at which the share of another step, or the wait for one, jumps, with another one (`after`) at which that of a step jumps only among the cases that come to the one before it. */
+export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<AttributeBreakdown, "key" | "level">, few = false): Slices<NumberLimits> {
   return yield* numberLimitSlices(yield* eventNumberSlices(traces), (index) => {
     if (level === "case") return traces[index].attributes?.[key];
     for (const event of traces[index].events) { const text = cellAt(event, key); if (text) return text; }
     return null;
   }, few);
 }
+/** What stepLimitSlices finds of a column. */
+export interface NumberLimits { limits: StepLimit[]; jump: number | null; after: number | null; }
 /** Round NR: the same from the log's events as numbers and each case's text. */
-export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) => string | null | undefined, few = false): Slices<{ limits: StepLimit[]; jump: number | null }> {
+export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) => string | null | undefined, few = false): Slices<NumberLimits> {
   const went = yield* wentSlices(log), { from, did } = went, size = log.starts.length - 1, numbers = new Float64Array(size), known = new Int32Array(size), through: number[] = new Array<number>(went.most).fill(0);
   let cases = 0;
   yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
@@ -506,7 +517,7 @@ export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) =>
     }
   } });
   const stepsOf = (some: number) => through.flatMap((count, step) => count >= some * (1 - WITHOUT) && cases - count >= some * (1 - ELSEWHERE) ? [step] : []).sort((a, b) => through[b] - through[a]).slice(0, MOST_STEPS), asked = stepsOf(LIMIT_CASES);
-  if (cases < 2 * PARTED_CASES) return { limits: [], jump: null };
+  if (cases < 2 * PARTED_CASES) return { limits: [], jump: null, after: null };
   const inLog = orderOf(numbers.subarray(0, cases)), values = Float64Array.from(inLog, (at) => numbers[at]);
   yield;
   // Round OT: where every case goes through every step (a bike trip begins and ends) only the waits can jump, for which their steps are not read.
@@ -518,8 +529,15 @@ export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) =>
   const told = new Set<number>();
   const limits = found.filter(({ from }) => told.has(from) || told.size < MOST_LIMITS && told.add(from)).map(({ parts: _, ...limit }) => limit);
   // What is taken from a limit on differs at every number near it: a jump is looked for in a column without one.
-  if (limits.length) return { limits, jump: null };
+  if (limits.length) return { limits, jump: null, after: yield* another(limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])) };
   const share = asked.length ? yield* jumpAmong(read, order, asked) : null, wait = yield* waitJump(log, read, order);
   const jump = wait && wait.sure > (share?.sure ?? 0) ? wait : share;
-  return { limits, jump: (jump ?? (asked.length ? yield* jumpAfter(read, order, asked) : null))?.at ?? null };
+  if (jump) return { limits, jump: jump.at, after: yield* another([jump.at]) };
+  return { limits, jump: (asked.length ? yield* jumpAfter(read, order, asked) : null)?.at ?? null, after: null };
+
+  /**
+   * Round LM-C260: that bikes of 3,000 km and more are repaired for money, the newer ones under warranty, hid that of the quotes sent for those
+   * of 6,000 km and more 36% are declined, 8% of the others: a column had one number.
+   */
+  function* another(known: readonly number[]): Slices<number | null> { return !few && asked.length ? (yield* jumpAfter(read, order, asked, known))?.at ?? null : null; }
 }

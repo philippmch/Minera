@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 import { shareText } from "../share-words";
-import { crossChart } from "../cross-chart";
+import { crossChart, mainText } from "../cross-chart";
 import { changeText, changeWords, periodsBack, periodsIn } from "../cross-change";
 import { drawnBars, drawnFigures } from "../cross-nest";
 import type { PickedCell } from "../compared-cell";
@@ -189,8 +189,8 @@ type Sort = { column: number; up: boolean } | null;
 function CrossPanel({ cross, ids, caseOf, steps, duration, busy, onFilterCases, onCompareCases }: { cross: CrossTable; ids: readonly string[]; /** Of a table of steps, the case of each. */ caseOf?: Int32Array; steps: FlatCases; duration: (seconds: number) => string; busy: boolean; onFilterCases?: (ids: string[], keep: boolean, text: string) => void; onCompareCases?: (cell: PickedCell) => void }) {
   const { figure, figures, rows, columns, cells, inOrder, names, change } = cross, body = rows.length - 1, sum = showsAll(cross, 0);
   const counted = (value: number) => caseOf ? `${count(value)} step${value === 1 ? "" : "s"}` : `${count(value)} case${value === 1 ? "" : "s"}`;
-  const [sort, setSort] = useState<Sort>(null), [every, setEvery] = useState(false), [cell, setCell] = useState<readonly [row: number, column: number] | null>(null);
-  const shade = useMemo(() => shades(cross), [cross]), charts = useMemo(() => drawnFigures(cross).flatMap((own) => { const chart = crossChart(own.cross); return chart ? [{ own, chart, column: own.column, title: figures ? own.figure.label : tableTitle(cross) }] : []; }), [cross, figures]), drawn = useMemo(() => charts.length ? null : drawnBars(cross), [cross, charts]), bars = useMemo(() => drawn && crossBars(drawn.cross, duration), [drawn, duration]), notes = useMemo(() => tableNotes(cross), [cross]);
+  const [sort, setSort] = useState<Sort>(null), [every, setEvery] = useState(false), [whole, setWhole] = useState(false), [cell, setCell] = useState<readonly [row: number, column: number] | null>(null);
+  const shade = useMemo(() => shades(cross), [cross]), charts = useMemo(() => drawnFigures(cross).flatMap((own) => { const chart = crossChart(own.cross, whole); return chart ? [{ own, chart, column: own.column, title: figures ? own.figure.label : tableTitle(cross) }] : []; }), [cross, figures, whole]), drawn = useMemo(() => charts.length ? null : drawnBars(cross), [cross, charts]), bars = useMemo(() => drawn && crossBars(drawn.cross, duration), [drawn, duration]), notes = useMemo(() => tableNotes(cross), [cross]), main = charts[0]?.chart.main;
   const order = useMemo(() => {
     const places = [...rows.keys()].slice(0, -1);
     if (!sort) return places;
@@ -211,6 +211,7 @@ function CrossPanel({ cross, ids, caseOf, steps, duration, busy, onFilterCases, 
       <div className="panel-head"><h2>{withUnits(tableTitle(cross))}</h2><span className="panel-meta">{counted(cells[body][last].cases)}</span></div>
       {charts.length > 0 && <div className={charts.length > 1 ? "cross-charts" : undefined}>{charts.map(({ own, chart, column, title }) => <div key={column}>{figures && <p className="cross-head">{title}</p>}
         <CrossChart chart={chart} figure={own.figure} title={title} narrow={charts.length > 1} duration={duration} onPick={(period, line) => { const { rows, columns, inOrder } = own.cross; setCell(inOrder[0] ? own.at(period, line < 0 ? columns.length - 1 : line) : own.at(line < 0 ? rows.length - 1 : line, period)); }} /></div>)}</div>}
+      {main && <p className="work-readout far-dates-line">{mainText(main, Boolean(caseOf))}{" "}<button type="button" className="link-button" onClick={() => setWhole(!whole)}>{whole ? "Draw only that time" : "Draw all of it"}</button></p>}
       {bars && <CrossBars chart={bars} title={tableTitle(cross)} duration={duration} onPick={(row, column) => setCell(drawn!.at(row, column < 0 ? drawn!.cross.columns.length - 1 : column))} />}
       <div className="activity-table-scroll cross-scroll"><table className="activity-table compare-every">
         <thead><tr><th>{sort ? <button type="button" className="cross-sort" title="Back to the order of the rows" onClick={() => setSort(null)}>{rowsHead(cross)}</button> : rowsHead(cross)}</th>

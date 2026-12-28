@@ -407,8 +407,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     const left: { item: Found; gate: number; shares: OutcomeShares; range?: ReturnType<typeof rangeOf> }[] = [];
     // Round LM-C179: 43% of the quotes of 200 or more are refused, 14% of the others: each of the two ranges from there on lay beside
     // the other one, too little apart from the rest to be told. All from the number on are asked as well.
-    const ranged = (column: Column, row: number) => { const range = rangeOf({ column, row, step: 0, held: 0, cases: 0, weight: 0 }); return range?.rows[0] === row ? range : null; };
-    for (const column of read) for (let row = 0; row < column.cases.length; row++) if (!column.unsure.has(row)) for (const range of [null, ranged(column, row)].filter((one, at) => at === 0 || one)) for (let step = 0; step < asked.length; step++) {
+    const ranged = (column: Column, row: number) => [column.entry.jump, column.entry.jumpAfter].flatMap((jump) => { const range = jump === undefined ? null : rangeOf({ column, row }, jump); return range?.rows[0] === row ? [range] : []; });
+    for (const column of read) for (let row = 0; row < column.cases.length; row++) if (!column.unsure.has(row)) for (const range of [null, ...ranged(column, row)]) for (let step = 0; step < asked.length; step++) {
       const [gate = -1] = gates[step], rows = range?.rows ?? [row], summed = (list: ArrayLike<number>, at?: number) => rows.reduce((sum, own) => sum + list[at === undefined ? own : own * asked.length + at], 0);
       if (gate < 0 || summed(column.cases) < fewest || byNumber.has(asked[step]) || saidOf({ column, row, step }, gate)) continue;
       const at = row * asked.length, cases = summed(column.held, gate), held = summed(column.then, step), shares = { cases, held, others: column.allHeld[gate] - cases, othersHeld: column.allThen[step] - held };
@@ -440,8 +440,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   }
 
   /** Of a range all on its side of the number at which the share jumps, where there are more ("35 or more" of 26 or more). */
-  function rangeOf({ column: { entry }, row }: Found): { rows: number[]; row: AttributeValueRow; label: string } | null {
-    const band = entry.values[row].band, jump = entry.jump;
+  function rangeOf({ column: { entry }, row }: Pick<Found, "column" | "row">, jump = entry.jump): { rows: number[]; row: AttributeValueRow; label: string } | null {
+    const { band } = entry.values[row];
     if (jump === undefined || !band) return null;
     const above = band.min >= jump, rows = entry.values.flatMap((other, at) => other.band && other.band.min >= jump === above ? [at] : []), all = limitRow(entry, jump, above);
     return rows.length > 1 && all ? { rows, row: all, label: `${entry.key} ${bandWords(all.label)}` } : null;

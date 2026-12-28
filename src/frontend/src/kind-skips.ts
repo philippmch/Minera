@@ -10,7 +10,7 @@ import { kindColumns, NO_VALUE, saysOpinion } from "./case-columns";
 import { sharesApart } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import type { HandsNext } from "./hands-next";
-import { bandWords, fromWords } from "./number-bands";
+import { bandWords, digits, fromWords, roundest } from "./number-bands";
 import { caseKindSlices, leftOnKinds } from "./same-kinds";
 import { inChunks, type Slices } from "./slices";
 import { orderOf } from "./sorted";
@@ -21,6 +21,8 @@ const FEWEST = 30, OF_ONE = 20;
 const SOME_ONLY = 0.6, MEANT = 0.6, OTHERS = 0.03;
 /** Values named for one kind at most, and those of a column looked at. */
 const NAMED = 3, MOST_VALUES = 60;
+/** So many cases just past the amount from which on it is done may lack the step where that makes it a far rounder one. */
+const WITHOUT = 3;
 /** By how much more often they leave it out, and how many times as often, as a finding. */
 const MORE = 0.1, TIMES = 2;
 /** Of the cases that went on without the step, how many may do it later all the same. */
@@ -74,7 +76,11 @@ export function* kindSkipSlices(table: FlatCases, running: Uint8Array, apart: Re
         if (order.length - at >= FEWEST && gap > widest) { widest = gap; place = at; }
       }
       if (place < 0) continue;
-      const from = last[order[place]], held = order.subarray(place).reduce((sum, index) => sum + does[index], 0);
+      // Round LM-C260: a second look from 25,000 on was "€25,035.85 or more", the first case past it; and "25,050 or more" where the first one past it went without.
+      const above = last[order[place]], between = (back: number) => roundest(last[order[Math.max(0, place - 1 - back)]], above, above) ?? above, near = between(0), round = between(WITHOUT);
+      const from = digits(round) <= digits(near) - 2 ? round : near;
+      while (place > 0 && last[order[place - 1]] >= from) place--;
+      const held = order.subarray(place).reduce((sum, index) => sum + does[index], 0);
       take(held, order.length - place, total - held, finished - order.length + place, () => ({ words: `${label} ${bandWords(fromWords(from))}`, holds: Uint8Array.from(last, (value) => value >= from ? 1 : 0) }));
     }
     return best;

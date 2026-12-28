@@ -46,7 +46,7 @@ describe("round LM-C185: two things that count only after a step", () => {
   }, { seed: 4 });
   it("are told of the cases that come to it, with the numbers from which on they count", () => {
     const { lines, found, traces } = debts(), line = lines.find((own) => own.includes("Plan broken"))!;
-    expect(line).toMatch(/^\d\d% of the cases with (instalments of 9 or more and amount of 800 or more|amount of 800 or more and instalments of 9 or more) that come to “Plan agreed” go on to “Plan broken”; \d+% of the others/);
+    expect(line).toMatch(/^\d\d% of the cases with (instalments of 9 or more and amount of 800 or more|amount of 800 or more and instalments of 9 or more) that come to “Plan agreed” go on to “Plan broken”; with only (?:one|the first) of the two it is \d+%/);
     const pair = found.combined!.find(({ comes }) => comes?.step === 3)!;
     expect(pair.comes!.after).toBe(2);
     expect(causeCasesWords(pair, NAMES)).toMatch(/ that come to “Plan agreed”$/);

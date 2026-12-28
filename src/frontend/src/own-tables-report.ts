@@ -1,7 +1,7 @@
 // Round LM-C230: the tables of one's own (own-tables.ts) as a section of the report.
 
 import type { TableAnswer } from "./components/useTables";
-import { crossChart } from "./cross-chart";
+import { crossChart, mainText } from "./cross-chart";
 import { crossBars } from "./cross-bars";
 import { changeText } from "./cross-change";
 import { drawnBars, drawnFigures } from "./cross-nest";
@@ -37,7 +37,8 @@ function tableBlocks(cross: CrossTable, duration: (seconds: number) => string, p
   if (inOrder[0] || nest) { let room = nest ? Math.round(periods * WITHIN) : periods; const order = inOrder[0] ? [...own].reverse() : own; first = order.length; for (const [at, row] of order.entries()) { room -= 1 + (nest ? under(row).length : 0); if (room < 0 && at) { first = at; break; } } }
   const cut = first > 0 && first < own.length, kept = !cut ? own : inOrder[0] ? own.slice(-first) : own.slice(0, first), shown = [...kept.flatMap((row) => nest ? [row, ...under(row)] : [row]), ...places.filter((row) => isAll(rows[row]))];
   const single = names[1] === null, counts = single && !figures.some(countsCases), few = shown.some((row) => columns.some((column) => fewIn(figureAt(cross, column), cells[row][column])));
-  const notes = [...tableNotes(cross).map((note) => note.replace(/^The small figures are/, "After the comma is")), ...(few ? [`In brackets: of fewer than five ${steps ? "steps" : "cases"}.`] : []), ...(cut ? [`The ${inOrder[0] ? "latest" : "first"} ${kept.length} of ${own.length} rows${nest ? " and what is within them" : ""}; “Figures for Excel” holds all of them.`] : []), ...(wide ? [`The latest ${ACROSS} of ${cross.columns.length - 1} columns; “Figures for Excel” holds all of them.`] : [])];
+  const main = drawnFigures(cross).slice(0, 1).map(({ cross: drawn }) => crossChart(drawn)?.main)[0];
+  const notes = [...(main ? [mainText(main, Boolean(steps))] : []), ...tableNotes(cross).map((note) => note.replace(/^The small figures are/, "After the comma is")), ...(few ? [`In brackets: of fewer than five ${steps ? "steps" : "cases"}.`] : []), ...(cut ? [`The ${inOrder[0] ? "latest" : "first"} ${kept.length} of ${own.length} rows${nest ? " and what is within them" : ""}; “Figures for Excel” holds all of them.`] : []), ...(wide ? [`The latest ${ACROSS} of ${cross.columns.length - 1} columns; “Figures for Excel” holds all of them.`] : [])];
   return [
     { kind: "subheading", text: title }, ...pictures(cross, title, duration),
     { kind: "table", columns: [{ header: rowsHead(cross) }, ...columns.map((column) => ({ header: single ? figureAt(cross, column).label : cross.columns[column].name, right: true })), ...(counts ? [{ header: steps ? "Steps" : "Cases", right: true }] : [])],

@@ -14,7 +14,8 @@ export const areYears = (values: readonly number[]): boolean => values.length > 
 const BEFORE = "before ", LATER = " or later";
 
 const OPEN = /^(under|up to|over|before) /, MORE = " or more", OVER = "over ";
-const digits = (value: number) => String(Math.abs(value)).replace(".", "").replace(/^0+|0+$/g, "").length;
+/** The figures of a number that are not just its size: 2 of 25,000, 4 of 25,050. */
+export const digits = (value: number) => String(Math.abs(value)).replace(".", "").replace(/^0+|0+$/g, "").length;
 /**
  * Round LM-C139: 600 of "over 600", which a range from 600.01 on is: "Cost of 600.01 or more go through “Quote approved”" is a
  * limit nobody has. Null where the number is no cent past a rounder one.

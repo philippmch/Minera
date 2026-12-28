@@ -108,5 +108,5 @@ it("round LM-C188: two things that make cases longer together are told with the 
     return { case_id: `K${index}`, attributes: { material, product }, events: [first, second, third, last].map((at, activity) => ({ activity, timestamp: iso(at), attributes: {} })) };
   }) as unknown as Trace[];
   const { table, running, later } = wholly(logCasesSlices(traces, names)), found = wholly(combinedCauseSlices(traces, { table, running, later }, attributeBreakdowns(traces), UTC_CLOCK, calendarSeconds));
-  expect(found.map((item) => plainText(causeSentence(item, names, longDuration)))[0]).toMatch(/typically take 6[.\d]* days; the others .* Most of that is the wait from “Registered” to “Assessed”: 4[.\d]* days, the others 1[.\d]* days\.$/);
+  expect(found.map((item) => plainText(causeSentence(item, names, longDuration)))[0]).toMatch(/typically take 6[.\d]* days; with only .* Most of that is the wait from “Registered” to “Assessed”: 4[.\d]* days, the others 1[.\d]* days\.$/);
 });

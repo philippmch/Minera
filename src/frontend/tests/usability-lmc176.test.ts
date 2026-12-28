@@ -112,7 +112,7 @@ describe("round LM-C176: the first lines of a log", () => {
       return trace(index, { Rate, Source }, left ? [0, 1, 4] : [0, 1, 2, 3]);
     }), lines = short(traces, ["Booked", "Confirmed", "Arrived", "Paid", "Cancelled"]);
     expect(lines.filter((line) => line.includes("“Flexible”") && line.includes("“Portal”"))).toHaveLength(1);
-    expect(lines.find((line) => line.includes("“Portal”"))).toMatch(/of the others with Rate “Flexible”/);
+    expect(lines.find((line) => line.includes("“Portal”"))).toMatch(/with Rate “Flexible” and Source “Portal” .+with only the first of the two it is/);
   });
   it("tell at which hours the longest wait of all is longer", () => {
     const next = randomly(15), traces = Array.from({ length: 1200 }, (_, index) => {

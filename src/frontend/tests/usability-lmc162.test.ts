@@ -41,11 +41,11 @@ describe("what takes longer where two things come together", () => {
   const whole: Kind = { slow: ({ hall, urgent }) => hall === "West" && urgent === "No" ? 1.45 : 1 }, step: Kind = { work: ({ hall, who }) => hall === "West" && who === "Ben" ? 2.5 : 1 };
   it("is told of the whole case where each wait is a little longer", () => {
     expect(said(whole)).toHaveLength(1);
-    expect(said(whole)[0]).toMatch(/^Cases with (Hall “West” and Urgent “No”|Urgent “No” and Hall “West”) typically take 2\.\d days; the others with \w+ “\w+” 1\.\d days, the others with \w+ “\w+” 1\.\d days\.$/);
+    expect(said(whole)[0]).toMatch(/^Cases with (Hall “West” and Urgent “No”|Urgent “No” and Hall “West”) typically take 2\.\d days; with only (?:one of the two it is 1\.\d days|the first of the two it is 1\.\d days, with only the second 1\.\d days)\.$/);
   });
   it("is told of a step itself, by who does it", () => {
     expect(said(step)).toHaveLength(1);
-    expect(said(step)[0]).toMatch(/^“Repaired” typically takes 2\.\d hours in cases with Hall “West” where Ben does it; .+ in the others with Hall “West”, .+ in the others where Ben does it\.$/);
+    expect(said(step)[0]).toMatch(/^“Repaired” typically takes 2\.\d hours in cases with Hall “West” where Ben does it; with only (?:one of the two it is .+|the first of the two it is .+, with only the second .+)\.$/);
   });
   it("is told of the cases without a value", () => {
     expect(said({ slow: ({ number }) => number ? 1 : 1.45 })).toEqual([expect.stringMatching(/^Cases with no Order number typically take 2\.\d days; the others 1\.\d days\.$/)]);

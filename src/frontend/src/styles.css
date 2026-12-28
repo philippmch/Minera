@@ -3596,6 +3596,8 @@ a.btn-ghost { text-decoration: none; }
 .cross-line { fill: none; stroke-width: 2; }
 .cross-dot { stroke: var(--paper-raised, #fff); stroke-width: 1.5; }
 .cross-hair { pointer-events: none; }
+/* Round LM-C260: many periods without anything, drawn as one. */
+.cross-gap { fill: var(--line-soft); opacity: 0.7; }
 .cross-floor { stroke: var(--ink-70); }
 .cross-sort, .cross-cell { appearance: none; border: 0; background: none; padding: 0; margin: 0; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; text-align: inherit; cursor: pointer; }
 .cross-sort:hover, .cross-cell:hover { text-decoration: underline; }

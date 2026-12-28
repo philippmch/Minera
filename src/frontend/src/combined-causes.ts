@@ -443,7 +443,7 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     // Round LM-C184: and "items “6”" of parcels of shoes, where those of four or more are graded twice.
     const few = entry.numeric && !entry.values.some(({ band }) => band) && entry.values.length < 13 && !entry.more && [severalAmounts, countsUp].some((counts) => counts(entry.key, entry.values.map(({ value }) => Number(value))));
     if (few || entry.values.some(({ band }) => band)) {
-      const valueOf = caseValues(traces, entry), numbers = numbersOf(Float64Array, size, (_, index) => givenNumber(valueOf(index), entry.unset)), cuts = few ? entry.values.map(({ value }) => Number(value)).sort((x, y) => x - y).slice(1) : withLimits(tenths(numbers), numbers, [...(entry.limits ?? []).map(({ from }) => from), ...(entry.jump == null ? [] : [entry.jump])]);
+      const valueOf = caseValues(traces, entry), numbers = numbersOf(Float64Array, size, (_, index) => givenNumber(valueOf(index), entry.unset)), cuts = few ? entry.values.map(({ value }) => Number(value)).sort((x, y) => x - y).slice(1) : withLimits(tenths(numbers), numbers, [...(entry.limits ?? []).map(({ from }) => from), ...[entry.jump, entry.jumpAfter].filter((number) => number != null)]);
       if (!cuts.length) continue;
       const years = numbers.every((value) => Number.isNaN(value) || isYear(value));
       yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(numbers[index])) { let bin = 0; while (bin < cuts.length && numbers[index] >= cuts[bin]) bin++; of[index] = bin; } });
@@ -1189,25 +1189,35 @@ export const causeCasesWords = (item: CombinedCause, names: readonly string[]): 
 const amongWords = ({ comes }: Pick<CombinedCause, "comes">, names: readonly string[]): string => comes?.after === undefined ? "" : ` that come to “${names[comes.after]}”`;
 
 /**
+ * Round LM-C260: what is so with either of the two things alone. "69% of the others with organization country “pl”, 58% of the others with
+ * Role “V3_2” on “Accepted”" named both a second time, and the sentence had to be read twice.
+ */
+function onlyOne({ causes }: Pick<CombinedCause, "causes">, names: readonly string[], figures: readonly [string, string], long: (figure: string, others: string) => string): string {
+  const [one, two] = causes as readonly [Cause, Cause];
+  // "where Dev does “Prepare” between 22:00 and 6:00" is not read as two things: they are named.
+  if (one.kind === "when" && two.kind !== "value" && two.kind !== "gap" || two.kind === "when" && one.kind !== "value" && one.kind !== "gap") return figures.map((figure, at) => long(figure, plain(causeRuns(causes[at]!, names, false)))).join(", ");
+  const [first, second] = ORDER[one.kind] <= ORDER[two.kind] ? figures : [figures[1], figures[0]];
+  return first === second ? `with only one of the two it is ${first}` : `with only the first of the two it is ${first}, with only the second ${second}`;
+}
+
+/**
  * "70% of the cases with no Zählernummer go through “Abgelehnt”, 5% of the others.",
- * "45% of the cases with Model “WM-300” where Novak does “Repaired” go through “Test failed”; 7% of the others with Model “WM-300”, 6% of the others where Novak does “Repaired”.",
- * "Cases with Hall “3” and Priority “Low” typically take 9 days; the others with Hall “3” 6 days, the others with Priority “Low” 6.1 days.",
- * "“Surgery” typically takes 1.5 hours in cases with Procedure “Hernia” where Dr. Costa does it; 50 minutes in the others with Procedure “Hernia”, 1.1 hours in the others where Dr. Costa does it."
+ * "45% of the cases with Model “WM-300” where Novak does “Repaired” go through “Test failed”; with only the first of the two it is 7%, with only the second 6%.",
+ * "Cases with Hall “3” and Priority “Low” typically take 9 days; with only one of the two it is 6 days.",
+ * "“Surgery” typically takes 1.5 hours in cases with Procedure “Hernia” where Dr. Costa does it; with only the first of the two it is 50 minutes, with only the second 1.1 hours."
  */
 export function causeSentence(item: CombinedCause, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
   const { causes, comes, waits } = item, runs = runsOf(item, names), [first] = causes, also = first.kind === "gap" && first.also?.length ? ` (${first.also.join(", ")} ${first.given ? "filled in" : "missing"} too)` : "";
-  const others = (at: 0 | 1) => `the others ${plain(causeRuns(causes[at]!, names, false))}`;
   if (comes) {
     const { step, again, cases, held, alone } = comes;
     // Round LM-C183: "where Hold B does “Reparation” do it more than once", not its name twice in a row.
-    return [{ b: shareOfCases(held, cases, true) }, " of the cases ", ...runs, `${also}${amongWords(item, names)} ${comes.after !== undefined ? `go on to ${twinWords(names, step, comes.twin)}` : again ? `do ${plain(runs).includes(`“${names[step]}”`) ? "it" : `“${names[step]}”`} more than once` : comesTo(names, comes)}${alone && comes.othersHeld ? `; ${shareOfCases(alone[0].held, alone[0].cases)} of ${others(0)}, ${shareOfCases(alone[1].held, alone[1].cases)} of ${others(1)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
+    return [{ b: shareOfCases(held, cases, true) }, " of the cases ", ...runs, `${also}${amongWords(item, names)} ${comes.after !== undefined ? `go on to ${twinWords(names, step, comes.twin)}` : again ? `do ${plain(runs).includes(`“${names[step]}”`) ? "it" : `“${names[step]}”`} more than once` : comesTo(names, comes)}${alone && comes.othersHeld ? `; ${onlyOne(item, names, [shareOfCases(alone[0].held, alone[0].cases), shareOfCases(alone[1].held, alone[1].cases)], (share, rest) => `${share} of the others ${rest}`)}` : `, ${shareOfCases(comes.othersHeld, comes.others)} of the others`}.`];
   }
   const { from, to, median, othersMedian, alone, mostly, same } = waits!;
   if (to !== null && from === null) {
-    const rest = (at: 0 | 1) => `${duration(alone![at].median)} in the others ${plain(causeRuns(causes[at]!, names, false, to))}`;
-    return [`“${names[to]}” typically takes `, { b: duration(median) }, " in cases ", ...runsOf(item, names, to), `${also}; ${alone ? `${rest(0)}, ${rest(1)}` : `${duration(othersMedian)} in the others`}${same ? sameWords(same) : ""}.`];
+    return [`“${names[to]}” typically takes `, { b: duration(median) }, " in cases ", ...runsOf(item, names, to), `${also}; ${alone ? onlyOne(item, names, [duration(alone[0].median), duration(alone[1].median)], (time, rest) => `${time} in the others ${rest}`) : `${duration(othersMedian)} in the others`}${same ? sameWords(same) : ""}.`];
   }
-  return ["Cases ", ...runs, `${also} typically ${to === null ? "take" : "wait"} `, { b: duration(median) }, `${to === null ? "" : ` from “${names[from!]}” to “${names[to]}”`}; ${alone ? `${others(0)} ${duration(alone[0].median)}, ${others(1)} ${duration(alone[1].median)}` : `the others ${duration(othersMedian)}`}.${mostly ? ` Most of that is ${mostly.from === null ? `“${names[mostly.to!]}” itself` : `the wait from “${names[mostly.from]}” to “${names[mostly.to!]}”`}: ${duration(mostly.median)}, the others ${duration(mostly.othersMedian)}.` : ""}`];
+  return ["Cases ", ...runs, `${also} typically ${to === null ? "take" : "wait"} `, { b: duration(median) }, `${to === null ? "" : ` from “${names[from!]}” to “${names[to]}”`}; ${alone ? onlyOne(item, names, [duration(alone[0].median), duration(alone[1].median)], (time, rest) => `the others ${rest} ${time}`) : `the others ${duration(othersMedian)}`}.${mostly ? ` Most of that is ${mostly.from === null ? `“${names[mostly.to!]}” itself` : `the wait from “${names[mostly.from]}” to “${names[mostly.to!]}”`}: ${duration(mostly.median)}, the others ${duration(mostly.othersMedian)}.` : ""}`];
 }
 
 /** Round LM-C195: how far apart two limits of one column may lie and be the same: a pair says "of 123 or more" where the value beside it says 120. */

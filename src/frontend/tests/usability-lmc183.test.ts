@@ -138,6 +138,6 @@ describe("round LM-C183: a number a step's time grows with", () => {
 describe("round LM-C183: a step done again by whoever does it", () => {
   it("is named once", () => {
     const item = { causes: [{ kind: "value", key: "Error", words: "“Generator”" }, { kind: "who", step: 0, name: "Team B" }], comes: { step: 0, again: true, cases: 76, held: 22, others: 900, othersHeld: 40, alone: [{ cases: 150, held: 9 }, { cases: 220, held: 11 }] } } as unknown as CombinedCause;
-    expect(plainText(causeSentence(item, ["Repair"], days))).toMatch(/^29% of the cases with Error “Generator” where Team B does “Repair” do it more than once; 6% of the others/);
+    expect(plainText(causeSentence(item, ["Repair"], days))).toMatch(/^29% of the cases with Error “Generator” where Team B does “Repair” do it more than once; with only the first of the two it is 6%, with only the second 5%\.$/);
   });
 });

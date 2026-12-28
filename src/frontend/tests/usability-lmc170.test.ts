@@ -97,7 +97,7 @@ describe("round LM-C170: whose cases do a step again", () => {
   });
   it("names two values that do it together, in the sentence and the table", () => {
     const found = repeats(jobs(({ meter, tariff }) => meter === "dial" && tariff === "night" ? 0.4 : 0.05));
-    expect(said(found)).toEqual([expect.stringMatching(/^\d+% of the cases with .*“(?:dial|night)” and .*“(?:dial|night)” do “Visited” more than once; \d+% of the others with .*, \d+% of the others with .*\.$/)]);
+    expect(said(found)).toEqual([expect.stringMatching(/^\d+% of the cases with .*“(?:dial|night)” and .*“(?:dial|night)” do “Visited” more than once; with only (?:one of the two it is \d+%|the first of the two it is \d+%, with only the second \d+%)\.$/)]);
     const table = causeTable(found, JOBS, false);
     expect(table.name).toBe("Gaps, pairs and repeats");
     expect([...table.rows].map((row) => row[1])).toEqual(Array(3).fill("Visited more than once"));

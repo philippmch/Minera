@@ -142,6 +142,8 @@ export interface AttributeBreakdown {
   limits?: readonly StepLimit[];
   /** Round LM-C143: the number at which the share of a step, or the wait for one, jumps, where the column has no limit. */
   jump?: number;
+  /** Round LM-C260: another number, at which the share of a step jumps only among the cases that come to the one before it. */
+  jumpAfter?: number;
   /** Round OX: a status that says how far its cases have come ("Open" where the ones with "Close" went on, as-soon.ts): how long they take follows from that. */
   howFar?: true;
   /** Round LM-C209: its 0 stands for none given (zero-unset.ts): a value by itself after the ranges, and no number among the others. */
@@ -1157,7 +1159,7 @@ function* rowsOfColumns(columns: readonly Column[], { traces, durations, starts,
     // Round OP: nor are the numbers of customers who come back.
     const idLike = mayName && ((perCase ? tallies.length >= 0.9 * entry.cases && !readsAsMeasure(entry.key, tallies.map(([value]) => Number(value))) : everyRow) || writtenAsCodes(entry.key, tallies.map(([value]) => value.trim())) || numbersOfThings(entry.key, tallies.map(([value]) => Number(value))));
     let build: () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period?: DatePeriod } = () => ({ values: [], more: null });
-    let limits: readonly StepLimit[] = [], jump: number | null = null;
+    let limits: readonly StepLimit[] = [], jump: number | null = null, after: number | null = null;
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.
     const list = lists ? lists.get(`${entry.level}:${key}`) ?? null : numeric || dates ? null : listSeparator(tallies.map(([value, tally]) => [value, tally.cases]));
     const ranged = tallies.length > 12 || numeric && !idLike && perCase && thinsOut(key, tallies.map(([value, tally]) => [Number(value), tally.cases]));
@@ -1166,12 +1168,12 @@ function* rowsOfColumns(columns: readonly Column[], { traces, durations, starts,
     if (list === null && numeric && !idLike && perCase && activity === undefined && (ranged || severalAmounts(key, tallies.map(([value]) => Number(value))) || countsUp(key, tallies.map(([value]) => Number(value))))) {
       const few = !ranged && !severalAmounts(key, tallies.map(([value]) => Number(value)));
       const textOf = columnValue(entry, { traces, starts }), given = unset ? (index: number) => { const text = textOf(index); return text && Number(text) === 0 ? null : text; } : textOf;
-      ({ limits, jump } = yield* (numbers || unset ? numberLimitSlices(numbers ?? (yield* eventNumberSlices(traces)), given, few) : stepLimitSlices(traces!, entry, few)));
+      ({ limits, jump, after } = yield* (numbers || unset ? numberLimitSlices(numbers ?? (yield* eventNumberSlices(traces)), given, few) : stepLimitSlices(traces!, entry, few)));
     }
     if (list !== null) build = listItems(tallies.map(([value, tally]) => [value, tally.cases]), list, defer);
     else if (numeric && !idLike && (ranged || limits.length > 0 || jump !== null)) {
       const zeros = unset ? tallies.filter(([text]) => Number(text) === 0).map(([text]) => text) : null;
-      const bands = numberBands(inNumberOrder(tallies), zeros, (size, bandOf) => defer(size, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null), [...new Set([...(jump === null ? [] : [jump]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b));
+      const bands = numberBands(inNumberOrder(tallies), zeros, (size, bandOf) => defer(size, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null), [...new Set([...(jump === null ? [] : [jump]), ...(after === null ? [] : [after]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b));
       build = () => ({ values: bands(), more: null });
     } else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
     else if (!many) {
@@ -1188,7 +1190,7 @@ function* rowsOfColumns(columns: readonly Column[], { traces, durations, starts,
       .flatMap((group) => group.names.map((name) => ({ name, count: entry.values.get(name)!.cases })));
     built.push(() => {
       const { values, more, period: datePeriod } = build();
-      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more, ...(lookalikes.length ? { lookalikes } : {}), ...(limits.length ? { limits } : {}), ...(jump === null ? {} : { jump }), ...(unset ? { unset: true as const } : {}),
+      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more, ...(lookalikes.length ? { lookalikes } : {}), ...(limits.length ? { limits } : {}), ...(jump === null ? {} : { jump }), ...(after === null ? {} : { jumpAfter: after }), ...(unset ? { unset: true as const } : {}),
         ...(list !== null && values.length ? { list: { separator: list, items: values.length + (more?.values ?? 0) } } : {}) };
     });
   }

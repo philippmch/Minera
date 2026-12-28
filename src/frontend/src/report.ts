@@ -709,7 +709,13 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C175: that inspections of cars below 150,000 km need no parts is how the process is laid out, and stood first of all.
   const goesWithout = ({ comes }: CombinedCause) => comes !== undefined && comes.held <= GOES_WITHOUT * comes.cases && !endsThere(data, comes.step);
   const known = (item: OutcomeStandOut) => Boolean(board && toldOfEnds(board, item));
-  const second = also?.find((item) => !known(item));
+  // Round LM-C178: that visas for students need an interview hid that a third of those for business are withdrawn, 8% of the others: a value of the same column, and an end.
+  const otherEnd = (item: OutcomeStandOut) => item.label !== outcome.label && endsThere(data, item.step) && !endsThere(data, outcome.step);
+  // Round LM-C201: that 27% of the orders made with one tool are reworked, 6% of the others, stood below how often a step is done again and which takes the most work.
+  const timesAsOften = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return gap(item) >= MANY_TIMES_GAP && held / cases >= MANY_TIMES * othersHeld / others; };
+  // Round LM-C260: that repairs out of warranty are quoted, and none of the others, left no room for the bikes of 6,000 km and more whose quotes are declined nine times as often.
+  const alsoTold = (item: OutcomeStandOut) => outcome !== undefined && (item.key !== outcome.key || otherEnd(item)) && ![outcome.step, outcome.twin].includes(item.step) && item.twin !== outcome.step && tellsMuch(item) && !known(item);
+  const apartFrom = also?.find((item) => !known(item)), second = apartFrom && onlyTheirs(apartFrom) && telling.some((item) => alsoTold(item) && !onlyTheirs(item) && timesAsOften(item)) ? undefined : apartFrom;
   // Round LM-C187: that none of those with sepsis go to rehabilitation is that only those with a stroke or a broken hip do, which the
   // board says: of them it is told what else they go through, where there is something.
   const besidesRest = (item: OutcomeStandOut): OutcomeStandOut | undefined => {
@@ -717,9 +723,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     return item.further && { ...item, step: item.further.step, twin: item.further.twin, last: item.further.last, held: item.further.held, othersHeld: item.further.othersHeld, further: undefined };
   };
   // Round LM-C176: a library's log had room for four lines more, and that students renew twice as often stood in the report alone.
-  // Round LM-C178: that visas for students need an interview hid that a third of those for business are withdrawn, 8% of the others: a value of the same column, and an end.
-  const otherEnd = (item: OutcomeStandOut) => item.label !== outcome.label && endsThere(data, item.step) && !endsThere(data, outcome.step);
-  const third = second || !outcome ? undefined : telling.find((item) => (item.key !== outcome.key || otherEnd(item)) && ![outcome.step, outcome.twin].includes(item.step) && item.twin !== outcome.step && tellsMuch(item) && !known(item));
+  const third = second ? undefined : telling.find(alsoTold);
   const first = outcome && !known(outcome) && tellsMuch(outcome) ? besidesRest(outcome) : undefined, outcomesTold = [first, second, third].filter((item) => item !== undefined);
   // Round LM-C176: that 29% of the payments' tickets are reopened, 9% of the others, and that 13% of them are more than once, is one thing.
   const saidAsOutcome = ({ causes: [cause, other], comes }: CombinedCause) => Boolean(comes?.again && !other && cause.kind === "value" && outcomesTold.some((item) => (item.step === comes.step || item.twin === comes.step) && item.label === `${cause.key} ${cause.words}`));
@@ -727,8 +731,6 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C192: so is it that all orders of 5,000 or more whose price was changed are approved twice, which three lines told, one an approver.
   const laidOut = ({ causes, comes }: CombinedCause) => comes !== undefined && (!comes.again || causes.length > 1) && comes.held >= LAID_OUT * comes.cases && !endsThere(data, comes.step);
   const tellPairs = (pairs: readonly CombinedCause[]) => { for (const item of pairs) { tell({ view: "log", kind: !item.comes || endPairs.includes(item) || farApart(item.comes) && !goesWithout(item) && !laidOut(item) ? "plain" : "here" }, causeSentence(item, activityNames, duration)); of(casesAt(item.ids, causeCasesWords(item, activityNames), total, item.causes.length === 2 ? (traces) => causeParts(item, traces) : undefined)); } }, pairs = combined.filter((pair) => !leftSooner(pair) && !saidAsOutcome(pair));
-  // Round LM-C201: that 27% of the orders made with one tool are reworked, 6% of the others, stood below how often a step is done again and which takes the most work.
-  const timesAsOften = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return gap(item) >= MANY_TIMES_GAP && held / cases >= MANY_TIMES * othersHeld / others; };
   const placed = (item: OutcomeStandOut) => onlyTheirs(item) ? gap(item) >= FAR_APART && !nightly ? "longer" : "here" : gap(item) >= FAR_APART ? "plain" : timesAsOften(item) ? "longer" : "here";
   // Round PF: 14% of a mailing's readers click on a link in one program, 6% in the others, which is no ten points: told where there is room.
   const slightly = telling.find((item) => { if (outcomesTold.some(({ key, step, twin }) => key === item.key || step === item.step || twin === item.step || item.twin === step)) return false; const { held, cases, othersHeld, others } = outcomeCounts(item); return held / cases >= HALF_AS_MANY * othersHeld / others && !known(item); });

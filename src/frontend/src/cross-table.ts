@@ -664,14 +664,20 @@ export function crossSheets(cross: CrossTable, working: boolean): SheetTable[] {
 
 /** So many empty periods in a row take one line of a table. */
 const EMPTY_RUN = 3;
+/** Lines in their own order, each by itself but those with nothing in them that follow each other: these are one. */
+export function foldedRuns<Line>(lines: readonly Line[], nothing: (line: Line) => boolean): Line[][] {
+  const runs: Line[][] = [];
+  for (let at = 0; at < lines.length;) {
+    let to = at;
+    while (to < lines.length && nothing(lines[to])) to += 1;
+    if (to - at < EMPTY_RUN) to = at + 1;
+    runs.push(lines.slice(at, to));
+    at = to;
+  }
+  return runs;
+}
 /** Round LM-C259: the rows of a table in their own order, periods without anything that follow each other as one: of 27 months eleven said "–" before the first with work. */
 export function foldedRows(cross: Pick<CrossTable, "inOrder" | "nest" | "cells" | "columns">, order: readonly number[]): (number | readonly [first: number, last: number])[] {
   if (!cross.inOrder[0] || cross.nest) return [...order];
-  const lines: (number | readonly [number, number])[] = [], empty = (row: number) => cross.cells[row][cross.columns.length - 1].cases === 0;
-  for (let at = 0; at < order.length;) {
-    let to = at;
-    while (to < order.length && empty(order[to])) to += 1;
-    if (to - at >= EMPTY_RUN) { lines.push([order[at], order[to - 1]]); at = to; } else { lines.push(order[at]); at += 1; }
-  }
-  return lines;
+  return foldedRuns(order, (row) => cross.cells[row][cross.columns.length - 1].cases === 0).map((own) => own.length > 1 ? [own[0], own[own.length - 1]] as const : own[0]);
 }
