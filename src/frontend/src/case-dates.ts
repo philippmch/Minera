@@ -111,10 +111,10 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
 }
 
 /** Whether a moment is the last millisecond of a day where the log was written, as a date alone is read. */
-const endOfDay = (clock: LogClock, time: number) => (clockWall(clock, time).getTime() + 1) % 86_400_000 === 0;
+export const endOfDay = (clock: LogClock, time: number) => (clockWall(clock, time).getTime() + 1) % 86_400_000 === 0;
 
 /** When a written date runs out (ms), NaN for none or one that stands for none ("9999-12-31"). */
-function dateInstant(text: string, dayFirst: boolean, clock: LogClock): number {
+export function dateInstant(text: string, dayFirst: boolean, clock: LogClock): number {
   const wall = dateWall(text, dayFirst);
   if (wall === null) return NaN;
   // A date alone is the end of its day where the log was written; a time with its own offset is that moment.

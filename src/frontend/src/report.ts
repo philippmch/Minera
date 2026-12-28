@@ -31,7 +31,7 @@ import { whereLongerWords, type PlacedTimes } from "./where-longer";
 import { againIds, casesAt, casesOfGroup, casesOfStep, casesWithIds, casesWithValue, type FoundCases } from "./finding-cases";
 import { growingCasesWords, growingSentence, type GrowingWait } from "./growing-waits";
 import { newStepCases, newStepsBesides, newStepSentence, type NewStep } from "./new-steps";
-import { onPlanCases, onPlanSentence, type OnPlan } from "./on-plan";
+import { onPlanCases, onPlanSentence, toldPlans, type OnPlan } from "./on-plan";
 import { behindStandstill, standstillCases, standstillSentence, type Standstill } from "./standstills";
 import { queueCasesWords, queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
 import type { RepeatsOf } from "./repeats-by-kind";
@@ -40,7 +40,7 @@ import { causeCasesWords, causeParts, causeSentence, combinedHead, saysLongerPar
 import { lateCasesWords, lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { extraStepCases, skippedStepSentence, type SkippedStep } from "./skipped-steps";
 import { cameOutSentence, cameToNothing, saidOutcomeSentence, withoutNextOfCases, type CameOut, type SaidOutcome } from "./said-outcomes";
-import { ownDaysWords, slowHandsLines, slowOnlyThen, overlap, weekCasesWords, weekSentence, type WeekFinding, windowWords } from "./week-times";
+import { ownDaysWords, slowHandsLines, slowOnlyThen, overlap, weekCasesWords, weekLines, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, rarelyApart, whereWords, type OutcomeStandOut } from "./outcomes";
 import { otherNumbersWords } from "./numbers-in-order";
 import { numberFigures, numberLine, numberRow, numberSentence, roundsDeed, type NumberStandOut } from "./numbers-by-value";
@@ -552,7 +552,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (alone) tell({ view: "resources", ...(f.systems!.work.without < 0.05 * f.systems!.work.cases ? { kind: "minor" } as const : {}) }, alone);
   for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) tell({ view: "timing", kind: "held" }, line); }
   if (f.ownDate) { const { target, kept, lateness, set } = f.ownDate, line = targetSentence(kept, target, kept.missed ? duration(lateness) : undefined); if (line) items.push({ at: { view: "timing", kind: "held" }, text: line, hold: set }); }
-  for (const item of f.onPlan ?? []) { tell({ view: "timing", kind: "held", part: PLAN_PART }, onPlanSentence(item, activityNames)); of(casesAt(item.late, onPlanCases(item, activityNames), total)); }
+  for (const item of toldPlans(f.onPlan)) { tell({ view: "timing", kind: "held", part: PLAN_PART }, onPlanSentence(item, activityNames)); of(casesAt(item.late, onPlanCases(item, activityNames), total)); }
   for (const { result } of (f.rules ?? []).filter(({ result: { kept } }) => kept.missed).slice(0, 3)) { tell({ view: "rules", kind: "held" }, ruleSentence(result)!); of(casesAt(result.broken, brokenWords(result.rule), total)); }
   if (f.ownApprovals) { tell({ view: "rules", kind: "held" }, ownApprovalSentence(f.ownApprovals.result, f.ownApprovals.often)); of(casesAt(f.ownApprovals.result.broken, brokenWords(f.ownApprovals.result.rule), total)); }
   tellNews(news.filter(({ first }) => !first));
@@ -1075,10 +1075,10 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (f.standstills?.length) differences.push({ kind: "text", text: ["Steps nobody did for some time, while cases waited for them:"] }, { kind: "list", items: f.standstills.map((item) => standstillSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
   const begun = newStepsBesides(f.newSteps ?? [], f.changes);
   if (begun.length) differences.push({ kind: "text", text: ["Steps that came in while the log went on:"] }, { kind: "list", items: begun.map((item) => newStepSentence(item, data.activities.map((activity) => activity.name), f.clock)) });
-  if (f.onPlan?.length) differences.push({ kind: "text", text: ["Steps come later than they were planned for:"] }, { kind: "list", items: f.onPlan.map((item) => onPlanSentence(item, data.activities.map((activity) => activity.name))) });
+  if (toldPlans(f.onPlan).length) differences.push({ kind: "text", text: ["Steps come later than they were planned for:"] }, { kind: "list", items: toldPlans(f.onPlan).map((item) => onPlanSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.growing?.length) differences.push({ kind: "text", text: ["Ever more cases wait for some steps:"] }, { kind: "list", items: f.growing.map((item) => growingSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
   if (f.queues?.length) differences.push({ kind: "text", text: ["Some steps keep cases waiting because many wait for them at once:"] }, { kind: "list", items: f.queues.map((item) => [...queueSentence(item, data.activities.map((activity) => activity.name), duration), ` ${queueMostWords(item, f.clock)}`]) });
-  if (f.weekTimes?.length) differences.push({ kind: "text", text: ["At some times of the day, the week or the month it goes otherwise:"] }, { kind: "list", items: f.weekTimes.map((item) => weekSentence(item, data.activities.map((activity) => activity.name), duration)) });
+  if (f.weekTimes?.length) differences.push({ kind: "text", text: ["At some times of the day, the week or the month it goes otherwise:"] }, { kind: "list", items: weekLines(f.weekTimes, data.activities.map((activity) => activity.name), duration) });
   if (cases.length) differences.push({ kind: "text", text: ["Cases take notably longer or shorter with:"] }, { kind: "list", items: cases });
   const waiting = withoutWaitParts(f.waitingLonger, f.combined ?? []);
   if (waiting.length) differences.push({ kind: "text", text: ["Cases wait notably longer or shorter with:"] }, { kind: "list", items: waiting.map((item) => [

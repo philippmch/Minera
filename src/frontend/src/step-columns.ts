@@ -12,6 +12,7 @@ import { cellAt } from "./lean-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { caseSteps, findStartSource } from "./step-durations";
 import type { Trace } from "./types";
+import { saysStepLength } from "./step-lengths";
 import { onlyOffsets } from "./zoned-times";
 
 /** A column's value at each step of the flat cases: its place in `values`, NO_VALUE without one. */
@@ -64,7 +65,7 @@ function* read({ steps, offsets, people }: Pick<FlatCases, "steps" | "offsets" |
     if (into.length === MOST_COLUMNS) continue;
     const values = [...column.values.keys()];
     // Amounts and counts are told by their size, and the one who did the step by name.
-    if (onlyOffsets(values) || values.every((value) => Number.isFinite(Number(value))) || 2 * values.filter((value) => known.has(value.trim().toLowerCase())).length >= values.length) continue;
+    if (onlyOffsets(values) || values.every((value) => Number.isFinite(Number(value))) || saysStepLength(traces, label) || 2 * values.filter((value) => known.has(value.trim().toLowerCase())).length >= values.length) continue;
     into.push({ label, values, of: column.of, ...(outcome ? { outcome } : {}) });
   }
   return [...columns, ...outcomes];

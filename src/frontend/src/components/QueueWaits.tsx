@@ -2,7 +2,7 @@ import { useState } from "react";
 import { clockDay, clockText, type LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { growingCasesWords, growingSentence, growingWorkWords, type GrowingWait } from "../growing-waits";
-import { onPlanCases, onPlanSentence, type OnPlan } from "../on-plan";
+import { onPlanCases, onPlanSentence, toldPlans, type OnPlan } from "../on-plan";
 import { queueCasesWords, queueCourseSlices, queueMostWords, queueSentence, queueWhose, type QueueCourse, type QueueFinding } from "../queue-waits";
 import { newStepCases, newStepSentence, type NewStep } from "../new-steps";
 import { standstillCases, standstillSentence, type Standstill } from "../standstills";
@@ -42,14 +42,16 @@ export function OnPlanTimes({ items, cases, names, busy, onFilterCases }: {
   items: readonly OnPlan[]; cases: LogCases; names: readonly string[]; busy?: boolean;
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
 }) {
-  if (!items.length) return null;
+  // Round LM-C269: those hardly any case is late for stand in the Excel file only.
+  const told = toldPlans(items);
+  if (!told.length) return null;
   return <div className="what-changed queue-waits">
     <h3>Planned and real times</h3>
-    <ul>{items.map((item) => <li key={item.label}><div className="queue-wait">
+    <ul>{told.map((item) => <li key={`${item.label}:${item.step}`}><div className="queue-wait">
       <p>{onPlanSentence(item, names).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
         {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${onPlanCases(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.late, (index) => cases.table.ids[index]), true, onPlanCases(item, names))}>Keep only those {count(item.late.length)}</button>}</p>
     </div></li>)}</ul>
-    <p className="query-intro">Each planned time is held against the step that usually comes nearest to it.</p>
+    <p className="query-intro">{told.some(({ own }) => own) ? "Each step is held against the time planned on its own row, the first time a case comes to it." : "Each planned time is held against the step that usually comes nearest to it."}</p>
   </div>;
 }
 

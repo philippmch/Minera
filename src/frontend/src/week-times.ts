@@ -1033,6 +1033,23 @@ export function weekSentence(item: WeekFinding, names: readonly string[], shown:
 }
 
 /**
+ * Round LM-C269: the lines of a list of them. That three steps wait longer after a weekend is one thing, that nobody goes on with them then,
+ * and was told three times: "What is done at the weekend waits longer for the step after it: from “Welding” to “NDT inspection” …".
+ */
+export function weekLines(items: readonly WeekFinding[], names: readonly string[], shown: (seconds: number) => string): ComparisonText[][] {
+  type Plain = WeekFinding & { kind: "wait" };
+  const plainWait = (item: WeekFinding): item is Plain => item.kind === "wait" && !item.by && !item.where && !item.sent && item.median[0] > item.median[1], then = (item: WeekFinding) => `${windowWords(item.window)}\u0000${item.dayHours}`;
+  const together = (item: WeekFinding) => plainWait(item) ? items.filter((other): other is Plain => plainWait(other) && then(other) === then(item)) : [];
+  return items.flatMap((item) => {
+    const all = together(item);
+    if (all.length < 2) return [weekSentence(item, names, shown)];
+    if (all[0] !== item) return [];
+    const { dayHours } = item, duration = dayHours === undefined ? shown : (seconds: number) => workingDuration(seconds, dayHours);
+    return [["What is done ", { b: windowWords(item.window) }, " waits longer for the step after it: ", ...all.flatMap(({ from, to, median: [long, short] }, at): ComparisonText[] => [`${at ? at === all.length - 1 ? " and " : ", " : ""}from “${names[from]}” to “${names[to]}” ${at ? "" : "typically "}`, { b: duration(long) }, ` instead of ${duration(short)}`]), "."]];
+  });
+}
+
+/**
  * Round LM-C156: the hours or days at which the one who keeps a step waiting (or takes longer for it) does so, where that one is
  * about as quick as the others at any other time: "Dr Blanc takes 1.9 hours, the others 1.2" was said of evenings of 9 hours.
  */

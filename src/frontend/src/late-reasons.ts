@@ -33,7 +33,7 @@ function* onlyWaited({ table: { offsets, steps, ends, starts, ids }, running, me
     let came = after === undefined, since = late.from === null ? ends[offsets[index]] : NaN, waited = NaN, does = false;
     for (let at = offsets[index]; at < offsets[index + 1]; at++) {
       if (steps[at] === after) came = true;
-      if (steps[at] === late.to && Number.isNaN(waited)) waited = measure(since, starts && starts[at] <= ends[at] ? starts[at] : ends[at]);
+      if (steps[at] === late.to && Number.isNaN(waited)) waited = late.itself ? starts && starts[at] <= ends[at] ? measure(starts[at], ends[at]) : NaN : measure(since, starts && starts[at] <= ends[at] ? starts[at] : ends[at]);
       if (steps[at] === late.from && Number.isNaN(since)) since = ends[at];
       if (came && steps[at] === step) does = true;
     }

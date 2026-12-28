@@ -1027,9 +1027,11 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if (tried.has(asked)) continue;
       tried.add(asked);
     }
-    const at = a.at ?? b.at, side = sidesOf(a, own, b, other);
+    const at = a.at ?? b.at;
+    let side = sidesOf(a, own, b, other);
     // Both: 0; the first alone: 1; the second alone: 2; neither: 3.
-    const causes = [own.cause, other.cause] as const, kinds = a.number || b.number ? asKinds.filter((kind) => kind !== a && kind !== b) : [];
+    let causes: readonly [Cause, Cause] = [own.cause, other.cause];
+    const kinds = a.number || b.number ? asKinds.filter((kind) => kind !== a && kind !== b) : [];
     // Round LM-C263: values side by side are told together only where each of them is so by itself, beside those of the other thing without them.
     if (([[a, own], [b, other]] as const).some(([facet, range]) => facet.counted && range.from !== range.to && !eachAlike(facet, range, side, step === undefined ? (index) => ways[way!].waits[index] : ((does) => (index: number) => over[index] ? does[index] : NaN)(going(step, undefined)), step === undefined))) continue;
     if (step !== undefined) {
@@ -1038,7 +1040,8 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       const timed = a.moment ? a : b.moment ? b : null;
       if (timed && steps[step] !== timed.step && [0, 1, 2].some((place) => cameBefore(read, step, timed.at!, side, place))) continue;
       const does = going(step, at), over = only === undefined ? read.over : overAt(only), count = (which: (index: number) => boolean) => { const cases = [0, 0, 0, 0], held = [0, 0, 0, 0]; for (let index = 0; index < size; index++) if (side[index] >= 0 && over[index] && which(index)) { cases[side[index]]++; held[side[index]] += does[index]; } return { cases, held }; };
-      const { cases, held } = countSides(side, over, does), shares = held.map((value, place) => value / cases[place]);
+      let { cases, held } = countSides(side, over, does);
+      const shares = held.map((value, place) => value / cases[place]);
       // Round LM-C185: who comes to the step at all is told of the one it comes after.
       const before = only === undefined ? gateOf[step] ?? (again[step] ? undefined : (yield* gatesOf())[step].find((gate) => !again[gate])) : undefined, there = before === undefined ? undefined : countSides(side, overAt(before), does);
       if (there && (Math.min(...there.cases) >= FEWEST_BOTH ? !apartThere(there) : onlyComesTo(there.cases, cases))) continue;
@@ -1084,7 +1087,8 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
         const [gate] = only !== undefined ? [] : (yield* gatesOf())[step];
         if (gate !== undefined) { const came = goThrough(read, gate), there = count((index) => came[index] === 1); if (there.cases[0] >= FEWEST && numbers.some((facet) => furtherAlone(facet, (index) => asked(index) && came[index] === 1, does, there.held[0] / there.cases[0], more))) continue; }
       }
-      const came = only === undefined ? undefined : casesThrough(table, steps[only]);
+      const came = only === undefined ? undefined : casesThrough(table, steps[only]), all = withLikeValues([a, b], causes, side, over, does);
+      if (all) ({ causes, side, cases, held } = all);
       told.push({ causes, ids: idsOf((index) => side[index] === 0 && (!came || came[index] === 1), size), comes: { step: steps[step], ...(only === undefined ? {} : { after: steps[only] }), ...((a.at ? a : b).step === steps[step] ? { again: true as const } : { twin: firstTwin(table, steps[step]), ...lastThere(table, steps[step]) }), cases: cases[0], held: held[0], others: cases[1] + cases[2] + cases[3], othersHeld: held[1] + held[2] + held[3], alone: [{ cases: cases[1], held: held[1] }, { cases: cases[2], held: held[2] }] } });
     } else {
       // Round LM-C180: "Cases with nights of 2 or more and total_price of 220 or more wait 2.8 days from “Check-in” to “Check-out”": they booked them.
@@ -1114,6 +1118,47 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
   }
   return withValuesJoined(told, sides, ({ comes }, side) => countSides(side, comes!.after === undefined ? over : overAt(steps.indexOf(comes!.after)), going(steps.indexOf(comes!.step), undefined)),
     ({ waits }, side, causes) => { const way = ways.findIndex(({ from, to }) => from === waits!.from && to === waits!.to), times = timesTold(way, side, causes); return times.alone!.every(({ median }) => far(times.median, median, longerOf(ways[way]), read.least)) ? times : null; });
+}
+
+/** Values told as one at most, the cases each must have with the other thing, and by how many standard errors it must stand off from the values left out. */
+const MOST_ALIKE = 5, FEWEST_ALIKE = 10, OFF_THE_REST = 2.5;
+/**
+ * Round LM-C269: with all the values of a column that go the same way beside the other thing. Applicants from India with no English test have to
+ * hand in documents in 63%, and so do those from China, Nigeria and the USA: that were a log's first two lines and its fifth, and Nigeria was left
+ * out, as three such pairs are told. The values are parted by whether they lie nearer to those told or to the rest; null where no other goes along.
+ */
+function withLikeValues(facets: readonly [Facet, Facet], causes: readonly [Cause, Cause], side: Int8Array, over: Uint8Array, does: Uint8Array): { causes: [Cause, Cause]; side: Int8Array; cases: number[]; held: number[] } | null {
+  let best: { causes: [Cause, Cause]; side: Int8Array; cases: number[]; held: number[] } | null = null;
+  for (const which of [0, 1]) {
+    const facet = facets[which], cause = causes[which], told = facet.picks.find((pick) => pick.cause === cause);
+    if (!told || told.from !== told.to || cause.kind !== "value" || !cause.sought || !("value" in cause.sought) || cause.sought.or || cause.sought.item || facet.number || facet.counted) continue;
+    // Of each value: the cases with the other thing, and without it.
+    const { of, bins } = facet, cases = [new Float64Array(bins), new Float64Array(bins)], held = [new Float64Array(bins), new Float64Array(bins)], beside = (place: number) => place === 0 || place === 2 - which;
+    for (let index = 0; index < side.length; index++) if (side[index] >= 0 && over[index]) { const without = Number(!beside(side[index])); cases[without][of[index]]++; held[without][of[index]] += does[index]; }
+    const share = (bin: number, without = 0) => held[without][bin] / cases[without][bin], own = share(told.from), known = new Map(facet.picks.flatMap(({ from, to, cause: other }) => from === to && other.kind === "value" && other.sought && "value" in other.sought && !other.sought.item ? [[from, other] as const] : []));
+    const level = (which: (bin: number) => boolean) => { let all = 0, through = 0; for (let bin = 0; bin < bins; bin++) if (which(bin)) { all += cases[0][bin]; through += held[0][bin]; } return { cases: all, share: through / all }; };
+    let group = new Set([told.from]);
+    for (let round = 0; round < bins; round++) {
+      const mine = level((bin) => group.has(bin)), rest = level((bin) => !group.has(bin));
+      if (rest.cases < FEWEST_BOTH) break;
+      const next = new Set([told.from]);
+      for (const bin of known.keys()) {
+        const alike = share(bin), many = cases[0][bin], apart = Math.abs(alike - rest.share);
+        // Beside the other thing as often as those told, and without it far less, as with them.
+        if (many >= FEWEST_ALIKE && Math.abs(alike - mine.share) < apart && apart >= OFF_THE_REST * Math.sqrt(Math.max(0.02, rest.share * (1 - rest.share)) / many) && cases[1][bin] > 0 && wide(alike, share(bin, 1)) && (alike - share(bin, 1)) * (own - share(told.from, 1)) > 0) next.add(bin);
+      }
+      const settled = next.size === group.size && [...next].every((bin) => group.has(bin));
+      group = next;
+      if (settled) break;
+    }
+    if (group.size < 2 || group.size > MOST_ALIKE) continue;
+    const both = Int8Array.from(side, (place, index) => place < 0 ? -1 : (beside(place) ? 0 : 1 + which) + (group.has(of[index]) ? 0 : 2 - which)), counted = countSides(both, over, does), shares = counted.held.map((through, place) => through / counted.cases[place]);
+    if (Math.min(...counted.cases) < FEWEST_BOTH || !together(shares[0], shares[1], shares[2], shares[3]) || best && best.cases[0] >= counted.cases[0]) continue;
+    const values = [...group].sort((x, y) => Number(y === told.from) - Number(x === told.from) || cases[0][y] - cases[0][x]).map((bin) => known.get(bin) as Extract<Cause, { kind: "value" }>), sought = values.map((value) => (value.sought as Extract<Sought, { value: string }>).value);
+    const joined: Cause = { ...cause, words: orWords(values.map(({ words }) => words)), sought: { ...cause.sought, or: sought.slice(1) } };
+    best = { causes: which ? [causes[0], joined] : [joined, causes[1]], side: both, ...counted };
+  }
+  return best;
 }
 
 /** Round LM-C263: whether the cases with each value of a range stand nearer to all with the range than to the others with the same other thing. */
@@ -1175,7 +1220,8 @@ function casesThrough({ offsets, steps }: Pick<LogCases["table"], "offsets" | "s
  * Round LM-C205: and two by which something takes as long: that loading without a lift takes 7.4 hours on floor 5 and 7.5 hours on floor 4 were a log's first two lines.
  */
 function withValuesJoined(told: readonly CombinedCause[], sides: readonly Int8Array[], count: (item: CombinedCause, side: Int8Array) => { cases: number[]; held: number[] }, timed: (item: CombinedCause, side: Int8Array, causes: CombinedCause["causes"]) => CombinedCause["waits"] | null): CombinedCause[] {
-  const out: CombinedCause[] = [], taken = new Set<number>(), same = (a: Cause, b: Cause) => a.kind === "value" && b.kind === "value" && a.key === b.key && a.words === b.words;
+  // Round LM-C269: the thing they share may be any: a value missing, a time of the day, who did a step.
+  const out: CombinedCause[] = [], taken = new Set<number>(), same = (a: Cause, b: Cause) => a.kind === "value" ? b.kind === "value" && a.key === b.key && a.words === b.words : JSON.stringify(a) === JSON.stringify(b);
   told.forEach((item, first) => {
     if (taken.has(first)) return;
     let joined = item, side = sides[first];
@@ -1191,7 +1237,7 @@ function withValuesJoined(told: readonly CombinedCause[], sides: readonly Int8Ar
       // 0: both; 1: the first thing alone; 2: the second alone. Here the thing they share is the first, whichever it was.
       const withShared = (from: Int8Array, place: number, index: number) => from[index] === 0 || from[index] === 1 + place, withValue = (from: Int8Array, place: number, index: number) => from[index] === 0 || from[index] === 2 - place, before = side, beside = sides[next];
       const both = Int8Array.from(before, (_, index) => before[index] < 0 || beside[index] < 0 ? -1 : (withShared(before, own, index) ? 0 : 2) + (withValue(before, own, index) || withValue(beside, at, index) ? 0 : 1));
-      const causes = [shared, { ...value, words: inOrderOfNumbers(`${value.words} or ${more.words}`), sought: { ...value.sought, or: [...(value.sought.or ?? []), more.sought.value] } }] as const, ids = Int32Array.from(new Set([...joined.ids, ...other.ids])).sort();
+      const causes = [shared, { ...value, words: orWords([...orParts(value.words), ...orParts(more.words)]), sought: { ...value.sought, or: [...(value.sought.or ?? []), more.sought.value, ...(more.sought.or ?? [])] } }] as const, ids = Int32Array.from(new Set([...joined.ids, ...other.ids])).sort();
       if (asEnds) {
         const { cases, held } = count(joined, both), shares = held.map((one, place) => one / cases[place]), [mine, theirs] = [joined.comes!, other.comes!].map((comes) => comes.held / comes.cases);
         // Only two that go alike, and by which the cases without either stand as far off as before.
@@ -1209,11 +1255,13 @@ function withValuesJoined(told: readonly CombinedCause[], sides: readonly Int8Ar
   });
   return out;
 }
-/** "“5” or “4”" as "“4” or “5”"; what are no numbers as they come. */
-const inOrderOfNumbers = (words: string): string => {
-  const parts = words.split(" or ").map((part) => ({ part, number: Number(part.replace(/[“”]/gu, "").trim() || NaN) }));
-  return parts.some(({ number }) => Number.isNaN(number)) ? words : parts.sort((a, b) => a.number - b.number).map(({ part }) => part).join(" or ");
+/** "“A”, “B” or “C”"; numbers from the smallest up. */
+const orWords = (parts: readonly string[]): string => {
+  const numbers = parts.map((part) => Number(part.replace(/[“”]/gu, "").trim() || NaN)), listed = numbers.some(Number.isNaN) ? parts : parts.map((_, at) => at).sort((a, b) => numbers[a] - numbers[b]).map((at) => parts[at]);
+  return listed.length > 1 ? `${listed.slice(0, -1).join(", ")} or ${listed.at(-1)}` : listed[0];
 };
+/** Each of them again. */
+const orParts = (words: string): string[] => words.split(/ or |(?<=”), (?=“)/u);
 /** By how much two values' shares may differ and be told as one. */
 const ALIKE = 0.1;
 /** And how many times as long the one's times may be as the other's. */
@@ -1334,7 +1382,7 @@ function saysRange({ key, sought }: Cause & { kind: "value" }, label: string): b
   return (up ? /^(of .+ or more|over \S+)$/ : /^(under|up to) \S+$/).test(words) && Math.abs(limit - mine) <= SAME_LIMIT * Math.abs(mine);
 }
 /** Whether a cause is the value of this label, or (round LM-C184) one of the values it joins. */
-const saysValue = (cause: Cause, label: string): boolean => cause.kind === "value" && (`${cause.key} ${cause.words}` === label || saysRange(cause, label) || cause.sought !== undefined && "or" in cause.sought && cause.words.split(" or ").some((words) => `${cause.key} ${words}` === label));
+const saysValue = (cause: Cause, label: string): boolean => cause.kind === "value" && (`${cause.key} ${cause.words}` === label || saysRange(cause, label) || cause.sought !== undefined && "or" in cause.sought && orParts(cause.words).some((words) => `${cause.key} ${words}` === label));
 
 /** Whether a finding about one value, one person or one weekday says a part of this one: that the technician's repairs fail their test more often, or those of the model. */
 export const saysPartOf = ({ causes, comes }: CombinedCause, step: number, part: { label: string } | { name: string } | { day: number }): boolean =>

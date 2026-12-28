@@ -738,7 +738,8 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   // Round LM-C171: nor "41% are cases with Hub “York”, 0% of the cases the filters leave out" once some of Hub “Hull” are left out.
   // Round LM-C181: nor "0% of them are cases with no fragile" of the cases with fragile “yes”.
   // Round LM-C195: nor "None of them are cases with no Tags" of the cases kept for Tags holding “damp”.
-  const picked = ({ label, cases, of, none }: KindShare) => keptBy.some((text) => keepsRange(text, label)) || ([0, 1] as const).some((side) => cases[side] === 0 || cases[side] === of[side]) && keptBy.some((text) => text.includes(`${label} “`) || text.includes(`${label} holding “`) || none && text.includes(`no ${label}`));
+  // Round LM-C269: nor "46% of them are cases with Country “India”, 16% of the cases the filters leave out" of the cases kept for Country “India”, “China” or “USA”.
+  const picked = ({ label, value, cases, of, none }: KindShare) => keptBy.some((text) => keepsRange(text, label) || !none && text.includes(`${label} “`) && text.includes(`“${value}”`)) || ([0, 1] as const).some((side) => cases[side] === 0 || cases[side] === of[side]) && keptBy.some((text) => text.includes(`${label} “`) || text.includes(`${label} holding “`) || none && text.includes(`no ${label}`));
   for (const kind of [...compared.kinds].sort((x, y) => Number(gapOfKind(y) > 0) - Number(gapOfKind(x) > 0))) {
     const { cases, of } = kind;
     // Round LM-C252: "100% of them are cases with no vendor, 84% of the others" is that none of them waits for one.

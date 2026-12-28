@@ -14,6 +14,10 @@
 //
 // Round OZ: what a customer thought of it is given after the last step wherever it stands. In a table with a row for each order the
 // "review_score" is on all of its steps, and "Cases with review score under 3 take longer" was what the shop read of its late parcels.
+//
+// Round LM-C269: and how long a step itself took, where the log has its start: of the callers who are in the queue for more than four
+// minutes 41% hang up, of the others 5%. Only of a step that is a wait: work that takes long is mostly more work, and large print jobs go on
+// to the finisher for their size.
 import { NO_VALUE, type CaseColumn } from "./case-columns";
 import { RUNNING, type TargetUnit } from "./case-target";
 import { errorsAmong } from "./chance";
@@ -29,13 +33,14 @@ import type { SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
 import { quantile, type Measure } from "./timing-overview";
 import { ascending } from "./sorted";
+import { waitSteps } from "./waiting-steps";
 import { Counts, Paths } from "./step-counts";
 
 /** A time as people set one, and as a target is typed. */
 export interface RoundTime { seconds: number; words: string; amount: string; unit: TargetUnit; }
 
-/** Of the cases that come to `to` more than `cut` after `from` (null: after their start), how many go through `then` later on, and of the others. */
-export interface LateOutcome { from: number | null; to: number; then: number; /** The step before `then` that the same cases go through. */ twin?: number; cut: RoundTime; late: { cases: number; held: number }; soon: { cases: number; held: number }; /** The late cases, by their places in the log. */ ids: Int32Array; /** Round LM-C189: not that they go on to `then`, but what the column says there; counted are the cases it says something of. */ value?: { label: string; words: string }; }
+/** Of the cases that come to `to` more than `cut` after `from` (null: after their start), how many go through `then` later on, and of the others. `itself`: `to`, which is a wait, took longer than that. */
+export interface LateOutcome { from: number | null; to: number; itself?: true; then: number; /** The step before `then` that the same cases go through. */ twin?: number; cut: RoundTime; late: { cases: number; held: number }; soon: { cases: number; held: number }; /** The late cases, by their places in the log. */ ids: Int32Array; /** Round LM-C189: not that they go on to `then`, but what the column says there; counted are the cases it says something of. */ value?: { label: string; words: string }; }
 
 /** Steps looked at at most, and steps before each; findings told. */
 const MOST_STEPS = 40, BEFORE = 3, TOLD = 3;
@@ -70,7 +75,7 @@ export function roundTimes(dayHours: number | null): RoundTime[] {
 const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
 
 /** The cases that come to a step, in order, and how long each took to it. */
-interface Way { from: number | null; to: number; cases: Int32Array; seconds: Float64Array; }
+interface Way { from: number | null; to: number; itself?: true; cases: Int32Array; seconds: Float64Array; }
 /** What a column given at the end says: each case's place among the values, and which of these are meant (`flip`: the other ones, and what they are called). */
 interface Said { column: CaseColumn; words: string; is: Uint8Array; flip?: string; }
 interface Found { way: Way; cut: RoundTime; then: number; said?: Said; late: { cases: number; held: number }; soon: { cases: number; held: number }; weight: number; }
@@ -156,7 +161,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
     if (yield* onSameCases(item, kinds)) told.push(item);
     yield;
   }
-  return told.map(({ way, cut, then, late, soon, said }) => ({ from: way.from, to: way.to, then, ...(said ? { value: { label: said.column.label, words: said.words } } : twinOf(then, way.to)), cut, late, soon, ids: way.cases.filter((_, at) => way.seconds[at] > cut.seconds) }));
+  return told.map(({ way, cut, then, late, soon, said }) => ({ from: way.from, to: way.to, ...(way.itself ? { itself: true as const } : {}), then, ...(said ? { value: { label: said.column.label, words: said.words } } : twinOf(then, way.to)), cut, late, soon, ids: way.cases.filter((_, at) => way.seconds[at] > cut.seconds) }));
 
   /** The columns cases get a value in with their last step, the values looked at in each, and that step; `after`: given once that was done too. */
   function* givenAtTheEnd(): Slices<{ step: number; after: boolean; column: CaseColumn; values: Said[] }[]> {
@@ -186,7 +191,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
     if (step === way.to && !after) return;
     const kept = numbersOf(Int32Array, way.cases, (_, at) => at).filter((at) => column.of[way.cases[at]] !== NO_VALUE);
     if (kept.length < 2 * FEWEST) return;
-    const own: Way = { from: way.from, to: way.to, cases: kept.map((at) => way.cases[at]), seconds: Float64Array.from(kept, (at) => way.seconds[at]) }, sorted = ascending(own.seconds), low = quantile(sorted, SIDE), high = quantile(sorted, 1 - LATE_SIDE), cuts = times.filter(({ seconds }) => seconds >= low && seconds < high);
+    const own: Way = { from: way.from, to: way.to, ...(way.itself ? { itself: true as const } : {}), cases: kept.map((at) => way.cases[at]), seconds: Float64Array.from(kept, (at) => way.seconds[at]) }, sorted = ascending(own.seconds), low = quantile(sorted, SIDE), high = quantile(sorted, 1 - LATE_SIDE), cuts = times.filter(({ seconds }) => seconds >= low && seconds < high);
     yield;
     for (const said of values) {
       let best: Found | null = null, total = 0;
@@ -230,19 +235,21 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
   }
 
   function* waysTo(to: number, from: readonly number[]): Slices<Way[]> {
-    const lists = [null, ...from].map((step) => ({ from: step, cases: placeList(), seconds: numberList(), first: 0 }));
+    const lists = [null, ...from].map((step) => ({ from: step, cases: placeList(), seconds: numberList(), first: 0 })), itself = { cases: placeList(), seconds: numberList() };
     yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) {
       if (!asked(index)) continue;
       let at = offsets[index];
       while (at < offsets[index + 1] && steps[at] !== to) at++;
-      if (at === offsets[index + 1] || at === offsets[index]) continue;
+      if (at === offsets[index + 1]) continue;
+      if (starts && waitSteps(names)?.[to] && starts[at] <= ends[at]) { itself.cases.push(index); itself.seconds.push(measure(starts[at], ends[at])); }
+      if (at === offsets[index]) continue;
       const came = moment(at), began = moment(offsets[index]);
       if (came >= began) { lists[0].cases.push(index); lists[0].seconds.push(measure(began, came)); }
       const own = lists.find((list) => list.from === steps[at - 1]);
       if (own && came >= ends[at - 1]) { own.cases.push(index); own.seconds.push(measure(ends[at - 1], came)); if (at - 1 === offsets[index]) own.first++; }
     } });
     // The step every case starts with is the start.
-    return lists.filter((list) => list.from === null || list.first < 0.9 * list.cases.length).map((list) => ({ from: list.from, to, cases: list.cases.all(), seconds: list.seconds.all() }));
+    return lists.filter((list) => list.from === null || list.first < 0.9 * list.cases.length).map((list): Way => ({ from: list.from, to, cases: list.cases.all(), seconds: list.seconds.all() })).concat({ from: null, to, itself: true, cases: itself.cases.all(), seconds: itself.seconds.all() });
   }
 
   /** Whether the late cases still go on otherwise than the quick ones of the same kind, whatever tells these apart. */
@@ -306,15 +313,15 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
 }
 
 /** The cases of a finding, as a filter names them. */
-export const lateCasesWords = ({ from, to, cut }: Pick<LateOutcome, "from" | "to" | "cut">, names: readonly string[]): string =>
+export const lateCasesWords = ({ from, to, itself, cut }: Pick<LateOutcome, "from" | "to" | "itself" | "cut">, names: readonly string[]): string => itself ? `cases in which “${names[to]}” takes more than ${cut.words}` :
   `cases that come to “${names[to]}” more than ${cut.words} after ${from === null ? "their start" : `“${names[from]}”`}`;
 
 /** What the late cases do, or have, more often: "“Offer declined”", "score under 3". */
 export const lateOutcomeWords = ({ then, value }: Pick<LateOutcome, "then" | "value">, names: readonly string[]): string => value ? `${value.label} ${value.words}` : names[then];
 
 /** "When “Offer sent” comes more than 45 days after the start, 42% of the cases go on to “Offer declined”, otherwise 15%." */
-export function lateOutcomeSentence({ from, to, then, twin, cut, late, soon, value }: Omit<LateOutcome, "ids">, names: readonly string[]): ComparisonText[] {
-  const rest = soon.held ? shareText(soon.held, soon.cases) : "none", begin: ComparisonText[] = [`When “${names[to]}” comes `, { b: `more than ${cut.words} after ${from === null ? "the start" : `“${names[from]}”`}` }];
+export function lateOutcomeSentence({ from, to, itself, then, twin, cut, late, soon, value }: Omit<LateOutcome, "ids">, names: readonly string[]): ComparisonText[] {
+  const rest = soon.held ? shareText(soon.held, soon.cases) : "none", begin: ComparisonText[] = itself ? [`When “${names[to]}” takes `, { b: `more than ${cut.words}` }] : [`When “${names[to]}” comes `, { b: `more than ${cut.words} after ${from === null ? "the start" : `“${names[from]}”`}` }];
   // Round LM-C189: "“score” is under 3 in 70% of the cases that have one, otherwise in 6%."
   if (value) return [...begin, `, “${value.label}” is `, { b: value.words }, ` in ${shareText(late.held, late.cases)} of the cases that have one, otherwise in ${rest}.`];
   return [...begin, `, ${shareText(late.held, late.cases)} of the cases go on to `, { b: twinWords(names, then, twin) }, `, otherwise ${rest}.`];
@@ -323,5 +330,5 @@ export function lateOutcomeSentence({ from, to, then, twin, cut, late, soon, val
 export const lateOutcomeTable = (items: readonly LateOutcome[], names: readonly string[]): SheetTable => ({
   name: "What long waits lead to",
   columns: [{ header: "Step" }, { header: "After" }, { header: "More than" }, { header: "Go on to" }, { header: "Cases later than that", kind: "count" }, { header: "Of them go on to it", kind: "count" }, { header: "Share", kind: "percent" }, { header: "Other cases", kind: "count" }, { header: "Of them go on to it", kind: "count" }, { header: "Share", kind: "percent" }],
-  rows: items.map(({ from, to, then, value, cut, late, soon }) => [names[to], from === null ? "the start" : names[from], cut.words, lateOutcomeWords({ then, value }, names), late.cases, late.held, late.held / late.cases, soon.cases, soon.held, soon.held / soon.cases]),
+  rows: items.map(({ from, to, itself, then, value, cut, late, soon }) => [names[to], itself ? "its own start" : from === null ? "the start" : names[from], cut.words, lateOutcomeWords({ then, value }, names), late.cases, late.held, late.held / late.cases, soon.cases, soon.held, soon.held / soon.cases]),
 });

@@ -16,6 +16,7 @@ import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
+import { saysStepLength } from "./step-lengths";
 import { cutShort, givesOpinion, saysDelay, saysInTime, saysOutcome } from "./case-columns";
 import { paidForSteps } from "./paid-for";
 import { calendarSeconds } from "./calendar-seconds";
@@ -1210,6 +1211,7 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   // Round LM-C175: nor does the step before, as a change's "Status From" has it: that cases with "Waiting for material" there on "In progress"
   // take longer is that they went through it.
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.numeric && !entry.dates && !entry.list && entry.values.length > 1 && saysStepBefore(traces, entry.key)) entry.restates = "step";
+  for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.numeric && !entry.dates && !entry.list && saysStepLength(traces, entry.key)) entry.restates = "duration";
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.dates && !entry.list && namesCases(traces, entry.key)) entry.restates = "case";
   // Round LM-C221: nor is the number an item has on its order: "15% of the cases with Position “00010” …" is told of every order's first item.
   if (result.some((entry) => entry.level === "event" && !entry.perCase && !entry.restates && !entry.dates)) {
