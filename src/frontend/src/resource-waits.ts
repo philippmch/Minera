@@ -242,7 +242,8 @@ const shared = sharedSlices<ResourceWaits | null>();
 export const resourceWaitSlices = (cases: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: readonly string[] = [], systems: readonly string[] = [], wanted?: HelpWanted): Slices<ResourceWaits | null> =>
   shared(cases.table, [measure, cases.running, [...apart].sort().join("\n"), [...systems].sort().join("\n")], () => {
     const own = () => waitsOf(cases, measure, new Set(apart), new Set(systems));
-    return wanted && !apart.length && !systems.length ? helped("hands", wanted, own) : own();
+    // Round PD: by a helper also where some of them are no staff.
+    return wanted ? helped("hands", { ...wanted, who: apart.length || systems.length ? { apart: [...apart].sort(), systems: [...systems].sort() } : null }, own) : own();
   });
 
 /** How much larger somebody's jobs must be to be told of, and of how many people it is told. */

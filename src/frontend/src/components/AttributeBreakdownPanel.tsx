@@ -11,7 +11,7 @@ import {
 } from "../attribute-breakdown";
 import { NO_VALUE_GROUP } from "../case-groups";
 import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, withoutWaitParts, type CombinedCause } from "../combined-causes";
-import { tooManySteps } from "../finding-help";
+import { tooManySteps, type WhoElse } from "../finding-help";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, saidSlices, reachByValueSlices } from "../log-findings";
 import { amountPerQuantity, numberLine, numberStandOutTable } from "../numbers-by-value";
 import { sameWords } from "../step-pace";
@@ -93,7 +93,9 @@ const NO_ACTIVITIES: readonly string[] = [];
  * Round LM-C15: the Event log's other columns by value (cases, share, events,
  * typical duration), each value keeping or leaving out its cases in a click.
  */
-export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, onFilter, busy = false, fileBase, filtered = false, part = filtered, filterWords, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime, onCompare, logSpan, renames, onFilterSteps }: {
+export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, onFilter, busy = false, fileBase, filtered = false, part = filtered, filterWords, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime, onCompare, logSpan, renames, onFilterSteps, who }: {
+  /** Round PD: who of the log's resources is no member of the staff, for its helper threads. */
+  who?: WhoElse | null;
   /** Round LM-C241: only the steps with a value left out or kept, not whole cases. */
   onFilterSteps?: OnFilterSteps;
   /** Round LM-C168: the values and resources named anew, for the shares of the whole log beside a filtered one. */
@@ -141,7 +143,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C94: what the cases are worth, added up for each value.
   const amounts = useSliced(() => amountsOfLogSlices(traces, activities), [traces, activities], small, "next"), amount = useChosenAmount(amounts), worths = amount?.values ?? null;
   // Round NH: a big log's helper threads begin with what is found out below while its amounts are read.
-  useAskAhead(true, { traces, activities, logSpan, measure });
+  useAskAhead(true, { traces, activities, logSpan, measure, who });
   const counted = useSliced(function* () { return amounts && (yield* attributeBreakdownSlices(traces, { measure, lists, amounts: worths })); }, [traces, measure, lists, amounts, worths], small, "next");
   const worth = useMemo(() => worths && amountFigures(worths), [worths]);
   const wholeAmounts = filtered ? wholeFlatCases(wholeId)?.amounts : undefined;

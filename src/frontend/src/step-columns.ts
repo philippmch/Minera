@@ -22,6 +22,8 @@ const MOST_STEPS = 600_000, MOST_ASKED = 5_000_000, MOST_COLUMNS = 6;
 
 /** The rows a table was read from, for as long as the log is held: a table is kept longer, for the cases a filter leaves out. */
 const rowsOf = new WeakMap<Int32Array, WeakRef<readonly Trace[]>>();
+/** The cases a table was read from, while anything holds them. */
+export const casesOfTable = ({ steps }: Pick<FlatCases, "steps">): readonly Trace[] | undefined => rowsOf.get(steps)?.deref();
 export function rememberRows({ steps }: Pick<FlatCases, "steps">, traces: readonly Trace[]): void { rowsOf.set(steps, new WeakRef(traces)); }
 
 const columnsRead = sharedSlices<StepColumn[]>();

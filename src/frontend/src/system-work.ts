@@ -15,6 +15,7 @@ import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
 import { HANDS, type CaseGroup, type Grouping } from "./case-groups";
 import { errorsAmong } from "./chance";
 import type { ComparisonText, GroupName } from "./compare";
+import type { WhoElse } from "./finding-help";
 import type { FlatCases } from "./flat-cases";
 import { changePoint } from "./group-overview";
 import { leastGap } from "./least-gap";
@@ -153,6 +154,12 @@ export function perhapsOutside(waits: ResourceWaits, resources: readonly string[
 export const systemsAmong = (names: readonly string[], marks: SystemMarks): string[] => names.filter((name) => doerOf(name, marks) === "system");
 /** Round LM-C113: and those outside. */
 export const outsideAmong = (names: readonly string[], marks: SystemMarks): string[] => names.filter((name) => doerOf(name, marks) === OUTSIDE);
+
+/** Round PD: both, as whom the cases wait for is told by them (resource-waits.ts); null where all are staff. */
+export function whoElse(names: readonly string[], marks: SystemMarks): WhoElse | null {
+  const systems = systemsAmong(names, marks).map(plainName).sort(), apart = [...systems, ...outsideAmong(names, marks).map(plainName)].sort();
+  return apart.length ? { apart, systems } : null;
+}
 
 /** Of one step: how often a system, a person, someone outside and nobody named did it, and the finished cases in which people did no other. */
 export interface StepHands { step: number; system: number; people: number; outside: number; nobody: number; only: number; }

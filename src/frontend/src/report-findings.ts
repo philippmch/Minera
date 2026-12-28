@@ -56,7 +56,7 @@ import { activityTable, caseDurationTableSlices, pathTable, resourceTable, stepD
 import { caseDurationWithStartSlices, caseSteps, stepTimingSlices } from "./step-durations";
 import { stepSpansSlices, stepSpansTable } from "./step-spans";
 import { stepStaySlices, stepStayTable } from "./step-stays";
-import { aloneChangeSlices, outsideAmong, plainName, systemsAmong, systemWorkSlices, systemWorkTable, type SystemMarks } from "./system-work";
+import { aloneChangeSlices, outsideAmong, plainName, systemsAmong, systemWorkSlices, whoElse, systemWorkTable, type SystemMarks } from "./system-work";
 import { calendarSeconds, caseDurationSlices, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaitSlices, waitingSteps, workingBuckets, workingWords, type Measure } from "./timing-overview";
 import { END, START, type MineraExport, type Trace } from "./types";
 import { pathWaitSlices, workingSchedule, type WorkingNow, type WorkingSchedule } from "./working-hours";
@@ -186,17 +186,20 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const activities = data.activities.map((activity) => activity.name);
   const { clock, dateOnly, schedule, measure, duration, source, fromStarts, summary, durations, buckets, bucketsPicture: durationsPicture } = yield* reportDurationSlices(request);
   yield;
-  // Round NF: what a section needs is worked out together, the quick ones first, and told once it is complete.
-  const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
-  const answerSteps = (yield* askedAfterOf(cases.table))?.asked.map((step) => activities[step]);
+  const asked = { traces, activities, logSpan: request.logSpan, measure: schedule?.measure, who: whoElse((data.resources?.resources ?? []).map(({ name }) => name), request.systemMarks ?? {}) };
+  // Round NH: helper threads begin with the differences now, if there are any; the page then does the rest first. Round PD: from the start, as they work out the cases' ends for it too.
+  const byHelpers = askAhead(asked);
+  // Round NF: what a section needs is worked out together, the quick ones first, and told once it is complete. Round PD: what needs no more than the table before anything that waits for the cases' ends.
+  const table = yield* casesOfLogSlices(traces, activities);
+  const answerSteps = (yield* askedAfterOf(table))?.asked.map((step) => activities[step]);
   const { waits, answers, stepDurations } = yield* longestSlices(request, source, schedule !== null, measure, answerSteps);
   const stays = source ? null : yield* stepStaySlices(activities, traces, measure, ROWS, answerSteps);
   yield;
-  const amount = chosenAmount(cases.table.amounts), figures = amount && amountFigures(amount.values);
+  const amount = chosenAmount(table.amounts), figures = amount && amountFigures(amount.values);
   const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
   const all = allOf ? amountFigures(amountValues(allOf, amount!)) : null;
-  const tied = yield* tiedUpSlices(cases.table, amount), spans = yield* stepSpansSlices(cases.table, measure);
-  const plan = amount && cases.table.amounts ? againstPlan(cases.table.amounts, amount) : null;
+  const tied = yield* tiedUpSlices(table, amount), spans = yield* stepSpansSlices(table, measure);
+  const plan = amount && table.amounts ? againstPlan(table.amounts, amount) : null;
   const far = yield* farDateSlices(traces), work = yield* workOverTimeSlices(traces, undefined, clock, far?.within);
   const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
   const workNote: ReportText[] | null = work && work.buckets.length > 1 ? [
@@ -207,7 +210,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
     data, clock, dateOnly, duration, fromStarts, summary, buckets, bucketsPicture: durationsPicture, map: null, mapNote: null, filters: [], allCases: request.allCases ?? null,
     workingHours: schedule ? workingHoursWords(request.working) : null, span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far,
     repeats: null, stepDurations, stays, waits, answers, spans, tied, worth, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, work, workNote,
-    ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(cases.table.amounts!, amount), plan, share: amountPerQuantity(cases.table.amounts, amount), ...(plan?.far.cases.length ? { furthest: { id: cases.table.ids[plan.far.cases[0]], ...caseAgainstPlan(cases.table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
+    ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(table.amounts!, amount), plan, share: amountPerQuantity(table.amounts, amount), ...(plan?.far.cases.length ? { furthest: { id: table.ids[plan.far.cases[0]], ...caseAgainstPlan(table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
     workPictures: work && work.buckets.length > 1 ? [
       { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
       { title: "Cases in progress", picture: workPicture(work, "open", `Cases in progress per ${work.period}`) },
@@ -222,11 +225,10 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
     ? repeatedSteps(traces.map((trace) => ({ steps: caseSteps(trace, source).map((step) => step.activity), cases: 1 })), activities)
     : repeatedSteps(data.variants.map((variant) => ({ steps: variant.activities, cases: variant.count })), activities);
   yield;
-  const repeats = again && { ...again, ...(source?.kind === "lifecycle" ? { twoRows: true as const } : {}), by: yield* repeatsBySlices(cases.table, again.step) };
+  const repeats = again && { ...again, ...(source?.kind === "lifecycle" ? { twoRows: true as const } : {}), by: yield* repeatsBySlices(table, again.step) };
+  const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
   const endings = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure), reached = request.stoppedFiltered ? null : reachedEnd(durations, buckets, endings);
-  const asked = { traces, activities, logSpan: request.logSpan, measure: schedule?.measure };
-  // Round NH: helper threads begin with the differences now, if there are any; the page then does the rest first.
-  const byHelpers = askAhead(asked), breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
+  const breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
   const others = () => restSlices(request, { cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly });
   // Round NK: they see to whom the cases wait for as well, which the page then need not do between the two.
   const byPeople = peopleFindings(request, cases, measure, asked);

@@ -64,7 +64,8 @@ const SAME = 0.6;
 
 const weekday = (day: number) => ((day + 3) % 7 + 7) % 7;
 
-const everyOf = sharedSlices<Found[]>(), standstillsOf = sharedSlices<Standstill[]>();
+/** `sinceOf`: round PD: asked for the running cases and again for the cases' ends. */
+const everyOf = sharedSlices<Found[]>(), sinceOf = sharedSlices<Found[]>(), standstillsOf = sharedSlices<Standstill[]>();
 export const standstillSlices = ({ table }: Pick<LogCases, "table">, clock: LogClock, measure: SpanMeasure): Slices<Standstill[]> => standstillsOf(table, [clock, measure], () => toldSlices(table, clock, measure));
 
 function* toldSlices(table: LogCases["table"], clock: LogClock, measure: SpanMeasure): Slices<Standstill[]> { return mostOf(yield* everyOf(table, [clock, measure], () => foundSlices(table, clock, measure))); }
@@ -109,7 +110,7 @@ export function* stalledCaseSlices(table: LogCases["table"], stopped: readonly {
   yield* inChunks(offsets.length - 1, (from, to) => { for (let index = from; index < to; index++) for (let event = offsets[index]; event + 1 < offsets[index + 1]; event++) { const own = lists[steps[event]]; if (own) own[steps[event + 1]]++; } });
   // Round LM-C252: also where only the cases of one kind go.
   const asked = new Set(Array.from(next.values(), (counts) => { const all = counts.reduce((sum, count) => sum + count, 0); return Array.from(counts.keys()).filter((step) => counts[step] > 0 && counts[step] >= SOME_GO_THERE * all); }).flat());
-  const waiting = new Set((yield* foundSlices(table, UTC_CLOCK, calendarSeconds, asked)).flatMap(({ ids }) => [...ids]));
+  const waiting = new Set((yield* sinceOf(table, [[...asked].sort((a, b) => a - b).join()], () => foundSlices(table, UTC_CLOCK, calendarSeconds, asked))).flatMap(({ ids }) => [...ids]));
   return stopped.flatMap(({ index }) => waiting.has(index) ? [index] : []);
 }
 

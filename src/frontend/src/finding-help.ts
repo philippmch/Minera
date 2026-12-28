@@ -14,8 +14,8 @@ import { shownEndMarks } from "./end-marks";
 import { shownTimeColumns, type TimeColumns } from "./time-columns";
 import type { ColumnCount } from "./event-codes";
 import { calendarSeconds } from "./calendar-seconds";
-import { inSlices, neededNow, type Slices } from "./slices";
-import { endingsToSend, tableToSend, type SentEndings, type SentTable } from "./sent-table";
+import { expected, inSlices, neededNow, wholly, type Slices } from "./slices";
+import { tableToSend, takeEndings, type SentEndings, type SentTable } from "./sent-table";
 import type { HelperThread } from "./table-work";
 import type { Measure } from "./timing-overview";
 import type { Trace } from "./types";
@@ -24,8 +24,8 @@ import { measuredBy, workingHours, workingSchedule, type WorkingNow } from "./wo
 /** What the notices above the Event log look for (each notice's own function): it depends on the cases alone. */
 export type CasesJob = "snapshots" | "repeats" | "looks" | "unordered" | "bursts" | "rounds";
 /** Findings a helper can work out (`cases`: nothing yet, but what the others begin with); each with what it says in log-findings.ts, week-times.ts, late-outcomes.ts, skipped-steps.ts, resource-work.ts and resource-waits.ts. */
-/** Round OV: "columns1" and "columns2" are the halves of "columns". */
-export type FindingJob = "cases" | "columns" | "columns1" | "columns2" | "longer" | "through" | "waits" | "outcomes" | "said" | "combined" | "numbers" | "steps" | "week" | "late" | "skipped" | "queues" | "growing" | "people" | "hands" | "changes" | CasesJob;
+/** Round OV: "columns1" and "columns2" are the halves of "columns". Round PD: "ends" is no finding, but which cases still run or stopped early, which nearly all others and the page begin with. */
+export type FindingJob = "cases" | "ends" | "columns" | "columns1" | "columns2" | "longer" | "through" | "waits" | "outcomes" | "said" | "combined" | "numbers" | "steps" | "week" | "late" | "skipped" | "queues" | "growing" | "people" | "hands" | "changes" | CasesJob;
 
 /** What a finding depends on besides the cases, as it can be sent. */
 export interface FindingSettings {
@@ -39,7 +39,11 @@ export interface FindingSettings {
   picks: readonly AmountPick[];
   /** Round LM-C235: the reader's own columns that are a time, or told by one: the same for all that is asked of a log read once. */
   timed?: TimeColumns;
+  /** Round PD: who is no member of the staff, for "hands" alone. */
+  who?: WhoElse | null;
 }
+/** Round PD: the systems and those outside among who does the steps, and of them the systems (names in small letters, in order); null where all are staff. Without them a helper found out for whom the cases wait as if all were, and the page did it once more. */
+export interface WhoElse { apart: readonly string[]; systems: readonly string[]; }
 /** The log a helper reads: what GET /api/traces is asked with and checked against. */
 export interface HelpedLog { source_id: string; run_id: string; trace_count: number; event_count: number; names: readonly string[]; /** Round NL: what the server counted of its columns. */ counts?: readonly ColumnCount[]; /** Round LM-C251: what the column of the cases' owners is called (owner-key.ts). */ owner?: string; }
 
@@ -91,7 +95,7 @@ const HALVED = 300_000, HALVES: readonly FindingJob[] = ["columns1", "columns2"]
  * all of them end together: "numbers" was begun last of all, and the page and the other helper waited up to 5 s for it. The first two are lines of "In short" on most logs.
  */
 const LONG_FIRST: readonly FindingJob[] = ["longer", "outcomes", "numbers", "combined", "queues", "week", "steps", "said", "late", "people", "hands", "growing", "through", "skipped"];
-const FIRST: readonly (readonly FindingJob[])[] = [["columns2", "cases", ...BY_CASES, "columns", "columns1", ...LONG_FIRST], ["columns", "columns1", "columns2", "changes", "combined", "waits", ...LONG_FIRST, ...BY_CASES], ["changes", "week", ...LONG_FIRST, ...BY_CASES]];
+const FIRST: readonly (readonly FindingJob[])[] = [["columns2", "ends", "cases", ...BY_CASES, "columns", "columns1", ...LONG_FIRST], ["columns", "columns1", "columns2", "ends", "changes", "combined", "waits", ...LONG_FIRST, ...BY_CASES], ["ends", "changes", "week", ...LONG_FIRST, ...BY_CASES]];
 /**
  * Round OB: what is found whatever is said of the log: with a step marked as an end or other working hours all
  * was found anew, also what cannot come out otherwise. Every finding goes by the steps' names, the log's span, its clock and the amounts picked.
@@ -100,15 +104,19 @@ export const WHATEVER: Partial<Record<FindingJob, readonly ("hours" | "endMarks"
   cases: ["hours", "endMarks"], people: ["hours", "endMarks"], columns: ["endMarks"], columns1: ["endMarks"], columns2: ["endMarks"], waits: ["endMarks"], queues: ["endMarks"], growing: ["endMarks"], numbers: ["endMarks"],
 };
 /** What the answer to a question depends on, as a text; the clock apart. */
-const goesBy = ({ names, logSpan, hours, endMarks, picks }: FindingSettings, job: FindingJob): string =>
-  JSON.stringify([names, logSpan, picks, WHATEVER[job]?.includes("hours") || hours, WHATEVER[job]?.includes("endMarks") || endMarks]);
+const goesBy = ({ names, logSpan, hours, endMarks, picks, who }: FindingSettings, job: FindingJob): string =>
+  JSON.stringify([names, logSpan, job === "ends" || picks, job === "hands" && (who ?? null), WHATEVER[job]?.includes("hours") || hours, WHATEVER[job]?.includes("endMarks") || endMarks]);
 const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);
 /** What begins at once, and what goes by the columns and begins once they are counted. */
-const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "growing", "people", "hands"], AFTER_COLUMNS: readonly FindingJob[] = ["changes", "outcomes", "said", "combined", "longer", "waits", "numbers"];
+const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "growing", "people", "hands", "skipped"], AFTER_COLUMNS: readonly FindingJob[] = ["changes", "outcomes", "said", "combined", "longer", "waits", "numbers"];
 /** Those that go by the columns, or are found sooner with them. */
 const WITH_COLUMNS: readonly FindingJob[] = [...AFTER_COLUMNS, "steps"];
 /** Round PC: those that need no table of the cases, nor which of them still run: a helper does them while the page is at that. */
 const WITHOUT_TABLE: readonly FindingJob[] = ["columns", "columns1", "columns2", ...BY_CASES, "waits", "people"];
+/** Round PD: and what they do while one of them is at the cases' ends. */
+const BEFORE_ENDS: readonly FindingJob[] = [...WITHOUT_TABLE, "ends", "cases"];
+/** How long the page waits to be asked for the ends of a log's cases (ms), which the views that need them do as they appear. */
+const ASKED_WITHIN = 500;
 
 /** The helpers of one log. */
 class Crew {
@@ -137,6 +145,9 @@ class Crew {
   private table: SentTable | null = null;
   private endings = new Map<number, SentEndings>();
   private making = 0;
+  /** Round PD: ends what the page waits for the cases' ends. */
+  private there: (() => void) | null = null;
+  private notAsked: ReturnType<typeof setTimeout> | undefined;
 
   constructor(public log: HelpedLog) {}
 
@@ -170,7 +181,7 @@ class Crew {
 
   /** The number of these settings: helpers are told them once. */
   private settingsOf(are: FindingSettings): number {
-    const key = JSON.stringify([are.names, are.logSpan, are.hours, are.endMarks, are.picks]);
+    const key = JSON.stringify([are.names, are.logSpan, are.hours, are.endMarks, are.picks, are.who ?? null]);
     const place = this.known.findIndex((other) => other.key === key && sameClock(other.are.clock, are.clock));
     return place >= 0 ? place : this.known.push({ key, are, columns: undefined }) - 1;
   }
@@ -232,9 +243,26 @@ class Crew {
     inSlices(work, signal, undefined, "next").then(keep, () => undefined).finally(() => { this.making--; if (this.helpers.length) this.next(); });
   }
   makeTable(traces: readonly Trace[], signal: AbortSignal): void { this.make(tableToSend({ traces, names: this.log.names }), signal, (table) => { this.table = table; }); }
-  private makeEndings(settings: number, traces: readonly Trace[], measure: Measure): void {
-    const { are } = this.known[settings];
-    this.make(endingsToSend({ traces, names: are.names, logSpan: are.logSpan, measure }), undefined, (endings) => { this.endings.set(settings, endings); });
+  /**
+   * Round PD: from now on the page leaves the cases' ends to the helpers, before any view has begun with them. Working them
+   * out was the longest of all the page did for a big log's panels, while a helper had nothing to do but to wait for them.
+   */
+  expectEnds(traces: readonly Trace[]): void { this.there = expected(traces); this.notAsked = setTimeout(() => this.endsThere(), ASKED_WITHIN); }
+  private endsThere(): void { clearTimeout(this.notAsked); this.there?.(); this.there = null; }
+  private askEnds(are: FindingSettings, traces: readonly Trace[], measure: Measure): void {
+    const before = this.there;
+    this.there = expected(traces);
+    clearTimeout(this.notAsked);
+    before?.();
+    const own = this.there, ask = this.ask("ends", are);
+    const over = () => {
+      const endings = ask?.answer?.value as SentEndings | undefined;
+      // A step marked as an end meanwhile: these are not the ends the views ask for now.
+      if (endings && are.endMarks.join("\u0000") === shownEndMarks().join("\u0000")) wholly(takeEndings({ traces, names: are.names, logSpan: are.logSpan, measure }, endings));
+      own();
+      if (this.there === own) this.there = null;
+    };
+    if (ask && !ask.settled) void ask.over.then(over); else over();
   }
 
   private drop(ask: Ask): void {
@@ -284,7 +312,7 @@ class Crew {
   /** Asks for all there is to find; whether anybody finds it. */
   askAll(are: FindingSettings, measure: Measure): boolean {
     const settings = this.settingsOf(are), columns = this.columnsBy(settings);
-    if (this.traces && this.helpers.length && !this.ahead.has(settings) && !this.endings.has(settings)) this.makeEndings(settings, this.traces, measure);
+    if (this.traces && this.helpers.length && !this.ahead.has(settings) && !this.endings.has(this.settingsFor("ends", are))) this.askEnds(are, this.traces, measure);
     this.ahead = new Set([settings]);
     // With other settings than before, what nobody has begun with those is not asked for any more.
     for (const old of this.waiting.filter((other) => other.settings !== this.settingsFor(other.job, are) && other.settings !== columns && !BY_CASES.includes(other.job))) this.drop(old);
@@ -296,7 +324,7 @@ class Crew {
 
   private next(): void {
     this.helpers.forEach((helper, place) => {
-      const open = this.making ? this.waiting.filter(({ job }) => WITHOUT_TABLE.includes(job)) : this.waiting;
+      const jobs = this.making ? WITHOUT_TABLE : this.waiting.some(({ job }) => job === "ends") || this.helpers.some(({ doing }) => doing?.ask.job === "ends") ? BEFORE_ENDS : null, open = jobs ? this.waiting.filter(({ job }) => jobs.includes(job)) : this.waiting;
       if (helper.doing || !open.length) return;
       const ask = FIRST[place].map((job) => open.find((other) => other.job === job)).find((found) => found) ?? open[open.length - 1];
       this.waiting = this.waiting.filter((other) => other !== ask);
@@ -304,9 +332,9 @@ class Crew {
       if (!helper.told.has(ask.settings)) { helper.told.add(ask.settings); helper.thread.postMessage({ settings: ask.settings, are } satisfies HelpAsked); }
       if (columns !== undefined && WITH_COLUMNS.includes(ask.job) && !helper.columns.has(counted)) { helper.columns.add(counted); helper.thread.postMessage({ settings: ask.settings, columns } satisfies HelpAsked); }
       if (!WITHOUT_TABLE.includes(ask.job)) {
-        const endings = this.endings.get(ask.settings);
+        const ends = this.settingsFor("ends", are), endings = this.endings.get(ends);
         if (this.table && !helper.table) { helper.table = true; helper.thread.postMessage({ settings: ask.settings, table: this.table } satisfies HelpAsked); }
-        if (endings && !helper.endings.has(ask.settings)) { helper.endings.add(ask.settings); helper.thread.postMessage({ settings: ask.settings, endings } satisfies HelpAsked); }
+        if (endings && !helper.endings.has(ends)) { helper.endings.add(ends); helper.thread.postMessage({ settings: ask.settings, endings } satisfies HelpAsked); }
       }
       helper.doing = { number, ask };
       helper.thread.postMessage({ ask: number, job: ask.job, settings: ask.settings } satisfies HelpAsked);
@@ -321,6 +349,7 @@ class Crew {
     helper.doing = null;
     this.reading = false;
     if (ask.job === "columns" && answer) { helper.columns.add(ask.settings); this.counted(ask.settings, answer.value); }
+    if (ask.job === "ends" && answer) { helper.endings.add(ask.settings); this.endings.set(ask.settings, answer.value as SentEndings); }
     ask.settle(answer ?? null);
     this.next();
   }
@@ -347,6 +376,7 @@ class Crew {
   /** Ends the helpers; what they have not answered is left to the page. */
   letGo(): void {
     clearTimeout(this.idle);
+    this.endsThere();
     const ended = this.helpers, left = [...this.waiting, ...ended.flatMap(({ doing }) => doing ? [doing.ask] : [])];
     this.helpers = [];
     this.handing = false;
@@ -389,6 +419,7 @@ export function helpersFor(traces: readonly Trace[], log: HelpedLog, clock: LogC
   // What every view of the cases begins with, and the Event log's table.
   const first: FindingSettings = { names: log.names, logSpan: null, hours: hours && measuredBy(hours.measure)!.setting, clock, endMarks: shownEndMarks(), picks: amountPicks(), timed: shownTimeColumns() };
   own.makeTable(traces, signal);
+  own.expectEnds(traces);
   own.ask("cases", first);
   if (own.along) own.ask("columns", first);
 }
@@ -411,15 +442,15 @@ export function columnsByPage(traces: readonly Trace[], measure: Measure): reado
 }
 
 /** The part of a finding's question that is sent. */
-export interface HelpWanted { traces: readonly Trace[]; activities: readonly string[]; logSpan?: readonly [number, number] | null; measure?: Measure; }
+export interface HelpWanted { traces: readonly Trace[]; activities: readonly string[]; logSpan?: readonly [number, number] | null; measure?: Measure; /** Round PD: who is no member of the staff, where that is known. */ who?: WhoElse | null; }
 
 /** How a measure counts time, as it is sent; null where nobody can send it. */
 const countedBy = (traces: readonly Trace[], measure: Measure) => measure === calendarSeconds ? { setting: null, clock: logClock(traces) } : measuredBy(measure) ?? null;
 
 /** The settings of a question, or null where its time is counted by a function nobody can send. */
-function settingsFor({ traces, activities, logSpan, measure = calendarSeconds }: HelpWanted): FindingSettings | null {
+function settingsFor({ traces, activities, logSpan, measure = calendarSeconds, who }: HelpWanted): FindingSettings | null {
   const by = countedBy(traces, measure);
-  return by && { names: activities, logSpan: logSpan ?? null, hours: by.setting, clock: by.clock, endMarks: shownEndMarks(), picks: amountPicks(), timed: shownTimeColumns() };
+  return by && { names: activities, logSpan: logSpan ?? null, hours: by.setting, clock: by.clock, endMarks: shownEndMarks(), picks: amountPicks(), timed: shownTimeColumns(), who: who ?? null };
 }
 
 /** Different steps up to which what stands out is looked for. */

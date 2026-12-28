@@ -25,7 +25,8 @@ import { NO_VALUE, type CaseColumns } from "./case-columns";
 import { flatSpan, type FlatCases } from "./flat-cases";
 import { leaverSlices } from "./how-far";
 import { numbersOf } from "./number-list";
-import { inChunks, sharedSlices, type Slices } from "./slices";
+import { inChunks, onceThere, sharedSlices, type Slices } from "./slices";
+import { casesOfTable } from "./step-columns";
 import { readStored, writeStored } from "./storage";
 import { unendedSlices } from "./open-steps";
 import { OPEN_WAIT_SHARE, stillUsualSlices, usualWait } from "./usual-waits";
@@ -404,7 +405,7 @@ export function* runningCaseSlices(table: FlatCases, end: number | null = null):
 export function* stalledCasesOf(table: FlatCases, end: number | null = null): Slices<ReadonlySet<number>> { return (yield* markedOf(table, end)).stalled; }
 
 // Round NA: worked out once for the views that ask for it.
-const markedOf = (table: FlatCases, end: number | null) => markRunningOf(table, [end ?? flatSpan(table)?.[1], shownEndMarks()], () => markRunning(table, end));
+const markedOf = (table: FlatCases, end: number | null) => markRunningOf(table, [end ?? flatSpan(table)?.[1], shownEndMarks()], () => onceThere(casesOfTable(table) ?? table, () => markRunning(table, end)));
 const markRunningOf = sharedSlices<{ running: Uint8Array; stalled: ReadonlySet<number> }>();
 
 function* markRunning(table: FlatCases, end: number | null = null): Slices<{ running: Uint8Array; stalled: ReadonlySet<number> }> {
@@ -443,7 +444,7 @@ export function* laterCaseSlices(table: FlatCases, end: number | null = null): S
 /** Round LM-C189: the same with how likely each goes on from the step it ended with alone (`goOn`), without the cases the file does not have. */
 export function laterPartSlices(table: FlatCases, end: number | null = null): Slices<{ later: Float32Array; goOn: Float32Array }> {
   // Round NA: worked out once for the views that ask for it.
-  return weighLaterOf(table, [end ?? flatSpan(table)?.[1], shownEndMarks()], () => weighLater(table, end));
+  return weighLaterOf(table, [end ?? flatSpan(table)?.[1], shownEndMarks()], () => onceThere(casesOfTable(table) ?? table, () => weighLater(table, end)));
 }
 const weighLaterOf = sharedSlices<{ later: Float32Array; goOn: Float32Array }>();
 

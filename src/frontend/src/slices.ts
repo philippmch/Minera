@@ -166,7 +166,7 @@ export function* spreadCases(count: number, perCase: number, { cases, events }: 
 export const spreadBy = (count: number, perCase: number, { cases, events }: { cases: number; events: number }) => Math.max(1, Math.ceil(count / cases), Math.min(Math.ceil(count * perCase / events), Math.floor(count / 20)));
 const SLICE_EVENTS = 10_000;
 
-/** Round PC: `tell`: an answer another thread worked out; one there is already, or under way here, stays. */
+/** Round PC: `tell`: an answer another thread worked out; one there is already stays. Round PD: whoever waits for one that is under way here gets it, too. */
 export interface SharedSlices<T> { (log: object, by: readonly unknown[], make: () => Slices<T>): Slices<T>; tell(log: object, by: readonly unknown[], value: T): void; }
 
 /** The answers `sharedSlices` keeps for one log, the latest first: calendar time and one schedule of working hours. */
@@ -193,7 +193,26 @@ export function sharedSlices<T>(): SharedSlices<T> {
     }
     return shared.answer.value;
   };
-  return Object.assign(answered, { tell(log: object, by: readonly unknown[], value: T) { if (!known(log, by)) logs.set(log, [{ by, work: null, answer: { value } }, ...logs.get(log) ?? []].slice(0, SHARED_ANSWERS)); } });
+  return Object.assign(answered, { tell(log: object, by: readonly unknown[], value: T) { const own = known(log, by); if (own) { own.answer ??= { value }; own.work = null; } else logs.set(log, [{ by, work: null, answer: { value } }, ...logs.get(log) ?? []].slice(0, SHARED_ANSWERS)); } });
+}
+
+/** What another thread is at for a log, until it is there (`expected`). */
+const coming = new WeakMap<object, Promise<void>>();
+/**
+ * Round PD: says that another thread works out what `onceThere` waits for with this log. The page began with it itself
+ * as soon as a view asked, 2 to 3 s of its time on a million events, while a helper thread had nothing to do. Gives
+ * what ends the waiting: whoever has no answer then works it out.
+ */
+export function expected(log: object): () => void {
+  let over!: () => void;
+  const own = new Promise<void>((resolve) => { over = resolve; });
+  coming.set(log, own);
+  return () => { if (coming.get(log) === own) coming.delete(log); over(); };
+}
+/** `make`, once what is expected of the log has come; at once where nothing is, or where the answer is needed now. */
+export function* onceThere<T>(log: object, make: () => Slices<T>): Slices<T> {
+  for (let own = coming.get(log); own && !neededNow(); own = coming.get(log)) yield own;
+  return yield* make();
 }
 
 /**

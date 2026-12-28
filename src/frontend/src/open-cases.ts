@@ -44,7 +44,7 @@ import type { DurationStats, Trace } from "./types";
 import { calendarSeconds } from "./calendar-seconds";
 import { endSteps, shownEndMarks } from "./end-marks";
 import { begunLastSlices, unendedSlices } from "./open-steps";
-import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
+import { inChunks, onceThere, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import { durationStats } from "./working-hours";
 import { STOPPED } from "./case-target";
@@ -276,7 +276,7 @@ const YEAR = 365 * 86_400_000;
 export function* caseEndingSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): Slices<CaseEndings> {
   span = yield* spanThatCounts(traces, span);
   // Round MV: worked out once for the views that ask for it.
-  return yield* endingsOf(traces, endingsBy(activities, span, measure), () => endingSlices(traces, activities, span, measure));
+  return yield* endingsOf(traces, endingsBy(activities, span, measure), () => onceThere(traces, () => endingSlices(traces, activities, span, measure)));
 }
 const endingsOf = sharedSlices<CaseEndings>(), endingsBy = (activities: readonly string[], span: readonly [number, number] | null | undefined, measure?: SpanMeasure) => [activities.join("\u0000"), shownEndMarks(), span?.[0], span?.[1], measure ?? calendarSeconds];
 /** Round NT: a whole log's span says no more than its cases do: with and without it they were gone through twice. */

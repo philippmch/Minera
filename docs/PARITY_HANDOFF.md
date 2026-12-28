@@ -17502,6 +17502,38 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PD, the hundred-twenty-eighth usability round: helper threads find which cases still run or stopped early, and the report of a big log is done sooner
+(big logs/speed/memory line, on LM-C252, with LM-C253 when pushed). Frontend only.
+
+PC's four logs again. A timeline of all threads showed the page working for 2 to 3 s on which cases still run or stopped early (the cases' "ends"), which nearly every finding begins with, while a helper thread waited for just that; and for whom the cases wait was found twice where some of the resources are systems.
+
+In Chrome with the real server, four cores, old and new page in turn; seconds from "Open", three runs each of "before" and of this round (the last of them on the final code):
+
+| | third line of "In short" | all of it |
+|---|---|---|
+| purchase to pay | 11.0, 11.3, 11.3 -> 8.9, 9.7, 9.6 | 15.3, 16.1, 16.0 -> 13.7, 14.9, 14.7 |
+| call center | 16.1, 15.7, 14.8 -> 14.7, 15.2, 13.1 | 21.4, 20.6, 19.6 -> 20.6, 21.1, 18.9 |
+| delivery app | 16.8, 16.1, 15.5 -> 15.5, 14.3, 14.2 | 20.5, 19.4, 19.3 -> 21.0, 18.8, 17.9 |
+| parking tickets | 17.8, 18.8, 17.9 -> 17.8, 18.1, 17.0 | 24.7, 26.0, 24.1 -> 25.3, 25.6, 23.5 |
+
+So the third line comes about 1 to 2 s sooner on three of them; all of it is surely quicker on purchase to pay only (1.4 s), about half a second or within the noise on the others. The report opened right after the log (purchase to pay) is done after 8.8 to 9.5 s instead of 11.1 to 11.4. The highest memory is the same (3.9 to 6.0 GB with the server). "In short", the report and Timing say the same, letter by letter.
+
+**New.**
+- *The cases' ends by a helper*: job "ends" (`finding-jobs.ts`). `expected(log)` (`slices.ts`) says that another thread is at something, and `onceThere` waits for it before the page works it out itself; answers needed at once do not wait. The page waits half a second at most for a view to ask (`ASKED_WITHIN`, `finding-help.ts`), and no longer where the helpers break or are let go. Until the ends are there the other helper does what needs none (`BEFORE_ENDS`). A step marked as an end meanwhile: the helper's answer is left, the page finds its own.
+- *For whom the cases wait, with systems and people outside*: the helper is told who they are (`useWhoElse.ts`, `WhoElse`). Where there were any, the page did it all once more.
+- *The report* asks the helpers as its first thing, and takes what needs only the case table before what needs the ends.
+- "skipped" is asked for ahead: it was begun last of all, with a helper idle.
+- *Less work for the ends themselves*: what cases of a kind usually wait is kept for each step (`usual-waits.ts`; it was asked twice for the same steps), and so is where cases stand still. In node all of it takes 1.6 instead of 2.6 s (purchase to pay), 1.7 instead of 2.1 (calls), 1.9 instead of 2.8 (delivery app), 0.7 instead of 0.9 (parking tickets).
+
+Checked: tsc; vitest 15,396 of 15,396 with LM-C253; the report and Timing as the first view of a big log with it; no C++ changed, so no ctest or replay. Tried and dropped: the case table before all else (it is ready no sooner, and parking tickets' time span came 3.4 s later).
+
+What PC left: parking tickets' "14 s until the cases are shown" is mostly the test clicking "Open" at once; the file is prepared while somebody looks at the columns. "changes" and "numbers" were profiled: their time is spread over many small functions, nothing to gain in one place.
+
+Next round (PE), biggest first: more speed here would need less work, not other scheduling (both helpers and the page are busy nearly to the end), so rather look at other things on big logs: a filter set or taken back while helpers work, a second log opened after the first, the baggage log near the memory limit. PB's leads on what is told are open: a game's level failed three times as often is not told; waits inside a row ("queued_dttm" to "start_date"); "Cases with state “upstream_failed” take less time" is plain; a month's weather first in the delivery app's lines.
+
+Tests: `usability-pd.test.ts`; `usability-nk.test.ts` now expects a helper to be asked where some are systems.
+Harness: `round-pd.tgz` (README.pd).
+
 Round PC, the hundred-twenty-seventh usability round: "In short" fills line by line on big logs and is complete a little sooner
 (big logs/speed/memory line, on LM-C251). Frontend only.
 

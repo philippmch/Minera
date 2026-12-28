@@ -29,6 +29,7 @@ import { casesOfLogSlices } from "../flat-cases";
 import { caseEndingSlices, mostStop } from "../open-cases";
 import { inChunks, inSlices, known, sharedOnce, sharedSlices, SLICED_EVENTS, SlicesStopped, wholly, type Slices } from "../slices";
 import { useSliced, useSlicedKept } from "./useSliced";
+import { useWhoElse } from "./useWhoElse";
 import { xesStartRewrite } from "../xes-starts";
 import { FarDatesNote } from "./FarDatesNote";
 import { CarriedCasesNote, CaseEndNotes } from "./OpenCasesNote";
@@ -823,6 +824,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
   // Show the resource and attribute columns only when the log carries them.
   const { showResource, showLifecycle, showAttributes } = useMemo(() => columnsShown(traces), [traces]);
 
+  const who = useWhoElse(data);
   // Sorted and indexed once; the search runs on a deferred copy of the query so typing stays quick on big logs.
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
   const index = useMemo(() => caseSearchIndex(traces, activityNames), [traces, activityNames]);
@@ -945,7 +947,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
     {endings && manyRounds === false && <CaseEndNotes fileBase={fileBase} endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
       onFilter={filterIds} onDropSteps={onDropSteps} />}
     {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filters={filterWords} filtered={part} wholeId={wholeId} stoppedFiltered={stoppedFiltered} onFilter={onFilterAttribute} busy={busy} />}
-    {load.status === "ready" && <AttributeBreakdownPanel onFilterSteps={onFilterSteps} traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} part={part} filterWords={filterWords} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} logSpan={logSpan} renames={appliedFilters} />}
+    {load.status === "ready" && <AttributeBreakdownPanel onFilterSteps={onFilterSteps} traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} part={part} filterWords={filterWords} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} logSpan={logSpan} renames={appliedFilters} who={who} />}
     <section className="panel log-panel reveal" ref={casesPanel}>
       <div className="panel-head">
         <h2>Cases</h2>

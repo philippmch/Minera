@@ -23,6 +23,7 @@ import { caseEndingSlices, caseEndWordSlices, leaversNote, reachedEnd } from "..
 import { known, SLICED_EVENTS, wholly, type Slices } from "../slices";
 import type { SheetTable } from "../sheet-export";
 import { useAskAhead } from "./useAskAhead";
+import { useWhoElse } from "./useWhoElse";
 import { useSliced } from "./useSliced";
 import { stepSpansSlices, stepSpansTable } from "../step-spans";
 import { CaseEndNotes } from "./OpenCasesNote";
@@ -161,7 +162,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   // Round LM-C115: and since when more of them go through without staff, by the same names and marks as on Resources.
   const [marks] = useSystemMarks(shownLogName(data.dataset)), { systems, outsiders } = useMemo(() => { const all = (data.resources?.resources ?? []).map((resource) => resource.name); return { systems: systemsAmong(all, marks), outsiders: outsideAmong(all, marks) }; }, [data.resources, marks]);
   const alone = function* (cases: LogCases) { return systems.length || marks[""] ? yield* aloneChangeSlices(yield* systemWorkSlices(cases, systems, marks[""] === true, clock, measure, outsiders), cases, clock, measure) : null; };
-  const wanted = { traces, activities: activityNames, logSpan, measure: schedule?.measure };
+  const who = useWhoElse(data), wanted = { traces, activities: activityNames, logSpan, measure: schedule?.measure, who };
   useAskAhead(load.status === "ready", wanted);
   const changes = useSliced(function* () { return cases && periods && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount, periods, yield* alone(cases), wanted) : null; }, [cases, periods, results, endings, traces, clock, schedule, measure, amount?.values, systems, outsiders, marks], small);
   const spans = useSliced(() => cases ? stepSpansSlices(cases.table, measure) : known(null), [cases, measure], small);

@@ -129,7 +129,7 @@ describe("a log's columns", () => {
 
 describe("who did the work and whom the cases wait for", () => {
   afterEach(() => { useFindingHelpers(null, { cores: 1 }); });
-  it("are found by a helper thread as the page finds them, but where some of them are systems", async () => {
+  it("are found by a helper thread as the page finds them, also where some of them are systems (round PD)", async () => {
     const names = ["Order", "Check", "Pack", "Send", "Bill"], asked: string[] = [];
     const casesOf = (traces: readonly Trace[]) => wholly(logCasesSlices(traces, names));
     const alone = { work: wholly(resourceWorkSlices(orders(400), names)), waits: wholly(resourceWaitSlices(casesOf(orders(400)), calendarSeconds)), apart: wholly(resourceWaitSlices(casesOf(orders(400)), calendarSeconds, ["p1"], ["p1"])) };
@@ -147,6 +147,6 @@ describe("who did the work and whom the cases wait for", () => {
     expect(asked).toEqual(expect.arrayContaining(["people", "hands"]));
     const before = asked.length;
     expect(await inSlices(resourceWaitSlices(casesOf(traces), calendarSeconds, ["p1"], ["p1"], wanted), undefined, 0)).toEqual(alone.apart);
-    expect(asked).toHaveLength(before);
+    expect(asked.slice(before)).toEqual(["hands"]);
   });
 });

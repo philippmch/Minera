@@ -12,7 +12,7 @@ import { unorderedStepsSlices } from "./csv-usual-order";
 import { setEndMarks, showEndMarksOf, shownEndMarks } from "./end-marks";
 import { showTimeColumns } from "./time-columns";
 import { ownersAsNamed } from "./owner-key";
-import type { FindingJob, FindingSettings, HelpAnswered, HelpAsked, HelpedLog } from "./finding-help";
+import type { FindingJob, FindingSettings, HelpAnswered, HelpAsked, HelpedLog, WhoElse } from "./finding-help";
 import { casesOfLogSlices } from "./flat-cases";
 import { caseEndingSlices } from "./open-cases";
 import { lateOutcomeSlices } from "./late-outcomes";
@@ -22,7 +22,7 @@ import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices
 import { casePeriodSlices } from "./log-parts";
 import { burstSlices } from "./log-pauses";
 import { roundSlices } from "./log-rounds";
-import { takeEndings, takeTable } from "./sent-table";
+import { endingsToSend, takeEndings, takeTable } from "./sent-table";
 import { requestTraces } from "./mine-traces";
 import { logCasesSlices, periodOverviewSlices } from "./over-time";
 import { showPageLog } from "./page-log";
@@ -36,7 +36,7 @@ import type { Trace } from "./types";
 import { weekTimeSlices } from "./week-times";
 import { workingSchedule, type WorkingSchedule } from "./working-hours";
 
-interface Prepared { asked: Omit<FindingsAsked, "breakdowns">; clock: LogClock; schedule: WorkingSchedule | null; picks: readonly AmountPick[]; }
+interface Prepared { asked: Omit<FindingsAsked, "breakdowns">; clock: LogClock; schedule: WorkingSchedule | null; picks: readonly AmountPick[]; who: WhoElse | null; }
 
 /** The columns with the picked amount added up for each value, as the Event log shows them: whoever does not ask for it is told the same of the cases. */
 function* columnsOf(prepared: Prepared) { return yield* attributeBreakdownSlices(prepared.asked.traces, yield* countedHow(prepared)); }
@@ -46,6 +46,7 @@ const casesOf = ({ asked: { traces, activities, logSpan } }: Prepared) => logCas
 
 const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   * cases({ asked: { traces, activities } }) { yield* casesOfLogSlices(traces, activities); return null; },
+  ends: ({ asked: { traces, activities, logSpan, measure } }) => endingsToSend({ traces, names: activities, logSpan: logSpan ?? null, measure: measure! }),
   * columns(prepared) { return columnsToSend(prepared.asked.traces, yield* columnsOf(prepared)); },
   * columns1(prepared) { return yield* halfOfColumnsSlices(prepared.asked.traces, yield* countedHow(prepared), 0); },
   * columns2(prepared) { return yield* halfOfColumnsSlices(prepared.asked.traces, yield* countedHow(prepared), 1); },
@@ -74,7 +75,7 @@ const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   * queues(prepared) { return yield* queueWaitSlices(yield* casesOf(prepared), prepared.clock, prepared.asked.measure ?? calendarSeconds, prepared.schedule?.dayHours ?? null); },
   * growing(prepared) { return yield* growingWaitSlices(yield* casesOf(prepared), prepared.clock, prepared.asked.measure ?? calendarSeconds, prepared.schedule?.dayHours ?? null); },
   people: ({ asked: { traces, activities } }) => resourceWorkSlices(traces, activities),
-  * hands(prepared) { return yield* resourceWaitSlices(yield* casesOf(prepared), prepared.asked.measure ?? calendarSeconds); },
+  * hands(prepared) { return yield* resourceWaitSlices(yield* casesOf(prepared), prepared.asked.measure ?? calendarSeconds, prepared.who?.apart, prepared.who?.systems); },
   snapshots: ({ asked: { traces } }) => snapshotSlices(traces),
   repeats: ({ asked: { traces } }) => repeatsEventSlices(traces),
   looks: ({ asked: { traces } }) => lookCountSlices(traces),
@@ -83,10 +84,10 @@ const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   rounds: ({ asked: { traces, activities } }) => roundSlices(traces, activities),
 };
 
-function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given, picks }: FindingSettings): Prepared {
+function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given, picks, who = null }: FindingSettings): Prepared {
   // The clock the cases themselves give, where it is the same: what is found by it then answers every question.
   const own = traces.length ? logClock(traces) : given, clock = sameClock(own, given) ? own : given, schedule = hours && workingSchedule(hours, clock);
-  return { asked: { traces, activities: names, logSpan, measure: schedule?.measure ?? calendarSeconds }, clock, schedule, picks };
+  return { asked: { traces, activities: names, logSpan, measure: schedule?.measure ?? calendarSeconds }, clock, schedule, picks, who };
 }
 
 /** Reads a log's cases as the page does, and names it as the page does: another tab may have opened another one since. */
