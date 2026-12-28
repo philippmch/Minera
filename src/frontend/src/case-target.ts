@@ -399,20 +399,22 @@ export function targetByValue({ target, met, took }: TargetResult, columns: Case
  * it came longer before the end: such a case goes on no more, or waits far longer than others do (round LM-C159: than those of
  * its kind do, see usual-waits.ts).
  */
-export function runningCaseSlices(table: FlatCases, end: number | null = null): Slices<Uint8Array> {
-  // Round NA: worked out once for the views that ask for it.
-  return markRunningOf(table, [end ?? flatSpan(table)?.[1], shownEndMarks()], () => markRunning(table, end));
-}
-const markRunningOf = sharedSlices<Uint8Array>();
+export function* runningCaseSlices(table: FlatCases, end: number | null = null): Slices<Uint8Array> { return (yield* markedOf(table, end)).running; }
+/** Round LM-C252: those of them that wait for a step nobody has done since, longer than usual, though they have not stopped. */
+export function* stalledCasesOf(table: FlatCases, end: number | null = null): Slices<ReadonlySet<number>> { return (yield* markedOf(table, end)).stalled; }
 
-function* markRunning(table: FlatCases, end: number | null = null): Slices<Uint8Array> {
+// Round NA: worked out once for the views that ask for it.
+const markedOf = (table: FlatCases, end: number | null) => markRunningOf(table, [end ?? flatSpan(table)?.[1], shownEndMarks()], () => markRunning(table, end));
+const markRunningOf = sharedSlices<{ running: Uint8Array; stalled: ReadonlySet<number> }>();
+
+function* markRunning(table: FlatCases, end: number | null = null): Slices<{ running: Uint8Array; stalled: ReadonlySet<number> }> {
   const { lastStep, lastTime, ending, withStep, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, count = ending.length, running = new Uint8Array(size), within = new Float64Array(count).fill(NaN);
   for (let step = 0; step < count; step++) {
     if (!ending[step] || usual[step] || !waits[step].length) continue;
     within[step] = usualWait(waits[step]);
     yield;
   }
-  const stopped: { index: number; step: number; waited: number }[] = [];
+  const stopped: { index: number; step: number; waited: number }[] = [], stalled = new Set<number>();
   for (let index = 0; index < size; index++) {
     const step = lastStep[index], waited = logEnd - lastTime[index];
     if (step < 0 || Number.isNaN(within[step])) continue;
@@ -421,11 +423,11 @@ function* markRunning(table: FlatCases, end: number | null = null): Slices<Uint8
   // Round LM-C207: a machine not worth repairing is over once it is handed back, though the others are paid after that.
   const { offsets, steps, names } = table, over = yield* otherEndSlices({ cases: size, names, length: (index) => offsets[index + 1] - offsets[index], step: (index, at) => steps[offsets[index] + at] }, lastStep, ending, withStep, usual, (index) => running[index] === STOPPED);
   for (let index = 0; index < size; index++) if (over?.[index]) running[index] = 0; else if (running[index] === STOPPED) stopped.push({ index, step: lastStep[index], waited: logEnd - lastTime[index] });
-  for (const index of yield* stillUsualSlices(table, stopped)) running[index] = RUNNING;
+  for (const index of yield* stillUsualSlices(table, stopped, stalled)) running[index] = RUNNING;
   // Round LM-C187: and those whose last step has started and not ended, whether cases usually end there or not.
   const unended = yield* unendedSlices(table, logEnd);
   if (unended) for (let index = 0; index < size; index++) if (unended[index]) running[index] = RUNNING;
-  return running;
+  return { running, stalled };
 }
 
 /** A step is known to be gone on from once this many cases did. */

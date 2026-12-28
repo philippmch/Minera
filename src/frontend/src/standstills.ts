@@ -23,6 +23,8 @@ import { middleOf } from "./timing-overview";
 
 export interface Standstill {
   step: number;
+  /** Round LM-C252: the step's name where none of the cases a filter keeps has come to it (`step` is -1 then). */
+  name?: string;
   /** The value whose cases it is told of ("warehouse “Leipzig”"); absent for all. */
   where?: string;
   /** The last time it was done before, and the first time after (ms); with `still` it has not been done since, and `next` is the log's end. */
@@ -31,8 +33,8 @@ export interface Standstill {
   by?: { name: string; always: boolean; away: boolean };
   /** How long the cases that came to it meanwhile typically waited, or have waited so far, and all others. */
   waited: number; usual: number;
-  /** Those cases, by their places in the log. */
-  ids: Int32Array;
+  /** Those cases, by their places in the log, and how long each waited. */
+  ids: Int32Array; waits: Float64Array;
 }
 
 const DAY = 86_400_000;
@@ -48,6 +50,11 @@ const BESIDE = 3, SEEN = 5;
 const THROUGH = 1 / 3;
 /** Of the cases at a step this many must otherwise go on to the one that stands still: else it is not known what they wait for. */
 const GO_THERE = 0.6;
+/**
+ * Round LM-C252: only invoices for goods wait for a "Goods receipt posted", not half of all: where this share of the cases at a step
+ * go on to it, a column tells which (or an amount from which on), if this many of them go the way that most with the same value go, and it is known of so many.
+ */
+const SOME_GO_THERE = 0.1, TOLD_BY = 0.85, OF_KIND = 20;
 /** What has not been done for more than this part of the days before is no longer done, and nobody waits for it. */
 const LATELY = 0.5;
 /** The step is one person's from this share on. */
@@ -57,13 +64,36 @@ const SAME = 0.6;
 
 const weekday = (day: number) => ((day + 3) % 7 + 7) % 7;
 
-const standstillsOf = sharedSlices<Standstill[]>();
+const everyOf = sharedSlices<Found[]>(), standstillsOf = sharedSlices<Standstill[]>();
 export const standstillSlices = ({ table }: Pick<LogCases, "table">, clock: LogClock, measure: SpanMeasure): Slices<Standstill[]> => standstillsOf(table, [clock, measure], () => toldSlices(table, clock, measure));
 
-function* toldSlices(table: LogCases["table"], clock: LogClock, measure: SpanMeasure): Slices<Standstill[]> {
+function* toldSlices(table: LogCases["table"], clock: LogClock, measure: SpanMeasure): Slices<Standstill[]> { return mostOf(yield* everyOf(table, [clock, measure], () => foundSlices(table, clock, measure))); }
+
+/**
+ * Round LM-C252: of the cases a filter keeps, those of the log as opened that wait or waited: whether nobody did a step can only be seen in all
+ * cases, and with the one plant whose goods receipts rest filtered for nothing was said of them. What sets all of the cases kept apart, or
+ * is said of each of them, is known to whoever set the filter.
+ */
+export function* standstillsKeptSlices(whole: LogCases["table"], kept: LogCases["table"], clock: LogClock, measure: SpanMeasure): Slices<Standstill[]> {
+  const all = yield* everyOf(whole, [clock, measure], () => foundSlices(whole, clock, measure)), size = kept.ids.length;
+  if (!all.length || !size) return [];
+  const places = new Map<string, number>(), here = new Int32Array(size).fill(-1);
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) places.set(kept.ids[index], index); });
+  yield* inChunks(whole.ids.length, (from, to) => { for (let index = from; index < to; index++) { const place = places.get(whole.ids[index]); if (place !== undefined) here[place] = index; } });
+  return mostOf(all.flatMap((item) => {
+    const at = Array.from(item.ids.keys()).filter((place) => places.has(whole.ids[item.ids[place]]));
+    if (at.length < WAITED || at.length === size) return [];
+    const waits = Float64Array.from(at, (place) => item.waits[place]), waited = middleOf(inOrder(Float64Array.from(waits))), step = kept.names.indexOf(whole.names[item.step]);
+    const { where, among, ...rest } = item, apart = among && here.some((index) => index < 0 || !among(index));
+    return waited >= FAR * item.usual ? [{ ...rest, ...(apart ? { where } : {}), step, ...(step < 0 ? { name: whole.names[item.step] } : {}), waited, waits, ids: Int32Array.from(at, (place) => places.get(whole.ids[item.ids[place]])!), weight: at.length * (waited - item.usual) }] : [];
+  }).sort((a, b) => b.weight - a.weight));
+}
+
+/** The weightiest, without those that say the same. */
+function mostOf(found: readonly Found[]): Standstill[] {
   const told: Standstill[] = [];
   // Two steps that nobody does any more are two things to look after, however alike their days are.
-  for (const { weight: _, ...item } of yield* foundSlices(table, clock, measure)) if (told.length < TOLD && !told.some((other) => item.still && other.still ? item.step === other.step : Math.min(other.next, item.next) - Math.max(other.last, item.last) >= SAME * Math.min(other.next - other.last, item.next - item.last))) told.push(item);
+  for (const { weight: _, among: __, ...item } of found) if (told.length < TOLD && !told.some((other) => item.still && other.still ? item.step === other.step : Math.min(other.next, item.next) - Math.max(other.last, item.last) >= SAME * Math.min(other.next - other.last, item.next - item.last))) told.push(item);
   return told;
 }
 
@@ -77,12 +107,14 @@ export function* stalledCaseSlices(table: LogCases["table"], stopped: readonly {
   if (width > MOST_STEPS) return [];
   const at = new Set(stopped.map(({ step }) => step)), next = new Map(Array.from(at, (step) => [step, new Float64Array(width)] as const)), lists = names.map((_, step) => next.get(step));
   yield* inChunks(offsets.length - 1, (from, to) => { for (let index = from; index < to; index++) for (let event = offsets[index]; event + 1 < offsets[index + 1]; event++) { const own = lists[steps[event]]; if (own) own[steps[event + 1]]++; } });
-  const asked = new Set(Array.from(next.values(), (counts) => counts.indexOf(Math.max(...counts))));
+  // Round LM-C252: also where only the cases of one kind go.
+  const asked = new Set(Array.from(next.values(), (counts) => { const all = counts.reduce((sum, count) => sum + count, 0); return Array.from(counts.keys()).filter((step) => counts[step] > 0 && counts[step] >= SOME_GO_THERE * all); }).flat());
   const waiting = new Set((yield* foundSlices(table, UTC_CLOCK, calendarSeconds, asked)).flatMap(({ ids }) => [...ids]));
   return stopped.flatMap(({ index }) => waiting.has(index) ? [index] : []);
 }
 
-type Found = Standstill & { weight: number };
+/** `among`: the cases with the value of `where`. */
+type Found = Standstill & { weight: number; among?: (index: number) => boolean };
 
 /** All there are, the weightiest first; `notSince`: of these steps only, and those not done again by the log's end. */
 function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMeasure, notSince?: ReadonlySet<number>): Slices<Found[]> {
@@ -174,8 +206,8 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
     if (later.length < SEEN) return [];
     // An appointment is given three weeks ahead from September on, not one: for two weeks nobody comes, and nothing stood still.
     if ([earlier, later].some((own) => own.length >= SEEN && !(waited >= FAR * middleOf(inOrder(Float64Array.from(own)))))) return [];
-    const by = doer(events, last, next);
-    return [{ step, ...(where ? { where } : {}), last, next, ...(by ? { by } : {}), waited, usual: typical, ids: Int32Array.from(new Set(held)), weight: held.length * (waited - typical) }];
+    const by = doer(events, last, next), each = new Map(held.map((index, place) => [index, waits[place]]));
+    return [{ step, ...(where ? { where, among } : {}), last, next, ...(by ? { by } : {}), waited, usual: typical, ids: Int32Array.from(each.keys()), waits: Float64Array.from(each.values()), weight: held.length * (waited - typical) }];
 
     /** Round LM-C251: the same of the days from the last time it was done to the end of the log, and the cases that have come to it and still wait. */
     function sinceThen(): Found | null {
@@ -187,23 +219,48 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
       const waits: number[] = [];
       for (const at of events) { const index = caseOf[at], until = moment(at); if (until > last) last = until; if (at > offsets[index] && steps[at - 1] !== step && until >= ends[at - 1]) waits.push(measure(ends[at - 1], until)); }
       if (waits.length < FEWEST / 2) return null;
-      const usual = middleOf(inOrder(Float64Array.from(waits))), next = new Float64Array(width), came = new Float64Array(width), stopped: number[] = [];
+      const usual = middleOf(inOrder(Float64Array.from(waits))), next = new Float64Array(width), came = new Float64Array(width), stopped: number[] = [], long = (at: number) => ends[at] < last && measure(ends[at], last) >= FAR * usual;
       for (let index = 0; index < size; index++) {
         if (among && !among(index)) continue;
         for (let at = offsets[index]; at < offsets[index + 1]; at++) {
           if (at + 1 === offsets[index + 1] && ends[at] <= final) stopped.push(index);
           // What usually came of a step is asked of the time before.
-          if (!(ends[at] < last && measure(ends[at], last) >= FAR * usual)) continue;
+          if (!long(at)) continue;
           came[steps[at]]++;
           if (at + 1 < offsets[index + 1] && steps[at + 1] === step) next[steps[at]]++;
         }
       }
-      const held = stopped.filter((index) => { const at = offsets[index + 1] - 1, from = steps[at]; return from !== step && next[from] >= GO_THERE * came[from] && came[from] > 0 && (ends[at] >= last || measure(ends[at], last) <= usual); });
-      const waited = middleOf(inOrder(Float64Array.from(held, (index) => measure(ends[offsets[index + 1] - 1], final))));
+      const ways = new Map<number, (index: number) => boolean>(), goesThere = (index: number, from: number) => { if (next[from] >= GO_THERE * came[from]) return true; let way = ways.get(from); if (!way) ways.set(from, way = next[from] >= SOME_GO_THERE * came[from] ? byKind(step, from, long, among) : () => false); return way(index); };
+      const held = stopped.filter((index) => { const at = offsets[index + 1] - 1, from = steps[at]; return from !== step && came[from] > 0 && (ends[at] >= last || measure(ends[at], last) <= usual) && goesThere(index, from); });
+      const each = Float64Array.from(held, (index) => measure(ends[offsets[index + 1] - 1], final)), waited = middleOf(inOrder(Float64Array.from(each)));
       if (held.length < WAITED || !(waited >= FAR * usual) || !(waited - usual >= measureOfDay()) || !(waited >= THROUGH * measure(last, final))) return null;
       const by = doer(events, last, Infinity);
-      return { step, ...(where ? { where } : {}), last, next: final, still: true, ...(by ? { by } : {}), waited, usual, ids: Int32Array.from(held), weight: held.length * (waited - usual) };
+      return { step, ...(where ? { where, among } : {}), last, next: final, still: true, ...(by ? { by } : {}), waited, usual, ids: Int32Array.from(held), waits: each, weight: held.length * (waited - usual) };
     }
+  }
+
+  /** Round LM-C252: which cases go on from one step to another, by the column, or the amount from which on, that parts those that do from the others best. */
+  function byKind(step: number, from: number, long: (at: number) => boolean, among?: (index: number) => boolean): (index: number) => boolean {
+    const cases: number[] = [], goes: boolean[] = [];
+    for (let index = 0; index < size; index++) if (!among || among(index)) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === from && long(at)) { cases.push(index); goes.push(at + 1 < offsets[index + 1] && steps[at + 1] === step); }
+    let best = TOLD_BY * cases.length, way = (_: number) => false;
+    for (const { values, of } of columns) {
+      const there = new Float64Array(values.length), all = new Float64Array(values.length);
+      cases.forEach((index, place) => { const value = of[index]; if (value < values.length) { all[value]++; if (goes[place]) there[value]++; } });
+      const right = all.reduce((sum, count, value) => sum + Math.max(there[value], count - there[value]), 0);
+      if (right > best) { best = right; way = (index) => of[index] < values.length && all[of[index]] >= OF_KIND && there[of[index]] >= GO_THERE * all[of[index]]; }
+    }
+    // Or an amount from which on they do: a "Second approval" is for the large ones.
+    for (const { last, likely } of table.amounts?.columns ?? []) {
+      if (likely === null) continue;
+      const known = cases.flatMap((index, place) => Number.isNaN(last[index]) ? [] : [{ amount: last[index], goes: goes[place] }]).sort((a, b) => a.amount - b.amount), all = known.reduce((sum, item) => sum + Number(item.goes), 0);
+      let below = 0;
+      known.forEach((item, place) => {
+        if (place && item.amount > known[place - 1].amount && known.length - place >= OF_KIND && all - below >= GO_THERE * (known.length - place) && place - below + all - below > best) { best = place - below + all - below; way = (index) => last[index] >= item.amount; }
+        below += Number(item.goes);
+      });
+    }
+    return way;
   }
 
   /** A day's length by the clock the waits are counted on: working hours have fewer. */
@@ -227,14 +284,16 @@ const daysBetween = (clock: LogClock, last: number, next: number): string => {
   return `between ${from.slice(0, 4) === to.slice(0, 4) ? dayWords(from).replace(/ \d{4}$/, "") : dayWords(from)} and ${dayWords(to)}`;
 };
 
+const stepOf = ({ step, name }: Pick<Standstill, "step" | "name">, names: readonly string[]) => name ?? names[step];
+
 /** What was not done, and when: "“Refund approved” was not done between 1 Aug and 25 Aug 2025", "“Inspected” has not been done since 31 Oct 2025". */
 const restedWords = (step: string, { last, next, still }: Standstill, clock: LogClock) => still ? `“${step}” has not been done since ${dayWords(clockDay(clock, last))}` : `“${step}” was not done ${daysBetween(clock, last, next)}`;
 
 /** "“Refund approved” was not done between 1 Aug and 25 Aug 2025: 47 cases waited for it, typically 11.3 days instead of 8 hours. Only m.keller does it, and did nothing else in the log then."
  * "“Citizen informed” has not been done since 14 Nov 2025: 214 cases wait where it usually comes next, typically for 9 days so far instead of 6 hours." */
 export function standstillSentence(item: Standstill, names: readonly string[], clock: LogClock, duration: (seconds: number) => string): ComparisonText[] {
-  const { step, where, still, by, waited, usual, ids } = item, cases = `${ids.length.toLocaleString("en-US")} cases`;
-  return [...(where ? ["With ", { b: where }, ", "] : []), { b: restedWords(names[step], item, clock) }, `: ${still ? `${cases} wait where it usually comes next, typically for ${duration(waited)} so far` : `${cases} waited for it, typically ${duration(waited)}`} instead of ${duration(usual)}.${by ? ` ${by.always ? `Only ${by.name} does it` : `It is nearly always ${by.name} who does it`}${by.away ? still ? ", and has done nothing else in the log since" : ", and did nothing else in the log then" : ""}.` : ""}`];
+  const { where, still, by, waited, usual, ids } = item, cases = `${ids.length.toLocaleString("en-US")} cases`;
+  return [...(where ? ["With ", { b: where }, ", "] : []), { b: restedWords(stepOf(item, names), item, clock) }, `: ${still ? `${cases} wait where it usually comes next, typically for ${duration(waited)} so far` : `${cases} waited for it, typically ${duration(waited)}`} instead of ${duration(usual)}.${by ? ` ${by.always ? `Only ${by.name} does it` : `It is nearly always ${by.name} who does it`}${by.away ? still ? ", and has done nothing else in the log since" : ", and did nothing else in the log then" : ""}.` : ""}`];
 }
 
 /** Whether months in which cases took longer than before and after are those of a standstill: by their wait for the step, and with most of the
@@ -246,13 +305,13 @@ export function behindStandstill({ step, ids, waited, usual }: Standstill, { rea
 }
 
 /** The cases that waited, as a filter names them. */
-export const standstillCases = ({ step, where, last, next, still }: Standstill, names: readonly string[], clock: LogClock): string => `cases ${where ? `with ${where} ` : ""}${still ? `that wait for “${names[step]}”, not done since ${dayWords(clockDay(clock, last))}` : `that waited for “${names[step]}” ${daysBetween(clock, last, next)}`}`;
+export const standstillCases = ({ where, last, next, still, ...item }: Standstill, names: readonly string[], clock: LogClock): string => `cases ${where ? `with ${where} ` : ""}${still ? `that wait for “${stepOf(item, names)}”, not done since ${dayWords(clockDay(clock, last))}` : `that waited for “${stepOf(item, names)}” ${daysBetween(clock, last, next)}`}`;
 
 export function standstillTable(items: readonly Standstill[], names: readonly string[], working: boolean): SheetTable {
   const unit = working ? "working hours" : "hours";
   return {
     name: "Steps that stood still",
     columns: [{ header: "Step" }, { header: "Cases" }, { header: "Last done before", kind: "date" }, { header: "First done after", kind: "date" }, { header: "Done by" }, { header: "Cases that waited", kind: "count" }, { header: `Typical wait then (${unit})`, kind: "hours" }, { header: `Typical wait otherwise (${unit})`, kind: "hours" }],
-    rows: items.map(({ step, where, last, next, still, by, ids, waited, usual }) => [names[step], where ? `with ${where}` : "all", { date: last }, still ? "not done again" : { date: next }, by?.name ?? "", ids.length, hours(waited), hours(usual)]),
+    rows: items.map(({ where, last, next, still, by, ids, waited, usual, ...item }) => [stepOf(item, names), where ? `with ${where}` : "all", { date: last }, still ? "not done again" : { date: next }, by?.name ?? "", ids.length, hours(waited), hours(usual)]),
   };
 }

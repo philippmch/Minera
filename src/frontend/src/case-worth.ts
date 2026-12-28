@@ -6,7 +6,7 @@
 
 import type { SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountFigures, amountKey, type AmountFigures, type ChosenAmount } from "./case-amounts";
-import { STOPPED } from "./case-target";
+import { STOPPED, runningCaseSlices, stalledCasesOf } from "./case-target";
 import { flatSpan, type FlatCases } from "./flat-cases";
 import { edgeKey } from "./layout";
 import { unendedSlices } from "./open-steps";
@@ -48,7 +48,47 @@ export function standingSlices(table: FlatCases, running: Uint8Array, end: numbe
 }
 const findStandingOf = sharedSlices<StepStanding[]>();
 
-function* findStanding(table: FlatCases, running: Uint8Array, end: number, measure: SpanMeasure, amount: ChosenAmount | null): Slices<StepStanding[]> {
+/**
+ * Round LM-C252: the same of the cases a filter keeps, which of them are unfinished being asked of the log as opened: of the 53 invoices kept
+ * because they wait for their goods receipt none goes on, so by themselves they all ended where they stand, and nothing was said of it.
+ */
+export function* standingKeptSlices(whole: FlatCases, { table, running, end }: { table: FlatCases; running: Uint8Array; end: number }, measure: SpanMeasure, amount: ChosenAmount | null): Slices<StepStanding[]> {
+  const all = yield* runningCaseSlices(whole), kept = yield* runningKeptOf(table, [whole, all, running], () => runningKept(whole, all, table, running));
+  return yield* findStandingOf(table, [kept, end, measure, ...amountKey(amount)], () => findStanding(table, kept.running, end, measure, amount, haveEnds(whole, all), kept.stalled));
+}
+const runningKeptOf = sharedSlices<{ running: Uint8Array; stalled: ReadonlySet<number> }>();
+/** Of the cases a filter keeps, how each stands in the log as opened (runningCaseSlices); null where nothing says when a case is over. */
+export function* keptStateSlices(whole: FlatCases, { table, running }: { table: FlatCases; running: Uint8Array }): Slices<Uint8Array | null> {
+  const all = yield* runningCaseSlices(whole);
+  return haveEnds(whole, all) ? (yield* runningKeptOf(table, [whole, all, running], () => runningKept(whole, all, table, running))).running : null;
+}
+const haveEnds = (whole: FlatCases, running: Uint8Array) => running.reduce((sum, state) => sum + Number(state === 0), 0) >= FEWEST_FINISHED * whole.ids.length;
+
+/** From this part of the cases kept on, unfinished ones are what was filtered for, and their durations are only how long they have taken so far. */
+export const ALL_STAND = 0.95;
+/** Whether (nearly) all of the cases a filter keeps are unfinished in the log as opened. */
+export function* keptUnfinishedSlices(whole: FlatCases, ids: readonly string[]): Slices<boolean> {
+  if (ids.length > whole.ids.length) return false;
+  const all = yield* runningCaseSlices(whole), kept = new Set<string>();
+  if (!haveEnds(whole, all)) return false;
+  yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) kept.add(ids[index]); });
+  let open = 0;
+  yield* inChunks(whole.ids.length, (from, to) => { for (let index = from; index < to; index++) if (all[index] && kept.has(whole.ids[index])) open++; });
+  return kept.size > 0 && open >= ALL_STAND * kept.size;
+}
+
+/** A case a filter has cut short is read as it stands now. */
+function* runningKept(whole: FlatCases, all: Uint8Array, table: FlatCases, running: Uint8Array): Slices<{ running: Uint8Array; stalled: ReadonlySet<number> }> {
+  const places = new Map<string, number>(), kept = running.slice(), waiting = yield* stalledCasesOf(whole), stalled = new Set<number>();
+  yield* inChunks(table.ids.length, (from, to) => { for (let index = from; index < to; index++) places.set(table.ids[index], index); });
+  yield* inChunks(whole.ids.length, (from, to) => { for (let index = from; index < to; index++) {
+    const place = places.get(whole.ids[index]);
+    if (place !== undefined && Object.is(whole.ends[whole.offsets[index + 1] - 1], table.ends[table.offsets[place + 1] - 1])) { kept[place] = all[index]; if (waiting.has(index)) stalled.add(place); }
+  } });
+  return { running: kept, stalled };
+}
+
+function* findStanding(table: FlatCases, running: Uint8Array, end: number, measure: SpanMeasure, amount: ChosenAmount | null, /** Whether it is known that cases get to an end. */ ending = false, waiting?: ReadonlySet<number>): Slices<StepStanding[]> {
   const size = table.ids.length, { offsets, ends, steps } = table, since = new Float64Array(size).fill(NaN), at = new Map<number, number[]>();
   let timed = 0, unfinished = 0, stopped = 0;
   for (const state of running) if (state === STOPPED) stopped++;
@@ -66,14 +106,15 @@ function* findStanding(table: FlatCases, running: Uint8Array, end: number, measu
       if (own) own.push(index); else at.set(steps[last], [index]);
     }
   });
-  if (timed - unfinished < FEWEST_FINISHED * timed) return [];
-  const rows: StepStanding[] = [], unended = yield* unendedSlices(table, end);
+  if (!ending && timed - unfinished < FEWEST_FINISHED * timed) return [];
+  // Round LM-C252: 53 invoices that wait 18 days for what takes one were none of them there "longer than usual".
+  const rows: StepStanding[] = [], unended = yield* unendedSlices(table, end), stalled = waiting ?? (yield* stalledCasesOf(table, end));
   for (const [step, cases] of at) {
     yield;
     cases.sort((a, b) => since[b] - since[a] || a - b);
     const worth = amount && amountFigures(cases.map((index) => amount.values[index]));
     const ongoing = unended ? cases.reduce((sum, index) => sum + unended[index], 0) : 0;
-    rows.push({ ...(ongoing ? { ongoing } : {}), activity: table.names[step], cases, since: cases.map((index) => since[index]), long: cases.reduce((sum, index) => sum + (running[index] === STOPPED ? 1 : 0), 0), median: middleOf(Float64Array.from(cases, (index) => since[index]).sort()), max: since[cases[0]], worth });
+    rows.push({ ...(ongoing ? { ongoing } : {}), activity: table.names[step], cases, since: cases.map((index) => since[index]), long: cases.reduce((sum, index) => sum + (running[index] === STOPPED || stalled.has(index) ? 1 : 0), 0), median: middleOf(Float64Array.from(cases, (index) => since[index]).sort()), max: since[cases[0]], worth });
   }
   const total = (row: StepStanding) => row.worth?.total ?? 0;
   return rows.sort((a, b) => total(b) - total(a) || b.cases.length - a.cases.length || a.activity.localeCompare(b.activity));

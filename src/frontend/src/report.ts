@@ -30,6 +30,7 @@ import { whereLongerWords, type PlacedTimes } from "./where-longer";
 import { growingSentence, type GrowingWait } from "./growing-waits";
 import { behindStandstill, standstillSentence, type Standstill } from "./standstills";
 import { queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
+import type { RepeatsOf } from "./repeats-by-kind";
 import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
@@ -61,7 +62,7 @@ import type { StepStay } from "./step-stays";
 import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-overview";
 import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
-import { standingTotal, standingWords, stoodFor, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
+import { ALL_STAND, standingTotal, standingWords, stoodFor, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
 import { changesInBrief, furtherTimes, limitMoves, passedShares, passedSpells, shareChanges, wholeChangeSentence, type LogChanges, type PassedSpell } from "./log-changes";
 import { partChangeSentence } from "./part-changes";
 import { periodsBy, shareChangeSentence, type ShareChange } from "./share-changes";
@@ -132,7 +133,7 @@ export interface ReportFindings {
   reached?: ReachedEnd | null;
   buckets: readonly DurationBucket[];
   /** Cases with a step more than once, and the step most of them repeat. */
-  repeats: { cases: number; step: string; stepCases: number } | null;
+  repeats: { cases: number; step: string; stepCases: number; /** Round LM-C252: whose cases (nearly) all of those are. */ by?: RepeatsOf | null } | null;
   stepDurations: readonly StepDuration[];
   stays: readonly StepStay[] | null;
   waits: readonly (WaitingStep | StepWait)[];
@@ -430,7 +431,12 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (f.far) tell(null, [
     { b: `${counted(f.far.events, "event")} ${f.far.events === 1 ? "is" : "are"} dated far from all the others` }, `: ${farDaysText(f.far)}. ${f.far.cases.length === 1 ? "Its case reads" : `Their ${counted(f.far.cases.length, "case")} read`} much too long.`,
   ]);
-  if (f.summary && f.summary.max > 0 && !f.reached) tell(null, [
+  // Round LM-C252: of cases kept as they wait, where they stand says more than the path they have come so far and the waits behind them.
+  const stand = allStand(f) ? standSentence(f.standing!, data.trace_count, duration) : null;
+  if (stand && f.summary && f.summary.max > 0) tell(null, [
+    "Up to the last step so far half the cases took ", { b: duration(f.summary.median) }, ` or less, nine in ten ${duration(f.summary.p90)} or less; the longest ${duration(f.summary.max)}.`,
+  ]);
+  else if (f.summary && f.summary.max > 0 && !f.reached) tell(null, [
     "Half the cases finish within ", { b: duration(f.summary.median) }, `, nine in ten within ${duration(f.summary.p90)}; the longest took ${duration(f.summary.max)}.`,
   ]);
   if (f.amount) {
@@ -512,7 +518,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   for (const { result } of (f.rules ?? []).filter(({ result: { kept } }) => kept.missed).slice(0, 3)) tell({ view: "rules", kind: "held" }, ruleSentence(result)!);
   if (f.ownApprovals) tell({ view: "rules", kind: "held" }, ownApprovalSentence(f.ownApprovals.result, f.ownApprovals.often));
   tell(CHANGED, ...news.filter(({ first }) => !first).map(({ text }) => text));
-  const [top] = data.variants;
+  if (stand) tell({ view: "timing", kind: "wait", part: "Where the unfinished cases are" }, stand);
+  const top = stand ? undefined : data.variants[0];
   // Round LM-C218: calls that are one step each: "66% end with “Answered”" is all there is to say of their paths.
   const oneStep = shownBoard !== null && shownBoard !== undefined && !along && data.variants.every(({ activities }) => activities.length < 2);
   if (top && oneStep) { /* Told by how they end. */ }
@@ -537,24 +544,27 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   }
   // Round LM-C135: a step done twice in one case of a hundred is news for the report alone. Round LM-C139: so is one that all cases take two or three times.
   if (f.repeats && f.repeats.cases > 0) tell({ view: "dfg", ...(f.repeats.cases < 0.05 * data.trace_count || f.repeats.cases > 0.9 * data.trace_count ? { kind: "minor" } as const : {}) }, [
-    { b: shareText(f.repeats.cases, data.trace_count) }, ` of the cases do a step more than once, most often “${f.repeats.step}” (${counted(f.repeats.stepCases, "case")}).`,
+    { b: shareText(f.repeats.cases, data.trace_count) }, ` of the cases do a step more than once, most often “${f.repeats.step}” (${counted(f.repeats.stepCases, "case")}${f.repeats.by ? ", " : ")."}`,
+    ...(f.repeats.by ? [`${f.repeats.by.cases === f.repeats.stepCases ? "all" : shareText(f.repeats.by.cases, f.repeats.stepCases)} of them with `, { b: f.repeats.by.label }, ")."] : []),
   ]);
+  const repeated = f.repeats?.by && f.repeats.cases > 0 ? items.at(-1) : undefined;
   // Round LM-C186: of patients who go from ward to ward it was told that the half hour between two wards is "18% of all the time
   // spent waiting", and not where they stay for days: where the steps themselves take nearly all of the time, that is told.
   // Round OQ: a step that is a wait by its name ("Waiting for bed", "Hold") is not told of as work.
   const waited = f.stepDurations.filter(({ activity }) => isWaitingStep(activity)), ofWork = waited.length ? f.stepDurations.filter((step) => !waited.includes(step)) : f.stepDurations;
   const [work] = f.stepDurations, [mostWork] = ofWork, [mostWaited] = waited, spent = ([first]: readonly { total: number; share: number }[]) => first && first.share > 0 ? first.total / first.share : 0;
   const inSteps = !!work && !(work.held && work.held >= work.total / 2) && spent(f.stepDurations) >= IN_STEPS * spent(f.waits);
-  if (inSteps) tell({ view: "timing", kind: "wait", part: "How long each step takes" }, ["Cases spend most time in ", { b: `“${work.activity}”` }, `: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take.`]);
+  if (stand) { /* Told above. */ }
+  else if (inSteps) tell({ view: "timing", kind: "wait", part: "How long each step takes" }, ["Cases spend most time in ", { b: `“${work.activity}”` }, `: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take.`]);
   if (f.phases) tell({ view: "timing", kind: "wait", part: PHASE_PART }, ...phaseSentences(f));
   const asked = f.endings?.asked, [wait] = asked ? f.waits.filter(({ to }) => !asked.asked.includes(to)) : f.waits, onDays = f.weekTimes?.find((item): item is WeekFinding & { kind: "days" } => item.kind === "days" && !item.by && !item.where);
   // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
   // Round LM-C157: nor what is said again with its reason: that “Paid with payroll” comes on the 25th only.
-  if (wait && !inSteps && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
+  if (wait && !stand && !inSteps && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
     ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.`,
   ]);
   // Round LM-C93: a step that mostly rests is no work.
-  if (inSteps) { /* told above */ }
+  if (inSteps || stand) { /* told above */ }
   else if (work && work.held && work.held >= work.total / 2) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` is open longest: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take, but on hold for ${shareText(work.held, work.total)} of it.`]);
   else if (mostWaited) {
     const all = spent(f.stepDurations), working = all - waited.reduce((sum, { total }) => sum + total, 0);
@@ -756,6 +766,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const farthest = rule || !nothingDiffers ? undefined : longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => item.median >= MANY_TIMES * item.othersMedian) }, 0, 0);
   if (farthest) tell({ view: "log", kind: "here" }, ["Cases with ", { b: farthest.label }, ` typically wait ${duration(farthest.median)} ${waitFor(farthest, activityNames)}, the others ${duration(farthest.othersMedian)}.`]);
   // "over 99%" begins a sentence like any other word.
+  // Round LM-C252: whose cases do a step again is among the first lines, unless another line tells what is with these cases, or since when more do it.
+  if (repeated?.at && !repeated.at.kind && !newly.some((line) => line.includes(`do “${f.repeats!.step}” more than once`)) && !items.some((item) => item !== repeated && item.at && item.text.some((run) => (typeof run === "string" ? run : run.b).includes(f.repeats!.by!.label)))) repeated.at = { ...repeated.at, kind: "plain" };
   return items.map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
 }
 
@@ -774,6 +786,8 @@ const LAID_OUT = 0.98;
 const MOST_IN_SHORT = 6, MOST_NEWS = 3;
 /** Round LM-C171: of what goes with one kind of cases before how the process goes and where it waits. */
 const MOST_PLAIN = 3;
+/** Round LM-C252: where the cases kept stand is told where (nearly) all are unfinished, naming so many steps. */
+const STANDS = 3;
 /** Lines that set the cases filtered for apart from those left out. */
 const MOST_BESIDE = 3;
 
@@ -837,7 +851,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     { kind: "figures", items: [
       { value: count(data.trace_count), label: "cases" }, { value: count(data.event_count), label: "events" },
       { value: count(data.activities.length), label: "different steps" }, { value: count(data.variants.length), label: "different paths" },
-      ...(f.summary && f.summary.max > 0 ? [f.reached ? { value: duration(f.reached.summary.median), label: `typically to “${f.reached.name}”` } : { value: duration(f.summary.median), label: "typical case duration" }] : []),
+      ...(f.summary && f.summary.max > 0 ? [f.reached ? { value: duration(f.reached.summary.median), label: `typically to “${f.reached.name}”` } : { value: duration(f.summary.median), label: allStand(f) ? "typical duration so far" : "typical case duration" }] : []),
       ...(f.amount ? [{ value: amountText(f.amount.figures.total), label: `${f.amount.label}, total` }] : []),
     ] },
     { kind: "list", items: summaryItems(f).map(({ text }) => text) },
@@ -866,7 +880,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (f.summary && f.summary.max > 0) add("durations", [
     { kind: "text", text: [`From each case's ${f.fromStarts ? "first step's start to its last step's end" : "first to its last event"}.${measured}`], small: true },
     { kind: "figures", items: [
-      { value: duration(took.median), label: f.reached ? "half are there within" : "half the cases finish within" }, { value: duration(took.p90), label: f.reached ? "nine in ten are there within" : "nine in ten finish within" },
+      { value: duration(took.median), label: f.reached ? "half are there within" : allStand(f) ? "half have taken this or less so far" : "half the cases finish within" }, { value: duration(took.p90), label: f.reached ? "nine in ten are there within" : allStand(f) ? "nine in ten this or less" : "nine in ten finish within" },
       { value: duration(took.mean), label: "average" }, { value: duration(took.max), label: "longest case" },
     ] },
     ...(f.reached ? [{ kind: "text" as const, small: true, text: [leaversNote(f.reached, f.summary.median, duration)] }] : []),
@@ -1170,6 +1184,14 @@ function phaseBlocks({ phases: found, duration }: ReportFindings): ReportBlock[]
     // Round LM-C237: how cases go from one to the next, which a page has room for where forty steps are a tangle.
     ...(graph.edges.length ? [{ kind: "text" as const, small: true, text: ["How cases go from one phase to the next. In each box: the cases that come to it, and how long they typically are in it."] }, { kind: "picture" as const, ...mapPicture(computeLayout(graph, unused, CLOSE), figures, "phases") }] : []),
   ];
+}
+/** Round LM-C252: whether the filters keep (nearly) nothing but unfinished cases. */
+const allStand = ({ allCases, standing, data }: ReportFindings): boolean => Boolean(allCases) && standingTotal(standing ?? []).cases >= ALL_STAND * data.trace_count;
+/** "They stand at “Invoice registered” (50 cases, typically for 18.2 days so far) and “Block removed” (3, for 12 days)." */
+function standSentence(standing: readonly StepStanding[], cases: number, duration: (seconds: number) => string): ReportText[] {
+  const rows = [...standing].sort((a, b) => b.cases.length - a.cases.length), named = rows.slice(0, rows.length > STANDS ? STANDS - 1 : STANDS), others = rows.slice(named.length).reduce((sum, row) => sum + row.cases.length, 0);
+  const every = rows.length === 1 && rows[0].cases.length === cases, last = named.length - 1 + Number(others > 0);
+  return ["They stand at ", ...named.flatMap(({ activity, cases: own, median }, at): ReportText[] => [at === 0 ? "" : at === last ? " and " : ", ", { b: `“${activity}”` }, ` (${every ? "all" : at ? count(own.length) : counted(own.length, "case")}, ${at ? "" : "typically "}${median < 1 ? "just arrived" : `for ${duration(median)}${at ? "" : " so far"}`})`]), ...(others ? [` and ${count(others)} at other steps`] : []), "."];
 }
 function standingBlocks({ standing, amount, duration, data }: ReportFindings): ReportBlock[] {
   if (!standing?.length) return [];

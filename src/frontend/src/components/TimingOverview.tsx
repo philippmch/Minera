@@ -12,7 +12,8 @@ import { LateOutcomes } from "./LateOutcomes";
 import { WeekTimes } from "./WeekTimes";
 import { lateOutcomeSlices, lateOutcomeTable } from "../late-outcomes";
 import { growingTable, growingWaitSlices } from "../growing-waits";
-import { standstillSlices, standstillTable } from "../standstills";
+import { wholeFlatCases } from "../flat-cases";
+import { standstillsKeptSlices, standstillSlices, standstillTable } from "../standstills";
 import { queueTable, queueWaitSlices } from "../queue-waits";
 import { weekCountTableSlices, weekTable, weekTimeSlices, weekUnits } from "../week-times";
 import { helped } from "../finding-help";
@@ -52,7 +53,7 @@ const WHY_LARGE_LOG = 300_000;
 import { caseDurationTableSlices, stepDurationTable, waitTable } from "../stat-tables";
 import { stepStaySlices, stepStayTable } from "../step-stays";
 import { amountText } from "../case-amounts";
-import { standingSlices, standingTable, tiedUpSlices } from "../case-worth";
+import { ALL_STAND, keptStateSlices, standingKeptSlices, standingSlices, standingTable, standingTotal, tiedUpSlices } from "../case-worth";
 import { useChosenAmount } from "./AmountSelect";
 import { StandingCases } from "./StandingCases";
 import { PhasesButton, PhaseTimes } from "./Phases";
@@ -68,7 +69,7 @@ const NO_DURATIONS: readonly CaseDuration[] = [], NO_WAITS: readonly WaitingStep
 /** Case durations and the steps where cases wait longest, shown on open. */
 const percentOf = (part: number, whole: number) => part / whole < 0.01 ? "<1%" : `${Math.round(part / whole * 100)}%`;
 
-export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtered = false, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths, onCompareSince, onCompareLate, onDropSteps, onTable, onPhases, onCondition }: {
+export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtered = false, wholeId, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths, onCompareSince, onCompareLate, onDropSteps, onTable, onPhases, onCondition }: {
   data: MineraExport; onFilter?: (request: MapFilterRequest) => void;
   /** Round LM-C44: merge steps written in more than one way, whose times the tables below split. */
   onMergeSteps?: (groups: LookalikeSteps[]) => void;
@@ -78,6 +79,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   logSpan?: readonly [number, number] | null;
   /** The cases are a filtered part of the log. */
   filtered?: boolean;
+  /** Names the log as opened, whose cases are kept beside the filtered ones. */
+  wholeId?: string;
   /** The filters already keep or leave out the cases that stop early. */
   stoppedFiltered?: boolean;
   busy?: boolean; fileBase?: string;
@@ -140,7 +143,10 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   }, [cases, results, measure], small);
   // Round LM-C95: where the unfinished cases are and what they are worth, and how much waits where on an average day.
   const amount = useChosenAmount(cases?.table.amounts);
-  const standing = useSliced(() => cases ? standingSlices(cases.table, cases.running, cases.end, measure, amount) : known(null), [cases, measure, amount?.values], small);
+  const whole = filtered ? wholeFlatCases(wholeId) : null;
+  const standing = useSliced(() => !cases ? known(null) : whole ? standingKeptSlices(whole, cases, measure, amount) : standingSlices(cases.table, cases.running, cases.end, measure, amount), [cases, whole, measure, amount?.values], small);
+  // Round LM-C252: "half the cases finish within 7.3 hours" was said of 53 invoices none of which goes on.
+  const unfinished = filtered && standing !== null && standingTotal(standing).cases >= ALL_STAND * data.trace_count;
   const tied = useSliced(() => cases ? tiedUpSlices(cases.table, amount) : known(null), [cases, amount?.values], small);
   const tiedHead = tied && amount && <th title={`On an average day of the log, cases worth this much (${amount.label}) wait here: each case's own for as long as it waits`}>Tied up</th>;
   const tiedColumn = tied && amount ? { label: amount.label, tied } : undefined;
@@ -163,7 +169,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   // Round LM-C157: and where it is the cases in front of them they wait for. Those the filters leave out wait as well, and nobody knows of them here.
   const queues = useSliced(() => cases && !filtered ? queueWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);
   // Round LM-C158: and where more come than get done.
-  const standstills = useSliced(() => cases && !filtered ? standstillSlices(cases, clock, measure) : known(null), [cases, filtered, clock, measure], small);
+  const standstills = useSliced(() => !cases ? known(null) : !filtered ? standstillSlices(cases, clock, measure) : whole ? standstillsKeptSlices(whole, cases.table, clock, measure) : known(null), [cases, filtered, whole, clock, measure], small);
   const growing = useSliced(() => cases && !filtered ? growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);
   // Round LM-C127: and at which hours and on which weekdays.
   const weekTimes = useSliced(() => cases ? weekTimeSlices(cases, clock, measure, schedule !== null, wanted) : known(null), [cases, clock, measure, schedule], small);
@@ -225,7 +231,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     }
     const stepWhy = canWhy && steps ? { rows: stepTexts.length, text: (at: number) => stepTexts[at] } : undefined;
     const waitWhy = canWhy ? { rows: waitTexts.length, text: (at: number) => waitTexts[at] } : undefined;
-    const ends = yield* caseEndWordSlices(traces, activityNames, endings ?? (load.status === "ready" ? yield* caseEndingSlices(traces, activityNames, logSpan, schedule?.measure) : null));
+    const states = whole && cases ? yield* keptStateSlices(whole, cases) : null;
+    const ends = yield* caseEndWordSlices(traces, activityNames, endings ?? (load.status === "ready" ? yield* caseEndingSlices(traces, activityNames, logSpan, schedule?.measure) : null), states && { ids: cases!.table.ids, states });
     return [
       yield* caseDurationTableSlices(traces, durations, calendar, ends, startSource, cases && results ? targetColumns(cases.table.ids, results) : undefined),
       ...(allSteps.length ? [stepDurationTable(allSteps, Boolean(schedule), stepWhy)] : []),
@@ -257,11 +264,12 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     {!counted && <p className="empty-note" role="status">Counting the {count(traces.length)} cases…</p>}
     {summary && told && <>
       <div className="timing-figures">
-        <div><strong title={`${Math.round(told.median)} s`}>{shown(told.median)}</strong><span className="timing-caption">{reached ? `half get to “${reached.name}” within` : "half the cases finish within"}</span></div>
-        <div><strong title={`${Math.round(told.p90)} s`}>{shown(told.p90)}</strong><span className="timing-caption">nine in ten {reached ? "of them" : "finish"} within</span></div>
+        <div><strong title={`${Math.round(told.median)} s`}>{shown(told.median)}</strong><span className="timing-caption">{reached ? `half get to “${reached.name}” within` : unfinished ? "half have taken this or less so far" : "half the cases finish within"}</span></div>
+        <div><strong title={`${Math.round(told.p90)} s`}>{shown(told.p90)}</strong><span className="timing-caption">nine in ten {reached ? "of them within" : unfinished ? "this or less" : "finish within"}</span></div>
         <div><strong title={`${Math.round(told.mean)} s`}>{shown(told.mean)}</strong><span className="timing-caption">average</span></div>
         <div><strong title={`${Math.round(told.max)} s`}>{shown(told.max)}</strong><span className="timing-caption">longest case</span></div>
       </div>
+      {unfinished && <p className="query-intro">These cases are not finished: the times run up to the last step each has come to. Where they are now and for how long stands below.</p>}
       {reached && <p className="query-intro">{leaversNote(reached, summary.median, shown)}</p>}
       <div className={reached ? "timing-buckets timing-buckets-left" : "timing-buckets"} role="list" aria-label="Cases by duration">{(reached?.buckets ?? buckets).map(b => <div role="listitem" key={b.label} className="timing-bucket"><span className="timing-bucket-label">{b.label}</span><span className="timing-bucket-bar" title={b.left ? `${count(b.left)} of them leave off on the way` : undefined}><i style={{ width: `${Math.max(b.count ? 1.5 : 0, (b.count / peak) * 100)}%` }}>{b.left ? <u style={{ width: `${100 * b.left / b.count}%` }} /> : null}</i></span><span className="timing-bucket-count">{count(b.count)}</span>{bandFilter && b.count > 0 && <button type="button" className="btn-ghost timing-bucket-keep" disabled={busy} title={`Filter the log to the cases lasting ${b.label}${schedule ? " (working time)" : ""}, the bounds included`} aria-label={`Keep the cases lasting ${b.label}`} onClick={() => bandFilter(b)}>Keep</button>}</div>)}</div>
       {/* Round LM-C211: what the figures count stands beside them, not below the hours of the week. */}

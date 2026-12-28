@@ -5,12 +5,12 @@ import { handsGroupsSlices } from "./hands-group";
 import { sheetWithUnits } from "./unit-words";
 import { shownEndMarks } from "./end-marks";
 import { type AttributeBreakdown, attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable, withoutOnesOfValues, type SpanMeasure } from "./attribute-breakdown";
-import { standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
+import { keptStateSlices, standingKeptSlices, standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
 import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountPicks, amountValues, chosenAmount, otherSide, type CaseAmounts, type ChosenAmount } from "./case-amounts";
 import { breaches, brokenMostOften, brokenOverTimeSlices, ruleTables } from "./broken-rules";
 import { ruleResultSlices, type CaseRule } from "./case-rules";
 import { phaseSheets, phaseStaySlices, type Phase } from "./phases";
-import { casesOfLogSlices } from "./flat-cases";
+import { casesOfLogSlices, type FlatCases } from "./flat-cases";
 import { caseTargets, countTarget, MISSED, MOST_TARGETS, NO_TARGET, targetByValue, targetColumns, targetLateness, withDueTarget, type TargetSetting } from "./case-target";
 import { answersLast, askedAfterOf, asksCustomer, ownWaits } from "./asked-after";
 import { askAhead, helped, nextFinding, type FindingJob } from "./finding-help";
@@ -31,13 +31,14 @@ import { weekTable, weekTimeSlices, withoutSaidOfDay } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
 import { causeTable, withoutSaidAfter, withoutSentOn } from "./combined-causes";
 import { growingTable, growingWaitSlices } from "./growing-waits";
-import { standstillSlices, standstillTable } from "./standstills";
+import { standstillsKeptSlices, standstillSlices, standstillTable } from "./standstills";
 import { queueTable, queueWaitSlices } from "./queue-waits";
 import { outcomeStandOutTable } from "./outcomes";
 import { cameOut, saidOutcomeTable } from "./said-outcomes";
 import { amountPerQuantity, numberStandOutTable } from "./numbers-by-value";
 import { stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
+import { repeatsBySlices } from "./repeats-by-kind";
 import { repeatedSteps, reportMapNote } from "./report";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withCommonVariants, withPaths } from "./process-map-detail";
 import { bucketsPicture, workPicture, type ReportPicture } from "./report-pictures";
@@ -81,6 +82,8 @@ export interface ReportRequest {
   systemMarks?: SystemMarks;
   /** Round LM-C94: the amounts of the log as opened, when the cases are a filtered part of it. */
   allAmounts?: CaseAmounts | null;
+  /** Round LM-C252: the cases of the log as opened, when these are a filtered part of it. */
+  whole?: FlatCases | null;
 }
 
 /** Rows a table of the report shows. */
@@ -159,9 +162,9 @@ export const foundBefore = (traces: readonly Trace[]): boolean => complete.has(t
  * Round NF: `tell` gets what is found so far each time further sections are complete (`complete` names them).
  */
 export function* reportFindingSlices(request: ReportRequest, tell?: (findings: ReportFindings) => void): Slices<ReportFindings> {
-  const { data, traces, working, logSpan, allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, filters = [], map, mapNote } = request;
+  const { data, traces, working, logSpan, allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, whole, filters = [], map, mapNote } = request;
   // Whatever is worked out differently with another setting belongs here. The models that follow may bring steps of their own.
-  const by = [data, data.activities, working.on && working, logSpan?.[0], logSpan?.[1], allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, amountPicks(), shownEndMarks()];
+  const by = [data, data.activities, working.on && working, logSpan?.[0], logSpan?.[1], allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, whole, amountPicks(), shownEndMarks()];
   const work = found(traces, by, () => findingSlices(request, (findings) => { soFar.set(traces, { by, findings }); }));
   let told: ReportFindings | null = null;
   for (;;) {
@@ -210,10 +213,11 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   tell({ ...first, complete: ["waits", "work"] });
   yield;
   // Start and complete events are one step, not a step done twice.
-  const repeats = source?.kind === "lifecycle"
+  const again = source?.kind === "lifecycle"
     ? repeatedSteps(traces.map((trace) => ({ steps: caseSteps(trace, source).map((step) => step.activity), cases: 1 })), activities)
     : repeatedSteps(data.variants.map((variant) => ({ steps: variant.activities, cases: variant.count })), activities);
   yield;
+  const repeats = again && { ...again, by: yield* repeatsBySlices(cases.table, again.step) };
   const endings = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure), reached = request.stoppedFiltered ? null : reachedEnd(durations, buckets, endings);
   const asked = { traces, activities, logSpan: request.logSpan, measure: schedule?.measure };
   // Round NH: helper threads begin with the differences now, if there are any; the page then does the rest first.
@@ -223,7 +227,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const byPeople = peopleFindings(request, cases, measure, asked);
   let rest = byHelpers ? yield* others() : null;
   // Round NS: nor what changed.
-  const differences = yield* differenceSlices({ ...asked, breakdowns }, cases, clock, schedule, rest ? { ...byPeople, changes: rest.changes } : {}, Boolean(request.allCases));
+  const differences = yield* differenceSlices({ ...asked, breakdowns }, cases, clock, schedule, rest ? { ...byPeople, changes: rest.changes } : {}, Boolean(request.allCases), request.whole);
   tell({ ...first, ...differences.found, complete: ["waits", "work", "differences"] });
   yield;
   rest ??= yield* others();
@@ -236,7 +240,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
 }
 
 /** What cases differ by, and what else (`further`) helper threads find meanwhile. */
-function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogClock, schedule: WorkingSchedule | null, further: Partial<ReturnType<typeof peopleFindings> & { changes: () => Slices<LogChanges> }>, /** Cases the filters leave out wait as well. */ filtered: boolean) {
+function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogClock, schedule: WorkingSchedule | null, further: Partial<ReturnType<typeof peopleFindings> & { changes: () => Slices<LogChanges> }>, /** Cases the filters leave out wait as well. */ filtered: boolean, whole?: FlatCases | null) {
   const measure = schedule?.measure ?? calendarSeconds;
   // Round NA: what the Event log found already.
   const find = {
@@ -250,7 +254,7 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
   };
   const { longer, through, waits, steps, outcomes, said, combined, numbers, late, skipped, week, queues, growing, people, hands, changes } = yield* foundOf(find, asked);
   // Round LM-C250: of all cases of the log, as those the filters leave out may have been done meanwhile.
-  const standstills = filtered ? [] : yield* standstillSlices(cases, clock, measure);
+  const standstills = !filtered ? yield* standstillSlices(cases, clock, measure) : whole ? yield* standstillsKeptSlices(whole, cases.table, clock, measure) : [];
   return { found: { standstills, longer, byStep: withoutOnesOfValues(through, longer), waitingLonger: withoutSentOn(waits, combined, asked.activities), stepsLonger: steps, numbers, outcomes, said, combined: withoutSaidOfDay(withoutSaidAfter(combined, outcomes), week), lateOutcomes: late, skippedSteps: skipped, weekTimes: week, queues, growing }, further: { people, hands, changes } };
 }
 
@@ -292,7 +296,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const { named, outsiders, nobodyIs } = whoIs(request);
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
   const alone = yield* aloneChangeSlices(systemWork, cases, clock, measure);
-  const standing = yield* standingSlices(cases.table, cases.running, cases.end, measure, amount);
+  const standing = yield* request.whole ? standingKeptSlices(request.whole, cases, measure, amount) : standingSlices(cases.table, cases.running, cases.end, measure, amount);
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
   for (const result of results) {
     const bands = lateBands(result, cases.table);
@@ -349,8 +353,9 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     : pathTable(data));
   if (sections.has("variants")) tables.push(variantTable(data, column ? yield* startVariantDurationSlices(traces, column, data.variants) : null));
   if (sections.has("durations")) {
+    const cases = request.whole ? yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null) : null, states = cases && (yield* keptStateSlices(request.whole!, cases));
     const durations = (by: Measure) => column ? caseDurationWithStartSlices(traces, column, by) : caseDurationSlices(traces, by);
-    tables.push(yield* caseDurationTableSlices(traces, yield* durations(measure), working ? yield* durations(calendarSeconds) : null, yield* caseEndWordSlices(traces, activities, findings.endings), source, findings.targetColumns));
+    tables.push(yield* caseDurationTableSlices(traces, yield* durations(measure), working ? yield* durations(calendarSeconds) : null, yield* caseEndWordSlices(traces, activities, findings.endings, states && { ids: cases!.table.ids, states }), source, findings.targetColumns));
     if (findings.standing?.length) tables.push(standingTable(findings.standing, findings.amount?.label ?? null, working));
     if (findings.phases) tables.push(...phaseSheets(findings.phases.stays, findings.phases.ids, findings.phases.phases, working));
     if (findings.changes) tables.push(...changeTables(findings.periods, findings.changes, activities, findings.duration, working).map(sheetWithUnits));

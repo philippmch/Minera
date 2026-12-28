@@ -25,11 +25,11 @@ const FEWEST = 30, MOST_VALUES = 12, FAR_LONGER = 2;
 /**
  * Of these cases (`stopped`, by their places in the table), each at `step` for `waited` ms and so longer than usual there: the ones that are
  * no longer there than the cases with the same value of a column usually are, where those wait far longer than the others.
- * Round LM-C251: and those that wait for a step nobody has done since they came to it.
+ * Round LM-C251: and those that wait for a step nobody has done since they came to it (`stalled`, where asked for, gets these).
  */
-export function* stillUsualSlices(table: FlatCases, stopped: readonly { index: number; step: number; waited: number }[]): Slices<Set<number>> {
+export function* stillUsualSlices(table: FlatCases, stopped: readonly { index: number; step: number; waited: number }[], stalled?: Set<number>): Slices<Set<number>> {
   const still = yield* asTheirKindSlices(table, stopped);
-  for (const index of yield* stalledCaseSlices(table, stopped)) still.add(index);
+  for (const index of yield* stalledCaseSlices(table, stopped)) { still.add(index); stalled?.add(index); }
   return still;
 }
 

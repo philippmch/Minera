@@ -2,6 +2,8 @@ import { useMemo, type CSSProperties } from "react";
 import { longDuration } from "../timing-overview";
 import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
+import { keptUnfinishedSlices } from "../case-worth";
+import { wholeFlatCases } from "../flat-cases";
 import { reachedStatSlices } from "../open-cases";
 import { known, SLICED_EVENTS } from "../slices";
 import { startCaseDurationStats } from "../start-durations";
@@ -50,7 +52,7 @@ function share(part: number, whole: number) {
  * also says what the whole log had, and the median case duration what it was
  * before filtering, so a filter's effect reads at a glance (round LM-C2).
  */
-export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpan }: { data: MineraExport; baseline?: KpiBaseline; filtered?: boolean; logSpan?: readonly [number, number] | null }) {
+export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpan, wholeId }: { data: MineraExport; baseline?: KpiBaseline; filtered?: boolean; logSpan?: readonly [number, number] | null; /** Names the log as opened, whose cases are kept beside the filtered ones. */ wholeId?: string }) {
   // Round LM-C40: with the cases at hand (the Event log, Timing and the dotted chart load them; this does not), a log
   // with a start column says its case durations from each case's first step start, as Timing does.
   const traces = loadedTraces(useTraces(data, false));
@@ -62,6 +64,8 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpa
   const end = filtered ? baseline?.reached?.name : undefined, onlyThose = end !== undefined && data.activities.some(({ name, end_count }) => name === end && 2 * end_count > data.trace_count);
   const reached = useSliced(() => traces.length ? reachedStatSlices(traces, names, logSpan, onlyThose) : known(null), [traces, names, logSpan?.[0], logSpan?.[1], onlyThose], data.event_count < SLICED_EVENTS, true);
   if (reached?.name && !filtered && baseline && !baseline.reached) baseline.reached = { name: reached.name, median: reached.stats.median };
+  // Round LM-C252: cases kept as they wait have no duration yet but what they took so far.
+  const whole = filtered ? wholeFlatCases(wholeId) : null, unfinished = useSliced(() => whole && traces.length ? keptUnfinishedSlices(whole, traces.map(({ case_id }) => case_id)) : known(false), [whole, traces], data.event_count < SLICED_EVENTS, true);
   const items: [string, string, string?, string?][] = [];
   const shownBaseline = filtered ? baseline : undefined;
   const count = (label: string, value: number, whole?: number) => {
@@ -83,8 +87,8 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpa
     const before = !filtered ? undefined : reached ? baseline?.reached?.median : fromStarts ? baseline?.startMedian : baseline?.medianDuration;
     const compared = before !== undefined && longDuration(before) !== longDuration(duration.median);
     // Round LM-C173: in the words of "In short" below it: "7 days", not "7.0d".
-    items.push([reached ? "median time to the end" : "median case duration", longDuration(duration.median),
-      compared ? `unfiltered ${longDuration(before)}` : undefined,
+    items.push([reached ? "median time to the end" : unfinished ? "median duration so far" : "median case duration", longDuration(duration.median),
+      compared && !unfinished ? `unfiltered ${longDuration(before)}` : undefined,
       `Mean ${longDuration(duration.mean)} · shortest ${longDuration(duration.min)} · longest ${longDuration(duration.max)}, over ${numberFormat.format(duration.count)} ${reached ? `cases that get to “${reached.name ?? end}”${reached.left ? `; the ${numberFormat.format(reached.left)} that leave off on the way are not counted` : ""}` : fromStarts ? "cases, from each case's first step start to its last event" : "cases with two or more timestamps"}${compared ? ` · the unfiltered log's median is ${longDuration(before)}` : ""}`]);
   }
   return (

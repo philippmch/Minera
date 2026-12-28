@@ -19,16 +19,18 @@ const TOLD = 2, STEPS_NAMED = 3, NEARLY_ALL = 0.95;
 const COME = 0.1;
 /** Round LM-C201: "Dahl does “Mixing” in 31% of them, in 22% of the others" is what luck and a rota bring, and no reason for anything: from this many points on, or so many times as often. */
 const APART = 0.1, TIMES_AS_OFTEN = 1.5;
+/** Round LM-C252: from so many times as often done in each case of the one group as of the other, it is asked who does it how many of the times. */
+const MORE_ROUNDS = 1.2;
 /** The part of the widest difference another step of the same person must have to be named instead. */
 const NEARLY = 0.6;
 
 const gapOf = ({ cases, of }: Pick<HandShare, "cases" | "of">) => cases[0] / of[0] - cases[1] / of[1];
 
-interface Doer { cases: [number, number]; last: number; }
+interface Doer { cases: [number, number]; times: [number, number]; last: number; }
 /** Who does each step in the cases of side 1 and of side 2, the widest difference first; steps that one alone does are left out. */
 export function* whoDidSlices({ ids, offsets, steps, names, people }: FlatCases, sides: Uint8Array, byColumn = false): Slices<HandShare[]> {
   if (!people || people.names.length < 2) return [];
-  const width = names.length, of = [new Int32Array(width), new Int32Array(width)], met = new Int32Array(width).fill(-1), keys = width * people.names.length, doers = new Map<number, Doer>(), listed = keys <= 1_000_000 ? new Array<Doer | undefined>(keys).fill(undefined) : null;
+  const width = names.length, of = [new Int32Array(width), new Int32Array(width)], times = [new Int32Array(width), new Int32Array(width)], met = new Int32Array(width).fill(-1), keys = width * people.names.length, doers = new Map<number, Doer>(), listed = keys <= 1_000_000 ? new Array<Doer | undefined>(keys).fill(undefined) : null;
   yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
     const side = sides[index] - 1;
     if (side < 0) continue;
@@ -36,21 +38,25 @@ export function* whoDidSlices({ ids, offsets, steps, names, people }: FlatCases,
       const step = steps[at], who = people.of[at];
       if (who < 0) continue;
       if (met[step] !== index) { met[step] = index; of[side][step]++; }
+      times[side][step]++;
       const key = who * width + step;
       let doer = listed ? listed[key] : doers.get(key);
-      if (!doer) { doers.set(key, doer = { cases: [0, 0], last: -1 }); if (listed) listed[key] = doer; }
+      if (!doer) { doers.set(key, doer = { cases: [0, 0], times: [0, 0], last: -1 }); if (listed) listed[key] = doer; }
       if (doer.last !== index) { doer.last = index; doer.cases[side]++; }
+      doer.times[side]++;
     }
   } });
-  const found: HandShare[] = [];
-  for (const [key, { cases }] of doers) {
+  const found: (HandShare & { rounds?: Pair<number> })[] = [];
+  for (const [key, { cases, times: theirs }] of doers) {
     const step = key % width, both: Pair<number> = [of[0][step], of[1][step]], own = cases[0] + cases[1];
     if (Math.min(...both) < FEWEST || own < FEWEST || own === both[0] + both[1]) continue;
     const who = Math.floor(key / width);
-    found.push({ step, who: people.spelled?.[who] ?? people.names[who], cases, of: both, notable: false });
+    // Round LM-C252: a ticket handed on three times is in anyone's hands more often than one handed on once: nobody does more of it for that.
+    const [here, there] = both.map((count, side) => times[side][step] / count), again = Math.max(here, there) >= MORE_ROUNDS * Math.min(here, there);
+    found.push({ step, who: people.spelled?.[who] ?? people.names[who], cases, of: both, notable: false, ...(again ? { rounds: theirs } : {}) });
   }
   const errors = errorsAmong(found.length);
-  for (const item of found) { item.notable = sharesApart(item.cases[0], item.of[0], item.cases[1], item.of[1], errors); if (byColumn && item.cases[1] <= 0.01 * item.of[1]) item.own = true; }
+  for (const item of found) { const { step, rounds } = item; delete item.rounds; item.notable = sharesApart(item.cases[0], item.of[0], item.cases[1], item.of[1], errors) && (!rounds || sharesApart(rounds[0], times[0][step], rounds[1], times[1][step], errors)); if (byColumn && item.cases[1] <= 0.01 * item.of[1]) item.own = true; }
   return found.sort((a, b) => Math.abs(gapOf(b)) - Math.abs(gapOf(a)) || a.step - b.step);
 }
 

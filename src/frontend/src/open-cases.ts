@@ -47,6 +47,7 @@ import { begunLastSlices, unendedSlices } from "./open-steps";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import { durationStats } from "./working-hours";
+import { STOPPED } from "./case-target";
 import { stillUsualSlices, usualWait } from "./usual-waits";
 import type { SheetTable } from "./sheet-export";
 import { leaversIn, summarizeDurations, type CaseDuration, type DurationBucket, type DurationSummary } from "./timing-overview";
@@ -458,14 +459,16 @@ function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], 
  * case sheets: "as usual" (a step at least half of the cases with it end
  * at), "stops early", "probably still running at the log's end", "probably
  * already running at the log's start" (with its end), or "" (no time).
+ * Round LM-C252: `known` says how cases a filter keeps stand in the log as opened: of those kept as they wait, none seems to go on.
  */
 export function caseEndWords(traces: readonly Trace[], activities: readonly string[], endings: { open: OpenCases | null; stopped: StoppedCases | null } | null): Map<string, { last: string; ends: string }> {
   return wholly(caseEndWordSlices(traces, activities, endings));
 }
 
 /** Round MM: `caseEndWords` in slices, for Timing's workbook of a big log. */
-export function* caseEndWordSlices(traces: readonly Trace[], activities: readonly string[], endings: { open: OpenCases | null; stopped: StoppedCases | null } | null): Slices<Map<string, { last: string; ends: string }>> {
+export function* caseEndWordSlices(traces: readonly Trace[], activities: readonly string[], endings: { open: OpenCases | null; stopped: StoppedCases | null } | null, known?: { ids: ArrayLike<string>; states: Uint8Array } | null): Slices<Map<string, { last: string; ends: string }>> {
   const kinds = new Map<string, string>();
+  if (known) for (let index = 0; index < known.states.length; index++) if (known.states[index]) kinds.set(known.ids[index], known.states[index] === STOPPED ? "stops early" : "probably still running at the log's end");
   for (const id of endings?.stopped?.ids ?? []) kinds.set(id, "stops early");
   for (const id of endings?.open?.end?.ids ?? []) kinds.set(id, "probably still running at the log's end");
   const starts = new Set(endings?.open?.start?.ids ?? []);
