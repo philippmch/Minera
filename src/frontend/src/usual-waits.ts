@@ -8,6 +8,7 @@ import type { FlatCases } from "./flat-cases";
 import { numberList, placeList } from "./number-list";
 import { inChunks, type Slices } from "./slices";
 import { ascending, placed } from "./sorted";
+import { stalledCaseSlices } from "./standstills";
 
 /** The share of the times a case went on from a step (came to it) within that step's usual wait. */
 export const OPEN_WAIT_SHARE = 0.95;
@@ -24,8 +25,15 @@ const FEWEST = 30, MOST_VALUES = 12, FAR_LONGER = 2;
 /**
  * Of these cases (`stopped`, by their places in the table), each at `step` for `waited` ms and so longer than usual there: the ones that are
  * no longer there than the cases with the same value of a column usually are, where those wait far longer than the others.
+ * Round LM-C251: and those that wait for a step nobody has done since they came to it.
  */
-export function* stillUsualSlices({ names, offsets, steps, ends, columns }: FlatCases, stopped: readonly { index: number; step: number; waited: number }[]): Slices<Set<number>> {
+export function* stillUsualSlices(table: FlatCases, stopped: readonly { index: number; step: number; waited: number }[]): Slices<Set<number>> {
+  const still = yield* asTheirKindSlices(table, stopped);
+  for (const index of yield* stalledCaseSlices(table, stopped)) still.add(index);
+  return still;
+}
+
+function* asTheirKindSlices({ names, offsets, steps, ends, columns }: FlatCases, stopped: readonly { index: number; step: number; waited: number }[]): Slices<Set<number>> {
   const kinds = [...columns?.values() ?? []].filter(({ tells, label, values }) => tells && values.length <= MOST_VALUES && !saysOutcome(label)), still = new Set<number>();
   if (!stopped.length || !kinds.length) return still;
   // Round OP: the cases of each step together: they were all looked through for every step, half a minute where cases stop at tens of thousands.

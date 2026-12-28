@@ -38,7 +38,7 @@ import { Counts } from "./step-counts";
 import { itemStepSlices } from "./step-items";
 
 /** Whose `step` is followed by `then` more often than the others' (`less`: less often), the most often first: how many of the times they did it. */
-export interface HandsNext { less?: true; /** Round LM-C142: not right after it, but at some time later in the case. */ later?: true; /** Round LM-C179: `then` is what these people do themselves when they take a case on after `step`, instead of something else. */ own?: true; /** Round LM-C249: the step the others do in between, which is left out where `then` comes right away. */ skips?: number; step: number; then: number; people: readonly { name: string; times: number; of: number }[]; others: { times: number; of: number }; }
+export interface HandsNext { less?: true; /** Round LM-C142: not right after it, but at some time later in the case. */ later?: true; /** Round LM-C179: `then` is what these people do themselves when they take a case on after `step`, instead of something else. */ own?: true; /** Round LM-C249: the step the others do in between, which is left out where `then` comes right away. */ skips?: number; step: number; then: number; people: readonly { name: string; times: number; of: number }[]; others: { times: number; of: number; /** Round LM-C251: where the others are one person. */ name?: string }; }
 
 const MOST_STEPS = 100, MOST_PEOPLE = 400, FEWEST = 20;
 /** Findings at most, and people named for each. */
@@ -129,7 +129,7 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
       told.push({ less: true, step, then, weight: sum((item) => item.times - others / rest * item.of), others: { times: ofStaff((item) => item.times), of: ofStaff((item) => item.of) }, people: [{ name: people.names[Math.floor(left[0] / width)], times: next.get(then * size + left[0]), of: left[1] }] });
       continue;
     }
-    told.push({ step, then, weight: sum((item) => item.times - others / rest * item.of), others: { times: others, of: rest },
+    told.push({ step, then, weight: sum((item) => item.times - others / rest * item.of), others: { times: others, of: rest, ...(left && left[1] === rest && items.length === hands.length ? { name: people.names[Math.floor(left[0] / width)] } : {}) },
       people: items.sort((a, b) => b.times / b.of - a.times / a.of).map(({ doer, times, of: count }) => ({ name: people.names[Math.floor(doer / width)], times, of: count })) });
   }
   // What a person's cases do more often after one step they do less often otherwise. Round LM-C137: "one clerk sends 35% back,
@@ -293,9 +293,10 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
       return left;
     }
     function tell(item: (typeof stays)[number]): void {
-      const { doer, then, times, of: count, apart } = item, others = withoutNamed(item);
+      const { doer, then, times, of: count, apart } = item, others = withoutNamed(item), step = doer % width;
+      const rest = people!.names.flatMap((name, who) => staff[who] && !one.has(name) && who * width + step !== doer && done.get(who * width + step) > 0 ? [who] : []), only = rest.length === 1 && done.get(rest[0] * width + step) === others.of ? { name: people!.names[rest[0]] } : {};
       one.add(people!.names[Math.floor(doer / width)]); once.add(then);
-      out.push({ ...(apart < 0 ? { less: true as const } : {}), later: true, step: doer % width, then, people: [{ name: people!.names[Math.floor(doer / width)], times, of: count }], others });
+      out.push({ ...(apart < 0 ? { less: true as const } : {}), later: true, step, then, people: [{ name: people!.names[Math.floor(doer / width)], times, of: count }], others: { ...others, ...only } });
     }
     return [...kept, ...out];
   }
@@ -476,7 +477,7 @@ const listed = (parts: readonly ComparisonText[][]): ComparisonText[] => parts.f
 /** "After “Repair” by Marek (28% of the times), “Failed again” comes next more often than after the others (6%)."; "After “Create requisition” K. Brandt does “Send back” in 34% of the cases, the others who decide there in 9%." */
 export function handsNextSentence({ less, later, own, skips, step, then, people, others }: HandsNext, resources: readonly string[], names: readonly string[]): ComparisonText[] {
   const shown = people.slice(0, NAMED), more = people.length - shown.length, spelled = (name: string) => resources.find((resource) => resource.trim().toLowerCase() === name) ?? name;
-  const again = step === then, often = `${less ? "less" : "more"} often`, the = `the others (${shareText(others.times, others.of)}).`;
+  const again = step === then, often = `${less ? "less" : "more"} often`, the = `${others.name === undefined ? "the others" : spelled(others.name)} (${shareText(others.times, others.of)}).`;
   const doers = listed([
     ...shown.map(({ name, times, of }, at): ComparisonText[] => [{ b: spelled(name) }, ` (${shareText(times, of)}${at ? "" : " of the times"})`]),
     ...(more ? [[`${more} more`]] : []),

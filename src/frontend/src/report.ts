@@ -374,7 +374,7 @@ const longerWord = (median: number, others: number) => median > others ? "longer
 const apart = ({ median, othersMedian }: { median: number; othersMedian: number }) => Math.max(median, othersMedian) / Math.max(1, Math.min(median, othersMedian));
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
-interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "minor" | "slight" | "longer" | "plain" | "here"; /** The heading it stands under there. */ part?: string }
+interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "work" | "minor" | "slight" | "longer" | "plain" | "here"; /** The heading it stands under there. */ part?: string }
 const WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait", STANDSTILL_PART = "When a step stood still";
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[] }
@@ -440,7 +440,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
       ...(other ? [` ${other.label}: `, { b: amountText(other.total) }, `; ${other.net.label}: `, { b: amountText(other.net.total) }, "."] : [])]);
     if (plan) tell(null, [`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.${furthest ? ` ${plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} ${plan.far.past ? "over" : "under"} by 10% or more${plan.far.cases.length > 1 ? ", most of all" : ":"} ${furthest.id} (${againstWords(furthest)}: ${amountText(furthest.actual)} against ${amountText(furthest.planned)}).` : ""}`]);
   }
-  const activityNames = data.activities.map((activity) => activity.name), [grows] = f.growing ?? [],
+  const activityNames = data.activities.map((activity) => activity.name), 
+    // Round LM-C251: of a step nobody does any more that is said, and not that fewer are done than come.
+    [grows] = (f.growing ?? []).filter(({ step }) => !f.standstills?.some((item) => item.still && item.step === step)),
     // Round LM-C158: that a step is behind, and since when, says why cases wait longer for it.
     behind = grows && ` and “${activityNames[grows.step]}”`, news = (f.changes ? changesInBrief(f.periods, f.changes.spells?.length ? { ...f.changes, spells: f.changes.spells.filter((spell) => !f.standstills?.some((item) => behindStandstill(item, spell))) } : f.changes, activityNames, duration) : []).filter(({ first, text }) => !(first && behind && text.some((run) => (typeof run === "string" ? run : run.b).includes(behind))));
   // Round LM-C139: not what the news says already ("more cases with Trade “Damp” go through “Survey”").
@@ -556,11 +558,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   else if (mostWaited) {
     const all = spent(f.stepDurations), working = all - waited.reduce((sum, { total }) => sum + total, 0);
     tell({ view: "timing", kind: "wait" }, ["Cases wait longest in ", { b: `“${mostWaited.activity}”` }, `: ${typical(f, mostWaited)} each time, ${shareText(mostWaited.share, 1)} of the time all steps take.`]);
-    if (mostWork && working > 0) tell({ view: "timing", kind: "wait" }, [{ b: `“${mostWork.activity}”` }, ` takes the most work: ${typical(f, mostWork)} each time, ${shareText(mostWork.total, working)} of all the time worked.`]);
+    if (mostWork && working > 0) tell({ view: "timing", kind: "work" }, [{ b: `“${mostWork.activity}”` }, ` takes the most work: ${typical(f, mostWork)} each time, ${shareText(mostWork.total, working)} of all the time worked.`]);
   }
   // Round LM-C224: of an aircraft's turnaround only boarding says when it began and ended: that is no "most work, 100% of all the time worked".
   else if (work && f.stepDurations.length === 1 && Object.keys(data.activities).length > 1) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` takes ${typical(f, work)} each time. No other step says how long it takes.`]);
-  else if (work) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
+  else if (work) tell({ view: "timing", kind: "work" }, [{ b: `“${work.activity}”` }, ` takes the most work: ${typical(f, work)} each time, ${shareText(work.share, 1)} of all the time worked.`]);
   // Round LM-C157: what holds the cases up there is the others in front of them. Where more come at some hours, those are named with it.
   const [when] = f.weekTimes ?? [], [queue] = f.queues ?? [], sameWait = queue && when?.kind === "wait" && !when.where && !when.sent && when.to === queue.step;
   if (queue) tell({ view: "timing", part: QUEUE_PART }, [...queueSentence(queue, activityNames, duration), ...(sameWait ? [` That is mostly ${windowWords(when.window)}.`] : [])]);
@@ -687,7 +689,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (ending) tellOutcome(ending, "plain");
   if (first && !leads) tellOutcome(first, ending ? "here" : placed(first));
   if (second) tellOutcome(second, onlyTheirs(second) ? placed(second) : "plain");
-  if (third && !ending) tellOutcome(third, "here");
+  // Round LM-C251: that one technician stands before a closed door four times as often as the others stood in the report alone, below which step takes the most work.
+  if (third && !ending) tellOutcome(third, !onlyTheirs(third) && timesAsOften(third) ? "longer" : "here");
   // Round OX: one bank answers late seven times as often, which is no step; of each column the clearest.
   for (const item of (f.said ?? []).filter(({ column, on }, at, all) => all.findIndex((other) => other.column === column && other.on === on) === at).slice(0, 2)) {
     const [own, others] = [item.held / item.cases, item.othersHeld / item.others], apart = Math.abs(own - others);
@@ -801,15 +804,17 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   // Round LM-C142: three changes left no room for 92% of the old tools' claims being rejected.
   // Round PA: three lines on what takes longer in one repository since September left no room for whose tests fail four times as often: the first of them says it, the others come after all else.
   const opening = (item: SummaryItem) => /^Since .+? cases with [^“]*“[^”]*”/u.exec(written(item))?.[0], changes = kinds("news"), again = changes.filter((item, at) => { const own = opening(item); return own !== undefined && changes.findIndex((other) => opening(other) === own) < at; });
-  const plain = kinds("plain"), first = [...changes.filter((item) => !again.includes(item)).slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...kinds("wait").slice(0, 1), ...kinds("longer")];
-  const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && !again.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...here, ...again, ...kinds("slight")].slice(0, MOST_IN_SHORT - beside.length);
+  // Round LM-C251: which step takes the most work is told where nothing says where cases wait, else after what tells cases or people apart.
+  const waits = kinds("wait").length ? kinds("wait") : kinds("work"), work = kinds("work").filter((item) => item !== waits[0]);
+  const plain = kinds("plain"), first = [...changes.filter((item) => !again.includes(item)).slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...waits.slice(0, 1), ...kinds("longer")];
+  const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && !work.includes(item) && !again.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...work, ...here, ...again, ...kinds("slight")].slice(0, MOST_IN_SHORT - beside.length);
   return { shown: [...beside, ...shown], more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length };
 }
 
 /** Round NI: the lines of `inShort` that are known long before the others (soonFindingSlices), in its words and order. */
 export const inShortSoon = (f: ReportFindings): SummaryItem[] => {
   const items = summaryItems(f), of = (kind: ToldAt["kind"]) => items.filter(({ at }) => at?.kind === kind);
-  return [...of("path"), ...of("wait").slice(0, 1)];
+  return [...of("path"), ...(of("wait").length ? of("wait") : of("work")).slice(0, 1)];
 };
 
 /** The sections that stand before everything is worked out (firstFindingSlices). */

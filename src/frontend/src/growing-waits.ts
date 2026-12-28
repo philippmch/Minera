@@ -8,7 +8,7 @@
 //
 // Not every step that cases are missing from is behind: whoever has not paid by the end may never pay. So whoever does get
 // to the step must have waited longer and longer for it, and of the cases that came to wait early on nearly all must be through.
-import { beginTogether, caseSpanSlices } from "./case-groups";
+import { beginTogether, caseSpanSlices, dayWords } from "./case-groups";
 import type { SpanMeasure } from "./attribute-breakdown";
 import type { ComparisonText } from "./compare";
 import { helped, type HelpWanted } from "./finding-help";
@@ -154,10 +154,10 @@ function levelThenLine(counts: Int32Array): { at: number; level: number; fits: n
 const pace = (value: number) => value >= 10 ? Math.round(value).toLocaleString("en-US") : String(Number(value.toFixed(1)));
 const count = (value: number) => value.toLocaleString("en-US");
 
-/** "More cases come to “Site survey” than get done: 214 waited for it at the end of the log, 9 on 2026-04-02. Since then about 5.1 a day came and 3.7 were done, and those done last had waited 5.2 working weeks, 1.1 working days before." */
+/** "More cases come to “Site survey” than get done: 214 waited for it at the end of the log, 9 on 2 Apr 2026. Since then about 5.1 a day came and 3.7 were done, and those done last had waited 5.2 working weeks, 1.1 working days before." */
 export function growingSentence({ step, since, always, waiting: [then, end], came, done, median: [first, last], dayHours }: GrowingWait, names: readonly string[], clock: LogClock, shown: (seconds: number) => string): ComparisonText[] {
   const duration = dayHours === undefined ? shown : (seconds: number) => workingDuration(seconds, dayHours);
-  return ["More cases come to ", { b: `“${names[step]}”` }, " than get done: ", { b: `${count(end)} waited for it at the end of the log` }, `, ${always ? `and they became more all the time` : `${then ? `about ${count(then)}` : "hardly any"} until ${clockDay(clock, since)}`}. ${always ? "About" : "Since then about"} ${pace(came)} a day came and ${pace(done)} were done; those done last had typically waited ${duration(last)}, ${always ? "the first ones" : "those before"} ${duration(first)}.`];
+  return ["More cases come to ", { b: `“${names[step]}”` }, " than get done: ", { b: `${count(end)} waited for it at the end of the log` }, `, ${always ? `and they became more all the time` : `${then ? `about ${count(then)}` : "hardly any"} until ${dayWords(clockDay(clock, since))}`}. ${always ? "About" : "Since then about"} ${pace(came)} a day came and ${pace(done)} were done; those done last had typically waited ${duration(last)}, ${always ? "the first ones" : "those before"} ${duration(first)}.`];
 }
 
 /** "Cases waiting for it. At the pace of late, the 214 are the work of 52 working days." */

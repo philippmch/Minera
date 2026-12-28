@@ -55,7 +55,7 @@ describe("many waiting at once", () => {
     expect(item.waits[0] + item.waits[1]).toBe(3400);
     expect(item.ids).toHaveLength(item.waits[0]);
     expect(queueCasesWords(item, NAMES)).toBe(`cases that came to wait for “Solved” behind more than ${item.cut} others`);
-    expect(queueMostWords(item, UTC_CLOCK)).toMatch(/^It came to that \d+ times; the most at once were \d+, on 2026-\d\d-\d\d\.$/);
+    expect(queueMostWords(item, UTC_CLOCK)).toMatch(/^It came to that \d+ times; the most at once were \d+, on \d+ [A-Z][a-z]{2} 2026\.$/);
     const course = wholly(queueCourseSlices(cases.table, item))!;
     expect(Math.max(...course.counts)).toBe(item.most);
     const table = queueTable([item], NAMES, false);

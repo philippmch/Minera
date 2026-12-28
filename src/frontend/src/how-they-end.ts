@@ -362,7 +362,9 @@ export const endsInShort = (board: EndBoard, names: readonly string[], goal?: nu
  */
 export const slightInShort = (board: EndBoard): boolean[] => [false, ...board.told.slice(0, 2).map(([value, end, also = []]) => {
   const { cases, over } = board.values[value], others = withoutAlso(board.values, value, end, also), [less, more] = [cases[end] / over, others.held / others.over].sort((a, b) => a - b);
-  return more - less < SLIGHT && more < 2 * less;
+  // Round LM-C251: "69% of the applicants going through “Phone screen” end with “Rejected”, 89% of those that were open as long without it": whoever gets that far is turned down less often.
+  const further = Boolean(board.values[value].way && board.values[value].way !== "again" && board.values[value].waited) && less > 0.5 && cases[end] / over === less;
+  return further || more - less < SLIGHT && more < 2 * less;
 })];
 const SLIGHT = 0.1;
 /**

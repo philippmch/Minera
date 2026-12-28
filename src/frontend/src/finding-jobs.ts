@@ -11,6 +11,7 @@ import { snapshotSlices } from "./csv-snapshots";
 import { unorderedStepsSlices } from "./csv-usual-order";
 import { setEndMarks, showEndMarksOf, shownEndMarks } from "./end-marks";
 import { showTimeColumns } from "./time-columns";
+import { ownersAsNamed } from "./owner-key";
 import type { FindingJob, FindingSettings, HelpAnswered, HelpAsked, HelpedLog } from "./finding-help";
 import { casesOfLogSlices } from "./flat-cases";
 import { caseEndingSlices } from "./open-cases";
@@ -88,8 +89,9 @@ function prepare(traces: readonly Trace[], { names, logSpan, hours, clock: given
 }
 
 /** Reads a log's cases as the page does, and names it as the page does: another tab may have opened another one since. */
-async function read({ names, run_id, counts, ...log }: HelpedLog, body?: ReadableStream<Uint8Array>): Promise<Trace[]> {
+async function read({ names, run_id, counts, owner, ...log }: HelpedLog, body?: ReadableStream<Uint8Array>): Promise<Trace[]> {
   showPageLog(log.source_id, run_id);
+  ownersAsNamed(owner);
   const traces = await requestTraces({ ...log, event_attributes: counts, activities: new Array(names.length), trace_summary: { run_id } as never }, undefined, "compact", { given: body, lean: true });
   logClock(traces);
   return traces;

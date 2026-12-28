@@ -76,7 +76,7 @@ describe("ever more cases waiting", () => {
     expect(item.ids).toHaveLength(traces.filter(({ events }) => events.length === 2).length);
     expect(item.waiting[1]).toBe(item.ids.length);
     expect(item.course.counts.at(-1)).toBe(item.ids.length);
-    expect(plainText(growingSentence(item, NAMES, UTC_CLOCK, longDuration))).toMatch(/^More cases come to “Tested” than get done: \d+ waited for it at the end of the log, (about \d+|hardly any) until 2026-0[45]-\d\d\. Since then about (29|30|31) a day came and 2[3-5] were done; those done last had typically waited [\d.]+ days, those before [\d.]+ hours\.$/);
+    expect(plainText(growingSentence(item, NAMES, UTC_CLOCK, longDuration))).toMatch(/^More cases come to “Tested” than get done: \d+ waited for it at the end of the log, (about \d+|hardly any) until \d+ (?:Apr|May) 2026\. Since then about (29|30|31) a day came and 2[3-5] were done; those done last had typically waited [\d.]+ days, those before [\d.]+ hours\.$/);
     expect(growingWorkWords(item, longDuration)).toMatch(/^Cases waiting for it\. At 2[3-5] a day, the \d+ are the work of [\d.]+ (days|weeks)\.$/);
     expect(growingCasesWords(item, NAMES)).toBe("cases that waited for “Tested” at the end of the log");
     const table = growingTable([item], NAMES, false);

@@ -5,6 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
+import { OWNER_KEY } from "./owner-key";
 import { tellsHowFarSlices } from "./as-soon";
 import { countsOn } from "./counts-on";
 import { askedAfterOf, asksCustomer } from "./asked-after";
@@ -147,12 +148,7 @@ export interface AttributeBreakdown {
 }
 
 /** The columns that say more than which step it is, or how long the case took. */
-/**
- * Round LM-C168: the name of the column that says in whose hands each case is, where one person has it from its first step to
- * its last (a deal's owner, a recruiter, an account manager). Whose deals are won, and whose take longer, was only said
- * where the file names them a second time. The filters know them as the resource.
- */
-export const OWNER_KEY = "Case owner";
+export { OWNER_KEY } from "./owner-key";
 /** An event's value in a column, whoever did it in that of the owners. */
 const cellOf = (event: Trace["events"][number], key: string): string | null | undefined => cellAt(event, key) ?? (key === OWNER_KEY ? event.resource : undefined);
 /** Round LM-C216: a column that says whether a case was in time ("made_sla") is no reason why it took long: it follows from that. Round OZ: nor is what the customer thought of it (late-outcomes.ts tells it the right way round). */

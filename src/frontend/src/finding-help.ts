@@ -40,7 +40,7 @@ export interface FindingSettings {
   timed?: TimeColumns;
 }
 /** The log a helper reads: what GET /api/traces is asked with and checked against. */
-export interface HelpedLog { source_id: string; run_id: string; trace_count: number; event_count: number; names: readonly string[]; /** Round NL: what the server counted of its columns. */ counts?: readonly ColumnCount[]; }
+export interface HelpedLog { source_id: string; run_id: string; trace_count: number; event_count: number; names: readonly string[]; /** Round NL: what the server counted of its columns. */ counts?: readonly ColumnCount[]; /** Round LM-C251: what the column of the cases' owners is called (owner-key.ts). */ owner?: string; }
 
 export type HelpAsked =
   /** `follows`: the server's answer with its cases comes piece by piece, else the helper asks for it. */

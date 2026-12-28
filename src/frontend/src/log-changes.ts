@@ -186,6 +186,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   if (found.times.length) found.times = yield* withHoursSlices(found.times, cases.table, when, clock, measure);
   const { parts: held, only } = onlyPart(found, periods, when.periods.map(({ from }) => from), new Set(parts.filter((part) => part.by === "step").map((part) => part.group)));
   found.parts = held;
+  if (found.times.length && held.length) found.times = yield* notOfPartsSlices(found.times, held, cases.table);
   // A step comes to be taken by a case, a person to work on it: what it is of is a column's to say.
   // Round LM-C131: a log of four years is shown by its quarters; what a bad March was is only seen by month.
   const months = /^cases started in (?:Q\d )?\d{4}$/.test(when.periods[0].name.words) ? yield* casePeriodSlices(cases.table, clock, measure, cases.later, true) : null;
@@ -197,6 +198,33 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   }
   // Which system does the step now is said of all cases already.
   return withSpared(found.alone?.systems && found.alone.systems.step === found.wholeHands?.step ? { ...found, alone: { ...found.alone, systems: undefined } } : found);
+}
+
+/** So much of the cases that take a time must be the same for a change of it to be the same one. */
+const SAME_ONES = 0.9;
+/**
+ * Round LM-C251: every street light is repaired by one firm, which takes a week longer since August: that its cases do was told, by
+ * the wait for the repair, and below it that those of street lights wait longer for the repair, as if there were two things. Who does the step now is said of the wait: then it stays.
+ */
+function* notOfPartsSlices(times: readonly ValueChange[], parts: readonly PartChange[], { ids, offsets, steps }: LogCases["table"]): Slices<ValueChange[]> {
+  const out: ValueChange[] = [];
+  for (const change of times) {
+    const { value, group, at, median, also, hands } = change, near = value.kind === "time" && group && !also.length && !hands ? parts.filter((part) => Math.abs(part.at - at) <= 1 && part.reasons?.some(({ from, to, gap }) => from === value.from && to === value.to && gap * (median[1] - median[0]) > 0)) : [];
+    let same = false;
+    if (value.kind === "time" && value.from !== null && value.to !== null) for (const part of near) {
+      let both = 0, either = 0;
+      yield* inChunks(ids.length, (lower, upper) => { for (let index = lower; index < upper; index++) {
+        const own = group!.holds(index), theirs = part.group.holds(index);
+        if (!own && !theirs) continue;
+        const took = steps.subarray(offsets[index], offsets[index + 1]);
+        if (!took.includes(value.from!) || !took.includes(value.to!)) continue;
+        either++; both += Number(own && theirs);
+      } });
+      same ||= both >= SAME_ONES * either;
+    }
+    if (!same) out.push(change);
+  }
+  return out;
 }
 
 /** Whether fewer (more) cases come to a step since more (fewer) of them leave off at one before it. */

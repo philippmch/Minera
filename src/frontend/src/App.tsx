@@ -39,6 +39,7 @@ import { describeFilters } from "./filter-summary";
 import { mergeLookalikes, mergeLookalikeValues, renameShownStep, renameShownValue, type LookalikeSteps } from "./step-names";
 import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
 import { SavedFilters } from "./components/SavedFilters";
+import { nameOwners } from "./owner-key";
 import { breakdownFilters, handoverCaseFilters, OWNER_KEY, resourceCaseFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
 import { stoppedCasesFiltered } from "./open-cases";
 import { withoutFilters, withoutOwnFilters, type CarriedFilters } from "./carry-filters";
@@ -1079,7 +1080,7 @@ export default function App() {
           setSource(null);
           setSourceOutcome(null);
           setPendingSourceFile(null);
-          openData(classified.data);
+          nameOwners(null); openData(classified.data);
           forgetTabLog();
           return;
         } else if (classified.kind === "ocel") {
@@ -1131,6 +1132,7 @@ export default function App() {
         liveSource.current = descriptor.source_id; showPageLog(descriptor.source_id, analysis?.trace_summary?.run_id);
         setLiveSourceId(descriptor.source_id);
         clearSourceCaches();
+        nameOwners(options.resourceColumn, [...analysis?.event_attributes ?? [], ...analysis?.case_attributes ?? []].map(({ key }) => key));
         setSource({
           ...descriptor,
           delimiter: options.delimiter,

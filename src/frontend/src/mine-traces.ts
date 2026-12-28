@@ -20,6 +20,7 @@ import { ColumnReader, mostCodes, type ReadColumn } from "./coded-cases";
 import { keepLean, LeanCases, type LeanLayout } from "./lean-cases";
 import { parseInstant } from "./log-clock";
 import { keepRead, tellColumnCounts, type ColumnCount } from "./event-codes";
+import { OWNER_KEY } from "./owner-key";
 import { helpersAgain, helpersAhead, helpersFor, type HelpedLog } from "./finding-help";
 import { inSlices, SLICED_EVENTS, SlicesStopped, turnTaker } from "./slices";
 import { dataClock } from "./log-clock";
@@ -582,7 +583,7 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
   tellComing(null);
   // Round LM-C70: a big log's times, clock and search index are read before the views draw, the page answering meanwhile.
   const names = data.activities.map((activity) => activity.name), large = (data.event_count ?? 0) >= SLICED_EVENTS;
-  const log: HelpedLog = { source_id: data.source_id!, run_id: summary.run_id!, trace_count: data.trace_count, event_count: data.event_count, names, counts: data.event_attributes?.map(({ key, events, distinct_values }) => ({ key, events, distinct_values })) };
+  const log: HelpedLog = { source_id: data.source_id!, run_id: summary.run_id!, trace_count: data.trace_count, event_count: data.event_count, names, counts: data.event_attributes?.map(({ key, events, distinct_values }) => ({ key, events, distinct_values })), owner: OWNER_KEY };
   // Round NH: helper threads read the cases too, to find out what stands out in them beside the page. Round NP: of what the page reads, as it comes.
   const helpers = shape === "compact" ? helpersAhead(log, controller.signal) : null;
   current.promise = requestTraces(data, controller.signal, shape, { copy: helpers?.give, lean: (data.event_count ?? 0) >= LEAN_EVENTS, tell: large ? (told) => { if (entry === current) tellComing(told); } : undefined }).then(async (traces) => {

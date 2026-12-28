@@ -45,7 +45,7 @@ export function Standstills({ items, cases, names, clock, duration, busy, onFilt
       <p>{standstillSentence(item, names, clock, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
         {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${standstillCases(item, names, clock)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, standstillCases(item, names, clock))}>Keep only those {count(item.ids.length)}</button>}</p>
     </div></li>)}</ul>
-    <p className="query-intro">Told of working days in a row on which a step was not done, though it usually is several times by then and the other steps went on. Someone to stand in would have kept these cases moving.</p>
+    <p className="query-intro">Told of working days in a row on which a step was not done, though it usually is several times by then and the other steps went on. Someone to stand in keeps such cases moving.</p>
   </div>;
 }
 

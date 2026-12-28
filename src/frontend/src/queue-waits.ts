@@ -13,7 +13,7 @@
 // Round LM-C158: and those of one plant, priority or line. Ulm has two test benches for more parts than they get through,
 // Kassel and Jena have one free most of the time: all three together show no queue, and their log names nobody who tests. The
 // cases of each value of a column are looked at by themselves as well, and those of several values that queue together.
-import { beginTogether, caseSpanSlices } from "./case-groups";
+import { beginTogether, caseSpanSlices, dayWords } from "./case-groups";
 import type { SpanMeasure } from "./attribute-breakdown";
 import { kindColumns, NO_VALUE, saysOutcome } from "./case-columns";
 import { errorsAmong } from "./chance";
@@ -320,7 +320,7 @@ export function queueSentence({ step, by, where, cut, median: [many, few], done,
 }
 
 /** "Most waited on 12 May 2026: 96 cases." */
-export const queueMostWords = ({ most, mostAt, times }: QueueFinding, clock: LogClock): string => `It came to that ${times.toLocaleString("en-US")} times; the most at once were ${most.toLocaleString("en-US")}, on ${clockDay(clock, mostAt)}.`;
+export const queueMostWords = ({ most, mostAt, times }: QueueFinding, clock: LogClock): string => `It came to that ${times.toLocaleString("en-US")} times; the most at once were ${most.toLocaleString("en-US")}, on ${dayWords(clockDay(clock, mostAt))}.`;
 
 /** The cases that came behind many, as a filter names them. */
 export const queueCasesWords = (item: QueueFinding, names: readonly string[]): string => `cases ${queueWhose(item)}that came to wait for “${names[item.step]}”${item.by ? ` by ${item.by}` : ""} behind more than ${item.cut.toLocaleString("en-US")} others`;
