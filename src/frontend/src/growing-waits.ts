@@ -17,7 +17,7 @@ import type { LogCases } from "./over-time";
 import type { QueueCourse } from "./queue-waits";
 import { hours as hoursCell, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
-import { ascending, placed } from "./sorted";
+import { placed } from "./sorted";
 import { workingDuration } from "./timing-overview";
 import { ownHours, weekUnits } from "./week-times";
 import { numberList, placeList } from "./number-list";
@@ -57,6 +57,33 @@ const GOES_ON = 0.3;
 /** How many times as long those done last must have waited, and how much of the time it took so many to come: else others are done long before those that wait. */
 const LONGER = 1.5, IN_TURN = 0.4;
 
+/**
+ * How many of `times` are not after each of `ends`, which rise by `part` from `from` on. Round PH: counted by the part each
+ * lies in. All times cases come to a step were put in order for it, and 6.8 million events held the page for 1.6 s.
+ */
+function* countedBy(times: Float64Array, ends: Float64Array, from: number, part: number): Slices<Float64Array> {
+  const counts = new Float64Array(ends.length), last = ends.length - 1;
+  yield* inPieces(times, (time) => {
+    if (!(time <= ends[last])) return;
+    let place = Math.min(last, Math.max(0, Math.floor((time - from) / part)));
+    while (place > 0 && time <= ends[place - 1]) place--;
+    while (time > ends[place]) place++;
+    counts[place]++;
+  });
+  for (let place = 1; place <= last; place++) counts[place] += counts[place - 1];
+  return counts;
+}
+/** `visit` for each of many numbers, so many before the page has its turn. */
+function* inPieces(values: ArrayLike<number>, visit: (value: number, place: number) => void): Slices<void> {
+  for (let from = 0; from < values.length; from += PIECE) {
+    if (from) yield;
+    for (let place = from, to = Math.min(values.length, from + PIECE); place < to; place++) visit(values[place], place);
+  }
+}
+const PIECE = 50_000;
+/** Two lists as one. */
+const joinedLists = (lists: readonly Float64Array[]): Float64Array => { const all = new Float64Array(lists.reduce((sum, { length }) => sum + length, 0)); let at = 0; for (const list of lists) { all.set(list, at); at += list.length; } return all; };
+
 const median = (values: Float64Array) => values.length ? placed(values, Math.max(0, Math.ceil(0.5 * values.length) - 1)) : NaN;
 
 const growingOf = sharedSlices<GrowingWait[]>();
@@ -88,33 +115,37 @@ function* findGrowing(table: LogCases["table"], end: number, clock: LogClock, me
   const found: GrowingWait[] = [];
   let office: { measure: SpanMeasure; dayHours: number } | null | undefined;
   /** The step the cases that stop at `from` wait for: where nearly all that came there early on went next. */
-  const waitFor = names.map((_, from): number => {
-    if (stopped[from].at.length < WAITING) return -1;
-    const at = left[from].at.all(), to = left[from].to.all(), rest = stopped[from].at.all(), all = ascending(Float64Array.from([...at, ...rest])), early = all[Math.floor(EARLY * (all.length - 1))], next = new Float64Array(width);
+  const waitFor = new Int32Array(width).fill(-1);
+  for (let from = 0; from < width; from++) {
+    if (stopped[from].at.length < WAITING) continue;
+    const at = left[from].at.all(), to = left[from].to.all(), rest = stopped[from].at.all(), all = joinedLists([at, rest]);
+    yield;
+    const early = placed(all, Math.floor(EARLY * (all.length - 1))), next = new Float64Array(width);
     let count = 0;
-    at.forEach((time, place) => { if (time <= early) { count++; next[to[place]]++; } });
+    yield* inPieces(at, (time, place) => { if (time <= early) { count++; next[to[place]]++; } });
     for (const time of rest) if (time <= early) count++;
     const most = next.indexOf(Math.max(...next));
-    return next[most] >= GO_THERE * count ? most : -1;
-  });
+    if (next[most] >= GO_THERE * count) waitFor[from] = most;
+  }
   for (let step = 0; step < width; step++) {
     const still = names.flatMap((_, from) => waitFor[from] === step ? [stopped[from]] : []);
     if (!still.length || came[step].since.length < FEWEST) continue;
     yield;
-    const since = came[step].since.all(), until = came[step].until.all(), open = still.flatMap(({ at }) => [...at.all()]), joined = ascending(Float64Array.from([...since, ...open])), gone = ascending(until), from = joined[0], part = (end - from) / PARTS;
+    const since = came[step].since.all(), until = came[step].until.all(), open = joinedLists(still.map(({ at }) => at.all())), joined = joinedLists([since, open]);
+    let from = Infinity;
+    yield* inPieces(joined, (time) => { if (time < from) from = time; });
+    const part = (end - from) / PARTS;
     if (!(part > 0) || open.length < WAITING) continue;
-    const counts = new Int32Array(PARTS);
-    for (let place = 0, come = 0, went = 0; place < PARTS; place++) {
-      const now = place + 1 === PARTS ? end : from + (place + 1) * part;
-      while (come < joined.length && joined[come] <= now) come++;
-      while (went < gone.length && gone[went] <= now) went++;
-      counts[place] = come - went;
-    }
+    const partEnds = new Float64Array(PARTS).map((_, place) => place + 1 === PARTS ? end : from + (place + 1) * part);
+    const come = yield* countedBy(joined, partEnds, from, part), went = yield* countedBy(until, partEnds, from, part);
+    const counts = new Int32Array(PARTS).map((_, place) => come[place] - went[place]);
     const line = levelThenLine(counts), last = counts[PARTS - 1];
     if (!line || PARTS - 1 - line.at < LASTS * PARTS || last - line.level < WAITING || last < TIMES * line.level || line.fits < LINE) continue;
     const half = counts[Math.floor((line.at + PARTS - 1) / 2)], begin = from + line.at * part;
     if (last - half < GOES_ON * (last - line.level)) continue;
-    const comes = joined.reduce((sum, time) => sum + Number(time > begin), 0), goes = gone.reduce((sum, time) => sum + Number(time > begin), 0);
+    let comes = 0, goes = 0;
+    yield* inPieces(joined, (time) => { if (time > begin) comes++; });
+    yield* inPieces(until, (time) => { if (time > begin) goes++; });
     if (comes - goes < SURE * Math.sqrt(comes + goes)) continue;
     // Over a night nobody gets anything done: where the log keeps hours, waits are counted in them.
     office ??= dayHours === null && weekUnits(table, clock).includes("day") ? yield* ownHours(table, clock) : null;
@@ -127,7 +158,7 @@ function* findGrowing(table: LogCases["table"], end: number, clock: LogClock, me
     if (typical[1] < IN_TURN * last * all / comes) continue;
     found.push({
       step, since: begin, always: line.at < 0.05 * PARTS, waiting: [Math.max(0, Math.round(line.level)), last], came: comes / days, done: goes / days, median: typical, ...(office ? { dayHours: office.dayHours } : {}), day: inDay ?? 24,
-      ids: Int32Array.from(still.flatMap(({ index }) => [...index.all()])).sort(), course: { from, to: end, counts },
+      ids: Int32Array.from(joinedLists(still.map(({ index }) => Float64Array.from(index.all())))).sort(), course: { from, to: end, counts },
     });
   }
   return found.sort((a, b) => b.waiting[1] * b.median[1] - a.waiting[1] * a.median[1]).slice(0, TOLD);

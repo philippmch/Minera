@@ -3,21 +3,21 @@
 // Round PG: the memory a filter takes.
 //
 // A filtered log stands beside the whole one, which the next filter, or
-// taking this one off, starts from. That is little for a filter that keeps a
-// few cases, but one that keeps most of a log of millions of events takes
-// half as much again as the log itself, and nothing asked whether there was
-// room for it: 6.3 of 6.8 million parcel scans kept (12 GB in all, a browser
-// beside it) ended the server on a machine of 16 GB, and the open log with
-// it. The cases a filter keeps are therefore counted before they are copied;
-// where they do not fit, the filter is refused in words and the log stays
-// open as it is.
+// taking this one off, starts from, and nothing asked whether there was room
+// for it: a filter that kept 6.3 of 6.8 million parcel scans (12 GB in all, a
+// browser beside it) ended the server on a machine of 16 GB, and the open log
+// with it. The events a filter keeps are therefore counted before they are
+// copied; where they do not fit, the filter is refused in words and the log
+// stays open as it is.
 
-// What an event of a filtered log takes, with its share of its case and of
-// what the columns were planned at: the cases kept as they stand, and those a
-// filter may change (each event is marked for it). Leaving out one case of
-// eight logs took 560 to 750 bytes an event, 1.3 KiB with ten columns of
-// numbers that never repeat.
-constexpr std::uint64_t kFilteredBytesPerEvent = 560;
+// What an event of a filtered log takes. Round PH: a case kept whole holds its
+// events with the whole log: leaving out one case took 40 to 140 bytes an
+// event, the most where a case has fewest events (560 to 1,360 when they were
+// copied), of 6.8 million events 0.25 GB instead of 3.8. The events of a case
+// that loses some are copied. Those a filter may change are marked for it, and
+// take their share of what the columns were planned at as well.
+constexpr std::uint64_t kSharedBytesPerEvent = 64;
+constexpr std::uint64_t kCopiedBytesPerEvent = 640;
 constexpr std::uint64_t kChangedBytesPerEvent = 1024;
 constexpr std::uint64_t kFilteredBytesPerCase = 512;
 
@@ -52,10 +52,31 @@ std::uint64_t read_log_bytes(const MineSizeEstimate& estimate) {
   return estimate.known ? estimate.overview_bytes_for(estimate.events) / 20 * 17 : 0;
 }
 
-std::uint64_t filtered_log_bytes(const MineSizeEstimate& estimate, std::uint64_t events, bool as_they_stand) {
+// `copied`: how many of the `events` a filter keeps are copied as they are, the
+// rest held with the whole log; none where it may change them.
+std::uint64_t filtered_log_bytes(const MineSizeEstimate& estimate, std::uint64_t events, std::optional<std::uint64_t> copied) {
   const auto of_all = std::max<std::uint64_t>(1, estimate.events);
-  return events * ((as_they_stand ? kFilteredBytesPerEvent : kChangedBytesPerEvent) +
-                   kFilteredBytesPerCase * estimate.cases / of_all + estimate.column_bytes_per_event() / 4);
+  const auto of_cases = events * (kFilteredBytesPerCase * estimate.cases / of_all);
+  const auto column_bytes = estimate.column_bytes_per_event() / 4;
+  if (!copied) return of_cases + events * (kChangedBytesPerEvent + column_bytes);
+  return of_cases + events * kSharedBytesPerEvent + *copied * (kCopiedBytesPerEvent + column_bytes);
+}
+
+// The events a log holds together with another one: a filter kept their cases
+// whole (round PH).
+std::uint64_t shared_event_count(const minera::EventLog& log) {
+  std::uint64_t events = 0;
+  for (const auto& trace : log.traces)
+    if (trace.events.shared()) events += trace.events.size();
+  return events;
+}
+
+// What the whole log takes beside a filtered one that is planned like a log
+// of its own: the events both hold are counted there.
+std::uint64_t whole_log_beside(const MineSizeEstimate& estimate, const minera::EventLog& filtered) {
+  const auto whole = read_log_bytes(estimate);
+  if (whole == 0) return 0;
+  return whole - std::min(whole, estimate.overview_bytes_for(shared_event_count(filtered)) / 20 * 17);
 }
 
 // What the previous log holds beside the whole one its filters start from.
@@ -63,7 +84,8 @@ std::uint64_t held_beside_import(const MinedSession& session) {
   const auto* whole = session.import_source ? session.import_source->checked_log_if_available() : nullptr;
   const auto& log = session_log(session);
   if (whole == &log) return 0;
-  return filtered_log_bytes(session.import_size ? *session.import_size : MineSizeEstimate{}, log_event_count(log), false);
+  const auto events = log_event_count(log), shared = shared_event_count(log);
+  return filtered_log_bytes(session.import_size ? *session.import_size : MineSizeEstimate{}, events, events - shared);
 }
 
 std::uint64_t held_beside_open_log(const std::shared_ptr<ActiveMiningTicket>& ticket) {
@@ -78,12 +100,12 @@ std::uint64_t held_beside_open_log(const std::shared_ptr<ActiveMiningTicket>& ti
 }
 
 // Makes room for the `events` events a filter keeps, beside the whole log
-// (`estimate`) and what else is held: the logs of other pages go first, then
-// the filtered log this one replaces. Returns what stays held besides the
-// whole log; throws, with everything as it was, where there is no room.
+// (`estimate`) and what else is held (`copied`: see filtered_log_bytes): the
+// logs of other pages go first, then the filtered log this one replaces.
+// Returns what stays held besides the whole log; throws, with everything as it was, where there is no room.
 std::uint64_t make_room_for_filter(const std::shared_ptr<ActiveMiningTicket>& ticket, const MineSizeEstimate& estimate,
-                                   std::uint64_t events, bool as_they_stand, std::uint64_t held_bytes) {
-  const auto whole = read_log_bytes(estimate), kept = filtered_log_bytes(estimate, events, as_they_stand);
+                                   std::uint64_t events, std::optional<std::uint64_t> copied, std::uint64_t held_bytes) {
+  const auto whole = read_log_bytes(estimate), kept = filtered_log_bytes(estimate, events, copied);
   if (whole == 0) return held_bytes;  // not planned: as before
   const auto limit = filter_memory_limit(), available = available_memory_bytes();
   const auto fits = [&](std::uint64_t beside, std::uint64_t given_back) {

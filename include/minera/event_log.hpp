@@ -1859,9 +1859,175 @@ struct Event {
   }
 };
 
+// The events of a case: reads and writes like the std::vector<Event> it was, and
+// binds to `const std::vector<Event>&` without a copy.
+//
+// Round PH: two logs can hold a case's events once. A filter that keeps whole
+// cases stood beside the whole log with a second copy of their events, 560
+// bytes each: leaving out one case of 6.8 million events took 3.8 GB. Only
+// `share` does this; an ordinary copy is one of its own, as with a vector. The
+// events are copied when they are written through one of the lists that share
+// them, and reading through a list that is not const counts as writing: read
+// shared events through a const one (std::as_const), and always where several
+// threads read the same case.
+class EventList {
+ public:
+  using Vector = std::vector<Event>;
+  using value_type = Event;
+  using size_type = std::size_t;
+  using difference_type = std::ptrdiff_t;
+  using reference = Event&;
+  using const_reference = const Event&;
+  using pointer = Event*;
+  using const_pointer = const Event*;
+  using iterator = Vector::iterator;
+  using const_iterator = Vector::const_iterator;
+  using reverse_iterator = Vector::reverse_iterator;
+  using const_reverse_iterator = Vector::const_reverse_iterator;
+
+  EventList() noexcept = default;
+  EventList(const Vector& items) { if (!items.empty()) items_ = std::make_shared<Vector>(items); }  // NOLINT: implicit like the vector
+  EventList(Vector&& items) { if (items.capacity() > 0) items_ = std::make_shared<Vector>(std::move(items)); }  // NOLINT
+  EventList(std::initializer_list<Event> items) : EventList(Vector(items)) {}
+  template <class It>
+    requires(!std::is_integral_v<It>)
+  EventList(It first, It last) : EventList(Vector(first, last)) {}
+  EventList(const EventList& other) : EventList(other.get()) {}
+  EventList(EventList&& other) noexcept = default;
+  EventList& operator=(const EventList& other) {
+    if (this != &other) *this = other.get();
+    return *this;
+  }
+  EventList& operator=(EventList&& other) noexcept = default;
+  EventList& operator=(const Vector& items) {
+    if (items_ && sole()) *items_ = items;
+    else *this = EventList(items);
+    return *this;
+  }
+  EventList& operator=(Vector&& items) {
+    if (items_ && sole()) *items_ = std::move(items);
+    else *this = EventList(std::move(items));
+    return *this;
+  }
+  EventList& operator=(std::initializer_list<Event> items) { return *this = Vector(items); }
+  ~EventList() = default;
+
+  // Holds the events of `other` with it, without a copy.
+  void share(const EventList& other) noexcept { items_ = other.items_; }
+  // Whether both hold the same events in memory (or none).
+  [[nodiscard]] bool shares(const EventList& other) const noexcept { return items_ == other.items_; }
+  // Whether another list holds the events too.
+  [[nodiscard]] bool shared() const noexcept { return items_ && !sole(); }
+
+  [[nodiscard]] const Vector& get() const noexcept { return items_ ? *items_ : none(); }
+  operator const Vector&() const& noexcept { return get(); }  // NOLINT
+  // Moved out where no other list holds them, else copied.
+  operator Vector() && {  // NOLINT
+    if (!items_) return Vector();
+    auto items = std::exchange(items_, nullptr);
+    if (items.use_count() > 1) return *items;
+    std::atomic_thread_fence(std::memory_order_acquire);
+    return std::move(*items);
+  }
+  // The vector itself, for writing: its own copy first when it is shared.
+  Vector& vec() {
+    if (!items_) items_ = std::make_shared<Vector>();
+    else if (!sole()) items_ = std::make_shared<Vector>(std::as_const(*items_));
+    return *items_;
+  }
+
+  [[nodiscard]] bool empty() const noexcept { return !items_ || items_->empty(); }
+  [[nodiscard]] size_type size() const noexcept { return items_ ? items_->size() : 0; }
+  [[nodiscard]] size_type max_size() const noexcept { return none().max_size(); }
+  [[nodiscard]] size_type capacity() const noexcept { return items_ ? items_->capacity() : 0; }
+  void reserve(size_type count) { if (count > capacity()) vec().reserve(count); }
+  void shrink_to_fit() { if (items_ && sole()) items_->shrink_to_fit(); }
+  void clear() noexcept {
+    if (items_ && sole()) items_->clear();
+    else items_.reset();
+  }
+
+  iterator begin() { return vec().begin(); }
+  iterator end() { return vec().end(); }
+  const_iterator begin() const noexcept { return get().begin(); }
+  const_iterator end() const noexcept { return get().end(); }
+  const_iterator cbegin() const noexcept { return get().cbegin(); }
+  const_iterator cend() const noexcept { return get().cend(); }
+  reverse_iterator rbegin() { return vec().rbegin(); }
+  reverse_iterator rend() { return vec().rend(); }
+  const_reverse_iterator rbegin() const noexcept { return get().rbegin(); }
+  const_reverse_iterator rend() const noexcept { return get().rend(); }
+  const_reverse_iterator crbegin() const noexcept { return get().crbegin(); }
+  const_reverse_iterator crend() const noexcept { return get().crend(); }
+
+  Event& operator[](size_type index) { return vec()[index]; }
+  const Event& operator[](size_type index) const { return (*items_)[index]; }
+  Event& at(size_type index) { return vec().at(index); }
+  const Event& at(size_type index) const { return get().at(index); }
+  Event& front() { return vec().front(); }
+  const Event& front() const { return items_->front(); }
+  Event& back() { return vec().back(); }
+  const Event& back() const { return items_->back(); }
+  Event* data() { return vec().data(); }
+  const Event* data() const noexcept { return get().data(); }
+
+  void push_back(const Event& item) { vec().push_back(item); }
+  void push_back(Event&& item) { vec().push_back(std::move(item)); }
+  template <class... Args>
+  Event& emplace_back(Args&&... args) { return vec().emplace_back(std::forward<Args>(args)...); }
+  void pop_back() { vec().pop_back(); }
+  void resize(size_type count) { if (count != size()) vec().resize(count); }
+  void resize(size_type count, const Event& item) { if (count != size()) vec().resize(count, item); }
+  template <class It>
+    requires(!std::is_integral_v<It>)
+  void assign(It first, It last) { *this = Vector(first, last); }
+  void assign(size_type count, const Event& item) { *this = Vector(count, item); }
+  void assign(std::initializer_list<Event> items) { *this = Vector(items); }
+
+  // Positions count from the start of the events the iterator was taken from,
+  // which a write may be about to copy.
+  template <class... Args>
+  iterator insert(const_iterator at, Args&&... args) {
+    const auto offset = at - cbegin();
+    auto& items = vec();
+    return items.insert(items.cbegin() + offset, std::forward<Args>(args)...);
+  }
+  iterator insert(const_iterator at, std::initializer_list<Event> added) { return insert(at, added.begin(), added.end()); }
+  template <class... Args>
+  iterator emplace(const_iterator at, Args&&... args) {
+    const auto offset = at - cbegin();
+    auto& items = vec();
+    return items.emplace(items.cbegin() + offset, std::forward<Args>(args)...);
+  }
+  iterator erase(const_iterator at) {
+    const auto offset = at - cbegin();
+    auto& items = vec();
+    return items.erase(items.cbegin() + offset);
+  }
+  iterator erase(const_iterator first, const_iterator last) {
+    const auto offset = first - cbegin(), count = last - first;
+    auto& items = vec();
+    return items.erase(items.cbegin() + offset, items.cbegin() + offset + count);
+  }
+  void swap(EventList& other) noexcept { items_.swap(other.items_); }
+  friend void swap(EventList& left, EventList& right) noexcept { left.swap(right); }
+
+ private:
+  static const Vector& none() noexcept {
+    static const Vector empty;
+    return empty;
+  }
+  [[nodiscard]] bool sole() const noexcept {
+    if (items_.use_count() > 1) return false;
+    std::atomic_thread_fence(std::memory_order_acquire);  // after the last write of a list that let go
+    return true;
+  }
+  std::shared_ptr<Vector> items_;
+};
+
 struct Trace {
   std::string case_id;
-  std::vector<Event> events;
+  EventList events;
   // Case-level attributes beyond the id: any other scalar XES trace attribute,
   // or a `case:`-prefixed CSV column (constant per case, first value wins).
   std::vector<EventAttribute> attributes;
@@ -2000,6 +2166,7 @@ inline void set_event_activity_context(const Event& source, std::string value,
 // instant, the function falls back to a stable lexicographic order so the
 // comparison stays a consistent strict weak ordering.
 void order_events_by_time(std::vector<Event>& events);
+inline void order_events_by_time(EventList& events) { order_events_by_time(events.vec()); }
 
 // order_events_by_time on the exact instants (whole UTC seconds and
 // nanoseconds, parse_timestamp_exact) instead of epoch doubles, as pandas
@@ -2007,6 +2174,7 @@ void order_events_by_time(std::vector<Event>& events);
 // apart far from 1970, where doubles merge them) keep their true order. Same
 // tie and fallback rules.
 void order_events_by_exact_time(std::vector<Event>& events);
+inline void order_events_by_exact_time(EventList& events) { order_events_by_exact_time(events.vec()); }
 
 struct DataFrameColumns;
 

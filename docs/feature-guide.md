@@ -459,8 +459,10 @@ to the plan, and a new value's bytes beyond 32 another 3. Sampling and filter co
 change the estimate: the whole upload is imported and retained as the source,
 and they trim only the mined view. A filter of the open log stands beside the
 whole one, though, so the cases it keeps are counted before they are copied
-(about 560 bytes an event as they stand, 1 KiB where the filter changes
-them). Where they do not fit into the budget and a quarter (a budget that was
+(64 bytes an event and 512 a case where cases are kept whole, which hold their
+events with the whole log; 640 bytes more for each event of a case that loses
+steps, by a step left out or a period that cuts cases; 1 KiB an event where a
+filter may change them). Where they do not fit into the budget and a quarter (a budget that was
 set is kept to), or into the memory free at that moment, the filtered log it
 would replace goes first; where that is not enough, the answer is 413 with
 `{"family":"FILTER_LIMIT", "error", "events", "estimated_bytes",

@@ -292,7 +292,7 @@ void handle_mine_models(const httplib::Request& request, httplib::Response& resp
     if (open->import_size) run.size_estimate = *open->import_size;
     // Round PG: the whole log stands beside a filtered one.
     if (open->import_source && open->import_source->checked_log_if_available() != &open->active_source->checked_log())
-      run.held_bytes = read_log_bytes(run.size_estimate);
+      run.held_bytes = whole_log_beside(run.size_estimate, open->active_source->checked_log());
     run.disconnected = disconnected;
     run.cancelled = cancelled;
     run.models_of = open;

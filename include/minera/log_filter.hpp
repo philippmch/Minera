@@ -804,6 +804,19 @@ struct LogFilterOptions {
 // options are ones filter_event_log refuses (it then answers as before).
 [[nodiscard]] std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& options);
 
+// Round PH: when `options` leave steps out one by one (by activity, resource,
+// lifecycle, a value of the event or a period that cuts cases) and test
+// nothing else but the case as it stood before (its id, a case attribute, its
+// duration, a period read on whole cases), the two tests that say it all:
+// filter_event_log keeps exactly the steps `keeps_event` keeps of the cases
+// `keeps_case` keeps, unchanged, and drops a case left without any. Empty
+// when any other filter is set, or the options are ones it refuses.
+struct StepFilter {
+  std::function<bool(const Trace&)> keeps_case;
+  std::function<bool(const Trace&, const Event&)> keeps_event;
+};
+[[nodiscard]] std::optional<StepFilter> step_filter(const LogFilterOptions& options);
+
 // Round LM-C233: a test of one case by one condition. Throws
 // std::invalid_argument for a condition that lacks what its kind needs, and
 // for one that only a step can be asked (looks_beside).

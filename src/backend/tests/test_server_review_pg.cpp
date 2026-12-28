@@ -165,21 +165,26 @@ int main(int argc, char** argv) {
     const auto found = client.Post("/api/mine-models?source_id=" + id);
     expect("the models are found one after another", holds(found, 200, "process_tree"), describe(found));
 
-    const auto filter = [&](const std::string& name, const std::string& value) {
+    const auto filter = [&](const std::string& name, const std::string& value, const Fields& more = {}) {
       auto named = later;
+      named.insert(named.end(), more.begin(), more.end());
       named.emplace_back("kept_upload", kept);
       named.emplace_back(name, value);
       return mine(client, "", named);
     };
-    const auto most = filter("remove_case_ids", "k3");
-    expect("a filter that keeps nearly all of it is refused",
-           holds(most, 413, "\"family\":\"FILTER_LIMIT\"") && holds(most, 413, "\"events\":2495,") &&
-               holds(most, 413, "the 2,495 events it keeps need about"),
-           describe(most));
-    const auto steps = filter("remove_activities", "Close");
-    expect("so is one that leaves out steps", holds(steps, 413, "\"family\":\"FILTER_LIMIT\""), describe(steps));
+    // A filter that may change what it keeps marks each event.
+    const auto lengths = filter("remove_activities", "Close", {{"min_length", "2"}});
+    expect("a filter that has to copy most of it is refused",
+           holds(lengths, 413, "\"family\":\"FILTER_LIMIT\"") && holds(lengths, 413, "\"events\":2500,") &&
+               holds(lengths, 413, "the 2,500 events it keeps need about"),
+           describe(lengths));
     const auto still = client.Get("/api/log-query/schema?source_id=" + id);
     expect("the open log stays", still && still->status == 200, describe(still));
+    const auto most = filter("remove_case_ids", "k3");
+    // Round PH: it holds its events with the whole log.
+    expect("one that keeps nearly all of it whole is there", holds(most, 200, "\"event_count\": 2495"), describe(most));
+    const auto steps = filter("remove_activities", "Close");
+    expect("so is one that leaves out steps", holds(steps, 200, "\"event_count\": 2384"), describe(steps));
     const auto some = filter("keep_case_ids", cases(0, 100));
     expect("one that keeps a fifth is there", holds(some, 200, "\"event_count\": 500"), describe(some));
     // Not beside the fifth, which it replaces: that goes first.

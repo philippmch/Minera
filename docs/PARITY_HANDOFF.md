@@ -17502,6 +17502,41 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PH, the hundred-thirty-second usability round: filters of big logs share the whole log's events, so keeping nearly all of millions of events is quick and fits
+(big logs/speed/memory line, on LM-C261). C++ and frontend.
+
+A filtered log was a second copy of the events it kept. Now a case kept whole holds its events with the log it comes from, and a filter that leaves steps out copies only the events of the cases that lose some.
+
+| filter | log | events | before | now | memory added, before | now |
+|---|---|---|---|---|---|---|
+| one case left out | mailings | 851,214 | 0.8 s | 0.6 s | 501 MB | 114 MB |
+| | 24 columns | 700,001 | 0.8 | 0.5 | 423 | 53 |
+| | nine steps a case, 3 columns | 2,500,000 | 1.5 | 1.0 | 1,117 | 177 |
+| | parcel scans | 6,775,234 | 6.1 | 2.8 | 3.8 GB | 0.25 GB |
+| one step left out | failed payments | 1,388,687 | 2.8 | 1.5 | 1,616 MB | 692 MB |
+| | nine steps a case, 3 columns | 2,500,000 | 3.8 | 1.5 | 2,520 | 1,136 |
+| | 24 columns | 700,001 | 1.9 | 0.8 | 916 | 425 |
+| | parcel scans | 6,775,234 | more memory than there is | 4.5 | | 3.4 GB |
+
+(Whole-case filters measured on a quiet machine, the server alone; opening is as fast and as large as before.)
+
+What changed:
+- **`EventList`** (event_log.hpp) is what `Trace::events` is now. It reads and writes like the vector it was, and an ordinary copy is one of its own, as before. Only `share` holds another list's events, until either is written to. So nothing that copies and changes a log had to change; four places that asked for the vector itself did (`vec()`, `get()`).
+- **Whole cases kept or left out** (`with_filters`, active_event_source.cpp) share their events, and take the rows of the source from its own list of them instead of comparing each event with itself. The row of each event of an unfiltered source stood there twice, 16 bytes an event.
+- **Steps left out** (`step_filter`, log_filter.hpp): by step, resource, lifecycle, a value of the event or a period that cuts cases, alone or with cases left out by id, by a case attribute, by duration or by a period read on whole cases. All a filter does is then two tests, one of a case and one of an event, and the marker and pipeline are left out. Anything asked of the steps that are left (a length, variants, a condition) goes the way it went.
+- **Room for a filter** (mine_filter_room.hpp): 64 bytes an event and 512 a case for cases that are shared, 640 more for each event copied, 1 KiB where the filter may change events. What the two logs hold together counts once.
+- **The page's longest stop** while 6.8 million events are listed was 1.6 s: the steps ever more cases wait for (growing-waits.ts) put every time of the log in order. They are counted by the part of the log's time they lie in, a piece at a time: 0.33 s. Same findings on 400 made-up logs.
+
+In Chrome, on the whole 6.8 million parcel scans on 16 GB: "Leave out" of those not delivered (6.2 million events kept), refused in PG, has its cases after 6.2 to 6.7 s, first lines after 13.3 and all of "In short" after 22.4, server and page 11.2 GB at most. "Keep only those 200,472" (2.3 million events) has its cases after 1.7 s instead of 4.2 and all of "In short" after 10.8 instead of 15.3. Undo 3.1 s.
+
+Checked: 19 filters of five logs (whole cases, steps, values, resources, periods, variants; an XES log among them) answer byte for byte as PG's server did: overview, cases, models and rows. The fixture replay 2,673 unchanged. ctest 946 of 946; vitest 15,523 of 15,523 on LM-C260, and after LM-C261 (frontend only) tsc and the tests near both changes. New tests: `minera_review_ph_tests`, `usability-ph.test.ts`, and step filters in `minera_review_pg_tests` (13 filters of three sources, alone, after and before another filter, against the marked pipeline).
+
+Lessons:
+- A shared block is safe only where every ordinary copy still makes its own: sharing is a word in the code (`share`), never what a copy does by itself.
+- A header all tests include costs a full build (75 minutes here): settle what goes into it before starting one.
+
+Next round (PI), biggest first: taking a filter off 6.8 million events takes 2.8 s, as the server works the whole overview out again; the session could keep that of the whole log. A step left out of a log near the limit is still a copy of most of its events (590 to 730 bytes each). "In short" of a filtered big log (9 of the 11 s above). An XES log of 700,000 events with 24 attributes takes 8 to 13 s to open, its CSV 2; its profile is flat. Mailings: how all cases end takes the place of who clicks twice as often. Waits inside a row ("queued_dttm" to "start_date"). A month's weather first in the delivery app's lines.
+
 Round PG, the hundred-thirty-first usability round: logs of millions of events open whole where they were refused, and their filters take a third less
 (big logs/speed/memory line, on LM-C259). C++ and frontend.
 

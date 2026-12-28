@@ -1493,7 +1493,7 @@ static void leave_out_untimed_events(EventLog& log, const std::unordered_set<std
   for (std::size_t index = 0; index < log.traces.size(); ++index) {
     auto& trace = log.traces[index];
     const auto before = trace.events.size();
-    std::erase_if(trace.events, [&](const Event& event) {
+    std::erase_if(trace.events.vec(), [&](const Event& event) {
       if (timed(event)) return false;
       if (unreadable.contains(event.input_order)) {
         if (unreadable_count++ == 0) example_case = trace.case_id;

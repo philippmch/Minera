@@ -540,6 +540,7 @@ bool same_event_itself(const Event& left, const Event& right) {
 }
 
 bool same_event(const Event& left, const Event& right) {
+  if (&left == &right) return true;  // a case both logs hold once (round PH)
   return same_event_itself(left, right) && same_cells(left.attributes, right.attributes);
 }
 
@@ -847,6 +848,86 @@ EventTableIndexLabel row_label(const EventTable& source, std::size_t row) {
   return {std::move(label)};
 }
 
+// Which events of a case a filter keeps; without a test, all of them.
+using KeepsEvent = std::function<bool(const Trace&, const Event&)>;
+
+// The rows of the events kept of a case, of `rows`, those of all its events.
+std::vector<std::optional<std::size_t>> rows_kept(const Trace& trace, const std::vector<std::optional<std::size_t>>& rows,
+                                                  const KeepsEvent& keeps_event) {
+  if (!keeps_event) return rows;
+  std::vector<std::optional<std::size_t>> kept;
+  for (std::size_t event = 0; event < trace.events.size(); ++event)
+    if (keeps_event(trace, trace.events[event])) kept.push_back(event < rows.size() ? rows[event] : std::nullopt);
+  return kept;
+}
+
+// The source rows of the cases `kept` of the source's own log, of the events
+// `keeps_event` keeps, in the table's order (round PH): what project_table
+// finds for events kept as they are, without comparing each with itself.
+// nullopt where a row is not one event's alone, which is for the full
+// comparison to settle.
+std::optional<std::vector<std::size_t>> rows_of_cases(const OriginalSource& source, const std::vector<std::size_t>& kept,
+                                                       const KeepsEvent& keeps_event) {
+  if (!source.log || !source.table || source.representatives.size() != source.log->traces.size()) return std::nullopt;
+  const auto& traces = source.log->traces;
+  std::vector<char> row_state(source.table->rows.size(), 0);  // 1: a row of the log, 2: of an event kept
+  std::size_t next = 0, events = 0;
+  for (std::size_t trace = 0; trace < traces.size(); ++trace) {
+    const bool wanted = next < kept.size() && kept[next] == trace;
+    const auto& rows = source.representatives[trace];
+    if (rows.size() != traces[trace].events.size() || (wanted && !case_id_present(traces[trace]))) return std::nullopt;
+    for (std::size_t event = 0; event < rows.size(); ++event) {
+      const auto& row = rows[event];
+      const bool stays = wanted && (!keeps_event || keeps_event(traces[trace], traces[trace].events[event]));
+      if (!row || *row >= row_state.size() || std::exchange(row_state[*row], stays ? char{2} : char{1}) != 0) return std::nullopt;
+      if (stays) ++events;
+    }
+    if (wanted) ++next;
+  }
+  std::vector<std::size_t> ordinals;
+  ordinals.reserve(events);
+  for (std::size_t row = 0; row < row_state.size(); ++row)
+    if (row_state[row] == 2) ordinals.push_back(row);
+  return ordinals;
+}
+
+// Everything of a table but its rows and index (copying the source rows only
+// to clear them cost a quarter second on BPIC 2012).
+EventTable without_rows(const EventTable& table) {
+  EventTable copy;
+  copy.columns = table.columns;
+  copy.attributes = table.attributes;
+  copy.metadata = table.metadata;
+  copy.dtypes = table.dtypes;
+  copy.categorical_dtypes = table.categorical_dtypes;
+  return copy;
+}
+
+// The index of a projected table without its labels: with none of its own, the
+// source's rows are numbered as long as all are there in turn (`identity`).
+void project_index(const OriginalSource& source, bool identity, EventTable& result) {
+  result.index = source.table->index;
+  if (!result.index && !identity) result.index = EventTableIndex{};
+  if (result.index) {
+    if (!identity && result.index->kind == "RangeIndex") result.index->kind = "Index";
+    result.index->labels.clear();
+  }
+}
+
+// A CSV source's rows are its table's (project_csv_event_table's cells
+// were cleared here anyway: round LR, it copied the whole table first, 2.4
+// GB and 5 s of every filtered re-mine of Road Traffic Fines); only its
+// provenance check stays.
+void check_csv_rows(const OriginalSource& source, const EventLog& log) {
+  if (source.origin != SourceOrigin::kCsv) return;
+  for (const auto& trace : log.traces)
+    for (const auto& event : trace.events)
+      if (event.input_order >= source.table->rows.size())
+        throw std::invalid_argument(
+            "CSV table projection event provenance is outside the source "
+            "table");
+}
+
 // With `changed` set, the rows are left out and the cells that are not the
 // source's listed there instead: the table's rows are then the source rows
 // at `ordinals` with these cells (ActiveEventSource::State::table_view
@@ -896,29 +977,7 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
       return left.source_row < right.source_row;
     });
 
-  // Everything but the rows (copying the source rows only to clear them cost
-  // a quarter second on BPIC 2012).
-  const auto without_rows = [](const EventTable& table) {
-    EventTable copy;
-    copy.columns = table.columns;
-    copy.attributes = table.attributes;
-    copy.metadata = table.metadata;
-    copy.dtypes = table.dtypes;
-    // index: assigned below from the source table's
-    copy.categorical_dtypes = table.categorical_dtypes;
-    return copy;
-  };
-  // A CSV source's rows are its table's (project_csv_event_table's cells
-  // were cleared here anyway: round LR, it copied the whole table first, 2.4
-  // GB and 5 s of every filtered re-mine of Road Traffic Fines); only its
-  // provenance check stays.
-  if (source.origin == SourceOrigin::kCsv)
-    for (const auto& trace : log.traces)
-      for (const auto& event : trace.events)
-        if (event.input_order >= source.table->rows.size())
-          throw std::invalid_argument(
-              "CSV table projection event provenance is outside the source "
-              "table");
+  check_csv_rows(source, log);
   EventTable result = without_rows(*source.table);
   result.rows.clear();
   result.columns = source.table->columns;
@@ -937,12 +996,7 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
   bool identity = occurrences.size() == source.table->rows.size();
   for (std::size_t index = 0; identity && index < occurrences.size(); ++index)
     identity = occurrences[index].source_row == index;
-  result.index = source.table->index;
-  if (!result.index && !identity) result.index = EventTableIndex{};
-  if (result.index) {
-    if (!identity && result.index->kind == "RangeIndex") result.index->kind = "Index";
-    result.index->labels.clear();
-  }
+  project_index(source, identity, result);
   // Round PG: neither are the labels of rows left out: each is an attribute of
   // its own, and they were kept twice (270 bytes an event of a filtered log).
   // The rows (and index labels) are copied a part per thread (round LR: 2.5
@@ -1582,7 +1636,14 @@ struct ActiveEventSource::State {
   std::string flat_error;
   std::string table_origin;
   std::vector<std::size_t> ordinals;
-  RepresentativeRows representatives;
+  // Round PH: an unfiltered source's are the original's (they were a second
+  // copy, 16 bytes an event); a selection of whole cases lists its cases'
+  // places in `kept_cases` and gathers theirs once a view asks for them.
+  std::shared_ptr<const RepresentativeRows> representatives;
+  std::vector<std::size_t> kept_cases;
+  KeepsEvent keeps_event;  // of those cases, where the filter left steps out
+  mutable std::once_flag kept_rows_once;
+  mutable RepresentativeRows kept_rows;
   std::vector<ActiveSourceCellChange> changes;
   // Round LS: a filtered source whose rows are source rows unchanged (most
   // filters only drop cases or events), or but for the cells listed in
@@ -1598,6 +1659,17 @@ struct ActiveEventSource::State {
   mutable std::shared_ptr<const EventTable> selection_table;
   mutable std::once_flag selection_lazy_once;
   mutable std::optional<LazyEventTable> selection_lazy;
+
+  // The source row of each event, by case.
+  const RepresentativeRows& case_rows() const {
+    if (representatives) return *representatives;
+    std::call_once(kept_rows_once, [this] {
+      kept_rows.reserve(kept_cases.size());
+      for (const auto trace : kept_cases)
+        kept_rows.push_back(rows_kept(original->log->traces[trace], original->representatives[trace], keeps_event));
+    });
+    return kept_rows;
+  }
 
   State() = default;
   State(const State&) = delete;
@@ -1672,6 +1744,7 @@ struct ActiveEventSource::State {
   void view_original() {
     if (original->table) table = std::shared_ptr<const EventTable>(original, &*original->table);
     if (original->log) log = std::shared_ptr<const EventLog>(original, &*original->log);
+    representatives = std::shared_ptr<const RepresentativeRows>(original, &original->representatives);
   }
   static LazyEventTable lazy_view(const std::shared_ptr<const EventTable>& source) {
     // As LazyEventTable::from_table, without copying the rows.
@@ -1760,7 +1833,6 @@ ActiveEventSource ActiveEventSource::from_table(EventTable table, ActiveSourceFi
   state->view_original();
   state->log_error = original->log_error;
   state->table_origin = original->table_origin;
-  state->representatives = original->representatives;
   state->ordinals.resize(original->table->rows.size());
   std::iota(state->ordinals.begin(), state->ordinals.end(), std::size_t{0});
   state->prepare_flat();
@@ -1800,7 +1872,6 @@ ActiveEventSource ActiveEventSource::from_csv(CsvEventData data, ActiveSourceFil
   state->selected = selected;
   state->view_original();
   state->table_origin = original->table_origin;
-  state->representatives = original->representatives;
   state->ordinals.resize(original->table->rows.size());
   std::iota(state->ordinals.begin(), state->ordinals.end(), std::size_t{0});
   throw_if_cancelled(cancelled, kSourceBuildCancelled);
@@ -1839,7 +1910,6 @@ ActiveEventSource ActiveEventSource::from_log(EventLog log, ActiveSourceFile fil
   state->view_original();
   state->flat_error = original->table_error;
   state->table_origin = original->table_origin;
-  state->representatives = original->representatives;
   if (original->table) {
     state->ordinals.resize(original->table->rows.size());
     std::iota(state->ordinals.begin(), state->ordinals.end(), std::size_t{0});
@@ -1967,7 +2037,6 @@ ActiveEventSource ActiveEventSource::from_xes_frame(EventLog frame, ActiveSource
   state->view_original();
   state->flat_error = original->table_error;
   state->table_origin = original->table_origin;
-  state->representatives = original->representatives;
   if (original->table) {
     state->ordinals.resize(original->table->rows.size());
     std::iota(state->ordinals.begin(), state->ordinals.end(), std::size_t{0});
@@ -2001,7 +2070,7 @@ const LazyEventTable* ActiveEventSource::checked_lazy_if_available() const noexc
 const std::string& ActiveEventSource::checked_log_preparation_error() const noexcept { return state_->log_error; }
 const std::string& ActiveEventSource::checked_flat_projection_error() const noexcept { return state_->flat_error; }
 const std::vector<std::size_t>& ActiveEventSource::source_row_ordinals() const noexcept { return state_->ordinals; }
-const ActiveEventSource::RepresentativeRows& ActiveEventSource::representative_row_ordinals() const noexcept { return state_->representatives; }
+const ActiveEventSource::RepresentativeRows& ActiveEventSource::representative_row_ordinals() const { return state_->case_rows(); }
 const std::vector<ActiveSourceCellChange>& ActiveEventSource::projection_changes() const noexcept { return state_->changes; }
 
 const EventTable& ActiveEventSource::original_table() const {
@@ -2106,7 +2175,7 @@ ActiveEventSource ActiveEventSource::with_filters(
     const std::vector<std::string>& referenced_attribute_keys,
     const std::function<bool(const Trace&)>& keeps_case,
     const std::function<void(const EventLog&, std::vector<char>&)>& narrow_cases,
-    const std::function<bool(std::size_t)>& as_they_stand) const {
+    const std::function<bool(std::size_t)>& as_they_stand, const StepSelection& steps) const {
   if (!pipeline) throw std::invalid_argument("active source: native filter pipeline is empty");
   const auto& checked = checked_log();
   // An unfiltered source's log is the original's, whose keys the cached set
@@ -2142,8 +2211,32 @@ ActiveEventSource ActiveEventSource::with_filters(
     copied.resize(checked.traces.size());
     for (std::size_t trace = 0; trace < copied.size(); ++trace) copied[trace] = trace;
   }
-  bool unchanged = false;
-  if (as_they_stand) {
+  // Round PH: of a filter that leaves steps out, the number of events each
+  // case keeps; a case left without any goes.
+  const auto& keeps_event = steps.keeps_event;
+  std::vector<std::size_t> left;
+  if (keeps_event) {
+    left.resize(copied.size());
+    in_parallel_parts(copied.size(), [&](std::size_t begin, std::size_t end) {
+      for (std::size_t part = begin; part < end; ++part) {
+        const auto& trace = checked.traces[copied[part]];
+        left[part] = static_cast<std::size_t>(std::count_if(trace.events.begin(), trace.events.end(),
+                                                            [&](const Event& event) { return keeps_event(trace, event); }));
+      }
+    }, traces_per_thread);
+    std::size_t next = 0, shared = 0, own = 0;
+    for (std::size_t part = 0; part < copied.size(); ++part) {
+      if (left[part] == 0) continue;
+      (left[part] == checked.traces[copied[part]].events.size() ? shared : own) += left[part];
+      copied[next] = copied[part];
+      left[next++] = left[part];
+    }
+    copied.resize(next);
+    left.resize(next);
+    if (steps.before_copy) steps.before_copy(shared, own);
+  }
+  bool unchanged = static_cast<bool>(keeps_event);
+  if (as_they_stand && !unchanged) {
     std::size_t events = 0;
     for (const auto trace : copied) events += checked.traces[trace].events.size();
     unchanged = as_they_stand(events);
@@ -2156,11 +2249,26 @@ ActiveEventSource ActiveEventSource::with_filters(
   tagged.metadata = checked.metadata;
   tagged.dataframe_columns = checked.dataframe_columns;
   tagged.traces.resize(copied.size());
+  const auto& case_rows = unchanged && original_log ? state_->original->representatives : state_->case_rows();
   in_parallel_parts(copied.size(), [&](std::size_t begin, std::size_t end) {
     for (std::size_t part = begin; part < end; ++part) {
       const auto trace = copied[part];
+      if (unchanged) {
+        // Round PH: the cases kept as they stand hold their events with the
+        // log they come from.
+        const auto& whole = checked.traces[trace];
+        copy_trace_context(whole, tagged.traces[part]);
+        auto& events = tagged.traces[part].events;
+        if (!keeps_event || left[part] == whole.events.size()) {
+          events.share(whole.events);
+          continue;
+        }
+        events.reserve(left[part]);
+        for (const auto& event : whole.events)
+          if (keeps_event(whole, event)) events.push_back(event);
+        continue;
+      }
       tagged.traces[part] = checked.traces[trace];
-      if (unchanged) continue;
       auto& events = tagged.traces[part].events;
       for (std::size_t event = 0; event < events.size(); ++event) {
         const auto ordinal = first_ordinal[trace] + event;
@@ -2169,9 +2277,8 @@ ActiveEventSource ActiveEventSource::with_filters(
         auto& attributes = events[event].attributes;
         attributes.reserve(attributes.size() + 1);
         attributes.push_back(ordinal_attribute(marker, ordinal));
-        rows[ordinal] = trace < state_->representatives.size() &&
-                                event < state_->representatives[trace].size()
-                            ? state_->representatives[trace][event] : std::nullopt;
+        rows[ordinal] = trace < case_rows.size() && event < case_rows[trace].size()
+                            ? case_rows[trace][event] : std::nullopt;
       }
     }
   }, traces_per_thread);
@@ -2187,12 +2294,37 @@ ActiveEventSource ActiveEventSource::with_filters(
   output->original = state_->original;
   output->selected = state_->selected;
   output->table_origin = "source_rows_with_native_filtered_field_overlays";
-  output->representatives.resize(filtered.traces.size());
+  if (unchanged && original_log && state_->stream_available) {
+    if (auto ordinals = rows_of_cases(*output->original, copied, keeps_event)) {
+      output->log = std::make_shared<const EventLog>(std::move(filtered));
+      output->kept_cases = std::move(copied);
+      output->keeps_event = keeps_event;
+      output->ordinals = std::move(*ordinals);
+      output->changed_cells = std::make_shared<const std::vector<ChangedCell>>();
+      try {
+        const auto& table = *output->original->table;
+        check_csv_rows(*output->original, *output->log);
+        auto header = without_rows(table);
+        // In the table's order, so all its rows are there in turn when none is left out.
+        project_index(*output->original, output->ordinals.size() == table.rows.size(), header);
+        output->selection_header = std::move(header);
+        output->prepare_selection();
+      } catch (const std::exception& error) {
+        output->selection_header.reset();
+        output->stream_available = false;
+        output->ordinals.clear();
+        output->flat_error = error.what();
+      }
+      return ActiveEventSource(std::move(output));
+    }
+  }
+  RepresentativeRows filtered_rows(filtered.traces.size());
   in_parallel_parts(filtered.traces.size(), [&](std::size_t begin, std::size_t end) {
     for (std::size_t trace = begin; trace < end; ++trace) {
-      auto& representatives = output->representatives[trace];
+      auto& representatives = filtered_rows[trace];
       if (unchanged) {
-        if (copied[trace] < state_->representatives.size()) representatives = state_->representatives[copied[trace]];
+        if (copied[trace] < case_rows.size())
+          representatives = rows_kept(checked.traces[copied[trace]], case_rows[copied[trace]], keeps_event);
         representatives.resize(filtered.traces[trace].events.size());
         continue;
       }
@@ -2203,12 +2335,13 @@ ActiveEventSource ActiveEventSource::with_filters(
       }
     }
   }, traces_per_thread);
+  output->representatives = std::make_shared<const RepresentativeRows>(std::move(filtered_rows));
   output->log = std::make_shared<const EventLog>(std::move(filtered));
   try {
     // A selection of this source's rows passes its flat check when this
     // source's table did.
     std::vector<ChangedCell> changed;
-    auto table = project_table(*output->original, *output->log, output->representatives,
+    auto table = project_table(*output->original, *output->log, *output->representatives,
                                output->ordinals, output->changes,
                                state_->stream_available ? &changed : nullptr);
     if (state_->stream_available) {

@@ -439,13 +439,15 @@ minera::EventLog requested_filters_applied(minera::EventLog&& original, const mi
 // when it holds the same bytes under the same name and read controls.
 // `imported` receives the unfiltered source this call read or reused, with
 // its key, where a later read may reuse it. `before_copy` is told how many
-// events a filter is about to copy, and whether as they stand; it may throw.
+// events a filter keeps, and how many of them it copies as they are, the rest
+// held with the whole log; no such number where it may change them. It may
+// throw.
 minera::ActiveEventSource prepare_active_event_source(
     const httplib::Request& request, const std::string& bytes,
     const std::string& dataset, minera::MineParams& params,
     std::string* paired_csv_error = nullptr, bool allow_legacy_csv_log = false, bool xes_legacy_log = false,
     const ReusableImport* reuse = nullptr, ReusableImport* imported = nullptr,
-    const std::function<void(std::size_t, bool)>& before_copy = {}) {
+    const std::function<void(std::size_t, std::optional<std::size_t>)>& before_copy = {}) {
   auto format = active_source_field(request, "mining_input_format");
   if (format.empty()) format = "auto";
   if (format != "auto" && format != "table")
@@ -609,7 +611,10 @@ minera::ActiveEventSource prepare_active_event_source(
     // round), is looked for where it is.
     const auto* unfiltered = source.checked_log_if_available();
     const auto wanted = unfiltered ? minera::with_columns_found(*unfiltered, params.filter) : params.filter;
-    const auto keeps_case = composed ? std::function<bool(const minera::Trace&)>{} : minera::whole_case_filter(wanted);
+    // Round PH: steps left out, and nothing asked of what is left.
+    const auto steps = composed ? std::nullopt : minera::step_filter(wanted);
+    const auto keeps_case = composed ? std::function<bool(const minera::Trace&)>{}
+                            : steps ? steps->keeps_case : minera::whole_case_filter(wanted);
     source = source.with_filters([&](minera::EventLog&& original) {
       // The log filters take the tagged log over (a copy first cost a copy
       // of the whole log on every filtered re-mine; round LS: the filter
@@ -631,9 +636,12 @@ minera::ActiveEventSource prepare_active_event_source(
     // Round PG: with whole cases kept or left out there is no more to do.
     [&](std::size_t events) {
       const bool decided = static_cast<bool>(keeps_case) || variants_decided;
-      if (before_copy) before_copy(events, decided);
+      if (before_copy) before_copy(events, decided ? std::optional<std::size_t>(0) : std::nullopt);
       return decided;
-    });
+    },
+    steps ? minera::ActiveEventSource::StepSelection{steps->keeps_event, [&](std::size_t shared, std::size_t copied) {
+      if (before_copy) before_copy(shared + copied, copied);
+    }} : minera::ActiveEventSource::StepSelection{});
   }
   return source;
 }

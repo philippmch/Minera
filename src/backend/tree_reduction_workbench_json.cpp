@@ -530,7 +530,7 @@ std::string serialize_tree_reduction_trace_json(const Trace& value) {
   out << ",\"case_id_attribute\":"; optional_attribute_json(out, value.case_id_attribute);
   out << ",\"attributes\":"; array_json(out, value.attributes, attribute_json);
   out << ",\"properties\":"; array_json(out, value.properties, attribute_json);
-  out << ",\"events\":"; array_json(out, value.events, event_json); out << '}'; return out.str();
+  out << ",\"events\":"; array_json(out, value.events.get(), event_json); out << '}'; return out.str();
 }
 
 ProcessTree parse_tree_reduction_tree_json(std::string_view input){const auto doc=Parser(input).parse();const auto& o=doc.object();allowed_fields(o,{"activities","root"});return ProcessTree(vector_value<std::string>(required(o,"activities"),[](const Json& x){return x.string();}),tree_node(required(o,"root")));}

@@ -114,12 +114,55 @@ struct AttributeMatcher {
   }
 };
 
-// Projects a trace's events on the activity, resource, lifecycle, and — when
-// `attribute` is non-null — generic-attribute constraints at once, dropping
-// events outside a keep-set or inside a remove-set and preserving order. An event with no
+// Whether an event survives the activity, resource, lifecycle, and — when
+// `attribute` is non-null — generic-attribute constraints at once: events
+// outside a keep-set or inside a remove-set do not. An event with no
 // resource is never kept by a resource keep-set and never dropped by a
 // resource remove-set, so a resource filter only ever acts on events that
 // actually name a performer.
+bool event_survives(const Trace& trace, const Event& event,
+                    const std::unordered_set<std::string>& keep_activities,
+                    const std::unordered_set<std::string>& remove_activities,
+                    const std::unordered_set<std::string>& keep_resources,
+                    const std::unordered_set<std::string>& remove_resources,
+                    const std::unordered_set<std::string>& keep_lifecycles,
+                    const std::unordered_set<std::string>& remove_lifecycles,
+                    const AttributeMatcher* attribute) {
+  if (!keep_activities.empty() &&
+      keep_activities.find(event.activity) == keep_activities.end()) {
+    return false;
+  }
+  if (!remove_activities.empty() &&
+      remove_activities.find(event.activity) != remove_activities.end()) {
+    return false;
+  }
+  // A NaN resource/lifecycle cell is missing, as in a DataFrame.
+  const bool no_resource =
+      event.resource.empty() || dataframe_cell::resource_missing(event);
+  const bool no_lifecycle =
+      event.lifecycle.empty() || dataframe_cell::lifecycle_missing(event);
+  if (!keep_resources.empty() &&
+      (no_resource ||
+       keep_resources.find(event.resource) == keep_resources.end())) {
+    return false;
+  }
+  if (!remove_resources.empty() && !no_resource &&
+      remove_resources.find(event.resource) != remove_resources.end()) {
+    return false;
+  }
+  if (!keep_lifecycles.empty() &&
+      (no_lifecycle ||
+       keep_lifecycles.find(event.lifecycle) == keep_lifecycles.end())) {
+    return false;
+  }
+  if (!remove_lifecycles.empty() && !no_lifecycle &&
+      remove_lifecycles.find(event.lifecycle) != remove_lifecycles.end()) {
+    return false;
+  }
+  return attribute == nullptr || attribute->keeps_event(trace, event);
+}
+
+// Projects a trace on the events that survive, in their order.
 Trace project_events(const Trace& trace,
                      const std::unordered_set<std::string>& keep_activities,
                      const std::unordered_set<std::string>& remove_activities,
@@ -131,41 +174,9 @@ Trace project_events(const Trace& trace,
   Trace result;
   copy_trace_context(trace, result);
   for (const auto& event : trace.events) {
-    if (!keep_activities.empty() &&
-        keep_activities.find(event.activity) == keep_activities.end()) {
-      continue;
-    }
-    if (!remove_activities.empty() &&
-        remove_activities.find(event.activity) != remove_activities.end()) {
-      continue;
-    }
-    // A NaN resource/lifecycle cell is missing, as in a DataFrame.
-    const bool no_resource =
-        event.resource.empty() || dataframe_cell::resource_missing(event);
-    const bool no_lifecycle =
-        event.lifecycle.empty() || dataframe_cell::lifecycle_missing(event);
-    if (!keep_resources.empty() &&
-        (no_resource ||
-         keep_resources.find(event.resource) == keep_resources.end())) {
-      continue;
-    }
-    if (!remove_resources.empty() && !no_resource &&
-        remove_resources.find(event.resource) != remove_resources.end()) {
-      continue;
-    }
-    if (!keep_lifecycles.empty() &&
-        (no_lifecycle ||
-         keep_lifecycles.find(event.lifecycle) == keep_lifecycles.end())) {
-      continue;
-    }
-    if (!remove_lifecycles.empty() && !no_lifecycle &&
-        remove_lifecycles.find(event.lifecycle) != remove_lifecycles.end()) {
-      continue;
-    }
-    if (attribute != nullptr && !attribute->keeps_event(trace, event)) {
-      continue;
-    }
-    result.events.push_back(event);
+    if (event_survives(trace, event, keep_activities, remove_activities, keep_resources, remove_resources,
+                       keep_lifecycles, remove_lifecycles, attribute))
+      result.events.push_back(event);
   }
   return result;
 }
@@ -3384,9 +3395,9 @@ DataFrameColumnType own_column_type(const OwnColumn& column) {
 template <typename Each>
 void step_by_step(Trace& trace, const Each& each) {
   std::vector<Event> events;
-  events.swap(trace.events);
+  events.swap(trace.events.vec());
   trace.events.resize(1);
-  const auto whole = [&] { trace.events.swap(events); };
+  const auto whole = [&] { trace.events.vec().swap(events); };
   try {
     for (std::size_t at = 0; at < events.size(); ++at) {
       std::swap(trace.events.front(), events[at]);
@@ -3803,6 +3814,81 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
     }
     return true;
   };
+}
+
+std::optional<StepFilter> step_filter(const LogFilterOptions& options) {
+  const bool by_time = options.time_mode == TimeFilterMode::events && (!options.time_from.empty() || !options.time_to.empty());
+  const bool by_attribute = options.attribute_mode == AttributeFilterMode::events && !options.attribute_key.empty();
+  if (!by_time && !by_attribute && options.keep_activities.empty() && options.remove_activities.empty() &&
+      options.keep_resources.empty() && options.remove_resources.empty() && options.keep_lifecycles.empty() &&
+      options.remove_lifecycles.empty())
+    return std::nullopt;
+  // Beside them only the tests filter_event_log_from makes of the whole case
+  // before it leaves out a step of it; every other filter reads what is left.
+  LogFilterOptions rest = options;
+  rest.keep_activities.clear();
+  rest.remove_activities.clear();
+  rest.keep_resources.clear();
+  rest.remove_resources.clear();
+  rest.keep_lifecycles.clear();
+  rest.remove_lifecycles.clear();
+  double time_from = 0, time_to = 0;
+  if (by_time) {
+    try {
+      time_from = parse_time_bound(options.time_from, -std::numeric_limits<double>::infinity());
+      time_to = parse_time_bound(options.time_to, std::numeric_limits<double>::infinity());
+    } catch (const std::invalid_argument&) {
+      return std::nullopt;  // refused by the filter itself
+    }
+    rest.time_from.clear();
+    rest.time_to.clear();
+  }
+  if (by_attribute) {
+    rest.attribute_key.clear();
+    rest.keep_attribute_values.clear();
+    rest.remove_attribute_values.clear();
+  }
+  auto keeps_case = whole_case_filter(rest);
+  if (!keeps_case) return std::nullopt;
+  rest.keep_case_ids.clear();
+  rest.remove_case_ids.clear();
+  rest.case_attribute_key.clear();
+  rest.keep_case_attribute_values.clear();
+  rest.remove_case_attribute_values.clear();
+  rest.min_case_duration_seconds.reset();
+  rest.max_case_duration_seconds.reset();
+  if (!by_time) {
+    rest.time_from.clear();
+    rest.time_to.clear();
+  }
+  if (rest.any()) return std::nullopt;
+  struct Test {
+    std::unordered_set<std::string> keep, remove, keep_resources, remove_resources, keep_lifecycles, remove_lifecycles;
+    std::optional<AttributeMatcher> attribute;
+    bool by_time = false;
+    double time_from = 0, time_to = 0;
+  };
+  auto test = std::make_shared<Test>();
+  test->keep = to_set(options.keep_activities);
+  test->remove = to_set(options.remove_activities);
+  test->keep_resources = to_set(options.keep_resources);
+  test->remove_resources = to_set(options.remove_resources);
+  test->keep_lifecycles = to_set(options.keep_lifecycles);
+  test->remove_lifecycles = to_set(options.remove_lifecycles);
+  if (by_attribute)
+    test->attribute = AttributeMatcher{options.attribute_key, to_set(options.keep_attribute_values),
+                                       to_set(options.remove_attribute_values), {}};
+  test->by_time = by_time;
+  test->time_from = time_from;
+  test->time_to = time_to;
+  return StepFilter{std::move(keeps_case), [test = std::shared_ptr<const Test>(std::move(test))](const Trace& trace, const Event& event) {
+    if (test->by_time) {
+      const auto instant = parse_timestamp(event.timestamp);
+      if (!instant || *instant < test->time_from || *instant > test->time_to) return false;
+    }
+    return event_survives(trace, event, test->keep, test->remove, test->keep_resources, test->remove_resources,
+                          test->keep_lifecycles, test->remove_lifecycles, test->attribute ? &*test->attribute : nullptr);
+  }};
 }
 
 LogFilterOptions without_variant_pass(LogFilterOptions options) {

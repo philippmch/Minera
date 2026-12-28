@@ -145,7 +145,7 @@ class ActiveEventSource {
   [[nodiscard]] const std::string& checked_log_preparation_error() const noexcept;
   [[nodiscard]] const std::string& checked_flat_projection_error() const noexcept;
   [[nodiscard]] const std::vector<std::size_t>& source_row_ordinals() const noexcept;
-  [[nodiscard]] const RepresentativeRows& representative_row_ordinals() const noexcept;
+  [[nodiscard]] const RepresentativeRows& representative_row_ordinals() const;
   [[nodiscard]] const std::vector<ActiveSourceCellChange>& projection_changes() const noexcept;
 
   // A returned view must not outlive this source. No unavailable shape is
@@ -154,6 +154,10 @@ class ActiveEventSource {
   [[nodiscard]] EventDataView selected_view() const;
   [[nodiscard]] EventTable mutable_table_copy() const;
   [[nodiscard]] ActiveEventSource with_filters(const LogFilterOptions& options) const;
+  struct StepSelection {
+    std::function<bool(const Trace&, const Event&)> keeps_event;
+    std::function<void(std::size_t shared, std::size_t copied)> before_copy;
+  };
   // The caller lists every attribute key read by a composed native pipeline.
   // Its private provenance field is chosen outside that set and the source.
   // Round LM-C35: `keeps_case`, when given, is a test the pipeline applies
@@ -170,12 +174,20 @@ class ActiveEventSource {
   // (all it does was decided by the two tests above). It is not run then, and
   // no event is marked for it: the mark was more than half of what a filtered
   // log took (6.3 of 6.8 million events: 5.2 GB beside the whole log).
+  // Round PH: such cases hold their events with this source's log (EventList).
+  // `steps`, when its `keeps_event` is given, says that the pipeline gives
+  // back exactly the events it keeps of the cases `keeps_case` keeps, a case
+  // left without any dropped (step_filter). It is not run then either: cases
+  // that lose no event share theirs, only the events of the others are
+  // copied. `before_copy` is called with the number of events shared and of
+  // those to copy (`as_they_stand` is not); it may throw to refuse the copy.
   [[nodiscard]] ActiveEventSource with_filters(
       const NativeFilterPipeline& pipeline,
       const std::vector<std::string>& referenced_attribute_keys = {},
       const std::function<bool(const Trace&)>& keeps_case = {},
       const std::function<void(const EventLog&, std::vector<char>&)>& narrow_cases = {},
-      const std::function<bool(std::size_t)>& as_they_stand = {}) const;
+      const std::function<bool(std::size_t)>& as_they_stand = {},
+      const StepSelection& steps = {}) const;
 
  private:
   struct State;

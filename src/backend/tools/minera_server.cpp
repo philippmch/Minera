@@ -7866,10 +7866,10 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     const bool from_open_log = static_cast<bool>(reuse.source) && size_estimate.known;
     std::uint64_t held_bytes = from_open_log ? held_beside_open_log(ticket)
                                              : release_held_session_for(ticket, size_estimate, overview_first);
-    bool whole_log_beside = false;
-    const std::function<void(std::size_t, bool)> before_copy = [&](std::size_t events, bool as_they_stand) {
-      held_bytes = make_room_for_filter(ticket, size_estimate, events, as_they_stand, held_bytes);
-      whole_log_beside = true;
+    bool filtered = false;
+    const std::function<void(std::size_t, std::optional<std::size_t>)> before_copy = [&](std::size_t events, std::optional<std::size_t> copied) {
+      held_bytes = make_room_for_filter(ticket, size_estimate, events, copied, held_bytes);
+      filtered = true;
     };
     // A cancel-mine (or a newer source request, or a disconnect) stops the
     // read of the upload part-way (source_read_cancel.hpp).
@@ -7880,7 +7880,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         prepare_active_event_source(request, *csv, dataset, params, &paired_csv_import_error, true, false,
                                     &reuse, &imported, before_copy));
     reuse = {};
-    if (whole_log_beside) held_bytes += read_log_bytes(size_estimate);
+    if (filtered) held_bytes += whole_log_beside(size_estimate, active_source->checked_log());
     // A canceled or superseded request stops between stages with the same
     // answer publish_active_mining gives; the stages themselves are unchanged.
     // A client that disconnected stops there too, and inside the decorations.

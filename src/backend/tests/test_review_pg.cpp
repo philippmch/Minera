@@ -7,6 +7,10 @@
 //   It is told how many events are about to be copied, and may be refused.
 // - A CSV of several blocks of rows (4,096 each) reads alike on one thread and
 //   on four, its rows by case, by time or with unreadable times left out.
+//
+// Round PH: a filter that leaves steps out (step_filter) gives the same source
+// as the pipeline over marked copies too, and copies only the events of cases
+// that lose some.
 
 #include "minera/active_event_source.hpp"
 #include "minera/csv_event_log_importer.hpp"
@@ -187,6 +191,74 @@ void as_they_stand(const std::string& label, const minera::ActiveEventSource& so
   same_source(label + ", after a refusal", source.with_filters(drop), source.with_filters(drop));
 }
 
+Filters step_filters() {
+  Filters filters;
+  const auto add = [&](const std::string& name, auto&& set) {
+    minera::LogFilterOptions options;
+    set(options);
+    filters.emplace_back(name, std::move(options));
+  };
+  add("a step left out", [](auto& o) { o.remove_activities = {"Send"}; });
+  add("a step few cases have", [](auto& o) { o.remove_activities = {"Collect"}; });
+  add("one step kept", [](auto& o) { o.keep_activities = {"Appeal"}; });
+  add("every step left out", [](auto& o) { o.remove_activities = {"Create", "Send", "Notify", "Pay", "Appeal", "Collect"}; });
+  add("no such step", [](auto& o) { o.remove_activities = {"Nothing"}; });
+  add("resources", [](auto& o) { o.keep_resources = {"r1", "r2", "r5"}; o.remove_resources = {"r5"}; });
+  add("lifecycles", [](auto& o) { o.remove_lifecycles = {"complete"}; });
+  add("a value of the event", [](auto& o) {
+    o.attribute_key = "org:resource"; o.remove_attribute_values = {"r3"}; o.attribute_mode = minera::AttributeFilterMode::events;
+  });
+  add("a column of the event", [](auto& o) { o.attribute_key = "amount"; o.attribute_mode = minera::AttributeFilterMode::events; });
+  add("a period that cuts cases", [](auto& o) { o.time_from = "2024-01-02T10:00:00"; o.time_to = "2024-03-20T00:00:00"; });
+  add("a period, a step and some cases", [](auto& o) {
+    o.time_from = "2024-01-02T10:00:00"; o.remove_activities = {"Pay"}; o.remove_case_ids = {"k4", "k5"};
+    o.case_attribute_key = "case:region"; o.keep_case_attribute_values = {"north1"};
+  });
+  add("a step of long cases", [](auto& o) { o.remove_activities = {"Notify"}; o.min_case_duration_seconds = 9000; });
+  add("a step of the cases of a period", [](auto& o) {
+    o.remove_activities = {"Notify"}; o.time_to = "2024-01-09T00:00:00"; o.time_mode = minera::TimeFilterMode::traces_starting;
+  });
+  return filters;
+}
+
+void steps_left_out(const std::string& label, const minera::ActiveEventSource& source) {
+  for (const auto& [name, options] : step_filters()) {
+    const auto what = label + ", " + name;
+    const auto steps = minera::step_filter(options);
+    check(steps.has_value(), what + ": decided step by step");
+    if (!steps) continue;
+    const auto pipeline = [&, &options = options](minera::EventLog&& log) { return minera::filter_event_log(std::move(log), options); };
+    std::size_t runs = 0, shared = 0, copied = 0;
+    const auto select = [&](const minera::ActiveEventSource& from) {
+      return from.with_filters([&](minera::EventLog&& log) { ++runs; return pipeline(std::move(log)); }, {}, steps->keeps_case, {}, {},
+                               {steps->keeps_event, [&](std::size_t whole, std::size_t some) { shared = whole; copied = some; }});
+    };
+    const auto marked = source.with_filters(pipeline), kept = select(source);
+    check(runs == 0, what + ": the pipeline has nothing to do");
+    std::size_t held = 0;
+    for (const auto& trace : kept.checked_log().traces)
+      if (trace.events.shared()) held += trace.events.size();
+    check(shared == held && shared + copied == kept.checked_log().event_count(), what + ": told the events it shares and copies");
+    same_source(what, marked, kept);
+    // The same filter of a source that is filtered already.
+    minera::LogFilterOptions again;
+    again.remove_case_ids = {"k2", "k7"};
+    const auto fewer = source.with_filters(again);
+    same_source(what + ", of a filtered log", fewer.with_filters(pipeline), select(fewer));
+    // And another one of its answer.
+    same_source(what + ", then other cases", marked.with_filters(again), kept.with_filters(again));
+  }
+  // What is asked of the steps that are left is for the pipeline.
+  minera::LogFilterOptions after;
+  after.remove_activities = {"Send"};
+  after.min_length = 3;
+  check(!minera::step_filter(after), label + ": a length after steps left out");
+  after.min_length = 0;
+  after.top_variants = 2;
+  check(!minera::step_filter(after), label + ": variants after steps left out");
+  check(!minera::step_filter({}), label + ": no filter");
+}
+
 void read_in_blocks() {
   for (const bool by_time : {false, true})
     for (const bool unreadable : {false, true}) {
@@ -210,15 +282,19 @@ void read_in_blocks() {
 }  // namespace
 
 int main() {
+  const auto both = [](const std::string& label, const minera::ActiveEventSource& source) {
+    as_they_stand(label, source);
+    steps_left_out(label, source);
+  };
   for (const bool by_time : {false, true})
-    as_they_stand(by_time ? "CSV by time" : "CSV by case",
-                  minera::ActiveEventSource::from_csv(read(csv(300, by_time)), {"log.csv", "csv", ""}, selectors(),
-                                                      minera::EventDataKind::kEventLog));
+    both(by_time ? "CSV by time" : "CSV by case",
+         minera::ActiveEventSource::from_csv(read(csv(300, by_time)), {"log.csv", "csv", ""}, selectors(),
+                                             minera::EventDataKind::kEventLog));
   std::istringstream input(xes(60));
-  as_they_stand("XES", minera::ActiveEventSource::from_xes_frame(
-                           minera::import_xes_event_log(input, {}), {"log.xes", "xes", ""},
-                           {"case:concept:name", "concept:name", "time:timestamp", "org:resource", "lifecycle:transition"},
-                           minera::EventDataKind::kEventLog));
+  both("XES", minera::ActiveEventSource::from_xes_frame(
+                  minera::import_xes_event_log(input, {}), {"log.xes", "xes", ""},
+                  {"case:concept:name", "concept:name", "time:timestamp", "org:resource", "lifecycle:transition"},
+                  minera::EventDataKind::kEventLog));
   read_in_blocks();
   if (failures) std::cerr << failures << " failed\n";
   return failures ? 1 : 0;
