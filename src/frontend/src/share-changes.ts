@@ -536,6 +536,26 @@ export function* kindChangeSlices(cases: Pick<LogCases, "table" | "running" | "l
   return yield* changesOf(deeds, columns.filter(({ group, by }) => asked.has(group) && !status.has(by) && !saysOutcome(by.replace(/^(?:case|event):/, ""))), when, KINDS, PART_ERRORS);
 }
 
+/** Periods from which on a slow change can be told from a sudden one. */
+const TO_TELL_APART = 5;
+/**
+ * Round LM-C265: whether a share moved a little with every period rather than at once. "Claims before" counts a customer's claims from the first day
+ * of the log on, so ever fewer have none: "Since Jun 2025 cases with claims_before of 0 make up 50% of all, 65% before" stood first, and nothing
+ * happened in June. Of the two, a line through the periods and a step at that one, the nearer to their shares is what it was.
+ * Asked only of columns of numbers (`columns`): a way of selling that slowly wins customers is news.
+ */
+export function bitByBit({ deed, group, periods, since }: ShareChange, columns: readonly LogPart[]): boolean {
+  if (deed.kind !== "of" || group) return false;
+  const by = columns.find((part) => part.group === deed.group)?.by;
+  if (!by || columns.some((part) => part.by === by && part.group.id !== "\u0000none" && (!/\d/.test(part.group.id) || /\p{L}/u.test(part.group.id)))) return false;
+  const shown = periods.map((period, at) => ({ ...period, at })).filter(({ usable, cases }) => usable && cases > 0), from = periods.findIndex(({ name }) => name === since.short);
+  if (shown.length < TO_TELL_APART || from < 0) return false;
+  const total = (value: (one: (typeof shown)[number]) => number, among = shown) => among.reduce((sum, one) => sum + value(one), 0), mean = (value: (one: (typeof shown)[number]) => number, among = shown) => total((one) => one.cases * value(one), among) / total(({ cases }) => cases, among);
+  const share = ({ held, cases }: (typeof shown)[number]) => held / cases, [x, y] = [mean(({ at }) => at), mean(share)], slope = total((one) => one.cases * (one.at - x) * (share(one) - y)) / total((one) => one.cases * (one.at - x) ** 2);
+  const sides = [shown.filter(({ at }) => at < from), shown.filter(({ at }) => at >= from)], means = sides.map((side) => mean(share, side));
+  return total((one) => one.cases * (share(one) - y - slope * (one.at - x)) ** 2) < sides.reduce((sum, side, place) => sum + total((one) => one.cases * (share(one) - means[place]) ** 2, side), 0);
+}
+
 /** The values the cases have, but for those of columns that follow the calendar. */
 export function* kindDeedSlices({ table, running, end }: Pick<LogCases, "table" | "running" | "later" | "goOn"> & Partial<Pick<LogCases, "end">>, columns: readonly LogPart[], when: CasePeriods): Slices<Deeds | null> {
   const count = when.periods.length, size = table.ids.length, byColumn = new Map<string, { part: LogPart; lasts: number }[]>(), all = new Float64Array(count);

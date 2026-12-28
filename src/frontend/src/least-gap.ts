@@ -11,6 +11,11 @@ import type { Trace } from "./types";
 
 /** Seconds from which on a difference is told in any log, and the part of a typical case that is enough where cases are over sooner than half an hour. */
 const ALWAYS = 60, PART = 0.03;
+/**
+ * Round LM-C265: the least where a log's times are whole minutes. What takes 80 seconds is one minute in some rows and two in others:
+ * "“Closed” typically takes 2 minutes on a Saturday, 1 minute on other days" is what the rounding made of it.
+ */
+const WHOLE_MINUTES = 90;
 /** And the part of a typical case that is no time at all. */
 const HARDLY = 0.001;
 /** Cases read for how long one typically takes, spread over the log. */
@@ -26,19 +31,22 @@ const known = new WeakMap<object, number>();
 /** The least difference between two durations (seconds) worth telling in this log. */
 export function leastGap(log: readonly Trace[] | FlatCases): number {
   let least = known.get(log);
-  if (least === undefined) known.set(log, least = leastGapBeside(typicalCase(log)));
+  if (least === undefined) { const { typical, minutes } = typicalCase(log); known.set(log, least = minutes ? Math.max(WHOLE_MINUTES, leastGapBeside(typical)) : leastGapBeside(typical)); }
   return least;
 }
 
-/** How long a case of more than one moment typically takes, on the calendar; 0 where there is none. */
-function typicalCase(log: readonly Trace[] | FlatCases): number {
+/** How long a case of more than one moment typically takes, on the calendar; 0 where there is none. And whether the times are whole minutes. */
+function typicalCase(log: readonly Trace[] | FlatCases): { typical: number; minutes: boolean } {
   const flat = "offsets" in log ? log : null, traces = flat ? null : log as readonly Trace[], size = flat ? flat.ids.length : traces!.length;
   const source = traces && logStartSource(traces), took: number[] = [], stride = Math.max(1, size / SAMPLED);
+  let minutes = true;
   for (let place = 0; place < size; place += stride) {
     const index = Math.floor(place), span = flat ? flatSpan(flat, index) : caseSpan(traces![index], source);
-    if (span && span.last > span.first) took.push((span.last - span.first) / 1000);
+    if (!span) continue;
+    if (span.first % 60_000 || span.last % 60_000) minutes = false;
+    if (span.last > span.first) took.push((span.last - span.first) / 1000);
   }
-  return took.length ? middleOf(Float64Array.from(took).sort()) : 0;
+  return { typical: took.length ? middleOf(Float64Array.from(took).sort()) : 0, minutes: minutes && took.length > 0 };
 }
 
 function flatSpan({ offsets, ends, starts }: FlatCases, index: number): { first: number; last: number } | null {

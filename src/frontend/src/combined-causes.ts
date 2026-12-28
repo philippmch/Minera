@@ -138,6 +138,9 @@ const WEEK = 7 * 86_400_000;
 const WORST_WEEKS = 2, FEWEST_WEEKS = 6;
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+/** Round LM-C265: the part of what the clearest step before says that another one must say to be told instead; and of a difference, what must be left of it among cases alike in another column. */
+const AS_MUCH = 0.85, LEFT_ALIKE = 0.6;
+
 const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
 
 /** What the cases are told apart by: each one's place among the bins, -1 for one that says nothing. */
@@ -325,6 +328,8 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
   const shortest = Math.min(1, read.least);
   const { size, steps, again, start, did, over, ways, periods } = read, found = yield* missingValueSlices(traces, columns);
   interface Told { gap: (typeof found)[0]; weight: number; comes?: CombinedCause["comes"]; waits?: CombinedCause["waits"]; }
+  // What else the cases may differ in: the other columns, and the month they began in.
+  const others = found.length ? [...kinds, { of: Int16Array.from(periods), bins: periods.reduce((most, period) => Math.max(most, period), 0) + 1 }] : [];
   const all: Told[] = [], lacking: Facet[] = [], errors = errorsAmong(Math.max(1, found.length * (steps.length + ways.length))) + SURER;
   for (const gap of found) {
     if (kinds.some((kind) => insteadOfGap(kind, gap.lacks))) continue;
@@ -347,11 +352,13 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
       if (unsure || !wide(share, beside) || !sharesApart(held[1][step], cases[1], held[0][step], cases[0], errors)) continue;
       const does = goThrough(read, step);
       if (byValue && oneValueDoes(byValue, (index) => over[index] === 1 && !lacks[index], (among) => { let some = 0, all = 0; for (let index = 0; index < size; index++) if (among(index)) { all++; some += does[index]; } return all < FEWEST ? null : wide(some / all, share); })) continue;
-      if (!besideOthers((index) => over[index] ? lacks[index] : -1, periods) || onlyOtherMonths(does, numbersOf(Int8Array, lacks, (side, index) => over[index] ? side : -1), periods)) continue;
+      if (!besideOthers((index) => over[index] ? lacks[index] : -1, periods) || onlyOtherMonths(does, numbersOf(Int8Array, lacks, (side, index) => over[index] ? side : -1), periods) || ofAnotherColumn(others, (index) => over[index] ? lacks[index] : -1, does)) continue;
       const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases[0] * cases[1] / (cases[0] + cases[1]));
       told.push({ gap, weight: beyond * (own === 1 === share > beside ? 1.5 : 1), comes: { step: steps[step], twin: firstTwin(table, steps[step]), ...lastThere(table, steps[step]), cases: cases[own], held: held[own][step], others: cases[rest], othersHeld: held[rest][step] } });
     }
     if (filled) continue;
+    const after = unsure ? null : yield* afterGate(gap, own);
+    if (after && told.every(({ weight }) => weight < AS_MUCH * after.weight)) told.push(after);
     if (lacking.length < MOST_GAPS) lacking.push({ of: Int16Array.from(lacks), bins: 2, picks: [{ from: own, to: own, cause: gapCause(gap) }] });
     // Round LM-C181: how long the cases with the one value wait is told with the other values (waitStandOutSlices).
     if (!told.length) for (const way of ways) {
@@ -368,6 +375,34 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
     const [most] = told.sort((a, b) => b.weight - a.weight);
     if (most) all.push(most);
   }
+  /**
+   * Round LM-C265: what those cases go on to from a step only some come to. A coffee machine whose serial number nobody wrote down gets the wrong
+   * part: 27% of those a part is fitted to are called for again, 11% of the others; among all repairs, most of which need no part, it was 13% and 9%.
+   */
+  function* afterGate(gap: (typeof found)[0], own: number): Slices<Told | null> {
+    const count = steps.length, rest = 1 - own, came = [new Int32Array(count), new Int32Array(count)], next = [new Int32Array(count * count), new Int32Array(count * count)], right = new Int32Array(count * count), back = new Int32Array(count * count);
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (over[index]) for (let at = start[index]; at < start[index + 1]; at++) {
+      came[gap.lacks[index]][did[at]]++;
+      if (at > start[index]) right[did[at - 1] * count + did[at]]++;
+      for (let later = at + 1; later < start[index + 1]; later++) { next[gap.lacks[index]][did[at] * count + did[later]]++; back[did[later] * count + did[at]]++; }
+    } });
+    const sure = errorsAmong(Math.max(1, found.length * count * count)) + SURER, ways: { gate: number; step: number; weight: number }[] = [];
+    for (let gate = 0; gate < count; gate++) for (let step = 0; step < count; step++) {
+      const way = gate * count + step, cases = came.map((side) => side[gate]);
+      if (gate === step || again[step] === 1 || again[gate] === 1 || Math.min(...cases) < FEWEST || back[way] > EITHER_WAY * (next[0][way] + next[1][way])) continue;
+      const [beside, share] = next.map((side, which) => side[way] / cases[which]);
+      if (Math.max(share, beside) >= ALWAYS || !wide(share, beside) || !sharesApart(next[1][way], cases[1], next[0][way], cases[0], sure)) continue;
+      ways.push({ gate, step, weight: Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases[0] * cases[1] / (cases[0] + cases[1])) * (own === 1 === share > beside ? 1.5 : 1) });
+    }
+    if (!ways.length) return null;
+    // Of the steps on the way there that say as much, the one it mostly follows on.
+    const most = ways.reduce((best, way) => way.weight > best.weight ? way : best), { gate, step, weight } = ways.filter((way) => way.step === most.step && way.weight >= AS_MUCH * most.weight).reduce((best, way) => right[way.gate * count + way.step] > right[best.gate * count + best.step] ? way : best);
+    const does = new Uint8Array(size), there = new Int8Array(size).fill(-1);
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (over[index]) for (let at = start[index]; at < start[index + 1]; at++) if (did[at] === gate) there[index] = gap.lacks[index]; else if (did[at] === step && there[index] >= 0) does[index] = 1; });
+    if (!besideOthers((index) => there[index], periods) || onlyOtherMonths(does, there, periods) || ofAnotherColumn(others, (index) => there[index], does)) return null;
+    const held = next.map((side) => side[gate * count + step]);
+    return { gap, weight, comes: { step: steps[step], twin: firstTwin(table, steps[step]), ...lastThere(table, steps[step]), after: steps[gate], cases: came[own][gate], held: held[own], others: came[rest][gate], othersHeld: held[rest] } };
+  }
   return { lacking, told: all.sort((a, b) => b.weight - a.weight).slice(0, TOLD).map(({ gap, comes, waits }) => ({ causes: [gapCause(gap)], ids: idsOf((index) => gap.lacks[index] === (fewerGiven(gap) ? 0 : 1), size), ...(comes ? { comes } : { waits }) })) };
 }
 
@@ -382,6 +417,27 @@ function insteadOfGap({ of, bins }: Facet, lacks: Uint8Array): boolean {
   let follows = 0, without = 0;
   for (let bin = 0; bin <= bins; bin++) { const [given, lacking] = [count[2 * bin], count[2 * bin + 1]]; follows += Math.max(given, lacking); if (lacking > given && lacking >= FEWEST) without++; }
   return without > 1 && follows >= FOLLOWS * of.length;
+}
+
+/**
+ * Round LM-C265: whether the cases without a value do something more often only because they are of another kind: most of the coffee machines have
+ * no serial number, and coffee machines come back, with a number or without. Among the cases alike in that column little of the difference is left then.
+ */
+function ofAnotherColumn(kinds: readonly Pick<Facet, "of" | "bins">[], side: (index: number) => number, does: Uint8Array): boolean {
+  /** The difference between the two sides among cases of one bin each, by how much each bin can say of it, and how much all of them can. */
+  const among = (bins: number, bin: (index: number) => number) => {
+    const count = new Float64Array(4 * bins);
+    for (let index = 0; index < does.length; index++) { const own = side(index); if (own >= 0) count[4 * bin(index) + 2 * own + does[index]]++; }
+    let apart = 0, weight = 0;
+    for (let at = 0; at < count.length; at += 4) {
+      const given = count[at] + count[at + 1], lacking = count[at + 2] + count[at + 3], says = given && lacking ? given * lacking / (given + lacking) : 0;
+      if (says) { weight += says; apart += says * (count[at + 3] / lacking - count[at + 1] / given); }
+    }
+    return { apart: weight ? apart / weight : 0, weight };
+  };
+  const all = among(1, () => 0);
+  // Where next to no cases of the same kind are on both sides, nothing can be said of them.
+  return kinds.some(({ of, bins }) => { const alike = among(bins + 1, (index) => of[index] + 1); return alike.weight >= 0.25 * all.weight && alike.apart * Math.sign(all.apart) < LEFT_ALIKE * Math.abs(all.apart); });
 }
 
 /**

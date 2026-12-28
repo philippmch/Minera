@@ -227,8 +227,8 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
         if (steps[at + 1] !== steps[at] && who >= 0 && staff[who]) visit(index, steps[at], who, [steps[at + 1]], people!.of[at]);
       } });
     };
-    const did = new Counts(width * size), handed = new Float64Array(width), passed = new Float64Array(width);
-    yield* taken((_, step, who, [then], by) => { did.add(then * size + who * width + step); passed[step]++; if (by !== who) handed[step]++; });
+    const did = new Counts(width * size), handed = new Counts(size);
+    yield* taken((_, step, who, [then], by) => { did.add(then * size + who * width + step); if (by !== who) handed.add(who * width + step); });
     // Of each step and what may come next, those who decide: they did both it and something else.
     const own = new Map<number, number>();
     for (const [key, times] of did) own.set(key % size, (own.get(key % size) ?? 0) + times);
@@ -237,7 +237,9 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
       const doer = key % size, count = own.get(doer)!, way = doer % width * width + Math.floor(key / size);
       if (times >= DECIDES && count - times >= DECIDES) deciders.set(way, [...deciders.get(way) ?? [], { doer, times, of: count }]);
     }
-    const asked = [...deciders].filter(([way, { length }]) => length > 1 && handed[Math.floor(way / width)] >= 0.5 * passed[Math.floor(way / width)]), errors = errorsAmong(Math.max(1, asked.reduce((sum, [, { length }]) => sum + length, 0))), likely: (Found & { others: { times: number; of: number } })[] = [];
+    // Round LM-C265: they take the case from somebody else. Four checkers of a shoe shop's returns each put aside what is damaged or second rate, and the
+    // hall puts the rest back: "After “Check” Krüger does “Damaged” in 45% of the cases" was said of one who does so in 9%, as nearly all others go to the hall.
+    const asked = [...deciders].filter(([, those]) => those.length > 1 && those.reduce((sum, { doer }) => sum + handed.get(doer), 0) >= 0.5 * those.reduce((sum, { of: count }) => sum + count, 0)), errors = errorsAmong(Math.max(1, asked.reduce((sum, [, { length }]) => sum + length, 0))), likely: (Found & { others: { times: number; of: number } })[] = [];
     for (const [way, all] of asked) {
       const step = Math.floor(way / width), then = way % width, total = all.reduce((sum, { of: count }) => sum + count, 0), went = all.reduce((sum, { times }) => sum + times, 0);
       if (beside(step, then)) continue;

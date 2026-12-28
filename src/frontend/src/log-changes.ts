@@ -32,7 +32,7 @@ import type { LogCases } from "./over-time";
 import { onwardChangeSlices } from "./onward-changes";
 import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
 import { withSameWorkSlices } from "./same-work";
-import { deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, originTimes, replacedSteps, shareChangeCases, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
+import { bitByBit, deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, originTimes, replacedSteps, shareChangeCases, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { amongCases } from "./share-words";
@@ -186,6 +186,9 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   if (found.times.length) found.times = yield* apartFromCounts(found.times, cases.table, when);
   found.times = yield* sinceTheyBeganSlices(found.times, cases, when, clock, measure, ({ from, to }) => order.some(({ deed, moved }) => [deed.kind === "order" ? deed.step : -1, deed.kind === "order" ? deed.then : -1, moved].some((step) => step === from || step === to)));
   if (found.times.length) found.times = yield* withDoersSlices(yield* withHoursSlices(found.times, cases.table, when, clock, measure), cases.table, when, clock, measure);
+  // Round LM-C265: what other changes come from is known by now.
+  found.kinds = found.kinds.filter((change) => !bitByBit(change, columns));
+  if (found.order?.some((change) => onlyLater(change, found.times))) { const order = found.order.filter((change) => !onlyLater(change, found.times)); if (order.length) found.order = order; else delete found.order; }
   const { parts: held, only } = onlyPart(found, periods, when.periods.map(({ from }) => from), new Set(parts.filter((part) => part.by === "step").map((part) => part.group)));
   found.parts = held;
   if (found.times.length && held.length) found.times = yield* notOfPartsSlices(found.times, held, cases.table);
@@ -200,6 +203,21 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   }
   // Which system does the step now is said of all cases already.
   return withSpared(found.alone?.systems && found.alone.systems.step === found.wholeHands?.step ? { ...found, alone: { ...found.alone, systems: undefined } } : found);
+}
+
+/** The share of the cases with both steps from which on each of the two orders was there before. */
+const BOTH_WAYS = 0.1;
+/**
+ * Round LM-C265: a refund waits five days longer since October, and what is thrown away in the meantime is so before the refund: "since October
+ * “Disposed of” comes before “Refunded” in 80% of the cases with both steps, in 26% before" stood below it as a second thing. Where two steps
+ * went on side by side all along, and the wait for the one of them that moved changed that way for all cases, or the one from the first of them
+ * to the other grew, that is what happened.
+ */
+function onlyLater({ deed, moved, cases, held, at }: ShareChange, times: readonly ValueChange[]): boolean {
+  if (deed.kind !== "order" || moved === undefined || Math.min(held[0], cases[0] - held[0]) < BOTH_WAYS * cases[0]) return false;
+  const longer = moved === deed.then ? 1 : -1;
+  return times.some(({ value, group, at: since, median, also }) => value.kind === "time" && !group && Math.abs(since - at) <= 1 && ((median[1] - median[0]) * longer > 0 && [value, ...also].some(({ to }) => to === moved)
+    || median[1] > median[0] && value.from === deed.step && value.to === deed.then));
 }
 
 /** So much of the cases that take a time must be the same for a change of it to be the same one. */
