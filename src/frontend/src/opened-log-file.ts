@@ -64,6 +64,8 @@ import { keepSheetLayout, markSheetLayout } from "./sheet-layout";
 import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
 import { keepsText, keepText, PIECE_BYTES } from "./file-text";
+import { eachPlaceBy, helped } from "./table-work";
+import { utf8LookJob } from "./utf8-look";
 import { inSlices, textParts } from "./slices";
 import { versionsText } from "./export-versions";
 import { unionTells, unionText, type UnionNote } from "./csv-union";
@@ -234,6 +236,14 @@ export async function utf8TableFile(file: File, signal?: AbortSignal, declared?:
   // Round NE: a table's text is kept for the pass that reads it next, and a piece is read while one is looked at.
   const texts: string[] | null = /\.(csv|tsv|txt)$/i.test(file.name) && keepsText(file) ? [] : null;
   const bytes = async (at: number) => new Uint8Array(await file.slice(at, at + PIECE_BYTES).arrayBuffer());
+  // Round PI: a text nobody reads next is looked through by the helpers.
+  const looked = texts || !helped(file) ? null : await lookedThrough(file, signal);
+  if (looked) {
+    if (looked.foreign !== null && picked !== "utf-8" && readsGarbled((await file.slice(looked.foreign, looked.foreign + PIECE_BYTES).text()).slice(0, TELLING_BYTES))) return decodedTableFile(file, TWICE, false, signal);
+    if (looked.broken !== null) return decodedTableFile(file, picked ?? declared ?? likelyEncoding(await tellingBytes(file, looked.broken, signal)), picked !== undefined, signal);
+    knownUtf8.add(file);
+    return file;
+  }
   let ahead = file.size <= head.length ? Promise.resolve(head) : bytes(0);
   for (let at = 0; at < file.size || at === 0; at += PIECE_BYTES) {
     const piece = await ahead, more = at + PIECE_BYTES < file.size;
@@ -252,6 +262,20 @@ export async function utf8TableFile(file: File, signal?: AbortSignal, declared?:
   knownUtf8.add(file);
   if (texts) keepText(file, texts);
   return file;
+}
+
+/** Where the first pieces of the file begin that hold letters beyond ASCII, and bytes that are no UTF-8 (nothing after those is looked at); null where a piece was not looked at. */
+async function lookedThrough(file: File, signal?: AbortSignal): Promise<{ foreign: number | null; broken: number | null } | null> {
+  const found: { foreign: number | null; broken: number | null } = { foreign: null, broken: null };
+  let at = 0, missed = false;
+  await eachPlaceBy(file, PIECE_BYTES, utf8LookJob, { file, size: PIECE_BYTES }, (look) => {
+    signal?.throwIfAborted();
+    if (look === null) { missed = true; return false; }
+    if (look === "broken") { found.broken = at; return false; }
+    if (look === "foreign") found.foreign ??= at;
+    at += PIECE_BYTES;
+  });
+  return missed ? null : found;
 }
 
 /** Round LM-C84: an XES log in the encoding it names (or is found to be in), as the UTF-8 the server reads. */

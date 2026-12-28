@@ -12,6 +12,7 @@ import "./csv-blank-steps";
 import "./sales-lines";
 import "./row-marks";
 import "./step-details";
+import "./utf8-look";
 import { helperAnswers } from "./table-jobs";
 
 const thread = globalThis as unknown as { postMessage(message: unknown, handedOver: Transferable[]): void; onmessage: ((event: MessageEvent) => void) | null };

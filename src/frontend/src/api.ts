@@ -274,6 +274,7 @@ import {expandCompactAnalysis} from "./compact-analysis";
 import {waitForCanceledMine, waitForOtherMine} from "./mine-progress";
 import {rewriteXesBlob, type XesStartRewrite} from "./xes-starts";
 import {appendOcelLog} from "./ocel-log-upload";
+import { uploadPart } from "./upload-part";
 
 export interface CsvOptions {
   caseColumn?: string;
@@ -2114,7 +2115,7 @@ export async function startMineAhead(original: File, options: MineOptions): Prom
     entry.key.catch(() => undefined);
     await waitForCanceledMine(signal, MINE_BUSY_WAIT_MS);
     const form = new FormData();
-    form.append("log", file, file.name);
+    form.append("log", uploadPart(file), file.name);
     // Without it a large XES log mined ahead was refused, and read a second time once it was opened (round NZ).
     const ceiling = asksForCeiling(file.name, original.size > XES_REQUEST_DEFAULT_BYTES, options) ? {xesMaxDecompressedBytes: GZIP_XES_CEILING_BYTES} : {};
     for (const [name, value] of mineFields(file.name, {...options, ...ceiling, miningRequestId: entry.id})) form.append(name, value);
@@ -2202,7 +2203,7 @@ async function mineActiveDatasetOnce(
 ): Promise<MinedUpload> {
   if (file.size > MAX_LOG_BYTES) throw new Error(uploadTooLargeMessage(file.size, /\.gz$/i.test(file.name) && !hasExactFilters(options)));
   const form = new FormData();
-  if (hasExactFilters(options)) form.append("log", file); else form.append("log", file, file.name);
+  if (hasExactFilters(options)) form.append("log", file); else form.append("log", uploadPart(file), file.name);
   const fields: Array<[string, string]> = has.ahead === undefined ? mineFields(file.name, options, has.keptId)
     : [["mining_request_id", options.miningRequestId ?? crypto.randomUUID()], ["mined_ahead", has.ahead]];
   for (const [name, value] of fields) {if (hasExactFilters(options)) appendNativeMultipartField(form, name, value); else form.append(name, value);}

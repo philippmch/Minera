@@ -1800,6 +1800,8 @@ class LazyPreparedLog {
     std::call_once(once_, [this] { log_.emplace(build_()); });
     return *log_;
   }
+  // How it is built, for another one that is not built yet.
+  const std::function<minera::EventLog()>& again() const { return build_; }
 
  private:
   std::function<minera::EventLog()> build_;
@@ -1811,6 +1813,8 @@ struct MineSizeEstimate;  // mine_limits.hpp
 
 struct LaterModels;  // mine_models.hpp
 
+struct KeptOverview;  // earlier_logs.hpp
+
 void let_go_after_answer(std::shared_ptr<void> leftover) noexcept;
 
 // The clustering last made of a log. Its groups are named by their place in the
@@ -1821,6 +1825,12 @@ struct ClusteringAnalysis {
   std::optional<minera::ProfileClusteringResult> profiles;
   std::vector<minera::TraceAttributeClusteringGroup> groups;
 };
+
+std::shared_ptr<minera::ProfileFeatureCache> new_profile_features() {
+  auto cache = std::make_shared<minera::ProfileFeatureCache>();
+  cache->let_go = [](std::shared_ptr<void> leftover) { let_go_after_answer(std::move(leftover)); };
+  return cache;
+}
 
 struct MinedSession {
   std::uint64_t query_source_id=++g_query_source_sequence;
@@ -1870,6 +1880,11 @@ struct MinedSession {
   std::shared_ptr<const LaterModels> later_models;
   bool models_pending = false;
   std::string models_refused;  // why they never come (round OG)
+  // Round PI: the overview's answer, the models' where they were found, and
+  // the logs of the same upload this one replaced (earlier_logs.hpp).
+  std::shared_ptr<const KeptOverview> kept_overview;
+  std::shared_ptr<const std::string> kept_models;
+  std::vector<std::shared_ptr<const MinedSession>> earlier_logs;
   std::string mining_request_id;
   // Round LM-C148: mined by a page of the app, which names the log it shows
   // with its requests (page_logs.hpp).
@@ -1933,11 +1948,7 @@ struct MinedSession {
   std::shared_ptr<QueryDatabaseCache> query_database = std::make_shared<QueryDatabaseCache>();
   // Round MM: the Clustering view's feature table, kept for the next number
   // of groups. Shared by copies of the session, which keep its log.
-  std::shared_ptr<minera::ProfileFeatureCache> profile_features = [] {
-    auto cache = std::make_shared<minera::ProfileFeatureCache>();
-    cache->let_go = [](std::shared_ptr<void> leftover) { let_go_after_answer(std::move(leftover)); };
-    return cache;
-  }();
+  std::shared_ptr<minera::ProfileFeatureCache> profile_features = new_profile_features();
 };
 
 const minera::EventLog& session_log(const MinedSession& session) {
@@ -6281,6 +6292,10 @@ struct MineRun {
   ReusableImport imported;
   std::string size_key, kept_id, paired_csv_import_error;
   bool keep_upload = false;
+  // Round PI: the settings it is mined with (mine_settings_key; empty where
+  // its answer is not kept), and the logs of the upload mined before.
+  std::string settings;
+  std::vector<std::shared_ptr<const MinedSession>> earlier;
   // The error of the footprints running beside the stages after them: it is
   // the one answered when a later stage fails as well, as when they ran in turn.
   std::exception_ptr footprints_error;
@@ -6394,6 +6409,12 @@ LogOverview work_out_overview(const minera::ActiveEventSource* source, const min
   return overview;
 }
 
+// Whether both are the whole log of one upload as it was read once: a source
+// that is used again is a copy that holds the same log.
+bool same_upload(const minera::ActiveEventSource* a, const minera::ActiveEventSource* b) {
+  return a && b && a->checked_log_if_available() && a->checked_log_if_available() == b->checked_log_if_available();
+}
+
 // The session of a log mined from an upload, before its models are put in.
 std::shared_ptr<MinedSession> mined_session(const httplib::Request& request, MineRun& run, const minera::EventLog& log,
                                             bool inductive_is_log, bool alpha_is_log) {
@@ -6424,6 +6445,8 @@ std::shared_ptr<MinedSession> mined_session(const httplib::Request& request, Min
           [source = run.active_source, options] { return minera::prepare_inductive_event_log(source->checked_log(), options); });
     }
     if (alpha_is_log) session->alpha_log_view = &log;
+    for (auto& earlier : run.earlier)
+      if (same_upload(earlier->import_source.get(), session->import_source.get())) session->earlier_logs.push_back(std::move(earlier));
     return session;
 }
 
@@ -6459,6 +6482,7 @@ void bind_answer_to_session(std::string& body, const MinedSession& session, cons
     }
 }
 
+#include "earlier_logs.hpp"
 #include "mine_models.hpp"
 
 // The log's own part of a mine's work: models, their checks, and the answer.
@@ -7842,6 +7866,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // log may be let go; dropped at once when the bytes differ, so letting
     // it go still frees its memory.
     ReusableImport reuse;
+    std::shared_ptr<const MinedSession> replaced;
     std::shared_ptr<const MineSizeEstimate> counted;
     const auto size_key = mine_size_key(dataset, params);
     {
@@ -7850,11 +7875,27 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         reuse = {ticket->previous->import_source, ticket->previous->import_key,
                  ticket->previous->import_untimed};
         if (ticket->previous->import_size_key == size_key) counted = ticket->previous->import_size;
+        replaced = ticket->previous;
       }
     }
     if (reuse.source && (reuse.source->file().name != dataset ||
                          (&reuse.source->file().bytes != csv && reuse.source->file().bytes != *csv))) reuse = {};
     if (!reuse.source) counted.reset();
+    // Round PI: a filter taken off, or put back on, is answered from the log
+    // it was mined for before.
+    // A sample is drawn anew each time.
+    if (models_later && !params.filter.sampling) run.settings = mine_settings_key(request);
+    if (models_later && !mine_ahead && reuse.source && !minera::exact_filter_discovery_recording()) {
+      run.earlier = earlier_logs_of(replaced);
+      run.dataset = dataset;
+      run.ticket = ticket;
+      run.kept_id = kept_id;
+      run.keep_upload = keep_upload;
+      if (answer_from_earlier(response, run, reuse.source)) return;
+      // The filtered ones may have to make room below.
+      run.earlier = earlier_logs_of(replaced, true);
+    }
+    replaced.reset();
     // Whether the overview is answered first is known for sure once the log is
     // read: the options that rule it out are left out here.
     const bool overview_first = models_later && std::none_of(std::begin(kNativeSourceFields), std::end(kNativeSourceFields),
@@ -7880,6 +7921,15 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         prepare_active_event_source(request, *csv, dataset, params, &paired_csv_import_error, true, false,
                                     &reuse, &imported, before_copy));
     reuse = {};
+    if (!run.earlier.empty()) {
+      // The filtered logs too, unless they were let go to make room.
+      std::shared_ptr<const MinedSession> open;
+      {
+        std::lock_guard<std::mutex> lock(g_session_mutex);
+        open = ticket->previous;
+      }
+      if (open) run.earlier = earlier_logs_of(open);
+    }
     if (filtered) held_bytes += whole_log_beside(size_estimate, active_source->checked_log());
     // A canceled or superseded request stops between stages with the same
     // answer publish_active_mining gives; the stages themselves are unchanged.

@@ -46,7 +46,10 @@
  *  - a Range header is honoured on GET only; other methods ignore it;
  *  - default_socket_options never sets SO_REUSEPORT (SO_REUSEADDR on POSIX,
  *    SO_EXCLUSIVEADDRUSE on Windows), so a port already listening cannot be
- *    bound a second time.
+ *    bound a second time;
+ *  - a body of more than 1 MiB is read in pieces of 512 KiB, with room made
+ *    for it ahead: up to eight times what has arrived, never more than its
+ *    declared length (read_content_with_length, make_room_for_body).
  * Upstream fixed the chunked case in 0.20.1 (CVE-2025-46728).
  */
 
@@ -322,6 +325,7 @@ using socket_t = int;
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <random>
 #include <regex>
 #include <set>
@@ -4396,12 +4400,19 @@ inline bool read_headers(Stream &strm, Headers &headers) {
 inline bool read_content_with_length(Stream &strm, uint64_t len,
                                      Progress progress,
                                      ContentReceiverWithProgress out) {
-  char buf[CPPHTTPLIB_RECV_BUFSIZ];
+  // MINERA PATCH: a large body is read in larger pieces: an upload of 700 MB
+  // from a browser on this machine took three seconds 16 KiB at a time.
+  constexpr size_t kLargeBody = size_t(1) << 20, kLargePiece = size_t(1) << 19;
+  char small[CPPHTTPLIB_RECV_BUFSIZ];
+  std::unique_ptr<char[]> large;
+  if (len > kLargeBody) { large.reset(new (std::nothrow) char[kLargePiece]); }
+  char *const buf = large ? large.get() : small;
+  const size_t piece = large ? kLargePiece : CPPHTTPLIB_RECV_BUFSIZ;
 
   uint64_t r = 0;
   while (r < len) {
     auto read_len = static_cast<size_t>(len - r);
-    auto n = strm.read(buf, (std::min)(read_len, CPPHTTPLIB_RECV_BUFSIZ));
+    auto n = strm.read(buf, (std::min)(read_len, piece));
     if (n <= 0) { return false; }
 
     if (!out(buf, static_cast<size_t>(n), r, len)) { return false; }
@@ -6865,14 +6876,37 @@ Server::write_content_with_provider(Stream &strm, const Request &req,
   }
 }
 
+// MINERA PATCH: room for the rest of a large body at once instead of twice
+// the room each time, all of it copied over. The declared length is believed
+// only as far as eight times what has arrived.
+namespace detail {
+inline void make_room_for_body(std::string &body, size_t n,
+                               uint64_t declared_length) {
+  constexpr size_t kLargeBody = size_t(1) << 20;
+  if (body.size() < kLargeBody || body.size() + n <= body.capacity() ||
+      declared_length <= body.size() + n) {
+    return;
+  }
+  const auto room =
+      (std::min)(declared_length, static_cast<uint64_t>(body.size() + n) * 8);
+  if (room > body.max_size()) { return; }
+  try {
+    body.reserve(static_cast<size_t>(room));
+  } catch (const std::bad_alloc &) {} // it grows as it did
+}
+} // namespace detail
+
 inline bool Server::read_content(Stream &strm, Request &req, Response &res) {
   MultipartFormDataMap::iterator cur;
   auto file_count = 0;
+  const auto declared_length =
+      detail::get_header_value_u64(req.headers, "Content-Length", 0, 0);
   if (read_content_core(
           strm, req, res,
           // Regular
           [&](const char *buf, size_t n) {
             if (req.body.size() + n > req.body.max_size()) { return false; }
+            detail::make_room_for_body(req.body, n, declared_length);
             req.body.append(buf, n);
             return true;
           },
@@ -6887,6 +6921,7 @@ inline bool Server::read_content(Stream &strm, Request &req, Response &res) {
           [&](const char *buf, size_t n) {
             auto &content = cur->second.content;
             if (content.size() + n > content.max_size()) { return false; }
+            detail::make_room_for_body(content, n, declared_length);
             content.append(buf, n);
             return true;
           })) {

@@ -153,6 +153,8 @@ void answer_overview(const httplib::Request& request, httplib::Response& respons
   session->models_refused = models_refused(log);
   if (session->models_refused.empty()) session->models_refused = models_too_large(run, log);
   session->later_models = std::make_shared<const LaterModels>(LaterModels{run.params});
+  if (!run.settings.empty() && body.size() <= kMostKeptAnswerBytes)
+    session->kept_overview = std::make_shared<const KeptOverview>(KeptOverview{run.settings, body, overview.eventually_error});
   bind_answer_to_session(body, *session, run, overview.eventually_error, ",\"models_pending\":true");
   publish_active_mining(run.ticket, session);
   if (run.keep_upload) response.set_header("X-Minera-Kept-Upload", session->kept_upload_id);
@@ -214,18 +216,25 @@ std::function<bool()> models_cancel_hook(std::uint64_t source_id, std::function<
   };
 }
 
-// The models join the open log, which may have been given a model of the
-// user's own meanwhile (POST /api/check-model).
-void publish_models(MineRun& run, MinedSession& found, std::string body, httplib::Response& response) {
+// Writes a models' answer's last member: the source they belong to.
+void bind_models_to_session(std::string& body, const MinedSession& session) {
   const auto body_end = body.find_last_not_of(" \t\r\n");
   if (body_end == std::string::npos || body[body_end] != '}') throw std::logic_error("mining response is not a JSON object");
   body.replace(body_end, std::string::npos, ",\"source_id\":" +
-      minera::embedding_runtime::detail::escape_json(std::to_string(run.models_of->query_source_id)) + "}");
+      minera::embedding_runtime::detail::escape_json(std::to_string(session.query_source_id)) + "}");
+}
+
+// The models join the open log, which may have been given a model of the
+// user's own meanwhile (POST /api/check-model).
+void publish_models(MineRun& run, MinedSession& found, std::string body, httplib::Response& response) {
+  const auto kept = body.size() <= kMostKeptAnswerBytes ? std::make_shared<const std::string>(body) : nullptr;
+  bind_models_to_session(body, *run.models_of);
   std::shared_ptr<const MinedSession> open = run.models_of;
   std::vector<std::shared_ptr<const void>> garbage;
   for (;;) {
     auto next = std::make_shared<MinedSession>(*open);
     next->models_pending = false;
+    next->kept_models = kept;
     next->graph = found.graph;
     if (const auto imported = next->nets.find("imported"); imported != next->nets.end())
       for (const auto& activity : imported->second.activities()) next->graph.ensure_activity(activity);
@@ -272,6 +281,12 @@ void handle_mine_models(const httplib::Request& request, httplib::Response& resp
     if (!open->models_refused.empty()) {
       response.status = 413;
       response.set_content(error_json(open->models_refused), "application/json");
+      return;
+    }
+    if (open->kept_models) {
+      auto body = *open->kept_models;
+      bind_models_to_session(body, *open);
+      response.set_content(std::move(body), "application/json");
       return;
     }
     const auto disconnected = connection_cancel_hook(request);

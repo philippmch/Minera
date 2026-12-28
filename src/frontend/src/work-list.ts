@@ -13,6 +13,7 @@ import type { FlatCases } from "./flat-cases";
 import { timeLike } from "./log-clock";
 import { hours, wallClockMs, type SheetCell, type SheetColumn, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, SLICE_CASES, type Slices } from "./slices";
+import { orderOf } from "./sorted";
 import { middleOf } from "./timing-overview";
 import { firstStamp } from "./lean-cases";
 import type { Trace } from "./types";
@@ -52,21 +53,35 @@ export function* likeOnesSlices(table: Pick<FlatCases, "columns" | "amounts" | "
   }
   for (const { last, likely } of table.amounts?.columns ?? []) {
     if (likely === null) continue;
-    const known = Array.from({ length: size }, (_, at) => at).filter((at) => !Number.isNaN(last[cases[at]])).sort((a, b) => last[cases[a]] - last[cases[b]]);
+    // Round PI: by sorted.ts, and the outcomes by numbers from 0 on: a call for each two of a million numbers took 2 s after a filter of a big log.
+    const having = new Int32Array(size), held = new Float64Array(size);
+    let count = 0;
+    for (let at = 0; at < size; at++) { const value = last[cases[at]]; if (!Number.isNaN(value)) { having[count] = at; held[count++] = value; } }
     yield;
-    if (known.length < 2 * OF_KIND) continue;
-    const below = new Map<number, number>(), above = new Map(countsOf(known.map((at) => outcomes[at]))), rest = (size - known.length) * most(every) / size;
+    if (count < 2 * OF_KIND) continue;
+    const order = orderOf(held.subarray(0, count));
+    yield;
+    const amounts = new Float64Array(order.length), came = new Int32Array(order.length), codes = new Map<number, number>();
+    for (let place = 0; place < order.length; place++) {
+      const from = order[place], outcome = outcomes[having[from]];
+      let code = codes.get(outcome);
+      if (code === undefined) codes.set(outcome, code = codes.size);
+      amounts[place] = held[from]; came[place] = code;
+    }
+    yield;
+    const below = new Float64Array(codes.size), above = new Float64Array(codes.size), rest = (size - order.length) * most(every) / size;
+    for (const code of came) above[code]++;
     // Only the few outcomes most cases have decide which side says more.
-    const often = [...above].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([outcome]) => outcome), top = (counts: Counts) => often.reduce((high, outcome) => Math.max(high, counts.get(outcome) ?? 0), 0);
-    let cut = NaN;
-    yield* inChunks(known.length, (from, to) => { for (let place = from; place < to; place++) {
-      const at = known[place];
-      if (place >= OF_KIND && known.length - place >= OF_KIND && last[cases[at]] > last[cases[known[place - 1]]]) { const right = top(below) + top(above) + rest; if (right > best) { best = right; cut = last[cases[at]]; } }
-      below.set(outcomes[at], (below.get(outcomes[at]) ?? 0) + 1); above.set(outcomes[at], above.get(outcomes[at])! - 1);
+    const often = [...above.keys()].sort((a, b) => above[b] - above[a]).slice(0, 6), top = (counts: Float64Array) => { let high = 0; for (const code of often) if (counts[code] > high) high = counts[code]; return high; };
+    let cut = 0;
+    yield* inChunks(order.length, (from, to) => { for (let place = from; place < to; place++) {
+      if (place >= OF_KIND && order.length - place >= OF_KIND && amounts[place] > amounts[place - 1]) { const right = top(below) + top(above) + rest; if (right > best) { best = right; cut = place; } }
+      below[came[place]]++; above[came[place]]--;
     } });
-    if (Number.isNaN(cut)) continue;
-    const under = countsOf(known.filter((at) => last[cases[at]] < cut).map((at) => outcomes[at])), from = countsOf(known.filter((at) => last[cases[at]] >= cut).map((at) => outcomes[at]));
-    like = (index) => Number.isNaN(last[index]) ? every : last[index] >= cut ? from : under;
+    if (!cut) continue;
+    const named = [...codes.keys()], split = amounts[cut], counted = (part: Int32Array) => new Map([...countsOf(part)].map(([code, count]) => [named[code], count] as const));
+    const under = counted(came.subarray(0, cut)), from = counted(came.subarray(cut));
+    like = (index) => Number.isNaN(last[index]) ? every : last[index] >= split ? from : under;
   }
   return like;
 }

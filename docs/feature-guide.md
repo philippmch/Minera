@@ -1011,6 +1011,9 @@ header lists the patches. They do the following:
   value. On the client side, a response's Content-Length may be a list of
   one repeated value (`5, 5`), as an intermediary that merged duplicate
   fields leaves it.
+- A body of more than 1 MiB is read in pieces of 512 KiB, with room made for it
+  ahead: up to eight times what has arrived, never more than its declared
+  length.
 - Outgoing clients get a response-size cap. A response over the cap fails
   with its own error ("Response body exceeds the client's payload limit"), so
   the query, language-model, embedding and repository-history runtimes report

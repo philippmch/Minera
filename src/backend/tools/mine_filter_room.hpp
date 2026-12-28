@@ -88,6 +88,8 @@ std::uint64_t held_beside_import(const MinedSession& session) {
   return filtered_log_bytes(session.import_size ? *session.import_size : MineSizeEstimate{}, events, events - shared);
 }
 
+std::uint64_t earlier_logs_bytes(const MinedSession& session);  // earlier_logs.hpp
+
 std::uint64_t held_beside_open_log(const std::shared_ptr<ActiveMiningTicket>& ticket) {
   std::shared_ptr<const MinedSession> previous;
   std::uint64_t bytes = 0;
@@ -96,7 +98,7 @@ std::uint64_t held_beside_open_log(const std::shared_ptr<ActiveMiningTicket>& ti
     previous = ticket->previous;
     bytes = page_logs_bytes_locked();
   }
-  return bytes + (previous ? held_beside_import(*previous) : 0);
+  return bytes + (previous ? held_beside_import(*previous) + earlier_logs_bytes(*previous) : 0);
 }
 
 // Makes room for the `events` events a filter keeps, beside the whole log

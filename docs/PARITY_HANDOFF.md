@@ -17502,6 +17502,31 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PI, the hundred-thirty-third usability round: taking a filter off a big log shows the whole log again at once, and large files are on the screen sooner
+(big logs/speed/memory line, on LM-C263). C++ and frontend.
+
+| in Chrome, on 16 GB | before | now |
+|---|---|---|
+| Undo of a filter, 6.8 million parcel scans: the cases | 4.3 s | 0.4 s |
+| the same, all of "In short" | 4.7 | 0.7 |
+| Undo of a filter, 851,214 mailings: the cases | 1.2 | 0.2 |
+| "Keep only", 6.8 million scans (2.2 million kept): all of "In short" | 15.8 | 13.8 |
+| opening an XES log of 704 MB (700,001 events, 24 attributes): the cases | 10.9 | 8.7 to 9.2 |
+
+What changed:
+- **Earlier logs** (earlier_logs.hpp). Taking a filter off, or putting one on again, mined the upload once more, and the server worked out an overview it had answered a minute before (3.5 to 4 s of 6.8 million events, 0.03 to 0.05 s now). A log mined with `models_later` keeps its overview's answer and, once found, its models'; a log mined from the same upload keeps the ones it took the place of. A mine with the same fields is answered from them, under a new source_id. The whole log is always kept, as its events are there anyway; filtered ones, up to three, while together they hold less than a 32nd of the memory budget beside it. They count in what a filter finds held, and go first where it needs the room. A log a model of the user's own was checked on is not kept: that model does not come back. Nor is a random sample, drawn anew each time.
+- **Letters of a large file** (utf8-look.ts). Before an XES log was sent, the page read all of it to see that it is UTF-8, 2 s of 704 MB. The helper threads read the pieces now, and the page is told the first with letters beyond ASCII and the first that is no UTF-8.
+- **The upload** (upload-part.ts, httplib.h). Chrome sends a slice of a file faster than the file itself, and the server reads a large body in pieces of 512 KiB and makes room for it ahead (up to eight times what has arrived, never more than was declared): 704 MB arrive after 1.3 s instead of 2.8 with nothing else running, and the receiver's highest memory is a sixth lower.
+- **What comes next** (`likeOnesSlices`, work-list.ts) sorts amounts with sorted.ts: 2.7 s of a filtered log's "In short" is 1.0 s.
+
+Checked: filters of three logs, taken off and put on again, answer byte for byte as PH's server did (overview, cases, models and rows), and so does "In short" of 6.8 million events filtered and after the Undo. The fixture replay 2,673 unchanged. No header of the core library changed, so of the 947 tests the 235 that use the server or its HTTP library were built and run, all pass; vitest 15,558 of 15,558 on LM-C263. New tests: `minera_server_review_pi_tests`, `usability-pi.test.ts`.
+
+Lessons:
+- An `ActiveEventSource` that is used again is a copy: two are of one read where they hold the same checked log, not where their pointers are equal.
+- `Int32Array.from({ length }, …)` costs more than sorting the same numbers: a loop.
+
+Next round (PJ), biggest first: "In short" of a filtered big log still takes 8 s after the table, 4 of them on the page while the helper threads have nothing left to do (`restSlices` in report-findings.ts: periods side by side 1.1 s, what comes next 1.0; and the comparison with the cases left out, `useComparison`, 2.1 s). All of "In short" of 6.8 million events whole takes 17 s after the table. A step left out of a log near the limit is still a copy of most of its events (590 to 730 bytes each). Reading an XES log of 24 attributes: 3 s of the server's 4, flat profile. A user's own model checked on the whole log makes the next Undo as slow as it was. Mailings: how all cases end takes the place of who clicks twice as often. Waits inside a row ("queued_dttm" to "start_date"). A month's weather first in the delivery app's lines.
+
 Round PH, the hundred-thirty-second usability round: filters of big logs share the whole log's events, so keeping nearly all of millions of events is quick and fits
 (big logs/speed/memory line, on LM-C261). C++ and frontend.
 

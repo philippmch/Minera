@@ -121,6 +121,12 @@ export const eachPartBy = <Plan, Answer>(file: File, parts: Iterable<Blob> | Asy
     for await (const part of parts) if (await visit(part) === false) return;
   });
 
+/** Round PI: the same for a file whose pieces of `size` bytes the helpers find by their places; what no helper looked at is null. */
+export const eachPlaceBy = <Plan, Answer>(file: File, size: number, job: TableJob<Plan, Answer>, plan: Plan, take: (answer: Answer) => unknown): Promise<void> =>
+  answersOf(file, job, plan, false, (answer) => take((answer as { value: Answer }).value), undefined, async (visit) => {
+    for (let at = 0; at < file.size; at += size) if (await visit("") === false) return;
+  });
+
 /** The file as `job` writes each of its pieces; the header it writes is kept once (as fileRewrittenInPieces does). `tell`: the number told of each. */
 export async function fileRewrittenBy<Plan>(file: File, job: TableJob<Plan, string> | TableJob<Plan, Told>, plan: Plan, name = file.name, tell?: (told: number) => void): Promise<File> {
   const parts: Blob[] = [], texts: string[] = [];

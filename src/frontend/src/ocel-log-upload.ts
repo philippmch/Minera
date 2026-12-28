@@ -3,6 +3,8 @@
 // read under a name (kept_ocel.hpp), and the requests that follow name it. Where it no longer has it (it was restarted,
 // or read another log since) it answers 410, and the file goes up again.
 
+import { uploadPart } from "./upload-part";
+
 /** Smaller files are sent as they are: the backend reads them again faster than it could be asked. */
 const NAMED_FROM_BYTES = 2 ** 20;
 const KEPT_LOG_HEADER = "X-Minera-Kept-Log";
@@ -12,7 +14,7 @@ const logs = new WeakMap<FormData, { field: string; log: Blob }>();
 
 /** Adds an object-centric log to a request, for backendFetch to name instead where the backend holds it already. */
 export function appendOcelLog(form: FormData, log: Blob, name?: string, field = "log"): void {
-  if (name === undefined) form.append(field, log); else form.append(field, log, name);
+  if (name === undefined) form.append(field, log); else form.append(field, uploadPart(log), name);
   if (log.size >= NAMED_FROM_BYTES) logs.set(form, { field, log });
 }
 

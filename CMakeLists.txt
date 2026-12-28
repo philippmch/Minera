@@ -4625,6 +4625,15 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_lmc150_tests minera_server)
     add_test(NAME minera_server_review_lmc150_tests
              COMMAND minera_server_review_lmc150_tests $<TARGET_FILE:minera_server>)
+    # Round PI: an earlier filter, or the whole log, answered from what was kept.
+    add_executable(minera_server_review_pi_tests
+      src/backend/tests/test_server_review_pi.cpp)
+    target_include_directories(minera_server_review_pi_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_pi_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_pi_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_pi_tests minera_server)
+    add_test(NAME minera_server_review_pi_tests
+             COMMAND minera_server_review_pi_tests $<TARGET_FILE:minera_server>)
     add_executable(minera_server_review_pg_tests
       src/backend/tests/test_server_review_pg.cpp)
     target_include_directories(minera_server_review_pg_tests PRIVATE third_party)
