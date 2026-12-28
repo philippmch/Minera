@@ -82,9 +82,9 @@ function movedTo(names: readonly string[], rows: readonly string[][], at: number
 
 /**
  * Round LM-C240: a service desk's actions ("Outcome": "Private Note", "Email User", "Resolve") beside the status each left the ticket in
- * ("New Status"), which stays "In Progress" through several of them.
+ * ("New Status"; HaloITSM's "Status After"), which stays "In Progress" through several of them.
  */
-const LEFT_IN = /^(?:new|to|resulting|current)[ _-](?:status|state)$/, ACTED = /^(?:action[ _-]?)?(?:outcome|action|activity)(?:[ _-]?name)?$/;
+const LEFT_IN = /^(?:(?:new|to|resulting|current)[ _-](?:status|state)|(?:status|state)[ _-]after)$/, ACTED = /^(?:action[ _-]?)?(?:outcome|action|activity)(?:[ _-]?name)?$/;
 function outcomeBeside(names: readonly string[], rows: readonly string[][], at: number, caseIndex: number): string | undefined {
   if (!LEFT_IN.test(folded(names[at]).trim())) return undefined;
   const states = new Set(rows.map((row) => row[at] ?? "")).size, own = changes(rows, at, caseIndex);
@@ -139,12 +139,27 @@ function whatWasEntered(names: readonly string[], rows: readonly string[][], at:
   }).sort((a, b) => b.changed - a.changed).find(({ changed }) => changed > 2 * own)?.name;
 }
 
+/** Round LM-C247: what kind of task each was ("TASK_TYPE_NAME": "Session", "Command" of Informatica's runs) beside its name ("INSTANCE_NAME": "s_m_load_orders"). */
+const KIND_OF_TASK = /^(?:(?:task|step|activity|component|node|element|instance|operator|job)[ _-]?(?:type|kind)|(?:type|kind)[ _-]of[ _-](?:task|step|activity))(?:[ _-]?name)?$/, TASK_CALLED = /^(?:(?:task|step|activity|component|node|element|operator|job)(?:[ _-]?instance)?|instance)[ _-]?(?:name|label)$/;
+function calledBeside(names: readonly string[], rows: readonly string[][], at: number, caseIndex: number): string | undefined {
+  if (!KIND_OF_TASK.test(folded(names[at]).trim())) return undefined;
+  const kinds = new Set(rows.map((row) => (row[at] ?? "").trim())).size;
+  return names.find((name, index) => {
+    if (index === at || index === caseIndex || !TASK_CALLED.test(folded(name).trim())) return false;
+    const called = rows.map((row) => (row[index] ?? "").trim()), own = new Set(called);
+    return !own.has("") && own.size > kinds && own.size <= Math.max(3, rows.length * 0.3) && ![...own].every((value) => /^[\d.,\s-]+$/.test(value)) &&
+      new Set(rows.map((row, i) => `${called[i]}\n${(row[at] ?? "").trim()}`)).size === own.size && changes(rows, index, caseIndex) >= changes(rows, at, caseIndex);
+  });
+}
+
 /** The column that tells the steps better than `activity`, which is empty or says what was decided at them; undefined where `activity` will do. */
 export function stepBeside(names: readonly string[], rows: readonly string[][], activity: string | undefined, caseColumn: string | undefined): string | undefined {
   const at = activity === undefined ? -1 : names.indexOf(activity), caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
   if (at >= 0 && caseIndex >= 0 && rows.length >= 10 && !DECIDED.test(folded(activity!)) && rows.every((row) => VERDICT.test((row[at] ?? "").trim()))) return decidedAt(names, rows, at, caseIndex);
   const outcome = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? outcomeBeside(names, rows, at, caseIndex) : undefined;
   if (outcome) return outcome;
+  const called = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? calledBeside(names, rows, at, caseIndex) : undefined;
+  if (called) return called;
   const passed = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? passedThrough(names, rows, at, caseIndex) : undefined;
   if (passed) return passed;
   const ran = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? whatRan(names, rows, at, caseIndex) : undefined;

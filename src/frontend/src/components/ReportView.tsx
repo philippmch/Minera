@@ -114,7 +114,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   // The map with the steps that can be read on a page, or (asked for) as the Process map view shows it.
   const [viewMap, setViewMap] = useState(false);
   const fitted = useMemo(() => data.activities.length > 0 ? pageMap(data) : null, [data, fonts]);
-  const differs = layout !== null && fitted !== null && (fitted.layout.nodes.length !== layout.nodes.length || fitted.layout.edges.length !== layout.edges.length);
+  const differs = layout !== null && fitted !== null && (Boolean(layout.across) || fitted.layout.nodes.length !== layout.nodes.length || fitted.layout.edges.length !== layout.edges.length);
   const drawn = differs && viewMap ? layout : fitted?.layout ?? null, mapNote = differs && viewMap ? viewNote : fitted?.note ?? null;
   const map = useMemo(() => drawn && drawn.nodes.length > 0 ? mapPicture(drawn) : null, [drawn]);
   const { request, first, findings } = useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins: !small });

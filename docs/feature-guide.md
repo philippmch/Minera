@@ -518,14 +518,16 @@ An opened log shows the raw events first; the views are:
   figure behind it as an Excel workbook. The charts in the Word and PowerPoint
   files are Office's own: click one to change its colours, names or kind, or
   its figures with "Edit Data". In PowerPoint the process map is boxes and
-  arrows you can move, rename and delete; in Word it is a picture. It follows the
+  arrows you can move, rename and delete, and a long process goes on in further
+  lines on its slide; in Word it is a picture. It follows the
   filters and the working hours set. **Use your own Word or PowerPoint template** takes a .dotx, .docx,
   .potx or .pptx of yours: the report then has its styles or slide layouts,
   fonts, colours, logo, header and footer. The text and slides in the template,
   its macros and the address it is kept at are left out. The template stays in
   this browser and is used for every log until it is removed.
 - **Process map** — an interactive process map (pan, zoom, and a
-  minimum-frequency path filter) with a **frequency / performance** toggle that
+  minimum-frequency path filter), from top to bottom or, with **→**, from left
+  to right, where a long process goes on in further lines, with a **frequency / performance** toggle that
   relabels edges with mean waiting times (and shows median/mean case throughput)
   when the log is timed, in working hours on request (the Timing view's
   **Count working hours only** setting, shared by both views: each path's wait

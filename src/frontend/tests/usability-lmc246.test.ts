@@ -118,7 +118,8 @@ describe("round LM-C246: a map from left to right", () => {
     width();
     const { layout: map, note } = slideMap(data);
     expect(map.across).toBe(true); expect(map.nodes).toHaveLength(names.length); expect(note ?? "").not.toContain("Not on it");
-    expect(map.fit.w).toBeGreaterThan(2 * map.fit.h);
+    // Round LM-C247: in two lines, which fill the slide.
+    expect(map.folded).toBe(true); expect(map.fit.w).toBeGreaterThan(1.5 * map.fit.h);
   });
   it("ties its arrows to the sides of the boxes", () => {
     width();

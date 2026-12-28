@@ -5,7 +5,7 @@
 // new log, a re-mine, or the display fonts arriving) gets a new ModelLayouts,
 // which drops every layout of the previous one.
 
-import { computeLayout, GAP_Y, type GraphLayout } from "./layout";
+import { ACROSS_GAP, computeLayout, GAP_Y, type Fold, type GraphLayout } from "./layout";
 import { activitiesAtDetail, withPaths } from "./process-map-detail";
 import { computePetriLayout, type PetriLayout } from "./petri-layout";
 import { computeTreeLayout, type TreeLayout } from "./tree-layout";
@@ -18,8 +18,9 @@ export interface ModelLayouts {
   /**
    * The directly-follows process map: every path, or only the paths in `shown` (edgeKey keys, see process-map-detail;
    * pass none for all), of the map with the most frequent `activities` percent of the activities (activitiesAtDetail).
+   * Round LM-C247: `across`: from left to right, in a map this wide (map-direction.ts).
    */
-  processMap(shown?: ReadonlySet<string>, activities?: number): GraphLayout;
+  processMap(shown?: ReadonlySet<string>, activities?: number, across?: number | null): GraphLayout;
   /** Whether the analysis carries a process tree (without laying it out). */
   hasTree(): boolean;
   /** The inductive miner's process tree, or null when the analysis has none. */
@@ -32,7 +33,7 @@ export interface ModelLayouts {
 
 /** The layout functions; tests pass counting stand-ins. */
 export interface LayoutBuilders {
-  processMap: (data: MineraExport, hidden?: ReadonlySet<number>) => GraphLayout;
+  processMap: (data: MineraExport, hidden?: ReadonlySet<number>, across?: number | null) => GraphLayout;
   tree: (root: NonNullable<MineraExport["process_tree"]>, data: MineraExport) => TreeLayout;
   net: (net: PetriNetModel, data: MineraExport) => PetriLayout;
 }
@@ -56,7 +57,23 @@ export function mapInRoom(data: MineraExport, hidden?: ReadonlySet<number>, room
   return gap > CLOSE_GAP ? build(data, hidden, gap) : close;
 }
 
-const BUILDERS: LayoutBuilders = { processMap: (data, hidden) => mapInRoom(data, hidden), tree: computeTreeLayout, net: computePetriLayout };
+/** Into how many lines a map from left to right is folded on the screen, and how many paths may lead from one to the next. */
+const SCREEN_FOLD: Omit<Fold, "wider"> = { lines: 5, bundle: 8 };
+/** The scale up to which a map in several lines opens whole: a little smaller than others, as its lines are followed from one end to the other. */
+export const FOLDED_WHOLE = 1.55;
+/**
+ * Round LM-C247: the map in the direction asked for: from top to bottom, or from left to right in a map `across` px wide. One too long
+ * to open whole goes on in further lines where it does then; else it opens on its start, to be dragged along.
+ */
+export function mapInDirection(data: MineraExport, hidden: ReadonlySet<number> | undefined, across: number | null, height = mapRoom()): GraphLayout {
+  if (across === null) return mapInRoom(data, hidden);
+  const width = across * OPENS_WHOLE, fits = ({ fit }: GraphLayout, larger = 1) => fit.w <= width * larger && fit.h <= height * larger, straight = computeLayout(data, hidden, ACROSS_GAP, true);
+  if (fits(straight) || !Number.isFinite(height)) return straight;
+  const folded = computeLayout(data, hidden, ACROSS_GAP, { ...SCREEN_FOLD, wider: width / height });
+  return folded.folded && fits(folded, FOLDED_WHOLE / OPENS_WHOLE) ? folded : straight;
+}
+
+const BUILDERS: LayoutBuilders = { processMap: (data, hidden, across = null) => mapInDirection(data, hidden, across), tree: computeTreeLayout, net: computePetriLayout };
 
 function netModel(data: MineraExport, net: ModelNet): PetriNetModel | null {
   switch (net) {
@@ -74,13 +91,13 @@ export function modelLayouts(data: MineraExport, builders: LayoutBuilders = BUIL
   let tree: TreeLayout | null | undefined;
   const nets = new Map<ModelNet, PetriLayout | null>();
   return {
-    processMap: (shown, activities = 100) => {
-      if (!shown && activities >= 100) return (processMap ??= builders.processMap(data));
-      const key = `${activities}|${shown ? [...shown].sort().join(" ") : "*"}`;
+    processMap: (shown, activities = 100, across = null) => {
+      if (!shown && activities >= 100 && across === null) return (processMap ??= builders.processMap(data));
+      const key = `${across ?? "down"}|${activities}|${shown ? [...shown].sort().join(" ") : "*"}`;
       let layout = partial.get(key);
       if (!layout) {
         const projected = activitiesAtDetail(data, activities);
-        layout = builders.processMap(shown ? withPaths(projected.data, shown) : projected.data, projected.hidden);
+        layout = builders.processMap(shown ? withPaths(projected.data, shown) : projected.data, projected.hidden, across);
         if (partial.size >= 8) partial.delete(partial.keys().next().value as string);
         partial.set(key, layout);
       }

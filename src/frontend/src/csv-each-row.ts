@@ -119,7 +119,7 @@ export function rowsWithDates(names: readonly string[], rows: readonly (readonly
 /** Round OU: from where to where a cab, a hired bike or car went, or how long something was lent. */
 const RIDE = [
   [/pick[ -]?up/, /drop[ -]?off/], [/(?:trip|ride|rental|journey|hire)[ -]?(?:start|begin)|(?:start|begin)[a-z]*[ -](?:trip|ride|rental|journey|hire)/, /(?:trip|ride|rental|journey|hire)[ -]?(?:end|stop|finish)|(?:end|stop|finish)[a-z]*[ -](?:trip|ride|rental|journey|hire)/],
-  [/check(?:ed)?[ -]?out|borrowed|issued?|lent|loaned/, /return(?:ed)?|check(?:ed)?[ -]?in/],
+  [/check(?:ed)?[ -]?out|borrowed|issued?|lent|loan(?:ed)?(?![a-z])/, /return(?:ed)?|check(?:ed)?[ -]?in/],
 ] as const;
 /** What several rows of one ride would have in common: not where it went, by whose cab or at which rate. */
 const OF_ONE = /order|book|reserv|trip|ride|rental|loan|transaction|ticket|request|case|contract|auftrag|buchung|fahrt/;

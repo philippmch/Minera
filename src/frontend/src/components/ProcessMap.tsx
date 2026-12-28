@@ -3,8 +3,9 @@ import { NodeName } from "./NodeName";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { StepRenameAction } from "./StepRenameFields";
 import { type GraphLayout, type ViewBox, edgeKey } from "../layout";
-import { outOfView, outOfViewWords, panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
+import { outOfView, outOfViewWords, panViewBox, readableViewBox, readableViewBoxAt, zoomViewBoxAt } from "../graph-viewport";
 import { type DurationStats, formatDuration, numberFormat, START, END } from "../types";
+import { FOLDED_WHOLE } from "../model-layouts";
 import { edgeHeat, HEAT_LABELS } from "../process-map-heat";
 import { placeMapLabels } from "../edge-labels";
 import { type ActivityDetails, type PathDetails, waitBound } from "../map-details";
@@ -206,6 +207,8 @@ interface ProcessMapProps {
   working?: MapWorking;
   /** Round LM-C95: the view by what the cases are worth; absent for a log without amounts. */
   amount?: MapAmount;
+  /** Round LM-C247: the map can be turned: asked for from left to right (`layout.across` says how it lies), or from top to bottom. Told the width of the map as well. */
+  onTurn?: (across: boolean, width: number) => void;
   /** Told when the view switches between frequency, performance and amounts. */
   onModeChange?: (mode: MapMode) => void;
   /** Round LM-C52: a person's or group's work lit on the map: what it stands for, and their events of each lit step. */
@@ -232,6 +235,7 @@ export function ProcessMap({
   working,
   amount,
   onModeChange,
+  onTurn,
   controls,
   aside,
   thing = "an activity",
@@ -300,8 +304,13 @@ export function ProcessMap({
     // Centre on the activities, not on the loop arcs that widen the fit to the right.
     const boxes = [...layout.nodes, ...layout.terminals];
     const centerX = boxes.length ? (Math.min(...boxes.map((box) => box.x - box.w / 2)) + Math.max(...boxes.map((box) => box.x + box.w / 2))) / 2 : undefined;
-    setView(svg ? readableViewBox(layout.fit, svg.getBoundingClientRect(), centerX) : layout.fit);
+    // Round LM-C247: from left to right it opens on its left end.
+    const begin = layout.terminals.find((box) => box.id === START)?.y ?? layout.fit.y + layout.fit.h / 2;
+    setView(!svg ? layout.fit : layout.across ? readableViewBoxAt(layout.fit, svg.getBoundingClientRect(), begin, layout.folded ? FOLDED_WHOLE : undefined) : readableViewBox(layout.fit, svg.getBoundingClientRect(), centerX));
   }, [layout]);
+
+  // A map that begins from left to right (as it was left the last time) learns here how wide it is.
+  useLayoutEffect(() => { if (layout.across && svgRef.current?.clientWidth) onTurn?.(true, svgRef.current.clientWidth); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // React registers wheel listeners as passive, so zooming needs a manual
   // non-passive listener to be able to preventDefault page scrolling.
@@ -472,6 +481,8 @@ export function ProcessMap({
             />
             <span className="threshold-value">{threshold}</span>
           </label>}
+          {onTurn && <div className="map-mode" role="group" aria-label="Direction of the map">{([[false, "↓", "From top to bottom"], [true, "→", "From left to right"]] as const).map(([across, sign, words]) =>
+            <button key={sign} type="button" className={across === Boolean(layout.across) ? "mode-btn active" : "mode-btn"} aria-pressed={across === Boolean(layout.across)} aria-label={words} title={words} onClick={() => onTurn(across, svgRef.current?.clientWidth ?? 0)}>{sign}</button>)}</div>}
           <button className="btn-ghost" onClick={() => setView(layout.fit)}>
             Fit
           </button>

@@ -3,7 +3,8 @@
 // turn back.
 import { useMemo, useState, type ReactNode } from "react";
 import type { CaseCondition } from "../case-conditions";
-import { mapInRoom } from "../model-layouts";
+import { setMapAcross, useMapAcross } from "../map-direction";
+import { mapInDirection } from "../model-layouts";
 import { dataClock } from "../log-clock";
 import { waitBound } from "../map-details";
 import { loadedTraces, useTraces } from "../mine-traces";
@@ -61,7 +62,7 @@ export function PhaseMap({ data, logEnd, controls, onPhases, onCondition, onFilt
   const selection = useMemo(() => stays && picked !== null ? variantHighlight([...stays.ways[picked].phases]) : null, [stays, picked]);
   const percent = detail ?? (graph ? defaultPathDetail(graph) : 100), paths = useMemo(() => graph && pathsAtDetail(graph, percent, selection?.edges), [graph, percent, selection]);
   const unused = useMemo(() => new Set(graph?.activities.flatMap(({ count: visits }, phase) => visits ? [] : [phase])), [graph]);
-  const layout = useMemo(() => graph && paths && mapInRoom(withPaths(graph, paths.shown), unused), [graph, paths, unused]);
+  const across = useMapAcross(), layout = useMemo(() => graph && paths && mapInDirection(withPaths(graph, paths.shown), unused, across), [graph, paths, unused, across]);
   const button = <PhasesButton phases={phases} cases={logCases} traces={traces} columns={columns} onChange={onPhases} />;
 
   if (!stays || !graph || !layout || !paths) return <section className="panel map-panel reveal"><div className="panel-head"><h2>Process map</h2><div className="map-controls">{controls}</div></div>
@@ -78,7 +79,7 @@ export function PhaseMap({ data, logEnd, controls, onPhases, onCondition, onFilt
   const wayName = (own: readonly number[]) => own.map((phase) => phases[phase].name).join(" → ");
   const card = (at: Picked, close: () => void) => <PhaseCard at={at} close={close} stays={stays} phases={phases} total={total} duration={duration} dayHours={schedule?.dayHours} text={working.text} daysOff={working.daysOff} busy={busy} onCondition={onCondition} onKeep={onFilterCases && keepIds} />;
   return <>
-    <ProcessMap layout={layout} threshold={1} maxEdgeCount={1} onThresholdChange={() => {}} paths={{ percent, shown: paths.shown.size, total: paths.total, onChange: setDetail }} selection={selection}
+    <ProcessMap layout={layout} onTurn={setMapAcross} threshold={1} maxEdgeCount={1} onThresholdChange={() => {}} paths={{ percent, shown: paths.shown.size, total: paths.total, onChange: setDetail }} selection={selection}
       controls={controls} thing="a phase" figures={new Map(graph.activities.map(({ figure }, phase) => [phase, { text: figure!, color: phaseColor(phase) }]))} card={card}
       aside={<div className="map-working phase-map-line"><WorkingHoursControl working={working} setWorking={setWorking} schedule={schedule} clock={clock} />
         <span className="map-stat">Cases, and how long they typically are in the phase, all their times there together.{stays.none > 0 && ` ${cases(stays.none)} without a step of any phase ${stays.none === 1 ? "is" : "are"} left out.`}</span>{button}</div>} />

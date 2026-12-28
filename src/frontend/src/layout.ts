@@ -53,6 +53,8 @@ export interface GraphLayout {
   showLabels: boolean;
   /** Round LM-C246: laid out from left to right instead of from top to bottom. */
   across?: boolean;
+  /** Round LM-C247: it goes on in further lines below the first, as a text does. */
+  folded?: boolean;
 }
 
 interface Box {
@@ -177,28 +179,49 @@ function selfLoopGeometry(box: Box): { p0: Point; p1: Point; p2: Point; p3: Poin
 
 type Segment = { kind: "C"; a: Point; c1: Point; c2: Point; b: Point } | { kind: "L"; a: Point; b: Point };
 
+/** Round LM-C247: how a path gets from the end of a folded map's first line to the start of its second: out to `low`, along `gutter` between the lines, and in from `high`. */
+interface Lane { low: number; gutter: number; high: number }
+
+/** How round its turns are. */
+const TURN = 8;
+function laneSegments(a: Point, b: Point, { low, gutter, high }: Lane): Segment[] {
+  const turns: Point[] = [a, { x: a.x, y: low }, { x: gutter, y: low }, { x: gutter, y: high }, { x: b.x, y: high }, b], segments: Segment[] = [];
+  const toward = (from: Point, to: Point, far: number): Point => { const long = Math.hypot(to.x - from.x, to.y - from.y) || 1; return { x: from.x + (to.x - from.x) * far / long, y: from.y + (to.y - from.y) * far / long }; };
+  const round = (at: number) => at === 0 || at === turns.length - 1 ? 0 : Math.min(TURN, ...[at - 1, at + 1].map((next) => Math.hypot(turns[next].x - turns[at].x, turns[next].y - turns[at].y) / 2));
+  for (let at = 1; at < turns.length; at += 1) {
+    const from = toward(turns[at - 1], turns[at], round(at - 1)), to = toward(turns[at], turns[at - 1], round(at)), end = at === 1 || at === turns.length - 1;
+    // The arrowhead follows the last curve of a path, so its straight ends are curves too.
+    segments.push(end ? { kind: "C", a: from, c1: toward(from, to, 1), c2: toward(to, from, 1), b: to } : { kind: "L", a: from, b: to });
+    if (at < turns.length - 1) { const out = toward(turns[at], turns[at + 1], round(at)); segments.push({ kind: "C", a: to, c1: turns[at], c2: turns[at], b: out }); }
+  }
+  return segments;
+}
+
 /**
  * A path drawn downwards from the bottom of its upper end (x1, y1) to the top of its lower end (x2, y2): a curve into
  * the top of each waypoint between, straight down through it, and a curve into the lower end. A path back to an
  * earlier activity (rework) runs the same way upwards, so its arrow enters the bottom of its target: loops take the
  * gaps beside the boxes like every other path instead of sweeping round the whole map.
  */
-function routedGeometry(edge: WorkEdge, chain: readonly number[], boxes: Map<number, Box>): { segments: Segment[]; label: Point } {
-  const curve = (a: Point, b: Point): Segment => {
+function routedGeometry(edge: WorkEdge, chain: readonly number[], boxes: Map<number, Box>, lanes: readonly Lane[] = []): { segments: Segment[]; label: Point } {
+  const curve = (a: Point, b: Point): Segment[] => {
+    const lane = lanes.find(({ gutter }) => a.x < gutter && b.x > gutter);
+    if (lane) return laneSegments(a, b, lane);
     const stretch = Math.min(52, Math.abs(b.y - a.y) * 0.45);
-    return { kind: "C", a, c1: { x: a.x, y: a.y + stretch }, c2: { x: b.x, y: b.y - stretch }, b };
+    return [{ kind: "C", a, c1: { x: a.x, y: a.y + stretch }, c2: { x: b.x, y: b.y - stretch }, b }];
   };
   const segments: Segment[] = [];
   let at: Point = { x: edge.x1!, y: edge.y1! };
   for (const id of chain) {
     const box = boxes.get(id)!;
     const top = { x: box.x, y: box.y - box.h / 2 }, bottom = { x: box.x, y: box.y + box.h / 2 };
-    segments.push(curve(at, top), { kind: "L", a: top, b: bottom });
+    segments.push(...curve(at, top), { kind: "L", a: top, b: bottom });
     at = bottom;
   }
-  segments.push(curve(at, { x: edge.x2!, y: edge.y2! }));
+  segments.push(...curve(at, { x: edge.x2!, y: edge.y2! }));
   let label: Point;
-  if (chain.length > 0) {
+  if (lanes.length) label = { x: lanes[0].gutter + 7, y: (lanes[0].low + lanes[0].high) / 2 };
+  else if (chain.length > 0) {
     const middle = boxes.get(chain[Math.floor(chain.length / 2)])!;
     label = { x: middle.x + 7, y: middle.y };
   } else {
@@ -353,8 +376,83 @@ function loopBelow({ x, y, h }: Box): { segments: Segment[]; label: Point } {
   return { segments: [{ kind: "C", a: { x: x + 14, y: low }, c1: { x: x + 28, y: low + 28 }, c2: { x: x - 28, y: low + 28 }, b: { x: x - 14, y: low } }], label: { x: x + 20, y: low + 13 } };
 }
 
-/** `hidden` activities are left off the map (the Process map's activity slider; their paths are already gone); `gapY` px lie between two rows. Round LM-C246: `across`: from left to right, for a slide. */
-export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, gapY = GAP_Y, across = false): GraphLayout {
+/** What a map is folded for: how much wider than high its room is, into how many lines at most, and how many paths may go from one line to the next: a bundle of them is harder to follow than small type is to read. */
+export interface Fold { wider: number; lines: number; bundle: number }
+/** A slide's. */
+export const SLIDE_FOLD: Fold = { wider: 2.1, lines: 3, bundle: 5 };
+/** A map of fewer rows is not folded, nor one of more. */
+const FOLD_ROWS = 6, FOLD_MOST_ROWS = 60;
+/** How much each path from one line to the next, each line, and one that ends early, speaks against folding there. */
+const FOLD_CROSSED = 0.03, FOLD_LINE = 0.08, FOLD_SHORT = 0.4;
+/** Every line is as long as this share of the longest at least. */
+const FOLD_SHORTEST = 0.4;
+/** Between a line's end and the first path that goes round it, and what a step's own loop takes. */
+const FOLD_ROOM = 20, FOLD_LOOP = 24;
+
+/**
+ * Round LM-C247: the rows from a third or the middle on go beside the others (below them, once the map is turned), and the paths
+ * between two lines round their ends. `boxes` are moved in place; the paths' lanes are asked for once their ends are known. A process
+ * of twelve steps from left to right took a slide's whole width in type of 7 points, and left its lower half empty.
+ */
+function foldRows(layers: readonly (readonly number[])[], boxes: Map<number, Box>, edges: readonly WorkEdge[], stops: (edge: WorkEdge) => readonly number[], layer: ReadonlyMap<number, number>, beside: number, { wider, lines, bundle }: Fold): (() => Map<WorkEdge, Lane[]>) | null {
+  const count = layers.length;
+  if (count < FOLD_ROWS || count > FOLD_MOST_ROWS) return null;
+  const rows = layers.map((row) => { const own = row.map((id) => boxes.get(id)!); return { left: Math.min(...own.map(({ x, w }) => x - w / 2)), right: Math.max(...own.map(({ x, w }) => x + w / 2)), top: Math.min(...own.map(({ y, h }) => y - h / 2)), bottom: Math.max(...own.map(({ y, h }) => y + h / 2)) }; });
+  const extent = (from: number, to: number) => {
+    const all = { left: Infinity, right: -Infinity, top: rows[from].top, bottom: rows[to - 1].bottom };
+    for (let at = from; at < to; at += 1) { all.left = Math.min(all.left, rows[at].left); all.right = Math.max(all.right, rows[at].right); }
+    return all;
+  };
+  /** The paths from a row above `at` to it or one below it. */
+  const crossing: WorkEdge[][] = rows.map(() => []);
+  for (const edge of edges) if (edge.source !== edge.target) { const own = stops(edge); for (let at = layer.get(own[0])! + 1; at <= layer.get(own[own.length - 1])!; at += 1) crossing[at].push(edge); }
+  const room = (at: number) => FOLD_ROOM + Math.max(0, crossing[at].length - 1) * beside;
+  let best: { cuts: number[]; cost: number } | null = null;
+  const weigh = (cuts: number[]) => {
+    if (crossing[cuts[cuts.length - 1]].length > bundle) return;
+    let long = 0, short = Infinity, last = 0, high = 0, crossed = 0;
+    for (let line = 0; line <= cuts.length; line += 1) {
+      const from = cuts[line - 1] ?? 0, to = cuts[line] ?? count, own = extent(from, to), length = own.bottom - own.top + (from ? room(from) : 0) + (to < count ? room(to) : 0);
+      long = Math.max(long, length);
+      if (to < count) short = Math.min(short, length); else last = length;
+      high += own.right - own.left + (from ? room(from) + FOLD_ROOM : 0);
+      if (from) crossed += crossing[from].length;
+    }
+    const cost = Math.max(long / wider, high) * (1 + FOLD_CROSSED * crossed + FOLD_LINE * cuts.length + FOLD_SHORT * (1 - short / long));
+    if (Math.min(short, last) >= FOLD_SHORTEST * long && (!best || cost < best.cost)) best = { cuts, cost };
+    // Each line holds two rows at least.
+    if (cuts.length < lines - 1) for (let next = (cuts[cuts.length - 1] ?? 0) + 2; next <= count - 2; next += 1) weigh([...cuts, next]);
+  };
+  for (let first = 2; first <= count - 2; first += 1) weigh([first]);
+  if (!best) return null;
+  const { cuts } = best as { cuts: number[] }, line = (id: number) => cuts.filter((at) => layer.get(id)! >= at).length;
+  const looped = new Set(edges.flatMap(({ source, target }) => source === target ? [line(source)] : [])), top = rows[0].top;
+  /** Where the lines lie: the right end of each and its last row's bottom. */
+  let { right } = extent(0, cuts[0]);
+  const bends = cuts.map((at, i) => {
+    const before = extent(cuts[i - 1] ?? 0, at), own = extent(at, cuts[i + 1] ?? count), gutter = right + (looped.has(i) ? FOLD_LOOP : 0) + FOLD_ROOM, bottom = before.bottom + (i ? top + room(cuts[i - 1]) - before.top : 0);
+    const dx = gutter + room(at) - own.left, dy = top + room(at) - own.top;
+    for (const id of layers.slice(at, cuts[i + 1] ?? count).flat()) { const box = boxes.get(id)!; boxes.set(id, { ...box, x: box.x + dx, y: box.y + dy }); }
+    right = own.right + dx;
+    return { at, gutter, bottom };
+  });
+  return () => {
+    const lanes = new Map<WorkEdge, Lane[]>();
+    for (const { at, gutter, bottom } of bends) {
+      // The last out of a line is the first into the next, as the lines of a bend lie.
+      const sides = crossing[at].map((edge) => {
+        const own = stops(edge), into = own.findIndex((id) => layer.get(id)! >= at);
+        return { edge, out: into === 1 ? edge.x1! : boxes.get(own[into - 1])!.x, into: into === own.length - 1 ? edge.x2! : boxes.get(own[into])!.x };
+      }).sort((a, b) => b.out - a.out || b.into - a.into);
+      sides.forEach(({ edge }, i) => { const own = lanes.get(edge) ?? []; own.push({ low: bottom + FOLD_ROOM + i * beside, gutter: gutter + i * beside, high: top + i * beside }); lanes.set(edge, own); });
+    }
+    return lanes;
+  };
+}
+
+/** `hidden` activities are left off the map (the Process map's activity slider; their paths are already gone); `gapY` px lie between two rows. Round LM-C246: `across`: from left to right, for a slide; round LM-C247: a `Fold`: in several lines below each other. */
+export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, gapY = GAP_Y, way: boolean | Fold = false): GraphLayout {
+  const across = Boolean(way);
   // From left to right it is laid out downwards with its boxes on their sides, and turned at the end.
   const upright = activityBoxes(data, across), boxOf = across ? (id: number) => { const { w, h, lines } = upright(id); return { w: h, h: w, lines }; } : upright;
   const ids = [START, ...data.activities.map((_, id) => id).filter((id) => !hidden?.has(id)), END];
@@ -547,6 +645,9 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, 
     y += rowH + gapY;
   }
 
+  const stops = (edge: WorkEdge) => [upper(edge), ...(via.get(edge) ?? []), lower(edge)];
+  const fold = typeof way === "object" ? foldRows(layers, boxes, edges, stops, layer, beside, way) : null;
+
   // Fan edge attach points across node tops/bottoms so paths don't overlap.
   const outBy = new Map<number, WorkEdge[]>(ids.map((id) => [id, []]));
   const inBy = new Map<number, WorkEdge[]>(ids.map((id) => [id, []]));
@@ -576,7 +677,7 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, 
     });
   }
 
-  const routed = new Map(boxes);
+  const routed = new Map(boxes), lanes = fold?.();
   if (across) for (const [id, box] of boxes) boxes.set(id, turnedBox(box));
 
   // Bounds (self-loops reach 28 px past their box, inside the padding).
@@ -587,6 +688,8 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, 
     minY = Math.min(minY, box.y - box.h / 2);
     maxY = Math.max(maxY, box.y + box.h / 2);
   }
+  // The paths that go round the lines' ends (turned already).
+  for (const { low, gutter, high } of [...lanes?.values() ?? []].flat()) { minX = Math.min(minX, high); maxX = Math.max(maxX, low); minY = Math.min(minY, gutter); maxY = Math.max(maxY, gutter); }
   const pad = 60;
   const fit: ViewBox = {
     x: minX - pad,
@@ -614,7 +717,7 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, 
       segments = [{ kind: "C", a: loop.p0, c1: loop.p1, c2: loop.p2, b: loop.p3 }];
       label = loop.label;
     } else {
-      ({ segments, label } = routedGeometry(edge, via.get(edge) ?? [], routed));
+      ({ segments, label } = routedGeometry(edge, via.get(edge) ?? [], routed, lanes?.get(edge)));
       if (across) { segments = segments.map(turnedSegment); label = { x: label.y - 9, y: label.x - 18 }; }
     }
     const last = segments[segments.length - 1] as Extract<Segment, { kind: "C" }>;
@@ -656,5 +759,5 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>, 
     { id: END, label: "END", ...boxes.get(END)! },
   ];
 
-  return { nodes, terminals, edges: edgeLayouts, fit, showLabels: edges.length <= MOST_LABELLED, ...(across ? { across } : {}) };
+  return { nodes, terminals, edges: edgeLayouts, fit, showLabels: edges.length <= MOST_LABELLED, ...(across ? { across } : {}), ...(fold ? { folded: true } : {}) };
 }

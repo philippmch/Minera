@@ -97,6 +97,7 @@ import {
   type UntimedRows,
 } from "./types";
 import { modelLayouts } from "./model-layouts";
+import { setMapAcross, useMapAcross } from "./map-direction";
 import { useModels } from "./pending-models";
 import ModelsPending from "./components/ModelsPending";
 import { KeepCommonStepsContext } from "./components/CommonStepsOffer";
@@ -1777,6 +1778,7 @@ export default function App() {
   // against the real text metrics.
   // Round NC: a big log opens before its models; what shows them waits for them.
   const models = useModels(data, sourceAvailable && !mining, modelsAfter);
+  const mapAcross = useMapAcross();
   const layouts = useMemo(
     () => (data ? modelLayouts(data) : null),
     [data, fontsReady],
@@ -2780,7 +2782,7 @@ export default function App() {
       {shownTab === "report" && (
         <main className="layout-log">
           {/* Round LM-C65: the map as the Process map view draws it now. */}
-          <ReportView key={cacheGeneration.current} data={data} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail)}
+          <ReportView key={cacheGeneration.current} data={data} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
             viewNote={reportMapNote(mapPaths, mapActivities, data.activities)} fonts={fontsReady} filters={filterWords} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
             logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} onShowTables={() => selectView("tables")} />
         </main>
@@ -2850,7 +2852,8 @@ export default function App() {
           {mapOf === "phases" ? <PhaseMap key={cacheGeneration.current} data={data} logEnd={source?.nearSpan?.[1] ?? source?.span?.[1] ?? null} controls={<MapOfSwitch of={mapOf} onChange={setMapOf} />} onPhases={changePhases}
             onCondition={source ? addCondition : undefined} onFilterCases={source ? filterCases : undefined} busy={mining} /> : <><ProcessMap
             controls={logPhases.length > 0 || data.activities.length > FEWEST_STEPS ? <MapOfSwitch of={mapOf} onChange={setMapOf} /> : undefined}
-            layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail)}
+            layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
+            onTurn={setMapAcross}
             threshold={1}
             maxEdgeCount={maxEdgeCount(data)}
             onThresholdChange={() => {}}

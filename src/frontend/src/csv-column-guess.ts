@@ -1240,6 +1240,10 @@ export function doerBeside(names: readonly string[], rows: readonly string[][], 
   // Round LM-C239: a result entered on "Tested On" is by whoever is named under "Tested By", not by whom the test was given to.
   const when = /^(?!(?:sys[ _])?(?:updated|modified|changed|edited|created))(\w+ed)[ _-]?(?:on|at|date|time)$/.exec(folded(roles.timestampColumn ?? "").trim())?.[1], did = !when || who < 0 || !GIVEN_TO.test(folded(resourceColumn!).trim()) ? -1 : names.findIndex(name => new RegExp(`^${when}[ _-]?by$`).test(folded(name).trim()));
   if (did >= 0 && !Object.values(roles).includes(names[did]) && rows.filter(row => (row[did] ?? "").trim()).length >= rows.length * 0.5) return names[did];
+  // Round LM-C247: whoever wrote each entry of a task's history ("Updated By", another one from entry to entry), not whom the task is given to. Beside "Updated On" it is only who touched a record last.
+  const entered = /^(?:(?:entry|event)[ _-]?)?(?:date|time|timestamp|when)(?:[ _-]?time)?$/.test(folded(roles.timestampColumn ?? "").trim());
+  const wrote = who < 0 || caseIndex < 0 || !entered || !GIVEN_TO.test(folded(resourceColumn!).trim()) ? -1 : names.findIndex(name => /^(?:updated|changed|modified|edited)[ _-]?by$/.test(folded(name).trim()));
+  if (wrote >= 0 && !Object.values(roles).includes(names[wrote]) && !caseLevelDate(rows, caseIndex, wrote) && rows.filter(row => (row[wrote] ?? "").trim()).length >= rows.length * 0.9) return names[wrote];
   // Round LM-C138: the "Resource" of a workshop's plan is a bench or a machine, and who works at it the "Operator" beside it.
   if (who >= 0 && /^resource$/.test(folded(resourceColumn!).trim())) {
     const texts = (index: number) => rows.map(row => (row[index] ?? "").trim()).filter(Boolean), hand = names.findIndex(name => /^(?:operator|worker|employee|technician)(?:[ _]?name)?$/.test(folded(name).trim()));
