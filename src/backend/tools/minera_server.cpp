@@ -84,6 +84,8 @@
 #define CPPHTTPLIB_HEADER_READ_TIMEOUT_SECOND 10
 #define CPPHTTPLIB_BODY_READ_TIMEOUT_SECOND 120
 #define CPPHTTPLIB_BODY_MIN_RATE_BYTES_PER_SECOND 65536
+// Settings in a form's body: the groups of an organization of 10,000 people (round PM; 8 KiB ended at about 300).
+#define CPPHTTPLIB_FORM_URL_ENCODED_PAYLOAD_MAX_LENGTH (4 * 1024 * 1024)
 #include "httplib.h"
 #include "../alignment_variant_search.hpp"
 #include "../secure_temp.hpp"
@@ -22390,6 +22392,9 @@ httplib::Server::HandlerResponse api_error_body(const httplib::Request& request,
               std::to_string(CPPHTTPLIB_BODY_MIN_RATE_BYTES_PER_SECOND / 1024) +
               " KiB/s after the first " + std::to_string(CPPHTTPLIB_BODY_MIN_RATE_GRACE_SECOND) +
               " s";
+  } else if (response.status == 413 &&
+             request.get_header_value("Content-Type").starts_with("application/x-www-form-urlencoded")) {
+    message = "the settings are longer than the server's 4 MiB limit";
   } else if (response.status == 413) {
     message = "the upload is larger than the " + std::to_string(request_payload_limit(request) >> 20) +
               (request.path.starts_with("/api/ocel") ? " MiB server limit"

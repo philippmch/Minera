@@ -22,7 +22,7 @@ struct RoleDiscoveryOptions {
   // keys are resolved through Event::attributes for dataframe-style inputs.
   std::string activity_attribute = "concept:name";
   std::string resource_attribute = "org:resource";
-  std::size_t max_resources = 256;
+  std::size_t max_resources = 10000;
   std::size_t max_activities = 10000;
 };
 

@@ -1,6 +1,7 @@
 #include "minera/activity_alias.hpp"
 #include "minera/role_discovery.hpp"
 
+#include "coded_columns.hpp"
 #include "frame_cells.hpp"
 #include "minera/dataframe_columns.hpp"
 #include "minera/frame_keys.hpp"
@@ -38,6 +39,8 @@ struct WorkingRole {
   // str() of the first value of its identity among the role's events (its
   // Counter key; 1 and True are one key), the left role's on a merge.
   std::map<std::string, std::string> display;
+  // Another number after each merge, for the similarities already known.
+  std::size_t id = 0;
 };
 
 // The role's sorted activity list, which the reference compares as a Python
@@ -112,10 +115,21 @@ RoleDiscoveryResult discover_roles(const EventLog& input,
   const bool frame = input.dataframe_columns != nullptr;
   std::optional<EventLog> frame_storage;
   // Only the two columns read here are framed (Road Traffic Fines' whole
-  // frame took 3 s and 2.8 GB; round LU).
-  if (frame)
-    frame_storage = dataframe_frame_event_log(
-        input, std::set<std::string>{options.activity_attribute, options.resource_attribute});
+  // frame took 3 s and 2.8 GB; round LU), and of rows that say the same the
+  // first, which stands for all of them (round PM).
+  std::vector<detail::AlikeRows> alike;
+  if (frame) {
+    const std::set<std::string> selected{options.activity_attribute, options.resource_attribute};
+    std::optional<EventLog> first_rows;
+    if (input.event_count() > 2 && selected.size() == 2)
+      if (const auto coded = detail::coded_columns(input, selected);
+          coded && std::none_of(coded->columns.begin(), coded->columns.end(),
+                                [](const auto& column) { return column.second.times || column.second.cases; })) {
+        alike = detail::alike_rows(*coded, {&coded->at(options.activity_attribute), &coded->at(options.resource_attribute)});
+        first_rows = detail::log_of_rows(input, *coded, alike);
+      }
+    frame_storage = dataframe_frame_event_log(first_rows ? *first_rows : input, selected);
+  }
   const EventLog& log = frame ? *frame_storage : input;
   const auto scope = options.variant == RoleDiscoveryVariant::kPandas
                          ? FrameKeyScope::kDataFrame : FrameKeyScope::kEventLog;
@@ -127,7 +141,7 @@ RoleDiscoveryResult discover_roles(const EventLog& input,
   const auto keys = frame ? frame_keys(log, scope) : std::set<std::string>{};
   const bool pair_labels =
       frame && scope == FrameKeyScope::kDataFrame &&
-      pandas_row_label_keys(log.event_count(), keys.contains(options.activity_attribute) &&
+      pandas_row_label_keys(input.event_count(), keys.contains(options.activity_attribute) &&
                                                    keys.contains(options.resource_attribute));
   // The rows in the order the variant reads them: the pandas variant the
   // frame's row order (an XES upload's file order), the log variant the
@@ -239,7 +253,9 @@ RoleDiscoveryResult discover_roles(const EventLog& input,
       activity_resources[activity][resource] = rows;
       resources.insert(resource);
     }
-  } else for (const auto& row : row_order) {
+  } else for (std::size_t place = 0; place < row_order.size(); ++place) {
+    const auto& row = row_order[place];
+    const std::uint64_t rows_alike = alike.empty() ? 1 : alike[place].count;
     const auto& trace = row.trace;
     const auto& event = row.event;
     const auto activity_value = select(trace, event, options.activity_attribute, false);
@@ -255,7 +271,9 @@ RoleDiscoveryResult discover_roles(const EventLog& input,
       if (const auto cell = frame_row_scalar(log, trace, event, options.resource_attribute))
         if (const auto rank = resource_rank.find(python::identity(*cell)); rank != resource_rank.end())
           rank_of.try_emplace(resource, rank->second);
-    if (activity_resources[activity][resource]++ == 0) {
+    auto& together = activity_resources[activity][resource];
+    together += static_cast<std::size_t>(rows_alike);
+    if (together == rows_alike) {
       first_seen[activity].push_back(resource);
       if (log_on_frame) {
         const auto text = frame_value(log, trace, event, options.resource_attribute, scope).text;
@@ -301,13 +319,21 @@ RoleDiscoveryResult discover_roles(const EventLog& input,
     roles.push_back(std::move(role));
   }
   std::sort(roles.begin(), roles.end(), final_role_order);
+  // A merge changes one role: the similarities of the others are kept (by the
+  // two in their order, which decides the last bit), so a log with thousands
+  // of people is answered at once (round PM).
+  std::size_t next_id = 0;
+  for (auto& role : roles) role.id = next_id++;
+  std::map<std::pair<std::size_t, std::size_t>, double> known;
   while (roles.size() > 1) {
     double best = -1.0;
     std::size_t bi = roles.size(), bj = roles.size();
     std::set<std::string> best_left, best_right;
     for (std::size_t i = 0; i < roles.size(); ++i)
       for (std::size_t j = i + 1; j < roles.size(); ++j) {
-        const double score = similarity(roles[i], roles[j]);
+        const auto [at, unknown] = known.try_emplace({roles[i].id, roles[j].id}, 0.0);
+        if (unknown) at->second = similarity(roles[i], roles[j]);
+        const double score = at->second;
         if (!(score > options.threshold)) continue;
         const auto& candidate_left = activity_key(roles[i]);
         const auto& candidate_right = activity_key(roles[j]);
@@ -333,6 +359,7 @@ RoleDiscoveryResult discover_roles(const EventLog& input,
       }
     for (const auto& [name, count] : roles[bj].resources)
       roles[bi].resources[name] += count;
+    roles[bi].id = next_id++;
     roles.erase(roles.begin() + static_cast<std::ptrdiff_t>(bj));
     std::sort(roles.begin(), roles.end(), lexical_role_order);
   }
@@ -340,8 +367,8 @@ RoleDiscoveryResult discover_roles(const EventLog& input,
   RoleDiscoveryResult result;
   result.variant = options.variant;
   std::sort(roles.begin(), roles.end(), final_role_order);
-  result.diagnostics.trace_count = log.trace_count();
-  result.diagnostics.event_count = log.event_count();
+  result.diagnostics.trace_count = input.trace_count();
+  result.diagnostics.event_count = input.event_count();
   result.diagnostics.activity_count = activity_resources.size();
   result.diagnostics.resource_count = resources.size();
   for (const auto& role : roles) {

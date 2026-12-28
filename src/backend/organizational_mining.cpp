@@ -2,6 +2,7 @@
 #include "minera/organizational_mining.hpp"
 #include "minera/organizational_sna_everyday.hpp"
 
+#include "coded_columns.hpp"
 #include "frame_cells.hpp"
 #include "numpy_object_sort.hpp"
 #include "minera/dataframe_columns.hpp"
@@ -18,6 +19,7 @@
 #include <numeric>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -60,19 +62,6 @@ bool case_id_variant(OrganizationalSnaVariant variant) {
   return variant == OrganizationalSnaVariant::kHandoverPandas ||
          variant == OrganizationalSnaVariant::kWorkingTogetherPandas ||
          variant == OrganizationalSnaVariant::kSubcontractingPandas;
-}
-
-std::vector<std::size_t> resource_ids(
-    const Trace& trace, const std::unordered_map<std::string, std::size_t>& ids,
-    const std::string& resource_attribute, const Selector& select) {
-  std::vector<std::size_t> result;
-  for (const auto& event : trace.events) {
-    const auto resource = select(trace, event, resource_attribute, true);
-    if (!resource) continue;
-    const auto it = ids.find(*resource);
-    if (it != ids.end()) result.push_back(it->second);
-  }
-  return result;
 }
 
 bool default_case_id_attribute(const std::string& key) {
@@ -446,6 +435,42 @@ OrganizationalSnaResult numbered_handovers(const EventLog& log, const NumberedRe
   return finished_network(std::move(result), std::move(weights), event_counts, options, kept);
 }
 
+// Every case's resources (and activities) one after another as numbers: the
+// place in the sorted names and 1, 0 for a missing one. So sequences compare
+// as those of the names do, a missing one first.
+struct CaseSequences {
+  std::vector<std::uint32_t> resources, activities;
+  std::vector<std::size_t> starts{0};  // of each case, and the end
+
+  [[nodiscard]] std::size_t cases() const { return starts.size() - 1; }
+  [[nodiscard]] std::span<const std::uint32_t> of_case(std::size_t i) const {
+    return std::span(resources).subspan(starts[i], starts[i + 1] - starts[i]);
+  }
+};
+
+// The weight of each two resources met, in a table where they are few.
+class PairWeights {
+ public:
+  explicit PairWeights(std::size_t resources)
+      : width_(resources <= 2000 ? resources : 0), table_(width_ * width_), met_(width_ * width_, 0) {}
+  double& at(std::size_t from, std::size_t to) {
+    if (!width_) return others_[{from, to}];
+    met_[from * width_ + to] = 1;
+    return table_[from * width_ + to];
+  }
+  [[nodiscard]] std::map<Pair, double> all() && {
+    for (std::size_t place = 0; place < met_.size(); ++place)
+      if (met_[place]) others_.emplace_hint(others_.end(), Pair{place / width_, place % width_}, table_[place]);
+    return std::move(others_);
+  }
+
+ private:
+  std::size_t width_;
+  std::vector<double> table_;
+  std::vector<char> met_;
+  std::map<Pair, double> others_;
+};
+
 }  // namespace
 
 namespace {
@@ -492,14 +517,6 @@ OrganizationalSnaResult discover_organizational_sna_impl(
   // as its own resource (float identity), which no JSON name can tell apart.
   const bool frame = input.dataframe_columns != nullptr;
   std::optional<EventLog> frame_storage;
-  // Only the three columns read here are framed (the whole frame of Road
-  // Traffic Fines held its 16 columns per event: the network took 9 s and
-  // 6 GB, and the memory it left behind ran a second visit out; round LS).
-  if (frame)
-    frame_storage = dataframe_frame_event_log(
-        input, std::set<std::string>{options.resource_attribute, options.activity_attribute,
-                                     options.case_id_attribute});
-  const EventLog& log = frame ? *frame_storage : input;
   const bool pandas = options.variant == OrganizationalSnaVariant::kHandoverPandas ||
                       options.variant == OrganizationalSnaVariant::kWorkingTogetherPandas ||
                       options.variant == OrganizationalSnaVariant::kSubcontractingPandas ||
@@ -508,6 +525,49 @@ OrganizationalSnaResult discover_organizational_sna_impl(
   const bool joint = options.variant == OrganizationalSnaVariant::kJointActivities ||
                      options.variant == OrganizationalSnaVariant::kJointActivitiesPandas;
   const bool drop_missing = options.variant == OrganizationalSnaVariant::kJointActivitiesPandas;
+  // The rows of `log` below that stand for all rows, where the columns are
+  // plain enough to be read as numbers (round PM): one of each resource (and
+  // activity), with how many say the same.
+  std::optional<detail::CodedColumns> coded;
+  std::vector<detail::AlikeRows> alike;
+  if (frame) {
+    const auto keys = detail::frame_keys_of_log(input, scope);
+    if (case_id_variant(options.variant)) {
+      // These variants group the frame by the case column first, then
+      // select the resource column of the groups (pandas' 'Column not
+      // found'; round BC, observed black-box).
+      require_frame_key(keys, options.case_id_attribute);
+      if (!keys.contains(options.resource_attribute))
+        throw std::invalid_argument("KeyError: 'Column not found: " + options.resource_attribute + "'");
+    } else {
+      require_frame_key(keys, options.resource_attribute);
+      if (joint) require_frame_key(keys, options.activity_attribute);
+    }
+    // Only the three columns read here are framed (the whole frame of Road
+    // Traffic Fines held its 16 columns per event: the network took 9 s and
+    // 6 GB, and the memory it left behind ran a second visit out; round LS).
+    const std::set<std::string> framed{options.resource_attribute, options.activity_attribute,
+                                       options.case_id_attribute};
+    if (!case_id_variant(options.variant) || options.case_id_attribute == "case:concept:name") {
+      std::set<std::string> read{options.resource_attribute};
+      if (joint) read.insert(options.activity_attribute);
+      coded = detail::coded_columns(input, read);
+      std::vector<const detail::CodedColumn*> columns;
+      for (const auto& key : read) {
+        if (!coded) break;
+        const auto& column = coded->at(key);
+        const bool gaps = drop_missing || (skip_missing_resources && key == options.resource_attribute);
+        if (column.times || column.cases || !column.one_kind || (column.missing && !gaps)) coded.reset();
+        else columns.push_back(&column);
+      }
+      if (coded) {
+        alike = detail::alike_rows(*coded, columns);
+        frame_storage = dataframe_frame_event_log(detail::log_of_rows(input, *coded, alike), framed);
+      }
+    }
+    if (!frame_storage) frame_storage = dataframe_frame_event_log(input, framed);
+  }
+  const EventLog& log = frame ? *frame_storage : input;
   // A datetime column (an XES attribute holding only dates) keeps its
   // missing cells as pd.NaT, one object: pm4py counts them as one resource
   // (or activity) NaT in every variant but the joint-activities pandas one,
@@ -534,18 +594,6 @@ OrganizationalSnaResult discover_organizational_sna_impl(
     return value;
   };
   if (frame) {
-    const auto keys = frame_keys(log, scope);
-    if (case_id_variant(options.variant)) {
-      // These variants group the frame by the case column first, then
-      // select the resource column of the groups (pandas' 'Column not
-      // found'; round BC, observed black-box).
-      require_frame_key(keys, options.case_id_attribute);
-      if (!keys.contains(options.resource_attribute))
-        throw std::invalid_argument("KeyError: 'Column not found: " + options.resource_attribute + "'");
-    } else {
-      require_frame_key(keys, options.resource_attribute);
-      if (joint) require_frame_key(keys, options.activity_attribute);
-    }
     const auto cell = [&](const Trace& trace, const Event& event, const std::string& key) {
       return frame_scalar(log, trace, event, key, scope);
     };
@@ -621,18 +669,22 @@ OrganizationalSnaResult discover_organizational_sna_impl(
   result.variant = options.variant;
   result.directed = handover_variant(options.variant) ||
                     subcontracting_variant(options.variant);
-  result.diagnostics.trace_count = log.trace_count();
-  result.diagnostics.event_count = log.event_count();
+  result.diagnostics.trace_count = input.trace_count();
+  result.diagnostics.event_count = input.event_count();
   std::set<std::string> names;
   std::unordered_map<std::string, std::size_t> event_counts;
   // Equal values (1, 1.0, True) take the first one's name: in the frame's
   // row order for the pandas variants, the EventLog's for the others (round
   // BG).
-  for (const auto& row : frame && pandas ? frame_rows(log) : trace_rows(log))
-    if (const auto resource = select(row.trace, row.event, options.resource_attribute, true)) {
+  std::vector<std::optional<std::string>> alike_names;
+  for (const auto& row : frame && pandas ? frame_rows(log) : trace_rows(log)) {
+    const auto resource = select(row.trace, row.event, options.resource_attribute, true);
+    if (resource) {
       names.insert(*resource);
-      ++event_counts[*resource];
+      event_counts[*resource] += coded ? alike[alike_names.size()].count : 1;
     }
+    if (coded) alike_names.push_back(resource);
+  }
   const auto kept = kept_resources(names.size(), options, skip_missing_resources);
   result.resources.assign(names.begin(), names.end());
   result.diagnostics.resource_count = result.resources.size();
@@ -640,62 +692,121 @@ OrganizationalSnaResult discover_organizational_sna_impl(
   for (std::size_t i = 0; i < result.resources.size(); ++i)
     ids.emplace(result.resources[i], i);
 
-  std::map<Pair, double> weights;
-  const auto regrouped = case_id_variant(options.variant)
+  const auto regrouped = case_id_variant(options.variant) && !coded
                              ? regroup_traces(log, options.case_id_attribute, frame)
                              : std::nullopt;
   const auto& traces = regrouped ? *regrouped : log.traces;
+  // The names a sequence holds: the resources (a regrouped case's events may
+  // read another one).
+  std::set<std::string> activity_names;
+  if (regrouped)
+    for (const auto& trace : traces)
+      for (const auto& event : trace.events)
+        if (const auto resource = select(trace, event, options.resource_attribute, true)) names.insert(*resource);
+  if (joint)
+    for (const auto& trace : log.traces)
+      for (const auto& event : trace.events)
+        if (const auto activity = select(trace, event, options.activity_attribute, false)) activity_names.insert(*activity);
+  const std::vector<std::string> texts(names.begin(), names.end()), activities(activity_names.begin(), activity_names.end());
+  const auto place = [](const std::vector<std::string>& sorted, const std::optional<std::string>& text) {
+    if (!text) return std::uint32_t{0};
+    return static_cast<std::uint32_t>(std::lower_bound(sorted.begin(), sorted.end(), *text) - sorted.begin()) + 1;
+  };
+  CaseSequences sequences;
+  if (coded) {
+    const auto& resources = coded->at(options.resource_attribute);
+    const auto* const acts = joint ? &coded->at(options.activity_attribute) : nullptr;
+    std::vector<std::uint32_t> resource_places(resources.values.size(), 0), activity_places(acts ? acts->values.size() : 0, 0);
+    std::size_t i = 0;
+    for (const auto& row : trace_rows(log)) {
+      const auto at = alike[i].row;
+      if (const auto code = resources.codes[at]; code != detail::CodedColumn::kMissing)
+        resource_places[code] = place(texts, alike_names[i]);
+      if (acts && acts->codes[at] != detail::CodedColumn::kMissing)
+        activity_places[acts->codes[at]] = place(activities, select(row.trace, row.event, options.activity_attribute, false));
+      ++i;
+    }
+    const auto placed = [](const std::vector<std::uint32_t>& codes, const std::vector<std::uint32_t>& places) {
+      std::vector<std::uint32_t> result(codes.size(), 0);
+      for (std::size_t row = 0; row < codes.size(); ++row)
+        if (codes[row] != detail::CodedColumn::kMissing) result[row] = places[codes[row]];
+      return result;
+    };
+    sequences.resources = placed(resources.codes, resource_places);
+    if (acts) sequences.activities = placed(acts->codes, activity_places);
+    sequences.starts = coded->case_rows;
+    coded.reset();
+  } else {
+    for (const auto& trace : traces) {
+      for (const auto& event : trace.events) {
+        sequences.resources.push_back(place(texts, select(trace, event, options.resource_attribute, true)));
+        if (joint) sequences.activities.push_back(place(activities, select(trace, event, options.activity_attribute, false)));
+      }
+      sequences.starts.push_back(sequences.resources.size());
+    }
+  }
+  // A place's resource, none for a name that is no resource's.
+  constexpr auto kNone = std::numeric_limits<std::size_t>::max();
+  std::vector<std::size_t> id_of(texts.size() + 1, kNone);
+  for (std::size_t i = 0; i < texts.size(); ++i)
+    if (const auto found = ids.find(texts[i]); found != ids.end()) id_of[i + 1] = found->second;
+
+  using Sequence = std::span<const std::uint32_t>;
+  PairWeights met(result.resources.size());
+  double divisor = 1.0;
   switch (options.variant) {
     case OrganizationalSnaVariant::kHandover:
     case OrganizationalSnaVariant::kHandoverPandas: {
-      std::map<std::vector<std::optional<std::string>>, std::size_t> variants;
-      for (const auto& trace : traces) {
-        std::vector<std::optional<std::string>> sequence;
-        for (const auto& event : trace.events)
-          sequence.push_back(select(trace, event, options.resource_attribute, true));
-        ++variants[std::move(sequence)];
+      // The different sequences in the order of their names.
+      std::vector<Sequence> sorted;
+      std::size_t longest = 0;
+      for (std::size_t i = 0; i < sequences.cases(); ++i) {
+        sorted.push_back(sequences.of_case(i));
+        longest = std::max(longest, sorted.back().size());
       }
+      std::sort(sorted.begin(), sorted.end(),
+                [](Sequence a, Sequence b) { return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end()); });
+      std::vector<double> decay;
+      if (options.beta != 0.0)
+        for (std::size_t i = 0; i < longest; ++i) decay.push_back(std::pow(options.beta, static_cast<double>(i)));
       double dividend = 0.0;
-      for (const auto& [sequence, occurrence] : variants) {
+      for (std::size_t first = 0, last = 0; first < sorted.size(); first = last) {
+        const auto sequence = sorted[first];
+        while (last < sorted.size() && std::ranges::equal(sorted[last], sequence)) ++last;
+        const auto occurrence = last - first;
         for (std::size_t i = 0; i + 1 < sequence.size(); ++i) {
           for (std::size_t j = i + 1; j < sequence.size(); ++j) {
-            const double weight = options.beta == 0.0
-                                      ? 1.0
-                                      : std::pow(options.beta,
-                                                 static_cast<double>(j - i - 1));
+            const double weight = options.beta == 0.0 ? 1.0 : decay[j - i - 1];
             dividend += weight * occurrence;
-            if (sequence[i] && sequence[j]) {
-              const auto source = ids.find(*sequence[i]);
-              const auto target = ids.find(*sequence[j]);
-              if (source != ids.end() && target != ids.end())
-                weights[{source->second, target->second}] += weight * occurrence;
-            }
+            const auto source = id_of[sequence[i]], target = id_of[sequence[j]];
+            if (source != kNone && target != kNone) met.at(source, target) += weight * occurrence;
             if (options.beta == 0.0) break;
           }
         }
       }
-      if (dividend > 0.0)
-        for (auto& [pair, weight] : weights) { (void)pair; weight /= dividend; }
+      if (dividend > 0.0) divisor = dividend;
       break;
     }
     case OrganizationalSnaVariant::kWorkingTogether:
     case OrganizationalSnaVariant::kWorkingTogetherPandas: {
-      if (!traces.empty()) {
+      if (sequences.cases()) {
         // The log variant divides by len(EventLog) (cases); the pandas variant
         // divides by len(DataFrame), i.e. the number of event rows.
         const double denominator =
             options.variant == OrganizationalSnaVariant::kWorkingTogetherPandas
-                ? static_cast<double>(log.event_count())
-                : static_cast<double>(traces.size());
+                ? static_cast<double>(input.event_count())
+                : static_cast<double>(sequences.cases());
         const double normalizer = 1.0 / denominator;
-        for (const auto& trace : traces) {
-          auto events = resource_ids(trace, ids, options.resource_attribute, select);
+        for (std::size_t c = 0; c < sequences.cases(); ++c) {
+          std::vector<std::size_t> events;
+          for (const auto own : sequences.of_case(c))
+            if (id_of[own] != kNone) events.push_back(id_of[own]);
           std::sort(events.begin(), events.end());
           events.erase(std::unique(events.begin(), events.end()), events.end());
           for (std::size_t i = 0; i < events.size(); ++i) {
             for (std::size_t j = i + 1; j < events.size(); ++j) {
-              weights[{events[i], events[j]}] += normalizer;
-              weights[{events[j], events[i]}] += normalizer;
+              met.at(events[i], events[j]) += normalizer;
+              met.at(events[j], events[i]) += normalizer;
             }
           }
         }
@@ -709,14 +820,21 @@ OrganizationalSnaResult discover_organizational_sna_impl(
       // only records the intermediaries of a source resource the first time
       // that source closes an n-window anywhere in the log: later windows of
       // an already-seen source add nothing. The divisor is the case count.
-      std::vector<std::pair<std::vector<std::optional<std::string>>, std::size_t>> variants;
-      std::map<std::vector<std::optional<std::string>>, std::size_t> positions;
-      for (const auto& trace : traces) {
-        std::vector<std::optional<std::string>> sequence;
-        for (const auto& event : trace.events)
-          sequence.push_back(select(trace, event, options.resource_attribute, true));
-        const auto [it, inserted] = positions.emplace(sequence, variants.size());
-        if (inserted) variants.push_back({std::move(sequence), 0});
+      struct Hash {
+        std::size_t operator()(Sequence sequence) const {
+          std::size_t hash = sequence.size();
+          for (const auto own : sequence) hash = (hash ^ own) * 0x9E3779B97F4A7C15ull;
+          return hash ^ (hash >> 32);
+        }
+      };
+      struct Equal {
+        bool operator()(Sequence a, Sequence b) const { return std::ranges::equal(a, b); }
+      };
+      std::vector<std::pair<Sequence, std::size_t>> variants;
+      std::unordered_map<Sequence, std::size_t, Hash, Equal> positions;
+      for (std::size_t c = 0; c < sequences.cases(); ++c) {
+        const auto [it, inserted] = positions.emplace(sequences.of_case(c), variants.size());
+        if (inserted) variants.push_back({it->first, 0});
         ++variants[it->second].second;
       }
       if (options.variant == OrganizationalSnaVariant::kSubcontractingPandas) {
@@ -726,10 +844,18 @@ OrganizationalSnaResult discover_organizational_sna_impl(
         // total order (pm4py compares NaN as unordered); of the orders tried
         // black-box this one agrees most often (1,342 of 1,500 random float
         // frames with NaN cells; NaN first, as before, 1,264). Declared.
-        const auto element_less = [&](const std::optional<std::string>& left,
-                                      const std::optional<std::string>& right) {
-          if (!left || !right) return left.has_value() && !right;
-          return frame ? frame_names.less(*left, *right) : *left < *right;
+        std::vector<std::uint32_t> typed(texts.size() + 1);  // a place's rank
+        std::iota(typed.begin(), typed.end(), std::uint32_t{0});
+        if (frame) {
+          std::vector<std::uint32_t> order(typed.begin() + 1, typed.end());
+          std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) {
+            return frame_names.less(texts[a - 1], texts[b - 1]);
+          });
+          for (std::uint32_t i = 0; i < order.size(); ++i) typed[order[i]] = i + 1;
+        }
+        const auto element_less = [&](std::uint32_t left, std::uint32_t right) {
+          if (!left || !right) return left && !right;
+          return typed[left] < typed[right];
         };
         std::sort(variants.begin(), variants.end(),
                   [&](const auto& left, const auto& right) {
@@ -743,44 +869,25 @@ OrganizationalSnaResult discover_organizational_sna_impl(
       for (const auto& [events, occurrence] : variants) {
         for (std::size_t i = 0; i + options.n < events.size(); ++i) {
           if (!events[i] || events[i] != events[i + options.n]) continue;
-          const auto source = ids.find(*events[i]);
-          if (source == ids.end()) continue;
-          if (!seen_sources.insert(source->second).second) continue;
-          for (std::size_t j = i + 1; j < i + options.n; ++j) {
-            if (!events[j]) continue;
-            const auto intermediary = ids.find(*events[j]);
-            if (intermediary != ids.end())
-              weights[{source->second, intermediary->second}] +=
-                  static_cast<double>(occurrence);
-          }
+          const auto source = id_of[events[i]];
+          if (source == kNone) continue;
+          if (!seen_sources.insert(source).second) continue;
+          for (std::size_t j = i + 1; j < i + options.n; ++j)
+            if (const auto intermediary = id_of[events[j]]; intermediary != kNone)
+              met.at(source, intermediary) += static_cast<double>(occurrence);
         }
       }
-      if (!traces.empty())
-        for (auto& [pair, weight] : weights) { (void)pair; weight /= traces.size(); }
+      if (sequences.cases()) divisor = static_cast<double>(sequences.cases());
       break;
     }
     case OrganizationalSnaVariant::kJointActivities:
     case OrganizationalSnaVariant::kJointActivitiesPandas: {
-      std::set<std::string> activity_names;
-      for (const auto& trace : log.traces)
-        for (const auto& event : trace.events)
-          if (const auto activity = select(trace, event, options.activity_attribute, false))
-            activity_names.insert(*activity);
-      std::vector<std::string> activities(activity_names.begin(), activity_names.end());
-      std::unordered_map<std::string, std::size_t> activity_ids;
-      for (std::size_t i = 0; i < activities.size(); ++i)
-        activity_ids.emplace(activities[i], i);
       std::vector<std::vector<double>> vectors(result.resources.size(),
                                                 std::vector<double>(activities.size()));
-      for (const auto& trace : log.traces)
-        for (const auto& event : trace.events) {
-          const auto resource = select(trace, event, options.resource_attribute, true);
-          const auto activity = select(trace, event, options.activity_attribute, false);
-          if (!resource || !activity) continue;
-          const auto ri = ids.find(*resource);
-          const auto ai = activity_ids.find(*activity);
-          if (ri != ids.end() && ai != activity_ids.end()) vectors[ri->second][ai->second] += 1.0;
-        }
+      for (std::size_t row = 0; row < sequences.resources.size(); ++row) {
+        const auto own = id_of[sequences.resources[row]];
+        if (own != kNone && sequences.activities[row]) vectors[own][sequences.activities[row] - 1] += 1.0;
+      }
       // pearsonr rejects vectors shorter than two activities (scipy's
       // message; round BC, observed black-box).
       if (vectors.size() > 1 && activities.size() < 2)
@@ -812,13 +919,16 @@ OrganizationalSnaResult discover_organizational_sna_impl(
           const double correlation = denominator == 0.0
                                          ? std::numeric_limits<double>::quiet_NaN()
                                          : numerator / denominator;
-          weights[{a, b}] = correlation;
-          weights[{b, a}] = correlation;
+          met.at(a, b) = correlation;
+          met.at(b, a) = correlation;
         }
       }
       break;
     }
   }
+  auto weights = std::move(met).all();
+  if (divisor != 1.0)
+    for (auto& [pair, weight] : weights) { (void)pair; weight /= divisor; }
   return finished_network(std::move(result), std::move(weights), event_counts, options, kept);
 }
 }  // namespace

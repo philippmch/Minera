@@ -10,7 +10,7 @@ import { sessionResourceKey } from "../social-network-options";
 import {
   ORGANIZATIONAL_CONTROLS, ORGANIZATIONAL_FAMILIES, ORGANIZATIONAL_TITLES, OrganizationalRequestGate, OrganizationalSourceChangedError,
   canHandoffOrganizationalRoles, defaultOrganizationalWorkbenchForm, organizationalAllTablesCsv, withSessionResourceKeys,
-  organizationalResultSummary, organizationalRoleGroups, organizationalSourceFromSchema,
+  organizationalResultSummary, organizationalRoleGroups, organizationalSourceFromSchema, withRoleGroups,
   organizationalWorkbenchReport, runOrganizationalWorkbench, sameOrganizationalSource,
   type OrganizationalControl, type OrganizationalFamily, type OrganizationalSource,
   type OrganizationalWorkbenchForm, type OrganizationalWorkbenchRun,
@@ -108,7 +108,7 @@ export function OrganizationalWorkspace({data, available, mining}: {data: Minera
   const handoff = () => {
     if (!roles || !currentSource) return;
     const generated = organizationalRoleGroups(roles, currentSource);
-    setForms(current => ({...current, diagnostics: {...generated, fields: {...current.diagnostics.fields, ...generated.fields}}}));
+    setForms(current => ({...current, diagnostics: withRoleGroups(current.diagnostics, generated)}));
   };
   return <>
     <section className="panel" aria-label="Organizational analysis source">

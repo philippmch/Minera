@@ -278,7 +278,9 @@ export async function runOrganizationalWorkbench(family: OrganizationalFamily, s
   const snapshot = {...source}, fields = organizationalWorkbenchFields(family, form, snapshot);
   signal?.throwIfAborted();
   const path = ORGANIZATIONAL_PATHS[family] + "?" + new URLSearchParams(fields);
-  const response = await backendFetch(path, {method: "POST", signal});
+  // A request line holds 8 KiB: the groups of a few hundred people go in the body (round PM).
+  const response = path.length <= 6000 ? await backendFetch(path, {method: "POST", signal})
+    : await backendFetch(ORGANIZATIONAL_PATHS[family], {method: "POST", signal, body: new URLSearchParams(fields).toString(), headers: {"Content-Type": "application/x-www-form-urlencoded"}});
   const value = await readNativeResponse(response, {path, fields});
   signal?.throwIfAborted();
   if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `${ORGANIZATIONAL_TITLES[family]} failed (${response.status}).`);
@@ -308,6 +310,15 @@ export function organizationalRoleGroups(run: OrganizationalWorkbenchRun, source
     local_diagnostics_activity_attribute: submitted.roles_activity_attribute ?? "concept:name",
     local_diagnostics_resource_attribute: submitted.roles_resource_attribute ?? "org:resource",
   }};
+}
+/**
+ * The diagnostics form with the groups that roles gave it. The diagnostics read a group column beside such groups too, and
+ * leave out the events where it is empty; most tables have no org:group, so the case's name, which every event has, stands
+ * in where no column was named (round PM: the button's groups always ended in "no org:group field").
+ */
+export function withRoleGroups(form: OrganizationalWorkbenchForm, generated: OrganizationalWorkbenchForm): OrganizationalWorkbenchForm {
+  return {...generated, fields: {...form.fields, ...generated.fields,
+    local_diagnostics_group_attribute: form.fields.local_diagnostics_group_attribute || "case:concept:name"}};
 }
 export function organizationalWorkbenchReport(run: OrganizationalWorkbenchRun): string {
   return nativeJson({family: "ORGANIZATIONAL_WORKBENCH_REPORT", analysis: run.family, source: run.source,

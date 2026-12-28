@@ -5,6 +5,7 @@
 #include <cmath>
 #include <deque>
 #include <iomanip>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -14,6 +15,7 @@
 #include <tuple>
 #include <unordered_map>
 
+#include "coded_columns.hpp"
 #include "exact_mean.hpp"
 #include "frame_cells.hpp"
 #include "frame_times.hpp"
@@ -21,6 +23,7 @@
 #include "minera/frame_keys.hpp"
 #include "minera/timestamp.hpp"
 #include "numpy_pairwise_sum.hpp"
+#include "parallel_parts.hpp"
 #include "python_scalar.hpp"
 #include "reference_activity_selector.hpp"
 
@@ -1307,6 +1310,370 @@ std::map<std::pair<std::string, std::string>, std::pair<double, std::uint64_t>> 
   return means;
 }
 
+// The metrics on the frame's columns as numbers (coded_columns.hpp, round PM),
+// for the logs that make up nearly all: a resource, an activity, a case and a
+// time column, each of its own, the times read as dates. None of the errors
+// below can come of such columns but the ones named here, and every metric is
+// what compute_resource_profiles, frame_average_case_duration,
+// frame_interaction_count and frame_duration_means find in the frame, which
+// took 700 bytes an event and more beside it (6.8 million events were
+// refused). nullopt: the frame is to be read.
+std::optional<ResourceProfilesResult> coded_resource_profiles(const EventLog& input, const ResourceProfilesOptions& o,
+                                                              const Bounds& b, const std::string& r,
+                                                              const std::string& a, const std::string& c,
+                                                              const std::string& t, const std::string& s) {
+  using detail::CodedColumn;
+  using Metric = ResourceProfileMetric;
+  const bool workload = o.metric == Metric::kAverageWorkload || o.metric == Metric::kMultitasking;
+  const bool durations = o.metric == Metric::kAverageDurationActivity;
+  const bool start = !o.start_timestamp_attribute.empty();
+  const bool uses_start = start && (workload || durations);
+  if (c != "case:concept:name") return std::nullopt;
+  std::set<std::string> selected{r, a, c, t};
+  if (selected.size() != 4 || (uses_start && !selected.insert(s).second)) return std::nullopt;
+  const auto coded = detail::coded_columns(input, selected);
+  if (!coded || coded->rows == 0) return std::nullopt;
+  const auto& resource = coded->at(r);
+  const auto& activity = coded->at(a);
+  const auto& time = coded->at(t);
+  const CodedColumn* begin = uses_start ? &coded->at(s) : nullptr;
+  if (resource.times || activity.times || !resource.one_kind || !activity.one_kind || !time.times) return std::nullopt;
+  if (begin && (!begin->times || begin->missing)) return std::nullopt;
+  if ((workload || durations) && time.missing) return std::nullopt;
+  if (durations && activity.missing) return std::nullopt;
+  const std::size_t cases = coded->case_rows.size() - 1;
+  const auto case_begin = [&](std::size_t trace) { return coded->case_rows[trace]; };
+  if (durations && !start) {
+    // A case with two rows makes the times' difference a time (see
+    // require_duration_rows).
+    bool repeated = false;
+    for (std::size_t i = 0; i < cases && !repeated; ++i) repeated = case_begin(i + 1) - case_begin(i) > 1;
+    if (!repeated) return std::nullopt;
+  }
+  if (o.metric == Metric::kAverageCaseDuration && start && s != t)
+    throw std::invalid_argument("resource profiles: KeyError: '" + s + "'");
+
+  constexpr auto kMissing = CodedColumn::kMissing;
+  constexpr auto kNoTime = CodedColumn::kNoTime;
+  const std::size_t resources = resource.values.size(), activities = activity.values.size();
+  // The query's values: a text finds the cells that are that text.
+  const bool all_resources = o.resource.empty() && !o.resource_given;
+  const bool all_activities = o.activity.empty() && !o.activity_given;
+  const auto wanted = all_resources ? kMissing : resource.text_code(o.resource);
+  const auto wanted_activity = all_activities ? kMissing : activity.text_code(o.activity);
+  const auto of_resource = [&](std::uint32_t code) { return code != kMissing && (all_resources || code == wanted); };
+  const auto of_activity = [&](std::uint32_t code) {
+    return all_activities || (code != kMissing && code == wanted_activity);
+  };
+  const ExactBounds eb = exact_bounds(o);
+  const std::int64_t lo = eb.lo ? detail::coded_nanoseconds(*eb.lo) : kNoTime + 1;
+  const std::int64_t hi = eb.hi ? detail::coded_nanoseconds(*eb.hi) : std::numeric_limits<std::int64_t>::max();
+  const bool ends = eb.hi.has_value();
+  const auto in_window = [&](std::int64_t at) { return at != kNoTime && at >= lo && (!ends || at < hi); };
+
+  ResourceProfilesResult result;
+  result.metric = o.metric;
+  result.diagnostics.trace_count = input.trace_count();
+  result.diagnostics.event_count = input.event_count();
+  if (resources > o.max_resources) throw std::invalid_argument("resource_profiles resource bound exceeded");
+  result.diagnostics.resource_count = resources;
+  // Rows are added in the order of the values' identities, which decides what
+  // a row bound leaves out.
+  const auto by_identity = [](const CodedColumn& column) {
+    std::vector<std::pair<std::string, std::uint32_t>> named;
+    for (std::uint32_t code = 0; code < column.values.size(); ++code)
+      named.emplace_back(python::identity(column.values[code]), code);
+    std::sort(named.begin(), named.end());
+    std::vector<std::uint32_t> order;
+    for (const auto& [name, code] : named) order.push_back(code);
+    return order;
+  };
+  const auto resource_order = by_identity(resource);
+  const auto name = [](const CodedColumn& column, std::uint32_t code) { return python::str(column.values[code]); };
+  // The different resources of each case, one case after another.
+  const auto each_case = [&](const auto& counts_row, const auto& see) {
+    std::vector<std::size_t> last_seen(resources, static_cast<std::size_t>(-1));
+    std::vector<std::uint32_t> found;
+    for (std::size_t i = 0; i < cases; ++i) {
+      found.clear();
+      for (auto row = case_begin(i); row < case_begin(i + 1); ++row) {
+        const auto code = resource.codes[row];
+        if (code == kMissing || last_seen[code] == i || !counts_row(row)) continue;
+        last_seen[code] = i;
+        found.push_back(code);
+      }
+      see(i, found);
+    }
+  };
+  const auto any_row = [](std::size_t) { return true; };
+  // The first and the last row of a case that has a time.
+  const auto dated_rows = [&](std::size_t i) -> std::optional<std::pair<std::size_t, std::size_t>> {
+    auto first = case_begin(i), last = case_begin(i + 1);
+    while (first < last && time.instants[first] == kNoTime) ++first;
+    if (first == last) return std::nullopt;
+    while (time.instants[last - 1] == kNoTime) --last;
+    return std::pair(first, last - 1);
+  };
+  const auto count_rows = [&](const std::vector<std::uint64_t>& counts, const auto& value) {
+    for (const auto code : resource_order)
+      if (counts[code] && of_resource(code))
+        add_row(result, {name(resource, code), "", "", value(counts[code]), counts[code]}, o.max_rows);
+  };
+
+  switch (o.metric) {
+    case Metric::kDistinctActivities:
+    case Metric::kActivityFrequency: {
+      // Each resource's rows in the window, and those of each activity (the
+      // last count is of the rows without one).
+      std::vector<std::uint64_t> total(resources);
+      std::unordered_map<std::uint64_t, std::uint64_t> pairs;
+      const std::size_t width = activities + 1;
+      const bool dense = resources * width <= 4000000;
+      std::vector<std::uint64_t> table(dense ? resources * width : 0);
+      for (std::size_t row = 0; row < coded->rows; ++row) {
+        const auto code = resource.codes[row];
+        if (code == kMissing || !in_window(time.instants[row])) continue;
+        ++total[code];
+        if (!of_resource(code) || !of_activity(activity.codes[row])) continue;
+        const std::uint64_t pair = std::uint64_t{code} * width + std::min<std::size_t>(activity.codes[row], activities);
+        if (dense) ++table[pair];
+        else ++pairs[pair];
+      }
+      const auto count = [&](std::uint32_t code, std::size_t step) -> std::uint64_t {
+        const std::uint64_t pair = std::uint64_t{code} * width + step;
+        if (dense) return table[pair];
+        const auto found = pairs.find(pair);
+        return found == pairs.end() ? 0 : found->second;
+      };
+      const auto activity_order = by_identity(activity);
+      std::vector<std::uint64_t> distinct(resources);
+      for (const auto code : resource_order) {
+        if (!of_resource(code) || total[code] == 0) continue;
+        if (o.metric == Metric::kDistinctActivities) {
+          for (std::size_t step = 0; step < activities; ++step) distinct[code] += count(code, step) != 0;
+          continue;
+        }
+        const auto row = [&](std::uint64_t n, const std::string& step) {
+          add_row(result, {name(resource, code), step, "", static_cast<double>(n) / static_cast<double>(total[code]), n},
+                  o.max_rows);
+        };
+        // Rows without an activity count towards the bound and are left out.
+        if (const auto n = count(code, activities)) row(n, "\x01none");
+        for (const auto step : activity_order)
+          if (const auto n = count(code, step)) row(n, name(activity, step));
+      }
+      std::erase_if(result.rows, [](const ResourceProfileRow& row) { return row.activity == "\x01none"; });
+      if (o.metric == Metric::kDistinctActivities) count_rows(distinct, [](std::uint64_t n) { return static_cast<double>(n); });
+      break;
+    }
+    case Metric::kActivityCompletions: {
+      std::vector<std::uint64_t> counts(resources);
+      for (std::size_t row = 0; row < coded->rows; ++row)
+        if (resource.codes[row] != kMissing && in_window(time.instants[row])) ++counts[resource.codes[row]];
+      count_rows(counts, [](std::uint64_t n) { return static_cast<double>(n); });
+      break;
+    }
+    case Metric::kCaseCompletions:
+    case Metric::kFractionCaseCompletions: {
+      // A case is complete where its last time lies in the window.
+      std::vector<std::uint64_t> counts(resources);
+      std::uint64_t completed = 0;
+      each_case(any_row, [&](std::size_t i, const std::vector<std::uint32_t>& found) {
+        const auto rows = dated_rows(i);
+        if (!rows || !in_window(time.instants[rows->second])) return;
+        ++completed;
+        for (const auto code : found) ++counts[code];
+      });
+      const double all = static_cast<double>(completed);
+      const bool fraction = o.metric == Metric::kFractionCaseCompletions;
+      count_rows(counts, [&](std::uint64_t n) { return fraction ? static_cast<double>(n) / all : static_cast<double>(n); });
+      break;
+    }
+    case Metric::kSocialPosition: {
+      std::vector<std::uint64_t> counts(resources);
+      std::uint64_t in_slot = 0;
+      each_case([&](std::size_t row) { return in_window(time.instants[row]); },
+                [&](std::size_t i, const std::vector<std::uint32_t>& found) {
+                  bool slot = !found.empty();
+                  for (auto row = case_begin(i); !slot && row < case_begin(i + 1); ++row) slot = in_window(time.instants[row]);
+                  in_slot += slot;
+                  for (const auto code : found) ++counts[code];
+                });
+      const double all = static_cast<double>(in_slot);
+      if (!all_resources) {
+        const auto n = wanted == kMissing ? 0 : counts[wanted];
+        add_row(result, {o.resource, "", "", in_slot ? static_cast<double>(n) / all : 0.0, n}, o.max_rows);
+      } else {
+        count_rows(counts, [&](std::uint64_t n) { return static_cast<double>(n) / all; });
+      }
+      break;
+    }
+    case Metric::kInteractionTwoResources: {
+      const auto other = resource.text_code(o.resource2);
+      std::uint64_t n = 0;
+      if (wanted != kMissing && other != kMissing)
+        each_case(any_row, [&](std::size_t i, const std::vector<std::uint32_t>& found) {
+          if (std::find(found.begin(), found.end(), wanted) == found.end() ||
+              std::find(found.begin(), found.end(), other) == found.end())
+            return;
+          const auto rows = dated_rows(i);
+          n += rows && in_window(time.instants[rows->second]);
+        });
+      add_row(result, {o.resource, "", o.resource2, static_cast<double>(n), n}, o.max_rows);
+      break;
+    }
+    case Metric::kAverageCaseDuration: {
+      // The cases that begin before t2 and end after t1, by their least and
+      // greatest times; a case lasts from its first row to its last.
+      std::vector<std::vector<double>> lasting(resources);
+      each_case(any_row, [&](std::size_t i, const std::vector<std::uint32_t>& found) {
+        const auto rows = dated_rows(i);
+        if (!rows || found.empty()) return;
+        auto least = time.instants[rows->first], greatest = least;
+        for (auto row = rows->first; row <= rows->second; ++row) {
+          const auto at = time.instants[row];
+          if (at == kNoTime) continue;
+          least = std::min(least, at);
+          greatest = std::max(greatest, at);
+        }
+        if ((ends && least >= hi) || (eb.lo && greatest <= lo)) return;
+        const double duration = frame_times::total_seconds(detail::coded_instant(time.instants[rows->first]),
+                                                           detail::coded_instant(time.instants[rows->second]));
+        for (const auto code : found)
+          if (of_resource(code)) lasting[code].push_back(duration);
+      });
+      for (const auto code : resource_order)
+        if (!lasting[code].empty())
+          add_row(result, {name(resource, code), "", "", detail::exact_mean(lasting[code]), lasting[code].size()}, o.max_rows);
+      break;
+    }
+    case Metric::kAverageDurationActivity:
+    case Metric::kAverageWorkload:
+    case Metric::kMultitasking: {
+      // Each row from its start, or from the time before it in its case (its
+      // own for the first), to its time; a case's rows in the order of time.
+      struct Span {
+        std::int64_t start, end;
+        std::uint32_t row;
+      };
+      std::vector<Span> spans;
+      std::vector<std::size_t> order;
+      const auto keep = [&](std::size_t row, std::int64_t from) {
+        if (!of_resource(resource.codes[row]) || !of_activity(activity.codes[row])) return;
+        if (durations && !in_window(time.instants[row])) return;
+        spans.push_back({from, time.instants[row], static_cast<std::uint32_t>(row)});
+      };
+      for (std::size_t i = 0; i < cases; ++i) {
+        order.resize(case_begin(i + 1) - case_begin(i));
+        std::iota(order.begin(), order.end(), case_begin(i));
+        const auto earlier = [&](std::size_t x, std::size_t y) { return time.instants[x] < time.instants[y]; };
+        if (!std::is_sorted(order.begin(), order.end(), earlier)) std::stable_sort(order.begin(), order.end(), earlier);
+        for (std::size_t at = 0; at < order.size(); ++at)
+          keep(order[at], begin ? begin->instants[order[at]] : time.instants[order[at ? at - 1 : 0]]);
+      }
+      if (durations) {
+        // pandas' mean of each resource's times for each activity, the rows by
+        // start, time and place, or as the frame has them with a start column.
+        const std::uint64_t width = activities;
+        const auto group_of = [&](const Span& span) {
+          return std::uint64_t{resource.codes[span.row]} * width + activity.codes[span.row];
+        };
+        detail::sort_in_parallel(spans, [&](const Span& x, const Span& y) {
+          if (const auto gx = group_of(x), gy = group_of(y); gx != gy) return gx < gy;
+          if (!begin && x.start != y.start) return x.start < y.start;
+          if (!begin && x.end != y.end) return x.end < y.end;
+          return x.row < y.row;
+        });
+        std::map<std::pair<std::string, std::string>, std::pair<std::size_t, std::size_t>> groups;
+        for (std::size_t from = 0, to = 0; from < spans.size(); from = to) {
+          while (to < spans.size() && group_of(spans[to]) == group_of(spans[from])) ++to;
+          groups[{python::identity(resource.values[resource.codes[spans[from].row]]),
+                  python::identity(activity.values[activity.codes[spans[from].row]])}] = {from, to};
+        }
+        std::vector<double> values;
+        for (const auto& [key, group] : groups) {
+          values.clear();
+          for (auto i = group.first; i < group.second; ++i)
+            values.push_back(frame_times::total_seconds(detail::coded_instant(spans[i].start), detail::coded_instant(spans[i].end)));
+          const auto row = spans[group.first].row;
+          add_row(result, {name(resource, resource.codes[row]), name(activity, activity.codes[row]), "",
+                           detail::numpy_pairwise_sum(values) / static_cast<double>(values.size()), values.size()},
+                  o.max_rows);
+        }
+        break;
+      }
+      // How many of a resource's spans each of those in question touches:
+      // those that neither begin after it ends nor end before it begins.
+      struct Seconds {
+        double start, end;
+        std::uint32_t activity;
+      };
+      std::vector<std::vector<Seconds>> by_resource(resources);
+      for (const auto& span : spans) {
+        const Seconds seconds{frame_times::epoch_seconds(detail::coded_instant(span.start)),
+                              frame_times::epoch_seconds(detail::coded_instant(span.end)), activity.codes[span.row]};
+        if (seconds.start > seconds.end) throw std::invalid_argument("resource profiles: ValueError: Start must be less than end");
+        by_resource[resource.codes[span.row]].push_back(seconds);
+      }
+      spans = {};
+      for (const auto code : resource_order) {
+        const auto& all = by_resource[code];
+        std::vector<double> starts, ends_after;
+        for (const auto& span : all) {
+          starts.push_back(span.start);
+          ends_after.push_back(span.end + 1e-6);
+        }
+        std::sort(starts.begin(), starts.end());
+        std::sort(ends_after.begin(), ends_after.end());
+        const auto touching = [&](const Seconds& span) {
+          const auto begun = std::lower_bound(starts.begin(), starts.end(), span.end + 1e-6) - starts.begin();
+          const auto over = std::upper_bound(ends_after.begin(), ends_after.end(), span.start) - ends_after.begin();
+          return static_cast<int>(begun - over);
+        };
+        bool any = false;
+        double weighted = 0.0, total = 0.0;
+        std::set<std::tuple<double, double, std::uint32_t>> summed;
+        for (const auto& span : all) {
+          if (o.metric == Metric::kAverageWorkload) {
+            if (!b.hi || !(span.start < *b.hi && span.end >= *b.hi)) continue;
+          } else if (!(b.lo && b.hi && span.start >= *b.lo && span.end <= *b.hi)) {
+            continue;
+          }
+          any = true;
+          const double lasting = std::max(0.0, span.end - span.start);
+          if (lasting == 0.0) continue;
+          if (o.metric == Metric::kAverageWorkload) {
+            weighted += lasting * touching(span);
+          } else {
+            // Alike spans are summed once and still touch each other.
+            if (!summed.emplace(span.start, span.end, span.activity).second) continue;
+            if (touching(span) > 1) weighted += lasting;
+          }
+          total += lasting;
+        }
+        if (any) add_row(result, {name(resource, code), "", "", total ? weighted / total : 0.0, 0}, o.max_rows);
+      }
+      break;
+    }
+  }
+  if (result.rows.empty() && !all_resources) {
+    if (durations) throw std::invalid_argument("resource profiles: mean requires at least one data point");
+    if (o.metric == Metric::kAverageCaseDuration)
+      throw std::invalid_argument("resource profiles: StatisticsError: mean requires at least one data point");
+    const bool by_activity = o.metric == Metric::kActivityFrequency;
+    if (o.metric != Metric::kInteractionTwoResources && o.metric != Metric::kSocialPosition &&
+        !(by_activity && all_activities))
+      add_row(result, {o.resource, by_activity ? o.activity : std::string{}, "", 0.0, 0}, o.max_rows);
+  }
+  std::sort(result.rows.begin(), result.rows.end(), [](const auto& x, const auto& y) {
+    return std::tie(x.resource, x.activity, x.resource2) < std::tie(y.resource, y.activity, y.resource2);
+  });
+  result.diagnostics.computed = true;
+  result.diagnostics.message = result.diagnostics.output_truncated ? "row safety bound applied"
+                               : (result.rows.empty() ? "no matching data" : "ok");
+  return result;
+}
+
 // pm4py's resource_profiles functions on a DataFrame (CSV and XES uploads):
 // keys are the frame's columns (no org:resource alias, a missing column
 // raises KeyError in the metric's selection order), cells are typed (the
@@ -1325,10 +1692,7 @@ ResourceProfilesResult frame_resource_profiles(const EventLog& input, const Reso
   const auto t = or_default(o.timestamp_attribute, "time:timestamp");
   const bool start = !o.start_timestamp_attribute.empty();
   const auto s = start ? o.start_timestamp_attribute : t;
-  // Only the columns the metrics read are framed (Road Traffic Fines' whole
-  // frame took 4.4 s and 3.2 GB; round LU).
-  const auto frame = dataframe_frame_event_log(input, std::set<std::string>{r, a, c, t, s, "case:concept:name"});
-  const auto keys = frame_keys(frame, FrameKeyScope::kDataFrame);
+  const auto keys = detail::frame_keys_of_log(input);
   const auto fail = [](const std::string& message) {
     throw std::invalid_argument("resource profiles: " + message);
   };
@@ -1345,6 +1709,10 @@ ResourceProfilesResult frame_resource_profiles(const EventLog& input, const Reso
       fail(error.what());
     }
   }
+  if (auto coded = coded_resource_profiles(input, o, b, r, a, c, t, s)) return std::move(*coded);
+  // Only the columns the metrics read are framed (Road Traffic Fines' whole
+  // frame took 4.4 s and 3.2 GB; round LU).
+  const auto frame = dataframe_frame_event_log(input, std::set<std::string>{r, a, c, t, s, "case:concept:name"});
   const bool workload = metric == ResourceProfileMetric::kAverageWorkload ||
                         metric == ResourceProfileMetric::kMultitasking;
   // Most metrics keep the rows of the resource before they compare times,

@@ -17502,6 +17502,54 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PM, the hundred-thirty-seventh usability round: who did the work is found on 6.8 million events, and roles for more than 256 people
+(big logs/speed/memory line, on LM-C272). C++ and frontend.
+
+The tools of the Resources view and "Find links" were tried on 6.8 million parcel scans (600,000 cases, 400 scanners) on 16 GB and 4 cores. Those that were refused there built a frame of whole events, some 700 bytes each, to read two or three columns.
+
+| 6.8 million events | before | now |
+|---|---|---|
+| Resource profiles, 11 measures | refused | 3.4 to 9 s |
+| Attribute network | refused | 7 to 10 s |
+| Group diagnostics | refused | 4 s |
+| Role discovery | "roles_max_resources safety bound exceeded" (400 people) | 3 s |
+| Social network, the kinds beside plain handover | not tried | 1.6 to 1.9 s |
+| Find links with the page's settings | refused for memory | 6 s, says that there are too many links and what to do |
+
+| 1.4 million events | before | now |
+|---|---|---|
+| Multitasking of people | 68 s | 2.5 s |
+| Average workload | 49 s | 1.6 s |
+| Average duration of a step | not within 200 s | 1.5 s |
+| Average case duration, cases completed | 15 to 18 s | 1 to 1.2 s |
+| The other profiles | 7 to 8 s | 1 to 1.3 s |
+| Attribute network, with times between | 13 to 16 s, 3.8 GB | 1.3 to 3 s, 1.6 GB |
+| Group diagnostics | 6.7 s, 2.8 GB | 1.8 s, 1.3 GB |
+| Social network, eight kinds | 2.6 to 8.6 s, 2.6 GB | 0.5 s, 1.3 GB |
+
+(Memory is the server's highest, with the log in it: 1.25 GB of 1.4 million events, 6.0 of 6.8; there it stays below 7 now.) In the browser each of the five tools answers in 3 to 7 s on 6.8 million events, the page's longest stop is 0.7 s.
+
+What changed:
+- **Columns as numbers** (coded_columns.hpp). `coded_columns(log, keys)` gives each row of the frame a number for its value in a column (4 bytes) or its time in nanoseconds (8), and each different value once. It declines (nullopt) what it cannot say so: an XES log whose events are not in its cases' order, two cases of one name, dates beside other values in one column, times beyond pandas' nanoseconds. The frame is read then, as before. `alike_rows` gives the different rows of some columns with how many there are of each, `sorted_rows` numpy's order of a sort_values, `frame_keys_of_log` the names of a frame's columns without the frame (a missing column is said at once).
+- **Resource profiles, attribute network, group diagnostics, roles, social network and link analysis** read those. Workload and multitasking look a case up instead of walking all of them for each person. A merge of two roles works out the similarities of the new role alone.
+- **Roles** are found among up to 10,000 people without a setting (256 before).
+- **Links** are counted before they are listed: one busy value alone can have billions.
+- **"Use completed roles as diagnostics groups"** never worked on a table: the reference reads a group column beside explicit groups too, and tables have no org:group. The case's name, which every event has, is named where the form names no group column. Groups of more than about 300 people were too long for a request line; they go in the body now, which may be 4 MiB (`CPPHTTPLIB_FORM_URL_ENCODED_PAYLOAD_MAX_LENGTH`; the library's 8 KiB before).
+
+Checked: some 70,000 requests on random small logs (CSV and XES; text, numbers, truth values, dates, gaps, mixed cells and columns that are not there, as who, what, when, group and case) answer the same on the server before and after, refusals included; so do all of these tools on 1.4 million events. The fixture replay 2,673 unchanged. 350 of 953 backend tests, those that the change can reach, pass on LM-C272; 79 filter banks that share no code with it were built but not run through, the others not built. vitest 15,709 on LM-C272: 15,708 pass, and one that ran beyond its 5 s beside the others passes alone. The changed core files also compile with clang.
+
+Lessons:
+- A tool that groups or counts needs the different rows and their number, not all rows: `alike_rows` and the code that was there already do for most.
+- After a tool answers, press the button that hands its answer on: two failures lay behind each other there.
+- To test both ways of reading in one test, add an empty case of a name the log has: it says nothing and makes `coded_columns` decline.
+
+Ideas for PN, biggest first:
+- The other tools that frame a log can read `coded_columns`: attribute statistics and kde, attribute distribution, label splitting, chaotic activities, the interval tree, log features ("Clustering" 9 to 16 s and an answer of 42 MB on 6.8 million events).
+- Monte Carlo 21 s there, the times between steps fitted on all of them. Find batches answers 167 MB, the page lists the first ones. The DFG of the table is at 11.7 GB of the 12 that are let. The query behind a cube takes 11 s, "How cases end" 7 s.
+- The attribute network shows its first 10,000 links by name ("S000" to "S005" of 400 people): the busiest ones would say more. "Native output limit applied" could say which part is shown.
+- "Find links" on more than a million events always ends in too many links with its first settings; it could ask for a column first.
+- "Search and embeddings" takes 10,000 cases at most and says so.
+
 Round PL, the hundred-thirty-sixth usability round: Evaluate, the DFG of the table, concept drift and process cubes work on 6.8 million events
 (big logs/speed/memory line, on LM-C271). C++ and frontend.
 

@@ -1,6 +1,8 @@
 #include "minera/activity_alias.hpp"
 #include "minera/local_diagnostics.hpp"
 
+#include "coded_columns.hpp"
+#include "dataframe_frame_in_place.hpp"
 #include "frame_cells.hpp"
 #include "minera/dataframe_columns.hpp"
 #include "minera/frame_keys.hpp"
@@ -173,18 +175,30 @@ LocalDiagnosticsResult frame_local_diagnostics(const EventLog& input,
   const std::string activity_key = o.activity_attribute.empty() ? "concept:name" : o.activity_attribute;
   const std::string& group_key = o.group_attribute;
   // Only the three columns read are framed (Road Traffic Fines' whole frame
-  // took 3 s to answer a missing group column; round LV); frame_keys names
-  // every column.
-  const auto frame = dataframe_frame_event_log(input, std::set<std::string>{resource_key, activity_key, group_key});
-  const auto scope = FrameKeyScope::kDataFrame;
-  const auto keys = frame_keys(frame, scope);
-  const auto row_order = frame_rows(frame);
-  const bool pair_labels = pandas_row_label_keys(row_order.size(), keys.contains(activity_key) && keys.contains(resource_key));
+  // took 3 s to answer a missing group column; round LV), and none for a
+  // missing resource or activity column.
+  const std::set<std::string> selected{resource_key, activity_key, group_key};
+  const auto keys = detail::frame_keys_of_log(input);
+  const bool pair_labels =
+      pandas_row_label_keys(input.event_count(), keys.contains(activity_key) && keys.contains(resource_key));
   // The activity and resource columns are read first, and their groupby
   // sorts before the group column is read.
   if (!pair_labels)
     for (const auto* key : {&activity_key, &resource_key})
       if (!keys.contains(*key)) throw std::invalid_argument("KeyError: " + python_repr(*key));
+  // The columns as numbers where they are plain (coded_columns.hpp, round PM),
+  // their frame otherwise.
+  auto coded = pair_labels || selected.size() < 3 ? std::nullopt : detail::coded_columns(input, selected);
+  if (coded)
+    for (const auto& [key, column] : coded->columns)
+      // Explicit groups ask the group column only whether it says anything, and
+      // the case's name does for every row.
+      if (column.times || (column.cases && (key != group_key || o.explicit_groups.empty()))) {
+        coded.reset();
+        break;
+      }
+  const auto frame = coded ? dataframe_frame_part(input, 0, 1, &selected, 1) : dataframe_frame_event_log(input, selected);
+  const auto row_order = coded ? std::vector<FrameRow>{} : frame_rows(frame);
 
   LocalDiagnosticsResult result;
   result.diagnostics.trace_count = input.trace_count();
@@ -214,7 +228,7 @@ LocalDiagnosticsResult frame_local_diagnostics(const EventLog& input,
     const std::string* group = nullptr;
   };
   std::vector<Row> rows;
-  rows.reserve(input.event_count());
+  rows.reserve(coded ? 0 : input.event_count());
   // A listed name is a str: it matches only a text cell equal to it.
   std::map<std::string, std::string> text_resources;
   // The groupby keys: (activity, resource), and the group with a group
@@ -246,6 +260,35 @@ LocalDiagnosticsResult frame_local_diagnostics(const EventLog& input,
     if (o.explicit_groups.empty()) group_keys.push_back({r.value_or(python::none()), g.value_or(python::none())});
     rows.push_back(row);
   }
+  // The different rows of the coded columns, in the order they first come, and
+  // how many there are of each: they group and count as all rows do.
+  std::vector<detail::AlikeRows> alike;
+  if (coded) {
+    const auto& r = coded->at(resource_key);
+    const auto& a = coded->at(activity_key);
+    const auto& g = coded->at(group_key);
+    alike = detail::alike_rows(*coded, g.cases ? std::vector{&r, &a} : std::vector{&r, &a, &g});
+    const auto value = [](const detail::CodedColumn& column, std::size_t row) {
+      if (column.cases) return python::text("case");
+      const auto code = column.codes[row];
+      return code == detail::CodedColumn::kMissing ? python::none() : column.values[code];
+    };
+    for (const auto& like : alike) {
+      const auto who = value(r, like.row), what = value(a, like.row), group = value(g, like.row);
+      Row row;
+      if (!python::is_missing(who)) {
+        row.resource = &resources.add(who);
+        if (who.kind == python::Scalar::Kind::kText) text_resources.emplace(who.text, *row.resource);
+      }
+      if (!python::is_missing(what)) row.activity = &activities.add(what);
+      if (!python::is_missing(group)) row.group = &groups.add(group);
+      pair_keys.push_back({what, who});
+      if (o.explicit_groups.empty()) group_keys.push_back({who, group});
+      rows.push_back(row);
+    }
+    coded.reset();
+  }
+  const auto rows_like = [&](std::size_t row) { return alike.empty() ? std::uint64_t{1} : alike[row].count; };
   if (!pair_labels) {
     try {
       (void)python::groupby(pair_keys);
@@ -317,14 +360,16 @@ LocalDiagnosticsResult frame_local_diagnostics(const EventLog& input,
       throw std::invalid_argument("KeyError: " + python_repr(resource_key));
     if (resources.size() > o.max_resources)
       throw std::invalid_argument("local_diagnostics resource bound exceeded");
-    for (const auto& row : rows) {
-      if (row.resource) ++resource_rows[*row.resource];
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      const auto& row = rows[i];
+      const auto alike_rows = rows_like(i);
+      if (row.resource) resource_rows[*row.resource] += alike_rows;
       if (!row.resource || !row.activity) {
-        ++skipped;
+        skipped += static_cast<std::size_t>(alike_rows);
         continue;
       }
       auto& n = count_pair(*row.resource, *row.activity);
-      if (row.group) ++n;
+      if (row.group) n += alike_rows;
     }
   }
   std::vector<std::string> activity_order;
@@ -396,6 +441,13 @@ LocalDiagnosticsResult frame_local_diagnostics(const EventLog& input,
     ++leaves;
     return true;
   };
+  // Each group's rows with an activity, by resource (every group read all rows
+  // for them; round PM).
+  std::map<std::string, std::map<std::string, std::uint64_t>> tagged;
+  if (group_attribute_mode && !pair_labels)
+    for (std::size_t i = 0; i < rows.size(); ++i)
+      if (const auto& row = rows[i]; row.resource && row.activity && row.group)
+        tagged[*row.group][*row.resource] += rows_like(i);
   for (const auto& group : members) {
     // Every group is a key of each dict, empty when nothing is counted (no
     // activity, or no member).
@@ -430,11 +482,8 @@ LocalDiagnosticsResult frame_local_diagnostics(const EventLog& input,
         share_total += n;
       }
     } else if (group_attribute_mode) {
-      for (const auto& row : rows) {
-        if (!row.resource || !row.activity || !row.group || *row.group != group.id) continue;
-        ++share[*row.resource];
-        ++share_total;
-      }
+      share = tagged[group.id];
+      for (const auto& [r, n] : share) share_total += n;
     } else {
       for (const auto& r : group.members) {
         share[r] = resource_rows[r];

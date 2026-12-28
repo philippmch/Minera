@@ -6,14 +6,17 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <variant>
 
 #include "business_hours.hpp"
+#include "coded_columns.hpp"
 #include "frame_cells.hpp"
 #include "frame_times.hpp"
 #include "minera/dataframe_columns.hpp"
@@ -516,6 +519,143 @@ std::vector<std::optional<double>> business_durations(const EventLog& log, const
   return durations;
 }
 
+// The analysis on the frame's columns as numbers (coded_columns.hpp, round
+// PM): the frame took 700 bytes an event, and the analysis two rows of keys and
+// a reference beside each, so 6.8 million events were refused. nullopt where
+// the columns are not plain enough (several relations, no times, values Python
+// cannot put in order): the frame is read then, as before.
+std::optional<NetworkAnalysisResult> coded_network_analysis(const EventLog& log, const NetworkAnalysisOptions& o,
+                                                            const std::set<std::string>& selected,
+                                                            const std::vector<BusinessHourSlot>& slots) {
+  using detail::CodedColumn;
+  if (log.event_count() == 0 || o.out_relation_attribute != o.in_relation_attribute) return std::nullopt;
+  const auto coded = detail::coded_columns(log, selected);
+  if (!coded) return std::nullopt;
+  const auto& relation = coded->at(o.out_relation_attribute);
+  const auto& times = coded->at(o.timestamp_attribute);
+  const auto& sorting = coded->at(o.sorting_attribute);
+  const CodedColumn* const group_columns[] = {&coded->at(o.source_node_attribute), &coded->at(o.target_node_attribute),
+                                              &coded->at(o.edge_attribute)};
+  if (relation.times || !times.times || !sorting.one_kind || sorting.cases) return std::nullopt;
+  for (const auto* column : group_columns)
+    if (column->times || column->cases) return std::nullopt;
+
+  NetworkAnalysisResult result;
+  result.variant = o.variant;
+  result.diagnostics.trace_count = log.trace_count();
+  result.diagnostics.event_count = coded->rows;
+  const auto rows = detail::sorted_rows(*coded, sorting);
+  // Each row's successor: the next one of its relation, a missing relation
+  // being one of its own (relation_key).
+  constexpr auto kNone = std::numeric_limits<std::uint32_t>::max();
+  std::vector<std::uint32_t> successors(rows.size(), kNone);  // by place in the order, a row
+  bool linked = false;
+  {
+    const std::size_t relations = relation.cases ? coded->case_rows.size() : relation.values.size() + 1;
+    std::vector<std::uint32_t> next(relations, kNone);
+    for (std::size_t i = rows.size(); i-- > 0;) {
+      const auto code = relation.codes[rows[i]];
+      auto& following = next[code == CodedColumn::kMissing ? relations - 1 : code];
+      successors[i] = following;
+      linked = linked || following != kNone;
+      following = rows[i];
+    }
+  }
+  if (o.business_hours) {
+    // As business_durations: a join of no rows, then a missing time on one.
+    if (!linked)
+      throw std::invalid_argument(
+          "network analysis: ValueError: Cannot set a DataFrame with multiple columns to the single column "
+          "@@timestamp_diff");
+    if (times.missing)
+      for (std::size_t i = 0; i < rows.size(); ++i)
+        if (successors[i] != kNone && (times.instants[rows[i]] == CodedColumn::kNoTime ||
+                                       times.instants[successors[i]] == CodedColumn::kNoTime))
+          throw std::invalid_argument("network analysis: ValueError: cannot convert float NaN to integer");
+  }
+  const auto duration = [&](std::uint32_t from, std::uint32_t to) {
+    const auto start = times.instants[from], end = times.instants[to];
+    if (start == CodedColumn::kNoTime || end == CodedColumn::kNoTime) return std::numeric_limits<double>::quiet_NaN();
+    const auto a = detail::coded_instant(start), b = detail::coded_instant(end);
+    if (!o.business_hours) return frame_times::total_seconds(a, b);
+    const auto wall = [](const ParsedExactTimestamp& date) {
+      return date.seconds * 1000000 + static_cast<std::int64_t>(date.nanoseconds) / 1000;
+    };
+    return detail::business_elapsed_seconds_microseconds(wall(a), wall(b), slots);
+  };
+  // The links by source, target and edge, in the order they first come.
+  struct Edge {
+    std::uint32_t source, target, activity;
+    std::uint64_t count = 0;
+    std::vector<double> performance;
+  };
+  std::vector<Edge> edges;
+  std::unordered_map<std::uint64_t, std::unordered_map<std::uint32_t, std::uint32_t>> places;
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    if (successors[i] == kNone) continue;
+    const auto from = rows[i], to = successors[i];
+    const auto source = group_columns[0]->codes[from], target = group_columns[1]->codes[to];
+    const auto activity = group_columns[2]->codes[o.edge_reference == NetworkAnalysisEdgeReference::kOut ? from : to];
+    if (source == CodedColumn::kMissing || target == CodedColumn::kMissing || activity == CodedColumn::kMissing) continue;
+    ++result.diagnostics.link_count;
+    const auto [at, added] = places[std::uint64_t{source} << 32 | target].try_emplace(
+        activity, static_cast<std::uint32_t>(edges.size()));
+    if (added) edges.push_back({source, target, activity, 0, {}});
+    auto& edge = edges[at->second];
+    ++edge.count;
+    if (!o.include_performance) continue;
+    if (result.diagnostics.performance_value_count >= o.max_values) {
+      result.diagnostics.output_truncated = true;
+      continue;
+    }
+    edge.performance.push_back(duration(from, to));
+    ++result.diagnostics.performance_value_count;
+  }
+  // pandas' groupby over the different links, each standing for all alike it.
+  // Where every column has values of one kind, their order is the groups'.
+  std::vector<std::uint32_t> order(edges.size());
+  std::iota(order.begin(), order.end(), std::uint32_t{0});
+  if (std::ranges::all_of(group_columns, [](const auto* column) { return column->one_kind; })) {
+    const auto source = group_columns[0]->ranks(), target = group_columns[1]->ranks(), activity = group_columns[2]->ranks();
+    std::ranges::sort(order, {}, [&](std::uint32_t i) {
+      return std::tuple{source[edges[i].source], target[edges[i].target], activity[edges[i].activity]};
+    });
+  } else {
+    std::vector<std::vector<python::Scalar>> keys;
+    keys.reserve(edges.size());
+    for (const auto& edge : edges)
+      keys.push_back({group_columns[0]->values[edge.source], group_columns[1]->values[edge.target],
+                      group_columns[2]->values[edge.activity]});
+    std::vector<python::Group> groups;
+    try {
+      groups = python::groupby(keys);
+    } catch (const python::TypeError&) {
+      return std::nullopt;
+    }
+    order.clear();
+    for (const auto& group : groups) {
+      if (group.rows.size() != 1) return std::nullopt;
+      order.push_back(static_cast<std::uint32_t>(group.rows.front()));
+    }
+  }
+  for (const auto i : order) {
+    if (result.edges.size() >= o.max_rows) {
+      result.diagnostics.output_truncated = true;
+      break;
+    }
+    auto& edge = edges[i];
+    result.edges.push_back({python::str(group_columns[0]->values[edge.source]),
+                            python::str(group_columns[1]->values[edge.target]),
+                            python::str(group_columns[2]->values[edge.activity]), edge.count, std::move(edge.performance)});
+  }
+  result.diagnostics.row_count = result.edges.size();
+  result.diagnostics.computed = true;
+  result.diagnostics.message = result.diagnostics.output_truncated ? "output safety bound applied"
+                               : result.edges.empty()              ? "no links"
+                                                                   : "ok";
+  return result;
+}
+
 }  // namespace
 
 NetworkAnalysisResult discover_network_analysis(const EventLog& input, const NetworkAnalysisOptions& o) {
@@ -540,13 +680,16 @@ NetworkAnalysisResult discover_network_analysis(const EventLog& input, const Net
                                      o.in_relation_attribute};
   Reader reader;
   if (input.dataframe_columns) {
+    frame_columns = detail::frame_keys_of_log(input);
+    require_columns(input, o, &frame_columns);
+    const auto slots = o.business_hours ? normalized_slots(o) : std::vector<BusinessHourSlot>{};
+    if (auto coded = coded_network_analysis(input, o, framed, slots)) return std::move(*coded);
     frame_storage = dataframe_frame_event_log(input, framed);
     reader.frame = &*frame_storage;
     reader.framed = &framed;
-    frame_columns = frame_keys(*frame_storage, FrameKeyScope::kDataFrame);
   }
   const EventLog& log = reader.frame ? *reader.frame : input;
-  require_columns(log, o, reader.frame ? &frame_columns : nullptr);
+  if (!reader.frame) require_columns(log, o, nullptr);
   const auto slots = o.business_hours ? normalized_slots(o) : std::vector<BusinessHourSlot>{};
   NetworkAnalysisResult result;
   result.variant = o.variant;

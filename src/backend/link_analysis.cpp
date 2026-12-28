@@ -7,16 +7,20 @@
 #include "frame_cells.hpp"
 #include "python_scalar.hpp"
 #include "numpy_object_sort.hpp"
+#include "coded_columns.hpp"
 #include "pandas_merge_order.hpp"
 #include "parallel_parts.hpp"
 
 #include <optional>
 
 #include <algorithm>
+#include <cstdint>
+#include <functional>
 #include <map>
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -366,12 +370,118 @@ std::string cell_text(const std::optional<python::Scalar>& cell, const FrameColu
   return python::str(*cell);
 }
 
+// The link columns of an upload as numbers (coded_columns.hpp, round PM), where
+// they are plain: both texts, or both ints and floats. The frame's rows with a
+// cell and a text for each took 700 bytes an event, so the search for links in
+// 6.8 million events ran out of memory before it could say anything.
+struct CodedLinks {
+  detail::CodedColumns columns;
+  FrameColumn out, in;
+  std::vector<std::uint32_t> order;  // the rows as sorted
+  // By code: the value, and the number both sides know it by.
+  std::vector<python::Scalar> out_scalars, in_scalars;
+  std::vector<std::size_t> out_numbers, in_numbers;
+};
+
+std::optional<CodedLinks> coded_links(const EventLog& log, const LinkAnalysisOptions& options) {
+  using T = DataFrameColumnType;
+  const auto out = frame_column_name(options.out_column), in = frame_column_name(options.in_column),
+             sorting = frame_column_name(options.sorting_column);
+  auto coded = detail::coded_columns(log, {out, in, sorting});
+  if (!coded || !coded->rows) return std::nullopt;
+  const auto& by = coded->at(sorting);
+  if (by.cases || !by.one_kind) return std::nullopt;
+  // The columns' types are the log's: a row of each different value names them.
+  const auto scalars = [&](const std::string& name, FrameColumn& column) -> std::optional<std::vector<python::Scalar>> {
+    const auto& codes = coded->at(name);
+    if (codes.times) return std::nullopt;
+    const auto frame = dataframe_frame_event_log(
+        detail::log_of_rows(log, *coded, detail::alike_rows(*coded, {&codes})), std::set<std::string>{name});
+    column = frame_column(frame, frame_keys(frame, FrameKeyScope::kDataFrame), name);
+    const auto type = column.type.value_or(T::kString);
+    if (type != T::kString && type != T::kInt64 && type != T::kFloat64) return std::nullopt;
+    auto values = codes.values;
+    if (codes.cases) {
+      for (const auto& trace : frame.traces) {
+        auto cell = frame_row_scalar(frame, trace, trace.events.front(), name);
+        if (!cell || python::is_missing(*cell)) return std::nullopt;
+        values.push_back(std::move(*cell));
+      }
+      if (values.size() + 1 != coded->case_rows.size()) return std::nullopt;
+    }
+    for (const auto& value : values) {
+      const bool text = value.kind == python::Scalar::Kind::kText;
+      // 0.0 and -0.0 are one value with two texts.
+      if (text != (type == T::kString) || (type == T::kFloat64 && python::equal(value, python::integer(0)))) return std::nullopt;
+    }
+    return values;
+  };
+  CodedLinks result;
+  auto left = scalars(out, result.out);
+  if (!left) return std::nullopt;
+  result.out_scalars = std::move(*left);
+  if (out == in) {
+    result.in = result.out;
+  } else {
+    auto right = scalars(in, result.in);
+    if (!right) return std::nullopt;
+    result.in_scalars = std::move(*right);
+    if ((result.out.type.value_or(T::kString) == T::kString) != (result.in.type.value_or(T::kString) == T::kString))
+      return std::nullopt;
+  }
+  std::unordered_map<std::string, std::size_t> numbers;
+  const auto number = [&](const std::vector<python::Scalar>& values) {
+    std::vector<std::size_t> own;
+    own.reserve(values.size());
+    for (const auto& value : values) own.push_back(numbers.try_emplace(python::identity(value), numbers.size()).first->second);
+    return own;
+  };
+  result.out_numbers = number(result.out_scalars);
+  result.in_numbers = number(result.in_scalars);
+  result.order = detail::sorted_rows(*coded, by);
+  coded->columns.erase(sorting == out || sorting == in ? std::string() : sorting);
+  result.columns = std::move(*coded);
+  return result;
+}
+
+// Whether the merge keeps more pairs than `bound`, before they are listed: the
+// pairs of one busy value alone may be billions.
+template <typename Key>
+bool more_links_than(const std::vector<std::optional<Key>>& out_keys, const std::vector<std::optional<Key>>& in_keys,
+                     const LinkAnalysisOptions& options) {
+  // A missing key matches a missing one.
+  std::unordered_map<Key, std::size_t> met;
+  std::size_t missing = 0, links = 0;
+  const auto met_with = [&](const std::optional<Key>& key) -> std::size_t {
+    if (!key) return missing;
+    const auto found = met.find(*key);
+    return found == met.end() ? 0 : found->second;
+  };
+  const auto meet = [&](const std::optional<Key>& key) { ++(key ? met[*key] : missing); };
+  if (!options.look_forward)
+    for (const auto& key : in_keys) meet(key);
+  for (std::size_t row = out_keys.size(); row-- > 0;) {
+    const auto targets = met_with(out_keys[row]);
+    links += options.keep_first_occurrence ? std::min<std::size_t>(targets, 1) : targets;
+    if (links > options.max_links) return true;
+    if (options.look_forward) meet(in_keys[row]);
+  }
+  return false;
+}
+
 }  // namespace
 
 LinkAnalysisResult discover_link_analysis(const EventLog& log,
                                           const LinkAnalysisOptions& options) {
   std::optional<EventLog> frame;
+  std::optional<CodedLinks> coded;
   if (log.dataframe_columns) {
+    const auto keys = detail::frame_keys_of_log(log);
+    if (keys.contains(frame_column_name(options.out_column)) && keys.contains(frame_column_name(options.in_column)) &&
+        keys.contains(frame_column_name(options.sorting_column)))
+      coded = coded_links(log, options);
+  }
+  if (log.dataframe_columns && !coded) {
     // Only the three columns read are framed (Road Traffic Fines' whole
     // frame took 11 s and 4 GB; round LV). The key checks read the frame's
     // columns, which name every column.
@@ -380,7 +490,7 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
                                    frame_column_name(options.sorting_column)});
     if (frame->traces.size() != log.traces.size()) frame.reset();
   }
-  if (!frame) {
+  if (!frame && !coded) {
     validate_column(log, options.out_column, "link_analysis_out_column");
     validate_column(log, options.in_column, "link_analysis_in_column");
     validate_column(log, options.sorting_column,
@@ -412,7 +522,17 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
   Cells out_cells, own_in_cells;
   std::vector<std::string> out_values, in_values;
   bool merge_numeric = false, out_dates = false, in_dates = false, one_column = false;
-  if (frame) {
+  if (coded) {
+    out = coded->out;
+    in = coded->in;
+    one_column = out->name == in->name;
+    merge_numeric = out->type.value_or(DataFrameColumnType::kString) != DataFrameColumnType::kString;
+    std::vector<Row> sorted;
+    sorted.reserve(count);
+    for (const auto row : coded->order) sorted.push_back(rows[row]);
+    rows = std::move(sorted);
+    coded->order = {};
+  } else if (frame) {
     // The frame's rows in its row order (an XES upload's file order).
     std::vector<std::size_t> offsets(frame->traces.size() + 1, 0);
     for (std::size_t t = 0; t < frame->traces.size(); ++t) offsets[t + 1] = offsets[t] + frame->traces[t].events.size();
@@ -509,7 +629,23 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
   // A key is the number its text was given when it was first seen.
   using Key = std::optional<std::size_t>;
   std::unordered_map<std::string, std::size_t> numbers;
+  const auto coded_side = [&](bool out_side) {
+    const bool left = out_side || one_column;
+    return std::tuple{std::cref(coded->columns.at((left ? out : in)->name).codes),
+                      std::cref(left ? coded->out_scalars : coded->in_scalars),
+                      std::cref(left ? coded->out_numbers : coded->in_numbers)};
+  };
   const auto keys_of = [&](bool out_side) {
+    if (coded) {
+      const auto& [codes, scalars, own] = coded_side(out_side);
+      std::vector<Key> keys;
+      keys.reserve(rows.size());
+      for (const auto& row : rows) {
+        const auto code = codes.get()[row.input_index];
+        keys.push_back(code == detail::CodedColumn::kMissing ? Key{} : Key{own.get()[code]});
+      }
+      return keys;
+    }
     const auto& values = out_side ? out_values : in_values;
     const auto& cells = out_side ? out_cells : in_cells;
     std::vector<std::optional<std::string>> texts(frame ? rows.size() : 0);
@@ -535,6 +671,17 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
   const auto own_in_keys = one_column ? std::vector<Key>{} : keys_of(false);
   const auto& in_keys = one_column ? out_keys : own_in_keys;
   const auto monotonic = [&](bool out_side) {
+    if (coded) {
+      const auto side = coded_side(out_side);
+      const auto& codes = std::get<0>(side).get();
+      const auto& scalars = std::get<1>(side).get();
+      std::vector<std::uint32_t> values;
+      values.reserve(rows.size());
+      for (const auto& row : rows) values.push_back(codes[row.input_index]);
+      return detail::pandas_keys_monotonic(
+          values, [](std::uint32_t code) { return code == detail::CodedColumn::kMissing; },
+          [&](std::uint32_t a, std::uint32_t b) { return a == b ? 0 : python::compare(scalars[a], scalars[b]); });
+    }
     if (!frame) {
       std::vector<const std::string*> values;
       for (const auto& row : rows) values.push_back(&(out_side ? out_values : in_values)[row.input_index]);
@@ -547,7 +694,9 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
         values, [](const std::optional<python::Scalar>* cell) { return !*cell || python::is_missing(**cell); },
         [](const std::optional<python::Scalar>* a, const std::optional<python::Scalar>* b) { return python::compare(**a, **b); });
   };
-  const auto pairs = detail::pandas_inner_merge_order(out_keys, in_keys, frame && merge_numeric, monotonic(true), monotonic(false));
+  const bool out_monotonic = monotonic(true), in_monotonic = one_column ? out_monotonic : monotonic(false);
+  if (more_links_than(out_keys, in_keys, options)) throw std::invalid_argument("link analysis exceeded max_links");
+  const auto pairs = detail::pandas_inner_merge_order(out_keys, in_keys, (frame || coded) && merge_numeric, out_monotonic, in_monotonic);
 
   std::vector<std::size_t> sources;  // in first-appearance order
   std::map<std::size_t, std::vector<std::size_t>> added;  // targets in insertion order
@@ -592,7 +741,7 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
     }
     std::vector<std::pair<std::size_t, std::size_t>> walk;
     for (const auto& [target_index, source_index] : detail::pandas_inner_merge_order(
-             in_keys, out_keys, frame && merge_numeric, monotonic(false), monotonic(true))) {
+             in_keys, out_keys, (frame || coded) && merge_numeric, in_monotonic, out_monotonic)) {
       if (options.look_forward && target_index <= source_index) continue;
       if (kept.erase({source_index, target_index})) walk.emplace_back(source_index, target_index);
     }
@@ -640,6 +789,11 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
   if (linked.size() > options.max_links)
     throw std::invalid_argument("link analysis exceeded max_links");
   const auto value_of = [&](const Row& row, bool out_side) {
+    if (coded) {
+      const auto& [codes, scalars, own] = coded_side(out_side);
+      const auto code = codes.get()[row.input_index];
+      return code == detail::CodedColumn::kMissing ? std::string("nan") : python::str(scalars.get()[code]);
+    }
     if (!frame) return (out_side ? out_values : in_values)[row.input_index];
     return cell_text((out_side ? out_cells : in_cells)[row.input_index], out_side ? *out : *in);
   };
