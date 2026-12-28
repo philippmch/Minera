@@ -366,7 +366,7 @@ export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED
 const ACTUAL_HINT = /^(?!.*(?:start|begin|departure|inizio|debut|anfang)).*(^|[^a-z])(actual|ist|tatsachlich\w*|effective|effettiv[ao]|reell?e?|real)([^a-z]|$)/;
 // Round LM-C67: names written together ("CreatedById", "actor_login"), and a hospital's staff.
 // Round LM-C68: a recruiter, a person, a list's member, and the words of more languages.
-const RESOURCE_HINT = /(^|[^a-z])(sender|usr|absender|speaker|who|person|initials|member|recruiter|adjuster|assessor|inspector|examiner|grader|clerk|cashier|accountant|buyer|planner|updater|deployer|committer|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|responsabil|funcionario|atendente|pracownik|pracovnik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource(?![ _]?(?:sub)?type)|ressource|performer|(^|[^a-z])by[._](?:display[ _]?)?(?:name|login|email)$|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|utilizador|empleado|utilisateur|employe/;
+const RESOURCE_HINT = /(^|[^a-z])(sender|usr|absender|speaker|who|person|initials|member|recruiter|adjuster|assessor|inspector|examiner|grader|clerk|cashier|accountant|buyer|planner|updater|deployer|committer|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|responsabil|funcionario|atendente|pracownik|pracovnik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource(?![ _]?(?:sub)?type)|ressource|performer|(^|[^a-z])by[._](?:display[ _]?)?(?:name|login|email)$|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator(?!y)|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|utilizador|empleado|utilisateur|employe/;
 
 /**
  * Round LM-C98: roles without the columns that are empty on nearly every row, whatever their names say (Toggl's "Task",
@@ -399,6 +399,11 @@ function engineRoles(names: readonly string[], rows: readonly string[][]): CsvRo
   const find = (pattern: RegExp) => names.find(name => pattern.test(name.trim())), filled = (name: string) => rows.every(row => (row[names.indexOf(name)] ?? "").trim() !== "");
   const key = find(/^item[_ ]key$/i), step = find(/^(?:activity[_ ](?:label|name|display[_ ]name)|process[_ ]activity)$/i);
   if (key && find(/^item[_ ]type$/i) && step && filled(key)) return {caseColumn: key, activityColumn: names.find(name => /^activity[_ ](?:label|name|display[_ ]name)$/i.test(name.trim())) ?? step};
+  // Round LM-C243: ProcessMaker's list of what was handed to whom, beside each thread's status, and ELO's workflows, whose steps are nodes.
+  const task = find(/^tas_title$/i), run = find(/^app_number$/i) ?? find(/^app_uid$/i);
+  if (task && run && filled(run)) return {caseColumn: run, activityColumn: task};
+  const node = find(/^knoten[ _-]?(?:name|bezeichnung)?$/i), flow = node && names.find(name => /^workflow[ _-]?(?:id|nr|nummer|no)$/i.test(name.trim()));
+  if (node && flow && filled(flow) && filled(node)) return {caseColumn: flow, activityColumn: node};
   const of = find(/^pxHistoryForReference$/i), told = find(/^pyMessageKey$/i);
   return of && told && filled(of) && filled(told) ? {caseColumn: of, activityColumn: told} : null;
 }
@@ -411,6 +416,12 @@ const RECORD_KIND = /^(?:payment|order|refund|invoice|customer|subscription|char
 function calledForItsKind(names: readonly string[], rows: readonly string[][], column: string): boolean {
   const at = names.indexOf(column), first = (rows[0]?.[at] ?? "").trim();
   return /^(?:resource|object)$/i.test(column.trim()) && RECORD_KIND.test(first) && rows.every(row => (row[at] ?? "").trim() === first);
+}
+
+/** Round LM-C243: the column of ids that number the legs of a call or the parts of a case ("Session ID - Sequence No."), and what the whole is called. */
+export function sessionOfLegs(names: readonly string[]): {legs: string; session: string} | null {
+  for (const legs of names) { const session = /^(.*\S)\s*[-–/]\s*(?:sequence|seq|leg|segment|part|teil|abschnitt)(?:[ _.]*(?:no|nr|num|number|nummer|id|#))?\.?$/i.exec(legs.trim())?.[1]; if (session) return {legs, session}; }
+  return null;
 }
 
 /**
@@ -427,6 +438,8 @@ export function withoutOther(roles: CsvRoleColumns, names: readonly string[], ro
     const step = /^(?:folder|\w*[_ ]?table)/i.test(job) ? names.find(name => /^job[_ ]?name$/i.test(name.trim())) : undefined, rest = Object.fromEntries(Object.entries(roles).filter(([, name]) => name !== step)) as CsvRoleColumns;
     return {...rest, caseColumn: runs, ...(step ? {activityColumn: step} : {})};
   }
+  const session = sessionOfLegs(names)?.session;
+  if (session && session === runs) return {...roles, caseColumn: runs};
   const engine = engineRoles(names, rows);
   if (engine) return {...roles, ...engine};
   if (roles.resourceColumn && calledForItsKind(names, rows, roles.resourceColumn)) { const {resourceColumn: _, ...rest} = roles; roles = rest; }

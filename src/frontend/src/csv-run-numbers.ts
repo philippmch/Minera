@@ -8,8 +8,11 @@
 // Round LM-C113: a scheduler's history (SQL Server Agent) numbers nothing but each row, and all runs of a job, a night
 // apart, were one case or each step its own. There a run begins where the job's first step comes again, and is called by
 // when it did. Control-M names a run by its day ("Order Date") within a folder.
+//
+// Round LM-C243: the other way round, a contact centre (Cisco UCCX) numbers each leg of a call in the call's own id:
+// "1-45000-0" and "1-45000-1" under "Session ID - Sequence No.". Each leg was a case of one step; the call is one.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
-import { guessCsvRoles, looksLikeDate } from "./csv-column-guess";
+import { guessCsvRoles, looksLikeDate, sessionOfLegs } from "./csv-column-guess";
 import { fileRewrittenInPieces, forEachPieceOf, looksLikeTimeOfDay } from "./csv-date-time";
 
 const RUN_NAME = /^(?:dag[_ ]?)?(?:run|build|pipeline[_ ]?run|workflow[_ ]?run)(?:[_ ]?(?:id|no|nr|num|number|name|#))?$|^logical[_ ]date$|^execution[_ ]date$/, RUN_DAY = /^(?:order|odate|business|scheduling)[_ ]?date$|^odate$/;
@@ -17,7 +20,7 @@ const JOB_NAME = /^(?:dag|job|workflow|pipeline|flow|project|repo|repository)(?:
 const plain = (name: string) => name.trim().replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase();
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
-export interface RunNumbers { job: string; run: string; column: string; /** The runs are told by their steps starting over. */ counted?: boolean; /** The run is a day: the pair is the run even where one job is all there is. */ day?: boolean }
+export interface RunNumbers { job: string; run: string; column: string; /** The runs are told by their steps starting over. */ counted?: boolean; /** The run is a day: the pair is the run even where one job is all there is. */ day?: boolean; /** `run` holds the id of the whole and the number of its part. */ parts?: boolean }
 
 /** An id no other job's run has ("9000001234", a UUID): what differs beside it are the run's own parts, GitHub's jobs of a run. */
 const OWN_ID = /^(?:\d{7,}|\{?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}?)$/i;
@@ -94,13 +97,28 @@ export function keepRunNumbers(from: File, to: File): void { const found = read.
 /** The column put together from a table's jobs and their runs. */
 export const runColumn = (file: File | null | undefined): string | undefined => file ? read.get(file)?.column : undefined;
 
+/** The table with the calls its legs belong to as a column, or null for one without such ids. */
+async function fileWithSessions(file: File, names: readonly string[], rows: readonly string[][], delimiter: string): Promise<File | null> {
+  const found = sessionOfLegs(names), at = names.indexOf(found?.legs ?? "");
+  if (!found || names.some((name) => name.trim().toLowerCase() === found.session.toLowerCase())) return null;
+  const ids = rows.map((row) => (row[at] ?? "").trim()).filter(Boolean), whole = (id: string) => /^(.*\S)\s*[-/.]\s*\d{1,3}$/.exec(id.trim())?.[1] ?? id.trim(), wholes = new Set(ids.map(whole));
+  // Numbered within their call, so that a few numbers come again and again; otherwise the last digits are the id's own.
+  if (ids.length < 2 || ids.some((id) => whole(id) === id) || wholes.size === ids.length || new Set(ids.map((id) => id.slice(whole(id).length))).size > Math.max(3, wholes.size)) return null;
+  const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, place) => {
+    const values = csvHeaderNames(record, delimiter);
+    return record + delimiter.repeat(Math.max(1, names.length - values.length + 1)) + cell(place ? whole(values[at] ?? "") : found.session, delimiter);
+  }).join("\n") + "\n");
+  read.set(written, { job: found.session, run: found.legs, column: found.session, parts: true });
+  return written;
+}
+
 /** The table with each row's job and run as one column, or null for one that needs none. */
 export async function fileWithRunNumbers(file: File, sample: string, truncated: boolean): Promise<File | null> {
   const header = csvHeaderLine(sample);
   if (!header) return null;
   const lines = csvDataRows(sample, truncated, 400), delimiter = delimiterForHeader(file.name, header, lines) ?? ",";
   const names = csvHeaderNames(header, delimiter), rows = lines.map((row) => csvHeaderNames(row, delimiter)), found = runNumbers(names, rows);
-  if (!found) return fileWithCountedRuns(file, names, rows, delimiter);
+  if (!found) return await fileWithSessions(file, names, rows, delimiter) ?? fileWithCountedRuns(file, names, rows, delimiter);
   const run = names.indexOf(found.run), job = names.indexOf(found.job), jobs = new Map<string, string>();
   // Looked for in the whole table: sorted by job, its start holds the runs of one.
   let shared = found.day === true;
@@ -125,6 +143,7 @@ export async function fileWithRunNumbers(file: File, sample: string, truncated: 
 /** What is said of a table read so, or null. */
 export function runNumbersText(file: File | null | undefined): string | null {
   const found = file && read.get(file);
+  if (found?.parts) return `“${found.run}” numbers each part of a case, so what is in front of that number is a column of its own, “${found.column}”.`;
   if (found?.counted) return `Nothing in the table says which run a row belongs to, so each run of a “${found.job}” begins where its steps start over and is called by when it did: “${found.column}”.`;
   return found ? `Several of “${found.job}” have the same “${found.run}”, so the two together are a column of their own, “${found.column}”.` : null;
 }

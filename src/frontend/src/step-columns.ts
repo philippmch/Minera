@@ -17,20 +17,20 @@ import { onlyOffsets } from "./zoned-times";
 /** A column's value at each step of the flat cases: its place in `values`, NO_VALUE without one. */
 export interface StepColumn { label: string; values: readonly string[]; of: Uint8Array; /** Round LM-C242: it says what came of the step ("Check result"): to be asked for, not to be found out. */ outcome?: true; }
 
-/** Logs of more steps are not read once more for it, and so many columns at most. */
-const MOST_STEPS = 600_000, MOST_COLUMNS = 6;
+/** Logs of more steps are not read once more for it, unless it is asked for (round LM-C243: in Tables), and so many columns at most. */
+const MOST_STEPS = 600_000, MOST_ASKED = 5_000_000, MOST_COLUMNS = 6;
 
 /** The rows a table was read from, for as long as the log is held: a table is kept longer, for the cases a filter leaves out. */
 const rowsOf = new WeakMap<Int32Array, WeakRef<readonly Trace[]>>();
 export function rememberRows({ steps }: Pick<FlatCases, "steps">, traces: readonly Trace[]): void { rowsOf.set(steps, new WeakRef(traces)); }
 
 const columnsRead = sharedSlices<StepColumn[]>();
-/** The columns of a few values that change within the cases; none of a table whose rows are gone, nor where they name the people who do the steps. What came of the steps is marked. */
-export const stepColumnSlices = (table: Pick<FlatCases, "steps" | "offsets" | "people">): Slices<StepColumn[]> => columnsRead(table.steps, [], () => read(table));
+/** The columns of a few values that change within the cases; none of a table whose rows are gone, nor where they name the people who do the steps. What came of the steps is marked. `asked`: somebody waits for them, so that a big log is read too. */
+export const stepColumnSlices = (table: Pick<FlatCases, "steps" | "offsets" | "people">, asked = false): Slices<StepColumn[]> => { const most = asked ? MOST_ASKED : MOST_STEPS; return columnsRead(table.steps, [table.steps.length <= most], () => read(table, most)); };
 
-function* read({ steps, offsets, people }: Pick<FlatCases, "steps" | "offsets" | "people">): Slices<StepColumn[]> {
+function* read({ steps, offsets, people }: Pick<FlatCases, "steps" | "offsets" | "people">, most: number): Slices<StepColumn[]> {
   const traces = rowsOf.get(steps)?.deref();
-  if (!traces || traces.length !== offsets.length - 1 || steps.length > MOST_STEPS) return [];
+  if (!traces || traces.length !== offsets.length - 1 || steps.length > most) return [];
   interface Found { values: Map<string, number>; of: Uint8Array; changing: number; last: number; }
   const source = findStartSource(traces), found = new Map<string, Found | null>();
   yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {

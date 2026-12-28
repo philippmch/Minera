@@ -20,6 +20,7 @@ import { SLICED_EVENTS } from "../slices";
 import { readStored, writeStored } from "../storage";
 import type { MineraExport } from "../types";
 import { FarDatesNote } from "./FarDatesNote";
+import { ReportTemplates, useReportTemplates } from "./ReportTemplates";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { TooManySteps } from "./TooManySteps";
@@ -132,6 +133,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const begun = useMemo<Report | null>(() => first && !report ? written(first, firstSections(first)) : null, [first, report, title, notes, off, name, data.dataset]); // eslint-disable-line react-hooks/exhaustive-deps
   const titleField = useRef<HTMLInputElement | null>(null);
   const [state, setState] = useState<{ busy?: "docx" | "pptx"; error?: string } | null>(null);
+  const [templates, setTemplates] = useReportTemplates();
   const file = (title?.trim() || `${name} - process report`).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "process report"; // eslint-disable-line no-control-regex
   /** Round LM-C230: a slide is wide and low: it shows a map of its own, unless the one set on the Process map was asked for. */
   const forSlides = (): Report => {
@@ -143,7 +145,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
     if (!report) return;
     setState({ busy: kind });
     try {
-      downloadBlob(await (kind === "docx" ? reportDocx(report, pictureBytes) : reportPptx(forSlides(), pictureBytes)), `${file}.${kind}`);
+      downloadBlob(await (kind === "docx" ? reportDocx(report, pictureBytes, templates.docx) : reportPptx(forSlides(), pictureBytes, templates.pptx)), `${file}.${kind}`);
       setState(null);
     } catch (cause) {
       setState({ error: `Could not write the ${kind === "docx" ? "Word document" : "PowerPoint presentation"}: ${cause instanceof Error ? cause.message : String(cause)}` });
@@ -185,6 +187,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
             }} />}
         </div>
         {state?.error && <p className="pnml-error" role="alert">{state.error}</p>}
+        <ReportTemplates templates={templates} onChange={setTemplates} />
       </section>
       {findings?.far && <FarDatesNote far={findings.far} clock={findings.clock} dateOnly={findings.dateOnly} events={data.event_count} onKeep={onKeepPeriod} busy={busy} />}
       {!ready ? <TraceLoadNote load={load} cases={data.trace_count} />

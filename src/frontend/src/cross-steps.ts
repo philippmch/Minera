@@ -61,7 +61,7 @@ export function* stepSideSlices(table: FlatCases, groupings: readonly Grouping[]
   if (clocked > size / 2) yield* add("step:hour", "The hour it was done", DONE, "hour done", (index) => Number.isNaN(ends[index]) ? -1 : hourOf(clock, ends[index]), Array.from({ length: 24 }, (_, hour) => ({ short: `${hour}:00`, words: `done between ${hour}:00 and ${hour + 1}:00` })), true);
   yield* add("step:name", "The step", STEP, "step", (index) => steps[index], names.map((name) => ({ short: name, words: `“${name}”`, id: name })));
   if (people) { const { of, spelled = people.names } = people; yield* add("step:who", "Who did it", STEP, "who did it", (index) => of[index], spelled.map((name) => ({ short: name, words: `by ${name}`, id: name }))); }
-  const own = yield* stepColumnSlices(table), ownNames = new Set(own.map(({ label }) => label));
+  const own = yield* stepColumnSlices(table, true), ownNames = new Set(own.map(({ label }) => label));
   for (const { label, values, of } of own) yield* add(`step:${label}`, label, COLUMNS, label, (index) => of[index] === NO_VALUE ? -1 : of[index], values.map((value) => ({ short: value, words: `with ${label} “${value}”`, id: value })));
   for (const grouping of groupings) {
     const { id, label, column, placesOf, groups } = grouping;

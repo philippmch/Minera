@@ -3292,6 +3292,10 @@ a.btn-ghost { text-decoration: none; }
 .report-paper { max-width: 860px; margin: 20px auto 40px; box-shadow: var(--shadow-raised); border: 1px solid var(--line-soft); background: #fff; }
 @media (max-width: 800px) { .report-fields { grid-template-columns: minmax(0, 1fr); } }
 .report-controls .table-export { margin-left: 0; }
+.report-templates { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: baseline; font-size: 13px; }
+.report-templates .link-button { font-size: 13px; }
+.report-templates .pnml-error { flex-basis: 100%; max-width: none; margin: 0; }
+.report-template { overflow-wrap: anywhere; }
 .report-controls .query-actions { align-items: center; }
 .report-controls .query-actions .btn-ghost { font-size: 12px; padding: 6px 12px; }
 /* Round LM-C66: two groups of cases side by side. */

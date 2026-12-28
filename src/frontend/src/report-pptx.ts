@@ -1,38 +1,58 @@
 // Round LM-C230: the report as a PowerPoint presentation (.pptx). Whoever presents what a log says copied the report's
 // pictures and tables onto slides one by one. Here every section is a slide, or as many as it needs: titles, lists and
 // tables that can be edited, the pictures as PNG, in the reader's own theme once a design is picked in PowerPoint.
+// Round LM-C243: or in a template of the reader's own, on its layouts, in its fonts and colours (slide-design.ts).
 
 import { leadsOn, type Report, type ReportBlock, type ReportText } from "./report";
 import { noteParagraphs } from "./report-html";
 import type { ReportPicture } from "./report-pictures";
+import { openOffice, child, localName, nodesOf, partXml, relationKind, relationsOf, without, writeOffice, writeXml, XML_HEAD, type NewPart, type OfficeFile, type Relation } from "./office-template";
 import { xmlEscape, zipBlob } from "./sheet-export";
+import { slideDesign, type SlideDesign, type TitleRoom } from "./slide-design";
 import { withUnits } from "./unit-words";
 
 export const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 
 /** Points: a wide slide, what lies between its margins, and sizes of type. */
-const SLIDE = { width: 960, height: 540 }, LEFT = 44, WIDTH = SLIDE.width - 2 * LEFT, TOP = 92, BOTTOM = 494;
+const SLIDE = { width: 960, height: 540 }, OWN_LEFT = 44, OWN_WIDTH = SLIDE.width - 2 * OWN_LEFT, OWN_TOP = 92, OWN_BOTTOM = 494;
 const BODY = 16, SMALL = 12, CELL = 12, EMU = 12_700, SOFT = "tx2", GAP = 10;
 /** A picture's pixels as points, and how much larger than that it is drawn at most. */
 const POINT = 0.75, LARGEST = 1.3;
 
-const emu = (points: number) => Math.round(points * EMU);
 interface RunStyle { size: number; bold?: boolean; soft?: boolean; }
-const run = (text: string, { size, bold, soft }: RunStyle) => `<a:r><a:rPr lang="en-GB" sz="${Math.round(size * 100)}"${bold ? ` b="1"` : ""}>${soft ? `<a:solidFill><a:schemeClr val="${SOFT}"/></a:solidFill>` : ""}<a:latin typeface="+mn-lt"/></a:rPr><a:t>${xmlEscape(text)}</a:t></a:r>`;
-const runs = (text: readonly ReportText[], style: RunStyle) => text.map((part) => typeof part === "string" ? run(withUnits(part), style) : run(withUnits(part.b), { ...style, bold: true })).join("");
 const paragraph = (content: string, props = "") => `<a:p>${props || "<a:pPr/>"}${content}</a:p>`;
 const plain = (text: readonly ReportText[]) => text.map((part) => typeof part === "string" ? part : part.b).join("");
 
-/** The lines a text takes in `width` points: a letter is half as wide as it is high, a little more to be safe. */
-const lines = (text: string, size: number, width: number) => text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length * size * 0.51 / width)), 0);
-const high = (text: string, size: number, width: number) => lines(text, size, width) * size * 1.2;
-
-const frame = (x: number, y: number, width: number, height: number, of = "a") => `<${of}:xfrm><a:off x="${emu(x)}" y="${emu(y)}"/><a:ext cx="${emu(width)}" cy="${emu(height)}"/></${of}:xfrm>`;
+/**
+ * What draws on a slide of 960 by 540 points. Round LM-C243: a template's slides may be larger or smaller, and
+ * everything on them is so many times (`k`) as large; `letter` is how much wider its letters are than Calibri's.
+ */
+function pen(k = 1, letter = 1, soft = `<a:schemeClr val="${SOFT}"/>`, rule = `<a:srgbClr val="D9D4C8"/>`, ink = "") {
+  const emu = (points: number) => Math.round(points * k * EMU);
+  const run = (text: string, { size, bold, soft: pale }: RunStyle) => `<a:r><a:rPr lang="en-GB" sz="${Math.round(size * k * 100)}"${bold ? ` b="1"` : ""}>${pale || ink ? `<a:solidFill>${pale ? soft : ink}</a:solidFill>` : ""}<a:latin typeface="+mn-lt"/></a:rPr><a:t>${xmlEscape(text)}</a:t></a:r>`;
+  /** The lines a text takes in `width` points: a letter is half as wide as it is high, a little more to be safe. */
+  const lines = (text: string, size: number, width: number) => text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length * size * 0.51 * letter / width)), 0);
+  return {
+    k, letter, emu, run, lines, rule, dark: ink || `<a:schemeClr val="tx1"/>`,
+    runs: (text: readonly ReportText[], style: RunStyle) => text.map((part) => typeof part === "string" ? run(withUnits(part), style) : run(withUnits(part.b), { ...style, bold: true })).join(""),
+    high: (text: string, size: number, width: number) => lines(text, size, width) * size * 1.2,
+    /** The space between paragraphs, in hundredths of a point. */
+    space: (points: number) => Math.round(points * k * 100),
+    frame: (x: number, y: number, width: number, height: number, of = "a") => `<${of}:xfrm><a:off x="${emu(x)}" y="${emu(y)}"/><a:ext cx="${emu(width)}" cy="${emu(height)}"/></${of}:xfrm>`,
+  };
+}
+type Pen = ReturnType<typeof pen>;
+const OWN = pen(), { emu, frame } = OWN;
+/** In a template: the text's own colour, paler. It stays readable on a dark slide, whose text is white. */
+const paler = (ink: string | null, much: number) => { const open = /^<((?:\w+:)?(?:schemeClr|srgbClr) val="\w+")\/>$/.exec(ink ?? `<a:schemeClr val="tx1"/>`)?.[1]; return open ? `<${open}><a:lumMod val="${100_000 - much}"/><a:lumOff val="${much}"/></${open.split(" ")[0]}>` : ink!; };
 
 interface Slide { title: string; shapes: string[]; pictures: number[]; y: number; }
 
-/** The slides, without their files: one opening the presentation, then those of each section. */
-export function reportSlides(report: Report): { slides: string[]; pictures: ReportPicture[]; used: number[][] } {
+/** The slides, without their files: one opening the presentation, then those of each section; `design`: on the layouts of a template. */
+export function reportSlides(report: Report, design: SlideDesign | null = null): { slides: string[]; pictures: ReportPicture[]; used: number[][] } {
+  const k = design ? Math.sqrt((design.width / SLIDE.width) * (design.height / SLIDE.height)) : 1, own = design ? pen(k, design.letter, paler(design.ink, 35_000), paler(design.ink, 75_000), design.ink ?? "") : OWN, { emu, run, runs, high, frame, space } = own;
+  const [LEFT, WIDTH, TOP, BOTTOM] = design ? [design.area.x / k, design.area.width / k, design.area.y / k, (design.area.y + design.area.height) / k] : [OWN_LEFT, OWN_WIDTH, OWN_TOP, OWN_BOTTOM];
+  const measured = (table: Pick<Extract<ReportBlock, { kind: "table" }>, "columns" | "rows">) => measuredIn(own, WIDTH, table);
   const pictures: ReportPicture[] = [], slides: Slide[] = [];
   let slide!: Slide;
   /** The heading what follows stands under: said again on the next slide where it goes on there. */
@@ -62,7 +82,7 @@ export function reportSlides(report: Report): { slides: string[]; pictures: Repo
       // Round LM-C231: a last line may come a little lower; where it cannot, two more go with it, as one alone on a slide looks lost.
       if (to === items.length - 1 && height + tall[to] - between <= room() + 8) height += tall[to++];
       else if (to === items.length - 1 && to - from > 5) for (let more = 0; more < 2; more++) height -= tall[--to];
-      box(items.slice(from, to).map((item) => paragraph(runs(item, { size: BODY }), `<a:pPr marL="${emu(18)}" indent="${-emu(18)}"><a:spcAft><a:spcPts val="${between * 100}"/></a:spcAft><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>`)).join(""), height);
+      box(items.slice(from, to).map((item) => paragraph(runs(item, { size: BODY }), `<a:pPr marL="${emu(18)}" indent="${-emu(18)}"><a:spcAft><a:spcPts val="${space(between)}"/></a:spcAft><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>`)).join(""), height);
       slide.y += height + GAP;
       from = to;
     }
@@ -78,7 +98,7 @@ export function reportSlides(report: Report): { slides: string[]; pictures: Repo
   /** `after`: the room for what is noted below it. */
   const table = ({ columns, rows }: Extract<ReportBlock, { kind: "table" }>, after: number) => {
     const { widths, head, top, each, all } = measured({ columns, rows });
-    const cell = (words: string, i: number, own: "head" | "row") => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${paragraph(words ? run(words, { size: CELL, bold: own === "head", soft: own === "head" }) : `<a:endParaRPr lang="en-GB" sz="${CELL * 100}"/>`, columns[i].right ? `<a:pPr algn="r"/>` : "")}</a:txBody><a:tcPr marL="0" marR="${emu(10)}" marT="${emu(4)}" marB="${emu(4)}" anchor="${own === "head" ? "b" : "t"}">${["L", "R", "T"].map((side) => `<a:ln${side} w="0"><a:noFill/></a:ln${side}>`).join("")}<a:lnB w="${own === "head" ? 12_700 : 6_350}"><a:solidFill>${own === "head" ? `<a:schemeClr val="tx1"/>` : `<a:srgbClr val="D9D4C8"/>`}</a:solidFill></a:lnB><a:noFill/></a:tcPr></a:tc>`;
+    const { rule: pale, dark } = own, cell = (words: string, i: number, own: "head" | "row") => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${paragraph(words ? run(words, { size: CELL, bold: own === "head", soft: own === "head" }) : `<a:endParaRPr lang="en-GB" sz="${space(CELL)}"/>`, columns[i].right ? `<a:pPr algn="r"/>` : "")}</a:txBody><a:tcPr marL="0" marR="${emu(10)}" marT="${emu(4)}" marB="${emu(4)}" anchor="${own === "head" ? "b" : "t"}">${["L", "R", "T"].map((side) => `<a:ln${side} w="0"><a:noFill/></a:ln${side}>`).join("")}<a:lnB w="${own === "head" ? 12_700 : 6_350}"><a:solidFill>${own === "head" ? dark : pale}</a:solidFill></a:lnB><a:noFill/></a:tcPr></a:tc>`;
     const line = (row: readonly string[], height: number, own: "head" | "row") => `<a:tr h="${emu(height)}">${row.map((words, i) => cell(withUnits(words), i, own)).join("")}</a:tr>`;
     for (let from = 0; from < rows.length;) {
       // A table that fits a slide is not parted; of a longer one three rows at least stand below what is on the slide already.
@@ -124,9 +144,33 @@ export function reportSlides(report: Report): { slides: string[]; pictures: Repo
   // Notes that do not fit under the title are a slide of their own, before all others.
   const about = report.about, notes = noteParagraphs(report.notes), long = notes.reduce((sum, part) => sum + high(part, BODY, 780) + 8, 0) > 170, sections = slides.splice(0);
   if (long) { start("Notes"); for (const part of notes) for (const piece of pieces(part)) text([piece], false, 0); }
-  const opening = `${titleShape(report.title, "ctrTitle")}${paragraphs(about.map((line) => runs(line, { size: 14, soft: true })), 4, 250, 24 + about.reduce((sum, line) => sum + high(plain(line), 14, 780), 0))}${long || !notes.length ? "" : paragraphs(notes.map((part) => run(part, { size: BODY })), 5, 330, 180)}`;
-  const every = [...slides, ...sections];
-  return { pictures, used: [[], ...every.map((own) => own.pictures)], slides: [opening, ...every.map((own, index) => titleShape(own.title, "title") + own.shapes.join("") + number(index + 2))].map((shapes) => `${XML}<p:sld ${SPACES}><p:cSld>${TREE}${shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`) };
+  const placed = design ? openingIn(design, report.title, own, about, notes, long) : null;
+  if (placed?.further.length) { const later = slides.splice(0); start("About this report"); for (const line of placed.further) text(line, false, 0); slides.push(...later); }
+  const opening = placed?.shapes ?? `${titleShape(report.title, "ctrTitle")}${paragraphs(about.map((line) => runs(line, { size: 14, soft: true })), 4, 250, 24 + about.reduce((sum, line) => sum + high(plain(line), 14, 780), 0))}${long || !notes.length ? "" : paragraphs(notes.map((part) => run(part, { size: BODY })), 5, 330, 180)}`;
+  const every = [...slides, ...sections], ends = (at: number) => design ? `${design.footer ? footer(design.footer) : ""}${design.number ? number(at, design.number) : ""}` : number(at);
+  return { pictures, used: [[], ...every.map((own) => own.pictures)], slides: [opening, ...every.map((own, index) => titleShape(own.title, "title", design ? titleSize(own.title, design.sectionRoom, design.titleLetter) : null) + own.shapes.join("") + ends(index + 2))].map((shapes) => `${XML}<p:sld ${SPACES}><p:cSld>${TREE}${shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`) };
+}
+
+/** Round LM-C243: the size a title needs in a template's room for it, in points; null where its own is right. */
+function titleSize(title: string, room: TitleRoom | null, letter: number): number | null {
+  if (!room) return null;
+  const { place, size } = room, wide = place.width - 15, fits = (own: number) => Math.max(1, Math.ceil(title.length * own * 0.54 * letter / wide)) * own * 1.05 <= Math.max(place.height - 4, own * 1.05) && Math.max(...title.split(" ").map((word) => word.length)) * own * 0.56 * letter <= wide;
+  if (fits(size)) return null;
+  for (let own = Math.floor(size) - 1; own > 12; own--) if (fits(own)) return own;
+  return 12;
+}
+
+/** The first slide on a template's own layout: the title, and what the report is about where it has its subtitle. What does not fit there comes on a slide of its own. */
+function openingIn(design: SlideDesign, title: string, { k, letter }: Pen, about: readonly ReportText[][], notes: readonly string[], long: boolean): { shapes: string; further: ReportText[][] } {
+  const heading = titleShape(title, design.openingTitle, titleSize(title, design.openingRoom, design.titleLetter)), all: ReportText[][] = [...about, ...(long ? [] : notes.map((note) => [note]))];
+  if (!design.under) return { shapes: heading, further: all };
+  const { holder, place } = design.under, wide = place.width - 15;
+  const tall = (lines: readonly ReportText[][], size: number) => lines.reduce((sum, line) => sum + Math.ceil(plain(line).length * size * 0.51 * letter / wide) * size * 1.2 + 4 * k, 0) <= place.height - 6;
+  const sizes = [18, 16, 14, 12].map((size) => size * k), fitting = [all, about, about.slice(0, 1)].flatMap((lines) => sizes.filter((size) => tall(lines, size)).slice(0, 1).map((size) => ({ lines, size })))[0] ?? { lines: about.slice(0, 1), size: sizes[3] };
+  // Everything about the report in one place: its first line under the title, and all of it on the next slide where the rest has no room.
+  const further = fitting.lines.length === all.length ? [] : fitting.lines.length === about.length ? all.slice(about.length) : all;
+  const words = fitting.lines.map((line) => `<a:p><a:pPr marL="0" indent="0"><a:spcBef><a:spcPts val="${Math.round(400 * k)}"/></a:spcBef><a:buNone/></a:pPr>${line.map((part) => `<a:r><a:rPr lang="en-GB" sz="${Math.round(fitting.size * 100)}"${typeof part === "string" ? "" : ` b="1"`}/><a:t>${xmlEscape(withUnits(typeof part === "string" ? part : part.b))}</a:t></a:r>`).join("")}</a:p>`).join("");
+  return { shapes: `${heading}<p:sp><p:nvSpPr><p:cNvPr id="3" name="Subtitle 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${holder}/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>${words}</p:txBody></p:sp>`, further };
 }
 
 /** A note longer than a slide, in parts that fit one. */
@@ -140,20 +184,21 @@ function pieces(text: string): string[] {
   return parts;
 }
 
-const titleShape = (title: string, type: "title" | "ctrTitle") => `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="${type}"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB"/><a:t>${xmlEscape(title)}</a:t></a:r></a:p></p:txBody></p:sp>`;
+const titleShape = (title: string, type: "title" | "ctrTitle", size: number | null = null) => `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="${type}"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB"${size ? ` sz="${Math.round(size * 100)}"` : ""}/><a:t>${xmlEscape(title)}</a:t></a:r></a:p></p:txBody></p:sp>`;
 const paragraphs = (content: readonly string[], id: number, y: number, height: number) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${frame(90, y, 780, height)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${content.map((part) => paragraph(part, `<a:pPr><a:spcAft><a:spcPts val="500"/></a:spcAft></a:pPr>`)).join("")}</p:txBody></p:sp>`;
-const number = (at: number) => `<p:sp><p:nvSpPr><p:cNvPr id="900" name="Slide Number"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="12"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="en-GB"/><a:t>${at}</a:t></a:fld><a:endParaRPr lang="en-GB"/></a:p></p:txBody></p:sp>`;
+const footer = ({ holder, words }: { holder: string; words: string }) => `<p:sp><p:nvSpPr><p:cNvPr id="901" name="Footer"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${holder}/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB"/><a:t>${xmlEscape(words)}</a:t></a:r></a:p></p:txBody></p:sp>`;
+const number = (at: number, holder = `type="sldNum" sz="quarter" idx="12"`) => `<p:sp><p:nvSpPr><p:cNvPr id="900" name="Slide Number"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${holder}/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="en-GB"/><a:t>${at}</a:t></a:fld><a:endParaRPr lang="en-GB"/></a:p></p:txBody></p:sp>`;
 
 /** A table's columns, and how high its head and each of its rows are. */
-function measured({ columns, rows }: Pick<Extract<ReportBlock, { kind: "table" }>, "columns" | "rows">) {
-  const head = columns.map((column) => column.header), widths = columnWidths([head, ...rows], columns.map((column) => Boolean(column.right)));
+function measuredIn({ high, letter }: Pen, room: number, { columns, rows }: Pick<Extract<ReportBlock, { kind: "table" }>, "columns" | "rows">) {
+  const head = columns.map((column) => column.header), widths = columnWidths([head, ...rows], columns.map((column) => Boolean(column.right)), room, CELL * letter);
   const tall = (row: readonly string[], size = CELL) => Math.max(...row.map((cell, i) => high(cell, size, widths[i] - 10))) + 9;
   const top = head.some(Boolean) ? tall(head, CELL * 1.06) : 0, each = rows.map((row) => tall(row));
   return { widths, head, top, each, all: top + each.reduce((sum, height) => sum + height, 0) };
 }
 
 /** Columns of figures as wide as their longest cell or heading word; the texts share the rest by their lengths. */
-function columnWidths(rows: readonly (readonly string[])[], right: readonly boolean[]): number[] {
+function columnWidths(rows: readonly (readonly string[])[], right: readonly boolean[], WIDTH: number, CELL: number): number[] {
   const longest = (i: number) => Math.max(...rows.map((row) => (row[i] ?? "").length)), word = (text: string) => Math.max(...text.split(" ").map((part) => part.length));
   // A figure is never parted; its heading may be, where the columns are many.
   const figure = right.map((figures, i) => figures ? Math.max(3, ...rows.slice(1).map((row) => row[i].length)) * CELL * 0.57 + 16 : 0);
@@ -167,17 +212,18 @@ function columnWidths(rows: readonly (readonly string[])[], right: readonly bool
   return bare >= WIDTH ? least.map((width) => width / bare * WIDTH) : least.map((width, i) => width + (widths[i] - width) / (all - bare) * (WIDTH - bare));
 }
 
+const PARTS = "application/vnd.openxmlformats-officedocument.presentationml";
 const XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n`, OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const SPACES = `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${OFFICE}" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"`;
 const TREE = `<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>`;
 
 const holder = (id: number, name: string, ph: string, place: string, body: string, words: string) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${ph}/></p:nvPr></p:nvSpPr><p:spPr>${place}</p:spPr><p:txBody>${body}<a:p>${words}</a:p></p:txBody></p:sp>`;
 const CLICK = `<a:r><a:rPr lang="en-GB"/><a:t>Click to edit the title</a:t></a:r>`, NUMBER = `<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="en-GB"/><a:t>‹#›</a:t></a:fld>`;
-const NUMBER_PLACE = `${frame(LEFT + WIDTH - 60, 506, 60, 20)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`, NUMBER_BODY = `<a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"/><a:lstStyle><a:lvl1pPr algn="r"><a:defRPr sz="1000"><a:solidFill><a:schemeClr val="tx2"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle>`;
+const NUMBER_PLACE = `${frame(OWN_LEFT + OWN_WIDTH - 60, 506, 60, 20)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`, NUMBER_BODY = `<a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"/><a:lstStyle><a:lvl1pPr algn="r"><a:defRPr sz="1000"><a:solidFill><a:schemeClr val="tx2"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle>`;
 const level = (size: number, extra = "") => Array.from({ length: 9 }, (_, i) => `<a:lvl${i + 1}pPr marL="0" indent="0" algn="l"${extra}><a:buNone/><a:defRPr sz="${size}"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl${i + 1}pPr>`).join("");
 const MASTER = `${XML}<p:sldMaster ${SPACES}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>${TREE}${
-  holder(2, "Title", `type="title"`, `${frame(LEFT, 30, WIDTH, 48)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`, `<a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:normAutofit/></a:bodyPr><a:lstStyle/>`, CLICK)}${
-  holder(3, "Text", `type="body" idx="1"`, `${frame(LEFT, TOP, WIDTH, BOTTOM - TOP)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`, `<a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"><a:normAutofit/></a:bodyPr><a:lstStyle/>`, `<a:r><a:rPr lang="en-GB"/><a:t>Click to edit the text</a:t></a:r>`)}${
+  holder(2, "Title", `type="title"`, `${frame(OWN_LEFT, 30, OWN_WIDTH, 48)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`, `<a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:normAutofit/></a:bodyPr><a:lstStyle/>`, CLICK)}${
+  holder(3, "Text", `type="body" idx="1"`, `${frame(OWN_LEFT, OWN_TOP, OWN_WIDTH, OWN_BOTTOM - OWN_TOP)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`, `<a:bodyPr lIns="0" tIns="0" rIns="0" bIns="0"><a:normAutofit/></a:bodyPr><a:lstStyle/>`, `<a:r><a:rPr lang="en-GB"/><a:t>Click to edit the text</a:t></a:r>`)}${
   holder(4, "Slide Number", `type="sldNum" sz="quarter" idx="4"`, NUMBER_PLACE, NUMBER_BODY, NUMBER)}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/><p:sldLayoutId id="2147483650" r:id="rId2"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr algn="l"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:buNone/><a:defRPr sz="2800" b="1"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/><a:ea typeface="+mj-ea"/><a:cs typeface="+mj-cs"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>${level(1600)}</p:bodyStyle><p:otherStyle>${level(1600)}</p:otherStyle></p:txStyles></p:sldMaster>`;
 const layout = (name: string, type: string, title: string) => `${XML}<p:sldLayout ${SPACES} type="${type}" preserve="1"><p:cSld name="${name}">${TREE}${title}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
 const TITLE_LAYOUT = layout("Title", "title", `<p:sp><p:nvSpPr><p:cNvPr id="7" name="Accent"/><p:cNvSpPr/><p:nvPr userDrawn="1"/></p:nvSpPr><p:spPr>${frame(0, 0, 14, SLIDE.height)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-GB"/></a:p></p:txBody></p:sp>${
@@ -188,11 +234,34 @@ const THEME = `${XML}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawing
 
 const relations = (items: readonly (readonly [id: string, type: string, target: string])[]) => `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${items.map(([id, type, target]) => `<Relationship Id="${id}" Type="${type.includes("/") ? type : `${OFFICE}/${type}`}" Target="${target}"/>`).join("")}</Relationships>`;
 
-/** The report as a .pptx file; `draw` turns a picture into PNG bytes (pictureBytes in the browser). */
-export async function reportPptx(report: Report, draw: (picture: ReportPicture) => Promise<Uint8Array>): Promise<Blob> {
+/** What of a template's relations is not taken over: its slides and what only served them or a program. */
+const LEFT_OUT = new Set(["slide", "viewProps", "presProps", "commentAuthors", "authors", "vbaProject", "printerSettings", "revisionInfo", "changesInfo"]);
+
+/** Round LM-C243: the slides on the layouts of a template; its masters, theme and pictures stay as they are. */
+async function inTemplate(template: OfficeFile, report: Report, draw: (picture: ReportPicture) => Promise<Uint8Array>): Promise<Blob> {
+  const design = await slideDesign(template), { slides, pictures, used } = reportSlides(report, design), at = (index: number) => `ppt/slides/slide${index + 1}.xml`, relation = (id: string, type: string, target: string): Relation => ({ id, type: `${OFFICE}/${type}`, target, external: false });
+  const kept = (await relationsOf(template, template.main)).filter((own) => !own.external && !LEFT_OUT.has(relationKind(own)) && template.parts.has(own.target));
+  const presentation = await partXml(template, template.main), list = { name: "p:sldIdLst", attributes: ` ${SPACES}`, children: slides.map((_, index) => `<p:sldId id="${256 + index}" r:id="reportSlide${index + 1}"/>`) };
+  // Sections and shows of one's own name slides that are no longer there; the list of slides stands after the masters'.
+  without(presentation, ({ name }) => ["sldIdLst", "custShowLst", "photoAlbum", "custDataLst", "modifyVerifier"].includes(localName(name)));
+  const more = child(presentation, "extLst");
+  if (more) without(more, (own) => nodesOf(own).some(({ name }) => localName(name) === "sectionLst"));
+  if (more && !nodesOf(more).length) without(presentation, (own) => own === more);
+  const last = presentation.children.reduce((found, own, index) => typeof own !== "string" && /^(?:sldMasterIdLst|notesMasterIdLst|handoutMasterIdLst)$/.test(localName(own.name)) ? index : found, -1);
+  presentation.children.splice(last + 1, 0, list);
+  const fresh = new Map<string, NewPart>([[template.main, { data: XML_HEAD + writeXml(presentation), relations: [...kept, ...slides.map((_, index) => relation(`reportSlide${index + 1}`, "slide", at(index)))] }]]);
+  slides.forEach((data, index) => fresh.set(at(index), { data, type: `${PARTS}.slide+xml`, relations: [relation("layout", "slideLayout", index ? design.section : design.opening), ...used[index].map((own) => relation(`picture${own}`, "image", `ppt/media/reportPicture${own}.png`))] }));
+  for (const [index, picture] of pictures.entries()) fresh.set(`ppt/media/reportPicture${index + 1}.png`, { data: await draw(picture), type: "image/png", relations: [] });
+  // A link on a layout to one of the template's slides leads to the first one.
+  return writeOffice(template, fresh, report.title, PPTX_TYPE, (_, own) => relationKind(own) === "slide" ? { ...own, target: at(0) } : own);
+}
+
+/** The report as a .pptx file; `draw` turns a picture into PNG bytes (pictureBytes in the browser); `template`: in the design of that file. */
+export async function reportPptx(report: Report, draw: (picture: ReportPicture) => Promise<Uint8Array>, template: File | null = null): Promise<Blob> {
+  if (template) return inTemplate(await openOffice(template), report, draw);
   const { slides, pictures, used } = reportSlides(report), drawn: Uint8Array[] = [];
   for (const picture of pictures) drawn.push(await draw(picture));
-  const now = new Date().toISOString().replace(/\.\d+Z$/, "Z"), part = (name: string, xml: string) => ({ name, data: [xml] }), main = "application/vnd.openxmlformats-officedocument.presentationml";
+  const now = new Date().toISOString().replace(/\.\d+Z$/, "Z"), part = (name: string, xml: string) => ({ name, data: [xml] }), main = PARTS;
   const override = (name: string, type: string) => `<Override PartName="/${name}" ContentType="${type}"/>`;
   return zipBlob([
     part("[Content_Types].xml", `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>${override("ppt/presentation.xml", `${PPTX_TYPE}.main+xml`)}${override("ppt/slideMasters/slideMaster1.xml", `${main}.slideMaster+xml`)}${[1, 2].map((at) => override(`ppt/slideLayouts/slideLayout${at}.xml`, `${main}.slideLayout+xml`)).join("")}${override("ppt/theme/theme1.xml", "application/vnd.openxmlformats-officedocument.theme+xml")}${slides.map((_, at) => override(`ppt/slides/slide${at + 1}.xml`, `${main}.slide+xml`)).join("")}${override("docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml")}</Types>`),

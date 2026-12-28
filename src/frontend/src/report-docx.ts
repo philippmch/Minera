@@ -1,16 +1,27 @@
 // Round LM-C65: the report as a Word document (.docx), to edit, comment on and
-// paste from: real headings, lists and tables, the pictures as PNG.
+// paste from: real headings, lists and tables, the pictures as PNG. Round LM-C243: or in a template of the reader's
+// own, with its styles, page, header and footer.
 
 import { leadsOn, type Report, type ReportBlock, type ReportText } from "./report";
 import { noteParagraphs } from "./report-html";
+import { attribute, child, localName, nodesOf, openOffice, parseXml, partXml, relationKind, relationsOf, within, without, writeOffice, writeXml, XML_HEAD, type NewPart, type OfficeFile, type XmlNode } from "./office-template";
 import type { ReportPicture } from "./report-pictures";
 import { xmlEscape, zipBlob } from "./sheet-export";
+import { letterWidth } from "./slide-design";
 import { withUnits } from "./unit-words";
 
 export const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 /** The width between the margins of an A4 page, in twentieths of a point, and the height a picture may take. */
-const PAGE = 9638, EMU = 635, TALLEST = 12_200;
+const EMU = 635;
+/**
+ * Round LM-C243: a page to write on: its width between the margins and the height a picture may take, the names its styles
+ * go by, and `own` where the look of plain text is a template's, which says nothing of tables and pictures.
+ */
+interface Page { width: number; tallest: number; styles: { title: string; heading1: string; heading2: string; bullet: string }; bullets?: string; between?: number; own?: boolean; letter?: number; }
+const PLAIN: Page = { width: 9638, tallest: 12_200, styles: { title: "Title", heading1: "Heading1", heading2: "Heading2", bullet: "ListBullet" } };
+/** A line as high as its letters or picture, from the margin on: a template's text may be indented, justified or of fixed lines. */
+const reset = (page: Page, before: number, after: number, right = false) => page.own ? `<w:spacing w:before="${before}" w:after="${after}" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:right="0" w:firstLine="0"/><w:jc w:val="${right ? "right" : "left"}"/>` : `<w:spacing${before ? ` w:before="${before}"` : ""} w:after="${after}"/>${right ? `<w:jc w:val="right"/>` : ""}`;
 
 interface RunStyle { bold?: boolean; size?: number; color?: string; }
 
@@ -26,37 +37,43 @@ const border = (side: string, color: string) => `<w:${side} w:val="single" w:sz=
 
 /**
  * Columns of figures as wide as their longest cell or heading word, so no number breaks; the texts share the rest of
- * the page by their lengths (a very long one does not squeeze the others).
+ * the page by their lengths (a very long one does not squeeze the others). Round LM-C243: no word of a text breaks
+ * either, as "Resource" did on a narrower page. `letter`: how much wider the font's letters are than Calibri's.
  */
-function columnWidths(rows: readonly (readonly string[])[], right: readonly boolean[]): number[] {
-  const size = right.length, longest = (i: number, of: (text: string) => number) => Math.max(...rows.map((row) => of(row[i] ?? "")));
+function columnWidths(rows: readonly (readonly string[])[], right: readonly boolean[], PAGE: number, letter: number): number[] {
+  const longest = (i: number, of: (text: string) => number) => Math.max(...rows.map((row) => of(row[i] ?? "")));
   const word = (text: string) => Math.max(...text.split(" ").map((part) => part.length));
   // 9 pt Calibri: a figure is 92 twentieths of a point wide, a bold heading's letter a little more.
-  const fixed = right.map((figures, i) => figures ? Math.max(3, longest(i, word), Math.min(12, Math.ceil(rows[0][i].length / 2) + 1), Math.max(0, ...rows.slice(1).map((row) => row[i].length))) * 104 + 160 : 0);
-  const texts = Array.from({ length: size }, (_, i) => right[i] ? 0 : Math.min(60, Math.max(8, longest(i, (text) => text.length))));
-  const left = Math.max(PAGE / 3, PAGE - fixed.reduce((a, b) => a + b, 0)), sum = texts.reduce((a, b) => a + b, 0);
-  const widths = right.map((figures, i) => figures ? fixed[i] : (texts[i] / sum) * left), all = widths.reduce((a, b) => a + b, 0);
+  const wide = (letters: number) => letters * 104 * letter + 160;
+  const cells = right.map((figures, i) => wide(figures ? Math.max(3, longest(i, word), ...rows.slice(1).map((row) => row[i].length)) : Math.min(16, Math.max(3, longest(i, word)))));
+  const least = right.map((figures, i) => figures ? Math.max(cells[i], wide(Math.min(12, Math.ceil(rows[0][i].length / 2) + 1))) : cells[i]), of = (widths: readonly number[], figures: boolean) => widths.reduce((sum, width, i) => sum + (right[i] === figures ? width : 0), 0);
+  // The texts have a third of the page: long headings of figures take more lines for it.
+  const room = PAGE - Math.max(of(cells, false), right.includes(false) ? PAGE / 3 : 0), over = of(least, true) - room, give = of(least, true) - of(cells, true);
+  if (over > 0 && give > 0) right.forEach((figures, i) => { if (figures) least[i] -= (least[i] - cells[i]) * Math.min(1, over / give); });
+  const more = right.map((figures, i) => figures ? 0 : Math.max(1, wide(Math.min(60, Math.max(8, longest(i, (text) => text.length)))) - least[i])), sum = more.reduce((a, b) => a + b, 0);
+  const left = Math.max(0, PAGE - least.reduce((a, b) => a + b, 0)), widths = least.map((width, i) => width + (sum ? more[i] / sum * left : 0)), all = widths.reduce((a, b) => a + b, 0);
   return widths.map((width) => Math.floor((width / all) * PAGE));
 }
 
-function table(rows: readonly (readonly { text: ReportText[]; right?: boolean; head?: boolean }[])[], widths: readonly number[]): string {
+function table(rows: readonly (readonly { text: ReportText[]; right?: boolean; head?: boolean }[])[], widths: readonly number[], page: Page): string {
+  const PAGE = page.width;
   return `<w:tbl><w:tblPr><w:tblW w:w="${PAGE}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="140" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((width) => `<w:gridCol w:w="${width}"/>`).join("")}</w:tblGrid>${
     rows.map((row) => `<w:tr><w:trPr><w:cantSplit/>${row[0]?.head ? "<w:tblHeader/>" : ""}</w:trPr>${row.map((cell, i) => `<w:tc><w:tcPr><w:tcW w:w="${widths[i]}" w:type="dxa"/><w:tcBorders>${border("bottom", cell.head ? "201D18" : "E4DFD3")}</w:tcBorders></w:tcPr>${
-      paragraph(runs(cell.text, { size: 18, ...(cell.head ? { bold: true, color: SOFT } : {}) }), `<w:spacing w:before="40" w:after="40"/>${cell.right ? `<w:jc w:val="right"/>` : ""}`)}</w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>${paragraph("", `<w:spacing w:after="80"/>`)}`;
+      paragraph(runs(cell.text, { size: 18, ...(cell.head ? { bold: true, color: SOFT } : {}) }), reset(page, 40, 40, cell.right))}</w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>${paragraph("", `<w:spacing w:after="80"/>`)}`;
 }
 
-function figures(items: readonly { value: string; label: string }[]): string {
-  const width = Math.floor(PAGE / items.length);
+function figures(items: readonly { value: string; label: string }[], page: Page): string {
+  const PAGE = page.width, width = Math.floor(PAGE / items.length);
   return `<w:tbl><w:tblPr><w:tblW w:w="${PAGE}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${items.map(() => `<w:gridCol w:w="${width}"/>`).join("")}</w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>${
-    items.map((item) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/></w:tcPr>${paragraph(run(item.value, { bold: true, size: 30 }), `<w:keepNext/><w:spacing w:after="0"/>`)}${paragraph(run(item.label, { size: 18, color: SOFT }), `<w:spacing w:after="60"/>`)}</w:tc>`).join("")}</w:tr></w:tbl>${paragraph("", `<w:spacing w:after="80"/>`)}`;
+    items.map((item) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/></w:tcPr>${paragraph(run(item.value, { bold: true, size: 30 }), `<w:keepNext/>${reset(page, 0, 0)}`)}${paragraph(run(item.label, { size: 18, color: SOFT }), reset(page, 0, 60))}</w:tc>`).join("")}</w:tr></w:tbl>${paragraph("", `<w:spacing w:after="80"/>`)}`;
 }
 
-function drawing(picture: ReportPicture, id: number): string {
+function drawing(picture: ReportPicture, id: number, { width: PAGE, tallest: TALLEST, own }: Page): string {
   // Pixels at 96 to the inch: 15 twentieths of a point each.
   const scale = Math.min(1, PAGE / (picture.width * 15), TALLEST / (picture.height * 15));
   const cx = Math.round(picture.width * 15 * scale * EMU), cy = Math.round(picture.height * 15 * scale * EMU);
   const alt = xmlEscape(picture.alt);
-  return paragraph(`<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}" descr="${alt}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="picture${id}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="picture${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`, `<w:jc w:val="center"/>`);
+  return paragraph(`<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}" descr="${alt}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="picture${id}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="picture${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`, `${own ? `<w:spacing w:before="60" w:after="120" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:right="0" w:firstLine="0"/>` : ""}<w:jc w:val="center"/>`);
 }
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -71,29 +88,113 @@ const NUMBERING = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 
 /** The document's body and the pictures it refers to, in order ("picture1", ...). */
 export function reportDocument(report: Report): { xml: string; pictures: ReportPicture[] } {
+  const { body, pictures } = reportBody(report, PLAIN);
+  return { pictures, xml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document ${WORD_SPACES}><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>` };
+}
+
+const WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main", OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const WORD_SPACES = `xmlns:w="${WORD}" xmlns:r="${OFFICE}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"`;
+
+function reportBody(report: Report, page: Page): { body: string; pictures: ReportPicture[] } {
+  const { styles } = page, between = page.between ? `<w:spacing w:after="${page.between}"/>` : "";
   const pictures: ReportPicture[] = [];
   const block = (item: ReportBlock, index: number, blocks: readonly ReportBlock[]): string => {
     switch (item.kind) {
-      case "text": return paragraph(runs(item.text, item.small ? { size: 19, color: SOFT } : {}), leadsOn(blocks, index) ? "<w:keepNext/>" : "");
-      case "subheading": return paragraph(run(item.text), `<w:pStyle w:val="Heading2"/>`);
-      case "list": return item.items.map((entry) => paragraph(runs(entry), `<w:pStyle w:val="ListBullet"/>`)).join("");
-      case "figures": return figures(item.items);
+      case "text": return paragraph(runs(item.text, item.small ? { size: 19, color: SOFT } : {}), (leadsOn(blocks, index) ? "<w:keepNext/>" : "") + between);
+      case "subheading": return paragraph(run(item.text), `<w:pStyle w:val="${styles.heading2}"/>`);
+      case "list": return item.items.map((entry) => paragraph(runs(entry), `<w:pStyle w:val="${styles.bullet}"/>${page.bullets ?? ""}`)).join("");
+      case "figures": return figures(item.items, page);
       case "table": return table([item.columns.map((column) => ({ text: [column.header], right: column.right, head: true })), ...item.rows.map((row) => row.map((cell, i) => ({ text: [cell], right: item.columns[i].right })))],
-        columnWidths([item.columns.map((column) => column.header), ...item.rows], item.columns.map((column) => Boolean(column.right))));
-      case "picture": pictures.push(item); return drawing(item, pictures.length);
+        columnWidths([item.columns.map((column) => column.header), ...item.rows], item.columns.map((column) => Boolean(column.right)), page.width, page.letter ?? 1), page);
+      case "picture": pictures.push(item); return drawing(item, pictures.length, page);
     }
   };
   const body = [
-    paragraph(run(report.title), `<w:pStyle w:val="Title"/>`),
+    paragraph(run(report.title), `<w:pStyle w:val="${styles.title}"/>`),
     ...report.about.map((line) => paragraph(runs(line, { size: 20, color: SOFT }), `<w:spacing w:after="60"/>`)),
-    ...noteParagraphs(report.notes).map((part) => paragraph(run(part))),
-    ...report.sections.map((section) => paragraph(run(section.title), `<w:pStyle w:val="Heading1"/>`) + section.blocks.map(block).join("")),
+    ...noteParagraphs(report.notes).map((part) => paragraph(run(part), between)),
+    ...report.sections.map((section) => paragraph(run(section.title), `<w:pStyle w:val="${styles.heading1}"/>`) + section.blocks.map(block).join("")),
   ].join("");
-  return { pictures, xml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>` };
+  return { body, pictures };
 }
 
-/** The report as a .docx file; `draw` turns a picture into PNG bytes (pictureBytes in the browser). */
-export async function reportDocx(report: Report, draw: (picture: ReportPicture) => Promise<Uint8Array>): Promise<Blob> {
+// --- in a template (round LM-C243) ------------------------------------------------------------------
+
+/** What of a template's relations is taken over; what only its own text, or a program in it, refers to is not. */
+const TAKEN = new Set(["styles", "settings", "webSettings", "fontTable", "theme", "numbering", "footnotes", "endnotes", "customXml"]);
+const value = (node: XmlNode | null, ...path: string[]) => attribute(child(node, ...path), "val");
+const styleName = (style: XmlNode) => (value(style, "name") ?? "").toLowerCase();
+
+/** The template's page: that of its last section, with the headers and footers it took from the sections before. */
+function sectionOf(body: XmlNode | null): XmlNode {
+  const all = [...within(body, "sectPr")], last = all.at(-1);
+  if (!last) return { name: "w:sectPr", attributes: "", children: [] };
+  const named = (section: XmlNode) => nodesOf(section).filter(({ name }) => /^(?:header|footer)Reference$/.test(localName(name))), key = (own: XmlNode) => `${localName(own.name)} ${attribute(own, "type") ?? "default"}`;
+  const references = new Map(all.flatMap((section) => named(section).map((own) => [key(own), own] as const)));
+  // A template of a letter or of a paper in columns: the report runs over the whole width, on pages of its own.
+  without(last, ({ name }) => /^(?:headerReference|footerReference|sectPrChange|type|cols|printerSettings)$/.test(localName(name)));
+  last.children.unshift(...references.values());
+  return last;
+}
+
+async function inTemplate(template: OfficeFile, report: Report, draw: (picture: ReportPicture) => Promise<Uint8Array>): Promise<Blob> {
+  const document = await partXml(template, template.main), section = sectionOf(child(document, "body")), relations = (await relationsOf(template, template.main)).filter((own) => !own.external && template.parts.has(own.target));
+  const size = child(section, "pgSz"), margins = child(section, "pgMar"), number = (node: XmlNode | null, name: string, otherwise: number) => { const own = Number(attribute(node, name) ?? NaN); return Number.isFinite(own) ? Math.abs(own) : otherwise; };
+  const width = number(size, "w", 11_906) - number(margins, "left", 1134) - number(margins, "right", 1134) - number(margins, "gutter", 0), height = number(size, "h", 16_838) - number(margins, "top", 1134) - number(margins, "bottom", 1134);
+  if (width < 3_000 || height < 4_000) throw new Error(`the page of “${template.name}” is too small for a report`);
+  const kept = relations.filter((own) => TAKEN.has(relationKind(own))), partOf = (kind: string) => kept.find((own) => relationKind(own) === kind)?.target;
+  const used = new Set(nodesOf(section).filter(({ name }) => /Reference$/.test(name)).map((own) => attribute(own, "r:id")));
+  kept.push(...relations.filter((own) => used.has(own.id) && /^(?:header|footer)$/.test(relationKind(own))));
+  without(section, (own) => /Reference$/.test(own.name) && !kept.some(({ id }) => id === attribute(own, "r:id")));
+  const fresh = new Map<string, NewPart>(), type = (kind: string) => `application/vnd.openxmlformats-officedocument.wordprocessingml.${kind}+xml`;
+  const add = (kind: string, data: string) => { const own = partOf(kind), part = own ?? `word/${kind}.xml`; if (!own) kept.push({ id: `report${kind}`, type: `${OFFICE}/${kind}`, target: part, external: false }); fresh.set(part, { data, type: type(kind) }); };
+
+  // Styles go by their names: "heading 1" is "Heading1" in one language of Word and "berschrift1" in another. Those a template only knows by name are added in Minera's look, on its own text.
+  const styles = partOf("styles") ? await partXml(template, partOf("styles")!) : parseXml(STYLES), known = nodesOf(styles).filter(({ name }) => localName(name) === "style"), byId = new Map(known.map((style) => [attribute(style, "styleId") ?? "", style]));
+  const normal = known.find((style) => attribute(style, "type") === "paragraph" && /^(?:1|true|on)$/.test(attribute(style, "default") ?? "")), ids: Record<string, string> = {};
+  for (const style of nodesOf(parseXml(STYLES)).filter((own) => localName(own.name) === "style" && !attribute(own, "default"))) {
+    const own = known.find((other) => attribute(other, "type") === "paragraph" && styleName(other) === styleName(style)), id = attribute(style, "styleId")!;
+    if (own) { ids[id] = attribute(own, "styleId")!; continue; }
+    ids[id] = byId.has(id) ? `Report${id}` : id;
+    const based = normal ? attribute(normal, "styleId") : undefined;
+    styles.children.push(writeXml(style).replace(`w:styleId="${id}"`, `w:styleId="${ids[id]}"`).replace(/<w:numPr>.*?<\/w:numPr>/, "").replace(/<w:(?:basedOn|next) w:val="Normal"\/>/g, (own) => based ? own.replace("Normal", based) : "").replace("<w:style ", `<w:style xmlns:w="${WORD}" `));
+  }
+  /** What a style says, or those it is based on. */
+  const said = <T>(id: string | undefined, of: (style: XmlNode) => T | undefined): T | undefined => { for (let at = id, steps = 0; at && steps < 20; steps++) { const style = byId.get(at), own = style && of(style); if (own !== undefined) return own; at = value(style ?? null, "basedOn"); } return undefined; };
+  const defaults = child(styles, "docDefaults", "pPrDefault"), after = said(normal && attribute(normal, "styleId"), (style) => attribute(child(style, "pPr", "spacing"), "after")) ?? attribute(child(defaults, "pPr", "spacing"), "after");
+  const theme = partOf("theme"), fonts = child(normal ?? null, "rPr", "rFonts") ?? child(styles, "docDefaults", "rPrDefault", "rPr", "rFonts"), font = attribute(fonts, "ascii") ?? (theme ? attribute(child(await partXml(template, theme), "themeElements", "fontScheme", "minorFont", "latin"), "typeface") : undefined) ?? "";
+  add("styles", XML_HEAD + writeXml(styles));
+
+  // A list's bullets are those of the template's "List Bullet"; where it has none, ours are added to its lists.
+  let bullets: string | undefined;
+  if (said(ids.ListBullet, (style) => value(style, "pPr", "numPr", "numId")) === undefined) {
+    const numbering = partOf("numbering") ? await partXml(template, partOf("numbering")!) : { ...parseXml(NUMBERING), children: [] }, ours = nodesOf(parseXml(NUMBERING)), next = (kind: string, id: string) => 1 + Math.max(0, ...nodesOf(numbering).filter((own) => localName(own.name) === kind).map((own) => Number(attribute(own, id)) || 0));
+    const list = next("abstractNum", "abstractNumId"), num = next("num", "numId"), place = numbering.children.findIndex((own) => typeof own !== "string" && ["num", "numIdMacAtCleanup"].includes(localName(own.name))), end = numbering.children.findIndex((own) => typeof own !== "string" && localName(own.name) === "numIdMacAtCleanup");
+    const spaced = (node: XmlNode, from: string, to: string) => writeXml(node).replace(from, to).replace(/^<w:\w+/, (own) => `${own} xmlns:w="${WORD}"`);
+    numbering.children.splice(end < 0 ? numbering.children.length : end, 0, spaced(ours[1], `<w:num w:numId="1"><w:abstractNumId w:val="0"/>`, `<w:num w:numId="${num}"><w:abstractNumId w:val="${list}"/>`));
+    numbering.children.splice(place < 0 ? numbering.children.length - 1 : place, 0, spaced(ours[0], `w:abstractNumId="0"`, `w:abstractNumId="${list}"`));
+    add("numbering", XML_HEAD + writeXml(numbering));
+    bullets = `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${num}"/></w:numPr>`;
+  }
+  // The template's address, its protection and its letters to many people are its own.
+  const settings = partOf("settings");
+  if (settings) {
+    const own = await partXml(template, settings);
+    without(own, ({ name }) => ["attachedTemplate", "documentProtection", "writeProtection", "mailMerge", "trackRevisions", "revisionView", "rsids", "docVars"].includes(localName(name)));
+    fresh.set(settings, { data: XML_HEAD + writeXml(own), type: type("settings"), relations: [] });
+  }
+
+  const { body, pictures } = reportBody(report, { width, tallest: Math.max(3_000, Math.min(12_200, height - 1_800)), own: true, letter: letterWidth(font), bullets, between: Number(after ?? 0) < 60 ? 120 : undefined, styles: { title: ids.Title, heading1: ids.Heading1, heading2: ids.Heading2, bullet: ids.ListBullet } });
+  for (const [index, picture] of pictures.entries()) { const part = `word/media/reportPicture${index + 1}.png`; fresh.set(part, { data: await draw(picture), type: "image/png", relations: [] }); kept.push({ id: `picture${index + 1}`, type: `${OFFICE}/image`, target: part, external: false }); }
+  // The document's own spaces, for what its page says, and those the report is written with.
+  const spaces = [...WORD_SPACES.matchAll(/(xmlns:\w+)="[^"]*"/g)].filter(([, name]) => attribute(document, name) === undefined).map(([own]) => ` ${own}`).join("");
+  fresh.set(template.main, { data: `${XML_HEAD}<${document.name}${document.attributes.trimEnd()}${spaces}><w:body>${body}${writeXml(section)}</w:body></${document.name}>`, relations: kept });
+  return writeOffice(template, fresh, report.title, DOCX_TYPE, (_, own) => own);
+}
+
+/** The report as a .docx file; `draw` turns a picture into PNG bytes (pictureBytes in the browser); `template`: with the styles and the page of that file. */
+export async function reportDocx(report: Report, draw: (picture: ReportPicture) => Promise<Uint8Array>, template: File | null = null): Promise<Blob> {
+  if (template) return inTemplate(await openOffice(template), report, draw);
   const { xml, pictures } = reportDocument(report);
   const drawn: Uint8Array[] = [];
   for (const picture of pictures) drawn.push(await draw(picture));
