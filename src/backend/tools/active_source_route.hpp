@@ -9,6 +9,8 @@
 void minera_release_free_memory() {
 #if defined(__GLIBC__)
   malloc_trim(0);
+#elif defined(__APPLE__)
+  malloc_zone_pressure_relief(nullptr, 0);
 #endif
 }
 

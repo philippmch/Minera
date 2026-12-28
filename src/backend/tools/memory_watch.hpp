@@ -13,6 +13,10 @@
 // machine without overcommitment: the request is answered with 503 in words,
 // what it held is freed, and the log stays open.
 //
+// The refusal is remembered as well (MemoryWatchScope::refused): a text
+// stream keeps a std::bad_alloc to itself and drops what follows, so an
+// answer written through one was cut short and sent with 200.
+//
 // Not watched: opening and filtering, whose plans know better, and the other
 // threads of a request, which seldom hold much (the route's own thread finds
 // out for them).
@@ -33,6 +37,7 @@ constexpr std::size_t kWatchedStep = std::size_t{32} << 20;
 
 struct MemoryWatch {
   bool on = false;
+  bool refused = false;   // an allocation of this request has failed
   bool trimmed = false;   // freed memory was given back for this request
   std::size_t since = 0;  // bytes allocated since the last look
 };
@@ -99,10 +104,14 @@ inline bool memory_runs_out(std::uint64_t wanted) {
 // Watches the thread's allocations while it stands.
 class MemoryWatchScope {
  public:
-  explicit MemoryWatchScope(bool on) : previous_(t_memory_watch) { t_memory_watch = MemoryWatch{on, false, 0}; }
+  explicit MemoryWatchScope(bool on) : previous_(t_memory_watch) { t_memory_watch = MemoryWatch{on, false, false, 0}; }
   ~MemoryWatchScope() { t_memory_watch = previous_; }
   MemoryWatchScope(const MemoryWatchScope&) = delete;
   MemoryWatchScope& operator=(const MemoryWatchScope&) = delete;
+
+  // Whether an allocation failed while it stood: what was made since may
+  // lack a part.
+  [[nodiscard]] bool refused() const { return t_memory_watch.refused; }
 
  private:
   MemoryWatch previous_;
@@ -137,13 +146,17 @@ inline void* watched_allocation(std::size_t size) {
           t_memory_watch.trimmed = true;
           g_watched_trim();
         }
-        if (again || memory_runs_out(size)) g_watched_failure();
+        if (again || memory_runs_out(size)) {
+          t_memory_watch.refused = true;
+          g_watched_failure();
+        }
       }
     }
   }
   for (;;) {
     if (void* place = std::malloc(size == 0 ? 1 : size)) return place;
     const auto handler = std::get_new_handler();
+    if (t_memory_watch.on) t_memory_watch.refused = true;
     if (!handler) throw std::bad_alloc();
     handler();
   }
@@ -151,6 +164,9 @@ inline void* watched_allocation(std::size_t size) {
 
 void* operator new(std::size_t size) { return watched_allocation(size); }
 void* operator new[](std::size_t size) { return watched_allocation(size); }
+// Whoever asks this way goes on without (a sort's buffer): never refused.
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept { return std::malloc(size == 0 ? 1 : size); }
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept { return std::malloc(size == 0 ? 1 : size); }
 void operator delete(void* place) noexcept { std::free(place); }
 void operator delete[](void* place) noexcept { std::free(place); }
 void operator delete(void* place, std::size_t) noexcept { std::free(place); }

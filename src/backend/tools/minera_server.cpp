@@ -72,6 +72,9 @@
 #if defined(__GLIBC__)
 #include <malloc.h>
 #endif
+#if defined(__APPLE__)
+#include <malloc/malloc.h>
+#endif
 
 // A slowly dripping client may hold a worker thread only this long (see the
 // MINERA PATCH notes in third_party/httplib.h): the request line and headers
@@ -22094,6 +22097,29 @@ bool out_of_memory_response(const httplib::Response& response) {
          response.body.find(kOutOfMemoryMarker) != std::string::npos;
 }
 
+void answer_out_of_watched_memory(httplib::Response& response) {
+  g_trim_after_send = true;
+  response.status = 503;
+  response.set_content(
+      error_json("this needs more memory than there is for so many events, so it was stopped; "
+                 "the open log stays as it is. Keep fewer cases, by a shorter period for instance, "
+                 "and try again"),
+      "application/json");
+}
+
+// The answer of a route that was refused memory on the way, whatever the
+// route made of it: a text stream says nothing of what it dropped.
+void drop_unfinished_answer(httplib::Response& response, const httplib::Headers& headers) {
+  t_memory_watch.on = false;
+  response.headers = headers;
+  response.body.clear();
+  response.content_length_ = 0;
+  response.content_provider_ = nullptr;
+  response.is_chunked_content_provider_ = false;
+  release_kept_ocel();
+  answer_out_of_watched_memory(response);
+}
+
 // Running out of memory is the server's condition, not a malformed request.
 void report_out_of_memory(httplib::Response& response) {
   if (!out_of_memory_response(response)) return;
@@ -22101,11 +22127,7 @@ void report_out_of_memory(httplib::Response& response) {
   g_trim_after_send = true;
   response.status = 503;
   if (response.body.find(kWatchedMemoryMarker) != std::string::npos) {
-    response.set_content(
-        error_json("this needs more memory than there is for so many events, so it was stopped; "
-                   "the open log stays as it is. Keep fewer cases, by a shorter period for instance, "
-                   "and try again"),
-        "application/json");
+    answer_out_of_watched_memory(response);
     return;
   }
   response.set_content(
@@ -22271,6 +22293,7 @@ httplib::Server::Handler api_route_handler(std::string path,
     const minera::LiteralActivityKeyScope literal_activity(xes_session);
     // Round PK: opening and filtering have memory plans of their own.
     const MemoryWatchScope watched(path != "/api/mine" && path != "/api/mine-models");
+    const httplib::Headers headers_before = response.headers;
     // The app reads what many cases share once (repeated-results.ts).
     const minera::RepeatedResultsByReference repeated(
         request.get_header_value("X-Minera-Repeated-Results") == "by-reference");
@@ -22287,6 +22310,7 @@ httplib::Server::Handler api_route_handler(std::string path,
         return;
       }
       handler(request, response);
+      if (watched.refused()) drop_unfinished_answer(response, headers_before);
       if (expected != std::to_string(current_imported_model_id()))
         reject_stale_imported_model(response);
       return;
@@ -22294,6 +22318,7 @@ httplib::Server::Handler api_route_handler(std::string path,
     const auto started = std::chrono::steady_clock::now();
     if (route_reads_models(path, request) && !wait_for_models(request, response)) return;
     handler(request, response);
+    if (watched.refused()) drop_unfinished_answer(response, headers_before);
     // A handler that read or wrote a large body leaves its working set on the
     // allocator's free lists; small requests skip the (process-wide) trim.
     // So does one that ran a second or more on a small request (round LS:

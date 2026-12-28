@@ -174,10 +174,36 @@ int main(int argc, char** argv) {
     }
     const auto after = client.Post("/api/align-dfg");
     expect("and the log is still open", after && after->status == 200, describe(after));
-    const auto cases = client.Get("/api/traces?source_id=" + id + "&run_id=" + (mined ? json_value(mined->body, "run_id") : ""));
+    const auto cases = client.Get("/api/traces?shape=compact&source_id=" + id + "&run_id=" + (mined ? json_value(mined->body, "run_id") : ""));
     expect("with its cases", holds(cases, 200, "k23999"), describe(cases));
     stop(server);
   }
+  // Wherever the memory ends, an answer is whole or refused: a text stream
+  // drops what it has no memory for and says nothing (seen on macOS).
+  const auto text = csv(24'000, 12);
+  std::size_t refusals = 0;
+  for (const int megabytes : {900, 800, 720, 660, 600, 540}) {
+    ::setenv("MINERA_WATCHED_MEMORY_MB", std::to_string(megabytes).c_str(), 1);
+    const auto server = start(argv[1], {});
+    ::unsetenv("MINERA_WATCHED_MEMORY_MB");
+    httplib::Client client("127.0.0.1", server.port);
+    client.set_read_timeout(120, 0);
+    const auto mined = mine(client, text, settings);
+    const auto of = "source_id=" + (mined ? json_value(mined->body, "source_id") + "&run_id=" + json_value(mined->body, "run_id") : "");
+    for (const auto& path : std::vector<std::string>{"/api/traces?" + of, "/api/evaluate?miner=inductive&evaluation_input_adapter=lazyframe",
+                                                     "/api/evaluate?miner=inductive"}) {
+      const auto answer = path.starts_with("/api/traces") ? client.Get(path) : client.Post(path);
+      const bool refused = holds(answer, 503, "needs more memory than there is");
+      refusals += refused;
+      const auto end = answer ? answer->body.find_last_not_of(" \n") : std::string::npos;
+      expect(path + " with " + std::to_string(megabytes) + " MB is whole or refused",
+             refused || (answer && answer->status == 200 && end != std::string::npos && answer->body[end] == '}' &&
+                         answer->body.find("k23999") != std::string::npos),
+             describe(answer));
+    }
+    stop(server);
+  }
+  expect("some are refused", refusals > 0, std::to_string(refusals));
   if (g_failures) {
     std::cerr << g_failures << " failure(s)\n";
     return 1;
