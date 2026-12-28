@@ -129,7 +129,9 @@ const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** A step has days of its own where at most so many days of the week hold this share of it, on this many dates, and at most the other share of what comes before it. */
 /** Of the month: days in a row that hold it, and months it is done in. */
 const OWN_DATES = 5, DATED_MONTHS = 4;
-const OWN_DAYS = 2, ON_THEM = 0.95, DATES = 8, BEFORE_THEM = 0.6;
+const OWN_DAYS = 3, ON_THEM = 0.95, DATES = 8, BEFORE_THEM = 0.6;
+/** Round LM-C250: of three days, which are more than half the working week: the share of what comes before that may fall on them too, and how much longer than for the others is waited for a value or person that has them. */
+const OWN_TOLD = 2, TWO_DAYS = 2, BEFORE_THREE = 0.75, LONGER_THAN_OTHERS = 1.2;
 /** What is typically waited for it at least (seconds, on the calendar), and the part of all the cases' time. */
 const WAITED = 0.75 * 86_400, HOLDS = 0.05;
 
@@ -599,8 +601,8 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       kept.forEach((key, place) => { const these = counts.subarray(place * line, (place + 1) * line); own.push(...ownOf(Math.floor(key / many), asked[key % many], { day: these.subarray(0, PLACES.day), month: these.subarray(PLACES.day, dates), date: these.subarray(dates) })); });
     }
     if (!own.length) return [];
-    const byStep = new Map<number, { item: Own; dates: Set<number>; months: Set<number>; before: number; waited: Numbers; real: Numbers; cases: Places; time: number; last: number }[]>();
-    for (const item of own) byStep.set(item.step, [...byStep.get(item.step) ?? [], { item, dates: new Set(), months: new Set(), before: 0, waited: numberList(), real: numberList(), cases: placeList(), time: 0, last: -1 }]);
+    const byStep = new Map<number, { item: Own; dates: Set<number>; months: Set<number>; before: number; waited: Numbers; real: Numbers; cases: Places; time: number; last: number; others: [sum: number, count: number] }[]>();
+    for (const item of own) byStep.set(item.step, [...byStep.get(item.step) ?? [], { item, dates: new Set(), months: new Set(), before: 0, waited: numberList(), real: numberList(), cases: placeList(), time: 0, last: -1, others: [0, 0] }]);
     const each = [...byStep.values()].flat(), apart = each.filter(({ item }) => item.who >= 0);
     let time = 0;
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
@@ -611,7 +613,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
         const waited = measure(since, until);
         whole += waited;
         if (steps[at - 1] !== steps[at]) for (const own of byStep.get(steps[at]) ?? []) {
-          if (own.item.who >= 0 && !belongs(own.item.who, at, index)) continue;
+          if (own.item.who >= 0 && !belongs(own.item.who, at, index)) { own.others[0] += waited; own.others[1]++; continue; }
           own.last = index;
           if (!own.dates.has(Math.floor(until / DAY))) { own.dates.add(Math.floor(until / DAY)); if (byMonth) own.months.add(monthPlace(clock, until)[1]); }
           own.waited.push(waited); own.real.push((until - since) / 1000); own.cases.push(index);
@@ -621,15 +623,17 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       time += whole;
       for (const own of apart) if (own.last === index) own.time += whole;
     } });
-    const found = each.flatMap(({ item: { step, who, days, dates, window, held, all }, dates: done, months, before, waited, real, cases, time: theirs }) => {
-      const waits = waited.all(), share = waits.reduce((sum, value) => sum + value, 0) / (who < 0 ? time : theirs), monthly = window.unit === "month", whose = who < 0 ? {} : whoOrWhere(who);
+    const found = each.flatMap(({ item: { step, who, days, dates, window, held, all }, dates: done, months, before, waited, real, cases, time: theirs, others }) => {
+      const waits = waited.all(), sum = waits.reduce((sum, value) => sum + value, 0), three = days.length > TWO_DAYS, share = sum / (who < 0 ? time : theirs), monthly = window.unit === "month", whose = who < 0 ? {} : whoOrWhere(who);
       if (monthly ? months.size < DATED_MONTHS || months.size < MOST_MONTHS * (Math.max(...months) - Math.min(...months) + 1) : done.size < DATES) return [];
-      if (waits.length < FEWEST || before > BEFORE_THEM * waits.length || !(median(real.all()) >= WAITED) || !(share >= HOLDS)) return [];
+      // Who works three days a week keeps nobody waiting where the others do the rest.
+      if (three && who >= 0 && !(others[1] >= FEWEST && sum / waits.length >= LONGER_THAN_OTHERS * others[0] / others[1])) return [];
+      if (waits.length < FEWEST || before > (three ? BEFORE_THREE : BEFORE_THEM) * waits.length || !(median(real.all()) >= WAITED) || !(share >= HOLDS)) return [];
       const told: WeekFinding & { kind: "days" } = { kind: "days", window, cases: [held, all - held], ids: who < 0 ? new Int32Array(0) : Int32Array.from(new Set(cases.all())), step, days, ...(dates ? { dates } : {}), typical: median(waits), share, ...whose };
       return [{ told, sort: who < 0 ? null : sortOf(who), all: share * (who < 0 ? time : theirs) }];
     }).sort((a, b) => b.all - a.all);
     // Told apart one way for each step: the depot in Kassel has a carrier of its own, whose truck leaves on the same Tuesdays.
-    return found.filter(({ told: { step }, sort }) => found.find(({ told }) => told.step === step)!.sort === sort).slice(0, OWN_DAYS).map(({ told }) => told);
+    return found.filter(({ told: { step }, sort }) => found.find(({ told }) => told.step === step)!.sort === sort).slice(0, OWN_TOLD).map(({ told }) => told);
   }
 
   /** The fewest days in a row, a few at most, that hold nearly all of a step; `around`: past the last one from the first again. */
@@ -851,7 +855,12 @@ export function windowWords({ unit, from, length }: WeekWindow): string {
 
 const ordinal = (day: number) => `${day}${day % 10 === 1 && day !== 11 ? "st" : day % 10 === 2 && day !== 12 ? "nd" : day % 10 === 3 && day !== 13 ? "rd" : "th"}`;
 /** "on Tuesdays and Fridays", "on the 25th of a month", "on the 24th or 25th of a month", "from the 23rd to the 25th of a month", "in the last 2 days of a month". */
-const ownDaysWords = ({ days, dates, window }: WeekFinding & { kind: "days" }): string => days.length ? `on ${days.map((day) => `${WEEKDAYS[day]}s`).join(" and ")}`
+/** "Mondays and Tuesdays", "Mondays, Wednesdays and Fridays", "Mondays to Wednesdays". */
+const daysInWords = (days: readonly number[]): string => {
+  const names = days.map((day) => `${WEEKDAYS[day]}s`), last = names.length - 1;
+  return last > 1 && days.every((day, at) => day === days[0] + at) ? `${names[0]} to ${names[last]}` : last > 0 ? `${names.slice(0, last).join(", ")} and ${names[last]}` : names[0];
+};
+const ownDaysWords = ({ days, dates, window }: WeekFinding & { kind: "days" }): string => days.length ? `on ${daysInWords(days)}`
   : !dates ? windowWords(window) : dates[0] === dates[1] ? `on the ${ordinal(dates[0])} of a month` : dates[1] === dates[0] + 1 ? `on the ${ordinal(dates[0])} or ${ordinal(dates[1])} of a month` : `from the ${ordinal(dates[0])} to the ${ordinal(dates[1])} of a month`;
 
 /** What the times outside of it are called. */

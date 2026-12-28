@@ -295,6 +295,12 @@ function goThrough({ size, start, did, last }: Read, step: number, at?: Int32Arr
   for (let index = 0; index < size; index++) for (let place = start[index]; place < start[index + 1]; place++) if (did[place] === step && (!at || last[place] > at[index])) does[index] = 1;
   return does;
 }
+/** Whether the cases on one side, those that come to both, had often been at the step before `at` already. */
+function cameBefore({ start, did, first, over }: Read, step: number, at: Int32Array, side: Int8Array, place: number): boolean {
+  let both = 0, before = 0;
+  for (let index = 0; index < side.length; index++) if (side[index] === place && over[index] && at[index] >= 0) for (let own = start[index]; own < start[index + 1]; own++) if (did[own] === step) { both++; if (first[own] < at[index]) before++; }
+  return before > EITHER_WAY * both;
+}
 /** Round LM-C171: which steps can be said to come after the one these cases are told apart at: 1 for each that most of them have not come to before, and for itself where it is done again. "Scheduled" a second time is not what they "go through"; and of two steps beside each other the time of the day says which comes later. */
 function comeAfter({ steps, again, start, did, first, over }: Read, { of, at, step, moment }: Facet): Uint8Array {
   const before = new Int32Array(steps.length), both = new Int32Array(steps.length);
@@ -909,6 +915,10 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
     // Both: 0; the first alone: 1; the second alone: 2; neither: 3.
     const causes = [own.cause, other.cause] as const, kinds = a.number || b.number ? asKinds.filter((kind) => kind !== a && kind !== b) : [];
     if (step !== undefined) {
+      // Round LM-C250: of all cases hardly any is refunded before the goods are inspected, but a quarter of the Dutch are. That those inspected on
+      // a Friday "go through “Refund calculated”" less often was that the Friday is the day after they are paid.
+      const timed = a.moment ? a : b.moment ? b : null;
+      if (timed && steps[step] !== timed.step && [0, 1, 2].some((place) => cameBefore(read, step, timed.at!, side, place))) continue;
       const does = going(step, at), over = only === undefined ? read.over : overAt(only), count = (which: (index: number) => boolean) => { const cases = [0, 0, 0, 0], held = [0, 0, 0, 0]; for (let index = 0; index < size; index++) if (side[index] >= 0 && over[index] && which(index)) { cases[side[index]]++; held[side[index]] += does[index]; } return { cases, held }; };
       const { cases, held } = countSides(side, over, does), shares = held.map((value, place) => value / cases[place]);
       // Round LM-C185: who comes to the step at all is told of the one it comes after.

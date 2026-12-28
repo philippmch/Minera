@@ -3,6 +3,7 @@ import { clockDay, clockText, type LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { growingCasesWords, growingSentence, growingWorkWords, type GrowingWait } from "../growing-waits";
 import { queueCasesWords, queueCourseSlices, queueMostWords, queueSentence, queueWhose, type QueueCourse, type QueueFinding } from "../queue-waits";
+import { standstillCases, standstillSentence, type Standstill } from "../standstills";
 import { useSliced } from "./useSliced";
 import { withUnits } from "../unit-words";
 
@@ -27,6 +28,24 @@ export function QueueWaits({ items, cases, names, clock, duration, small, busy, 
       <QueueChart item={item} cases={cases} name={names[item.step]} clock={clock} small={small} />
     </div></li>)}</ul>
     <p className="query-intro">Compared with waits of the same months, hours and weekdays that began behind fewer cases. What helps then is more hands for the step or fewer cases sent there at once.</p>
+  </div>;
+}
+
+/** Round LM-C250: the steps nobody did for some time, and the cases that waited for them. */
+export function Standstills({ items, cases, names, clock, duration, busy, onFilterCases }: {
+  items: readonly Standstill[]; cases: LogCases; names: readonly string[]; clock: LogClock;
+  duration: (seconds: number) => string;
+  busy?: boolean;
+  onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
+}) {
+  if (!items.length) return null;
+  return <div className="what-changed queue-waits">
+    <h3>When a step stood still</h3>
+    <ul>{items.map((item) => <li key={`${item.step}:${item.where ?? ""}`}><div className="queue-wait">
+      <p>{standstillSentence(item, names, clock, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
+        {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${standstillCases(item, names, clock)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, standstillCases(item, names, clock))}>Keep only those {count(item.ids.length)}</button>}</p>
+    </div></li>)}</ul>
+    <p className="query-intro">Told of working days in a row on which a step was not done, though it usually is several times by then and the other steps went on. Someone to stand in would have kept these cases moving.</p>
   </div>;
 }
 

@@ -31,6 +31,7 @@ import { weekTable, weekTimeSlices, withoutSaidOfDay } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
 import { causeTable, withoutSaidAfter, withoutSentOn } from "./combined-causes";
 import { growingTable, growingWaitSlices } from "./growing-waits";
+import { standstillSlices, standstillTable } from "./standstills";
 import { queueTable, queueWaitSlices } from "./queue-waits";
 import { outcomeStandOutTable } from "./outcomes";
 import { cameOut, saidOutcomeTable } from "./said-outcomes";
@@ -248,7 +249,9 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
     ...further,
   };
   const { longer, through, waits, steps, outcomes, said, combined, numbers, late, skipped, week, queues, growing, people, hands, changes } = yield* foundOf(find, asked);
-  return { found: { longer, byStep: withoutOnesOfValues(through, longer), waitingLonger: withoutSentOn(waits, combined, asked.activities), stepsLonger: steps, numbers, outcomes, said, combined: withoutSaidOfDay(withoutSaidAfter(combined, outcomes), week), lateOutcomes: late, skippedSteps: skipped, weekTimes: week, queues, growing }, further: { people, hands, changes } };
+  // Round LM-C250: of all cases of the log, as those the filters leave out may have been done meanwhile.
+  const standstills = filtered ? [] : yield* standstillSlices(cases, clock, measure);
+  return { found: { standstills, longer, byStep: withoutOnesOfValues(through, longer), waitingLonger: withoutSentOn(waits, combined, asked.activities), stepsLonger: steps, numbers, outcomes, said, combined: withoutSaidOfDay(withoutSaidAfter(combined, outcomes), week), lateOutcomes: late, skippedSteps: skipped, weekTimes: week, queues, growing }, further: { people, hands, changes } };
 }
 
 /** Round NH: all that `find` names; what helper threads have not begun is done here first, then taken from them what they found. */
@@ -373,6 +376,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     if (findings.combined?.length) tables.push(causeTable(findings.combined, activities, working));
     if (findings.skippedSteps?.length) tables.push(skippedStepTable(findings.skippedSteps, activities));
     if (findings.lateOutcomes?.length) tables.push(lateOutcomeTable(findings.lateOutcomes, activities));
+    if (findings.standstills?.length) tables.push(standstillTable(findings.standstills, activities, working));
     if (findings.growing?.length) tables.push(growingTable(findings.growing, activities, working));
     if (findings.queues?.length) tables.push(queueTable(findings.queues, activities, working));
     if (findings.weekTimes?.length) tables.push(weekTable(findings.weekTimes, activities, findings.duration, working));

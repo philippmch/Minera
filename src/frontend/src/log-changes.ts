@@ -153,7 +153,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   // Round OX: the cases with "Open" are other ones on the next day: which there are more of is asked, what those with it do is not.
   const status = yield* statusColumnsSlices(all.columns, cases.table), lasting = (part: LogPart) => !status.has(part.by), parts = all.parts.filter(lasting), columns = all.columns.filter(lasting);
   // Round LM-C115: where a step moved, whatever is timed from or to it, or to the one it passed, is timed otherwise since then: only its own new wait is news, once, of all of them.
-  const order = yield* orderChangeSlices(cases, when), follows = ({ from, to }: CaseTime, since: number, part: boolean) => order.some(({ deed, at, moved }) => { const has = (step: number) => from === step || to === step; return deed.kind === "order" && Math.abs(at - since) <= 1 && (has(deed.step) || has(deed.then)) && (part || !has(moved!)); });
+  const order = yield* orderChangeSlices(cases, when, columns), follows = ({ from, to }: CaseTime, since: number, part: boolean) => order.some(({ deed, at, moved }) => { const has = (step: number) => from === step || to === step; return deed.kind === "order" && Math.abs(at - since) <= 1 && (has(deed.step) || has(deed.then)) && (part || !has(moved!)); });
   const slower: PartChange[] = [], steps: ShareChange[] = [];
   const told = joinedParts((yield* partChangeSlices(cases, parts, timed)).map((change) => ({ change, part: parts.find((part) => part.group === change.group)! })), parts);
   for (const { change, part } of told) {
@@ -381,6 +381,8 @@ export function wholeChangeTold(periods: GroupOverview | null | undefined, chang
   return line && { ...line, rest: [...line.rest, ...texts(from, hands), ...spared], why: [...from ? [from] : line.why.length ? line.why : texts(hands), ...spared] };
 }
 
+/** How much more or less often cases do something from which on that is news beside two steps that changed places. */
+const FAR_APART = 0.2;
 /** A line of what changed in short, and whether it is told before what cases do otherwise (as `passedSpells` and `passedShares` are). */
 export interface BriefChange { first: boolean; text: ComparisonText[]; }
 
@@ -423,8 +425,10 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   for (const { told } of passedSpells(changes, names, duration)) tell(true, told);
   // The first two in short; "What changed" has them all.
   for (const change of furtherTimes(periods, changes).filter((other) => other !== wait).slice(0, 2)) tell(true, valueChangeTold(change, names, duration));
+  // Round LM-C250: refunded before the parcel is opened, hardly any case is sent an exchange: "What changed" has both.
+  const besideOrder = ({ deed, group, at, cases, held }: ShareChange) => deed.kind !== "order" && deed.kind !== "of" && group !== null && Math.abs(held[1] / cases[1] - held[0] / cases[0]) < FAR_APART && Boolean(changes.order?.some((order) => order.group?.id === group.id && Math.abs(order.at - at) <= 1));
   // More brokers make the cases longer, and more of them hand in papers: what follows from a cause named already is no news of its own.
-  for (const share of shareChanges(changes)) if (!within.has(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration));
+  for (const share of shareChanges(changes)) if (!within.has(share) && !besideOrder(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration));
   for (const change of changes.amounts) tell(false, valueChangeTold(change, names, duration));
   for (const { told } of passedShares(changes, names, duration)) tell(false, told);
   return out;

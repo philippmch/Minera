@@ -108,6 +108,8 @@ const ONLY_MORE = 0.4;
 const YES_NO = /^\s*(yes|no|true|false|y|n|ja|nein|j|nee|oui|non|s[iíì]|sim|n[ãa]o|0|1|x)\s*$/i;
 /** Round LM-C197: the one of the two that says it is not so. */
 const NOT_SO = /^\s*(no|false|n|nein|nee|non|n[ãa]o|0)\s*$/i;
+/** Round LM-C250: how many times as often as the others' something must come of a value's cases to be told before the steps they come to less often for it. */
+const OFTEN = 3, AHEAD = 1.01;
 /** Further values named on a line. */
 const MORE = 3;
 /** The other values are alike when their shares lie within this part of the way to the odd one's. */
@@ -260,8 +262,17 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   // Round LM-C203: what only more pieces bring is told after what is different about them.
   const sized = yield* sizesOf();
   for (const item of found) if (sized.has(item.step) && sized.get(item.step)!.column === item.column) item.weight *= ONLY_MORE;
+  // Round LM-C250: "86% of the cases with carrier “GLX” go through “Goods inspected”, 92% of the others" was that it loses 7% of the parcels, the others 1%:
+  // what comes of them so many times as often is told, not that they are missing further on.
+  for (const item of found) {
+    if (side(item) > 0) continue;
+    const lead = found.filter((other) => other.column === item.column && other.row === item.row && side(other) > 0 && other.weight < item.weight && OFTEN * (item.column.allHeld[other.step] - other.held) * item.cases <= other.held * (item.column.all - item.cases) && onlyWithout(other, item)).sort((a, b) => b.weight - a.weight)[0];
+    // Of two steps the same cases take the later one, which says what became of them ("Search started" and "Parcel lost").
+    const last = lead && found.find((other) => other.column === lead.column && other.row === lead.row && other.step !== lead.step && together(other.step, lead.step) === "same" && firstTwin(table, asked[other.step]) === asked[lead.step]);
+    if (lead) { const first = last ?? lead; first.weight = Math.max(first.weight, item.weight * AHEAD); }
+  }
   found.sort((a, b) => b.weight - a.weight);
-  const further = new Map<Found, Found>(), told: Found[] = [], also = new Map<Found, string[]>(), more = new Map<Found, Found[]>(), side = (item: Found) => Math.sign(item.held * (item.column.all - item.cases) - (item.column.allHeld[item.step] - item.held) * item.cases);
+  const further = new Map<Found, Found>(), told: Found[] = [], also = new Map<Found, string[]>(), more = new Map<Found, Found[]>();
   for (const item of found) {
     // A further value of a column with the same to say goes on the line there is ("Enterprise" beside "Mid-Market").
     // That those with the values left do it less often is said with it.
@@ -488,6 +499,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     return left * Math.sign(gap) < LEFT * Math.abs(gap) || !sharesApart(through[0], kept[0], through[1], kept[1]);
   }
 
+  /** 1 where the cases do it more often than the others, -1 where less often. */
+  function side(item: Found): number { return Math.sign(item.held * (item.column.all - item.cases) - (item.column.allHeld[item.step] - item.held) * item.cases); }
   /** How far its share is from the others'. */
   function apart({ column, step, held, cases }: Found): number { return Math.abs(held / cases - (column.allHeld[step] - held) / (column.all - cases)); }
 
