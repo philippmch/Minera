@@ -61,6 +61,22 @@ function standTogether(rows: readonly (readonly string[])[], at: number): number
   return seen.size;
 }
 
+/** Cases in the first rows at least, and rows each has on average, for the file to be seen to go case by case. */
+const SORTED_CASES = 15, SORTED_ROWS = 2;
+/**
+ * Round OZ: whether the first rows go through one case after the other: nothing further on in the file has to be asked for then. Of an
+ * airport's bags the rows of each stood together, but "scanner_id" sounds like a case and none of the 900 scanners came back in 200 rows: those that
+ * did later on were looked at instead, and the log was one of 900 scanners with 2,100 scans each.
+ */
+export function goesCaseByCase(names: readonly string[], rows: readonly (readonly string[])[]): boolean {
+  const steps = names.flatMap((name, at) => surelyStep(name) ? [at] : []);
+  return steps.length > 0 && names.some((name, at) => {
+    if (steps.includes(at) || partOfTimeNamed(name) || personNamed(name) || rows.some((row) => looksLikeDate(row[at] ?? "") || looksLikeTimeOfDay((row[at] ?? "").trim()))) return false;
+    const cases = standTogether(rows, at);
+    return cases !== null && cases >= SORTED_CASES && cases * SORTED_ROWS <= rows.length && steps.some((step) => 2 * rows.filter((row, index) => index > 0 && row[at] === rows[index - 1][at] && row[step] !== rows[index - 1][step]).length >= rows.length - cases);
+  });
+}
+
 /**
  * Round LM-C196: columns that may hold the case where the first rows are those of a handful of long ones. A hospital's table with 46 steps
  * a patient began with six patients of six diagnoses, and the diagnosis was taken for the case: 600 cases instead of 25,000.
@@ -137,7 +153,7 @@ async function rowsAllOver(file: File, names: readonly string[], delimiter: stri
 
 /** The rows a table's columns are guessed by: its first ones, those of cases that come back later in the file, or some of more cases where the first ones are long. */
 export async function rowsToGuessBy(file: File, names: readonly string[], rows: string[][], delimiter: string): Promise<string[][]> {
-  const lonely = lonelyCases(names, rows), long = lonely.length ? [] : longCases(names, rows);
+  const lonely = goesCaseByCase(names, rows) ? [] : lonelyCases(names, rows), long = lonely.length ? [] : longCases(names, rows);
   let looked = rows;
   if (lonely.length || long.length) {
     const more = csvRecords(await file.slice(0, MORE).text(), file.size > MORE, Number.POSITIVE_INFINITY).slice(1).map((record) => csvHeaderNames(record, delimiter));

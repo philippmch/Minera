@@ -31,7 +31,7 @@ import { queueMostWords, queueSentence, type QueueFinding } from "./queue-waits"
 import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
-import { saidOutcomeSentence, type SaidOutcome } from "./said-outcomes";
+import { cameOutSentence, saidOutcomeSentence, type CameOut, type SaidOutcome } from "./said-outcomes";
 import { slowHandsLines, slowOnlyThen, overlap, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
 import { otherNumbersWords } from "./numbers-in-order";
@@ -151,6 +151,8 @@ export interface ReportFindings {
   outcomes?: readonly OutcomeStandOut[];
   /** Round OX: what a column says came of the cases with a value (said-outcomes.ts). */
   said?: readonly SaidOutcome[];
+  /** Round OZ: how many cases have each value of that column. */
+  cameOut?: CameOut | null;
   /** Round LM-C118: after how long a wait the cases go on otherwise. */
   /** Round LM-C161: what goes with a missing value, and with two things only together. */
   combined?: readonly CombinedCause[];
@@ -515,7 +517,10 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
         : covering === data.variants.length || covering === 1 ? `; the others take ${count(data.variants.length - 1)} different paths.`
           : `; ${count(covering)} of the ${count(data.variants.length)} different paths cover 80%.${onceWords(data)}`,
     ] : [{ b: "No two cases take the same path" }, ` (${count(data.variants.length)} different ones).`]);
-  } else if (top) tell({ view: "dfg", kind: "path", part: "Variants" }, [{ b: "Every case takes the same path" }, "."]);
+  } else if (top) {
+    tell({ view: "dfg", kind: "path", part: "Variants" }, [{ b: "Every case takes the same path" }, "."]);
+    if (f.cameOut) tell({ view: "log", kind: "end" }, cameOutSentence(f.cameOut));
+  }
   // Round LM-C135: a step done twice in one case of a hundred is news for the report alone. Round LM-C139: so is one that all cases take two or three times.
   if (f.repeats && f.repeats.cases > 0) tell({ view: "dfg", ...(f.repeats.cases < 0.05 * data.trace_count || f.repeats.cases > 0.9 * data.trace_count ? { kind: "minor" } as const : {}) }, [
     { b: shareText(f.repeats.cases, data.trace_count) }, ` of the cases do a step more than once, most often “${f.repeats.step}” (${counted(f.repeats.stepCases, "case")}).`,

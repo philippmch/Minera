@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–OW (2026-11-05 to 2026-12-27, cloud container)
+## Review-fix loop, rounds T–OZ (2026-11-05 to 2026-12-28, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,45 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round OZ, the hundred-twenty-fourth usability round: what customers thought of their orders and what came of the cases are no longer named as causes; bags and payments open by the right case; the longest stops of the page on big logs are gone or shorter
+(big logs/speed/memory line, on LM-C248). Frontend only.
+
+Every view walked on the purchase orders (1.38 million events), OY's logs again, and six more kinds of big logs made up after their columns (`gen_oz.py`): an airport's baggage scans, a delivery app's orders, build jobs, a call center, a warehouse, a bank's payments. What was planted is in its header.
+
+| "In short" and the picker | before | now |
+|---|---|---|
+| shop orders (Olist) | "Cases with review_score under 3 take longer" | "When “Order delivered customer” comes more than 14 days after the start, “review_score” is under 3 in 33% …"; the customer's state that is slow has the place |
+| parking tickets | "Every case takes the same path", nothing of what came of them | "64% of the cases have ticket_queue “Paid”, 22% “Notice” and 9% “Dismissed”"; 15% of the slow neighborhood's are dismissed, 9% of the others |
+| mobile game | two lines "Since the week …" about players' levels | neither |
+| baggage scans (1.9 million events) | opened by the scanner (900 cases) and refused for memory | by the bag: "28% of the cases with inbound flight “LATE” where FRA-H28 does “Transfer sorted” go through “Missed connection”", 5% and 4% of the others |
+| payments (1.07 million events) | opened by the creditor's bank (7 cases) | by the UETR: "Cases with creditor bank “NORDXX22” take longer: typically 2.9 hours, the others 35 minutes"; "30% of the cases with currency “TRY” go through “In repair”, 3% of the others" |
+
+Longest stops of the page, in Chrome with the real server, four cores, single runs, "before" is OY's page:
+
+| | before | now |
+|---|---|---|
+| purchase orders: Compare by who worked on them | 1,025 ms, there after 2.5 s | none, 1.2 s |
+| purchase orders: working hours set | 999 ms, all there after 13.8 s | 397 ms, 10.3 s |
+| purchase orders, opening | 402 ms | 214 ms |
+| parking tickets, opening | 459 ms | 352 ms |
+| mobile game, opening | 601 ms | 541 ms (before the last change to `system-work.ts`) |
+
+Opening a log has not become quicker, and memory is as it was.
+
+**New.**
+- *Opinions* (`givesOpinion`, `case-columns.ts`): a review's score is no cause of a duration or a wait, nor is a bare "rating" that more than a tenth of the cases have none of; a rating nearly every case has stays one. `late-outcomes.ts` tells it the right way round instead, also with the wait to the last step.
+- *What came of the cases* (`verdicts`): a column of at most 12 values, two of them "Paid", "Dismissed", "Abgelehnt" or alike, is an outcome whatever its name. `cameOut` (`said-outcomes.ts`) tells its shares where every case takes the same path. Amounts paid or due are no causes of it.
+- *Numbers that climb* (`climbs`, `counts-on.ts`): a player's level goes up by ones from wherever the session began, and is no cause.
+- *Which column is the case*: first rows that go case by case (`goesCaseByCase`, `csv-guess-rows.ts`) are not left for rows further on; ids of 32 hex digits whose rows stand together are cases (`csv-column-guess.ts`); bag tags, waybills and AWBs are known, and a scanner is where it was done.
+- *Asked once*: whether a group holds a case (`askedOnce`, `group-overview.ts`), who somebody is by their name (`doerNamed`, `system-work.ts`), what a log's events say (`LeanCases.says`). The other stops are more turns given to the page (`usual-waits.ts`, `numbers-by-value.ts`).
+
+Checked: tsc; vitest with LM-C248: 15,283 of 15,284, the one that failed (a row counter of thousands of values read as a level) fixed since, then 2,360 of 2,360 in the 184 files that use what the fix touches. `nullox.ts 40`: 4 wrong lines as in OY, with 0.5 told in 20; `nullov.ts 25`: none; `nullwait.ts 25`: no wait, 2 durations, as in OY. The roles of twelve other logs are the same as before. No C++ changed, so no ctest or replay.
+
+Next round (PA), biggest first: what comes of a step is not told ("22% of “integration-tests” on “windows-latest” have conclusion “failure”, 5% of the others"; a queue whose calls are given up), as only outcomes of whole cases are asked for; one slow restaurant of 240 is not found (`BREAKDOWN_VALUES` is 100); a game's level failed three times as often is still not told; working hours on 1.4 million events still take 10 s with a stop of 0.4 s; the baggage log is close to the memory limit of a 16 GB machine; OY's and OX's leads stand (a seller's city at half speed, a vendor listed above its group, changes near the end of a file, combined changes, the page's 10 s to "In short", 1.4 s on one thread in `import_csv_event_data_impl`).
+
+Tests: `usability-oz.test.ts`.
+Harness: `round-oz.tgz` (README.oz).
 
 Round OY, the hundred-twenty-third usability round: one slow place among dozens is found; cancelled flights stay in the log; how late a case was is no cause of its waits; Resources and Compare no longer stop the page for a second
 (big logs/speed/memory line, on LM-C247). Frontend only.

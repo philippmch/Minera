@@ -142,12 +142,22 @@ const UNFINISHED = 0.1;
 /** What the cases are held to and by, for an overview of them. */
 export interface OverviewHeld { running?: Uint8Array | null; /** Round LM-C124: how likely each case goes on after all (`laterCaseSlices`). */ later?: ArrayLike<number> | null; targets?: readonly TargetResult[]; rules?: readonly RuleResult[]; amount?: ChosenAmount | null; /** Round LM-C122: the groups are the steps cases end with. */ byEnd?: boolean; /** Round LM-C165: the only cases looked at. */ only?: (index: number) => boolean; /** Round OX: when the log was made. */ end?: number; }
 
+/**
+ * Round OZ: which cases a group holds, asked of the log once. Who worked on a case is read from its events, and the page stood
+ * still for a second while each of twelve people was asked again for the cases' amounts (190,000 cases, 1.4 million events).
+ */
+function askedOnce(holds: (index: number) => boolean, size: number): (index: number) => boolean {
+  const known = new Uint8Array(size);
+  return (index) => (known[index] || (known[index] = holds(index) ? 1 : 2)) === 1;
+}
+
 export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGroup[], measure: SpanMeasure, inOrder: boolean,
   held: OverviewHeld = {}): Slices<GroupOverview | null> {
   const still = held.running ?? null, targets = held.targets ?? [], amount = held.amount ?? null, rules = (held.rules ?? []).filter(({ kept }) => kept.missed > 0);
   const size = table.ids.length, count = table.names.length;
-  const shown = groups.length <= OVERVIEW_GROUPS ? [...groups]
+  const picked = groups.length <= OVERVIEW_GROUPS ? [...groups]
     : [...groups].map((group, index) => ({ group, index })).sort((a, b) => (b.group.cases ?? 0) - (a.group.cases ?? 0) || a.index - b.index).slice(0, OVERVIEW_GROUPS).sort((a, b) => a.index - b.index).map(({ group }) => group);
+  const shown = picked.map((group) => ({ ...group, holds: askedOnce(group.holds, size) }));
   // The last place stands for every case, in a group or not.
   const every = shown.length, cases = new Int32Array(every + 1), running = new Int32Array(every + 1), coming = new Float64Array(every + 1), kept = Array.from({ length: every + 1 }, () => targets.map(({ ended }): TargetCount => ({ met: 0, missed: 0, ...(ended ? { ended } : {}) }))), ruled = Array.from({ length: every + 1 }, () => rules.map(() => ({ met: 0, missed: 0 }))); let overlap = false;
   const durations: number[][] = Array.from({ length: every + 1 }, () => []), endedWith = Array.from({ length: held.byEnd ? 0 : every + 1 }, () => new Int32Array(count)), over = new Int32Array(every + 1);
@@ -241,19 +251,21 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   const endApart = (group: number, step: number) => !unfinished[group] && !endedEarly([running[group], running[every] - running[group]], [cases[group], cases[every] - cases[group]])
     && sharesApart(endedWith[group][step], over[group], endedWith[every][step] - endedWith[group][step], over[every] - over[group], endErrors);
   const commonest = [...everyEnd].sort((a, b) => endedWith[every][b] - endedWith[every][a] || a - b), telling = new Set(everyEnd.length > ENDS_SHOWN ? commonest.filter((step) => shown.some((_, group) => endApart(group, step))) : []);
-  const picked = new Set([...commonest.filter((step) => telling.has(step)), ...commonest.filter((step) => !telling.has(step))].slice(0, ENDS_SHOWN)), ends = everyEnd.length > 1 ? commonest.filter((step) => picked.has(step)) : [];
+  const listed = new Set([...commonest.filter((step) => telling.has(step)), ...commonest.filter((step) => !telling.has(step))].slice(0, ENDS_SHOWN)), ends = everyEnd.length > 1 ? commonest.filter((step) => listed.has(step)) : [];
   const endCounts = (group: number): EndCounts => ({ over: over[group], cases: ends.map((step) => endedWith[group][step]) });
   const sums = figures.map((item) => item.sum), squares = figures.map((item) => item.squares);
   // Round ON: what the finished groups have of each entry is added up once, not anew for every group (17,000 paths, 12 months).
   const ofFinished = ranked.map((entry) => [finished(entry.sum), finished(entry.squares)] as const);
-  const rows = shown.map((group, index): OverviewRow => {
+  const rowOf = (group: CaseGroup, index: number): OverviewRow => {
     const parts = ranked.map((entry, at) => against(index, entry.sum, entry.squares, ...ofFinished[at]));
     return {
       name: group.name, id: group.id, cases: cases[index], timed: timed[index], median: figures[index].median, mean: figures[index].mean, p90: figures[index].p90, ...against(index, sums, squares),
       perCase: Float64Array.from(added, (entry) => timed[index] ? entry.sum[index] / timed[index] : NaN), gaps: Float64Array.from(parts, (part) => part.gap), notable: parts.map((part) => part.apart),
       running: running[index], unfinished: unfinished[index], ...(early[index] ? { early: true as const } : unfinished[index] && running[index] < UNFINISHED * cases[index] ? { recent: true as const } : {}), targets: kept[index], rules: ruled[index].map((own, place) => ({ ...own, apart: brokenApart(own, { met: ruled[every][place].met - own.met, missed: ruled[every][place].missed - own.missed }, every * rules.length) })), ends: { ...endCounts(index), apart: ends.map((step) => endApart(index, step)) }, ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
     };
-  }).filter((row) => row.cases > 0);
+  };
+  const rows: OverviewRow[] = [];
+  for (let index = 0; index < every; index++) { if (cases[index] > 0) rows.push(rowOf(shown[index], index)); yield; }
   // One slow group makes all the others shorter "than the other cases": the one that explains most is told first, and
   // the next beside what is left without it.
   const standOut: string[] = [];

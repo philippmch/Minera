@@ -70,6 +70,8 @@ const GIVEN_TO_ALL = 0.9;
 const spaced = (label: string) => label.replace(/^\w+:/u, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/_+/gu, " ").trim();
 /** Whether a column holds what the customers thought of their cases ("csat", "Customer rating"). */
 export const saysOpinion = (label: string): boolean => OPINION.test(spaced(label));
+/** Round OZ: the same in a log of `size` cases, `cases` of them with a value: a bare "rating" that many have none in was given once all was done. */
+export const givesOpinion = (label: string, cases: number, size: number): boolean => saysOpinion(label) || RATING.test(spaced(label)) && cases < GIVEN_TO_ALL * size;
 /** Round LM-C206: whether a column is an amount charged for what was done: it follows from the steps, and explains none of them. */
 export const saysBilled = (label: string): boolean => BILLED.test(spaced(label)) && amountKind(label) === 2;
 /**
@@ -81,7 +83,15 @@ export const saysBilled = (label: string): boolean => BILLED.test(spaced(label))
 /** Round OX: "ViolationStatus" and "LoanStatus" as well. */
 export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || OUTCOME.test(spaced(label)) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label) || saysInTime(label) || saysDelay(label) || judgedByTime(label);
 /** Round LM-C201: the same of a column of a log of so many cases: a bare "Rating" or "Bewertung" is the customers' where many cases have none. */
-export const cameOfCases = ({ key, cases }: { key: string; cases: number }, size: number): boolean => saysOutcome(key) || RATING.test(spaced(key)) && cases < GIVEN_TO_ALL * size;
+export const cameOfCases = ({ key, cases, values }: { key: string; cases: number; values?: readonly { value: string }[] }, size: number): boolean => saysOutcome(key) || givesOpinion(key, cases, size) || verdicts(values);
+
+/** Round OZ: how something ended, in the words exports have for it: "Dismissed", "Paid", "Abgelehnt", "Partially paid", "Not guilty". */
+const VERDICT = /^(?:(?:not|partly|partially|fully|auto|teilweise|voll|nicht)[ -]?)?(?:dismissed|paid|unpaid|settled|refunded|reimbursed|written off|approved|accepted|granted|denied|rejected|refused|declined|cancell?ed|withdrawn|abandoned|voided|upheld|overturned|guilty|liable|convicted|acquitted|passed|failed|won|lost|hired|bezahlt|beglichen|genehmigt|bewilligt|angenommen|abgelehnt|zurückgezogen|storniert|eingestellt|bestanden|durchgefallen|gewonnen|verloren|payée?|acceptée?|refusée?|annulée?|pagado|pagada|aprobad[oa]|rechazad[oa]|cancelad[oa]|pagat[oa]|approvat[oa]|respint[oa]|annullat[oa]|betaald|goedgekeurd|afgewezen|geannuleerd)$/iu;
+/** Values of a column that says what came of the cases at most, and how many of them must do so. */
+const MOST_VERDICTS = 12, VERDICTS = 2;
+/** Round OZ: whether a column's values say what came of the cases, whatever it is called: a city's parking tickets are "Paid", "Notice" or "Dismissed" in a "ticket_queue". */
+export const verdicts = (values: readonly { value: string }[] | undefined): boolean => values !== undefined && values.length > 1 && values.length <= MOST_VERDICTS
+  && new Set(values.flatMap(({ value }) => { const text = value.trim().toLowerCase(); return VERDICT.test(text) ? [text] : []; })).size >= VERDICTS;
 
 /**
  * Round LM-C140: the columns that say what kind of case each is: not what came of it, and not in whose hands it is

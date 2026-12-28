@@ -157,8 +157,8 @@ const MILESTONE_WORD = /(^|[^a-z])(?:milestone|meilenstein|jalon|hito|mijlpaal)(
 /** Round LM-C145: "linkedid" of Asterisk's call events, which all legs of a call share. */
 /** Round LM-C143: "URN", the unique reference number of British offices. */
 /** Round LM-C195: not "Redakteurin". */
-/** Round LM-C118: "N° retour", "Nº pedido", "№ заказа", "Numéro de colis". Round LM-C110: "Submittal #" is an id's name too. Round LM-C108: also "WONUM" of Maximo's work orders (the "ASSETNUM" worked on, which comes back in others, was the case). */
-const CASE_HINT = /case|(?:^|_)(?:lod|ord|shp|wko|trl)num$|^pidm$|[a-z]{4}s?ordre(?:nr|nummer)?$|(?:execution|correlation|linked)id$|fall|vorgang|(?<!red|char)akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|identifier|urn|nr|no|cislo|numer|broj|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|numero|[a-z]{4}nr\.?$|(^|[^a-z])n[°º]|№|\w ?#\s*$/;
+/** Round OZ: a bag's "bag_tag" and a consignment's "AWB". Round LM-C118: "N° retour", "Nº pedido", "№ заказа", "Numéro de colis". Round LM-C110: "Submittal #" is an id's name too. Round LM-C108: also "WONUM" of Maximo's work orders (the "ASSETNUM" worked on, which comes back in others, was the case). */
+const CASE_HINT = /case|bag(?:gage)?[ _-]?tag|way ?bill|(?:^|[^a-z])awb(?:[^a-z]|$)|(?:^|_)(?:lod|ord|shp|wko|trl)num$|^pidm$|[a-z]{4}s?ordre(?:nr|nummer)?$|(?:execution|correlation|linked)id$|fall|vorgang|(?<!red|char)akte|order|auftrag|ticket|instance|trace|session|dossier|zaak|caso|(^|[^a-z])(id|identifier|urn|nr|no|cislo|numer|broj|key|ref|reference|referenz|referencia|referentie|csn|(?:wo|po|so|pr|sr|rma|claim|req)[ _-]?num)([^a-z]|$)|number|nummer|numero|[a-z]{4}nr\.?$|(^|[^a-z])n[°º]|№|\w ?#\s*$/;
 /** Round LM-C109: an id of what documents belong to ("Auftragskennung", "Order Ref"). */
 const WHOLE_CASE = /(case|fall|vorgangs?|akten?|orders?|auftrags?|ticket|zaak|caso|dossier|projekt|project|deal|subscription|abonnement|contract|vertrags?)[ _-]?(id|nr|no|key|ref|number|nummer|code|kennung|zeichen)([^a-z]|$)/;
 /** Round LM-C216: "Benefit per order", "Umsatz pro Auftrag": an amount, for each of what it names. */
@@ -177,7 +177,7 @@ const PLACE_NUMBER = /(^|[^a-z])(?:line|linie|row|zeile|pos|position|step|schrit
 /** Round LM-C118: "Chargé de dossier", "Gestionnaire du dossier" are people. */
 const IN_CHARGE = /^(?:charge[e]? d|gestionnaire d|responsable d|gestor[a]? d|responsabile d)/;
 /** Round OS: who or what serves many, one after the other (a shop, a charging station, a cash machine), and the id of one dealing with it. */
-const WHERE_DONE = /(^|[^a-z])(?:merchant|shop|store|branch|outlet|restaurant|kiosk|terminal|atm|pos|station|dock|charge[ _-]?(?:point|box|r)|charging[ _-]?(?:point|station)|evse|locker|machine|device|vehicle|scooter|bike|car|haendler|handler|filiale|ladepunkt|ladesaule|automat|gerat|fahrzeug)(?:[ ._-]?(?:id|no|nr|number|nummer|key|code|ref))?$/;
+const WHERE_DONE = /(^|[^a-z])(?:merchant|shop|store|branch|outlet|restaurant|kiosk|terminal|atm|pos|station|dock|charge[ _-]?(?:point|box|r)|charging[ _-]?(?:point|station)|evse|locker|machine|device|scanner|reader|vehicle|scooter|bike|car|haendler|handler|filiale|ladepunkt|ladesaule|automat|gerat|fahrzeug)(?:[ ._-]?(?:id|no|nr|number|nummer|key|code|ref))?$/;
 const DEALING_ID = /(^|[^a-z])(?:transaction|transaktions?|payment|session|charging|rental|ride|trip|checkout|sale|visit|ladevorgangs?|zahlungs?|fahrt|miet)[ ._-]?(?:id|no|nr|number|nummer|key|ref|reference|referenz)$/;
 /** Round LM-C216: a patient's stay in a hospital. */
 const STAY_ID = /^(?:hadm|hospital[ _-]?admission|admission|encounter|stay|hospitalization|aufnahme|aufenthalts?|episode)[ _-]?(?:id|no|nr|number|nummer|key)$/;
@@ -686,7 +686,10 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     const likely = (column: ColumnProfile) => !personNamed(column.name) && !(KIND_OF_CASE.test(folded(column.name).trim()) && column.distinct <= 20) && !oldValueColumn(column.name);
     // Round LM-C239: and beside whoever did it, what an audit log's actions were done to ("resource_id" beside "actor_email" and "action_type" of Cloudflare's).
     const audited = names.some(surelyStep) ? texts().filter(column => comesBack(column) && !plainly.includes(column) && AUDITED.test(folded(column.name).trim()) && column.filled >= rows.length * 0.8 && column.distinct >= 5 && column.distinct * 1.5 <= column.filled) : [];
-    const repeating = plainly.some(likely) ? [...plainly, ...audited] : [...plainly, ...texts().filter(column => comesBack(column) && !plainly.includes(column) && caseNamed(column.name))];
+    // Round OZ: nor an id of 32 hex digits whose rows stand together (a payment's "uetr", a "trace_id"): beside a bank in every row it was not even
+    // looked at, and 210,000 payments opened as seven cases, one for each bank.
+    const keyed = texts().filter(column => column.together && comesBack(column) && !plainly.includes(column) && !audited.includes(column) && !namesRowBefore(rows, column) && !personNamed(column.name) && !oldValueColumn(column.name) && column.filled >= rows.length * 0.95 && column.distinct >= 5 && column.distinct * 2 <= column.filled);
+    const repeating = plainly.some(likely) ? [...plainly, ...audited, ...keyed] : [...plainly, ...texts().filter(column => comesBack(column) && !plainly.includes(column) && caseNamed(column.name))];
     // Round LM-C84: a row without a case is no event, so a column most rows leave empty is none unless it is named so.
     const most = Math.max(...repeating.map(column => column.filled));
     // Round LM-C88: under a subject's name or with numbered values, ahead of columns that say nothing, never of an id's.

@@ -16,8 +16,34 @@ const NUMBERED = /^(?:\p{L}{1,8}[ ._#-]?)?(\d{1,6})$/u;
 /** Whether they are counted from the start on, by ones or tens: articles 471102 and 938841 are not, in whatever order all orders have them. */
 const fromTheFirst = (texts: readonly string[]): boolean => { const numbers = texts.map((text) => Number(NUMBERED.exec(text.trim())?.[1] ?? NaN)), least = Math.min(...numbers); return least <= 10 && Math.max(...numbers) <= least + 10 * texts.length; };
 
+/** Different numbers a column that climbs has at least: that a request got to the third level of support tells of it. */
+const FEWEST_RUNGS = 6;
+/**
+ * Round OZ: a player's session begins at whatever level the one before ended with, and goes up by ones from there. "Cases with level of 15 or
+ * more take 3 minutes less since January" says who had come how far by then, as only the most eager had got that high before.
+ */
+function climbs(codes: ArrayLike<number>, starts: ArrayLike<number>, texts: readonly string[]): boolean {
+  if (texts.length < FEWEST_RUNGS || texts.length > MOST_NUMBERS || !texts.every((text) => /^\d{1,6}$/u.test(text.trim()))) return false;
+  const numbers = texts.map(Number);
+  let cases = 0, on = 0, off = 0;
+  for (let c = 1; c < starts.length; c++) {
+    let first = -1, before = -1, byOnes = true;
+    for (let at = starts[c - 1]; at < starts[c] && byOnes; at++) {
+      if (codes[at] === 0) continue;
+      const number = numbers[codes[at] - 1];
+      if (first < 0) first = number; else byOnes = number === before || number === before + 1;
+      before = number;
+    }
+    if (first < 0) continue;
+    cases++;
+    if (!byOnes) off++; else if (before > first) on++;
+  }
+  return on >= GO_ON * cases && off <= (1 - IN_ORDER) * cases && cases > 0;
+}
+
 /** `codes`: the number of each event's value, counted from 1 (0: none); `starts`: where each case's events begin. */
 export function countsOn(codes: ArrayLike<number>, starts: ArrayLike<number>, texts: readonly string[]): boolean {
+  if (climbs(codes, starts, texts)) return true;
   const size = texts.length, numbered = size > 1 && size <= MOST_NUMBERS && texts.every((text) => NUMBERED.test(text.trim())) && fromTheFirst(texts);
   if (!numbered && (size < FEWEST_STAGES || size > MOST_STAGES)) return false;
   const last = new Int32Array(size + 1), held = new Float64Array(size + 1), ranks = new Float64Array(size + 1), least = numbered ? 2 : 3;

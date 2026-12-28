@@ -347,6 +347,11 @@ export class LeanCases {
   }
   /** Round OR: the values of a column as numbers (`amounts` of LeanColumn). */
   amounts(key: string): NumbersOfEvents | null { return this.columns.get(key)?.amounts ?? null; }
+  /** Round OZ: whether any event says who did it, whether it starts or ends its step, and anything else: no event need be made for that. */
+  says(): { resource: boolean; lifecycle: boolean; attributes: boolean } {
+    const { events } = this.reader, some = (test: (at: number) => unknown) => { for (let at = 0; at < events; at++) if (test(at)) return true; return false; };
+    return { resource: some((at) => this.who.at(at)), lifecycle: some((at) => this.lifecycles.at(at)), attributes: some((at) => this.laidOut[at]) };
+  }
   /** Whether any event has the column. */
   hasColumn(key: string): boolean { return this.columns.has(key); }
   /** Round NW: whether a column has different values within one of the cases; events without a value do not count. */

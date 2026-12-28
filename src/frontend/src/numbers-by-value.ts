@@ -70,7 +70,7 @@ const VALUES = 25, STEPS = 12, NUMBERS = 8;
 /** Up to so many different whole numbers are averaged: the middle one of 0, 0, 1 and 4 pieces says little. */
 const FEW_NUMBERS = 21;
 /** Two numbers whose order is this alike are one (the waste in kilograms and in euros). */
-const ALIKE = 0.8;
+const ALIKE = 0.8, MOST_ALIKE = 50_000;
 /** So many steps with a number are read at most. */
 const MOST_READ = 4_000_000;
 
@@ -167,7 +167,9 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
     if (running) for (const { kind, of } of onSteps) if (kind === "through") for (let index = 0; index < size; index++) if (of[index] === 0 && running[index] === RUNNING) of[index] = -1;
   }
 
-  const starts = startPeriods(numbersOf(Float64Array, traces, ({ events }) => Date.parse(events[0]?.timestamp ?? "")));
+  const began = new Float64Array(size);
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) began[index] = Date.parse(traces[index].events[0]?.timestamp ?? ""); });
+  const starts = startPeriods(began);
   const tests: { item: Measured; groups: readonly Group[]; caseOf: Int32Array | null; places: Float64Array }[] = [];
   let asked = 0;
   for (const item of looked) {
@@ -224,7 +226,7 @@ export function* numberStandOutSlices(traces: readonly Trace[], columns: readonl
   const once: typeof told = [];
   // Round LM-C202: a carrier that is a column and who did four of the steps is one finding, not five.
   const same = (a: NumberStandOut, b: NumberStandOut) => a.id === b.id && a.steps === b.steps && a.times === b.times && a.others === b.others && a.figure === b.figure && a.othersFigure === b.othersFigure;
-  for (const item of told) if (!once.some((other) => same(other, item) || other.from !== item.from && other.label === item.label && (other.id === item.id || !other.steps && !item.steps && alike(other.from.values, item.from.values)))) once.push(item);
+  for (const item of told) { if (!once.some((other) => same(other, item) || other.from !== item.from && other.label === item.label && (other.id === item.id || !other.steps && !item.steps && alike(other.from.values, item.from.values)))) once.push(item); yield; }
   const byFigure = (item: NumberStandOut) => Math.abs(Math.log(Math.max(1e-9, item.figure) / Math.max(1e-9, item.othersFigure)));
   const results = once.filter(({ result }) => result), given = once.filter(({ result }) => !result).sort((a, b) => byFigure(b) - byFigure(a)).slice(0, GIVEN);
   // Each number's first finding before the second of any.
@@ -476,8 +478,11 @@ const numbersHeld = (traces: readonly Trace[], values: Float64Array, step: numbe
 
 /** Whether two numbers put the cases in (nearly) the same order. */
 function alike(a: Float64Array, b: Float64Array): boolean {
-  const both: number[] = [];
+  let both: number[] = [];
   for (let at = 0; at < a.length; at++) if (!Number.isNaN(a[at]) && !Number.isNaN(b[at])) both.push(at);
+  // Round OZ: every so many of them say it as well: 600,000 were put in order twice, 0.4 s of a page standing still.
+  const stride = Math.floor(both.length / MOST_ALIKE);
+  if (stride > 1) both = both.filter((_, place) => place % stride === 0);
   if (both.length < 10) return false;
   const one = shareRanks(Float64Array.from(both, (at) => a[at])), other = shareRanks(Float64Array.from(both, (at) => b[at]));
   let across = 0, own = 0, others = 0;

@@ -58,7 +58,7 @@ import {
   fetchDfg,
   fetchXes,
 } from "../api";
-import { eventsOf } from "../lean-cases";
+import { eventsOf, leanLog } from "../lean-cases";
 
 const PAGE_SIZE = 50;
 
@@ -111,6 +111,8 @@ export function onTheMinute(value: string): boolean {
 
 /** Round NU: which columns the cases have at all, looked up once for the same cases. */
 const columnsShown = (traces: readonly Trace[]) => shownOf(traces, [], () => {
+  const said = leanLog(traces)?.says();
+  if (said) return { showResource: said.resource, showLifecycle: said.lifecycle, showAttributes: said.attributes };
   const has = (test: (event: Trace["events"][number]) => unknown) => traces.some((trace) => trace.events.some(test));
   return { showResource: has((event) => event.resource), showLifecycle: has((event) => event.lifecycle), showAttributes: has((event) => event.attributes) };
 });

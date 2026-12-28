@@ -51,6 +51,8 @@ export function* stillUsualSlices({ names, offsets, steps, ends, columns }: Flat
       for (let value = 0; value < values.length; value++) {
         const mine = theirs.filter(({ index }) => of[index] === value);
         if (!mine.length) continue;
+        // Round OZ: before each one, not only after one that waits longer: the page stood still for 0.4 s, twice.
+        yield;
         // Theirs from the front of one array, the others' from its end.
         let front = 0, back = waits.length;
         for (let place = 0; place < waits.length; place++) if (of[cases[place]] === value) room[front++] = waits[place]; else room[--back] = waits[place];
@@ -58,7 +60,6 @@ export function* stillUsualSlices({ names, offsets, steps, ends, columns }: Flat
         if (own.length < FEWEST || others.length < FEWEST || !(typical(own) >= FAR_LONGER * typical(others))) continue;
         const usual = usualWait(own);
         for (const { index, waited } of mine) if (waited <= usual) still.add(index);
-        yield;
       }
     }
   }

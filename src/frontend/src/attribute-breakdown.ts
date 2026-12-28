@@ -14,7 +14,7 @@ import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
-import { saysDelay, saysInTime, saysOutcome } from "./case-columns";
+import { givesOpinion, saysDelay, saysInTime, saysOutcome } from "./case-columns";
 import { paidForSteps } from "./paid-for";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
@@ -155,8 +155,8 @@ export interface AttributeBreakdown {
 export const OWNER_KEY = "Case owner";
 /** An event's value in a column, whoever did it in that of the owners. */
 const cellOf = (event: Trace["events"][number], key: string): string | null | undefined => cellAt(event, key) ?? (key === OWNER_KEY ? event.resource : undefined);
-/** Round LM-C216: a column that says whether a case was in time ("made_sla") is no reason why it took long: it follows from that. */
-const withoutInTime = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter(({ key, distinct, howFar, numeric }) => !howFar && !judgedByTime(key) && (distinct > MOST_IN_TIME || !saysInTime(key)) && !(numeric && saysDelay(key)));
+/** Round LM-C216: a column that says whether a case was in time ("made_sla") is no reason why it took long: it follows from that. Round OZ: nor is what the customer thought of it (late-outcomes.ts tells it the right way round). */
+const withoutInTime = (breakdowns: readonly AttributeBreakdown[], size: number) => breakdowns.filter(({ key, cases, distinct, howFar, numeric }) => !howFar && !judgedByTime(key) && (distinct > MOST_IN_TIME || !saysInTime(key)) && !(numeric && saysDelay(key)) && !givesOpinion(key, cases, size));
 /** In time, late, and not yet known: one of more values says something else. */
 const MOST_IN_TIME = 4;
 export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter((entry) => !entry.restates && !onlyOffsets(entry.values.map(({ value }) => value)));
@@ -2906,7 +2906,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     const place = new Map(entry.values.flatMap(({ period }, at) => (period?.members ?? []).map((value): [string, number] => [value, at]))), valueOf = caseValues(traces, entry);
     return tellsWhenStarted(traces.length, (index) => place.get(valueOf(index) ?? "") ?? -1, (index) => caseSpan(traces[index], source)?.first ?? NaN);
   };
-  const breakdowns = withoutInTime(tellingColumns(columns)).filter((entry) => !givenAtTheEnd(traces, entry) && !paidForSteps(traces, entry));
+  const breakdowns = withoutInTime(tellingColumns(columns), traces.length).filter((entry) => !givenAtTheEnd(traces, entry) && !paidForSteps(traces, entry));
   const marks = yield* marksSlices(traces, breakdowns);
   const durationsOf = yield* caseDurations(traces, measure);
   const all = ascending(durationsOf.filter((value): value is number => value !== null));
@@ -3941,7 +3941,7 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
 
 /** Round LM-C33: `waitStandOuts` in slices (see slices.ts). */
 export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<WaitStandOut[]> {
-  const breakdowns = withoutInTime(tellingColumns(columns)), marks = yield* marksSlices(traces, breakdowns);
+  const breakdowns = withoutInTime(tellingColumns(columns), traces.length), marks = yield* marksSlices(traces, breakdowns);
   // Round LM-C218: which etch a lot was held at is read on the step, not of the lot (marked-steps.ts).
   const oneTime = (entry: AttributeBreakdown) => entry.level === "event" && entry.perCase && marks.get(entry.key)?.oneTime === true;
   // Round LM-C193: requests with the label "access" wait 40 hours to be approved, the others 16, was said nowhere: a list's items are asked as well, each beside all cases that do not hold it.

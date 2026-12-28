@@ -70,7 +70,16 @@ export function outsideNamed(name: string): boolean {
 /** What a resource is: a system, someone the process is done for or with, or a person of the house. */
 export const OUTSIDE = "outside";
 export type Doer = "system" | "person" | typeof OUTSIDE;
-const doerNamed = (name: string): Doer => systemNamed(name) ? "system" : outsideNamed(name) ? OUTSIDE : "person";
+/** Round OZ: what names say, once asked: a game's 52,000 players were looked at letter by letter six times over as its log opened, 0.3 s of a page standing still each time. */
+const ONLY_A_KEY = /^[\da-f-]{12,}$/i, doers = new Map<string, Doer>(), MOST_DOERS = 500_000;
+function doerNamed(name: string): Doer {
+  let doer = doers.get(name);
+  if (doer === undefined) {
+    if (doers.size >= MOST_DOERS) doers.clear();
+    doers.set(name, doer = ONLY_A_KEY.test(name) ? "person" : systemNamed(name) ? "system" : outsideNamed(name) ? OUTSIDE : "person");
+  }
+  return doer;
+}
 
 /** What was marked by hand: a name as `FlatCases.people` writes it (small letters) and whether it is a system (true), a person of the house (false) or someone outside; "" stands for steps that name nobody. */
 export type SystemMarks = Readonly<Record<string, boolean | typeof OUTSIDE>>;

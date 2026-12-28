@@ -5,12 +5,13 @@
 // applications refused, was nowhere: what comes of whom was told of the steps cases go through. Here each such value is
 // asked for as if it were the step its cases end with (outcomes.ts), but for the most common one, which is only the rest.
 import { saysNothing, tellingColumns, type AttributeBreakdown } from "./attribute-breakdown";
-import { cameOfCases, saysBilled, saysInTime, saysOpinion, saysOutcome } from "./case-columns";
+import { cameOfCases, givesOpinion, saysBilled, saysInTime, saysOutcome, verdicts } from "./case-columns";
 import { RUNNING } from "./case-target";
 import { columnGrouping } from "./case-groups";
 import type { SheetTable } from "./sheet-export";
 import type { LogCases } from "./over-time";
 import { furtherValues, outcomeShares, outcomeStandOutSlices, whereWords, type OutcomeShares, type OutcomeStandOut } from "./outcomes";
+import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import type { ComparisonText } from "./compare";
 import type { Trace } from "./types";
@@ -29,8 +30,23 @@ const GO_THERE = 0.95, HARDLY = 0.05;
 /** "State" is where somebody lives more often than how a case stands. */
 const A_PLACE = /(^|[^a-z])(state|stato|estado)([^a-z]|$)/i;
 
+/** Round OZ: what was paid, and what is left to pay, is what came of a ticket in money: "60% of the cases with total_payments “0” have ticket_queue “Notice”". */
+const SETTLED = /(^|[^\p{L}])(paid|payments?|balance|outstanding|due|refunds?|refunded|bezahlt|zahlungen|offen(er)?|saldo|payé|pagado|pagato)([^\p{L}]|$)/iu;
+const settled = ({ key, numeric }: AttributeBreakdown): boolean => Boolean(numeric) && SETTLED.test(key.replaceAll("_", " "));
+
 const holdsOutcome = (entry: AttributeBreakdown, size: number): boolean => (entry.level === "case" || Boolean(entry.perCase)) && !entry.howFar && !entry.restates && !entry.dates && !entry.list && !entry.numeric
-  && entry.distinct > 1 && entry.distinct <= MOST_VALUES && entry.cases >= GIVEN * size && saysOutcome(entry.key) && !saysOpinion(entry.key) && !saysBilled(entry.key) && !A_PLACE.test(entry.key);
+  && entry.distinct > 1 && entry.distinct <= MOST_VALUES && entry.cases >= GIVEN * size && (saysOutcome(entry.key) || verdicts(entry.values)) && !givesOpinion(entry.key, entry.cases, size) && !saysBilled(entry.key) && !A_PLACE.test(entry.key);
+
+/** Round OZ: how many cases have each value of the column that says what came of them, the most common first. */
+export interface CameOut { column: string; cases: number; values: { label: string; cases: number }[]; }
+/**
+ * Round OZ: 600,000 parking tickets, each issued and then in some queue: "Every case takes the same path" was all there was to say of
+ * them, and not that 65% are paid and 11% dismissed.
+ */
+export function cameOut(breakdowns: readonly AttributeBreakdown[], size: number): CameOut | null {
+  const entry = breakdowns.filter((entry) => holdsOutcome(entry, size)).sort((a, b) => b.cases - a.cases)[0];
+  return entry ? { column: entry.key, cases: entry.cases, values: entry.values.filter(({ value }) => !saysNothing(value)).map(({ label, cases }) => ({ label, cases })).sort((a, b) => b.cases - a.cases) } : null;
+}
 
 export function* saidOutcomeSlices(traces: readonly Trace[], cases: Pick<LogCases, "table" | "running" | "later">, breakdowns: readonly AttributeBreakdown[]): Slices<SaidOutcome[]> {
   const { table: { names, offsets, steps, ends }, running } = cases, size = traces.length, width = names.length, found: { item: SaidOutcome; weight: number }[] = [];
@@ -60,7 +76,7 @@ export function* saidOutcomeSlices(traces: readonly Trace[], cases: Pick<LogCase
       until[index + 1] = next;
     } });
     const table = { names: [...names, ...asked.map((row) => `${entry.key} “${rows[row].label}”`)], ids: cases.table.ids, offsets: until, steps: own.subarray(0, next), ends: when.subarray(0, next), starts: null };
-    let columns = tellingColumns(breakdowns).filter((other) => other !== entry && !cameOfCases(other, size)), items: OutcomeStandOut[] = [];
+    let columns = tellingColumns(breakdowns).filter((other) => other !== entry && !cameOfCases(other, size) && !settled(other)), items: OutcomeStandOut[] = [];
     // A column that says the same in other words ("Untimely response") explains nothing: it is left out, and the rest asked again.
     for (let turn = 0; turn < 3; turn++) {
       items = (yield* outcomeStandOutSlices(traces, { table, running }, columns, TOLD)).filter(({ step, limit, before }) => step >= width && !limit && before === undefined);
@@ -76,6 +92,12 @@ export function* saidOutcomeSlices(traces: readonly Trace[], cases: Pick<LogCase
   }
   // One line of each value: of the late ones and those closed "Untimely" the clearer.
   return found.sort((a, b) => b.weight - a.weight).map(({ item }) => item).filter((item, at, sorted) => sorted.findIndex((other) => other.label === item.label) === at).slice(0, TOLD);
+}
+
+/** "65% of the cases have ticket_queue “Paid”, 22% “Notice” and 11% “Dismissed”." */
+export function cameOutSentence({ column, cases, values }: CameOut): ComparisonText[] {
+  const told = values.slice(0, 3).map((item, at): ComparisonText[] => [...(at ? [at === Math.min(values.length, 3) - 1 ? " and " : ", "] : []), `${shareText(item.cases, cases)} `, ...(at ? [] : [`of the cases have ${column} `]), { b: `“${item.label}”` }]);
+  return [...told.flat(), "."];
 }
 
 /** "14% of the cases with Company “Norda Bank” have Timely response? “No”, 1% of the others." */

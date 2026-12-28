@@ -32,7 +32,7 @@ import { causeTable, withoutSaidAfter, withoutSentOn } from "./combined-causes";
 import { growingTable, growingWaitSlices } from "./growing-waits";
 import { queueTable, queueWaitSlices } from "./queue-waits";
 import { outcomeStandOutTable } from "./outcomes";
-import { saidOutcomeTable } from "./said-outcomes";
+import { cameOut, saidOutcomeTable } from "./said-outcomes";
 import { amountPerQuantity, numberStandOutTable } from "./numbers-by-value";
 import { stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
@@ -227,7 +227,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   rest ??= yield* others();
   const { people, hands, changes } = differences.further.changes ? differences.further : yield* foundOf({ ...byPeople, changes: rest.changes }, asked);
   return {
-    ...first, ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], oneOwner: oneOwnerLog(data.resources, traces), ownerEnds: oneOwnerLog(data.resources, traces) ? (yield* ownerEndSlices(asked)).ends : null,
+    ...first, ...differences.found, ...rest.found, changes, cameOut: cameOut(breakdowns, traces.length), resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], oneOwner: oneOwnerLog(data.resources, traces), ownerEnds: oneOwnerLog(data.resources, traces) ? (yield* ownerEndSlices(asked)).ends : null,
     ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
     repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
   };

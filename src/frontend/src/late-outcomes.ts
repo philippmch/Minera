@@ -11,7 +11,10 @@
 //
 // Round LM-C189: what comes of a case may stand in a column as well: a score or a result that is given with its last step. Replies that
 // took over 8 hours were followed by a score under 3 in 70% of the ratings, the others in 6%, and the app had the score as the reason.
-import { NO_VALUE, saysOutcome, type CaseColumn } from "./case-columns";
+//
+// Round OZ: what a customer thought of it is given after the last step wherever it stands. In a table with a row for each order the
+// "review_score" is on all of its steps, and "Cases with review score under 3 take longer" was what the shop read of its late parcels.
+import { givesOpinion, NO_VALUE, saysOutcome, type CaseColumn } from "./case-columns";
 import { chosenAmount } from "./case-amounts";
 import { RUNNING, type TargetUnit } from "./case-target";
 import { errorsAmong } from "./chance";
@@ -156,30 +159,34 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
   }
   return told.map(({ way, cut, then, late, soon, said }) => ({ from: way.from, to: way.to, then, ...(said ? { value: { label: said.column.label, words: said.words } } : twinOf(then, way.to)), cut, late, soon, ids: way.cases.filter((_, at) => way.seconds[at] > cut.seconds) }));
 
-  /** The columns cases get a value in with their last step, the values looked at in each, and that step. */
-  function* givenAtTheEnd(): Slices<{ step: number; column: CaseColumn; values: Said[] }[]> {
-    const listed: { step: number; column: CaseColumn; values: Said[] }[] = [];
+  function opinion({ label, of }: CaseColumn): boolean { return givesOpinion(label, of.reduce((count, value) => count + Number(value !== NO_VALUE), 0), size); }
+
+  /** The columns cases get a value in with their last step, the values looked at in each, and that step; `after`: given once that was done too. */
+  function* givenAtTheEnd(): Slices<{ step: number; after: boolean; column: CaseColumn; values: Said[] }[]> {
+    const listed: { step: number; after: boolean; column: CaseColumn; values: Said[] }[] = [];
     for (const column of columns?.values() ?? []) {
       if (listed.length === MOST_GIVEN) break;
-      if (!column.late || !column.tells || column.values.length < 2) continue;
+      if (!column.tells || column.values.length < 2) continue;
+      const after = !column.late && opinion(column);
+      if (!column.late && !after) continue;
       yield;
       const at = new Int32Array(width);
       let cases = 0;
       for (let index = 0; index < size; index++) if (column.of[index] !== NO_VALUE && offsets[index] < offsets[index + 1]) { cases++; at[steps[offsets[index + 1] - 1]]++; }
       const step = at.indexOf(at.reduce((most, count) => Math.max(most, count), 0));
-      if (cases < 2 * FEWEST || at[step] < MOSTLY * cases) continue;
+      if (cases < 2 * FEWEST || !after && at[step] < MOSTLY * cases) continue;
       const own = column.values.map((value) => value.trim() === "" ? NaN : Number(value)), marks = (which: (place: number) => boolean) => Uint8Array.from(own, (_, place) => Number(which(place)));
       // Of a score every limit, of a result each value.
       const values = own.length > 2 && own.every(Number.isFinite) ? [...own].sort((a, b) => a - b).slice(1).map((limit): Said => ({ column, words: belowWords(limit, areYears(own)), flip: fromWords(limit, areYears(own)), is: marks((place) => own[place] < limit) }))
         : column.values.map((value, one): Said => ({ column, words: `“${value}”`, is: marks((place) => place === one) }));
-      listed.push({ step, column, values });
+      listed.push({ step, after, column, values });
     }
     return listed;
   }
 
   /** What a column says more often of the cases that came late to a step: among those it says something of. */
-  function* whatIsSaid({ step, column, values }: { step: number; column: CaseColumn; values: readonly Said[] }, way: Way): Slices<void> {
-    if (step === way.to) return;
+  function* whatIsSaid({ step, after, column, values }: { step: number; after: boolean; column: CaseColumn; values: readonly Said[] }, way: Way): Slices<void> {
+    if (step === way.to && !after) return;
     const kept = numbersOf(Int32Array, way.cases, (_, at) => at).filter((at) => column.of[way.cases[at]] !== NO_VALUE);
     if (kept.length < 2 * FEWEST) return;
     const own: Way = { from: way.from, to: way.to, cases: kept.map((at) => way.cases[at]), seconds: Float64Array.from(kept, (at) => way.seconds[at]) }, sorted = ascending(own.seconds), low = quantile(sorted, SIDE), high = quantile(sorted, 1 - SIDE), cuts = times.filter(({ seconds }) => seconds >= low && seconds < high);
@@ -246,7 +253,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
     if (!sure.length) return [];
     const kinds: { count: number; of: (index: number) => number }[] = [];
     if (when) kinds.push({ count: when.periods.length + 1, of: (index) => when.of[index] + 1 });
-    for (const column of columns?.values() ?? []) if (column.values.length > 1 && column.values.length <= MOST_KINDS && !saysOutcome(column.label) && !column.late) kinds.push({ count: column.values.length + 1, of: (index) => column.of[index] === NO_VALUE ? 0 : column.of[index] + 1 });
+    for (const column of columns?.values() ?? []) if (column.values.length > 1 && column.values.length <= MOST_KINDS && !saysOutcome(column.label) && !opinion(column) && !column.late) kinds.push({ count: column.values.length + 1, of: (index) => column.of[index] === NO_VALUE ? 0 : column.of[index] + 1 });
     const amount = chosenAmount(table.amounts);
     if (amount) {
       const sorted = Float64Array.from(amount.values).filter((value) => !Number.isNaN(value)).sort(), bounds = sorted.length ? [0.2, 0.4, 0.6, 0.8].map((share) => quantile(sorted, share)) : [];
