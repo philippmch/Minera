@@ -10,6 +10,10 @@ const EMPLOYEE = /^(?:employee|staff(?: member)?|team member|worker|mitarbeiter(
 const BREAK_OR_HOURS = /(?:^|[^a-z])(?:break|breaks|pause|pausen|pauze)(?:[^a-z]|$)|^(?:(?:total|paid|worked|net) )?hours$|^(?:total|paid|worked|net) time$|^(?:arbeitszeit|gesamtstunden|sollstunden|iststunden)$/;
 /** A day and a time of day in one cell. */
 const WHOLE_TIME = /\d[-./]\d{1,2}[-./]\d.*\d:\d\d/;
+/** When a shift starts and ends. */
+const SHIFT_TIME = /(?:^| )(?:start|in|clock in|end|stop|out|clock out)(?: time)?$/;
+/** The day of a shift, where its times say only the hour. */
+const SHIFT_DAY = /(?:^| )(?:date|day|datum|tag)$/;
 /** What somebody worked at or as in a shift, the surest first. */
 const WORKED_AS: readonly RegExp[] = [/^(?:area|bereich|arbeitsbereich|afdeling)$/, /^(?:position|role|job|job title|rolle|funktion|tatigkeit)$/, /^(?:service item|task|job ?code(?: ?2)?|cost ?code)$/, /^job ?code ?1$/, /^(?:department|team|abteilung)$/, /^(?:location|site|standort|filiale)$/];
 
@@ -25,6 +29,10 @@ export function shiftColumns(names: readonly string[], rows: readonly string[][]
   if (at < 0 || !splitDateTimeColumns(names, rows)?.start && !(whole(/(?:^| )(?:start|in|clock in)(?: time)?$/) && whole(/(?:^| )(?:end|stop|out|clock out)(?: time)?$/))) return null;
   const people = cells(rows, at), known = new Set(people);
   if (known.size < 2 || known.size * 2 > rows.length) return null;
+  // Round LM-C248: what became of each timesheet ("Submitted", "Approved") says the shift's start and end again on every row: the timesheets are followed there.
+  const columns = (words: RegExp) => names.flatMap((name, index) => words.test(folded(name)) ? [cells(rows, index)] : []), hours = columns(SHIFT_TIME);
+  const times = hours.length > 1 && !hours.every((own) => own.some((cell) => WHOLE_TIME.test(cell))) ? [...hours, ...columns(SHIFT_DAY)] : hours;
+  if (times.length > 1 && new Set(people.map((who, row) => JSON.stringify([who, ...times.map((own) => own[row])]))).size < 0.6 * rows.length) return null;
   for (const words of WORKED_AS) {
     const worked = names.findIndex((name, index) => index !== at && words.test(folded(name))), told = worked < 0 ? [] : cells(rows, worked);
     if (told.filter(Boolean).length >= 0.9 * rows.length && new Set(told).size > 1 && new Set(told).size <= 40) return { employee: names[at], worked: names[worked] };

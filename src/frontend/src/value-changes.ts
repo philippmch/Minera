@@ -9,6 +9,7 @@
 // rank among all, and what is told is the middle one before and since.
 import { BEFORE, SINCE, timeHoldsSlices } from "./as-soon";
 import { handsText, type NewHands } from "./change-hands";
+import type { ChangeHours } from "./change-hours";
 import type { SpanMeasure } from "./attribute-breakdown";
 import type { ChosenAmount } from "./case-amounts";
 import type { CaseGroup } from "./case-groups";
@@ -25,6 +26,7 @@ import { ascending, shareRanks } from "./sorted";
 import { caseTimesWalk } from "./step-spans";
 import { originShares, type ChangeOrigin } from "./share-changes";
 import { middleOf } from "./timing-overview";
+import { windowWords } from "./week-times";
 
 /** A number a case has: what it is worth, or the time it spends between two steps (`from` null: on step `to` itself). */
 export type CaseValue = { kind: "amount"; label: string } | { kind: "time"; from: number | null; to: number };
@@ -45,6 +47,8 @@ export interface ValueChange {
   also: readonly CaseTime[];
   /** Round LM-C114: who does the step now that the wait ends with. */
   hands?: NewHands;
+  /** Round LM-C248: the hours or days most of the change lies in (change-hours.ts). */
+  hours?: ChangeHours;
   /** Round LM-C106: other amounts of the cases that go with this one, and changed as it did. */
   beside?: readonly string[];
   /** Round LM-C106: which other changes of the log it comes from. */
@@ -398,8 +402,10 @@ export function valueChangeTold(change: ValueChange, names: readonly string[], d
   const from = origins?.length ? originShares(origins, names) : "";
   if (value.kind === "time") {
     const hands = change.hands ? handsText(change.hands, names, group !== null) : "";
-    return { head: [`${sinceWords(since)} ${group ? group.name.words : "cases"} typically spend `, { b: `${said(now)} ${timeWords(value, names)}` }, `, ${said(before)} before.`], why: texts(from || hands),
-      rest: texts(also.length > 0 && ` The time ${also.map((time) => timeWords(time, names)).join(" and ")} is ${gap > 0 ? "longer" : "shorter"} too.`, from, hands, beside && ` The other cases spend ${beside}.`) };
+    // Round LM-C248: "52 minutes, 45 before" is true of no hour where the nights take two hours and the days what they did.
+    const { window, inside, outside } = change.hours ?? {}, [was, is] = inside?.map(said) ?? [said(before), said(now)], [then, still] = outside?.map(said) ?? [], elsewhere = outside ? ` At other times it is ${then === still ? `${still}, as before` : `${still}, ${then} before`}.` : "";
+    return { head: [`${sinceWords(since)} ${group ? group.name.words : "cases"} typically spend `, { b: `${is} ${timeWords(value, names)}${window ? ` ${windowWords(window)}` : ""}` }, `, ${was} before.`], why: texts(elsewhere, from || hands),
+      rest: texts(elsewhere, also.length > 0 && ` The time ${also.map((time) => timeWords(time, names)).join(" and ")} is ${gap > 0 ? "longer" : "shorter"} too.`, from, hands, beside && ` The other cases spend ${beside}.`) };
   }
   // "Twice as much" of nothing, or of a loss, says nothing.
   const more = before > 0 && now > 0 ? now >= 3 * before ? `${amountText(Number((now / before).toPrecision(2)))} times what it was` : `${Math.round(100 * Math.abs(gap) / before)}% ${gap > 0 ? "higher" : "lower"}` : gap > 0 ? "higher" : "lower";

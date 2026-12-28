@@ -60,7 +60,9 @@ export function mapInRoom(data: MineraExport, hidden?: ReadonlySet<number>, room
 /** Into how many lines a map from left to right is folded on the screen, and how many paths may lead from one to the next. */
 const SCREEN_FOLD: Omit<Fold, "wider"> = { lines: 5, bundle: 8 };
 /** The scale up to which a map in several lines opens whole: a little smaller than others, as its lines are followed from one end to the other. */
-export const FOLDED_WHOLE = 1.55;
+export const FOLDED_WHOLE = 1.65;
+/** How much narrower than the window's a map's lines are asked to be where it cannot be read whole in them: it is dragged down then. */
+const TALLER = 0.6;
 /**
  * Round LM-C247: the map in the direction asked for: from top to bottom, or from left to right in a map `across` px wide. One too long
  * to open whole goes on in further lines where it does then; else it opens on its start, to be dragged along.
@@ -70,7 +72,11 @@ export function mapInDirection(data: MineraExport, hidden: ReadonlySet<number> |
   const width = across * OPENS_WHOLE, fits = ({ fit }: GraphLayout, larger = 1) => fit.w <= width * larger && fit.h <= height * larger, straight = computeLayout(data, hidden, ACROSS_GAP, true);
   if (fits(straight) || !Number.isFinite(height)) return straight;
   const folded = computeLayout(data, hidden, ACROSS_GAP, { ...SCREEN_FOLD, wider: width / height });
-  return folded.folded && fits(folded, FOLDED_WHOLE / OPENS_WHOLE) ? folded : straight;
+  if (folded.folded && fits(folded, FOLDED_WHOLE / OPENS_WHOLE)) return folded;
+  // Round LM-C248: eleven steps of a building permit lay in one line, six of them out of sight and two thirds of the window empty. In lines
+  // that fit its width more of them are seen, and the others are below.
+  const tall = computeLayout(data, hidden, ACROSS_GAP, { ...SCREEN_FOLD, wider: TALLER * width / height });
+  return tall.folded && tall.fit.w <= width && height / tall.fit.h > width / straight.fit.w ? tall : straight;
 }
 
 const BUILDERS: LayoutBuilders = { processMap: (data, hidden, across = null) => mapInDirection(data, hidden, across), tree: computeTreeLayout, net: computePetriLayout };

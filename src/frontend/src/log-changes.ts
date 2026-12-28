@@ -4,6 +4,7 @@
 import { givenWith } from "./given-late";
 import { areUsualColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { handsText, withHandsSlices, type NewHands } from "./change-hands";
+import { withHoursSlices } from "./change-hours";
 import { tellsHowFarSlices } from "./as-soon";
 import { saysOutcome } from "./case-columns";
 import { busySpellCases, busySpellSlices, busySpellTold, type BusySpell } from "./busy-spells";
@@ -179,6 +180,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   if (onward.length) found.onward = onward;
   if (found.times.length) found.times = yield* apartFromCounts(found.times, cases.table, when);
   found.times = yield* sinceTheyBeganSlices(found.times, cases, when, clock, measure, ({ from, to }) => order.some(({ deed, moved }) => [deed.kind === "order" ? deed.step : -1, deed.kind === "order" ? deed.then : -1, moved].some((step) => step === from || step === to)));
+  if (found.times.length) found.times = yield* withHoursSlices(found.times, cases.table, when, clock, measure);
   const { parts: held, only } = onlyPart(found, periods, when.periods.map(({ from }) => from), new Set(parts.filter((part) => part.by === "step").map((part) => part.group)));
   found.parts = held;
   // A step comes to be taken by a case, a person to work on it: what it is of is a column's to say.

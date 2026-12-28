@@ -306,7 +306,8 @@ export function ProcessMap({
     const centerX = boxes.length ? (Math.min(...boxes.map((box) => box.x - box.w / 2)) + Math.max(...boxes.map((box) => box.x + box.w / 2))) / 2 : undefined;
     // Round LM-C247: from left to right it opens on its left end.
     const begin = layout.terminals.find((box) => box.id === START)?.y ?? layout.fit.y + layout.fit.h / 2;
-    setView(!svg ? layout.fit : layout.across ? readableViewBoxAt(layout.fit, svg.getBoundingClientRect(), begin, layout.folded ? FOLDED_WHOLE : undefined) : readableViewBox(layout.fit, svg.getBoundingClientRect(), centerX));
+    const room = svg?.getBoundingClientRect(), whole = layout.folded && room && Math.max(layout.fit.w / room.width, layout.fit.h / room.height) <= FOLDED_WHOLE;
+    setView(!svg ? layout.fit : layout.across ? readableViewBoxAt(layout.fit, svg.getBoundingClientRect(), begin, whole ? FOLDED_WHOLE : undefined) : readableViewBox(layout.fit, svg.getBoundingClientRect(), centerX));
   }, [layout]);
 
   // A map that begins from left to right (as it was left the last time) learns here how wide it is.

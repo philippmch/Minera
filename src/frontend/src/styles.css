@@ -1360,21 +1360,24 @@ main p, main li, main summary { overflow-wrap: break-word; }
   font-size: 11px;
   line-height: 1.3;
 }
+/* Round LM-C248: names as they are written and no word cut in two ("REGIST / RATION", "TRIA / GE"): in this type thirteen steps still fit a laptop. */
 .efg-table th {
   font-weight: 550;
+  letter-spacing: 0;
+  text-transform: none;
   text-align: left;
-  padding: 4px 8px;
+  padding: 4px 6px;
   white-space: nowrap;
   color: var(--ink-70);
 }
-.efg-table thead th { vertical-align: bottom; border-bottom: 1px solid var(--line); white-space: normal; min-width: 7ch; max-width: 18ch; overflow-wrap: anywhere; hyphens: auto; }
+.efg-table thead th { vertical-align: bottom; border-bottom: 1px solid var(--line); white-space: normal; min-width: 7ch; max-width: 18ch; overflow-wrap: break-word; }
 .efg-table thead .efg-corner { white-space: nowrap; max-width: none; }
 .efg-table tbody th { border-right: 1px solid var(--line); }
 /* The steps' names stay beside a wide matrix as it is scrolled. */
 .efg-table tbody th, .efg-table thead .efg-corner { position: sticky; left: 0; background: var(--paper); z-index: 1; }
 .efg-corner { color: var(--ink-45); font-weight: 400; }
 .efg-cell {
-  padding: 4px 8px;
+  padding: 4px 6px;
   text-align: right;
   white-space: nowrap;
   background: rgba(179, 83, 36, calc(var(--efg) * 0.5));

@@ -107,6 +107,8 @@ const MAP_NAME_WIDEST = 215;
 /** Round LM-C246: from left to right every box takes from the width, so names take their lines sooner; and how far apart the columns stand. */
 const ACROSS_NAME_WIDEST = 104;
 export const ACROSS_GAP = 54;
+/** The longest word that is not parted. */
+const WORD_WIDEST = 180;
 const NAME_LINES = 3;
 export const NAME_LINE_H = 15;
 
@@ -115,9 +117,12 @@ export const NAME_LINE_H = 15;
  * mandatory attachments are readable" made a box 700 px wide, and a map of a dozen such steps could only be read a box at a time.
  * The lines are about as long as each other; a word too long for one (or a name without spaces) is parted.
  */
-export function nameLines(name: string, width: (text: string) => number, NAME_WIDEST = MAP_NAME_WIDEST): string[] {
+export function nameLines(name: string, width: (text: string) => number, asked = MAP_NAME_WIDEST): string[] {
   const label = oneLine(name);
-  if (width(label) <= NAME_WIDEST) return [label];
+  if (width(label) <= asked) return [label];
+  // Round LM-C248: "Completen / ess check", "Neighbour / s notified": the lines were made alike in length by parting words that fit one. No
+  // line is narrower than the longest word now, and a box from left to right is as wide as a long word needs ("Vollständigkeitsprüfung").
+  const longest = Math.max(...label.split(/\s+/).map(width)), NAME_WIDEST = longest <= WORD_WIDEST ? Math.max(asked, longest) : asked, whole = longest <= NAME_WIDEST ? longest : 0;
   const fill = (widest: number): string[] => {
     const lines: string[] = [];
     let line = "";
@@ -144,7 +149,7 @@ export function nameLines(name: string, width: (text: string) => number, NAME_WI
     return [...lines.slice(0, NAME_LINES - 1), `${last.join("").trimEnd()}…`];
   }
   // No line of a single word below a full one.
-  for (let widest = NAME_WIDEST - 10; widest >= NAME_WIDEST / 2; widest -= 10) {
+  for (let widest = NAME_WIDEST - 10; widest >= Math.max(NAME_WIDEST / 2, whole); widest -= 10) {
     const narrower = fill(widest);
     if (narrower.length > lines.length) break;
     lines = narrower;

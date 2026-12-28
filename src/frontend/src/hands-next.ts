@@ -265,7 +265,10 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     const rarity = ({ doer, then }: Found) => reach[doer % width * width + then] / every[doer % width] <= 0.5 ? 0 : 1, out: HandsNext[] = [];
     const kept = before.filter((item) => item.less || !stays.some((other) => other.apart < 0 && other.doer % width === item.step && other.then === item.then && -other.apart >= apartBy(item)));
     const one = new Set(kept.flatMap((item) => item.people.map(({ name }) => name))), once = new Set(kept.map(({ then }) => then));
-    stays.sort((a, b) => rarity(a) - rarity(b) || Math.abs(b.apart) - Math.abs(a.apart) || b.of - a.of);
+    // Round LM-C248: of two who do a step each lies as far from the other. A quarter of the scans on one scanner are made again, none on the other: the one after whom
+    // the rare thing comes is named ("less often after CT-1 (0%)" was said), or where it is usual the one after whom it does not.
+    const news = (item: (typeof stays)[number]) => Math.sign(item.apart) === (rarity(item) ? -1 : 1) ? 0 : 1, AS_FAR_APART = 1e-9;
+    stays.sort((a, b) => { const further = Math.abs(b.apart) - Math.abs(a.apart); return rarity(a) - rarity(b) || (Math.abs(further) > AS_FAR_APART ? further : news(a) - news(b)) || b.of - a.of; });
     const namedOf = ({ doer }: Found) => people!.names[Math.floor(doer / width)];
     for (const first of stays) {
       if (out.length === LATER_TOLD) break;

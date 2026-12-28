@@ -2842,7 +2842,7 @@ function allWithin(all: Float64Array, part: Float64Array): boolean {
   return j === part.length;
 }
 
-type Compared = { key: string; level: "case" | "event"; step: number | null; median: number; othersMedian: number };
+type Compared = { key: string; level: "case" | "event"; step: number | null; median: number; othersMedian: number; row?: AttributeValueRow };
 
 /**
  * Round LM-C20: the values that stand out only because another value of the
@@ -2860,9 +2860,12 @@ function withoutEchoes<T extends Compared>(found: T[], group: (item: T) => strin
   // (in working hours, Partner's 8.0 h against 4.0 h and Phone's 4.0 h against 8.0 h are one gap).
   const score = (item: T) => { const part = parts.get(item); return part ? moodScore(allOf(item), part) : 0; };
   // Round LM-C115: values that hold over half the cases between them are the usual, not the exception: those on the other side lead.
-  const held = new Map<string, number>(), side = (item: T, sign = Math.sign(gap(item))) => `${group(item)}\u0000${sign}`;
-  for (const item of found) if (disjoint(item)) held.set(side(item), (held.get(side(item)) ?? 0) + (parts.get(item)?.length ?? 0));
-  const usual = (item: T) => (held.get(side(item)) ?? 0) > allOf(item).length / 2 && held.has(side(item, -Math.sign(gap(item))));
+  const held = new Map<string, number>(), values = new Map<string, number>(), side = (item: T, sign = Math.sign(gap(item))) => `${group(item)}\u0000${sign}`;
+  for (const item of found) if (disjoint(item)) { held.set(side(item), (held.get(side(item)) ?? 0) + (parts.get(item)?.length ?? 0)); values.set(side(item), (values.get(side(item)) ?? 0) + 1); }
+  // Round LM-C248: but one value that takes longer than several others is one thing to say, however many cases have it: patients for "Medicine", half of all, wait
+  // 3.6 hours for a bed, those for "Surgery" and "Cardiology" an hour. Both were called quick for how long they take, and nothing was said of the wait.
+  const oneSlow = (item: T) => gap(item) > 0 && !item.row?.band && values.get(side(item)) === 1 && (values.get(side(item, -1)) ?? 0) > 1;
+  const usual = (item: T) => (held.get(side(item)) ?? 0) > allOf(item).length / 2 && held.has(side(item, -Math.sign(gap(item)))) && !oneSlow(item);
   for (const item of found) {
     if (!disjoint(item) || usual(item)) continue;
     const lead = leads.get(group(item));
