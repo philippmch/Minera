@@ -4403,10 +4403,11 @@ inline bool read_content_with_length(Stream &strm, uint64_t len,
   // MINERA PATCH: a large body is read in larger pieces: an upload of 700 MB
   // from a browser on this machine took three seconds 16 KiB at a time.
   constexpr size_t kLargeBody = size_t(1) << 20, kLargePiece = size_t(1) << 19;
-  char small[CPPHTTPLIB_RECV_BUFSIZ];
+  // Not "small": the headers of Windows define that word as char.
+  char on_stack[CPPHTTPLIB_RECV_BUFSIZ];
   std::unique_ptr<char[]> large;
   if (len > kLargeBody) { large.reset(new (std::nothrow) char[kLargePiece]); }
-  char *const buf = large ? large.get() : small;
+  char *const buf = large ? large.get() : on_stack;
   const size_t piece = large ? kLargePiece : CPPHTTPLIB_RECV_BUFSIZ;
 
   uint64_t r = 0;
