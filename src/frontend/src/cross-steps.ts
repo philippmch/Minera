@@ -8,8 +8,9 @@ import { columnFigure, columnFigureItems, currenciesNote, figureColumns, firstPe
 import type { FlatCases } from "./flat-cases";
 import type { LogClock } from "./log-clock";
 import { isMadeUp } from "./made-up-day";
+import { bookedSecondSlices, hoursColumn } from "./booked-hours";
 import { inChunks, type Slices } from "./slices";
-import { stepColumnSlices, stepNumberSlices } from "./step-columns";
+import { casesOfTable, stepColumnSlices, stepNumberSlices } from "./step-columns";
 import { dayOf, hourOf, WEEKDAYS } from "./week-times";
 import { NO_VALUE } from "./case-columns";
 
@@ -93,12 +94,16 @@ export function stepMask({ names, steps }: FlatCases, name: string): Uint8Array 
 
 /** The columns with a number of its own for each step. */
 const ofSteps = (amounts: CaseAmounts | undefined) => [...stepAmounts(amounts).map(({ id, label, likely }) => ({ id, label, likely: likely !== null, sums: true })), ...(amounts?.others ?? []).filter(({ bySteps }) => bySteps).map(({ id, label, sums }) => ({ id, label, likely: sums, sums }))];
+/** Round LM-C270: the hours a time sheet has on its rows, whatever unit they are written in. */
+const BOOKED = { id: "booked", label: "Hours booked, added up" };
+const booksHours = (table: Pick<FlatCases, "steps">): boolean => { const traces = casesOfTable(table); return Boolean(traces && hoursColumn(traces)); };
 /** The figures of a table of steps. */
-export function stepFigureChoices({ table: { starts, people, amounts } }: Pick<TableFacts, "table">, nested = false, dimensions: readonly Dimension[] = []): { head: string; items: { id: string; label: string }[] }[] {
+export function stepFigureChoices({ table }: Pick<TableFacts, "table">, nested = false, dimensions: readonly Dimension[] = []): { head: string; items: { id: string; label: string }[] }[] {
+  const { starts, people, amounts } = table;
   return [
     { head: "Steps", items: [{ id: "steps", label: "Number of steps" }, { id: "ofRow", label: "Share of the row" }, { id: "ofColumn", label: "Share of the column" }, ...(nested ? [IN_GROUP] : []), { id: "perCase", label: "Steps per case" }] },
     { head: "How many different ones", items: [{ id: "inCases", label: "Cases with such a step" }, ...(people ? [{ id: "people", label: "People who did them" }] : [])] },
-    { head: "Time", items: [{ id: "wait", label: "Typical time since the step before" }, ...(starts ? [{ id: "work", label: "Typical time a step takes" }, { id: "worked", label: "Time on the steps, added up" }] : [])] },
+    { head: "Time", items: [...(booksHours(table) ? [BOOKED] : []), { id: "wait", label: "Typical time since the step before" }, ...(starts ? [{ id: "work", label: "Typical time a step takes" }, { id: "worked", label: "Time on the steps, added up" }] : [])] },
     ...(ofSteps(amounts).length ? [{ head: "Amounts", items: columnFigureItems() }] : []),
     ...(valueDimensions(dimensions).length ? [{ head: "Values", items: [{ id: VALUE_FIGURE, label: "Share with a value of a column…" }] }] : []),
   ];
@@ -130,6 +135,7 @@ export function* stepFigureSlices({ table, measure, working }: TableFacts, { cas
     case "wait": return { id: show, label: "Typical time since the step before", title: `Typical time since the step before${hoursOnly}`, how: "middle", kind: "time", note: `From the end of the step before to ${starts ? "the start of this one" : "this one"}; half of the steps come within the time shown.`,
       values: yield* each((index) => { if (index === offsets[caseOf[index]]) return NaN; const from = ends[index - 1], start = begun(index), to = Number.isNaN(start) ? ends[index] : start; return Number.isNaN(from) || Number.isNaN(to) ? NaN : to > from ? measure(from, to) : 0; }) };
     case "work": return starts ? { id: show, label: "Typical time a step takes", title: `Typical time a step takes${hoursOnly}`, how: "middle", kind: "time", values: yield* work(), note: "From its start to its end; half of the steps take no longer than the time shown." } : null;
+    case "booked": { const own = yield* bookedSecondSlices(table); return own && { id: show, label: BOOKED.label, title: BOOKED.label, how: "total", kind: "hours", values: own.seconds, note: `As “${own.label}” of each step says.` }; }
     case "worked": return starts ? { id: show, label: "Time on the steps", title: `Time on the steps, added up${hoursOnly}`, how: "total", kind: "hours", values: yield* work(), note: "From the start to the end of each step, added up." } : null;
   }
   return null;
@@ -139,11 +145,11 @@ export function* stepFigureSlices({ table, measure, working }: TableFacts, { cas
 export const stepNumberChoices = ({ amounts }: Pick<TableFacts["table"], "amounts">): ReturnType<typeof numberChoices> => ofSteps(amounts).map(({ id, ...column }) => ({ id: `added ${id}`, ...column }));
 
 /** The table of steps shown before anything is picked: how many each did, or how many there were of each, in each period. */
-export function firstStepTable(dimensions: readonly Dimension[]): TableSpec | null {
+export function firstStepTable(dimensions: readonly Dimension[], show = "steps"): TableSpec | null {
   const has = (id: string) => dimensions.find((dimension) => dimension.id === id), rows = firstPeriods(dimensions, "done") ?? has("step:name") ?? dimensions[0];
   if (!rows) return null;
   const columns = [has("step:who"), has("step:name")].find((dimension) => dimension && dimension !== rows);
-  return { count: "steps", rows: rows.id, columns: columns?.id ?? null, show: "steps" };
+  return { count: "steps", rows: rows.id, columns: columns?.id ?? null, show };
 }
 
 /** The words for the cases that have a step of a cell: "cases with Region “South” that have “Check” done in Jan 2025, by Ana". */

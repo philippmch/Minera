@@ -50,7 +50,7 @@ export function crossBars(cross: CrossTable, duration: (seconds: number) => stri
   const fields = figures ? figures.map((_, column) => field(column)) : [field(last)], rest = fields.some(({ marks }) => marks.some(({ column }) => column < 0));
   return {
     rows: drawn.map(({ name, line }) => ({ name, line })), fields, left: listed.length - drawn.length + left[0],
-    series: [...shown.map(({ line }, place) => ({ name: line.name, color: colorOf(line.id, place) })), ...(rest ? [{ name: `The other ${own.length - shown.length}`, color: OTHER_TIMES_COLOR }] : [])],
+    series: [...shown.map(({ line }, place) => ({ name: line.name, color: colorOf(line.id, place) })), ...(rest ? [{ name: own.length - shown.length === 1 ? own.find((item) => !shown.includes(item))!.line.name : `The other ${own.length - shown.length}`, color: OTHER_TIMES_COLOR }] : [])],
   };
 }
 

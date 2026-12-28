@@ -71,7 +71,7 @@ export function crossChart(cross: CrossTable, whole = false): CrossChart | null 
   // What is not drawn still belongs on top of a pile of all the cases.
   if (stacked && most) {
     const rest = periods.map(({ line }, at): Cell | null => { const all = cell(line, total), value = all.value - series.reduce((sum, item) => sum + (item.points[at]?.value ?? 0), 0); return value > 1e-9 ? { ...all, value, cases: all.cases - series.reduce((sum, item) => sum + (item.points[at]?.cases ?? 0), 0) } : null; });
-    if (rest.some(Boolean)) series.push({ name: `The other ${own.length - series.length}`, line: -1, color: OTHER_TIMES_COLOR, points: rest });
+    if (rest.some(Boolean)) series.push({ name: own.length - series.length === 1 ? own.find(({ at }) => !most.has(at))!.line.name : `The other ${own.length - series.length}`, line: -1, color: OTHER_TIMES_COLOR, points: rest });
   }
   const heights = stacked ? periods.map((_, at) => series.reduce((sum, item) => sum + (item.points[at]?.value ?? 0), 0)) : series.flatMap((item) => item.points.flatMap((point) => point ? [point.value] : []));
   return { stacked, periods: periods.map(({ name, line, empty }) => empty ? { name, line, short: false, empty } : { name, line, short: readsShort(cross, down ? 0 : 1, line) }), series, low: Math.min(0, ...heights), top: roundTop(Math.max(...heights, 0) || 1, figure), left: stacked ? 0 : own.length - drawn.length, ...(main ? { main: { from: named[main[0]].name, to: named[main[1] - 1].name, whole } } : {}) };

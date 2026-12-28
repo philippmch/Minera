@@ -158,6 +158,8 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
   for (const item of sure) {
     if (told.length === TOLD) break;
     if (told.some((other) => sameTold(other, item))) continue;
+    // Round LM-C270: vans whose damage is noted while they wait for their cleaning come to the survey later, whenever they are cleaned: what decided it is no outcome of the wait.
+    if (!item.said && decidedBeside(item.then, item.way.to)) continue;
     if (yield* onSameCases(item, kinds)) told.push(item);
     yield;
   }
@@ -218,6 +220,12 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
       }
       if (best) found.push(best);
     }
+  }
+
+  /** Whether the step that decided on `then` mostly comes at any time beside `to`, or before it. */
+  function decidedBeside(then: number, to: number): boolean {
+    const { twin } = twinOf(then, to);
+    return twin !== undefined && !follows(to, twin);
   }
 
   function twinOf(then: number, to: number): { twin?: number } { const twin = firstTwin(table, then); return twin === undefined || twin === to ? {} : { twin }; }

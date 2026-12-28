@@ -47,6 +47,7 @@ import { repeatedSteps, reportMapNote } from "./report";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withCommonVariants, withPaths } from "./process-map-detail";
 import { bucketsPicture, workPicture, type ReportPicture } from "./report-pictures";
 import { oneOwnerLog, ownerEndSlices } from "./owner-cases";
+import { bookedSheets, bookedSlices, hoursColumn } from "./booked-hours";
 import { resourceWorkSlices } from "./resource-work";
 import { resourceWaitSlices } from "./resource-waits";
 import type { SheetTable } from "./sheet-export";
@@ -206,6 +207,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   // Round LM-C259: of a log with a thin beginning the charts show the time nearly all events lie in, as on the Timeline.
   const far = yield* farDateSlices(traces), main = yield* mainSpanSlices(traces), work = yield* workOverTimeSlices(traces, undefined, clock, main ?? far?.within);
   const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
+  const booked = hoursColumn(traces) ? yield* bookedSlices(table, clock, measure) : null;
   const workNote: ReportText[] | null = work && work.buckets.length > 1 ? [
     `Busiest ${work.period}: `, { b: workLabel(work, work.buckets[work.busiest].start) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events. Most cases in progress in ${work.period === "10 minutes" ? "" : "one "}${work.period}: `,
     { b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${workLabel(work, work.buckets[work.mostOpen].start)}).`,
@@ -214,7 +216,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const first: ReportFindings = {
     data, clock, dateOnly, duration, fromStarts, summary, buckets, bucketsPicture: durationsPicture, map: null, mapNote: null, filters: [], allCases: request.allCases ?? null,
     workingHours: schedule ? workingHoursWords(request.working) : null, span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far,
-    repeats: null, stepDurations, stays, waits, answers, spans, tied, worth, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, work, workNote,
+    repeats: null, stepDurations, stays, waits, answers, spans, tied, worth, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, work, workNote, booked,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(table.amounts!, amount), plan, share: amountPerQuantity(table.amounts, amount), ...(plan?.far.cases.length ? { furthest: { id: table.ids[plan.far.cases[0]], ...caseAgainstPlan(table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
     workPictures: work && work.buckets.length > 1 ? [
       { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
@@ -331,7 +333,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const ownDate = yield* ownDateSlices(cases, request.targets ?? [], measure);
   // Round LM-C268: but not what the line above says by the same date already.
-  const told = ownDate?.target.due?.label, onPlan = (yield* onPlanSlices(cases.table)).filter((item) => item.label !== told && !(request.allCases && onlyLate(item)));
+  const told = ownDate?.target.due?.label, onPlan = (yield* onPlanSlices(cases.table, yield* casePeriodSlices(cases.table, clock, measure, cases.later))).filter((item) => item.label !== told && !(request.allCases && onlyLate(item)));
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
   const { named, outsiders, nobodyIs } = whoIs(request);
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
@@ -450,7 +452,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
   else if (findings.overview && sections.has(findings.overview.value.board ? "ends" : "comparison")) tables.push(...overviewTables(findings.overview.value, findings.overview.label, working).map((table) => table.name === "Where the time goes" ? { ...table, name: "Time by group" } : table));
   if (findings.since && (findings.comparison || findings.overview) && sections.has("comparison")) tables.push(...sinceTables(findings.since.rows, findings.since.table));
   if (sections.has("work") && findings.work) tables.push(workOverTimeTable(findings.work, findings.clock, null, findings.worth && findings.amount ? { worth: findings.worth, label: findings.amount.label } : null));
-  if (sections.has("resources")) { tables.push(resourceTable(data, findings.resourceWork, findings.resourceWaits, findings.ownerEnds)); if (findings.systems) tables.push(systemWorkTable(findings.systems.work, activities)); }
+  if (sections.has("resources")) { if (findings.booked) tables.push(...bookedSheets(findings.booked)); tables.push(resourceTable(data, findings.resourceWork, findings.resourceWaits, findings.ownerEnds)); if (findings.systems) tables.push(systemWorkTable(findings.systems.work, activities)); }
   return tables;
 }
 

@@ -17,6 +17,7 @@ import { shareText } from "../share-words";
 import { SocialNetwork } from "./SocialNetwork";
 import { OrganizationalWorkspace } from "./OrganizationalWorkspace";
 import { SystemWorkPanel } from "./SystemWork";
+import { BookedHours } from "./BookedHours";
 import { doerOf, useSystemMarks } from "../system-work";
 import { shownLogName } from "../opened-log-file";
 import { GroupWorkPanel } from "./GroupWork";
@@ -163,6 +164,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
 
   return (
     <div className="layout-resources">
+      <BookedHours data={data} traces={traces} fileBase={fileBase} sheet />
       <section className={`panel activities-panel reveal${work ? " resources-wide" : ""}`}>
         <div className="panel-head">
           <h2>Resources</h2>
@@ -240,6 +242,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
         {resourceRows.more}
       </section>
 
+      <BookedHours data={data} traces={traces} fileBase={fileBase} />
       <SystemWorkPanel data={data} logSpan={logSpan} busy={mining} fileBase={fileBase} onFilterCases={onFilterCases} onCompare={onCompareHands} onFilterSteps={onFilterSteps} />
       <section className={`panel activities-panel reveal${work ? " resources-wide" : ""}`}>
         <div className="panel-head">

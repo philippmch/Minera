@@ -48,6 +48,7 @@ import { sameWords } from "./step-pace";
 import { paceSentence, slowWorkers, slowWorkSentence, stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
 import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
+import { bookedPage, bookedSentence, bookedTitle, type Booked } from "./booked-hours";
 import { isMadeUp } from "./made-up-day";
 import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
@@ -182,6 +183,8 @@ export interface ReportFindings {
   far?: FarDates | null;
   work: WorkOverTime | null;
   resourceWork: ReadonlyMap<string, ResourceWork> | null;
+  /** Round LM-C270: the hours a column of the log has, by who did them and when. */
+  booked?: Booked | null;
   /** Round LM-C169: how each one's cases end, in a log where one person has each case. */
   /** Round OP: whether each case stays with one person, by its cases. */
   oneOwner?: boolean;
@@ -391,7 +394,7 @@ const longerWord = (median: number, others: number) => median > others ? "longer
 const apart = ({ median, othersMedian }: { median: number; othersMedian: number }) => Math.max(median, othersMedian) / Math.max(Math.min(1, Math.max(median, othersMedian) / 100) || 1, Math.min(median, othersMedian));
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
-interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "work" | "minor" | "slight" | "longer" | "plain" | "here"; /** The heading it stands under there. */ part?: string }
+interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "work" | "minor" | "slight" | "longer" | "plain" | "here" | "booked"; /** The heading it stands under there. */ part?: string }
 const WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait", STANDSTILL_PART = "When a step stood still", NEW_PART = "Steps that are new", PLAN_PART = "Planned and real times";
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[]; /** Round LM-C253: the cases it is about. */ cases?: FoundCases }
@@ -453,6 +456,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     f.span && !madeUp(f.span) ? ` ${spanWords(f.clock, f.span, f.dateOnly)}` : "",
     `, going through ${counted(data.activities.length, "different step")}.`,
   ]);
+  if (f.booked?.sheet) tell({ view: "resources", kind: "booked", part: bookedTitle(f.booked) }, bookedSentence(f.booked));
   if (f.far) tell(null, [
     { b: `${counted(f.far.events, "event")} ${f.far.events === 1 ? "is" : "are"} dated far from all the others` }, `: ${farDaysText(f.far)}. ${f.far.cases.length === 1 ? "Its case reads" : `Their ${counted(f.far.cases.length, "case")} read`} much too long.`,
   ]);
@@ -928,7 +932,7 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   const opening = (item: SummaryItem) => /^Since .+? cases with [^“]*“[^”]*”/u.exec(written(item))?.[0], changes = kinds("news"), again = changes.filter((item, at) => { const own = opening(item); return own !== undefined && changes.findIndex((other) => opening(other) === own) < at; });
   // Round LM-C251: which step takes the most work is told where nothing says where cases wait, else after what tells cases or people apart.
   const waits = kinds("wait").length ? kinds("wait") : kinds("work"), work = kinds("work").filter((item) => item !== waits[0]);
-  const plain = kinds("plain"), first = [...changes.filter((item) => !again.includes(item)).slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...waits.slice(0, 1), ...kinds("longer")];
+  const plain = kinds("plain"), first = [...kinds("booked"), ...changes.filter((item) => !again.includes(item)).slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...waits.slice(0, 1), ...kinds("longer")];
   const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && !work.includes(item) && !again.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...work, ...here, ...again, ...kinds("slight")].slice(0, MOST_IN_SHORT - beside.length);
   shown.push(...kinds("longer").filter((item) => !shown.includes(item)).slice(0, BESIDES));
   // Round LM-C259: of 7,554 incidents the first two lines were about 66 and 69 of them, and which way the others go stood below.
@@ -944,7 +948,7 @@ export const inShortSoon = (f: ReportFindings): SummaryItem[] => {
 };
 
 /** Lines that stand there while others are still looked for, and what they are of: with six of any kind, two that came first were gone again at the end for what weighs more. */
-const MOST_SO_FAR = 4, SO_FAR: ReadonlySet<ToldAt["kind"]> = new Set(["news", "plain", "held", "end", "path", "wait", "longer"]);
+const MOST_SO_FAR = 4, SO_FAR: ReadonlySet<ToldAt["kind"]> = new Set(["booked", "news", "plain", "held", "end", "path", "wait", "longer"]);
 /** Round PE: and below what sets filtered cases apart from the rest, where three lines are left at the end. */
 const SO_FAR_BESIDE: ReadonlySet<ToldAt["kind"]> = new Set(["news", "plain"]);
 /**
@@ -1120,6 +1124,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     const total = people.reduce((sum, person) => sum + person.event_count, 0), work = f.resourceWork, waits = f.resourceWaits ?? null, shown = people.slice(0, ROWS), all = people.map((person) => person.name), names = data.activities.map((activity) => activity.name);
     const oneOwner = f.oneOwner ?? oneOwnerLog(data.resources), ends = f.ownerEnds ?? null, mostWaited = waits && !oneOwner && longestWaitedSentence(waits, all, names, f.duration), worked = waits && workedSentence(waits, all, f.duration), said = waits ? [...(worked ? [worked] : []), ...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration, f.stepsLonger ?? []), ...(waits.larger ?? []).map((item) => largerJobsSentence(item, all, names, f.duration)), ...waits.next.filter((next) => !toldOfThen(f.combined, next)).map((next) => handsNextSentence(next, all, names))] : [];
     add("resources", [
+      ...(f.booked ? bookedBlocks(f.booked) : []),
       // Round LM-C114: whom the cases wait for, and who takes longer at a step than the others who do it.
       ...(said.length ? [{ kind: "list" as const, items: said }] : []),
       { kind: "table",
@@ -1134,6 +1139,15 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     ]);
   }
   return sections.sort((a, b) => order(a.id) - order(b.id));
+}
+
+/** Round LM-C270: who worked how long in each month, and what it came to. */
+function bookedBlocks(booked: Booked): ReportBlock[] {
+  return booked.measures.slice(0, 2).flatMap((measure): ReportBlock[] => {
+    const { head, rows, left } = bookedPage(booked, measure);
+    return [{ kind: "subheading", text: measure.hours ? bookedTitle(booked) : `${measure.label} by person and ${booked.unit}` }, { kind: "table", columns: head.map((header, at) => ({ header, ...(at ? { right: true } : {}) })), rows },
+      ...(left ? [{ kind: "text" as const, small: true, text: [`The latest ${booked.periods.length - left} of ${booked.periods.length} ${booked.unit}s; “All” is of all of them.`] }] : [])];
+  });
 }
 
 /** Round LM-C180: whether it is told of one, and only of some hours or days: Dev's samples have to be prepared again where they were prepared at night, not "more often after Dev". */

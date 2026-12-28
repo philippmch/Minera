@@ -562,7 +562,7 @@ export const oneFigure = (cross: CrossTable, column: number): CrossTable => {
 };
 
 /** Time added up: "1,250 h", "7.5 h". */
-const hoursText = (seconds: number) => { const own = seconds / 3600; return own && own < 0.1 ? "<0.1 h" : `${own.toLocaleString("en-US", { maximumFractionDigits: own < 100 ? 1 : 0 })} h`; };
+export const hoursText = (seconds: number) => { const own = seconds / 3600; return own && own < 0.1 ? "<0.1 h" : `${own.toLocaleString("en-US", { maximumFractionDigits: own < 100 ? 1 : 0 })} h`; };
 
 /** A figure as a cell shows it. */
 export function cellText({ kind, how }: Figure, cell: Cell, duration: (seconds: number) => string): string {

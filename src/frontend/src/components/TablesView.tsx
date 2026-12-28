@@ -1,10 +1,11 @@
-import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { shareText } from "../share-words";
 import { crossChart, mainText } from "../cross-chart";
 import { changeText, changeWords, periodsBack, periodsIn } from "../cross-change";
 import { drawnBars, drawnFigures } from "../cross-nest";
 import type { PickedCell } from "../compared-cell";
 import { crossBars } from "../cross-bars";
+import { hoursColumn } from "../booked-hours";
 import { firstStepTable, stepCaseWords, stepFigureChoices, stepMask, stepNumberChoices } from "../cross-steps";
 import { cellText, countsCases, crossSheets, dimensionName, fewIn, foldedRows, figureAt, figureChoices, figureColumns, figuresOf, figureSteps, numberChoices, valueDimensions, firstTable, isAll, isOther, lowerFirst, MOST_FIGURES, readsShort, rowsHead, shades, showsAll, tableNotes, tableTitle, type CrossTable, type Dimension, type FigureSpec, type TableSpec } from "../cross-table";
 import type { FlatCases } from "../flat-cases";
@@ -27,6 +28,7 @@ import { useCrossTables, useTables } from "./useTables";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 
 const count = (value: number) => value.toLocaleString("en-US"), counted = (value: number) => `${count(value)} case${value === 1 ? "" : "s"}`;
+const HOURS_FIRST: TableSpec = { count: "steps", rows: "", columns: null, show: "booked" };
 /** Rows of the table before "Show all". */
 const SHOWN = 40;
 
@@ -48,9 +50,11 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
   const load = useTraces(data), traces = loadedTraces(load), ready = load.status === "ready";
   const [working, setWorking] = useWorkingHours();
   const name = shownLogName(data.dataset), [picked, setPicked] = useState<TableSpec | null>(() => lastTable(name) ?? null), [kept, setKept] = useOwnTables(name);
-  const wanted = picked ?? kept[0], bySteps = wanted?.count === "steps";
+  // Round LM-C270: of a time sheet the hours of each person come first, not how many matters were begun.
+  const sheet = useMemo(() => Boolean(hoursColumn(traces)?.sheet), [traces]);
+  const wanted = picked ?? kept[0] ?? (sheet ? HOURS_FIRST : undefined), bySteps = wanted?.count === "steps";
   const state = useTables({ data, traces, ready, filtered, wholeId, needed: true, steps: bySteps }), { facts, duration, flat, amount, stepSides } = state, dimensions = bySteps ? stepSides?.dimensions ?? null : state.dimensions;
-  const firstOf = bySteps ? firstStepTable : firstTable;
+  const firstOf = useCallback((from: readonly Dimension[]) => bySteps ? firstStepTable(from, wanted?.show) : firstTable(from), [bySteps, wanted?.show]);
   // Steps to be counted, and by what is not said yet: `rows` is empty.
   const spec = useMemo(() => wanted?.rows ? wanted : dimensions && firstOf(dimensions), [wanted, dimensions, firstOf]);
   // Where the cases are all alike by both, as after keeping those of one cell, the figure is told by what still tells them apart.

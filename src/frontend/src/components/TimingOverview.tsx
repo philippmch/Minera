@@ -14,6 +14,7 @@ import { lateOutcomeTable } from "../late-outcomes";
 import { growingTable, growingWaitSlices } from "../growing-waits";
 import { smallBeside, wholeFlatCases } from "../flat-cases";
 import { newStepsBesides, newStepSlices, newStepTable } from "../new-steps";
+import { casePeriodSlices } from "../log-parts";
 import { onlyLate, onPlanSlices, onPlanTable } from "../on-plan";
 import { standstillsKeptSlices, standstillSlices, standstillTable } from "../standstills";
 import { queueTable, queueWaitSlices } from "../queue-waits";
@@ -175,7 +176,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const queues = useSliced(() => cases && !filtered ? queueWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);
   // Round LM-C158: and where more come than get done.
   const standstills = useSliced(() => !cases ? known(null) : !filtered ? standstillSlices(cases, clock, measure) : whole ? standstillsKeptSlices(whole, cases.table, clock, measure) : known(null), [cases, filtered, whole, clock, measure], small && smallBeside(whole));
-  const onPlan = useSliced(function* () { return cases ? (yield* onPlanSlices(cases.table)).filter((item) => !(filtered && onlyLate(item))) : null; }, [cases, filtered], small);
+  const onPlan = useSliced(function* () { return cases ? (yield* onPlanSlices(cases.table, yield* casePeriodSlices(cases.table, clock, measure, cases.later))).filter((item) => !(filtered && onlyLate(item))) : null; }, [cases, filtered, clock, measure], small);
   // Round LM-C262: and the steps that came in while the log went on.
   const begun = useSliced(function* () { return cases && changes && !filtered ? newStepsBesides(yield* newStepSlices(cases), changes) : null; }, [cases, changes, filtered], small);
   const growing = useSliced(() => cases && !filtered ? growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);
