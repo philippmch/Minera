@@ -6,6 +6,7 @@
 // which drops every layout of the previous one.
 
 import { ACROSS_GAP, computeLayout, GAP_Y, type Fold, type GraphLayout } from "./layout";
+import type { MapAcross } from "./map-direction";
 import { activitiesAtDetail, withPaths } from "./process-map-detail";
 import { computePetriLayout, type PetriLayout } from "./petri-layout";
 import { computeTreeLayout, type TreeLayout } from "./tree-layout";
@@ -20,7 +21,7 @@ export interface ModelLayouts {
    * pass none for all), of the map with the most frequent `activities` percent of the activities (activitiesAtDetail).
    * Round LM-C247: `across`: from left to right, in a map this wide (map-direction.ts).
    */
-  processMap(shown?: ReadonlySet<string>, activities?: number, across?: number | null): GraphLayout;
+  processMap(shown?: ReadonlySet<string>, activities?: number, across?: MapAcross): GraphLayout;
   /** Whether the analysis carries a process tree (without laying it out). */
   hasTree(): boolean;
   /** The inductive miner's process tree, or null when the analysis has none. */
@@ -33,7 +34,7 @@ export interface ModelLayouts {
 
 /** The layout functions; tests pass counting stand-ins. */
 export interface LayoutBuilders {
-  processMap: (data: MineraExport, hidden?: ReadonlySet<number>, across?: number | null) => GraphLayout;
+  processMap: (data: MineraExport, hidden?: ReadonlySet<number>, across?: MapAcross, turned?: boolean) => GraphLayout;
   tree: (root: NonNullable<MineraExport["process_tree"]>, data: MineraExport) => TreeLayout;
   net: (net: PetriNetModel, data: MineraExport) => PetriLayout;
 }
@@ -69,8 +70,9 @@ const TALLER = 0.6;
  * Round LM-C247: the map in the direction asked for: from top to bottom, or from left to right in a map `across` px wide. One too long
  * to open whole goes on in further lines where it does then; else it opens on its start, to be dragged along.
  */
-export function mapInDirection(data: MineraExport, hidden: ReadonlySet<number> | undefined, across: number | null, height = mapRoom()): GraphLayout {
+export function mapInDirection(data: MineraExport, hidden: ReadonlySet<number> | undefined, across: MapAcross, height = mapRoom()): GraphLayout {
   if (across === null) return mapInRoom(data, hidden);
+  if (typeof across === "object") return mapAsItFits(data, hidden, across.free, false, height);
   const width = across * OPENS_WHOLE, fits = ({ fit }: GraphLayout, larger = 1) => fit.w <= width * larger && fit.h <= height * larger, straight = computeLayout(data, hidden, ACROSS_GAP, true);
   if (fits(straight) || !Number.isFinite(height)) return straight;
   const folded = computeLayout(data, hidden, ACROSS_GAP, { ...SCREEN_FOLD, wider: width / height });
@@ -81,7 +83,21 @@ export function mapInDirection(data: MineraExport, hidden: ReadonlySet<number> |
   return tall.folded && tall.fit.w <= width && height / tall.fit.h > width / straight.fit.w ? tall : straight;
 }
 
-const BUILDERS: LayoutBuilders = { processMap: (data, hidden, across = null) => mapInDirection(data, hidden, across), tree: computeTreeLayout, net: computePetriLayout };
+/** Steps up to which a map is tried in both directions: one of more is read in parts whichever way it runs. */
+const BOTH_WAYS = 40;
+/**
+ * Round LM-C264: where nobody chose a direction, a map from top to bottom that opens on its first steps runs from left to right in several
+ * lines if all of it can be read that way: fifteen steps of an enrolment opened on five of them on a laptop, with empty space on both sides.
+ * `turned`: it already does, and goes on so while its steps and paths are made more or fewer.
+ */
+function mapAsItFits(data: MineraExport, hidden: ReadonlySet<number> | undefined, width: number, turned: boolean, height = mapRoom()): GraphLayout {
+  const whole = ({ fit }: GraphLayout, larger: number) => fit.h <= height * larger && fit.w <= width * FOLDED_WHOLE, down = turned ? null : mapInRoom(data, hidden, height * FOR_ITS_END);
+  if (down && (!Number.isFinite(height) || whole(down, FOR_ITS_END) || down.nodes.length > BOTH_WAYS)) return down;
+  const across = mapInDirection(data, hidden, width, height);
+  return whole(across, FOLDED_WHOLE / OPENS_WHOLE) ? across : down ?? mapInRoom(data, hidden, height * FOR_ITS_END);
+}
+
+const BUILDERS: LayoutBuilders = { processMap: (data, hidden, across = null, turned = false) => across !== null && typeof across === "object" ? mapAsItFits(data, hidden, across.free, turned) : mapInDirection(data, hidden, across), tree: computeTreeLayout, net: computePetriLayout };
 
 function netModel(data: MineraExport, net: ModelNet): PetriNetModel | null {
   switch (net) {
@@ -93,7 +109,7 @@ function netModel(data: MineraExport, net: ModelNet): PetriNetModel | null {
 }
 
 export function modelLayouts(data: MineraExport, builders: LayoutBuilders = BUILDERS): ModelLayouts {
-  let processMap: GraphLayout | undefined;
+  let processMap: GraphLayout | undefined, turned = false;
   // The maps of the last few path selections (the slider moves back and forth).
   const partial = new Map<string, GraphLayout>();
   let tree: TreeLayout | null | undefined;
@@ -101,11 +117,12 @@ export function modelLayouts(data: MineraExport, builders: LayoutBuilders = BUIL
   return {
     processMap: (shown, activities = 100, across = null) => {
       if (!shown && activities >= 100 && across === null) return (processMap ??= builders.processMap(data));
-      const key = `${across ?? "down"}|${activities}|${shown ? [...shown].sort().join(" ") : "*"}`;
+      const free = typeof across === "object" && across !== null, key = `${free ? `free ${across.free}` : across ?? "down"}|${activities}|${shown ? [...shown].sort().join(" ") : "*"}`;
       let layout = partial.get(key);
       if (!layout) {
         const projected = activitiesAtDetail(data, activities);
-        layout = builders.processMap(shown ? withPaths(projected.data, shown) : projected.data, projected.hidden, across);
+        layout = builders.processMap(shown ? withPaths(projected.data, shown) : projected.data, projected.hidden, across, turned);
+        if (free) turned ||= Boolean(layout.across);
         if (partial.size >= 8) partial.delete(partial.keys().next().value as string);
         partial.set(key, layout);
       }

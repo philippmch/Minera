@@ -30,7 +30,7 @@ import { inChunks, type Slices } from "./slices";
 import { firstTwin, twinWords } from "./step-twins";
 
 /** Of the cases that come from `from` to `to`, those without `step` between or before (`without`) and the others (`rest`): how many go on to `then` later. */
-export interface SkippedStep { step: number; from: number; to: number; then: number; twin?: number; without: { cases: number; held: number }; rest: { cases: number; held: number }; /** Round LM-C261: fewer than USUAL do the step: it is not left out, there are cases with and without it. */ half?: true; /** Round LM-C254: `then` comes right after `to`; that it comes at some time is said of the others half as often at least. */ straight?: true; /** Round LM-C254: a value nearly all of those without it have, and far fewer of the others: "Recruiter “Lena Vogt”". */ mostly?: { label: string; cases: number; /** Round LM-C255: whoever does `to` in most of them; `label` is their name then. */ by?: true }; /** Round LM-C263: `to` is one of several steps that follow on `step`, and `then` another of them: the cases are those that come to any of these. */ branch?: true; /** Round LM-C263: told of are those that did the step on their way to `to`, which only some do: they are `without` and `ids`, and those who did not are `rest`. */ extra?: true; /** The cases without it, by their places in the log. */ ids: Int32Array; }
+export interface SkippedStep { step: number; from: number; to: number; then: number; twin?: number; without: { cases: number; held: number }; rest: { cases: number; held: number }; /** Round LM-C261: fewer than USUAL do the step: it is not left out, there are cases with and without it. */ half?: true; /** Round LM-C254: `then` comes right after `to`; that it comes at some time is said of the others half as often at least. */ straight?: true; /** Round LM-C254: a value nearly all of those without it have, and far fewer of the others: "Recruiter “Lena Vogt”". */ mostly?: { label: string; cases: number; /** Round LM-C255: whoever does `to` in most of them; `label` is their name then. */ by?: true }; /** Round LM-C263: `to` is one of several steps that follow on `step`, and `then` another of them: the cases are those that come to any of these. */ branch?: true; /** Round LM-C263: told of are those that did the step on their way to `to`, which only some do: they are `without` and `ids`, and those who did not are `rest`. */ extra?: true; /** Round LM-C264: the step comes between `to` and `then`, not before `to`. */ after?: true; /** The cases without it, by their places in the log. */ ids: Int32Array; }
 
 const MOST_STEPS = 100, TOLD = 3;
 /** Of the cases that come to the next step, those that did this one: most of them, or it is not left out but another way. */
@@ -54,14 +54,23 @@ const CLOSER = 40, MOST_DOERS = 2000;
 
 /** Round LM-C263: the steps that follow on a step this often are where it leads; without it at least so many go on to the one that usually follows, or it is a way of its own. */
 const FOLLOWS = 0.03, SAME_WAY = 0.5;
+/** Round LM-C264: of the cases with two steps, the part with them the other way round from which on neither comes before the other. */
+const EITHER_WAY = 0.1;
 /** Round LM-C263: what comes before the step could be done keeps it from being done: whoever cancels gets no reminder. So much of the time the step takes to come must have gone by. */
 const TOO_SOON = 0.8;
 /** Round LM-C263: a step on the way of some cases is one this part of them at most does; and where hardly any of the others go on to the further one, that is how the process is laid out. */
 const SOME = 0.75, LAID_OUT = 0.01;
+/** Round LM-C264: so it is where most of those with it go on and hardly any of the others: only a deposit that was paid is given back. A step after which most go on to another is the way there. And from what part on it is news that cases are given up after a step, though no others are. */
+const MOST_GO = 0.5, HARDLY = 0.03, SOMETIMES = 0.1;
+/** A case that somebody gave up. Not one that was refused: that follows on a review as much as an approval does. */
+const GIVEN_UP = /cancel|withdr[ae]w|abandon|abort|storn|abgebrochen|abgesagt|zurückgezogen|annul|ingetrokken|anulow|desist/i;
 
 /** Ten points or more and so many times as often: that a step is left out is told for what follows on it. Round LM-C263: 30% of the repairs without a test run fail again, 16% of the others, was less than twice. */
 const TIMES = 1.6;
-const wide = (share: number, beside: number) => share - beside >= 0.1 && share >= TIMES * beside;
+/** Round LM-C264: or so many times as often by eight points: 11% of the guests who paid no deposit never came, 2% of the others. */
+const FAR = { times: 4, apart: 0.08 };
+const byAs = (share: number, beside: number, { times, apart }: { times: number; apart: number }) => share >= times * beside && share - beside >= apart;
+const wide = (share: number, beside: number) => byAs(share, beside, { times: TIMES, apart: 0.1 }) || byAs(share, beside, FAR), halfWide = (share: number, beside: number) => byAs(share, beside, HALF_WIDE) || byAs(share, beside, FAR);
 
 interface Found extends SkippedStep { weight: number; along: Int32Array; skipped: Uint8Array; did: Uint8Array; }
 
@@ -128,7 +137,7 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
       const [others, own] = [held[0][then], held[1][then]];
       if (then === step || then === to || own + others < HOLDERS) return false;
       looked++;
-      return others <= COMES_ANYWAY * rest && (half ? own / without >= Math.max(HALF_WIDE.times * others / rest, HALF_WIDE.apart + others / rest) : wide(own / without, others / rest));
+      return others <= COMES_ANYWAY * rest && (half ? halfWide : wide)(own / without, others / rest);
     });
     // Round LM-C254: of the applicants nobody had phoned, 61% were turned down right after the first interview, 26% of the others; in the end more than
     // half of either were, so nothing was said of the call.
@@ -161,9 +170,13 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
 
   /** Round LM-C263: the step of those that follow on `step` that cases come to more often without it. */
   function* branchAt(step: number): Slices<Found | undefined> {
-    const from = most(prior, step), to = most(next, step);
+    // Round LM-C264: a deposit is paid before or after the confirmation goes out, which is then neither where it leads nor what it waits for.
+    const beside = names.map((_, other) => other !== step && Math.min(earlier[step * width + other], earlier[other * width + step]) >= EITHER_WAY * (earlier[step * width + other] + earlier[other * width + step] || Infinity)), alone = (counts: Int32Array) => { const own = counts.slice(); beside.forEach((is, other) => { if (is) own[step * width + other] = 0; }); return most(own, step); };
+    const from = alone(prior), to = alone(next);
     if (from < 0 || to < 0 || from === to || reached[step] < FEWEST) return undefined;
-    const follows = names.map((_, other) => other !== step && other !== from && next[step * width + other] >= Math.max(HOLDERS / 2, FOLLOWS * reached[step]));
+    // What hardly ever follows on a deposit is where those without one end: counted is what comes after any of the steps here, unless it leads to this one.
+    const here = names.flatMap((_, other) => other === step || other === from || beside[other] ? [other] : []);
+    const follows = names.map((_, other) => !here.includes(other) && earlier[other * width + step] < EITHER_WAY * (earlier[other * width + step] + earlier[step * width + other] || Infinity) && here.reduce((sum, own) => sum + next[own * width + other], 0) >= Math.max(HOLDERS / 2, FOLLOWS * reached[step]));
     if (follows.filter(Boolean).length < 2) return undefined;
     // Where each case leaves the step before it, whether it does this one, and which of those that follow it comes to, how much later.
     const cases: { index: number; at: number; did: boolean; went: number }[] = [], took: number[] = [];
@@ -186,35 +199,57 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
     const [then] = names.map((_, other) => other).filter((other) => {
       if (!follows[other] || other === to || early[other] || own[other] + others[other] < HOLDERS) return false;
       looked++;
-      return half ? own[other] / without.length >= Math.max(HALF_WIDE.times * others[other] / rest, HALF_WIDE.apart + others[other] / rest) : wide(own[other] / without.length, others[other] / rest);
+      return (half ? halfWide : wide)(own[other] / without.length, others[other] / rest);
     }).sort((a, b) => gap(b) - gap(a));
     if (then === undefined) return undefined;
     return { step, from, to, then, branch: true, without: { cases: without.length, held: own[then] }, rest: { cases: rest, held: others[then] }, ...(half ? { half } : {}), ids: numbersOf(Int32Array, without, ({ index }) => index), weight: gap(then) * without.length,
       along: numbersOf(Int32Array, kept, ({ index }) => index), skipped: Uint8Array.from(kept, ({ did }) => Number(!did)), did: Uint8Array.from(kept, ({ at }) => Number(steps[at] === then)) };
   }
 
-  /** Round LM-C263: the steps some cases do before the one `then` mostly follows on, after which more of them go on to `then`. */
+  /**
+   * Round LM-C263: the steps some cases do before the one `then` mostly follows on, after which more of them go on to `then`.
+   * Round LM-C264: or between the two: guests who are given another room complain in 38% of the stays, the others in 4%. Where so many
+   * do that `then` mostly follows on that very step, the one before it is where the cases with and without it part.
+   */
   function* extraBefore(then: number): Slices<Found[]> {
-    const to = most(prior, then);
-    if (to < 0 || reached[then] < HOLDERS || reached[to] < 2 * FEWEST) return [];
-    const along: number[] = [], went: number[] = [], before: number[] = [], from = [0], mark = new Int32Array(width).fill(-1), had = new Int32Array(width), held = new Int32Array(width);
+    const usual = most(prior, then), out: Found[] = [];
+    if (usual < 0 || reached[then] < HOLDERS || reached[usual] < 2 * FEWEST) return out;
+    out.push(...yield* extraAt(then, usual));
+    const ahead = most(prior, usual);
+    if (ahead >= 0 && ahead !== then && reached[usual] <= SOME * reached[ahead]) out.push(...yield* extraAt(then, ahead, usual));
+    return out;
+  }
+
+  /** Of the cases that come to `to`, each step done before it, or after it and before `then` (`only`: this one alone), and how many go on to `then` with it and without. */
+  function* extraAt(then: number, to: number, only?: number): Slices<Found[]> {
+    const along: number[] = [], went: number[] = [], done: number[] = [], when: number[] = [], long: number[] = [], from = [0], mark = new Int32Array(width).fill(-1), had = new Int32Array(2 * width), held = new Int32Array(2 * width);
     yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) {
       if (!asked(index)) continue;
       let at = offsets[index];
       while (at < offsets[index + 1] && steps[at] !== to) at++;
       if (at === offsets[index + 1] || steps.subarray(offsets[index], at).includes(then)) continue;
-      const on = Number(steps.subarray(at + 1, offsets[index + 1]).includes(then));
-      for (let place = offsets[index]; place < at; place++) if (mark[steps[place]] !== index) { mark[steps[place]] = index; had[steps[place]]++; held[steps[place]] += on; before.push(steps[place]); }
-      along.push(index); went.push(on); from.push(before.length);
+      const comes = steps.subarray(at + 1, offsets[index + 1]).indexOf(then), on = Number(comes >= 0), stop = on ? at + 1 + comes : offsets[index + 1];
+      // A step done before and after it is one done before.
+      for (let place = offsets[index]; place < stop; place++) if (mark[steps[place]] !== index) { const own = steps[place] + (place > at ? width : 0); mark[steps[place]] = index; had[own]++; held[own] += on; done.push(own); when.push(ends[place] - ends[at]); }
+      long.push(ends[Math.min(stop, offsets[index + 1] - 1)] - ends[at]); along.push(index); went.push(on); from.push(done.length);
     } });
     const all = went.reduce((sum, own) => sum + own, 0), out: Found[] = [];
-    for (let step = 0; step < width; step++) {
-      const own = had[step], rest = along.length - own, others = all - held[step];
-      if (step === to || step === then || own < FEWEST || rest < FEWEST || own > SOME * along.length || all < HOLDERS) continue;
+    for (let key = 0; key < 2 * width; key++) {
+      const step = key % width, after = key >= width, own = had[key], rest = along.length - own, others = all - held[key];
+      if (step === to || step === then || only !== undefined && !(after && step === only) || own < FEWEST || rest < FEWEST || own > SOME * along.length || all < HOLDERS) continue;
       looked++;
-      if (others < Math.max(2, LAID_OUT * rest) || others > COMES_ANYWAY * rest || !wide(held[step] / own, others / rest)) continue;
-      const did = Uint8Array.from(along, (_, place) => { for (let at = from[place]; at < from[place + 1]; at++) if (before[at] === step) return 1; return 0; });
-      out.push({ step, from: step, to, then, extra: true, without: { cases: own, held: held[step] }, rest: { cases: rest, held: others }, ids: numbersOf(Int32Array, along.filter((_, place) => did[place]), (index) => index), weight: (held[step] / own - others / rest) * own, along: Int32Array.from(along), skipped: did, did: Uint8Array.from(went) });
+      // Round LM-C264: all orders that customers cancel were on back-order. That a case is given up only after a step is laid out in no process.
+      const givenUp = GIVEN_UP.test(names[then]) && held[key] >= SOMETIMES * own;
+      if (!givenUp && others < Math.max(2, LAID_OUT * rest) || others > COMES_ANYWAY * rest || !wide(held[key] / own, others / rest) || held[key] >= MOST_GO * own && (after || others <= HARDLY * rest)) continue;
+      if (after) {
+        // A visit that was cancelled soon had no time for the step, nor for what comes later: only cases that went on as long are asked.
+        const needs = TOO_SOON * middle(when.filter((_, place) => done[place] === key));
+        let asLong = 0, came = 0;
+        along.forEach((_, place) => { if (long[place] < needs) return; for (let at = from[place]; at < from[place + 1]; at++) if (done[at] === key) return; asLong++; came += went[place]; });
+        if (asLong < FEWEST || !wide(held[key] / own, came / asLong)) continue;
+      }
+      const did = Uint8Array.from(along, (_, place) => { for (let at = from[place]; at < from[place + 1]; at++) if (done[at] === key) return 1; return 0; });
+      out.push({ step, from: step, to, then, extra: true, ...(after ? { after: true as const } : {}), without: { cases: own, held: held[key] }, rest: { cases: rest, held: others }, ids: numbersOf(Int32Array, along.filter((_, place) => did[place]), (index) => index), weight: (held[key] / own - others / rest) * own, along: Int32Array.from(along), skipped: did, did: Uint8Array.from(went) });
       yield;
     }
     return out;
@@ -282,9 +317,9 @@ function overlap(a: Int32Array, b: Int32Array): number {
 }
 
 /** "Where “Test run” is left out before “Order closed”, 30% of the cases go on to “Order reopened”, otherwise 5%." */
-export function skippedStepSentence({ step, to, then, twin, without, rest, straight, half, mostly, branch, extra }: Omit<SkippedStep, "ids">, names: readonly string[]): ComparisonText[] {
+export function skippedStepSentence({ step, to, then, twin, without, rest, straight, half, mostly, branch, extra, after }: Omit<SkippedStep, "ids">, names: readonly string[]): ComparisonText[] {
   // Round LM-C263: whoever is called, or put through, has the step; whoever is not has none that was left out.
-  if (extra) return [{ b: `${shareText(without.held, without.cases)} of the cases with “${names[step]}”` }, ` before “${names[to]}” go on to `, { b: twinWords(names, then, twin) }, `, ${rest.held ? shareText(rest.held, rest.cases) : "none"} of those without it.`];
+  if (extra) return [{ b: `${shareText(without.held, without.cases)} of the cases with “${names[step]}”` }, ` ${after ? "after" : "before"} “${names[to]}” go on to `, { b: twinWords(names, then, twin) }, `, ${rest.held ? shareText(rest.held, rest.cases) : "none"} of those without it.`];
   if (branch) return half ? ["Without ", { b: `“${names[step]}”` }, `, ${shareText(without.held, without.cases)} of the cases go on to `, { b: twinWords(names, then, twin) }, `, with it ${rest.held ? shareText(rest.held, rest.cases) : "none"}.`, ...mostlyWords(without, mostly, names[to])]
     : ["Where ", { b: `“${names[step]}” is left out` }, `, ${shareText(without.held, without.cases)} of the cases go on to `, { b: twinWords(names, then, twin) }, `, otherwise ${rest.held ? shareText(rest.held, rest.cases) : "none"}.`, ...mostlyWords(without, mostly, names[to])];
   if (half) return ["Without ", { b: `“${names[step]}”` }, ` before “${names[to]}”, ${shareText(without.held, without.cases)} of the cases go on to `, { b: twinWords(names, then, twin) }, `, with it ${rest.held ? shareText(rest.held, rest.cases) : "none"}.`, ...mostlyWords(without, mostly, names[to])];
@@ -296,11 +331,14 @@ export function skippedStepSentence({ step, to, then, twin, without, rest, strai
 const mostlyWords = (without: SkippedStep["without"], mostly: SkippedStep["mostly"], to: string): ComparisonText[] => [
   ...(mostly?.by ? [` In ${shareText(mostly.cases, without.cases)} of the ${without.cases.toLocaleString("en-US")} cases without it, “${to}” is done by `, { b: mostly.label }, "."] : mostly ? [` ${mostly.cases === without.cases ? "All" : `${shareText(mostly.cases, without.cases)} of the`} ${without.cases.toLocaleString("en-US")} cases without it are with `, { b: mostly.label }, "."] : [])];
 
+/** The cases that take a step only some do. */
+export const extraStepCases = ({ step, to, after }: Pick<SkippedStep, "step" | "to" | "after">, names: readonly string[]): string => `cases with “${names[step]}” ${after ? "after" : "before"} “${names[to]}”`;
+
 /** Round LM-C263: what comes of the cases that take a step only some do, beside those that do not. */
 export const extraStepTable = (items: readonly SkippedStep[], names: readonly string[]): SheetTable => ({
   name: "What steps on the way lead to",
-  columns: [{ header: "Step" }, { header: "Before" }, { header: "Go on to" }, { header: "Cases with it", kind: "count" }, { header: "Of them go on to it", kind: "count" }, { header: "Share", kind: "percent" }, { header: "Cases without it", kind: "count" }, { header: "Of them go on to it", kind: "count" }, { header: "Share", kind: "percent" }],
-  rows: items.map(({ step, to, then, without, rest }) => [names[step], names[to], names[then], without.cases, without.held, without.held / without.cases, rest.cases, rest.held, rest.held / rest.cases]),
+  columns: [{ header: "Step" }, { header: "Before or after" }, { header: "Go on to" }, { header: "Cases with it", kind: "count" }, { header: "Of them go on to it", kind: "count" }, { header: "Share", kind: "percent" }, { header: "Cases without it", kind: "count" }, { header: "Of them go on to it", kind: "count" }, { header: "Share", kind: "percent" }],
+  rows: items.map(({ step, to, then, without, rest, after }) => [names[step], `${after ? "after" : "before"} “${names[to]}”`, names[then], without.cases, without.held, without.held / without.cases, rest.cases, rest.held, rest.held / rest.cases]),
 });
 
 export const skippedStepTable = (items: readonly SkippedStep[], names: readonly string[]): SheetTable => ({

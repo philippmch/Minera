@@ -71,6 +71,8 @@ const OWN_TOLD = 2, DECIDES = 3, STILL_COMES = 0.5;
 const ONLY = 0.95;
 /** Round LM-C249: of the cases that go on from a step in between, how many go on to the next one for it to stand between the two. */
 const LEADS_ON = 0.6;
+/** Round LM-C264: and how many of those that come to a step go on to the one in between, for going without it to be leaving it out. */
+const GOES_THERE = 0.4;
 /** Round LM-C261: of the cases that came to a step, the part that must have come to another one later for it to be still possible for one that is there now. */
 const STILL_POSSIBLE = 0.02;
 /** Round LM-C261: the part of what a step comes more often that one other must come less often for it to be told instead. */
@@ -369,12 +371,14 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   function leftOut(step: number, then: number): number | undefined {
     const from = (one: number) => after.subarray(one * width, (one + 1) * width), usual = from(step).reduce((best, count, other) => count > after[step * width + best] ? other : best, 0), onward = from(usual).reduce((sum, count) => sum + count, 0);
     if (usual === then || usual === step || after[usual * width + then] < LEADS_ON * onward) return undefined;
-    let straight = 0, still = 0;
-    for (let index = 0; index < ids.length; index++) for (let at = offsets[index]; at + 1 < offsets[index + 1]; at++) if (steps[at] === step) {
-      if (steps[at + 1] === then) { straight++; if (steps.subarray(offsets[index], offsets[index + 1]).includes(usual)) still++; }
+    // Round LM-C264: one receptionist's bills are put right in a quarter of the cases, and "“Review left” is left out more often" was said: one guest in five writes a review.
+    let straight = 0, still = 0, had = 0;
+    for (let index = 0; index < ids.length; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) {
+      if (at + 1 < offsets[index + 1] || !running[index]) had++;
+      if (at + 1 < offsets[index + 1] && steps[at + 1] === then) { straight++; if (steps.subarray(offsets[index], offsets[index + 1]).includes(usual)) still++; }
       break;
     }
-    return still <= STILL_COMES * straight ? usual : undefined;
+    return still <= STILL_COMES * straight && after[step * width + usual] >= GOES_THERE * had ? usual : undefined;
   }
 
   /**

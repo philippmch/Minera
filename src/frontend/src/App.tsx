@@ -100,7 +100,7 @@ import {
   type UntimedRows,
 } from "./types";
 import { modelLayouts } from "./model-layouts";
-import { setMapAcross, useMapAcross } from "./map-direction";
+import { setMapAcross, setMapWidth, useMapAcross } from "./map-direction";
 import { useModels } from "./pending-models";
 import ModelsPending from "./components/ModelsPending";
 import { KeepCommonStepsContext } from "./components/CommonStepsOffer";
@@ -2868,6 +2868,7 @@ export default function App() {
             controls={logPhases.length > 0 || data.activities.length > FEWEST_STEPS ? <MapOfSwitch of={mapOf} onChange={setMapOf} /> : undefined}
             layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
             onTurn={setMapAcross}
+            onWidth={setMapWidth}
             threshold={1}
             maxEdgeCount={maxEdgeCount(data)}
             onThresholdChange={() => {}}

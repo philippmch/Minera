@@ -209,6 +209,8 @@ interface ProcessMapProps {
   amount?: MapAmount;
   /** Round LM-C247: the map can be turned: asked for from left to right (`layout.across` says how it lies), or from top to bottom. Told the width of the map as well. */
   onTurn?: (across: boolean, width: number) => void;
+  /** Round LM-C264: told once how wide the map is drawn. */
+  onWidth?: (width: number) => void;
   /** Told when the view switches between frequency, performance and amounts. */
   onModeChange?: (mode: MapMode) => void;
   /** Round LM-C52: a person's or group's work lit on the map: what it stands for, and their events of each lit step. */
@@ -236,6 +238,7 @@ export function ProcessMap({
   amount,
   onModeChange,
   onTurn,
+  onWidth,
   controls,
   aside,
   thing = "an activity",
@@ -310,8 +313,8 @@ export function ProcessMap({
     setView(!svg ? layout.fit : layout.across ? readableViewBoxAt(layout.fit, svg.getBoundingClientRect(), begin, whole ? FOLDED_WHOLE : undefined) : readableViewBox(layout.fit, svg.getBoundingClientRect(), centerX, whole ? FOLDED_WHOLE : undefined));
   }, [layout]);
 
-  // A map that begins from left to right (as it was left the last time) learns here how wide it is.
-  useLayoutEffect(() => { if (layout.across && svgRef.current?.clientWidth) onTurn?.(true, svgRef.current.clientWidth); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A map that begins from left to right (as it was left the last time, or as all of it can be read) learns here how wide it is.
+  useLayoutEffect(() => { onWidth?.(svgRef.current?.clientWidth ?? 0); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // React registers wheel listeners as passive, so zooming needs a manual
   // non-passive listener to be able to preventDefault page scrolling.

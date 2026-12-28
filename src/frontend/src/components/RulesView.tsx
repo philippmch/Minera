@@ -16,7 +16,7 @@ import { logCasesSlices, targetsOfLogSlices, type LogCases } from "../over-time"
 import { outcomeSlices } from "../log-findings";
 import { outcomeShares } from "../outcomes";
 import { newSuggestions, suggestedRuleSlices, turnedRuleSlices } from "../rule-suggestions";
-import { skippedStepSentence, skippedStepSlices } from "../skipped-steps";
+import { extraStepCases, skippedStepSentence, skippedStepSlices } from "../skipped-steps";
 import { casePeriodSlices } from "../log-parts";
 import { known, SLICED_EVENTS } from "../slices";
 import { dayDuration, longDuration } from "../timing-overview";
@@ -136,7 +136,7 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
     {lacking !== null && lacking.extra.length > 0 && <section className="panel rules-panel reveal" aria-label="What steps on the way lead to">
       <div className="panel-head"><h2>What steps on the way lead to</h2></div>
       <p className="filters-hint">Cases with a step that only some take go on otherwise than those of the same kind without it:</p>
-      <ul className="rule-list">{lacking.extra.map((item) => { const words = `cases with “${names[item.step]}” before “${names[item.to]}”`; return <li key={`${item.step} ${item.to} ${item.then}`}><div className="rule-row">
+      <ul className="rule-list">{lacking.extra.map((item) => { const words = extraStepCases(item, names); return <li key={`${item.step} ${item.to} ${item.then}`}><div className="rule-row">
         <p><span>{said(skippedStepSentence(item, names))}</span></p>
         {onFilterCases && item.ids.length < traces.length && <span className="rule-actions"><button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${words}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => traces[index].case_id), true, words)}>Keep only those {count(item.ids.length)}</button></span>}
       </div></li>; })}</ul>

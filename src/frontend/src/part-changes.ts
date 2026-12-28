@@ -9,14 +9,16 @@ import type { AttributeBreakdown, SpanMeasure } from "./attribute-breakdown";
 import { partGroupingSlices, type CaseGroup } from "./case-groups";
 import { RUNNING } from "./case-target";
 import { inFull, meansDiffer, reasonsText, texts, type ComparisonText, type GroupName, type Told } from "./compare";
-import { changePoint } from "./group-overview";
+import { changePoint, fewMake, halfWords } from "./group-overview";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, enoughFor, errorsOfFew, FEWEST, logPartSlices, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { withSameWorkSlices } from "./same-work";
 import { goneWithout, originTimes, type CaseDeed, type ChangeOrigin } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
+import { ascending } from "./sorted";
 import { caseTimesWalk } from "./step-spans";
+import { middleOf } from "./timing-overview";
 import type { Trace } from "./types";
 import type { CaseTime } from "./value-changes";
 
@@ -39,6 +41,8 @@ export interface PartChange {
   reasons?: readonly (CaseTime & { gap: number })[];
   /** Round LM-C105: which other changes of the log it comes from. */
   origins?: readonly ChangeOrigin[];
+  /** Round LM-C264: how long half of its cases take at most from then on, where a few that take far longer make up the average. */
+  half?: number;
   /** Round LM-C140: its cases are told by a step they go through, not by what they are. */
   ofStep?: true;
   /** Round LM-C114: who does the step now that most of the difference goes by before. */
@@ -118,7 +122,14 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
     // Round OX: nor of cases that are quicker only as the slow ones are not over yet.
     if (figures.gap < 0 && measure && !(yield* quickerBy(figures.gap, part, counted, start, measure))) return null;
     const row = periods.map((period, at) => ({ name: period.name.short, cases: ownAll.timed[at], mean: ownAll.timed[at] ? ownAll.sums[at] / ownAll.timed[at] : NaN, usable: counted.includes(at) }));
-    return { group: part.group, since: periods[start].name, from: periods[start].from ?? "", cases: figures.cases, mean: figures.mean, others: figures.others.mean, periods: row, at: start, ...(part.by === "step" ? { ofStep: true as const } : {}) };
+    return { group: part.group, since: periods[start].name, from: periods[start].from ?? "", cases: figures.cases, mean: figures.mean, others: figures.others.mean, periods: row, at: start, ...halfOf(part.cases, counted, start, figures.mean), ...(part.by === "step" ? { ofStep: true as const } : {}) };
+  }
+
+  function halfOf(members: Int32Array, counted: readonly number[], start: number, mean: readonly [number, number]): { half?: number } {
+    const side = periods.map((_, at) => !counted.includes(at) ? -1 : at >= start ? 1 : 0), own: number[][] = [[], []];
+    for (const index of members) if (!every[index] && of[index] >= 0 && side[of[index]] >= 0) own[side[of[index]]].push(seconds[index]);
+    const [before, since] = own.map((times) => middleOf(ascending(times)));
+    return fewMake(mean, [before, since]) ? { half: since } : {};
   }
 
   /** Whether a part's cases take less since period `start` when those before it are read no further either (as-soon.ts). */
@@ -203,11 +214,11 @@ export function* partChangesOfLogSlices(traces: readonly Trace[], cases: LogCase
 export const partChangeSentence = (change: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] => inFull(partChangeTold(change, duration, names));
 
 /** "Since Oct 2025 cases with Team “Network” take 2.1 days longer: 6 days on average, 3.9 days before. The other cases take 3.8 days, 3.7 days before." */
-export function partChangeTold({ group, since, mean, others, reasons, origins, hands, ended }: PartChange, duration: (seconds: number) => string, names: readonly string[] = [], shares?: (deed: CaseDeed) => string): Told {
+export function partChangeTold({ group, since, mean, half, others, reasons, origins, hands, ended }: PartChange, duration: (seconds: number) => string, names: readonly string[] = [], shares?: (deed: CaseDeed) => string): Told {
   const gap = mean[1] - mean[0], [before, after] = others.map(duration), causes = originTimes(origins, gap, names, duration, shares), without = goneWithout(origins, gap, names, shares);
   const where = reasons && names.length && !origins?.[0]?.gone ? reasonsText(reasons, names, duration) : "", who = names.length ? handsText(hands, names, true) : "";
   if (without) return { head: [`${sinceWords(since)} `, { b: `${without[0]} ${group.name.words}` }, ` ${without[1]}, so they take ${duration(-gap)} less: ${duration(mean[1])} on average, ${duration(mean[0])} before.`],
     rest: texts(who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(who) };
-  return { head: [`${sinceWords(since)} `, { b: group.name.words }, ended ? " that get to the end take " : " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before.`],
+  return { head: [`${sinceWords(since)} `, { b: group.name.words }, ended ? " that get to the end take " : " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before.${half === undefined ? "" : halfWords(half, duration)}`],
     rest: texts(where, causes, who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(causes || where || who) };
 }

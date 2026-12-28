@@ -67,7 +67,7 @@ function* without<T>(items: readonly T[], seen: (item: T) => Seen | null, late: 
   return out;
 }
 
-const ofWeek = (item: WeekFinding): Seen | null => item.kind === "step" && item.step !== item.at && !item.next ? { ids: item.ids, step: item.step, twin: item.twin, after: item.at } : null;
+const ofWeek = (item: WeekFinding): Seen | null => item.kind === "step" && item.step !== item.at && !item.next && item.instead === undefined ? { ids: item.ids, step: item.step, twin: item.twin, after: item.at } : null;
 /** Only of days and hours: that it is one customer's, or one colleague's, says something of the wait too. */
 const ofCauses = ({ causes, comes, ids }: CombinedCause): Seen | null => comes && !comes.again && causes.every(({ kind }) => kind === "when" || kind === "day") ? { ids, step: comes.step, twin: comes.twin, after: comes.after } : null;
 

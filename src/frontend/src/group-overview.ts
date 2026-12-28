@@ -439,12 +439,21 @@ export const sinceName = (row: OverviewRow): string => row.name.since ?? row.nam
 /** "Since Jun 2025 cases take 24 hours shorter: 30 hours on average, 2.2 days before. They spend 24 hours less between …"; null without a change. */
 export const changeSentence = (overview: GroupOverview, duration: (seconds: number) => string): ComparisonText[] | null => { const told = changeTold(overview, duration); return told && inFull(told); };
 
+/** How many times what half of the cases take at most the average is, where a few of them make it, and how little of its change that half may share. */
+const MADE_BY_FEW = 4, HARDLY_MOVED = 0.1;
+/** Round LM-C264: "calls take 7.2 hours longer: 11 hours on average" of calls of nine minutes, a third of whose callers ring again a day later: that half of them take as long as ever is what makes it readable. */
+export const fewMake = (mean: readonly [number, number], half: readonly [number, number]): boolean => half[1] > 0 && mean[1] >= MADE_BY_FEW * half[1] && Math.abs(half[1] - half[0]) <= HARDLY_MOVED * Math.abs(mean[1] - mean[0]);
+export const halfWords = (half: number, duration: (seconds: number) => string): string => ` Half of them still take ${duration(half)} or less; the average comes from those that take far longer.`;
+
 export function changeTold(overview: GroupOverview, duration: (seconds: number) => string): Told | null {
   const { change, rows } = overview;
   if (!change) return null;
   const gap = change.mean[1] - change.mean[0];
   const where = texts(reasonsText(change.reasons.map(({ time, gap: part }) => ({ ...timeOf(overview, time), gap: part })), overview.names, duration));
-  return { head: [{ b: `Since ${sinceName(rows[change.row])}` }, overview.far?.ended ? " cases that get to the end take " : " cases take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before.`], rest: where, why: where };
+  // Round LM-C264: the half of them that take no longer than that, where a few make the average (`fewMake`).
+  const halves = (own: readonly OverviewRow[]) => { const timed = own.filter(({ median }) => median > 0); return timed.length ? Math.max(...timed.map(({ median }) => median)) : NaN; };
+  const half = fewMake(change.mean, [halves(rows.slice(0, change.row)), halves(rows.slice(change.row))]) ? halfWords(halves(rows.slice(change.row)), duration) : "";
+  return { head: [{ b: `Since ${sinceName(rows[change.row])}` }, overview.far?.ended ? " cases that get to the end take " : " cases take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before.${half}`], rest: where, why: where };
 }
 
 /** The groups that stand out by how long their cases take, a sentence each; of periods, first when that changed; with a target, who keeps it. */

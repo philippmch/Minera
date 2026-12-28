@@ -18,6 +18,7 @@ import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import { stepOutcomeSlices } from "./step-outcomes";
 import type { ComparisonText } from "./compare";
+import { DID_NOT_COME } from "./not-come";
 import type { Trace } from "./types";
 
 /** Of the cases with a value (`label`: "Company “Norda Bank”"), and of the others, how many have `value` in the column `column`. */
@@ -42,11 +43,12 @@ const settled = ({ key, numeric }: AttributeBreakdown): boolean => Boolean(numer
  * Round LM-C263: a status that says how far a case has come ("Open" of those that stand where the others went on) says nothing of what came of
  * it, but its last words do: "Did not attend" stands at the appointment, too, and nothing more will come.
  */
-const NEVER_CAME = /(?<!\p{L})(?:(?:did|does|was|were|has|have)(?: not|n['’]?t) (?:attend|show|come|appear|arrive|turn|collect|pick|deliver|respond|answer|reach|sell|sold|met|accept|approve)\p{L}*|not (?:attended|collected|delivered|accepted|approved|sold|reached|admitted)|no[ -]?shows?|dna|nicht (?:erschienen|gekommen|abgeholt|angetreten)|non presente?|absente?|no (?:asistio|asistió|presentado)|non presentat[oa]|niet verschenen|nie (?:stawil|stawił)\p{L}*|expired|abgelaufen)(?!\p{L})/iu;
-const lastWord = (value: string): boolean => !NOT_DONE.test(value.trim()) && (saysOver(value) || WENT_WRONG.test(value) || NEVER_CAME.test(value) || isVerdict(value));
+const NEVER_CAME = /(?<!\p{L})(?:(?:did|does|was|were|has|have)(?: not|n['’]?t) (?:collect|pick|deliver|respond|answer|reach|sell|sold|met|accept|approve)\p{L}*|not (?:collected|delivered|accepted|approved|sold|reached|admitted)|nicht abgeholt|expired|abgelaufen)(?!\p{L})/iu;
+const neverCame = (value: string): boolean => DID_NOT_COME.test(value) || NEVER_CAME.test(value);
+const lastWord = (value: string): boolean => !NOT_DONE.test(value.trim()) && (saysOver(value) || WENT_WRONG.test(value) || neverCame(value) || isVerdict(value));
 
 /** Whether a value says that a case came to nothing ("Did not attend", "Rejected"), which is told sooner than another end. */
-export const cameToNothing = (value: string): boolean => WENT_WRONG.test(value) || NEVER_CAME.test(value);
+export const cameToNothing = (value: string): boolean => WENT_WRONG.test(value) || neverCame(value);
 
 const holdsOutcome = (entry: AttributeBreakdown, size: number): boolean => (entry.level === "case" || Boolean(entry.perCase)) && !entry.restates && !entry.dates && !entry.list && !entry.numeric
   && entry.distinct > 1 && entry.distinct <= MOST_VALUES && entry.cases >= GIVEN * size && (saysOutcome(entry.key) || verdicts(entry.values)) && !givesOpinion(entry.key, entry.cases, size) && !saysBilled(entry.key) && !A_PLACE.test(entry.key);

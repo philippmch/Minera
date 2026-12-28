@@ -23,6 +23,7 @@ import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
 import { statusDates } from "./csv-status-dates";
 import { DATE_WORD, isStageDate, nameWords, oneDateWord, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
+import { DID_NOT_COME } from "./not-come";
 import { rowHash, RowHashes } from "./row-hash";
 import { ownPart, tableJob, type Told } from "./table-jobs";
 import { eachPieceBy, fileJoinedBy, fileRewrittenBy, helped } from "./table-work";
@@ -79,6 +80,8 @@ export interface MilestoneColumns {
   calledOff?: CalledOff;
   /** Round LM-C263: the date a row was called off on, and the dates of what then never came (`neverCame`). */
   never?: NeverCame;
+  /** Round LM-C264: the status of rows whose dates are still to come, or of those who did not come (`onlyPlanned`). */
+  planned?: OnlyPlanned;
 }
 
 /** Round OY: a yes-or-no column of what was called off ("CANCELLED"), and the planned time (with a time of day alone, the column of its day) it stands at. */
@@ -119,6 +122,44 @@ function neverCame(names: readonly string[], rows: readonly string[][], dates: r
   }).map(({ name }) => name);
   return ahead.length ? { never: { off: off.name, dates: ahead } } : {};
 }
+
+/** Round LM-C264: a status column, the values whose rows have these dates still ahead of them, and whether some say that nobody came. */
+export interface OnlyPlanned { status: string; ahead: { value: string; dates: string[] }[]; missed: string[]; dates: string[] }
+/** Sampled rows with a status, at least, the part of them whose date must lie after all that was recorded, and the part of the other rows whose date must not. */
+const AHEAD_ROWS = 3, AHEAD = 0.9, MOST_BEHIND = 0.5, MOST_STATUSES = 15;
+/**
+ * Round LM-C264: a list of bookings has the guests still to come ("Reserved") with their arrival and departure, and those who never came
+ * ("No-show") with theirs: the log ran a year past the day it was exported, the stays yet to come were its latest and longest cases, and no
+ * guest had stayed away. A date is still to come where a status goes with dates later than anything the table had recorded by then. Who did
+ * not come has a step called so, at the time they were expected.
+ */
+function onlyPlanned(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[], dayFirst: boolean): { planned?: OnlyPlanned } {
+  const steps = dates.filter((date) => date.step && !date.notes && !date.day && date.status === undefined), agreed = steps.filter((date) => AGREED.test(nameWords(date.name).map(plain).join(" ")));
+  if (!agreed.length || agreed.length === steps.length) return {};
+  const timesOf = ({ name }: MilestoneDate) => { const at = names.indexOf(name); return rows.map((row) => changeTime((row[at] ?? "").trim(), dayFirst)); };
+  const recorded = steps.filter((date) => !agreed.includes(date)).reduce((last, date) => timesOf(date).reduce((a, b) => b > a ? b : a, last), Number.NEGATIVE_INFINITY);
+  const later = agreed.map((date) => ({ name: date.name, times: timesOf(date) }));
+  for (const [at, status] of names.entries()) {
+    if (dates.some(({ name }) => name === status) || !STATUS_OF_ROW.test(plain(status.trim()))) continue;
+    const said = rows.map((row) => (row[at] ?? "").trim()), values = [...new Set(said)].filter(Boolean);
+    if (values.length < 2 || values.length > MOST_STATUSES) continue;
+    const missed = values.filter((value) => DID_NOT_COME.test(value));
+    const aheadOf = (least: number) => values.filter((value) => !missed.includes(value) && !OVER.test(plain(value))).flatMap((value) => {
+      const come = later.filter(({ times }) => {
+        const count = (own: boolean, after: boolean) => times.reduce((sum, time, row) => sum + Number(Number.isFinite(time) && (said[row] === value) === own && time > recorded === after), 0);
+        const own = count(true, true), others = count(false, false);
+        return own >= least && own >= AHEAD * (own + count(true, false)) && others >= AHEAD_ROWS && others >= MOST_BEHIND * (others + count(false, true) + own);
+      }).map(({ name }) => name);
+      return come.length ? [{ value, dates: come }] : [];
+    });
+    // Once some are to come, one row is enough for those that are there ("In house"), whose departure is.
+    const ahead = aheadOf(AHEAD_ROWS).length ? aheadOf(1) : [];
+    if (missed.length || ahead.length) return { planned: { status, ahead, missed, dates: agreed.map(({ name }) => name) } };
+  }
+  return {};
+}
+/** A column that says how a row stands: "Status", "Booking status", "Attendance", "Outcome". */
+const STATUS_OF_ROW = /(?<![a-z])(?:status|state|zustand|statut|estado|stato|stan|attendance|attended|outcome|result|ergebnis|resultat|resultado|esito|uitkomst|wynik)(?![a-z])/;
 
 /** Round LM-C216: "NA" where a trip that was cancelled never ended: no date, as an empty cell is none. */
 const NO_VALUE = /^(?:n\/?a|null|none|nan|nat|nil)$/i;
@@ -607,7 +648,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   if (repeating && !eachRowAStay(rows, ids, dates)) {
     // Round LM-C226: a customer's orders stand together, too, each with days of its own: of "Customer Id" and "Order Id" the order.
     const of = common >= 2 ? comeInRuns.find((id) => (id === repeating || caseNamed(id.name)) && oneDateEach(names, rows, id.name, dates)) : undefined;
-    return of ? { caseColumn: of.name, dates, dayFirst, lines: true, ...filler, ...neverCame(names, rows, dates, dayFirst) } : null;
+    return of ? { caseColumn: of.name, dates, dayFirst, lines: true, ...filler, ...neverCame(names, rows, dates, dayFirst), ...onlyPlanned(names, rows, dates, dayFirst) } : null;
   }
   // The case column named as such ("Case ID", "Order ID") must not repeat: an event log sorted by time has an event's
   // own id beside its case's.
@@ -620,7 +661,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const begins = unique.find((id) => id.name === names[0] && !/^(?:row|sys|record|line)?[ _]?(?:id|key|no|nr|uuid|guid)$/i.test(id.name.trim()) && !whoseCase(id.name));
   const caseColumn = (begins ?? unique.find((id) => id.name === named) ?? unique.find((id) => !whoseCase(id.name)) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates, dayFirst) ?? titleAgain(names, rows, dates, dayFirst) : undefined);
   if (!caseColumn) return null;
-  return { caseColumn, dates, dayFirst, ...filler, ...calledOff(names, rows, dates), ...neverCame(names, rows, dates, dayFirst) };
+  return { caseColumn, dates, dayFirst, ...filler, ...calledOff(names, rows, dates), ...neverCame(names, rows, dates, dayFirst), ...onlyPlanned(names, rows, dates, dayFirst) };
 }
 
 const STATUS_COLUMN = /(^|[^a-z])(status|state|zustand|statut|estado|stato)$/;
@@ -974,6 +1015,8 @@ export interface MilestonePlan {
   calledOff?: CalledOff & { name: string };
   /** Round LM-C263: what never came of a row that was called off. */
   never?: NeverCame;
+  /** Round LM-C264: what is still to come of a row, or never came, by its status. */
+  planned?: OnlyPlanned;
 }
 
 /** A column name the table does not have yet, from the candidates. */
@@ -997,6 +1040,13 @@ const offStep = ({ calledOff: off }: MilestoneColumns, steps: readonly string[])
 const neverOf = ({ never }: MilestoneColumns, steps: readonly string[]): NeverCame | null => {
   const dates = never && steps.includes(never.off) ? never.dates.filter((name) => steps.includes(name)) : [];
   return dates.length ? { off: never!.off, dates } : null;
+};
+/** Round LM-C264: the picked steps that are still to come, or never came, of rows with some status. */
+const plannedOf = ({ planned }: MilestoneColumns, steps: readonly string[]): OnlyPlanned | null => {
+  if (!planned) return null;
+  const picked = (names: readonly string[]) => names.filter((name) => steps.includes(name)), dates = picked(planned.dates);
+  const ahead = planned.ahead.map((item) => ({ value: item.value, dates: picked(item.dates) })).filter((item) => item.dates.length);
+  return dates.length && (ahead.length || planned.missed.length) ? { ...planned, dates, ahead } : null;
 };
 const dayOfStep = (columns: MilestoneColumns, step: string) => columns.dates.find((date) => date.name === step)?.day ?? null;
 
@@ -1025,6 +1075,7 @@ export function milestonePlan(names: readonly string[], columns: MilestoneColumn
     ...(columns.dates.some((date) => date.far && ordered.includes(date.name)) ? { far: ordered.filter((step) => columns.dates.some((date) => date.far && date.name === step)) } : {}),
     ...(offStep(columns, ordered) ? { calledOff: offStep(columns, ordered)! } : {}),
     ...(neverOf(columns, ordered) ? { never: neverOf(columns, ordered)! } : {}),
+    ...(plannedOf(columns, ordered) ? { planned: plannedOf(columns, ordered)! } : {}),
     ...(columns.caseDay && caseColumn === columns.caseColumn ? { caseDay: columns.caseDay, caseName: freeName([...names, stepName, timeName], ["Case", "Case ID"]) } : {}) };
 }
 
@@ -1180,6 +1231,10 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const dateIn = (value: string | undefined, column: number) => { const text = (value ?? "").trim(); return NO_VALUE.test(text) || text && !farAt.has(column) && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? (/^1\d{12}$/.test(text) ? anyUnixTimeText(text) ?? text : text); };
   const off = plan.calledOff, [flagAt, offAt, offDayAt] = [off?.flag, off?.at, off?.day].map((name) => name === undefined ? -1 : header.indexOf(name));
   const never = plan.never ? { at: header.indexOf(plan.never.off), order: plan.steps.indexOf(plan.never.off), orders: new Set(plan.never.dates.map((name) => plan.steps.indexOf(name))) } : null;
+  const planned = plan.planned, standsAt = planned ? header.indexOf(planned.status) : -1, ordersOf = (dates: readonly string[]) => new Set(dates.map((name) => plan.steps.indexOf(name)));
+  const agreed = ordersOf(planned?.dates ?? []), aheadOf = new Map(planned?.ahead.map(({ value, dates }) => [value, ordersOf(dates)])), missedBy = new Map<string, boolean>();
+  /** Whether a status says that nobody came: there are few of them, on many rows. */
+  const missed = (status: string): boolean => { let is = missedBy.get(status); if (is === undefined) { is = !!planned?.missed.length && DID_NOT_COME.test(status); if (missedBy.size < 1000) missedBy.set(status, is); } return is; };
   /** When a row that was called off had been planned for, "" for any other. */
   const plannedFor = (values: readonly string[]): string => {
     if (flagAt < 0 || offAt < 0 || !IS_SO.test((values[flagAt] ?? "").trim())) return "";
@@ -1193,7 +1248,8 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
       names: named.map((name) => cell(name, delimiter)), statusOf, statusAt, dateIn });
   for (let index = 1; index < records.length; index += 1) {
     const plainRow = plainLines?.(records[index]);
-    if (plainRow && !(never && plainRow.cell(never.at).trim())) {
+    const stands = plainRow && standsAt >= 0 ? plainRow.cell(standsAt).trim() : "";
+    if (plainRow && !(never && plainRow.cell(never.at).trim()) && !(stands && (aheadOf.has(stands) || missed(stands)))) {
       const id = caseAt < 0 ? "" : plainRow.cell(caseAt).trim();
       plainRow.write(lines, places !== undefined || single?.has(id) === true ? null : (order, text, start) => {
         const key = `${id}\u0000${order}\u0000${text}${start ? `\u0000${start}` : ""}`;
@@ -1244,7 +1300,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
         values[column] = days ? laterTime(written, days * 86_400, plan.dayFirst) : written;
       });
     }
-    let filled = stepAt.flatMap((column, order): Array<{ order: number; text: string; note?: DatedNote; start?: string }> => {
+    let filled = stepAt.flatMap((column, order): Array<{ order: number; text: string; note?: DatedNote; start?: string; called?: string }> => {
       if (startOrders.has(order) || statusAt.has(order) && statusOf.get(order)!(values[statusAt.get(order)!] ?? "") === null) return [];
       const text = dateIn(values[column], column);
       const begun = startOf.get(order);
@@ -1265,10 +1321,20 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
       // A step with its start and end is one that began before it, or none.
       if (Number.isFinite(since)) filled = filled.filter(({ order, text, start }) => !never.orders.has(order) || !(changeTime(start ?? text, plan.dayFirst) > since));
     }
-    const planned = filled.length ? "" : plannedFor(values);
-    if (planned) {
-      const key = `${id}\u0000off\u0000${planned}`;
-      if (!seen.has(key)) { seen.add(key); lines.push(`${rest}${kept.length ? delimiter : ""}${[off!.name, planned, ...(plan.startName ? [""] : []), ...(byAt ? [(values[otherAt] ?? "").trim()] : []), ...(plan.textName ? [""] : [])].map((value) => cell(value, delimiter)).join(delimiter)}`); }
+    if (standsAt >= 0) {
+      const status = (values[standsAt] ?? "").trim(), ahead = aheadOf.get(status);
+      if (ahead) {
+        // Of a stay with its start and end in one step, that has begun but not ended, the start is left.
+        filled = filled.flatMap((item) => !ahead.has(item.order) ? [item] : item.start && !ahead.has(plan.steps.indexOf(plan.pairs!.find((pair) => pair.end === plan.steps[item.order])!.start)) ? [{ order: item.order, text: item.start }] : []);
+      } else if (missed(status)) {
+        const first = filled.filter(({ order }) => agreed.has(order)).map((item) => ({ item, time: changeTime(item.start ?? item.text, plan.dayFirst) })).sort((a, b) => a.time - b.time)[0]?.item;
+        filled = filled.flatMap((item) => item === first ? [{ order: item.order, text: item.start ?? item.text, called: status }] : agreed.has(item.order) ? [] : [item]);
+      }
+    }
+    const expected = filled.length ? "" : plannedFor(values);
+    if (expected) {
+      const key = `${id}\u0000off\u0000${expected}`;
+      if (!seen.has(key)) { seen.add(key); lines.push(`${rest}${kept.length ? delimiter : ""}${[off!.name, expected, ...(plan.startName ? [""] : []), ...(byAt ? [(values[otherAt] ?? "").trim()] : []), ...(plan.textName ? [""] : [])].map((value) => cell(value, delimiter)).join(delimiter)}`); }
       continue;
     }
     if (!filled.length) { if (values.some((value) => value.trim())) counted.undated = (counted.undated ?? 0) + 1; continue; }
@@ -1297,7 +1363,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
       // Round LM-C60: who did the step, from its own column ("opened_by"); a step without one, the resource picked.
       const from = byAt ? byAt[item.order] : -1;
       const who = !byAt ? null : from >= 0 && from === stepAt[item.order] ? item.note?.who ?? "" : (values[from >= 0 ? from : otherAt] ?? "").trim();
-      lines.push(`${rest}${kept.length ? delimiter : ""}${statusAt.has(item.order) ? statusOf.get(item.order)!(values[statusAt.get(item.order)!] ?? "") : cell(item.note?.text && said.has(item.order) ? item.note.text : named[item.order], delimiter)}${delimiter}${cell(item.text, delimiter)}${plan.startName ? `${delimiter}${cell(item.start ?? "", delimiter)}` : ""}${who === null ? "" : `${delimiter}${cell(who, delimiter)}`}${plan.textName ? `${delimiter}${cell(item.note?.text ?? "", delimiter)}` : ""}`);
+      lines.push(`${rest}${kept.length ? delimiter : ""}${statusAt.has(item.order) ? statusOf.get(item.order)!(values[statusAt.get(item.order)!] ?? "") : cell(item.called ?? (item.note?.text && said.has(item.order) ? item.note.text : named[item.order]), delimiter)}${delimiter}${cell(item.text, delimiter)}${plan.startName ? `${delimiter}${cell(item.start ?? "", delimiter)}` : ""}${who === null ? "" : `${delimiter}${cell(who, delimiter)}`}${plan.textName ? `${delimiter}${cell(item.note?.text ?? "", delimiter)}` : ""}`);
     }
   }
   return lines.join("\n") + "\n";
@@ -1425,7 +1491,9 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   const dayOnly = steps.filter((step) => dateOf(step)?.days), placed = dayOnly.length > 0 && dayOnly.length < steps.length ? ` ${quoted(dayOnly)} ${dayOnly.length === 1 ? "holds a day" : "hold days"} without a time: on a day with other steps ${dayOnly.length === 1 ? "it stands" : "they stand"} beside them.` : "";
   const off = offStep(columns, steps), offText = off ? ` A row with none of them whose “${off.flag}” says so is the step “${off.name}”, at “${off.at}”.` : "";
   const never = neverOf(columns, steps), neverText = never ? ` ${quoted(never.dates)} after “${never.off}” ${never.dates.length === 1 ? "never came, and is" : "never came, and are"} no step.` : "";
-  const notesText = pairText + fillerText + dayText + placed + offText + neverText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
+  const planned = plannedOf(columns, steps), aheadText = planned?.ahead.map((item) => ` ${quoted(item.dates)} of rows with ${planned.status} “${item.value}” ${item.dates.length === 1 ? "is still to come, and is" : "are still to come, and are"} no step.`).join("") ?? "";
+  const missedText = planned?.missed.length ? ` Rows with ${planned.status} ${planned.missed.map((value) => `“${value}”`).join(" or ")} have the step ${planned.missed.length === 1 ? `“${planned.missed[0]}”` : "of that name"} at the time they were expected, instead of ${quoted(planned.dates)}.` : "";
+  const notesText = pairText + fillerText + dayText + placed + offText + neverText + aheadText + missedText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
     + (saying.length ? ` Each line of ${quoted(saying)} is a step of its own, on the day it starts with and called by what it says.` : "")
     + (worked.length ? ` Each entry of ${quoted(worked)} is a step of its own, from its start for the time logged.` : "");
   const byText = notesText + (own.length ? ` Each step's resource from its own column: ${own.join(", ")}${others && resource ? `; the other${others === 1 ? "" : "s"} by “${resource}”` : ""}.` : "");

@@ -37,7 +37,7 @@ import type { RepeatsOf } from "./repeats-by-kind";
 import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeCasesWords, causeParts, causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { lateCasesWords, lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
-import { skippedStepSentence, type SkippedStep } from "./skipped-steps";
+import { extraStepCases, skippedStepSentence, type SkippedStep } from "./skipped-steps";
 import { cameOutSentence, cameToNothing, saidOutcomeSentence, withoutNextOfCases, type CameOut, type SaidOutcome } from "./said-outcomes";
 import { ownDaysWords, slowHandsLines, slowOnlyThen, overlap, weekCasesWords, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, rarelyApart, whereWords, type OutcomeStandOut } from "./outcomes";
@@ -760,9 +760,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (slightly) tellOutcome(slightly, "slight");
   const afterOthers: OutcomeStandOut[] = [];
   // Round LM-C262: that failed payments by card end with a cancellation left out that students cancel after a new price, and that payments by direct debit fail: what parts after a step none of those told part after.
-  if (outcomesTold.some(({ after }) => after)) for (const item of telling) {
+  // Round LM-C264: nor that a quarter of one contractor's repairs are opened again, 4% of the others: below whose claims are looked into and which lack a photo.
+  const parts = outcomesTold.some(({ after }) => after);
+  for (const item of telling) {
     const told = [...outcomesTold, ...afterOthers, ...(slightly ? [slightly] : [])], { held, cases, othersHeld, others } = outcomeCounts(item);
-    if (!item.after || known(item) || onlyTheirs(item) || gap(item) < FURTHER_GAP || held / cases < HALF_AS_MANY * othersHeld / others || told.some(({ after, label }) => label === item.label || after?.step === item.after!.step)) continue;
+    if (known(item) || onlyTheirs(item) || !(timesAsOften(item) && !outcomesTold.some(({ step, twin }) => step === item.step || twin === item.step)) && !(parts && item.after && gap(item) >= FURTHER_GAP && held / cases >= HALF_AS_MANY * othersHeld / others) || told.some(({ after, label }) => label === item.label || item.after && after?.step === item.after.step)) continue;
     afterOthers.push(item);
     if (afterOthers.length === 2) break;
   }
@@ -785,19 +787,20 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     tell({ view: "log", kind: apart >= FAR_APART ? "plain" : often ? "longer" : "here" }, saidOutcomeSentence(item));
   }
   tellPairs(pairs.filter(laidOut));
-  // Round LM-C138: and whose cases take two steps the other way round.
-  // Round LM-C192: that half of the orders for services have their invoice before the goods receipt, and none of the others, was not among the log's first lines.
-  // Round LM-C250: not again where it is said since when they do.
-  if (turned && !newly.some((line) => line.includes(turned.label) && line.includes(`“${activityNames[turned.step]}” before “${activityNames[turned.before!]}”`))) { const [share, others] = outcomeShares(turned, true); tell({ view: "rules", ...(gap(turned) >= FAR_APART ? { kind: "plain" } as const : {}) }, [`${share} of the cases with `, { b: turned.label }, `${outcomeAmong(turned, activityNames)} ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); of(casesWithValue(turned, total)); }
   // Round LM-C249: that 30% of the repairs closed without a test run are opened again, 5% of the others.
   if (skipped) { tell({ view: "rules", kind: "plain" }, skippedStepSentence(skipped, activityNames)); of(casesAt(skipped.ids, `cases without “${activityNames[skipped.step]}”${skipped.branch ? "" : ` before “${activityNames[skipped.to]}”`}`, total)); }
+  // Round LM-C138: and whose cases take two steps the other way round.
+  // Round LM-C192: that half of the orders for services have their invoice before the goods receipt, and none of the others, was not among the log's first lines.
+  // Round LM-C264: but after what comes of leaving a step out: that some pay before they are confirmed is how they book, that others never pay loses the hotel their stay.
+  // Round LM-C250: not again where it is said since when they do.
+  if (turned && !newly.some((line) => line.includes(turned.label) && line.includes(`“${activityNames[turned.step]}” before “${activityNames[turned.before!]}”`))) { const [share, others] = outcomeShares(turned, true); tell({ view: "rules", ...(gap(turned) >= FAR_APART ? { kind: "plain" } as const : {}) }, [`${share} of the cases with `, { b: turned.label }, `${outcomeAmong(turned, activityNames)} ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); of(casesWithValue(turned, total)); }
   // Round LM-C161: what is collected on a Friday comes late: said already with whose it is.
   const late = f.lateOutcomes?.find(({ then: comes, value: said }) => said || !combined.some(({ causes, comes: own }) => own && !own.again && [own.step, own.twin].includes(comes) && causes.some(({ kind }) => kind === "day")));
   if (late) { // Round LM-C261: "14%, otherwise 8%" took the last line there was from what is reported in the evening waiting 15 hours, 2.5 at other times.
     const slight = Math.abs(late.late.held / late.late.cases - late.soon.held / late.soon.cases) < 0.1; tell({ view: "timing", part: "What long waits lead to", ...(slight ? { kind: "slight" } as const : {}) }, lateOutcomeSentence(late, activityNames)); of(casesAt(late.ids, lateCasesWords(late, activityNames), total)); }
   // Round LM-C263: that 30% of the callers put through call again, 6% of the others; not beside a long wait that leads to the same.
   const extra = f.skippedSteps?.find((item) => item.extra && ![late?.then, skipped?.then].includes(item.then));
-  if (extra) { tell({ view: "rules", kind: "longer" }, skippedStepSentence(extra, activityNames)); of(casesAt(extra.ids, `cases with “${activityNames[extra.step]}” before “${activityNames[extra.to]}”`, total)); }
+  if (extra) { tell({ view: "rules", kind: "longer" }, skippedStepSentence(extra, activityNames)); of(casesAt(extra.ids, extraStepCases(extra, activityNames), total)); }
   // Round LM-C171: what comes of a step done at a weekend is said already where it is that of one kind of cases, or of the Friday's afternoons.
   // Round LM-C179: nor that 17% of the visits that start between 17:00 and 23:00 are left without being seen, after "42% of those with Triage “Green” and “Triage” between 17:00 and 23:00".
   const sameWindow = (one: WeekFinding["window"], other: WeekFinding["window"]) => one.from === other.from && one.length === other.length;
@@ -810,9 +813,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const otherSideOfWhen = (item: WeekFinding) => item.kind === "step" && combined.some(({ causes, comes }) => comes !== undefined && !comes.again && !comes.after && comes.step !== item.step && causes.length === 2
     && causes.some((cause) => cause.kind === "when" && cause.step === (item.at ?? null) && cause.window.unit === item.window.unit && overlap(cause.window, item.window) === 0)
     && comes.held * comes.others > comes.othersHeld * comes.cases && item.held[0] * item.cases[1] > item.held[1] * item.cases[0] && comesInstead(data, comes.step, item.step));
-  const moment = f.weekTimes?.find((item) => item !== when && item.kind === "step" && item.at !== undefined && Math.abs(item.held[0] / item.cases[0] - item.held[1] / item.cases[1]) >= 0.1 && !saidOfWhen(item) && !otherSideOfWhen(item));
+  const moment = f.weekTimes?.find((item) => item !== when && item.kind === "step" && (item.at ?? item.instead) !== undefined && Math.abs(item.held[0] / item.cases[0] - item.held[1] / item.cases[1]) >= 0.1 && !saidOfWhen(item) && !otherSideOfWhen(item));
   // Round LM-C263: that 33% of the repairs done at night fail again, 13% of the others, stood below how often a step is done again.
-  const oftenThen = (item: WeekFinding) => item.kind === "step" && item.at !== undefined && item.held[0] / item.cases[0] >= Math.max(OFTEN_THEN.times * item.held[1] / item.cases[1], OFTEN_THEN.apart + item.held[1] / item.cases[1]);
+  const oftenThen = (item: WeekFinding) => item.kind === "step" && (item.at ?? item.instead) !== undefined && item.held[0] / item.cases[0] >= Math.max(OFTEN_THEN.times * item.held[1] / item.cases[1], OFTEN_THEN.apart + item.held[1] / item.cases[1]);
   if (moment) { tell({ view: "timing", part: WEEK_PART, ...(oftenThen(moment) ? { kind: "longer" } as const : {}) }, weekSentence(moment, activityNames, duration)); ofWeek(moment); }
   // Round LM-C176: that a laboratory's longest wait is that for the validation after 18:00, 2.8 hours instead of 37 minutes, was only in the report.
   const longestThen = when?.kind === "wait" && !when.where && !when.sent && wait !== undefined && activityNames[when.from] === wait.from && activityNames[when.to] === wait.to && when.median[0] >= FAR_LONGER * when.median[1];
