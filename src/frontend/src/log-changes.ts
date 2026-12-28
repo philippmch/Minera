@@ -5,6 +5,7 @@ import { givenWith } from "./given-late";
 import { areUsualColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { handsText, withHandsSlices, type NewHands } from "./change-hands";
 import { withHoursSlices } from "./change-hours";
+import { changeBesidesSlices, sparedWords, type ChangeBesides } from "./change-besides";
 import { tellsHowFarSlices } from "./as-soon";
 import { saysOutcome } from "./case-columns";
 import { busySpellCases, busySpellSlices, busySpellTold, type BusySpell } from "./busy-spells";
@@ -53,6 +54,8 @@ export interface LogChanges { parts: readonly PartChange[]; steps: readonly Shar
   passed?: readonly ShareSpell[];
   /** Round LM-C129: the part of the log that all of it lies in: the other cases take as long as before. */
   only?: PartChange;
+  /** Round LM-C249: a part without which nothing beyond chance is left of the whole change, or the values it spares. */
+  besides?: ChangeBesides;
   /** Round LM-C115: since when more or fewer cases go through without staff (system-work.ts). */
   alone?: ShareChange;
   /** Round LM-C115: two steps that changed places. */
@@ -188,6 +191,10 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   const months = /^cases started in (?:Q\d )?\d{4}$/.test(when.periods[0].name.words) ? yield* casePeriodSlices(cases.table, clock, measure, cases.later, true) : null;
   yield* findSpells(found, cases, columns, columns.filter((part) => !ofAmount(part)), months ?? when, clock, measure, cutAtStart, periods, leavers);
   if (only) found.only = only;
+  else if (periods?.change && !found.whole[0]?.gone) {
+    const besides = yield* changeBesidesSlices(periods, held, columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), ended);
+    if (besides.beyond || besides.spared) found.besides = besides;
+  }
   // Which system does the step now is said of all cases already.
   return withSpared(found.alone?.systems && found.alone.systems.step === found.wholeHands?.step ? { ...found, alone: { ...found.alone, systems: undefined } } : found);
 }
@@ -369,7 +376,9 @@ export function wholeChangeTold(periods: GroupOverview | null | undefined, chang
   if (without) return { head: [`Since ${sinceName(periods!.rows[change.row])} `, { b: `${without[0]} cases` }, ` ${without[1]}, so cases take ${duration(change.mean[0] - change.mean[1])} less: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before.`], rest: texts(hands), why: texts(hands) };
   const wait = line && !from && changes ? mainWait(periods, changes) : undefined;
   if (wait) return { ...line!, rest: [...line!.rest, " Most of that comes from ", { b: wait.group!.name.words }, ".", ...texts(hands)] };
-  return line && { ...line, rest: [...line.rest, ...texts(from, hands)], why: from ? [from] : line.why.length ? line.why : texts(hands) };
+  const beyond = line && changes && !from && !mainPart(periods, changes) ? changes.besides?.beyond : undefined, spared = line && changes?.besides?.spared ? sparedWords(changes.besides.spared, duration) : [];
+  if (beyond) return { ...line!, rest: [...line!.rest, " Without the ", { b: beyond.group.name.words }, ", what is left of that is no more than chance.", ...texts(hands)] };
+  return line && { ...line, rest: [...line.rest, ...texts(from, hands), ...spared], why: [...from ? [from] : line.why.length ? line.why : texts(hands), ...spared] };
 }
 
 /** A line of what changed in short, and whether it is told before what cases do otherwise (as `passedSpells` and `passedShares` are). */
@@ -404,7 +413,8 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   } else if (!changes.only) {
     const whole = wholeChangeTold(periods, changes, names, duration, sharesOf(null, ({ periods: own }) => own.findIndex(({ name }) => name === start)));
     const more = main && main.mean[1] > main.mean[0];
-    tell(true, whole && main ? { ...whole, why: [" Most of that comes from ", { b: main.group.name.words }, `, which take ${duration(Math.abs(main.mean[1] - main.mean[0]))} ${more ? "longer" : "less"}.`, ...partTold(main).why] } : whole);
+    // Round LM-C249: that a few cases move the average of all is said of these cases.
+    if (main || changes.whole.length || !changes.besides?.beyond) tell(true, whole && main ? { ...whole, why: [" Most of that comes from ", { b: main.group.name.words }, `, which take ${duration(Math.abs(main.mean[1] - main.mean[0]))} ${more ? "longer" : "less"}.`, ...partTold(main).why] } : whole);
   }
   for (const share of limitMoves(changes)) tell(true, shareChangeTold(share, names, duration));
   // Round LM-C140: a review now stands before every denial, and those with one take longer: that denied cases do is the same change.

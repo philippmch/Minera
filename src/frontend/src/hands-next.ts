@@ -38,7 +38,7 @@ import { Counts } from "./step-counts";
 import { itemStepSlices } from "./step-items";
 
 /** Whose `step` is followed by `then` more often than the others' (`less`: less often), the most often first: how many of the times they did it. */
-export interface HandsNext { less?: true; /** Round LM-C142: not right after it, but at some time later in the case. */ later?: true; /** Round LM-C179: `then` is what these people do themselves when they take a case on after `step`, instead of something else. */ own?: true; step: number; then: number; people: readonly { name: string; times: number; of: number }[]; others: { times: number; of: number }; }
+export interface HandsNext { less?: true; /** Round LM-C142: not right after it, but at some time later in the case. */ later?: true; /** Round LM-C179: `then` is what these people do themselves when they take a case on after `step`, instead of something else. */ own?: true; /** Round LM-C249: the step the others do in between, which is left out where `then` comes right away. */ skips?: number; step: number; then: number; people: readonly { name: string; times: number; of: number }[]; others: { times: number; of: number }; }
 
 const MOST_STEPS = 100, MOST_PEOPLE = 400, FEWEST = 20;
 /** Findings at most, and people named for each. */
@@ -61,6 +61,8 @@ const LATER_TOLD = 2;
 const OWN_TOLD = 2, DECIDES = 3, STILL_COMES = 0.5;
 /** Round LM-C180: how much of what someone does must be beginning cases, and of these named after them in a column, for them to be the channel it came by. */
 const ONLY = 0.95;
+/** Round LM-C249: of the cases that go on from a step in between, how many go on to the next one for it to stand between the two. */
+const LEADS_ON = 0.6;
 /** Values of a column that are kinds of cases. */
 const MOST_KINDS = 60;
 
@@ -137,7 +139,7 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   // Round LM-C203: of two ways as far apart the one the others seldom take: that the parts Boehm paints are painted again, not that they are put together less often.
   const rather = (item: HandsNext, other: HandsNext) => Math.abs(apartBy(item) - apartBy(other)) <= AS_FAR * apartBy(other) && Math.min(usualOf(item), usualOf(other)) <= SELDOM ? usualOf(item) < usualOf(other) : apartBy(item) > apartBy(other);
   for (const item of told) if (item.weight >= 0.5 * most.get(item.step)! && (!widest.has(item.step) || rather(item, widest.get(item.step)!))) widest.set(item.step, item);
-  const nextTold = [...widest.values()].sort((a, b) => b.weight - a.weight).slice(0, TOLD).map(({ weight: _, ...item }): HandsNext => item);
+  const nextTold = [...widest.values()].sort((a, b) => b.weight - a.weight).slice(0, TOLD).map(({ weight: _, ...item }): HandsNext => { const skips = item.less ? undefined : leftOut(item.step, item.then); return skips === undefined ? item : { ...item, skips }; });
   return yield* ownSlices(yield* laterSlices(nextTold));
 
   /** Round LM-C180: those (with the step) who only ever begin cases, and whose cases a column names after them: the channel or the shop these come from. */
@@ -296,6 +298,21 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
       out.push({ ...(apart < 0 ? { less: true as const } : {}), later: true, step: doer % width, then, people: [{ name: people!.names[Math.floor(doer / width)], times, of: count }], others });
     }
     return [...kept, ...out];
+  }
+
+  /**
+   * Round LM-C249: "After “Repair done” by Brandt “Order closed” comes next more often" is that the test run between the two is
+   * left out. That is a step most cases go on to instead, that leads to `then` itself, and that those who go there right away hardly come to.
+   */
+  function leftOut(step: number, then: number): number | undefined {
+    const from = (one: number) => after.subarray(one * width, (one + 1) * width), usual = from(step).reduce((best, count, other) => count > after[step * width + best] ? other : best, 0), onward = from(usual).reduce((sum, count) => sum + count, 0);
+    if (usual === then || usual === step || after[usual * width + then] < LEADS_ON * onward) return undefined;
+    let straight = 0, still = 0;
+    for (let index = 0; index < ids.length; index++) for (let at = offsets[index]; at + 1 < offsets[index + 1]; at++) if (steps[at] === step) {
+      if (steps[at + 1] === then) { straight++; if (steps.subarray(offsets[index], offsets[index + 1]).includes(usual)) still++; }
+      break;
+    }
+    return still <= STILL_COMES * straight ? usual : undefined;
   }
 
   /** Whether the cases that go from `step` right on to `then` mostly come to `step` once more ("Resolved", "Reopened", "Resolved"). */
@@ -457,7 +474,7 @@ const wide = (share: number, others: number) => share - others >= 0.05 && share 
 const listed = (parts: readonly ComparisonText[][]): ComparisonText[] => parts.flatMap((part, at) => at ? [at === parts.length - 1 ? " and " : ", ", ...part] : part);
 
 /** "After “Repair” by Marek (28% of the times), “Failed again” comes next more often than after the others (6%)."; "After “Create requisition” K. Brandt does “Send back” in 34% of the cases, the others who decide there in 9%." */
-export function handsNextSentence({ less, later, own, step, then, people, others }: HandsNext, resources: readonly string[], names: readonly string[]): ComparisonText[] {
+export function handsNextSentence({ less, later, own, skips, step, then, people, others }: HandsNext, resources: readonly string[], names: readonly string[]): ComparisonText[] {
   const shown = people.slice(0, NAMED), more = people.length - shown.length, spelled = (name: string) => resources.find((resource) => resource.trim().toLowerCase() === name) ?? name;
   const again = step === then, often = `${less ? "less" : "more"} often`, the = `the others (${shareText(others.times, others.of)}).`;
   const doers = listed([
@@ -465,6 +482,7 @@ export function handsNextSentence({ less, later, own, step, then, people, others
     ...(more ? [[`${more} more`]] : []),
   ]);
   if (own) return [`After “${names[step]}” `, { b: spelled(people[0].name) }, " does ", { b: `“${names[then]}”` }, ` in ${shareText(people[0].times, people[0].of)} of the cases, the others who decide there in ${shareText(others.times, others.of)}.`];
+  if (skips !== undefined) return ["", { b: `“${names[skips]}” is left out` }, ` more often after “${names[step]}” by `, ...doers, ` than after ${the}`];
   // Round LM-C175: "After “Test drive” “Rework” comes next more often where it is done by Wolff" left open what of the two is done by Wolff.
   return again ? [`“${names[step]}” `, { b: later ? "is done again later" : "is done again right away" }, ` ${often} after `, ...doers, ` than after ${the}`]
     : [`After “${names[step]}” by `, ...doers, `, `, { b: `“${names[then]}” comes ${later ? "later" : "next"}` }, ` ${often} than after ${the}`];

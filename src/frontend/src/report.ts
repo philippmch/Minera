@@ -31,6 +31,7 @@ import { queueMostWords, queueSentence, type QueueFinding } from "./queue-waits"
 import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
+import { skippedStepSentence, type SkippedStep } from "./skipped-steps";
 import { cameOutSentence, saidOutcomeSentence, type CameOut, type SaidOutcome } from "./said-outcomes";
 import { slowHandsLines, slowOnlyThen, overlap, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, whereWords, type OutcomeStandOut } from "./outcomes";
@@ -157,6 +158,8 @@ export interface ReportFindings {
   /** Round LM-C161: what goes with a missing value, and with two things only together. */
   combined?: readonly CombinedCause[];
   lateOutcomes?: readonly LateOutcome[];
+  /** Round LM-C249: what comes of the cases that leave a step out. */
+  skippedSteps?: readonly SkippedStep[];
   /** Round LM-C127: at which hours, on which weekdays or in which days of the month cases wait longer or go another way. */
   weekTimes?: readonly WeekFinding[];
   /** Round LM-C157: the steps that keep cases waiting because many wait for them at once. */
@@ -482,7 +485,10 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C176: that 40% of the flexible bookings from Booking.com end with "Cancelled" is told below, beside those with either alone.
   const samePair = ({ causes, comes }: CombinedCause, { words, among, end }: EndBoard["together"][number]) => comes !== undefined && !comes.again && causes.length === 2 && ([comes.step, comes.twin].includes(board!.ends[end].step ?? -1) || board!.ends.some(({ step }) => step === comes.step))
     && causes.every((cause) => cause.kind === "value" && [words, among].some((side) => sameWay(cause, side)));
-  const endPairs = board ? combined.filter((pair) => board.together.some((item) => samePair(pair, item))) : [], shownBoard = board && endPairs.length ? { ...board, together: board.together.filter((item) => !endPairs.some((pair) => samePair(pair, item))) } : board;
+  const endPairs = board ? combined.filter((pair) => board.together.some((item) => samePair(pair, item))) : [], 
+    // Round LM-C249: "86% of the cases end with “Test run” and 14% with “Repair done”, before “Order closed”" is that some leave the test run out, which is told with what comes of it.
+    leftOut = board && f.skippedSteps?.some(({ step, from }) => board.ends.every((end) => end.step === step || end.step === from)),
+    shownBoard = leftOut ? null : board && endPairs.length ? { ...board, together: board.together.filter((item) => !endPairs.some((pair) => samePair(pair, item))) } : board;
   if (shownBoard) {
     const slight = slightInShort(shownBoard), lines = endsInShort(shownBoard, activityNames, along && activityNames.indexOf(along[along.length - 1].name));
     lines.forEach((line, at) => { if (at || !along) tell({ view: "compare", kind: slight[at] ? "slight" : "end" }, line); });
@@ -686,6 +692,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C138: and whose cases take two steps the other way round.
   // Round LM-C192: that half of the orders for services have their invoice before the goods receipt, and none of the others, was not among the log's first lines.
   if (turned) { const [share, others] = outcomeShares(turned, true); tell({ view: "rules", ...(gap(turned) >= FAR_APART ? { kind: "plain" } as const : {}) }, [`${share} of the cases with `, { b: turned.label }, `${outcomeAmong(turned, activityNames)} ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); }
+  // Round LM-C249: that 30% of the repairs closed without a test run are opened again, 5% of the others.
+  const [skipped] = f.skippedSteps ?? [];
+  if (skipped) tell({ view: "rules", kind: "plain" }, skippedStepSentence(skipped, activityNames));
   // Round LM-C161: what is collected on a Friday comes late: said already with whose it is.
   const late = f.lateOutcomes?.find(({ then: comes, value: said }) => said || !combined.some(({ causes, comes: own }) => own && !own.again && [own.step, own.twin].includes(comes) && causes.some(({ kind }) => kind === "day")));
   if (late) tell({ view: "timing", part: "What long waits lead to" }, lateOutcomeSentence(late, activityNames));
@@ -902,6 +911,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   }) });
   if (f.said?.length) differences.push({ kind: "text", text: ["What came of the cases (those still running are not counted):"] }, { kind: "list", items: f.said.map(saidOutcomeSentence) });
   if (f.combined?.length) differences.push({ kind: "text", text: [`${combinedHead(f.combined)}:`] }, { kind: "list", items: f.combined.map((item) => causeSentence(item, data.activities.map((activity) => activity.name), duration)) });
+  if (f.skippedSteps?.length) differences.push({ kind: "text", text: ["Cases that leave a step out go on otherwise than those of the same kind that do it:"] }, { kind: "list", items: f.skippedSteps.map((item) => skippedStepSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.growing?.length) differences.push({ kind: "text", text: ["Ever more cases wait for some steps:"] }, { kind: "list", items: f.growing.map((item) => growingSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
   if (f.queues?.length) differences.push({ kind: "text", text: ["Some steps keep cases waiting because many wait for them at once:"] }, { kind: "list", items: f.queues.map((item) => [...queueSentence(item, data.activities.map((activity) => activity.name), duration), ` ${queueMostWords(item, f.clock)}`]) });

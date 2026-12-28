@@ -16,6 +16,8 @@ import { logCasesSlices, targetsOfLogSlices, type LogCases } from "../over-time"
 import { outcomeSlices } from "../log-findings";
 import { outcomeShares } from "../outcomes";
 import { newSuggestions, suggestedRuleSlices, turnedRuleSlices } from "../rule-suggestions";
+import { skippedStepSentence, skippedStepSlices } from "../skipped-steps";
+import { casePeriodSlices } from "../log-parts";
 import { known, SLICED_EVENTS } from "../slices";
 import { dayDuration, longDuration } from "../timing-overview";
 import type { MineraExport, Trace } from "../types";
@@ -65,7 +67,15 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
   const results = useSliced(() => log && cut ? ruleResultSlices(traces, log.table, log.running, rules, cut) : known(null), [log, traces, rules, cut], small);
   const suggested = useSliced(() => log && cut ? suggestedRuleSlices(traces, log.table, log.running, cut) : known(null), [log, traces, cut], small);
   const amount = useChosenAmount(log?.table.amounts);
-  const offered = useMemo(() => suggested && results ? newSuggestions(suggested, results) : null, [suggested, results]);
+  // Round LM-C249: a step that is left out now and then, and what comes of it, which "In short" tells and links here.
+  const lacking = useSliced(function* () {
+    if (!log || !cut) return null;
+    const found = yield* skippedStepSlices(log, yield* casePeriodSlices(log.table, clock, calendarSeconds, log.later));
+    const kept = yield* ruleResultSlices(traces, log.table, log.running, found.map(({ step, to }): CaseRule => ({ kind: "before", a: names[step], b: names[to] })), cut);
+    return found.map((item, at) => ({ item, result: kept[at] }));
+  }, [log, traces, names, cut, clock], small, "next");
+  const without = useMemo(() => lacking && results ? lacking.filter(({ result }) => !results.some(({ rule }) => sameRule(rule, result.rule))) : null, [lacking, results]);
+  const offered = useMemo(() => suggested && results ? newSuggestions(suggested, results).filter(({ rule }) => !without?.some(({ result }) => sameRule(result.rule, rule))) : null, [suggested, results, without]);
   // Round LM-C192: the order of two steps that the cases with one value take the other way round, which "In short" tells and links here.
   const turned = useSliced(function* () {
     return log && cut ? yield* turnedRuleSlices(traces, log.table, log.running, cut, yield* outcomeSlices({ traces, activities: names, logSpan, breakdowns: yield* attributeBreakdownSlices(traces) })) : null;
@@ -117,6 +127,11 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
         : <p className="filters-hint">A log can have {MOST_RULES} rules: remove one to set another.</p>}
       <TargetsBeside log={log} dataset={data.dataset} clock={clock} small={small} />
     </section>
+    {without !== null && without.length > 0 && <section className="panel rules-panel reveal" aria-label="What comes of leaving a step out">
+      <div className="panel-head"><h2>What comes of leaving a step out</h2></div>
+      <p className="filters-hint">Cases without the step go on otherwise than those of the same kind that have it:</p>
+      <ul className="rule-list">{without.map(({ item, result }) => offer(result, said(skippedStepSentence(item, names))))}</ul>
+    </section>}
     <section className="panel rules-panel reveal" aria-label="Rules most cases keep">
       <div className="panel-head"><h2>What most cases keep already</h2>
         {offered && offered.length > 1 && rules.length + offered.length <= MOST_RULES && <button type="button" className="btn-ghost" onClick={() => add(...offered.map(({ rule }) => rule))}>Set all {offered.length} as rules</button>}</div>

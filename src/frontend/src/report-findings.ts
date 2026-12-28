@@ -25,6 +25,7 @@ import { workOverTimeTable } from "./components/WorkOverTime";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, saidSlices, type FindingsAsked } from "./log-findings";
 import { caseEndingSlices, caseEndWordSlices, howFarTable, reachedEnd, type CaseEndings } from "./open-cases";
 import { lateOutcomeSlices, lateOutcomeTable } from "./late-outcomes";
+import { skippedStepSlices, skippedStepTable } from "./skipped-steps";
 import { ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, weekTimeSlices, withoutSaidOfDay } from "./week-times";
 import { casePeriodSlices } from "./log-parts";
@@ -240,13 +241,14 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
   const find = {
     longer: () => longerCaseSlices(asked), through: () => longerThroughSlices(asked), waits: () => longerWaitSlices(asked), steps: () => longerStepSlices(asked), outcomes: () => outcomeSlices(asked), said: () => saidSlices(asked), combined: () => combinedSlices(asked), numbers: () => numberSlices(asked),
     late: () => helped("late", asked, function* () { return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later), measure, schedule?.dayHours ?? null); }, clock),
+    skipped: () => helped("skipped", asked, function* () { return yield* skippedStepSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later)); }, clock),
     week: () => weekTimeSlices(cases, clock, measure, schedule !== null, asked),
     queues: function* () { return filtered ? [] : yield* queueWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },
     growing: function* () { return filtered ? [] : yield* growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },
     ...further,
   };
-  const { longer, through, waits, steps, outcomes, said, combined, numbers, late, week, queues, growing, people, hands, changes } = yield* foundOf(find, asked);
-  return { found: { longer, byStep: withoutOnesOfValues(through, longer), waitingLonger: withoutSentOn(waits, combined, asked.activities), stepsLonger: steps, numbers, outcomes, said, combined: withoutSaidOfDay(withoutSaidAfter(combined, outcomes), week), lateOutcomes: late, weekTimes: week, queues, growing }, further: { people, hands, changes } };
+  const { longer, through, waits, steps, outcomes, said, combined, numbers, late, skipped, week, queues, growing, people, hands, changes } = yield* foundOf(find, asked);
+  return { found: { longer, byStep: withoutOnesOfValues(through, longer), waitingLonger: withoutSentOn(waits, combined, asked.activities), stepsLonger: steps, numbers, outcomes, said, combined: withoutSaidOfDay(withoutSaidAfter(combined, outcomes), week), lateOutcomes: late, skippedSteps: skipped, weekTimes: week, queues, growing }, further: { people, hands, changes } };
 }
 
 /** Round NH: all that `find` names; what helper threads have not begun is done here first, then taken from them what they found. */
@@ -369,6 +371,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     if (findings.outcomes?.length) tables.push(outcomeStandOutTable(findings.outcomes, activities));
     if (findings.said?.length) tables.push(saidOutcomeTable(findings.said));
     if (findings.combined?.length) tables.push(causeTable(findings.combined, activities, working));
+    if (findings.skippedSteps?.length) tables.push(skippedStepTable(findings.skippedSteps, activities));
     if (findings.lateOutcomes?.length) tables.push(lateOutcomeTable(findings.lateOutcomes, activities));
     if (findings.growing?.length) tables.push(growingTable(findings.growing, activities, working));
     if (findings.queues?.length) tables.push(queueTable(findings.queues, activities, working));

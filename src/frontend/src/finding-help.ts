@@ -22,9 +22,9 @@ import { measuredBy, workingHours, workingSchedule, type WorkingNow } from "./wo
 
 /** What the notices above the Event log look for (each notice's own function): it depends on the cases alone. */
 export type CasesJob = "snapshots" | "repeats" | "looks" | "unordered" | "bursts" | "rounds";
-/** Findings a helper can work out (`cases`: nothing yet, but what the others begin with); each with what it says in log-findings.ts, week-times.ts, late-outcomes.ts, resource-work.ts and resource-waits.ts. */
+/** Findings a helper can work out (`cases`: nothing yet, but what the others begin with); each with what it says in log-findings.ts, week-times.ts, late-outcomes.ts, skipped-steps.ts, resource-work.ts and resource-waits.ts. */
 /** Round OV: "columns1" and "columns2" are the halves of "columns". */
-export type FindingJob = "cases" | "columns" | "columns1" | "columns2" | "longer" | "through" | "waits" | "outcomes" | "said" | "combined" | "numbers" | "steps" | "week" | "late" | "queues" | "growing" | "people" | "hands" | "changes" | CasesJob;
+export type FindingJob = "cases" | "columns" | "columns1" | "columns2" | "longer" | "through" | "waits" | "outcomes" | "said" | "combined" | "numbers" | "steps" | "week" | "late" | "skipped" | "queues" | "growing" | "people" | "hands" | "changes" | CasesJob;
 
 /** What a finding depends on besides the cases, as it can be sent. */
 export interface FindingSettings {

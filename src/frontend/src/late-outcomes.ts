@@ -14,8 +14,7 @@
 //
 // Round OZ: what a customer thought of it is given after the last step wherever it stands. In a table with a row for each order the
 // "review_score" is on all of its steps, and "Cases with review score under 3 take longer" was what the shop read of its late parcels.
-import { givesOpinion, NO_VALUE, saysOutcome, type CaseColumn } from "./case-columns";
-import { chosenAmount } from "./case-amounts";
+import { NO_VALUE, type CaseColumn } from "./case-columns";
 import { RUNNING, type TargetUnit } from "./case-target";
 import { errorsAmong } from "./chance";
 import { sharesApart, type ComparisonText } from "./compare";
@@ -23,6 +22,7 @@ import { FEWEST, UNFINISHED, type CasePeriods } from "./log-parts";
 import { areYears, belowWords, fromWords } from "./number-bands";
 import { numberList, numbersOf, placeList } from "./number-list";
 import type { LogCases } from "./over-time";
+import { caseKindSlices, leftOnKinds, saysWhatTheyThought } from "./same-kinds";
 import { shareText } from "./share-words";
 import { firstTwin, twinWords } from "./step-twins";
 import type { SheetTable } from "./sheet-export";
@@ -45,11 +45,7 @@ const HOLDERS = 20;
 const SIDE = 0.08;
 /** Two steps in the other order this often run beside each other: a late one has the other behind it already. */
 const EITHER_WAY = 0.1;
-/** How much of the difference must be left among cases of the same kind, and how many of the late ones must have others beside them there. */
-const LEFT = 0.6, BESIDE = 0.5;
-/** Standard errors the difference among cases of the same kind must have. */
-const SURE = 3;
-const MOST_KINDS = 60, MOST_DOERS = 2000;
+const MOST_DOERS = 2000;
 /** The part of the cases with a value in a column that must end with one step for it to be given there. */
 const MOSTLY = 0.8;
 /** Findings looked at more closely. */
@@ -150,7 +146,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
   }
   const errors = errorsAmong(Math.max(1, looked)), ending = endingShares();
   const sure = found.filter(({ late, soon }) => sharesApart(late.held, late.cases, soon.held, soon.cases, errors)).sort((a, b) => worth(b) - worth(a)).slice(0, CLOSER);
-  const told: Found[] = [], kinds = yield* kindsOfCases();
+  const told: Found[] = [], kinds = sure.length ? yield* caseKindSlices(table, when) : [];
   for (const item of sure) {
     if (told.length === TOLD) break;
     if (told.some((other) => sameTold(other, item))) continue;
@@ -159,15 +155,13 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
   }
   return told.map(({ way, cut, then, late, soon, said }) => ({ from: way.from, to: way.to, then, ...(said ? { value: { label: said.column.label, words: said.words } } : twinOf(then, way.to)), cut, late, soon, ids: way.cases.filter((_, at) => way.seconds[at] > cut.seconds) }));
 
-  function opinion({ label, of }: CaseColumn): boolean { return givesOpinion(label, of.reduce((count, value) => count + Number(value !== NO_VALUE), 0), size); }
-
   /** The columns cases get a value in with their last step, the values looked at in each, and that step; `after`: given once that was done too. */
   function* givenAtTheEnd(): Slices<{ step: number; after: boolean; column: CaseColumn; values: Said[] }[]> {
     const listed: { step: number; after: boolean; column: CaseColumn; values: Said[] }[] = [];
     for (const column of columns?.values() ?? []) {
       if (listed.length === MOST_GIVEN) break;
       if (!column.tells || column.values.length < 2) continue;
-      const after = !column.late && opinion(column);
+      const after = !column.late && saysWhatTheyThought(column);
       if (!column.late && !after) continue;
       yield;
       const at = new Int32Array(width);
@@ -248,21 +242,6 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
     return lists.filter((list) => list.from === null || list.first < 0.9 * list.cases.length).map((list) => ({ from: list.from, to, cases: list.cases.all(), seconds: list.seconds.all() }));
   }
 
-  /** What tells the cases apart: their columns, the months they started in, and what they are worth. */
-  function* kindsOfCases(): Slices<{ count: number; of: (index: number) => number }[]> {
-    if (!sure.length) return [];
-    const kinds: { count: number; of: (index: number) => number }[] = [];
-    if (when) kinds.push({ count: when.periods.length + 1, of: (index) => when.of[index] + 1 });
-    for (const column of columns?.values() ?? []) if (column.values.length > 1 && column.values.length <= MOST_KINDS && !saysOutcome(column.label) && !opinion(column) && !column.late) kinds.push({ count: column.values.length + 1, of: (index) => column.of[index] === NO_VALUE ? 0 : column.of[index] + 1 });
-    const amount = chosenAmount(table.amounts);
-    if (amount) {
-      const sorted = Float64Array.from(amount.values).filter((value) => !Number.isNaN(value)).sort(), bounds = sorted.length ? [0.2, 0.4, 0.6, 0.8].map((share) => quantile(sorted, share)) : [];
-      yield;
-      kinds.push({ count: 6, of: (index) => Number.isNaN(amount.values[index]) ? 0 : 1 + bounds.filter((bound) => amount.values[index] > bound).length });
-    }
-    return kinds;
-  }
-
   /** Whether the late cases still go on otherwise than the quick ones of the same kind, whatever tells these apart. */
   function* onSameCases({ way, cut, then, late, soon, said }: Found, kinds: readonly { count: number; of: (index: number) => number }[]): Slices<boolean> {
     const size = way.cases.length, did = new Uint8Array(size), behind = new Int32Array(size), length = new Int32Array(size), sets = new Map<string, number>(), paths = new Paths(steps), setOf: number[] = [], own = new Set<number>();
@@ -284,20 +263,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
       else for (event++; event < offsets[index + 1]; event++) if (steps[event] === then) { did[at] = 1; break; }
     } });
     const gap = late.held / late.cases - soon.held / soon.cases;
-    // null: too few of the late cases have quick ones of their kind beside them.
-    const stands = (count: number, of: (at: number) => number): boolean | null => {
-      const all = new Float64Array(2 * count), held = new Float64Array(2 * count);
-      for (let at = 0; at < size; at++) { const place = 2 * of(at) + (way.seconds[at] > cut.seconds ? 1 : 0); all[place]++; held[place] += did[at]; }
-      let compared = 0, more = 0, beyond = 0, spread = 0;
-      for (let kind = 0; kind < count; kind++) {
-        const quick = all[2 * kind], slow = all[2 * kind + 1], both = quick + slow, through = held[2 * kind] + held[2 * kind + 1];
-        if (quick < 5) continue;
-        compared += slow; more += held[2 * kind + 1] - slow * held[2 * kind] / quick;
-        // Mantel and Haenszel: how far the late ones of a kind are from their part of those that go through it.
-        beyond += held[2 * kind + 1] - slow * through / both; spread += slow * quick * through * (both - through) / (both * both * (both - 1));
-      }
-      return compared < BESIDE * late.cases ? null : more / compared * Math.sign(gap) >= LEFT * Math.abs(gap) && beyond * Math.sign(gap) >= SURE * Math.sqrt(spread);
-    };
+    const told = Uint8Array.from(way.seconds, (seconds) => Number(seconds > cut.seconds)), stands = (count: number, of: (at: number) => number) => leftOnKinds(told, did, gap, { count, of });
     // Where nearly every case has other steps behind it, how many they are stands for them.
     if (!(stands(sets.size, (at) => behind[at]) ?? stands(21, (at) => length[at]))) return false;
     for (const { count, of } of kinds) { yield; if (!stands(count, (at) => of(way.cases[at]))) return false; }
