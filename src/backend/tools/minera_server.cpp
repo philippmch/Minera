@@ -6182,21 +6182,27 @@ constexpr std::uint64_t kHeldSessionBytesPerEvent = 2048;
 // a cell, ten of numbers that never do 190. Planned at the dearer of the two.
 constexpr std::uint64_t kHeldSessionBytesPerExtraColumn = 192;
 std::uint64_t held_session_bytes(const MinedSession& session) {
+  const auto bytes_of = [](const minera::EventLog& log) {
+    std::uint64_t events = 0, columns = 0;
+    for (const auto& trace : log.traces) {
+      events += trace.events.size();
+      if (!columns && !trace.events.empty()) columns = trace.events.front().attributes.size();
+    }
+    const auto extra = columns > kMineBaseColumns ? columns - kMineBaseColumns : 0;
+    return events * (kHeldSessionBytesPerEvent + kHeldSessionBytesPerExtraColumn * extra);
+  };
   const auto& log = session_log(session);
-  std::uint64_t events = 0, columns = 0;
-  for (const auto& trace : log.traces) {
-    events += trace.events.size();
-    if (!columns && !trace.events.empty()) columns = trace.events.front().attributes.size();
-  }
-  const auto extra = columns > kMineBaseColumns ? columns - kMineBaseColumns : 0;
-  return events * (kHeldSessionBytesPerEvent + kHeldSessionBytesPerExtraColumn * extra);
+  // Round PG: a filtered log keeps the whole one beside it. Where the filter
+  // left most of that, twice its figure covers both.
+  const auto* whole = session.import_source ? session.import_source->checked_log_if_available() : nullptr;
+  return std::max(bytes_of(log), whole && whole != &log ? bytes_of(*whole) : 0);
 }
 
 // The bytes the session a mine replaces still holds, after letting it go when
 // the new log, planned with its checks one after another, does not fit the
 // budget beside it (see handle_mine). 0 when nothing is held.
 std::uint64_t release_held_session_for(const std::shared_ptr<ActiveMiningTicket>& ticket,
-                                       const MineSizeEstimate& estimate) {
+                                       const MineSizeEstimate& estimate, bool overview_first) {
   std::shared_ptr<const MinedSession> held;
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
@@ -6210,7 +6216,7 @@ std::uint64_t release_held_session_for(const std::shared_ptr<ActiveMiningTicket>
     std::lock_guard<std::mutex> lock(g_session_mutex);
     page_bytes = page_logs_bytes_locked();
     const auto all = page_bytes + (held ? held_session_bytes(*held) : 0);
-    if (page_bytes && estimate.known && estimate.bytes_for(estimate.events) > (budget > all ? budget - all : 0)) {
+    if (page_bytes && estimate.known && estimate.opening_bytes(overview_first) > (budget > all ? budget - all : 0)) {
       page_logs.swap(g_page_logs);
       page_bytes = 0;
     }
@@ -6221,7 +6227,7 @@ std::uint64_t release_held_session_for(const std::shared_ptr<ActiveMiningTicket>
   }
   if (!held) return page_bytes;
   const auto bytes = held_session_bytes(*held) + page_bytes;
-  if (!estimate.known || estimate.bytes_for(estimate.events) <= (budget > bytes ? budget - bytes : 0)) return bytes;
+  if (!estimate.known || estimate.opening_bytes(overview_first) <= (budget > bytes ? budget - bytes : 0)) return bytes;
   if (ticket->ahead) throw std::invalid_argument("there is no room for this log beside the one that is open");
   {
     std::lock_guard<std::mutex> lock(g_session_mutex);
@@ -6237,6 +6243,8 @@ std::uint64_t release_held_session_for(const std::shared_ptr<ActiveMiningTicket>
                  std::chrono::duration<double>(std::chrono::steady_clock::now() - releasing).count());
   return 0;
 }
+
+#include "mine_filter_room.hpp"
 
 // The events of a log's distinct cases, told apart by their activities.
 // `steps`, where given, is told how many different activities there are.
@@ -7623,6 +7631,10 @@ bool only_plain_mine_fields(const httplib::Request& request) {
   return true;
 }
 
+// The fields that may have a log mined by handle_active_source_mining, which
+// answers with everything it finds.
+constexpr const char* kNativeSourceFields[] = {"mining_input_format", "mining_input_shape", "mining_selectors_json"};
+
 void handle_mine(const httplib::Request& request, httplib::Response& response) {
   if (!request.has_file("mine_ahead")) release_kept_ocel();
   const XesFrameDtypeMemoScope xes_dtype_memo;
@@ -7843,8 +7855,22 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     if (reuse.source && (reuse.source->file().name != dataset ||
                          (&reuse.source->file().bytes != csv && reuse.source->file().bytes != *csv))) reuse = {};
     if (!reuse.source) counted.reset();
-    const auto size_estimate = check_mine_size_limit(request, *csv, dataset, params, counted.get());
-    const auto held_bytes = release_held_session_for(ticket, size_estimate);
+    // Whether the overview is answered first is known for sure once the log is
+    // read: the options that rule it out are left out here.
+    const bool overview_first = models_later && std::none_of(std::begin(kNativeSourceFields), std::end(kNativeSourceFields),
+        [&](const char* name) { return active_source_supplied(request, name); });
+    const auto size_estimate = check_mine_size_limit(request, *csv, dataset, params, counted.get(), overview_first);
+    // Round PG: a filter of the open log starts from the whole one it holds:
+    // letting that go freed next to nothing. What it adds is asked for once
+    // the cases it keeps are known (mine_filter_room.hpp).
+    const bool from_open_log = static_cast<bool>(reuse.source) && size_estimate.known;
+    std::uint64_t held_bytes = from_open_log ? held_beside_open_log(ticket)
+                                             : release_held_session_for(ticket, size_estimate, overview_first);
+    bool whole_log_beside = false;
+    const std::function<void(std::size_t, bool)> before_copy = [&](std::size_t events, bool as_they_stand) {
+      held_bytes = make_room_for_filter(ticket, size_estimate, events, as_they_stand, held_bytes);
+      whole_log_beside = true;
+    };
     // A cancel-mine (or a newer source request, or a disconnect) stops the
     // read of the upload part-way (source_read_cancel.hpp).
     const auto read_cancelled = mining_cancel_hook(ticket, connection_cancel_hook(request));
@@ -7852,8 +7878,9 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     ReusableImport imported;
     auto active_source = std::make_shared<const minera::ActiveEventSource>(
         prepare_active_event_source(request, *csv, dataset, params, &paired_csv_import_error, true, false,
-                                    &reuse, &imported));
+                                    &reuse, &imported, before_copy));
     reuse = {};
+    if (whole_log_beside) held_bytes += read_log_bytes(size_estimate);
     // A canceled or superseded request stops between stages with the same
     // answer publish_active_mining gives; the stages themselves are unchanged.
     // A client that disconnected stops there too, and inside the decorations.
@@ -7903,7 +7930,10 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     run.kept_id = kept_id;
     run.keep_upload = keep_upload;
     run.paired_csv_import_error = std::move(paired_csv_import_error);
-    if (models_later && models_may_wait(run)) answer_overview(request, response, run);
+    // A log planned without its models is never answered with them in one go.
+    const bool models_must_wait = overview_first && size_estimate.known &&
+        size_estimate.bytes_for(size_estimate.events) > run.room();
+    if (models_later && (models_must_wait || models_may_wait(run))) answer_overview(request, response, run);
     else mine_checked_log(request, response, run);
     } catch (...) {
       // An earlier stage's error comes first: the footprints ran before the

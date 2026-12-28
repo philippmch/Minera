@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–PE (2026-11-05 to 2026-12-28, cloud container)
+## Review-fix loop, rounds T–PG (2026-11-05 to 2026-12-28, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,48 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round PG, the hundred-thirty-first usability round: logs of millions of events open whole where they were refused, and their filters take a third less
+(big logs/speed/memory line, on LM-C259). C++ and frontend.
+
+6,775,234 parcel scans of 600,000 cases (484 MB, 8 columns) on a machine of 16 GB:
+
+| | before | now |
+|---|---|---|
+| opening | refused: planned at 12.4 GB | cases listed after 13.7 s, attribute table 16.3, all of "In short" 35.5 |
+| server's highest memory while reading | 8.9 GB (with the limit lifted) | 6.8 GB |
+| the page's cases | "too many for one browser tab" | shown; page 4.3 GB, server and page 10.1 GB at most |
+| its models | not planned apart | after 3.7 s, no more memory than opening |
+
+What changed:
+- **Reading a CSV** (`RowParts`, csv_event_log_importer.cpp): the rows of a part stand in blocks of 4,096, and a block is let go once its last wanted row was moved to its case. The emptied rows of the whole table stood there until the end. 1 to 2 million events peak 15 to 25% lower, no slower.
+- **The plan** (mine_size_estimate.hpp, mine_limits.hpp): with `models_later` a log is refused for what its overview takes (`overview_bytes_for`: 960 bytes an event and 1 KiB a case besides the columns), not for its models. Those are planned when they are asked for (`models_bytes_for`); where they do not fit, POST /api/mine-models answers 413 and the page says "Too many events for a model" with what to do. An XES log's file counts too (it is held as it was sent).
+- **What a tab holds** (`casesMemory`, mine-traces.ts): the heap by events and cases, the whole page by the text, each against its own limit. One figure for both was held against the heap. "In short" works itself out up to 8 million events (4 before).
+- **Filters** (`with_filters`, active_event_source.cpp): where whole cases are kept or left out the kept cases are the answer as they stand (`as_they_stand`), so no event is marked and unmarked for the filter pipeline. The labels of a filtered table's rows, 136 bytes each and kept twice, are made when a route asks for the table. Leaving out one case:
+
+| log | events | before | now | memory added, before | now |
+|---|---|---|---|---|---|
+| failed payments | 1,388,687 | 2.4 s | 1.5 s | 1.35 GB | 0.92 GB |
+| nine steps a case, 3 columns | 2,500,000 | 3.3 | 2.2 | 2.16 | 1.36 |
+| rows by time | 2,000,008 | 2.8 | 1.8 | 1.72 | 1.06 |
+| 24 columns | 700,001 | 1.4 | 1.0 | 0.70 | 0.50 |
+| mailings | 851,214 | 1.4 | 1.0 | 0.87 | 0.61 |
+| parcel scans | 6,775,234 | out of memory | 6.1 | | 3.8 |
+
+- **Room for a filter** (mine_filter_room.hpp): a filter's cases are counted before they are copied. Keeping most of the parcel scans ended the server, and the open log with it. Now the filtered log it replaces goes first, and where that is not enough the answer is 413 `FILTER_LIMIT` in words and the log stays open. The whole log a filtered one stands beside now counts where another log is opened.
+- "None of the cases with Ablehnungsgrund "Vertragsbindung" do it more than once" is gone: whether a step is done again is asked of the values whose cases go on (`endedByThen`, combined-causes.ts). In its place: "16% of the cases with Netzbetreiber "Nordnetz" do "Anmeldung gesendet" more than once, 3% of the others."
+
+- **Errors stay in view** (`page-error`, App.tsx and styles.css): what a filter was refused for stood at the top of the page, out of sight of the Keep further down that was clicked. It now stays in view as the bar of what is under way does, with a Close button.
+
+In Chrome, on the whole 6.8 million events: "Keep only those 200,472" (2.3 million events) has its cases after 4.2 s and all of "In short" after 15.3, server and page 11.1 GB at most. "Leave out" of those not delivered (6.2 million events kept) is refused after 1.1 s: "the 6,211,915 events it keeps need about 3.7 GB of memory beside the whole log, more than there is. Keep fewer cases, by a shorter period for instance".
+
+Checked: opening, cases and models of nine logs, and 14 filters of three logs (whole cases, variants, periods, steps left out, none kept) answer byte for byte as before (against PF's server). The fixture replay 2,673 unchanged. "In short" of twelve logs old against new differs on one line, the one above. Plans against peaks: 11 to 20% above on most logs, at most 5% below (rows by time, four columns); an XES log of 24 attributes 2.5 GB against 2.9 planned. Four server tests held on to the old plans (LM-C, LM-C8, LN and the parameter contract) and now go by these; ctest otherwise 941 of 945 at once. vitest 15,508 of 15,508 on LM-C259. New tests: `minera_review_pg_tests`, `minera_server_review_pg_tests`, `usability-pg.test.ts`.
+
+Lessons:
+- Look at what is held with its stacks before guessing: `mp.cpp` in the harness (LD_PRELOAD, samples what is allocated and writes what is still held) showed the row labels in ten minutes.
+- A limit that lets more in needs the next step tried too: opening was fine, and the first click on "Leave out" ended the server.
+
+Next round (PH), biggest first: a filter that keeps most of a log near the limit is refused, as the filtered cases are a second copy of their events (320 bytes and their lists each): the two logs could share a case's events, which would make such filters free. An XES log of 700,000 events with 24 attributes takes 12.8 s to open, its CSV 2.0. The first page stop of 1.9 s while 6.8 million events are listed. A filter's "In short" (11 s of the 15 above). Mailings: how all cases end takes the place of who clicks twice as often. Waits inside a row ("queued_dttm" to "start_date"). A month's weather first in the delivery app's lines.
 
 Round PF, the hundred-thirtieth usability round: which step comes next by what a step was done with, rare outcomes of large logs, and plain words for a log too large to open
 (big logs/speed/memory line, on LM-C257). Frontend only.

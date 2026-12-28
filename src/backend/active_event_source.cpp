@@ -839,6 +839,14 @@ std::size_t first_changed_cell(const std::vector<ChangedCell>& changed, std::siz
       changed.begin());
 }
 
+// The label of a source table's row in a selection of its rows (round PG).
+EventTableIndexLabel row_label(const EventTable& source, std::size_t row) {
+  if (source.index) return source.index->labels[row];
+  EventAttribute label{"", std::to_string(row), AttributeKind::kInt};
+  label.typed_value = static_cast<std::int64_t>(row);
+  return {std::move(label)};
+}
+
 // With `changed` set, the rows are left out and the cells that are not the
 // source's listed there instead: the table's rows are then the source rows
 // at `ordinals` with these cells (ActiveEventSource::State::table_view
@@ -935,6 +943,8 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
     if (!identity && result.index->kind == "RangeIndex") result.index->kind = "Index";
     result.index->labels.clear();
   }
+  // Round PG: neither are the labels of rows left out: each is an attribute of
+  // its own, and they were kept twice (270 bytes an event of a filtered log).
   // The rows (and index labels) are copied a part per thread (round LR: 2.5
   // s of a filtered re-mine of Road Traffic Fines on one core); the changes
   // and ordinals are listed in row order.
@@ -951,12 +961,12 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
     ordinals.push_back(occurrence.source_row);
   }
   const bool rows_left_out = changed != nullptr;
-  if (!rows_left_out) result.rows.resize(occurrences.size());
-  if (result.index) result.index->labels.resize(occurrences.size());
-  in_parallel_parts(occurrences.size(), [&](std::size_t begin, std::size_t end) {
-    for (std::size_t checked_row = begin; checked_row < end; ++checked_row) {
-      const auto& occurrence = occurrences[checked_row];
-      if (!rows_left_out) {
+  if (!rows_left_out) {
+    result.rows.resize(occurrences.size());
+    if (result.index) result.index->labels.resize(occurrences.size());
+    in_parallel_parts(occurrences.size(), [&](std::size_t begin, std::size_t end) {
+      for (std::size_t checked_row = begin; checked_row < end; ++checked_row) {
+        const auto& occurrence = occurrences[checked_row];
         auto& row = result.rows[checked_row];
         row = source.table->rows[occurrence.source_row];
         row.resize(result.columns.size());
@@ -965,16 +975,10 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
           if (found == result.columns.end()) continue;
           row[static_cast<std::size_t>(found - result.columns.begin())] = value;
         }
+        if (result.index) result.index->labels[checked_row] = row_label(*source.table, occurrence.source_row);
       }
-      if (result.index && source.table->index) {
-        result.index->labels[checked_row] = source.table->index->labels[occurrence.source_row];
-      } else if (result.index) {
-        EventAttribute label{"", std::to_string(occurrence.source_row), AttributeKind::kInt};
-        label.typed_value = static_cast<std::int64_t>(occurrence.source_row);
-        result.index->labels[checked_row] = {std::move(label)};
-      }
-    }
-  });
+    });
+  }
   if (!rows_left_out) result.validate();
   else if (!changed->empty()) {
     // What a table with these columns and rows is refused for (columns added
@@ -1592,6 +1596,8 @@ struct ActiveEventSource::State {
   std::shared_ptr<const std::vector<ChangedCell>> changed_cells;
   mutable std::once_flag selection_once;
   mutable std::shared_ptr<const EventTable> selection_table;
+  mutable std::once_flag selection_lazy_once;
+  mutable std::optional<LazyEventTable> selection_lazy;
 
   State() = default;
   State(const State&) = delete;
@@ -1609,6 +1615,7 @@ struct ActiveEventSource::State {
       if (log_builds)
         std::fprintf(stderr, "[source] building a filtered table's %zu rows\n", ordinals.size());
       auto built = std::make_shared<EventTable>(*selection_header);
+      built->index = selection_index(ordinals.size());
       built->rows.resize(ordinals.size());
       in_parallel_parts(ordinals.size(), [&](std::size_t begin, std::size_t end) {
         auto cell = first_changed_cell(*changed_cells, begin);
@@ -1620,19 +1627,35 @@ struct ActiveEventSource::State {
     });
     return selection_table.get();
   }
+  // The index of a selection's first `rows` rows: its header has no labels.
+  std::optional<EventTableIndex> selection_index(std::size_t rows) const {
+    auto index = selection_header->index;
+    if (!index) return index;
+    index->labels.resize(rows);
+    in_parallel_parts(rows, [&](std::size_t begin, std::size_t end) {
+      for (std::size_t row = begin; row < end; ++row) index->labels[row] = row_label(*original->table, ordinals[row]);
+    });
+    return index;
+  }
   // The selection's flat views, as prepare_flat makes them for a table: the
   // source passed the same check on the same columns (those a change added
   // are checked in project_table), metadata and options
   // (check_event_table_to_event_stream reads no cell), so only the lazy
-  // view is made, over the original's rows.
+  // view is made, over the original's rows, once it is asked for (round PG).
   void prepare_selection() {
     stream.reset();
     lazy.reset();
     stream_available = true;
+  }
+  const std::optional<LazyEventTable>& lazy_table() const {
+    if (selection_header) std::call_once(selection_lazy_once, [this] { selection_lazy = selection_lazy_view(); });
+    return selection_header ? selection_lazy : lazy;
+  }
+  LazyEventTable selection_lazy_view() const {
     const auto& header = *selection_header;
     auto rows = std::make_shared<const std::vector<std::size_t>>(ordinals);
     auto source = original;
-    lazy = LazyEventTable(
+    return LazyEventTable(
         header.columns,
         [source, rows, changed = changed_cells, columns = header.columns.size()](const LazyEventTable::RowConsumer& consumer) {
           if (changed->empty()) {
@@ -1643,7 +1666,7 @@ struct ActiveEventSource::State {
           for (std::size_t row = 0; row < rows->size(); ++row)
             consumer(projected_row(*source->table, (*rows)[row], columns, row, *changed, cell));
         },
-        header.attributes, header.metadata, rows->size(), header.dtypes, header.index,
+        header.attributes, header.metadata, rows->size(), header.dtypes, selection_index(rows->size()),
         header.categorical_dtypes);
   }
   void view_original() {
@@ -1971,7 +1994,10 @@ const EventTable* ActiveEventSource::checked_table_if_available() const noexcept
 }
 const EventLog* ActiveEventSource::checked_log_if_available() const noexcept { return state_->log ? &*state_->log : nullptr; }
 const EventStream* ActiveEventSource::checked_stream_if_available() const noexcept { return state_->stream_if_available(); }
-const LazyEventTable* ActiveEventSource::checked_lazy_if_available() const noexcept { return state_->lazy ? &*state_->lazy : nullptr; }
+const LazyEventTable* ActiveEventSource::checked_lazy_if_available() const noexcept {
+  const auto& lazy = state_->lazy_table();
+  return lazy ? &*lazy : nullptr;
+}
 const std::string& ActiveEventSource::checked_log_preparation_error() const noexcept { return state_->log_error; }
 const std::string& ActiveEventSource::checked_flat_projection_error() const noexcept { return state_->flat_error; }
 const std::vector<std::size_t>& ActiveEventSource::source_row_ordinals() const noexcept { return state_->ordinals; }
@@ -2026,7 +2052,9 @@ EventTable ActiveEventSource::checked_table_head(std::size_t rows) const {
     head.rows.push_back(whole ? whole->rows[row]
                               : projected_row(*state.original->table, state.ordinals[row], header.columns.size(), row,
                                               *state.changed_cells, cell));
-  if (header.index) {
+  if (!whole) {
+    head.index = state.selection_index(shown);
+  } else if (header.index) {
     head.index = EventTableIndex{header.index->kind, header.index->dtype, header.index->names, {}};
     const auto labels = std::min(shown, header.index->labels.size());
     head.index->labels.assign(header.index->labels.begin(),
@@ -2053,8 +2081,9 @@ const EventStream& ActiveEventSource::checked_stream() const {
   return *stream;
 }
 const LazyEventTable& ActiveEventSource::checked_lazy() const {
-  if (!state_->lazy) throw std::invalid_argument(state_->flat_error);
-  return *state_->lazy;
+  const auto& lazy = state_->lazy_table();
+  if (!lazy) throw std::invalid_argument(state_->flat_error);
+  return *lazy;
 }
 EventDataView ActiveEventSource::view(EventDataKind kind) const {
   switch (kind) {
@@ -2076,20 +2105,19 @@ ActiveEventSource ActiveEventSource::with_filters(
     const NativeFilterPipeline& pipeline,
     const std::vector<std::string>& referenced_attribute_keys,
     const std::function<bool(const Trace&)>& keeps_case,
-    const std::function<void(const EventLog&, std::vector<char>&)>& narrow_cases) const {
+    const std::function<void(const EventLog&, std::vector<char>&)>& narrow_cases,
+    const std::function<bool(std::size_t)>& as_they_stand) const {
   if (!pipeline) throw std::invalid_argument("active source: native filter pipeline is empty");
   const auto& checked = checked_log();
   // An unfiltered source's log is the original's, whose keys the cached set
   // already holds.
   const bool original_log = state_->original->log && state_->log.get() == &*state_->original->log;
-  const auto marker = marker_key(*state_->original, original_log ? nullptr : &checked, referenced_attribute_keys, true);
   // The log tagged with each event's ordinal, copied a part of the cases per
   // thread (round LR: copying, tagging and dropping the copy took 2.5 s of a
   // filtered re-mine of Road Traffic Fines on one core).
   std::vector<std::size_t> first_ordinal(checked.traces.size() + 1, 0);
   for (std::size_t trace = 0; trace < checked.traces.size(); ++trace)
     first_ordinal[trace + 1] = first_ordinal[trace] + checked.traces[trace].events.size();
-  std::vector<std::optional<std::size_t>> rows(first_ordinal.back());
 #if defined(__GLIBCXX__) && defined(__x86_64__)
   static_assert(sizeof(EventLog) == 288, "copy the new EventLog field into the tagged log below");
 #endif
@@ -2114,6 +2142,15 @@ ActiveEventSource ActiveEventSource::with_filters(
     copied.resize(checked.traces.size());
     for (std::size_t trace = 0; trace < copied.size(); ++trace) copied[trace] = trace;
   }
+  bool unchanged = false;
+  if (as_they_stand) {
+    std::size_t events = 0;
+    for (const auto trace : copied) events += checked.traces[trace].events.size();
+    unchanged = as_they_stand(events);
+  }
+  const auto marker = unchanged ? std::string()
+      : marker_key(*state_->original, original_log ? nullptr : &checked, referenced_attribute_keys, true);
+  std::vector<std::optional<std::size_t>> rows(unchanged ? 0 : first_ordinal.back());
   EventLog tagged;
   tagged.attributes = checked.attributes;
   tagged.metadata = checked.metadata;
@@ -2123,6 +2160,7 @@ ActiveEventSource ActiveEventSource::with_filters(
     for (std::size_t part = begin; part < end; ++part) {
       const auto trace = copied[part];
       tagged.traces[part] = checked.traces[trace];
+      if (unchanged) continue;
       auto& events = tagged.traces[part].events;
       for (std::size_t event = 0; event < events.size(); ++event) {
         const auto ordinal = first_ordinal[trace] + event;
@@ -2137,7 +2175,7 @@ ActiveEventSource ActiveEventSource::with_filters(
       }
     }
   }, traces_per_thread);
-  auto filtered = pipeline(std::move(tagged));
+  auto filtered = unchanged ? std::move(tagged) : pipeline(std::move(tagged));
   // What the pipeline left of the tagged copy is done with: let it go before
   // the filtered table is built beside the filtered log (round LR: 1.5 GB of
   // Road Traffic Fines' filtered re-mine peak).
@@ -2153,6 +2191,11 @@ ActiveEventSource ActiveEventSource::with_filters(
   in_parallel_parts(filtered.traces.size(), [&](std::size_t begin, std::size_t end) {
     for (std::size_t trace = begin; trace < end; ++trace) {
       auto& representatives = output->representatives[trace];
+      if (unchanged) {
+        if (copied[trace] < state_->representatives.size()) representatives = state_->representatives[copied[trace]];
+        representatives.resize(filtered.traces[trace].events.size());
+        continue;
+      }
       representatives.reserve(filtered.traces[trace].events.size());
       for (auto& event : filtered.traces[trace].events) {
         const auto ordinal = remove_marker(event, marker, rows.size());

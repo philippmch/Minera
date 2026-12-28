@@ -2422,7 +2422,8 @@ export default function App() {
         </>}
       />
       <PageSections key={shownTab} />
-      {error && <div className="error-banner" role="alert">{error}{sampleButton}</div>}
+      {/* Round PG: stays in view as what is under way does: a filter clicked further down the page failed without a word. */}
+      {error && <div className="error-banner page-error" role="alert"><div>{error}{sampleButton}</div><button type="button" className="btn-ghost" onClick={() => setError(null)}>Close</button></div>}
       {columnPicker}
       {(mining || stoppingMine) && <MiningStatusBar label={mining ? miningLabel : null} progress={mining ? miningProgress : null} onCancel={mining ? cancelSourceLoad : undefined} />}
       {data.event_count === 0 && <div className="empty-state" role="status"><strong>No events were read from {shownLogName(data.dataset)}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}

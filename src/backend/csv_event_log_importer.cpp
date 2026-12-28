@@ -19,6 +19,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -2917,6 +2918,11 @@ std::vector<std::size_t> order_of_texts(std::size_t count, const Text& text) {
 // The rows of a file in order, held by the part that built them (as
 // run_rows_in_order deals them out), so that each thread is the first to
 // touch the memory of its own.
+//
+// Round PG: each part holds its rows in blocks, and a block is let go once the
+// last of its wanted rows was taken. The events of 6.8 million rows were moved
+// to their cases while all the emptied rows still stood there: 2.3 GB, the
+// highest memory of opening the log.
 template <typename Row>
 class RowParts {
  public:
@@ -2925,11 +2931,14 @@ class RowParts {
   // The next row of part t; its rows are added in order.
   void add(std::size_t t, Row&& row) {
     auto& part = parts_[t];
-    if (part.empty()) part.reserve(std::min(size_, count_ - t * size_));
-    part.push_back(std::move(row));
+    if (part.empty() || part.back().rows.size() == kBlock) {
+      const auto here = begin_of(t) + part.size() * kBlock;
+      part.emplace_back().rows.reserve(std::min(kBlock, begin_of(t + 1) - here));
+    }
+    part.back().rows.push_back(std::move(row));
   }
-  Row& operator[](std::size_t i) { return parts_[i / size_][i % size_]; }
-  const Row& operator[](std::size_t i) const { return parts_[i / size_][i % size_]; }
+  Row& operator[](std::size_t i) { return block_of(i).rows[i % size_ % kBlock]; }
+  const Row& operator[](std::size_t i) const { return parts_[i / size_][i % size_ / kBlock].rows[i % size_ % kBlock]; }
   [[nodiscard]] std::size_t size() const { return count_; }
   [[nodiscard]] std::size_t threads() const { return parts_.size(); }
   [[nodiscard]] std::size_t begin_of(std::size_t t) const { return std::min(count_, t * size_); }
@@ -2938,18 +2947,34 @@ class RowParts {
   void every(const Each& each) const {
     std::size_t i = 0;
     for (const auto& part : parts_)
-      for (const auto& row : part)
-        if (!each(row, i++)) return;
+      for (const auto& block : part)
+        for (const auto& row : block.rows)
+          if (!each(row, i++)) return;
+  }
+  // Row i will be taken once; each is told before the first is taken.
+  void want(std::size_t i) { block_of(i).wanted.fetch_add(1, std::memory_order_relaxed); }
+  // Row i, moved from by now, is not read again. Any thread may say so.
+  void taken(std::size_t i) {
+    auto& block = block_of(i);
+    if (block.wanted.fetch_sub(1, std::memory_order_acq_rel) == 1) std::vector<Row>().swap(block.rows);
   }
   void release() {
     run_parts(parts_.size(), [](std::size_t t) { return t; },
-              [&](std::size_t t, std::size_t, std::size_t) { std::vector<Row>().swap(parts_[t]); });
+              [&](std::size_t t, std::size_t, std::size_t) { std::deque<Block>().swap(parts_[t]); });
     count_ = 0;
   }
 
  private:
+  // About two megabytes of rows, which the allocator hands back at once.
+  static constexpr std::size_t kBlock = 4096;
+  struct Block {
+    std::vector<Row> rows;
+    std::atomic<std::uint32_t> wanted{0};
+  };
+  Block& block_of(std::size_t i) { return parts_[i / size_][i % size_ / kBlock]; }
+
   std::size_t count_, size_;
-  std::vector<std::vector<Row>> parts_;
+  std::vector<std::deque<Block>> parts_;
 };
 
 CsvEventData import_csv_event_data_impl(
@@ -4365,6 +4390,7 @@ CsvEventData import_csv_event_data_impl(
       for (std::size_t i = 0; i < part.rows.size(); ++i) {
         const auto order = kept_before[t] + i;
         kept[order] = part.rows[i];
+        pending.want(part.rows[i]);
         case_rows[part_cases[t][part.case_places[i]]++] = order;
       }
     });
@@ -4416,6 +4442,7 @@ CsvEventData import_csv_event_data_impl(
           }
         }
         trace.events.push_back(std::move(row.event));
+        pending.taken(kept[order]);
       }
       if (reference_batch && !case_attribute_indices.empty()) take_case_attributes(trace);
       // format_dataframe sorts the datetime64 column, at nanosecond (or

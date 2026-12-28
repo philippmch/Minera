@@ -408,6 +408,10 @@ function bytesOf(body: ReadableStream<Uint8Array>): () => Promise<Uint8Array | n
 const MANY_EVENTS = 1_000_000, TOLD_BY_EVENTS = 100_000;
 /** The share of a tab's memory its cases may take: the views' own work needs the rest. */
 const CASES_SHARE = 0.9;
+/** Round PG: what the heap holds between two sweeps, against what is in use. */
+const UNSWEPT = 1.6;
+/** Round PG: the numbers a page and its helper threads hold lie outside the heap, which a browser gives a quarter of the machine's memory at the most: they may take as much again. */
+const PAGE_OF_HEAP = 2;
 const gigabytes = (bytes: number) => (bytes / 2 ** 30).toFixed(1);
 
 /** Round NS: from so many events on the page keeps the cases as numbers (lean-cases.ts). */
@@ -417,11 +421,14 @@ export const LEAN_EVENTS = 150_000;
 export class CasesTooLarge extends Error {}
 
 /**
- * Round NO: what a big log's cases take in the tab at the most, from the text of the first of them. Round NS: as numbers
- * (lean-cases.ts), with what the page and two helper threads find out about them. Measured: 3.1 million events of 14
- * columns (84 characters an event): 490 bytes an event, 830,000 of 24 (225): 760; told with some room to spare.
+ * Round NO: what a big log's cases take in the tab at the most. Round PG: in its heap by how many events and cases there
+ * are, and in the whole page, helper threads included, by the text of the first events. Measured with all that "In short"
+ * finds out: 6.8 million events of 600,000 cases (29 characters an event) 1.0 GB in use in the heap and 4.4 GB in the
+ * page, 3.1 million of 14 columns (84) 3.6 GB in the page. It was one figure held against the heap (690 bytes an event of
+ * the 6.8 million), which refused a log whose cases are there after 14 s.
  */
-export const casesMemory = (events: number, textPerEvent: number): number => events * Math.min(1200, 400 + 3 * textPerEvent);
+export const casesMemory = (events: number, cases: number, textPerEvent: number): { heap: number; page: number } =>
+  ({ heap: (100 * events + 1400 * cases + 1e8) * UNSWEPT, page: events * (300 + 10 * textPerEvent) });
 
 /** Round NV: the characters an event has in JSON where it has so many bytes in numbers, by three logs of 0.9 to 3.1 million events (1.4 to 1.5 times as many). */
 const textOfNumbers = (bytesPerEvent: number): number => bytesPerEvent * 1.5;
@@ -430,9 +437,11 @@ const textOfNumbers = (bytesPerEvent: number): number => bytesPerEvent * 1.5;
  * Stops the cases of a log that would run the browser tab out of memory, which ends the whole page, analysis and all.
  * Browsers that do not say what a tab may take (Firefox, Safari) go on.
  */
-export function casesMustFit(events: number, textPerEvent: number, limit = (performance as { memory?: { jsHeapSizeLimit?: number } }).memory?.jsHeapSizeLimit): void {
-  const needed = casesMemory(events, textPerEvent);
-  if (!limit || needed <= limit * CASES_SHARE) return;
+export function casesMustFit(events: number, cases: number, textPerEvent: number, heapLimit = (performance as { memory?: { jsHeapSizeLimit?: number } }).memory?.jsHeapSizeLimit): void {
+  if (!heapLimit) return;
+  const memory = casesMemory(events, cases, textPerEvent), inPage = memory.page / PAGE_OF_HEAP > memory.heap;
+  const needed = inPage ? memory.page : memory.heap, limit = inPage ? heapLimit * PAGE_OF_HEAP : heapLimit;
+  if (needed <= limit * CASES_SHARE) return;
   throw new CasesTooLarge(`The ${events.toLocaleString("en-US")} events of this log are too many for one browser tab: their cases would take about ${gigabytes(needed)} GB of the ${gigabytes(limit)} GB it may use. Keep a part of the log with a filter, such as a time frame, to see its cases. The process map, the models and the figures here are of the whole log.`);
 }
 
@@ -449,12 +458,12 @@ function firstCases(text: string, activities: number): readonly Trace[] {
 interface ReadCases { head: Record<string, unknown> | null; traces: Trace[] | null; fits: boolean; events: number; keep(): void; }
 
 /** Round NV: the cases of an answer in numbers (sent-cases.ts), `first` its first bytes. */
-async function columnCases(first: Uint8Array, next: () => Promise<Uint8Array | null>, activities: number, events: number, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void): Promise<ReadCases> {
+async function columnCases(first: Uint8Array, next: () => Promise<Uint8Array | null>, activities: number, { events, cases }: { events: number; cases: number }, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void): Promise<ReadCases> {
   const body = new ColumnsBody();
   let told = events < MANY_EVENTS;
   for (let piece: Uint8Array | null = first; piece; piece = await next()) {
     signal?.throwIfAborted();
-    if (!told && piece.length) { body.add(piece); if (body.size) { told = true; casesMustFit(events, textOfNumbers(body.size / events)); } } else body.add(piece);
+    if (!told && piece.length) { body.add(piece); if (body.size) { told = true; casesMustFit(events, cases, textOfNumbers(body.size / events)); } } else body.add(piece);
     copy?.(piece);
   }
   copy?.(null);
@@ -468,7 +477,7 @@ async function columnCases(first: Uint8Array, next: () => Promise<Uint8Array | n
 async function casesOfBody(body: ReadableStream<Uint8Array>, activities: number, many: { events: number; cases: number }, signal?: AbortSignal, copy?: (piece: Uint8Array | null) => void, lean = false, tell?: (coming: CasesComing) => void): Promise<ReadCases | string> {
   const next = bytesOf(body);
   let first = await next();
-  if (first && isColumns(first)) return columnCases(first, next, activities, many.events, signal, copy);
+  if (first && isColumns(first)) return columnCases(first, next, activities, many, signal, copy);
   return compactCases(async () => { const own = first; first = null; return own ?? next(); }, activities, many, signal, copy, lean, tell);
 }
 
@@ -500,7 +509,7 @@ async function compactCases(next: () => Promise<Uint8Array | null>, activities: 
       add();
       if (!told && cases.traces) {
         const read = cases.come;
-        if (read >= TOLD_BY_EVENTS) { told = true; casesMustFit(events, text / read); }
+        if (read >= TOLD_BY_EVENTS) { told = true; casesMustFit(events, many.cases, text / read); }
       }
       await turn();
     }

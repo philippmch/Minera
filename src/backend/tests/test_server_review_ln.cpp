@@ -67,14 +67,14 @@ std::string describe(const httplib::Result& result) {
 using Items = httplib::MultipartFormDataItems;
 
 // 240 cases of 2 to 6 events with case, activity, timestamp and resource.
-std::string csv() {
+std::string csv(const std::string& name = "k") {
   std::string text = "case_id,activity,timestamp,resource\n";
   const char* steps[] = {"Register", "Check", "Decide", "Notify", "Archive", "Check"};
   for (int c = 0; c < 240; ++c) {
     const int length = 2 + c % 5;
     for (int e = 0; e < length; ++e) {
       const auto step = steps[(e + (c % 3 == 0 && e > 0 ? 1 : 0)) % 6];
-      text += "k" + std::to_string(c) + "," + step + ",2024-02-0" + std::to_string(1 + e) + " 0" +
+      text += name + std::to_string(c) + "," + step + ",2024-02-0" + std::to_string(1 + e) + " 0" +
               std::to_string(c % 10) + ":00:00,r" + std::to_string((c + e) % 4) + "\n";
     }
   }
@@ -124,8 +124,8 @@ std::string source_id(const std::string& body) {
   return body.substr(open + 1, body.find('"', open + 1) - open - 1);
 }
 
-httplib::Result mine(httplib::Client& client, const std::string& request_id) {
-  Items items = {{"log", csv(), "ln.csv", "text/csv"},
+httplib::Result mine(httplib::Client& client, const std::string& request_id, const std::string& name = "k") {
+  Items items = {{"log", csv(name), "ln.csv", "text/csv"},
                  {"case_column", "case_id", "", ""},
                  {"activity_column", "activity", "", ""},
                  {"timestamp_column", "timestamp", "", ""},
@@ -134,7 +134,8 @@ httplib::Result mine(httplib::Client& client, const std::string& request_id) {
   return client.Post("/api/mine", items);
 }
 
-// Mines the log twice (the second with a request id), cancels the second and
+// Mines the log and then another (with a request id; the same one again would be
+// read from the open one, round PG), cancels the second and
 // returns the cancel's answer, with the first source's id.
 std::pair<std::string, std::string> second_mine_canceled(const std::string& binary, const std::vector<std::string>& extra) {
   const auto server = start(binary, extra);
@@ -143,7 +144,7 @@ std::pair<std::string, std::string> second_mine_canceled(const std::string& bina
   const auto first = mine(client, "");
   expect("the first mine", first && first->status == 200, describe(first));
   const auto id = "6b1c3a52-5f7e-4d7a-9c1e-0a5b2e7c4d" + std::to_string(10 + server.port % 90);
-  const auto second = mine(client, id);
+  const auto second = mine(client, id, "other");
   expect("the second mine", second && second->status == 200, describe(second));
   const auto cancel = client.Post("/api/cancel-mine?request_id=" + id, "", "text/plain");
   expect("the cancel", cancel && cancel->status == 200, describe(cancel));
@@ -196,9 +197,9 @@ int main(int argc, char** argv) {
            answer + " (first " + first + ")");
   }
   {
-    // 960 events: 3.9 MB planned one after another (round NO; 4.4 MB before),
-    // 2 MB held; 4 MiB leaves too little beside the held log, which is let go.
-    const auto [answer, first] = second_mine_canceled(binary, {"--mine-memory-budget", "4M"});
+    // 960 events: 1.2 MB planned, all their cases alike (round PG; 3.9 MB before),
+    // 2 MB held; 2.5 MB leaves too little beside the held log, which is let go.
+    const auto [answer, first] = second_mine_canceled(binary, {"--mine-memory-budget", "2500000"});
     expect("without room, the previous log was let go",
            answer.find("\"active_source_id\":null") != std::string::npos && answer.find("\"canceled\":true") != std::string::npos,
            answer);

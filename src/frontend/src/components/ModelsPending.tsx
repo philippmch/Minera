@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { loadModels, TOO_MANY_STEPS_HELP, tooManyStepsText, useModelsLoad } from "../pending-models";
+import { loadModels, TOO_LARGE_HELP, TOO_MANY_STEPS_HELP, tooManyStepsText, useModelsLoad } from "../pending-models";
 import type { MineraExport } from "../types";
 import { CommonStepsOffer } from "./CommonStepsOffer";
 
@@ -15,6 +15,13 @@ export default function ModelsPending({ data }: { data: MineraExport }) {
       <p role="alert">{tooManyStepsText(load.error)}</p>
       <p>{TOO_MANY_STEPS_HELP} The other views are not affected.</p>
       <CommonStepsOffer data={data} />
+    </section>
+  );
+  if (load.status === "error" && load.tooLarge) return (
+    <section className="panel" aria-label="Models of this log">
+      <div className="panel-head"><h2>Too many events for a model</h2></div>
+      <p role="alert">{tooManyStepsText(load.error)}</p>
+      <p>{TOO_LARGE_HELP} The other views are not affected.</p>
     </section>
   );
   return (

@@ -56,6 +56,25 @@ std::string models_refused(const minera::EventLog& log) {
          std::to_string(kMostModelSteps);
 }
 
+// Round PG: the same for a log whose models do not fit the memory the server
+// may use, though its overview did.
+std::string models_too_large(const MineRun& run, const minera::EventLog& log) {
+  const auto& estimate = run.size_estimate;
+  const auto budget = mine_memory_budget();
+  if (!estimate.known || estimate.bytes_for(estimate.events) <= budget) return {};
+  std::uint64_t events = 0, steps = 0;
+  for (const auto& trace : log.traces) events += trace.events.size();
+  const auto distinct_events = distinct_case_events(log, &steps);
+  const auto needed = estimate.models_bytes_for(events, distinct_events, steps);
+  if (needed <= budget) return {};
+  const auto gigabytes = [](std::uint64_t bytes) {
+    const auto tenths = (bytes * 10 + (std::uint64_t{1} << 29)) >> 30;
+    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " GB";
+  };
+  return "the models of this log need about " + gigabytes(needed) + " of memory, and Minera takes up to " +
+         gigabytes(budget) + " here";
+}
+
 // How the routes read the open log for its models: the miners' settings.
 void keep_model_settings(MinedSession& session, const minera::MineParams& params, const minera::EventLog& log,
                          bool xes_input, const std::string& inductive_log_key) {
@@ -132,6 +151,7 @@ void answer_overview(const httplib::Request& request, httplib::Response& respons
   session->tree_ready = session->declare_ready = false;
   session->models_pending = true;
   session->models_refused = models_refused(log);
+  if (session->models_refused.empty()) session->models_refused = models_too_large(run, log);
   session->later_models = std::make_shared<const LaterModels>(LaterModels{run.params});
   bind_answer_to_session(body, *session, run, overview.eventually_error, ",\"models_pending\":true");
   publish_active_mining(run.ticket, session);
@@ -270,6 +290,9 @@ void handle_mine_models(const httplib::Request& request, httplib::Response& resp
     run.ticket = std::make_shared<ActiveMiningTicket>();
     run.ticket->ahead = true;
     if (open->import_size) run.size_estimate = *open->import_size;
+    // Round PG: the whole log stands beside a filtered one.
+    if (open->import_source && open->import_source->checked_log_if_available() != &open->active_source->checked_log())
+      run.held_bytes = read_log_bytes(run.size_estimate);
     run.disconnected = disconnected;
     run.cancelled = cancelled;
     run.models_of = open;

@@ -438,12 +438,14 @@ minera::EventLog requested_filters_applied(minera::EventLog&& original, const mi
 // `reuse` offers a source an earlier read built (see ReusableImport): taken
 // when it holds the same bytes under the same name and read controls.
 // `imported` receives the unfiltered source this call read or reused, with
-// its key, where a later read may reuse it.
+// its key, where a later read may reuse it. `before_copy` is told how many
+// events a filter is about to copy, and whether as they stand; it may throw.
 minera::ActiveEventSource prepare_active_event_source(
     const httplib::Request& request, const std::string& bytes,
     const std::string& dataset, minera::MineParams& params,
     std::string* paired_csv_error = nullptr, bool allow_legacy_csv_log = false, bool xes_legacy_log = false,
-    const ReusableImport* reuse = nullptr, ReusableImport* imported = nullptr) {
+    const ReusableImport* reuse = nullptr, ReusableImport* imported = nullptr,
+    const std::function<void(std::size_t, bool)>& before_copy = {}) {
   auto format = active_source_field(request, "mining_input_format");
   if (format.empty()) format = "auto";
   if (format != "auto" && format != "table")
@@ -625,7 +627,13 @@ minera::ActiveEventSource prepare_active_event_source(
              : std::function<void(const minera::EventLog&, std::vector<char>&)>(
                    [&](const minera::EventLog& log, std::vector<char>& kept) {
                      variants_decided = minera::narrow_to_variant_pass(log, wanted, kept);
-                   }));
+                   }),
+    // Round PG: with whole cases kept or left out there is no more to do.
+    [&](std::size_t events) {
+      const bool decided = static_cast<bool>(keeps_case) || variants_decided;
+      if (before_copy) before_copy(events, decided);
+      return decided;
+    });
   }
   return source;
 }

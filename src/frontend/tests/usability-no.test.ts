@@ -1,7 +1,7 @@
 // Round NO: a large workbook is read by a helper thread, which hands over the finished table.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { attributeBreakdowns } from "../src/attribute-breakdown";
-import { casesMemory, casesMustFit, loadTraces, markLiveTraces, retainTraces, traceLoad } from "../src/mine-traces";
+import { casesMustFit, loadTraces, markLiveTraces, retainTraces, traceLoad } from "../src/mine-traces";
 import { openableLogFile, workbookNote, workbookSheetFile } from "../src/opened-log-file";
 import { workbookAnswer, type WorkbookAnswer, type WorkbookAsked } from "../src/workbook-read";
 import { movedLimit, outcomeStandOutSlices } from "../src/outcomes";
@@ -105,13 +105,12 @@ describe("a log whose cases are more than a browser tab holds", () => {
   afterEach(() => { retainTraces(null); vi.unstubAllGlobals(); });
 
   it("is told by the text of its first cases and the memory a tab may use", () => {
-    // 3.1 million events of 14 columns take 490 bytes an event in all threads of the tab, and 5.5 million of them fit into 4 GB.
-    expect(() => casesMustFit(5_500_000, 84, 4 * GB)).not.toThrow();
-    expect(() => casesMustFit(4_715_705, 43, 4 * GB)).not.toThrow();
-    expect(() => casesMustFit(6_000_000, 84, 4 * GB)).toThrow("The 6,000,000 events of this log are too many for one browser tab: their cases would take about 3.6 GB of the 4.0 GB it may use.");
+    // 3.1 million events of 14 columns take 3.6 GB in all threads of the tab, and 5.5 million of them fit where its heap may take 4 GB.
+    expect(() => casesMustFit(5_500_000, 600_000, 84, 4 * GB)).not.toThrow();
+    expect(() => casesMustFit(4_715_705, 600_000, 43, 4 * GB)).not.toThrow();
+    expect(() => casesMustFit(8_000_000, 600_000, 84, 4 * GB)).toThrow("The 8,000,000 events of this log are too many for one browser tab: their cases would take about 8.5 GB of the 8.0 GB it may use.");
     // A browser that does not say what a tab may use tries.
-    expect(() => casesMustFit(60_000_000, 84, undefined)).not.toThrow();
-    expect(casesMemory(1_000_000, 500)).toBe(1_200_000_000);
+    expect(() => casesMustFit(60_000_000, 600_000, 84, undefined)).not.toThrow();
   });
 
   it("stops reading, says so, and offers no second try", async () => {

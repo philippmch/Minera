@@ -89,7 +89,7 @@ int main(int argc, char** argv) {
   const int port = free_port();
   const std::string port_text = std::to_string(port);
   std::vector<std::string> args = {argv[1], "--port", port_text, "--frontend", "/nonexistent-minera-frontend",
-                                   "--mine-memory-budget", "500000"};
+                                   "--mine-memory-budget", "300000"};
   std::vector<char*> raw;
   for (auto& arg : args) raw.push_back(arg.data());
   raw.push_back(nullptr);

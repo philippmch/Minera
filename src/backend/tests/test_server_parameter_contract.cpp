@@ -1496,11 +1496,11 @@ int main(int argc, char** argv) {
       };
 
       // 413 MINE_LIMIT, before anything is parsed (no stage pause applies).
-      auto r = mine_on(limits, generated(100, 3), {});
+      auto r = mine_on(limits, generated(150, 3), {});
       check(r && r->status == 413 && contains(r, "\"family\":\"MINE_LIMIT\"") &&
                 contains(r, "\"limit\":\"mine_memory_budget\"") &&
-                contains(r, "\"estimated_events\":300,") &&
-                contains(r, "\"estimated_bytes\":1228800,") &&
+                contains(r, "\"estimated_events\":450,") &&
+                contains(r, "\"estimated_bytes\":1843200,") &&
                 contains(r, "\"memory_budget_bytes\":530000,") &&
                 contains(r, "\"max_mine_events\":60,") &&
                 contains(r, "--mine-memory-budget") && valid_json(r->body),
@@ -1512,8 +1512,9 @@ int main(int argc, char** argv) {
       // An XES log is estimated from its <event> tags (and, with zlib, a gzip
       // one as it inflates); three attribute keys mean no extra columns. Each
       // trace's name is a value of its own: 75 * 384 bytes, 96 an event. The
-      // traces are all alike, so an event is planned at 1,792 bytes and 1,024
-      // for XES, those of one of them at 5,120 more (round NO).
+      // traces are all alike, so an event is planned at 960 bytes, 256 for
+      // its share of a case (round PG) and 1,024 for XES, those of one of them
+      // at 5,120 more (round NO).
       {
         std::string xes = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<log xes.version=\"1.0\">";
         for (int c = 0; c < 75; ++c) {
@@ -1534,7 +1535,7 @@ int main(int argc, char** argv) {
           const auto x = limits.Post("/api/mine", items);
           check(x && x->status == 413 && contains(x, "\"limit\":\"mine_memory_budget\"") &&
                     contains(x, "\"estimated_events\":300,") && contains(x, "\"extra_columns\":0,") &&
-                    contains(x, "\"estimated_bytes\":894080,"),
+                    contains(x, "\"estimated_bytes\":721280,"),
                 name + " over the budget gets 413 MINE_LIMIT: " + describe(x));
           // xes_max_traces stops the import after that many traces, so the
           // estimate counts only their events (10 traces: 40 events, admitted).
@@ -1782,8 +1783,8 @@ int main(int argc, char** argv) {
   }
 
   // Address-space limits (ulimit -v, prlimit --as). The default mining memory
-  // budget honours one: under 2 GiB it is at most 1 GiB, so a log of 700,000
-  // events (about 1.25 GB estimated) gets 413 MINE_LIMIT before it is parsed
+  // budget honours one: under 2 GiB it is at most 1 GiB, so a log of 1.2 million
+  // events (about 1.28 GB estimated) gets 413 MINE_LIMIT before it is parsed
   // instead of running the server out of memory. With the budget raised past
   // a 1.5 GiB limit, a mine of 800,000 events (400,000 before round ML made
   // an event smaller) that runs out of memory gets
@@ -1831,8 +1832,8 @@ int main(int argc, char** argv) {
             "under a 2 GiB address-space limit the stream event ceiling is at most 524288: " + describe(list));
     }
     std::string csv = "case_id,activity,timestamp\n";
-    // 700,000 events plan 1.2 GiB side by side, all their cases alike (1.75 KiB each, round NO).
-    for (int e = 0; e < (raised ? 800000 : 700000); ++e)
+    // 1.2 million events plan 1.2 GiB, all their cases alike (1,063 bytes each, round PG; 700,000 before).
+    for (int e = 0; e < (raised ? 800000 : 1200000); ++e)
       csv += "c" + std::to_string(e / 10) + ",A" + std::to_string(e % 10) + ",2024-01-01T00:00:00Z\n";
     httplib::MultipartFormDataItems big = {{"log", csv, "big.csv", "text/csv"}};
     const auto r = limited.Post("/api/mine", big);

@@ -590,7 +590,7 @@ function tellsAlike(of: ArrayLike<number>, other: ArrayLike<number>): boolean {
 function* aloneSlices(changing: readonly Facet[], kinds: readonly Facet[], pairs: readonly CombinedCause[], read: Read, table: LogCases["table"]): Slices<CombinedCause[]> {
   const { size, steps, start, did, last, over, periods } = read;
   interface Lead { facet: Facet; pick: number; step: number; weight: number; comes: NonNullable<CombinedCause["comes"]>; }
-  const found: Lead[] = [], tallies: { facet: Facet; cases: Float64Array; held: Float64Array }[] = [];
+  const found: Lead[] = [], tallies: { facet: Facet; cases: Float64Array; held: Float64Array; over: Uint8Array }[] = [];
   let looked = 0;
   for (const facet of changing) {
     const cases = new Float64Array(facet.bins), held = new Float64Array(facet.bins * steps.length);
@@ -600,13 +600,16 @@ function* aloneSlices(changing: readonly Facet[], kinds: readonly Facet[], pairs
       cases[bin]++;
       for (let at = start[index]; at < start[index + 1]; at++) if (last[at] > facet.at![index]) held[bin * steps.length + did[at]]++;
     } });
-    tallies.push({ facet, cases, held });
+    tallies.push({ facet, cases, held, over: endedByThen(facet, over, table) });
     looked += facet.picks.length * steps.length;
   }
   const errors = errorsAmong(Math.max(1, looked)) + SURER;
-  for (const { facet, cases, held } of tallies) for (let step = 0, after = comeAfter(read, facet); step < steps.length; step++) {
+  const ended = new Map(tallies.map(({ facet, over }) => [facet, over]));
+  for (const { facet, cases: ofBins, held } of tallies) for (let step = 0, after = comeAfter(read, facet); step < steps.length; step++) {
     if (!after[step]) continue;
-    const all = cases.reduce((sum, count) => sum + count, 0), allHeld = cases.reduce((sum, _, bin) => sum + held[bin * steps.length + step], 0), shares = [...cases].map((count, bin) => held[bin * steps.length + step] / count);
+    // Whether a step is done again is asked of the cases that go on.
+    const none = steps[step] === facet.step ? ended.get(facet)! : undefined, cases = none?.includes(1) ? ofBins.map((count, bin) => none[bin] ? 0 : count) : ofBins;
+    const all = cases.reduce((sum, count) => sum + count, 0), allHeld = cases.reduce((sum, count, bin) => sum + (count ? held[bin * steps.length + step] : 0), 0), shares = [...cases].map((count, bin) => held[bin * steps.length + step] / count);
     if (shares.some((share, bin) => cases[bin] >= FEWEST && share >= SAYS_IT && shares.some((other, beside) => cases[beside] >= FEWEST && other <= 1 - SAYS_IT))) continue;
     facet.picks.forEach((_, pick) => {
       const own = cases[pick], through = held[pick * steps.length + step], others = all - own, othersHeld = allHeld - through;
@@ -622,7 +625,8 @@ function* aloneSlices(changing: readonly Facet[], kinds: readonly Facet[], pairs
     // One finding of a column; where it holds only together with another thing, that is told of the two.
     if (columns.has(cause.key) || pairs.some((pair) => pair.comes && (pair.comes.step === steps[step] || steps[step] === facet.step) && pair.causes.some((other) => other.kind === "on" && other.key === cause.key))) continue;
     yield;
-    const does = goThrough(read, step, facet.at), side = numbersOf(Int8Array, facet.of, (bin, index) => bin < 0 || !over[index] ? -1 : Number(bin === pick));
+    const none = steps[step] === facet.step ? ended.get(facet)! : undefined;
+    const does = goThrough(read, step, facet.at), side = numbersOf(Int8Array, facet.of, (bin, index) => bin < 0 || !over[index] || none?.[bin] ? -1 : Number(bin === pick));
     if (onlyOtherMonths(does, side, periods)) continue;
     let stays = true;
     for (const kind of kinds) { if (!stays) break; yield; stays = kind.at?.some((at, index) => at > facet.at![index] && facet.of[index] >= 0) || staysWithin(kind, side, does, comes); }
@@ -631,6 +635,26 @@ function* aloneSlices(changing: readonly Facet[], kinds: readonly Facet[], pairs
     told.push({ causes: [cause], ids: idsOf((index) => facet.of[index] === pick, size), comes: steps[step] === facet.step ? { ...comes, again: true } : { ...comes, twin: firstTwin(table, steps[step]), ...lastThere(table, steps[step]) } });
   }
   return told;
+}
+
+/**
+ * Round PG: the values (1) whose cases mostly end with a step the others hardly end with. "None of the cases with
+ * Ablehnungsgrund “Vertragsbindung” on “Anmeldung abgelehnt” do it more than once" only says that those are cancelled;
+ * and held against them too, every other reason seems to lead there more often.
+ */
+function endedByThen({ of, bins }: Facet, over: ArrayLike<number>, { offsets, steps, names }: LogCases["table"]): Uint8Array {
+  const cases = new Float64Array(bins), ends = new Float64Array(bins * names.length), all = new Float64Array(names.length);
+  let size = 0;
+  for (let index = 0; index < of.length; index++) {
+    const bin = of[index];
+    if (bin < 0 || !over[index] || offsets[index + 1] === offsets[index]) continue;
+    const last = steps[offsets[index + 1] - 1];
+    size++; cases[bin]++; all[last]++; ends[bin * names.length + last]++;
+  }
+  return Uint8Array.from(cases, (own, bin) => Number(own > 0 && size > own && names.some((_, step) => {
+    const held = ends[bin * names.length + step];
+    return held / own - (all[step] - held) / (size - own) >= 0.5;
+  })));
 }
 
 /** Whether most of a difference is there among cases of one kind too: an instrument that gets all the soil has the soil's repeats. Where most of its cases have no others of their kind nothing can be said. */

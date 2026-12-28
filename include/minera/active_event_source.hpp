@@ -164,11 +164,18 @@ class ActiveEventSource {
   // the source's log, set for the cases `keeps_case` keeps) of more cases the
   // pipeline drops whole (narrow_to_variant_pass), which are not copied
   // either.
+  // Round PG: `as_they_stand`, when given, is called once the cases to copy
+  // are known, with the number of their events. It may throw to refuse the
+  // copy; true tells that the pipeline would give back exactly these cases
+  // (all it does was decided by the two tests above). It is not run then, and
+  // no event is marked for it: the mark was more than half of what a filtered
+  // log took (6.3 of 6.8 million events: 5.2 GB beside the whole log).
   [[nodiscard]] ActiveEventSource with_filters(
       const NativeFilterPipeline& pipeline,
       const std::vector<std::string>& referenced_attribute_keys = {},
       const std::function<bool(const Trace&)>& keeps_case = {},
-      const std::function<void(const EventLog&, std::vector<char>&)>& narrow_cases = {}) const;
+      const std::function<void(const EventLog&, std::vector<char>&)>& narrow_cases = {},
+      const std::function<bool(std::size_t)>& as_they_stand = {}) const;
 
  private:
   struct State;

@@ -40,15 +40,16 @@ constexpr std::uint64_t kMineBytesPerEvent = 7 * 1024;
 // KiB an event on Road Traffic Fines, 3.3 KiB with ten further columns on
 // 1.6 million events of purchase orders (5.3 GB; 4.7 GB one after another,
 // but 47 s instead of 28). One of 120 steps in an order never repeated peaks
-// at 7.1 KiB. So such a log is planned at the first figure for each event
-// and the second more for each event of its distinct cases, whenever that is
+// at 7.1 KiB. So such a log is planned at one figure for each event
+// and another more for each event of its distinct cases, whenever that is
 // less than kMineBytesPerEvent.
 // Round NO: 1.4 KiB an event for 1.5 million events of four columns, 1.9 with
 // ten further ones on 943,141 and on 3.1 million events, 3.0 with twenty; 4.1
-// where no case is like another. Since these figures also decide what is
-// admitted (bytes_for), 3.1 million events of 14 columns open on a 16 GB
-// machine, in 6 GB, where they were refused with a plan of 15.8.
-constexpr std::uint64_t kMineRepeatedBytesPerEvent = 1792;
+// where no case is like another. These figures also decide what is admitted
+// (bytes_for).
+// Round PG: the first of them (1,792 bytes) is what opening the log takes
+// (overview_bytes_for): with their models side by side the logs measured
+// there peaked at 0.98 to 1.02 times what opening them did.
 constexpr std::uint64_t kMineDistinctCaseBytesPerEvent = 5 * 1024;
 // Round OF: that figure is for sixty different steps and more. A replayed case
 // holds the more places the more steps the log has: with 10, 20, 30 and 60 of
@@ -68,6 +69,25 @@ constexpr std::uint64_t kMineTwoAtATimeBytesPerEvent = 6 * 1024;
 // 4.5 KiB (round LW) 1.8M, at 4 KiB (round NO, at most that measured: cases of
 // 120 steps in any order; 2.6 with 60 steps) 2M.
 constexpr std::uint64_t kMineSequentialBytesPerEvent = 4096;
+// Round PG: a log answered with its overview first (models_later) needs only
+// this to open, and its models are planned once they are asked for
+// (models_bytes_for). Eleven logs of 0.7 to 6.8 million events peaked at 888
+// to 1,362 bytes an event where their columns repeat, the most where a case
+// has fewest events (330,000 mails of 2.6 events). Where the cases are counted
+// the plan goes by them: at most 4% below the peak of a log of four columns
+// whose rows stand in the order of their times, 11 to 20% above the others'.
+constexpr std::uint64_t kMineOverviewBytesPerEvent = 1280;
+constexpr std::uint64_t kMineOverviewBaseBytesPerEvent = 960;
+constexpr std::uint64_t kMineOverviewBytesPerCase = 1024;
+// An XES log is held as it was sent and read from that: with 24 attributes an
+// event (1,005 bytes of file each) opening it peaked 2.1 KiB an event above
+// the same log as CSV, with 4 (176 bytes) 0.6. What this passes
+// kMineXesBytesPerEvent by is added.
+constexpr std::uint64_t kMineXesOverviewBytesPerEvent = 352;
+constexpr std::uint64_t kMineXesOverviewBytesPerFileByte = 2;
+// What the models add one after another for each event of a distinct case and
+// each different step of the log: 0.8 KiB an event with 30 steps in any order.
+constexpr std::uint64_t kMineSequentialBytesPerStep = 32;
 // Round NO: what an XES log adds to each of these: its events' attributes are
 // read one by one (claims 0.7 KiB an event above the same log as CSV, the log
 // of sixty steps 1.1 side by side and 0.8 two at a time).
@@ -119,11 +139,13 @@ struct MineSizeEstimate {
   // The bytes of a CSV's data rows; the text of the attribute values of an
   // XES log's events.
   std::uint64_t text_bytes = 0;
-  // An XES log (kMineXesBytesPerEvent).
+  // An XES log (kMineXesBytesPerEvent), and the bytes of its file (inflated).
   bool xes = false;
+  std::uint64_t file_bytes = 0;
   // The events of the log's distinct cases, told apart by their activities as
   // they stand in the file; where they were not counted, every case may be one.
   bool distinct_counted = false;
+  std::uint64_t cases = 0;  // counted with them
   std::uint64_t distinct_events = 0;
   // Further columns a row fills on average (rounded up).
   std::uint64_t extra_columns() const {
@@ -154,19 +176,36 @@ struct MineSizeEstimate {
   // they were counted.
   std::uint64_t side_by_side_bytes_for(std::uint64_t events, std::uint64_t distinct_events,
                                        std::uint64_t steps = UINT64_MAX) const {
-    const auto columns_added = column_bytes_per_event();
-    const auto per_event = kMineRepeatedBytesPerEvent + columns_added;
-    if (events != 0 && per_event > UINT64_MAX / 4 / events) return UINT64_MAX;
+    const auto opened = overview_bytes_for(events);
+    if (opened > UINT64_MAX / 4) return UINT64_MAX;
     constexpr auto kEverStep = (kMineDistinctCaseBytesPerEvent - kMineDistinctCaseBaseBytesPerEvent) / kMineDistinctCaseBytesPerStep;
     const auto per_distinct = steps > kEverStep ? kMineDistinctCaseBytesPerEvent
                                                 : kMineDistinctCaseBaseBytesPerEvent + steps * kMineDistinctCaseBytesPerStep;
-    return std::min(side_by_side_bytes_for(events), events * per_event + distinct_events * per_distinct);
+    return std::min(side_by_side_bytes_for(events), opened + distinct_events * per_distinct);
   }
   // The planned size of a mine with its model checks two at a time.
   std::uint64_t two_at_a_time_bytes_for(std::uint64_t events) const {
     const auto per_event = kMineTwoAtATimeBytesPerEvent + column_bytes_per_event();
     if (events != 0 && per_event > UINT64_MAX / events) return UINT64_MAX;
     return events * per_event;
+  }
+  // The planned size of opening a log without its models.
+  std::uint64_t overview_bytes_for(std::uint64_t events) const {
+    const auto log_events = std::max<std::uint64_t>(1, this->events);
+    const auto file = kMineXesOverviewBytesPerEvent + kMineXesOverviewBytesPerFileByte * (file_bytes / log_events);
+    const auto read_from = xes && file > kMineXesBytesPerEvent ? file - kMineXesBytesPerEvent : 0;
+    const auto per_event = column_bytes_per_event() + read_from + (distinct_counted
+        ? kMineOverviewBaseBytesPerEvent + (kMineOverviewBytesPerCase * cases + log_events - 1) / log_events
+        : kMineOverviewBytesPerEvent);
+    if (events != 0 && per_event > UINT64_MAX / events) return UINT64_MAX;
+    return events * per_event;
+  }
+  // The least the models of the open log can be found with: one after another.
+  std::uint64_t models_bytes_for(std::uint64_t events, std::uint64_t distinct_events, std::uint64_t steps) const {
+    const auto opened = overview_bytes_for(events);
+    if (opened > UINT64_MAX / 4) return UINT64_MAX;
+    constexpr auto kMost = kMineSequentialBytesPerEvent / kMineSequentialBytesPerStep;
+    return opened + distinct_events * std::min(steps, kMost) * kMineSequentialBytesPerStep;
   }
   // What the admission plans with: the mine one after another, or side by side
   // where the log's cases repeat so much that this takes less.
@@ -176,6 +215,10 @@ struct MineSizeEstimate {
     const auto one_after_another = retained_events * per_event;
     if (!distinct_counted) return one_after_another;
     return std::min(one_after_another, side_by_side_bytes_for(retained_events, std::min(distinct_events, retained_events)));
+  }
+  // What opening the log takes, with its models or before them.
+  std::uint64_t opening_bytes(bool overview_first) const {
+    return overview_first ? overview_bytes_for(events) : bytes_for(events);
   }
 };
 
@@ -237,9 +280,11 @@ class DistinctCsvCases {
   }
   // The rows of the file, part after part of it. Round NU: each thread counts
   // the cases whose hash falls to it.
-  std::uint64_t events(const std::vector<std::vector<Row>>& parts) const {
+  // `counted`: how many cases there are.
+  std::uint64_t events(const std::vector<std::vector<Row>>& parts, std::uint64_t& counted) const {
     const auto threads = std::max<std::size_t>(1, parts.size());
     std::vector<std::unordered_map<std::uint64_t, std::uint64_t>> sequences(threads);  // a sequence and its events, once
+    std::vector<std::uint64_t> own_cases(threads);
     minera::detail::in_parallel_parts(threads, 1, [&](std::size_t first, std::size_t last) {
       for (std::size_t mine = first; mine < last; ++mine) {
         // By the hash of a case's name: the sequence so far and its events.
@@ -256,9 +301,12 @@ class DistinctCsvCases {
             open->first = case_sequence_step(open->first, row.activity);
             ++open->second;
           }
+        own_cases[mine] = cases.size();
         for (const auto& [id, one] : cases) sequences[mine].try_emplace(one.first, one.second);
       }
     });
+    counted = 0;
+    for (const auto own : own_cases) counted += own;
     std::unordered_set<std::uint64_t> seen;
     std::uint64_t events = 0;
     for (const auto& own : sequences)
@@ -474,7 +522,7 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter,
   estimate.text_bytes = bytes.size() - header_end;
   if (distinct && distinct->known()) {
     estimate.distinct_counted = true;
-    estimate.distinct_events = distinct->events(rows);
+    estimate.distinct_events = distinct->events(rows, estimate.cases);
   }
   return estimate;
 }

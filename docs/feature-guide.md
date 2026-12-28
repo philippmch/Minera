@@ -435,9 +435,15 @@ every trace). A value that repeats in its column is kept once, so a further
 one after another; a log whose events at 6 KiB (two at a time) or 7 KiB
 (side by side) fit the budget runs them together, which is faster. What the
 models need grows with the cases that differ, not with the events: a log is
-also planned at 1.75 KiB per event plus 5 KiB for each event of its distinct
-cases (told apart by their activities), and the smaller plan counts, so 3.1
-million events of 14 columns and 705 variants open on a 16 GB machine. The budget is half of the physical memory, or of the
+also planned at what opening it takes (below) plus 5 KiB for each event of its
+distinct cases (told apart by their activities), and the smaller plan counts,
+so 3.1 million events of 14 columns and 705 variants open on a 16 GB machine.
+With `models_later=true`, as the app asks, a log needs only what opening it
+takes: 960 bytes per event and 1 KiB per case besides its columns (1,280 bytes
+per event where that is less than half the budget and the cases are not
+counted). 6.8 million parcel scans open that way in 6.8 GB. Its models are
+planned once they are asked for, and `POST /api/mine-models` answers 413 with
+a sentence where they do not fit. The budget is half of the physical memory, or of the
 container's cgroup limit when lower; `minera_server --mine-memory-budget
 BYTES` (suffix K, M, G or T) sets it and `--max-mine-events N` adds an event
 cap. A log over either gets 413 with `{"family":"MINE_LIMIT", "error",
@@ -451,7 +457,14 @@ Long text counts: a CSV row's bytes, or an XES event's attribute values,
 beyond 96 for the base columns and 48 for each further one add 4 bytes each
 to the plan, and a new value's bytes beyond 32 another 3. Sampling and filter controls do not
 change the estimate: the whole upload is imported and retained as the source,
-and they trim only the mined view. JSON event tables
+and they trim only the mined view. A filter of the open log stands beside the
+whole one, though, so the cases it keeps are counted before they are copied
+(about 560 bytes an event as they stand, 1 KiB where the filter changes
+them). Where they do not fit into the budget and a quarter (a budget that was
+set is kept to), or into the memory free at that moment, the filtered log it
+would replace goes first; where that is not enough, the answer is 413 with
+`{"family":"FILTER_LIMIT", "error", "events", "estimated_bytes",
+"memory_limit_bytes", "available_bytes"}` and the open log stays. JSON event tables
 (`mining_input_format=table`) are not pre-scanned. Only one `/api/mine` runs
 at a time; another gets 503 with `Retry-After` and `{"family":"MINE_BUSY",
 "error":"Another log is being mined — wait or cancel it.", "canceling",

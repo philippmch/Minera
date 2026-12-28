@@ -124,15 +124,16 @@ int main(int argc, char** argv) {
     }
     return std::pair{log + "</log>\n", values};
   };
-  // Every case has the same activities, so an event is planned at 1,792 bytes, 1,024 more in an XES log, and each
-  // event of the one distinct case at 5,120 more (round NO; 4,608 an event before).
-  constexpr long long repeated = 1792 + 1024, distinct = 5120;
+  // Every case has the same activities, so an event is planned at 960 bytes and its share of 1,024 a case (round PG;
+  // 1,792 before), 1,024 more in an XES log, and each event of the one distinct case at 5,120 more (round NO).
+  const auto repeated = [](long long events) {return 960 + (1024 * 100 + events - 1) / events + 1024;};
+  constexpr long long distinct = 5120;
   // Short values: the four base attributes, and 384 bytes for each value stored anew: a name a trace and the one
   // amount, 101 in 300 events (round ML; 512 a further attribute before).
   const auto [short_log, short_values] = xes({{"amount", "123.45"}});
   (void)short_values;
   const auto short_plan = mine(client, short_log, "short.xes", {{"xes_keep_offsets", "true"}});
-  check(number_after(short_plan, "extra_columns") == 0 && number_after(short_plan, "estimated_bytes") == 300LL * (repeated + 130) + 3 * distinct,
+  check(number_after(short_plan, "extra_columns") == 0 && number_after(short_plan, "estimated_bytes") == 300LL * (repeated(300) + 130) + 3 * distinct,
         "short values plan as before: " + short_plan.substr(0, 400));
   // Two comments of 400 characters: about 821 bytes of values an event, 144 planned for (96 for the four base
   // columns, of which the case, activity and time are filled, and 48 for the one further).
@@ -141,9 +142,11 @@ int main(int argc, char** argv) {
   const auto [long_log, long_values] = xes({{"comment", text}, {"note", text}});
   const auto long_plan = mine(client, long_log, "long.xes", {{"xes_keep_offsets", "true"}});
   const long long per_event = long_values / 300, covered = 96 + 48 * 1;
+  // The file is held as well: 352 bytes an event and 2 for each of its bytes, past the 1,024 of an XES log (round PG).
+  const long long held = 352 + 2 * static_cast<long long>(long_log.size() / 300) - 1024;
   check(per_event > 815 && per_event < 830, "value bytes " + std::to_string(per_event));
   check(number_after(long_plan, "extra_columns") == 1 &&
-            number_after(long_plan, "estimated_bytes") == 300LL * (repeated + 32 + 138 + 4 * (per_event - covered)) + 3 * distinct,
+            number_after(long_plan, "estimated_bytes") == 300LL * (repeated(300) + held + 32 + 138 + 4 * (per_event - covered)) + 3 * distinct,
         "long values plan 4 bytes for every byte beyond: " + long_plan.substr(0, 400));
   check(long_plan.find("\"family\":\"MINE_LIMIT\"") != std::string::npos, "refused with its plan: " + long_plan.substr(0, 200));
 
@@ -166,7 +169,7 @@ int main(int argc, char** argv) {
     }
     log += "</log>\n";
     const auto plan = mine(client, log, "sparse.xes");
-    check(number_after(plan, "extra_columns") == 8 && number_after(plan, "estimated_bytes") == 400LL * (repeated + 32 * 8 + 297) + 4 * distinct,
+    check(number_after(plan, "extra_columns") == 8 && number_after(plan, "estimated_bytes") == 400LL * (repeated(400) + 32 * 8 + 297) + 4 * distinct,
           "every event's attributes are planned, not the first event's: " + plan.substr(0, 400));
     // A trace attribute written after the trace's events still describes each of them; an empty <event/> carries
     // nothing. 100 traces: name, 4 events of 2 keys and an <event/>, then 6 trace attributes: (1 + 6) * 5 + 8 = 43
@@ -184,7 +187,7 @@ int main(int argc, char** argv) {
     late += "</log>\n";
     const auto late_plan = mine(client, late, "late.xes");
     check(number_after(late_plan, "estimated_events") == 500 && number_after(late_plan, "extra_columns") == 5 &&
-              number_after(late_plan, "estimated_bytes") == 500LL * (repeated + 32 * 5 + 538) + 5 * distinct,
+              number_after(late_plan, "estimated_bytes") == 500LL * (repeated(500) + 32 * 5 + 538) + 5 * distinct,
           "trace attributes after the events count for each event: " + late_plan.substr(0, 400));
   }
 

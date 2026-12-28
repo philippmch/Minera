@@ -119,6 +119,7 @@ class XesMineScanner {
   bool full() const {return full_;}
   void feed(std::string_view chunk) {
     if (full_) return;
+    file_bytes_ += chunk.size();
     // A tag cut by the chunk's end is carried into the next one.
     std::string text = std::move(carry_);
     carry_.clear();
@@ -195,6 +196,8 @@ class XesMineScanner {
     stored_text_bytes_ += later.stored_text_bytes_;
     text_bytes_ += later.text_bytes_;
     activities_ = activities_ || later.activities_;
+    traces_ += later.traces_;
+    file_bytes_ += later.file_bytes_;
     for (const auto& [sequence, events] : later.seen_)
       if (seen_.emplace(sequence, events).second) distinct_events_ += events;
     // The trace the file ends in, if it is cut short.
@@ -216,13 +219,15 @@ class XesMineScanner {
     // Cases without the activity attribute would all look alike.
     estimate.distinct_counted = activities_;
     estimate.distinct_events = distinct_events_ + (in_trace_ ? trace_events_ : 0);
+    estimate.cases = traces_;
+    estimate.file_bytes = file_bytes_;
     return estimate;
   }
 
  private:
   std::string carry_;
   std::uint64_t events_ = 0, keys_ = 0, trace_keys_ = 0, trace_events_ = 0;
-  std::uint64_t stored_ = 0, stored_text_bytes_ = 0, text_bytes_ = 0;
+  std::uint64_t stored_ = 0, stored_text_bytes_ = 0, text_bytes_ = 0, file_bytes_ = 0;
   bool in_event_ = false, in_trace_ = false;
   // The running trace's activities, the ones seen before it and their events.
   std::uint64_t sequence_ = 0, distinct_events_ = 0;
@@ -325,9 +330,12 @@ std::string mine_size_key(const std::string& dataset, const minera::MineParams& 
 
 // `known` is the estimate of an earlier mine of the same bytes under the same
 // mine_size_key, checked again (the room may have changed) instead of counted.
+// `overview_first`: the log is opened without its models, which are planned
+// when they are asked for (round PG; 6.8 million parcel scans were refused for
+// models that need less than opening the log does).
 MineSizeEstimate check_mine_size_limit(const httplib::Request& request, const std::string& bytes,
                                        const std::string& dataset, const minera::MineParams& params,
-                                       const MineSizeEstimate* known = nullptr) {
+                                       const MineSizeEstimate* known = nullptr, bool overview_first = false) {
   if (active_source_field(request, "mining_input_format") == "table") return {};  // JSON tables are not pre-scanned
   const auto& x = params.xes;
   const auto& c = params.csv;
@@ -337,26 +345,28 @@ MineSizeEstimate check_mine_size_limit(const httplib::Request& request, const st
   DistinctCsvCases distinct(c.case_id_column, c.activity_column);
   // Round NU: whether its distinct cases are likely to be asked for below, told
   // by its first rows, so that a large table is scanned once.
+  // An overview is planned by the log's cases where it takes more than half the budget.
+  const auto count_from = overview_first ? budget / 2 : budget;
   const bool likely_large = !known && !is_xes && [&] {
     constexpr std::size_t kFirst = std::size_t{1} << 20;
     if (bytes.size() < 16 * kFirst) return false;
     const auto text = std::string_view(bytes);
     const auto rows = scan_csv_mine_size(text.substr(0, text.rfind('\n', kFirst) + 1), c.delimiter, columns);
     const auto times = bytes.size() / kFirst;
-    return rows.events != 0 && rows.bytes_for(rows.events) > budget / times / 10 * 9;
+    return rows.events != 0 && rows.opening_bytes(overview_first) > count_from / times / 10 * 9;
   }();
   auto estimate = known ? *known
       : is_xes ? scan_xes_mine_size(bytes, x.max_decompressed_bytes, x.max_traces,
                                {x.activity_attribute, x.timestamp_attribute, x.resource_attribute, x.lifecycle_attribute})
           : scan_csv_mine_size(bytes, c.delimiter, columns, likely_large ? &distinct : nullptr);
   if (!estimate.known) return estimate;
-  auto needed = estimate.bytes_for(estimate.events);
+  auto needed = estimate.opening_bytes(overview_first);
   // Round NO: a table too large one after another may still fit where its cases
   // repeat, so they are counted before it is refused (3.1 million rows: 1 s, since round NU 0.3).
-  if (needed > budget && !known && !is_xes && !estimate.distinct_counted &&
-      estimate.side_by_side_bytes_for(estimate.events, 0) <= budget) {
+  if (needed > count_from && !known && !is_xes && !estimate.distinct_counted &&
+      (overview_first || estimate.side_by_side_bytes_for(estimate.events, 0) <= budget)) {
     estimate = scan_csv_mine_size(bytes, c.delimiter, columns, &distinct);
-    needed = estimate.bytes_for(estimate.events);
+    needed = estimate.opening_bytes(overview_first);
   }
   const bool over_events = g_max_mine_events != 0 && estimate.events > g_max_mine_events;
   const bool over_budget = needed > budget;
