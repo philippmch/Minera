@@ -117,5 +117,46 @@ export function nearRange(times: Iterable<number>): [number, number] | null {
   return [first, last];
 }
 
+/**
+ * What a chart over time shows: the events from one time to another. The others are far off (FarDates) and count for nothing; or they are
+ * the thin beginning or end of the log's own time `of`, and the cases still run on into it beyond what is shown.
+ */
+export type ChartSpan = readonly [from: number, to: number, of?: readonly [from: number, to: number]];
+
+/** In so many parts of the log's time the events are counted; so much of them lie in the part that is shown, which is at most this share of the whole. */
+const PARTS = 400, NEARLY_ALL = 0.95, SHORT_PART = 0.25, FEWEST_CUT = 200;
+const mainSpanOf = sharedSlices<ChartSpan | null>();
+/**
+ * Round LM-C259: the stretch nearly all events lie in, where that is a small part of the log's time; null otherwise. An export of the
+ * tickets closed in a few weeks holds some that were opened two years before: of 27 months drawn 24 were empty, and all the work was
+ * three bars at the right edge.
+ */
+export const mainSpanSlices = (traces: readonly Trace[]): Slices<ChartSpan | null> => mainSpanOf(traces, [], () => findMainSpan(traces));
+
+function* findMainSpan(traces: readonly Trace[]): Slices<ChartSpan | null> {
+  const near = (yield* farDateSlices(traces))?.within;
+  let first = Infinity, last = -Infinity, total = 0;
+  const each = function* (take: (time: number) => void): Slices<void> {
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) for (const time of eventTimes(traces[index])) if (!Number.isNaN(time) && (!near || isNear(near, time))) take(time); });
+  };
+  yield* each((time) => { total++; if (time < first) first = time; if (time > last) last = time; });
+  if (total < FEWEST_CUT || !(last > first)) return null;
+  const wide = (last - first) / PARTS, parts = new Array<number>(PARTS).fill(0), partOf = (time: number) => Math.min(PARTS - 1, Math.floor((time - first) / wide));
+  yield* each((time) => { parts[partOf(time)]++; });
+  let best: [number, number] | null = null;
+  for (let from = 0, to = 0, held = 0; from < PARTS; held -= parts[from++]) {
+    while (to < PARTS && held < NEARLY_ALL * total) held += parts[to++];
+    if (held < NEARLY_ALL * total) break;
+    if (!best || to - from < best[1] - best[0]) best = [from, to];
+  }
+  if (!best || best[1] - best[0] > SHORT_PART * PARTS) return null;
+  // Up to the log's own end, or its beginning, where that is not far.
+  if (PARTS - best[0] <= SHORT_PART * PARTS) best = [best[0], PARTS]; else if (best[1] <= SHORT_PART * PARTS) best = [0, best[1]];
+  let begin = Infinity, end = -Infinity;
+  const [from, to] = best;
+  yield* each((time) => { const part = partOf(time); if (part >= from && part < to) { if (time < begin) begin = time; if (time > end) end = time; } });
+  return [begin, end, [first, last]];
+}
+
 /** Whether a time (ms) lies among the others. */
-export const isNear = (within: readonly [number, number], time: number): boolean => time >= within[0] && time <= within[1];
+export const isNear = (within: ChartSpan, time: number): boolean => time >= within[0] && time <= within[1];

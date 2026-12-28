@@ -55,6 +55,7 @@ import { SampleFrameChooser } from "./components/SampleFrameChooser";
 import { OwnColumnsChooser } from "./components/OwnColumnsChooser";
 import { isXesName, narrowedLogFile, narrowedLogOf, narrowedNotice, type NarrowedLog } from "./own-columns";
 import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, SAMPLED_NOTE, samplesLog, tooLargeWords, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
+import { wayOfVariant } from "./variant-steps";
 import { activitiesAtDetail, defaultActivityDetail, defaultPathDetail, pathsAtDetail, rareStepsNote, variantStepsOnMap } from "./process-map-detail";
 import { TextEncodingNotice } from "./components/TextEncodingNotice";
 import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole, type PreparedTable } from "./components/CsvColumnPicker";
@@ -1816,7 +1817,7 @@ export default function App() {
   const selection = useMemo(
     () =>
       data && selectedVariant !== null && data.variants[selectedVariant]
-        ? variantHighlight(variantStepsOnMap(data.variants[selectedVariant].activities, mapActivities?.hidden))
+        ? variantHighlight(variantStepsOnMap(wayOfVariant(data, selectedVariant), mapActivities?.hidden), variantStepsOnMap(data.variants[selectedVariant].activities, mapActivities?.hidden))
         : focusOnMap.work?.events ? { nodes: focusOnMap.work.nodes, edges: focusOnMap.work.edges } : null,
     [data, selectedVariant, mapActivities, focusOnMap.work],
   );

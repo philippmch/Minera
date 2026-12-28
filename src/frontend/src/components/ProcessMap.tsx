@@ -630,17 +630,18 @@ export function ProcessMap({
   );
 }
 
-export function variantHighlight(steps: number[]): Highlight {
+/** The steps and paths a variant takes. Round LM-C259: `ends`: the variant as listed, where its way over the map is another; what a case begins and ends with goes by it. */
+export function variantHighlight(steps: number[], ends: readonly number[] = steps): Highlight {
   const edges = new Set<string>();
   // The empty variant (cases without events) runs straight from start to end.
   if (steps.length === 0) {
     edges.add(edgeKey(START, END));
     return { edges, nodes: new Set<number>() };
   }
-  edges.add(edgeKey(START, steps[0]));
+  edges.add(edgeKey(START, ends[0]));
   for (let i = 1; i < steps.length; ++i) {
     edges.add(edgeKey(steps[i - 1], steps[i]));
   }
-  edges.add(edgeKey(steps[steps.length - 1], END));
+  edges.add(edgeKey(ends[ends.length - 1], END));
   return { edges, nodes: new Set(steps) };
 }

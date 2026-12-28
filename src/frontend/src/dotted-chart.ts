@@ -1,4 +1,4 @@
-import { isNear } from "./far-dates";
+import { isNear, type ChartSpan } from "./far-dates";
 import { leanLog, type LeanColumn } from "./lean-cases";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
@@ -67,27 +67,29 @@ export { parseInstant };
  */
 export function buildDottedChart(traces: readonly Trace[], order: DottedOrder = "start",
   /** Round LM-C65: only the events within these times (the others' dates are far off: "9999-12-31"). */
-  within?: readonly [number, number] | null): DottedChart {
+  within?: ChartSpan | null): DottedChart {
   return wholly(buildDottedChartSlices(traces, order, within));
 }
 
 /** Round MM: `buildDottedChart` in slices, so another order of the cases does not hold the page. */
-export function* buildDottedChartSlices(traces: readonly Trace[], order: DottedOrder = "start", within?: readonly [number, number] | null): Slices<DottedChart> {
-  const plotted = (time: number) => !Number.isNaN(time) && (!within || isNear(within, time));
+export function* buildDottedChartSlices(traces: readonly Trace[], order: DottedOrder = "start", within?: ChartSpan | null): Slices<DottedChart> {
+  const cut = within?.[2], plotted = (time: number) => !Number.isNaN(time) && (!within || isNear(within, time));
   const firsts = new Float64Array(traces.length).fill(Infinity), lasts = new Float64Array(traces.length).fill(-Infinity);
   let count = 0, cases = 0;
   yield* inChunks(traces.length, (from, to) => {
     for (let trace = from; trace < to; trace++) {
       const instants = eventInstants(traces[trace].events);
-      let first = Infinity, last = -Infinity;
+      let first = Infinity, last = -Infinity, seen = false;
       for (let index = 0; index < instants.length; index++) {
         const time = instants[index];
-        if (!plotted(time)) continue;
-        count++;
+        // Round LM-C259: of a part of the log's time the cases keep their own beginning and end.
+        const shown = plotted(time);
+        if (shown) { count++; seen = true; }
+        if (!shown && !(cut && isNear(cut, time))) continue;
         if (time < first) first = time;
         if (time > last) last = time;
       }
-      if (first === Infinity) continue;
+      if (!seen) continue;
       cases++;
       firsts[trace] = first; lasts[trace] = last;
     }
@@ -111,11 +113,11 @@ export function* buildDottedChartSlices(traces: readonly Trace[], order: DottedO
       for (let index = 0; index < instants.length; index++) {
         const time = instants[index];
         if (!plotted(time)) continue;
+        if (time < minTime) minTime = time;
+        if (time > maxTime) maxTime = time;
         dots.rows[at] = row; dots.times[at] = time; dots.offsets[at] = time - first; dots.activities[at] = events[index].activity; dots.indexes[at] = index;
         at++;
       }
-      if (first < minTime) minTime = first;
-      if (lasts[trace] > maxTime) maxTime = lasts[trace];
       maxOffset = Math.max(maxOffset, lasts[trace] - first);
     }
   });

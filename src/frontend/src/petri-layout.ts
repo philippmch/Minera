@@ -1,6 +1,7 @@
 import { NAME_LINE_H, nameLines, type ViewBox } from "./layout";
 import { oneLine } from "./display-label";
 import { joinStops, placeInColumns, stopIn, type Stop } from "./column-lanes";
+import { bendPath, netRows, type Bend, type NetColumn, type NetRows } from "./net-rows";
 import { type PetriNetModel } from "./types";
 
 export interface PetriPlaceLayout {
@@ -66,7 +67,15 @@ export interface PetriLayout {
   fit: ViewBox;
   /** Y of the divider above the unconnected lane, or null when none exist. */
   unconnectedY: number | null;
+  /** Round LM-C259: goes on in further rows. */
+  folded?: boolean;
+  /** Round LM-C259: this net for a panel of `width` by `height` px: in rows where it is too long to be read whole in one and more of it can be read so. */
+  inRoom?(width: number, height: number): PetriLayout;
 }
+
+/** The scale up to which a net opens whole (readableViewBoxAt), and one in rows: a little smaller, as with a folded map. */
+const OPENS_WHOLE = 1.35;
+export const ROWS_WHOLE = 1.65;
 
 const COL_GAP = 56; // horizontal gap between the inner edges of adjacent layers
 const ROW_H = 84; // vertical distance between nodes within a layer
@@ -74,6 +83,7 @@ const PLACE_R = 14;
 const TRANS_H = 38;
 /** The lanes laid out at most, over all arcs and columns. */
 const MOST_LANES = 6000;
+const PAD = 52; // around the whole net
 const LANE_GAP = 88; // distance from the main net down to the unconnected lane
 
 const measureCtx = document.createElement("canvas").getContext("2d")!;
@@ -118,16 +128,24 @@ function skipPath(
   return `M ${x1} ${y1} C ${c1} ${cy}, ${c2} ${cy}, ${x2} ${y2}`;
 }
 
+/** A lane's part of a column, and the bend that comes before it where a row ends there. */
+interface LanePart { from: number; to: number; y: number; bend?: Bend }
+
 /** Through its lane in every column it passes: straight across the column, and a curve in the gap to the next where they are not level. */
-function lanePath(s: { x: number; y: number }, t: { x: number; y: number }, lanes: readonly { from: number; to: number; y: number }[]): string {
+function lanePath(s: { x: number; y: number }, t: { x: number; y: number }, lanes: readonly LanePart[], forward: boolean, last?: Bend): string {
   let path = `M ${s.x} ${s.y}`, at = s;
-  const curve = (x: number, y: number) => { path += at.y === y ? ` L ${x} ${y}` : ` C ${(at.x + x) / 2} ${at.y}, ${(at.x + x) / 2} ${y}, ${x} ${y}`; at = { x, y }; };
-  for (const { from, to, y } of lanes) {
-    const [near, far] = t.x >= s.x ? [from, to] : [to, from];
-    curve(near, y);
+  const go = (x: number, y: number, bend: Bend | undefined) => {
+    if (bend) path += bendPath(at, { x, y }, bend, forward);
+    else path += at.y === y ? ` L ${x} ${y}` : ` C ${(at.x + x) / 2} ${at.y}, ${(at.x + x) / 2} ${y}, ${x} ${y}`;
+    at = { x, y };
+  };
+  for (const { from, to, y, bend } of lanes) {
+    const [near, far] = forward ? [from, to] : [to, from];
+    go(near, y, bend);
     path += ` L ${far} ${y}`;
     at = { x: far, y };
   }
+  if (last) return path + bendPath(at, t, last, forward);
   // A curve at the end always, for the arrowhead's direction.
   path += ` C ${(at.x + t.x) / 2} ${at.y}, ${(at.x + t.x) / 2} ${t.y}, ${t.x} ${t.y}`;
   return path;
@@ -298,94 +316,6 @@ export function computePetriLayout(
     node.y = stops.get(node.key)!.y;
   }
 
-  const places: PetriPlaceLayout[] = [];
-  const transitions: PetriTransitionLayout[] = [];
-  for (const node of nodes.values()) {
-    if (node.isPlace) {
-      places.push({
-        id: node.ref,
-        kind:
-          node.ref === net.source
-            ? "source"
-            : node.ref === net.sink
-              ? "sink"
-              : "place",
-        x: node.x,
-        y: node.y,
-        r: node.halfW,
-      });
-    } else {
-      const transition = net.transitions[node.ref];
-      transitions.push({
-        id: node.ref,
-        label: activityLabel(transition.activity, data),
-        lines: boxes.get(node.ref)!.lines,
-        silent: transition.activity === null,
-        disconnected: false,
-        x: node.x,
-        y: node.y,
-        w: node.halfW * 2,
-        h: node.halfH * 2,
-      });
-    }
-  }
-
-  // Bounds of the connected net so far, used to seat the unconnected lane.
-  const bounds = () => {
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const node of nodes.values()) {
-      minX = Math.min(minX, node.x - node.halfW);
-      maxX = Math.max(maxX, node.x + node.halfW);
-      minY = Math.min(minY, node.y - node.halfH);
-      maxY = Math.max(maxY, node.y + node.halfH);
-    }
-    for (const { y } of [...lanes.values()].flat()) {
-      minY = Math.min(minY, y);
-      maxY = Math.max(maxY, y);
-    }
-    return { minX, maxX, minY, maxY };
-  };
-  const b = bounds();
-
-  // The arcs without lanes: each through a curve below the net, a deeper one
-  // for a longer arc, so that nested ones never overlap one another.
-  const SKIP_BASE = 46;
-  const SKIP_STEP = 30;
-  const skipFloor = new Map<number, number>(
-    below.map((index, rank) => [index, b.maxY + SKIP_BASE + rank * SKIP_STEP]),
-  );
-  const deepestSkip = Math.max(b.maxY, ...skipFloor.values());
-
-  // Unconnected lane: short-loop transitions laid out in a row below everything.
-  const orphans = net.transitions
-    .map((transition, index) => ({ transition, index }))
-    .filter(({ index }) => !connected(index));
-  let unconnectedY: number | null = null;
-  if (orphans.length > 0) {
-    unconnectedY = deepestSkip + LANE_GAP * 0.55;
-    const laneY = deepestSkip + LANE_GAP;
-    let cursor = b.minX;
-    for (const { transition, index } of orphans) {
-      const label = activityLabel(transition.activity, data);
-      const { w, h, lines } = transitionBox(transition.activity, label);
-      transitions.push({
-        id: index,
-        label,
-        lines,
-        silent: transition.activity === null,
-        disconnected: true,
-        x: cursor + w / 2,
-        y: laneY + (h - TRANS_H) / 2,
-        w,
-        h,
-      });
-      cursor += w + 24;
-    }
-  }
-
   // Distribute attachment points along each node's edge: every arc touching a
   // given side gets its own point, fanned out by the vertical position of its
   // other end. Without this, all arcs on a side stack on the edge midpoint, so
@@ -444,42 +374,171 @@ export function computePetriLayout(
     }
   }
 
-  const arcLayouts: PetriArcLayout[] = arcs.map(({ from, to, weight }, index) => {
-    const s = srcPoint[index];
-    const t = tgtPoint[index];
-    const floor = skipFloor.get(index);
-    const own = lanes.get(index), middle = own?.[Math.floor(own.length / 2)];
-    const path =
-      floor !== undefined ? skipPath(s.x, s.y, t.x, t.y, floor)
-      : own ? lanePath(s, t, own.map(({ column, y }) => ({ from: layerX[column] - layerHalfW[column], to: layerX[column] + layerHalfW[column], y })))
-      : arcPath(s.x, s.y, t.x, t.y);
-    const input = from.startsWith("p");
-    return {
-      key: `${from}-${to}-${index}`, path, input,
-      transition: Number((input ? to : from).slice(1)),
-      place: Number((input ? from : to).slice(1)),
-      weight: weight === "1" ? null : weight,
-      labelX: middle ? layerX[middle.column] : (s.x + t.x) / 2,
-      labelY: middle ? middle.y - 5 : floor === undefined ? (s.y + t.y) / 2 - 5 : floor - 5,
-    };
-  });
-
-  const pad = 52;
-  let minX = b.minX;
-  let maxX = b.maxX;
-  let maxY = Math.max(b.maxY, deepestSkip);
-  for (const t of transitions) {
-    if (!t.disconnected) continue;
-    minX = Math.min(minX, t.x - t.w / 2);
-    maxX = Math.max(maxX, t.x + t.w / 2);
-    maxY = Math.max(maxY, t.y + t.h / 2);
-  }
-  const fit: ViewBox = {
-    x: minX - pad,
-    y: b.minY - pad,
-    w: maxX - minX + pad * 2,
-    h: maxY - b.minY + pad * 2,
+  // The net in columns, for rows of them; `y` of the arcs that pass there too.
+  const columnsOf = (): NetColumn[] => {
+    const own = layers.map((_, column) => ({ left: layerX[column] - layerHalfW[column], right: layerX[column] + layerHalfW[column], top: Infinity, bottom: -Infinity, crossing: 0 }));
+    const holds = (column: number, y: number, half: number) => { own[column].top = Math.min(own[column].top, y - half); own[column].bottom = Math.max(own[column].bottom, y + half); };
+    for (const node of nodes.values()) holds(node.layer, node.y, node.halfH);
+    for (const { column, y } of [...lanes.values()].flat()) holds(column, y, 0);
+    for (const { from, to } of arcs) for (let at = Math.min(layerOf(from), layerOf(to)) + 1; at <= Math.max(layerOf(from), layerOf(to)); at += 1) own[at].crossing += 1;
+    return own;
   };
 
-  return { places, transitions, arcs: arcLayouts, fit, unconnectedY };
+  /** The net as it stands, or in rows: each column moved to its place, and the arcs between two rows round their ends. */
+  const draw = (rows: NetRows | null): PetriLayout => {
+    const moved = (column: number) => rows?.shift[column] ?? { dx: 0, dy: 0 };
+    const at = (point: { x: number; y: number }, column: number) => { const { dx, dy } = moved(column); return { x: point.x + dx, y: point.y + dy }; };
+
+    const places: PetriPlaceLayout[] = [];
+    const transitions: PetriTransitionLayout[] = [];
+    for (const node of nodes.values()) {
+      const { x, y } = at(node, node.layer);
+      if (node.isPlace) {
+        places.push({
+          id: node.ref,
+          kind:
+            node.ref === net.source
+              ? "source"
+              : node.ref === net.sink
+                ? "sink"
+                : "place",
+          x,
+          y,
+          r: node.halfW,
+        });
+      } else {
+        const transition = net.transitions[node.ref];
+        transitions.push({
+          id: node.ref,
+          label: activityLabel(transition.activity, data),
+          lines: boxes.get(node.ref)!.lines,
+          silent: transition.activity === null,
+          disconnected: false,
+          x,
+          y,
+          w: node.halfW * 2,
+          h: node.halfH * 2,
+        });
+      }
+    }
+
+    // The bend each arc takes into a row, by the column the row begins with: the lowest first, as they lie in each other.
+    const bends = new Map<number, Map<number, Bend>>();
+    for (const start of rows?.starts ?? []) {
+      const crossing = arcs.flatMap(({ from, to }, index) => {
+        const forward = layerOf(to) > layerOf(from), [low, high] = forward ? [layerOf(from), layerOf(to)] : [layerOf(to), layerOf(from)];
+        if (low >= start || high < start) return [];
+        const own = lanes.get(index), [first, last] = forward ? [srcPoint[index], tgtPoint[index]] : [tgtPoint[index], srcPoint[index]];
+        const y = (column: number, end: { y: number }) => own?.find((stop) => stop.column === column)?.y ?? end.y;
+        return [{ index, out: y(start - 1, first), into: y(start, last) }];
+      }).sort((p, q) => q.out - p.out || q.into - p.into);
+      bends.set(start, new Map(crossing.map(({ index }, place) => [index, rows!.bend(start, place)])));
+    }
+
+    // Bounds of the connected net so far, used to seat the unconnected lane.
+    const b = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+    const holds = (x: number, y: number, halfW = 0, halfH = 0) => {
+      b.minX = Math.min(b.minX, x - halfW);
+      b.maxX = Math.max(b.maxX, x + halfW);
+      b.minY = Math.min(b.minY, y - halfH);
+      b.maxY = Math.max(b.maxY, y + halfH);
+    };
+    for (const node of nodes.values()) { const { x, y } = at(node, node.layer); holds(x, y, node.halfW, node.halfH); }
+    for (const { column, y } of [...lanes.values()].flat()) holds(layerX[column] + moved(column).dx, y + moved(column).dy);
+    for (const { right, gutter, left } of [...bends.values()].flatMap((own) => [...own.values()])) { holds(right, gutter); holds(left, gutter); }
+
+    // The arcs without lanes: each through a curve below the net, a deeper one
+    // for a longer arc, so that nested ones never overlap one another.
+    const SKIP_BASE = 46;
+    const SKIP_STEP = 30;
+    const skipFloor = new Map<number, number>(
+      below.map((index, rank) => [index, b.maxY + SKIP_BASE + rank * SKIP_STEP]),
+    );
+    const deepestSkip = Math.max(b.maxY, ...skipFloor.values());
+
+    // Unconnected lane: short-loop transitions laid out in a row below everything.
+    const orphans = net.transitions
+      .map((transition, index) => ({ transition, index }))
+      .filter(({ index }) => !connected(index));
+    let unconnectedY: number | null = null;
+    if (orphans.length > 0) {
+      unconnectedY = deepestSkip + LANE_GAP * 0.55;
+      const laneY = deepestSkip + LANE_GAP;
+      let cursor = b.minX;
+      for (const { transition, index } of orphans) {
+        const label = activityLabel(transition.activity, data);
+        const { w, h, lines } = transitionBox(transition.activity, label);
+        transitions.push({
+          id: index,
+          label,
+          lines,
+          silent: transition.activity === null,
+          disconnected: true,
+          x: cursor + w / 2,
+          y: laneY + (h - TRANS_H) / 2,
+          w,
+          h,
+        });
+        cursor += w + 24;
+      }
+    }
+
+    const arcLayouts: PetriArcLayout[] = arcs.map(({ from, to, weight }, index) => {
+      const s = at(srcPoint[index], layerOf(from));
+      const t = at(tgtPoint[index], layerOf(to));
+      const floor = skipFloor.get(index), forward = layerOf(to) >= layerOf(from);
+      const own = lanes.get(index), middle = own?.[Math.floor(own.length / 2)];
+      /** The bend an arc takes to reach this column, if the column is in another row than the one the arc comes from. */
+      const into = (column: number) => bends.get(forward ? column : column + 1)?.get(index), last = into(layerOf(to));
+      const parts = (own ?? []).map(({ column, y }) => ({ from: layerX[column] - layerHalfW[column] + moved(column).dx, to: layerX[column] + layerHalfW[column] + moved(column).dx, y: y + moved(column).dy, bend: into(column) }));
+      const path =
+        floor !== undefined ? skipPath(s.x, s.y, t.x, t.y, floor)
+        : own || last ? lanePath(s, t, parts, forward, last)
+        : arcPath(s.x, s.y, t.x, t.y);
+      const input = from.startsWith("p");
+      return {
+        key: `${from}-${to}-${index}`, path, input,
+        transition: Number((input ? to : from).slice(1)),
+        place: Number((input ? from : to).slice(1)),
+        weight: weight === "1" ? null : weight,
+        labelX: middle ? layerX[middle.column] + moved(middle.column).dx : last ? (last.left + last.right) / 2 : (s.x + t.x) / 2,
+        labelY: middle ? middle.y + moved(middle.column).dy - 5 : last ? last.gutter - 5 : floor === undefined ? (s.y + t.y) / 2 - 5 : floor - 5,
+      };
+    });
+
+    let minX = b.minX;
+    let maxX = b.maxX;
+    let maxY = Math.max(b.maxY, deepestSkip);
+    for (const t of transitions) {
+      if (!t.disconnected) continue;
+      minX = Math.min(minX, t.x - t.w / 2);
+      maxX = Math.max(maxX, t.x + t.w / 2);
+      maxY = Math.max(maxY, t.y + t.h / 2);
+    }
+    const fit: ViewBox = {
+      x: minX - PAD,
+      y: b.minY - PAD,
+      w: maxX - minX + PAD * 2,
+      h: maxY - b.minY + PAD * 2,
+    };
+
+    return { places, transitions, arcs: arcLayouts, fit, unconnectedY, ...(rows ? { folded: true } : {}) };
+  };
+
+  const straight = draw(null);
+  // The same net for the same panel is asked for whenever its view is opened.
+  let asked: { width: number; height: number; layout: PetriLayout } | null = null;
+  const inRoom = (width: number, height: number): PetriLayout => {
+    const fits = ({ fit }: PetriLayout, scale: number) => fit.w <= width * scale && fit.h <= height * scale;
+    if (!(width > 0 && height > 0) || below.length || fits(straight, OPENS_WHOLE)) return straight;
+    if (asked?.width === width && asked.height === height) return asked.layout;
+    const columns = columnsOf(), inRows = (scale: number) => { const rows = netRows(columns, width * scale - PAD * 2); return rows && draw(rows); };
+    // Whole, if it can be; else in rows as wide as can be read, to be moved down through, where they show more of the net than its one line does.
+    const close = inRows(OPENS_WHOLE), whole = close && fits(close, ROWS_WHOLE) ? close : inRows(ROWS_WHOLE);
+    const seen = (layout: PetriLayout) => Math.min(1, width * OPENS_WHOLE / layout.fit.w) * Math.min(1, height * OPENS_WHOLE / layout.fit.h);
+    const layout = whole && fits(whole, ROWS_WHOLE) ? whole : close && seen(close) > seen(straight) ? close : straight;
+    asked = { width, height, layout };
+    return layout;
+  };
+  return { ...straight, inRoom };
 }

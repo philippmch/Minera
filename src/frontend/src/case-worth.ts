@@ -263,10 +263,15 @@ export function worthOverTime(work: WorkOverTime, values: Float64Array, split?: 
   for (let at = 0; at < work.caseOf.length; at++) {
     const worth = values[work.caseOf[at]], from = work.caseRanges[2 * at], to = work.caseRanges[2 * at + 1];
     if (Number.isNaN(worth)) continue;
-    started[from] += worth; finished[to] += worth; change[from] += worth; change[to + 1] -= worth;
+    // Round LM-C259: a case may have begun before what is shown, or go on after it.
+    const first = Math.max(0, from), end = Math.min(size, to + 1);
+    if (from >= 0) started[from] += worth;
+    if (to < size) finished[to] += worth;
+    change[first] += worth; change[end] -= worth;
     if (!count) continue;
     const part = split!.caseParts![at];
-    own[from * count + part] += worth; changes[from * count + part] += worth; changes[(to + 1) * count + part] -= worth;
+    if (from >= 0) own[from * count + part] += worth;
+    changes[first * count + part] += worth; changes[end * count + part] -= worth;
   }
   const summed = (cells: Float64Array, wide: number) => {
     const sums = new Float64Array(size * wide), largest = new Float64Array(wide);

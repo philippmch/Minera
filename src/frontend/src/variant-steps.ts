@@ -36,3 +36,24 @@ export function variantSteps(variants: MineraExport["variants"]): VariantSteps {
   kept.set(variants, found);
   return found;
 }
+
+/**
+ * Round LM-C259: the steps of a variant in the order the map's paths take them: picked beside the map of a log with starts, it lit up
+ * paths its cases do not take. Of the ways with the same steps the one that goes on from step to step most as the variant does, and
+ * of those the most cases'.
+ */
+export function wayOfVariant(data: Pick<MineraExport, "variants" | "path_variants">, variant: number): readonly number[] {
+  const steps = data.variants[variant].activities, ways = data.path_variants;
+  if (!ways) return steps;
+  const sorted = (list: readonly number[]) => [...list].sort((a, b) => a - b).join(" "), own = sorted(steps), pairs = new Map<string, number>();
+  for (let at = 1; at < steps.length; at += 1) { const pair = `${steps[at - 1]}>${steps[at]}`; pairs.set(pair, (pairs.get(pair) ?? 0) + 1); }
+  let best: { way: readonly number[]; alike: number; count: number } | null = null;
+  for (const { activities: way, count } of ways) {
+    if (way.length !== steps.length || sorted(way) !== own) continue;
+    const left = new Map(pairs);
+    let alike = 0;
+    for (let at = 1; at < way.length; at += 1) { const pair = `${way[at - 1]}>${way[at]}`, more = left.get(pair) ?? 0; if (more) { alike += 1; left.set(pair, more - 1); } }
+    if (!best || alike > best.alike || alike === best.alike && count > best.count) best = { way, alike, count };
+  }
+  return best?.way ?? steps;
+}

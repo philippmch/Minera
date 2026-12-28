@@ -661,3 +661,17 @@ export function crossSheets(cross: CrossTable, working: boolean): SheetTable[] {
   });
   return [table(`${figure.label}${unitOf(figure)}`, kindOf(figure), (cell) => cellOf(figure, cell), `${figure.title}${unitOf(figure)}`), ...(change ? [table(changed(figure), "percent", (_, row, column) => changeOf(row, column), changed(figure))] : []), ...(figure.how === "cases" ? [] : [table(counted, "count", (cell) => cell.cases, counted)])];
 }
+
+/** So many empty periods in a row take one line of a table. */
+const EMPTY_RUN = 3;
+/** Round LM-C259: the rows of a table in their own order, periods without anything that follow each other as one: of 27 months eleven said "–" before the first with work. */
+export function foldedRows(cross: Pick<CrossTable, "inOrder" | "nest" | "cells" | "columns">, order: readonly number[]): (number | readonly [first: number, last: number])[] {
+  if (!cross.inOrder[0] || cross.nest) return [...order];
+  const lines: (number | readonly [number, number])[] = [], empty = (row: number) => cross.cells[row][cross.columns.length - 1].cases === 0;
+  for (let at = 0; at < order.length;) {
+    let to = at;
+    while (to < order.length && empty(order[to])) to += 1;
+    if (to - at >= EMPTY_RUN) { lines.push([order[at], order[to - 1]]); at = to; } else { lines.push(order[at]); at += 1; }
+  }
+  return lines;
+}

@@ -20,7 +20,7 @@ import { stepOfDate } from "./case-dates";
 import { comparisonTables } from "./compare";
 import { sinceTables } from "./since-export";
 import { overviewTables } from "./group-overview";
-import { farDateSlices } from "./far-dates";
+import { farDateSlices, mainSpanSlices } from "./far-dates";
 import { ACROSS_GAP, computeLayout, edgeKey, type Fold, type GraphLayout, SLIDE_FOLD } from "./layout";
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
@@ -201,11 +201,13 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const all = allOf ? amountFigures(amountValues(allOf, amount!)) : null;
   const tied = yield* tiedUpSlices(table, amount), spans = yield* stepSpansSlices(table, measure);
   const plan = amount && table.amounts ? againstPlan(table.amounts, amount) : null;
-  const far = yield* farDateSlices(traces), work = yield* workOverTimeSlices(traces, undefined, clock, far?.within);
+  // Round LM-C259: of a log with a thin beginning the charts show the time nearly all events lie in, as on the Timeline.
+  const far = yield* farDateSlices(traces), main = yield* mainSpanSlices(traces), work = yield* workOverTimeSlices(traces, undefined, clock, main ?? far?.within);
   const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
   const workNote: ReportText[] | null = work && work.buckets.length > 1 ? [
     `Busiest ${work.period}: `, { b: workLabel(work, work.buckets[work.busiest].start) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events. Most cases in progress in ${work.period === "10 minutes" ? "" : "one "}${work.period}: `,
     { b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${workLabel(work, work.buckets[work.mostOpen].start)}).`,
+    ...(main ? [" Nearly all events lie in the time shown; the log has a few before or after it."] : []),
   ] : null;
   const first: ReportFindings = {
     data, clock, dateOnly, duration, fromStarts, summary, buckets, bucketsPicture: durationsPicture, map: null, mapNote: null, filters: [], allCases: request.allCases ?? null,

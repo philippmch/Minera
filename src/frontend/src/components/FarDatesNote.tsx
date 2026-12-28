@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import type { TimeFilterMode } from "../api";
-import { farDates, type FarDates } from "../far-dates";
-import { clockInputValue, wallInputWithOffset, type LogClock } from "../log-clock";
+import { farDates, mainSpanSlices, type ChartSpan, type FarDates } from "../far-dates";
+import { wholly } from "../slices";
+import { clockInputValue, clockOffset, wallInputWithOffset, type LogClock } from "../log-clock";
 import { farDaysText, spanWords } from "../report";
 import { numberFormat, type Trace } from "../types";
+import { workLabel } from "../work-over-time";
 
 const counted = (count: number, noun: string) => `${numberFormat.format(count)} ${noun}${count === 1 ? "" : "s"}`;
 
@@ -51,19 +53,31 @@ export function FarDatesNote({ far, clock, dateOnly, events, onKeep, onFilter, b
   );
 }
 
-/** Round LM-C65: a chart over time leaves far dates out until the reader asks for them. */
-export function useNearDates(traces: readonly Trace[]): { within: readonly [number, number] | null; far: FarDates | null; all: boolean; setAll: (all: boolean) => void } {
-  const [all, setAll] = useState(false);
-  const far = useMemo(() => farDates(traces), [traces]);
-  return { within: far && !all ? far.within : null, far, all, setAll };
+/** Round LM-C65: a chart over time leaves far dates out until the reader asks for them. Round LM-C259: and a thin beginning or end of the log (`main`: what is shown then). */
+export function useNearDates(traces: readonly Trace[]): { within: ChartSpan | null; far: FarDates | null; main: ChartSpan | null; whole: boolean; setWhole: (whole: boolean) => void; all: boolean; setAll: (all: boolean) => void } {
+  const [all, setAll] = useState(false), [whole, setWhole] = useState(false);
+  const { far, main } = useMemo(() => ({ far: farDates(traces), main: wholly(mainSpanSlices(traces)) }), [traces]);
+  return { within: main && !whole ? main : far && !all ? far.within : null, far, main, whole, setWhole, all, setAll };
 }
 
-export function FarDatesLine({ near: { far, all, setAll } }: { near: ReturnType<typeof useNearDates> }) {
+export function FarDatesLine({ near, clock }: { near: ReturnType<typeof useNearDates>; clock: LogClock }) {
+  const { far, main, whole, setWhole, all, setAll } = near;
+  const mainLine = () => {
+    const [from, to] = [main![0], main![1]].map((time) => workLabel({ period: "day", first: time, last: time }, time + (clock.utc ? 0 : clockOffset(clock, time) * 60_000)));
+    return (
+      <p className="work-readout far-dates-line">
+        Nearly all events lie {from === to ? `on ${from}` : `between ${from} and ${to}`}{whole ? "" : "; only that time is shown"}.{" "}
+        <button type="button" className="link-button" onClick={() => setWhole(!whole)}>{whole ? "Show only that time" : "Show all of the log's time"}</button>
+      </p>
+    );
+  };
+  if (main && !(whole && far)) return mainLine();
   if (!far) return null;
-  return (
+  return <>
+    {main && mainLine()}
     <p className="work-readout far-dates-line">
       {counted(far.events, "event")} {far.events === 1 ? "is" : "are"} dated far from all the others{all ? "" : " and left out of this chart"}: {farDaysText(far)}.{" "}
       <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? "Leave them out" : "Draw them too"}</button>
     </p>
-  );
+  </>;
 }

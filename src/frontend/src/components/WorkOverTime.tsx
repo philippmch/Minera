@@ -414,7 +414,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
         Busiest {per}: <strong>{workLabel(work, busiest.start)}</strong> with {counted(busiest.events, "event")}.
         Most cases in progress in {per === "10 minutes" ? per : `one ${per}`}: <strong>{numberFormat.format(mostOpen.open)}</strong> ({workLabel(work, mostOpen.start)}).
       </p>
-      <FarDatesLine near={near} />
+      <FarDatesLine near={near} clock={clock} />
       <h3 className="work-title">Events per {per}{one !== null ? <> · {partName(one)}</> : null}</h3>
       <Strip work={work} value={eventsOf} kind="bars" label="Events" off={off} hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={eventStack} color={one !== null ? splitColor(split!, one) : undefined} />
       <h3 className="work-title">Cases in progress{one !== null && split?.open ? <> · {partName(one)}</> : null}</h3>

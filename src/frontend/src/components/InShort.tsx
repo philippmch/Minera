@@ -23,6 +23,8 @@ const CLOSED_KEY = "minera.inShortClosed";
 const AT_ONCE_EVENTS = 4_000_000;
 /** Round NG: on a log of more events than this it comes after all else the page works out (it waited for a click, and was not seen). */
 const QUIET_EVENTS = 250_000;
+/** Round LM-C259: and on one of more events than this its lines come one after the other. Those of 13,087 loans came all at once, after five seconds of "Looking for what stands out". */
+const LINE_BY_LINE = 50_000;
 /** What the page itself works out comes first on a log of some size (ms); most of it is used again here. */
 const AFTER_THE_PAGE = 1000;
 
@@ -40,7 +42,7 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
   useEffect(() => { if (painted) return; const timer = window.setTimeout(() => setPainted(true), data.event_count < SLICED_EVENTS ? 0 : AFTER_THE_PAGE); return () => window.clearTimeout(timer); }, [data.event_count, painted]);
   const wanted = open && (asked || data.event_count <= AT_ONCE_EVENTS);
   // Round PE: and of the filtered cases of a big log: they are held against all of it, and nothing was said of them for four to eight seconds.
-  const many = tooManySteps(data), soonWanted = wanted && !many && (data.event_count > QUIET_EVENTS || filtered && (wholeFlatCases(wholeId)?.steps.length ?? 0) > QUIET_EVENTS);
+  const many = tooManySteps(data), soonWanted = wanted && !many && (data.event_count > LINE_BY_LINE || filtered && (wholeFlatCases(wholeId)?.steps.length ?? 0) > QUIET_EVENTS);
   const { request, each, beside, findings } = useReportFindings({ data, traces, ready: wanted && painted, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map: null, mapNote: null, small: false, lines: soonWanted, compares: soonWanted && filtered ? true : wanted && painted, quietly: data.event_count > QUIET_EVENTS });
   const [, setTargets] = useCaseTargets(shownLogName(data.dataset));
   const said = useMemo(() => findings && !many && inShort(findings), [findings, many]), few = useMemo(() => findings && many ? inShortSoon(findings) : null, [findings, many]);

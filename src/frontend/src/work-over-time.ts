@@ -1,4 +1,4 @@
-import { isNear } from "./far-dates";
+import { isNear, type ChartSpan } from "./far-dates";
 import { cellAt } from "./lean-cases";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
@@ -109,27 +109,29 @@ export function periodCount(min: number, max: number, period: WorkPeriod): numbe
  */
 export function workOverTime(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock,
   /** Round LM-C65: only the events within these times (the others' dates are far off: "9999-12-31"). */
-  within?: readonly [number, number] | null): WorkOverTime | null {
+  within?: ChartSpan | null): WorkOverTime | null {
   return wholly(workOverTimeSlices(traces, period, clock, within));
 }
 
 /** Round MM: `workOverTime` in slices, so a big log's charts over time do not hold the page as they open. */
-export function workOverTimeSlices(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock, within?: readonly [number, number] | null): Slices<WorkOverTime | null> {
+export function workOverTimeSlices(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock, within?: ChartSpan | null): Slices<WorkOverTime | null> {
   // Round NA: worked out once for the views that ask for it.
-  return countWorkOf(traces, [period, clock, within?.[0], within?.[1]], () => countWork(traces, period, clock, within));
+  return countWorkOf(traces, [period, clock, within?.[0], within?.[1], within?.[2]], () => countWork(traces, period, clock, within));
 }
 const countWorkOf = sharedSlices<WorkOverTime | null>();
 
-function* countWork(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock, within?: readonly [number, number] | null): Slices<WorkOverTime | null> {
-  const spans: [number, number][] = [], places: number[] = [];
-  const times: number[] = [];
+function* countWork(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock, within?: ChartSpan | null): Slices<WorkOverTime | null> {
+  let spans: [number, number][] = [], places: number[] = [];
+  let times: number[] = [];
+  const cut = within?.[2], near = cut ?? within;
+  // Days, weeks and months on the log's own clock (round LM-C3).
+  const onClock = (instant: number) => clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
   yield* inChunks(traces.length, (chunkFrom, chunkTo) => {
     for (let at = chunkFrom; at < chunkTo; at++) {
       let first = Infinity, last = -Infinity;
       for (const instant of eventInstants(traces[at].events)) {
-        if (Number.isNaN(instant) || (within && !isNear(within, instant))) continue;
-        // Days, weeks and months on the log's own clock (round LM-C3).
-        const time = clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
+        if (Number.isNaN(instant) || (near && !isNear(near, instant))) continue;
+        const time = onClock(instant);
         times.push(time);
         if (time < first) first = time;
         if (time > last) last = time;
@@ -144,7 +146,17 @@ function* countWork(traces: readonly Trace[], period?: WorkPeriod, clock?: LogCl
     if (time > max) max = time;
     if (finest !== "minute" && time % DAY !== 0) finest = time % HOUR !== 0 ? "minute" : "hour";
   }
-  const unit = period ?? workPeriod(max - min, finest, times.length);
+  // Round LM-C259: whole periods of the part shown; the cases are known from their own beginning to their end.
+  const unit = period ?? (cut ? workPeriod(onClock(within![1]) - onClock(within![0]), finest, times.length) : workPeriod(max - min, finest, times.length));
+  if (cut) {
+    const from = periodStart(onClock(within![0]), unit), to = nextPeriod(periodStart(onClock(within![1]), unit), unit), shown = spans.map(([first, last]) => first < to && last >= from);
+    times = times.filter((time) => time >= from && time < to);
+    if (!times.length) return null;
+    spans = spans.filter((_, i) => shown[i]);
+    places = places.filter((_, i) => shown[i]);
+    min = Infinity; max = -Infinity;
+    for (const time of times) { if (time < min) min = time; if (time > max) max = time; }
+  }
   const starts: number[] = [];
   for (let start = periodStart(min, unit); start <= max; start = nextPeriod(start, unit)) starts.push(start);
   const index = (time: number) => {
@@ -158,14 +170,15 @@ function* countWork(traces: readonly Trace[], period?: WorkPeriod, clock?: LogCl
   // A case is open in every period from its first to its last event.
   const change = new Int32Array(buckets.length + 1);
   const caseRanges = new Int32Array(spans.length * 2);
+  const begin = starts[0], over = nextPeriod(starts[starts.length - 1], unit);
   spans.forEach(([first, last], i) => {
-    const from = index(first), to = index(last);
+    const from = index(first), to = index(last), before = first < begin, after = last >= over;
     change[from]++;
     change[to + 1]--;
-    buckets[from].started++;
-    buckets[to].finished++;
-    caseRanges[2 * i] = from;
-    caseRanges[2 * i + 1] = to;
+    if (!before) buckets[from].started++;
+    if (!after) buckets[to].finished++;
+    caseRanges[2 * i] = before ? -1 : from;
+    caseRanges[2 * i + 1] = after ? buckets.length : to;
   });
   let open = 0, busiest = 0, mostOpen = 0;
   buckets.forEach((bucket, i) => {
@@ -332,13 +345,15 @@ const SPLIT_NONE = "(none)";
  * `pinned` (round LM-C52): a value to show on its own even when it is not among the eight with the most events (one
  * person of forty, asked for from the Resources view): it takes the eighth place.
  */
-export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets">, by: WorkSplitBy, activities: readonly string[], clock?: LogClock, pinned?: string, within?: readonly [number, number] | null): WorkSplit {
+export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets"> & Partial<Pick<WorkOverTime, "period">>, by: WorkSplitBy, activities: readonly string[], clock?: LogClock, pinned?: string, within?: ChartSpan | null): WorkSplit {
   return wholly(workSplitSlices(traces, work, by, activities, clock, pinned, within));
 }
 
 /** Round MM: `workSplit` in slices: picking a column to split by froze a log of 560,000 events for over a second. */
-export function* workSplitSlices(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets">, by: WorkSplitBy, activities: readonly string[], clock?: LogClock, pinned?: string, within?: readonly [number, number] | null): Slices<WorkSplit> {
+export function* workSplitSlices(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets"> & Partial<Pick<WorkOverTime, "period">>, by: WorkSplitBy, activities: readonly string[], clock?: LogClock, pinned?: string, within?: ChartSpan | null): Slices<WorkSplit> {
   const starts = work.buckets.map((bucket) => bucket.start);
+  // Round LM-C259: of a part of the log's time only its events count, and the cases that run in it.
+  const cut = work.period && within?.[2], near = cut ?? within, begin = starts[0], over = cut ? nextPeriod(starts[starts.length - 1], work.period!) : Infinity;
   const bucketOf = (time: number) => {
     let low = 0, high = starts.length - 1;
     while (low < high) { const mid = (low + high + 1) >> 1; if (starts[mid] <= time) low = mid; else high = mid - 1; }
@@ -364,19 +379,21 @@ export function* workSplitSlices(traces: readonly Trace[], work: Pick<WorkOverTi
       const instants = eventInstants(trace.events);
       for (let index = 0; index < trace.events.length; index++) {
         const event = trace.events[index], instant = instantAt(instants, index);
-        if (instant === null || (within && !isNear(within, instant))) continue;
+        if (instant === null || (near && !isNear(near, instant))) continue;
         const time = clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
         const key = by.kind === "step" ? keyOf(activities[event.activity] ?? `Activity ${event.activity}`)
           : by.kind === "resource" ? keyOf(event.resource)
           : by.kind === "case" ? caseValue : keyOf(cellAt(event, by.key));
-        eventBuckets.push(bucketOf(time));
-        eventKeys.push(key);
-        seen.add(key);
+        if (!cut || time >= begin && time < over) {
+          eventBuckets.push(bucketOf(time));
+          eventKeys.push(key);
+          seen.add(key);
+        }
         if (own === -2) own = key; else if (own !== key) own = -1;
         if (time < first) first = time;
         if (time > last) last = time;
       }
-      if (first === Infinity) continue;
+      if (first === Infinity || cut && (first >= over || last < begin)) continue;
       if (own === -1) oneValue = false;
       caseFrom.push(bucketOf(first));
       caseTo.push(bucketOf(last));

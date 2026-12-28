@@ -832,6 +832,8 @@ const LAID_OUT = 0.98;
 const MOST_IN_SHORT = 6, MOST_NEWS = 3;
 /** Round LM-C255: whose cases wait or who leaves a step out is what a log is opened for: so many of these lines more, where the six are taken. "2 more in the report" stood there instead. */
 const BESIDES = 2;
+/** Round LM-C259: what is told of a smaller part of the cases than this stands below how the process goes and where it waits, but for a step nobody did for a while or whose queue grows: that is the process itself. */
+const FEW_CASES = 0.02;
 /** Round LM-C255: the part of the cases that wait for a step which rests from some hour of one weekday on, for a line there. */
 const RESTS_CASES = 0.03;
 /** Round LM-C171: of what goes with one kind of cases before how the process goes and where it waits. */
@@ -874,6 +876,9 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   const plain = kinds("plain"), first = [...changes.filter((item) => !again.includes(item)).slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...kinds("end").slice(0, 1), ...kinds("path"), ...waits.slice(0, 1), ...kinds("longer")];
   const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && !work.includes(item) && !again.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...work, ...here, ...again, ...kinds("slight")].slice(0, MOST_IN_SHORT - beside.length);
   shown.push(...kinds("longer").filter((item) => !shown.includes(item)).slice(0, BESIDES));
+  // Round LM-C259: of 7,554 incidents the first two lines were about 66 and 69 of them, and which way the others go stood below.
+  const few = shown.filter((item) => (item.at!.kind === "plain" || item.at!.kind === "news" && item.at!.part !== STANDSTILL_PART && item.at!.part !== GROWING_PART) && item.cases && item.cases.count < FEW_CASES * f.data.trace_count), most = shown.filter((item) => !few.includes(item)), after = most.reduce((last, { at }, place) => at!.kind === "path" || at!.kind === "wait" || at!.kind === "work" ? place + 1 : last, 0);
+  if (after) shown.splice(0, shown.length, ...most.slice(0, after), ...few, ...most.slice(after));
   return { shown: [...beside, ...shown], more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length };
 }
 

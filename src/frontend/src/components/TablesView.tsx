@@ -6,7 +6,7 @@ import { drawnBars, drawnFigures } from "../cross-nest";
 import type { PickedCell } from "../compared-cell";
 import { crossBars } from "../cross-bars";
 import { firstStepTable, stepCaseWords, stepFigureChoices, stepMask, stepNumberChoices } from "../cross-steps";
-import { cellText, countsCases, crossSheets, dimensionName, fewIn, figureAt, figureChoices, figureColumns, figuresOf, figureSteps, numberChoices, valueDimensions, firstTable, isAll, isOther, lowerFirst, MOST_FIGURES, readsShort, rowsHead, shades, showsAll, tableNotes, tableTitle, type CrossTable, type Dimension, type FigureSpec, type TableSpec } from "../cross-table";
+import { cellText, countsCases, crossSheets, dimensionName, fewIn, foldedRows, figureAt, figureChoices, figureColumns, figuresOf, figureSteps, numberChoices, valueDimensions, firstTable, isAll, isOther, lowerFirst, MOST_FIGURES, readsShort, rowsHead, shades, showsAll, tableNotes, tableTitle, type CrossTable, type Dimension, type FigureSpec, type TableSpec } from "../cross-table";
 import type { FlatCases } from "../flat-cases";
 import { axisName } from "../period-chart";
 import { exportBaseName } from "../log-csv";
@@ -200,7 +200,7 @@ function CrossPanel({ cross, ids, caseOf, steps, duration, busy, onFilterCases, 
     const sorted = (own: readonly number[]): number[] => [...own.filter((row) => !isOther(rows[row])).sort((a, b) => Number(Number.isNaN(value(a))) - Number(Number.isNaN(value(b))) || (sort.up ? value(a) - value(b) : value(b) - value(a)) || a - b), ...own.filter((row) => isOther(rows[row]))].flatMap((row) => [row, ...sorted(inside.get(row) ?? [])]);
     return sorted(places.filter((row) => rows[row].inside === undefined));
   }, [sort, rows, cells]);
-  const shown = every || order.length <= SHOWN + 5 ? order : order.slice(0, SHOWN), single = names[1] === null;
+  const listed = sort ? order : foldedRows(cross, order), shown = every || listed.length <= SHOWN + 5 ? listed : listed.slice(0, SHOWN), single = names[1] === null;
   const text = (row: number, column: number) => cellText(figureAt(cross, column), cells[row][column], duration);
   const say = (row: number, column: number) => { const own = cells[row][column], figure = figureAt(cross, column); return figure.how === "different" || figure.how === "perCase" ? counted(own.cases) : figure.how === "share" ? `${count(Math.round(own.value * own.of) || 0)} of ${counted(own.of)}` : figure.how !== "cases" && countsCases(figure) ? `${count(own.cases)} of ${counted(own.of)}` : own.of !== own.cases && figure.how !== "cases" ? `${counted(own.of)} of ${count(own.cases)}` : counted(own.cases); };
   const button = (row: number, column: number, words: ReactNode, title: string) => cells[row][column].cases ? <button type="button" className="cross-cell" title={title} aria-pressed={cell?.[0] === row && cell[1] === column} onClick={() => setCell(cell?.[0] === row && cell[1] === column ? null : [row, column])}>{words}</button> : words;
@@ -218,13 +218,13 @@ function CrossPanel({ cross, ids, caseOf, steps, duration, busy, onFilterCases, 
             <button type="button" className="cross-sort" title={`Sort the rows by ${single ? "it" : `“${line.name}”`}`} onClick={() => setSort(sort?.column !== column ? { column, up: false } : sort.up ? null : { column, up: true })}>{single ? figureAt(cross, column).label : inOrder[1] ? axisName(line.name, column) : line.name}{sort?.column === column ? sort.up ? " ↑" : " ↓" : ""}</button></th>)}
           {single && !shares && <th className="num">{caseOf ? "Steps" : "Cases"}</th>}</tr></thead>
         <tbody>
-          {[...shown, ...(sum ? [body] : [])].map((row) => <tr key={rows[row].id} className={isAll(rows[row]) ? "compare-total" : [readsShort(cross, 0, row) && "period-unfinished", cross.nest && (rows[row].inside === undefined ? "cross-outer" : "cross-inner")].filter(Boolean).join(" ") || undefined}>
+          {[...shown, ...(sum ? [body] : [])].map((row) => typeof row !== "number" ? <tr key={rows[row[0]].id} className="cross-empty"><td className="compare-label" colSpan={1 + across.length + (single && !shares ? 1 : 0)}>{rows[row[0]].name} to {rows[row[1]].name}: none</td></tr> : <tr key={rows[row].id} className={isAll(rows[row]) ? "compare-total" : [readsShort(cross, 0, row) && "period-unfinished", cross.nest && (rows[row].inside === undefined ? "cross-outer" : "cross-inner")].filter(Boolean).join(" ") || undefined}>
             <td className="compare-label">{button(row, last, rows[row].name, `The ${counted(cells[row][last].cases)} of this row`)}</td>
             {across.map(({ line, column }) => { const own = cells[row][column], depth = row < body && (column < last || single) ? shade[row][column] : 0, muted = fewIn(figureAt(cross, column), own), since = change ? changeText(figureAt(cross, column), change.cells[row][column]) : "";
               return <td key={line.id} className={`num${muted ? " cross-few" : ""}${column === last && !single ? " cross-all" : ""}${row < body && readsShort(cross, 1, column) ? " period-unfinished" : ""}`} style={depth > 0 ? { background: `color-mix(in srgb, var(--copper) ${Math.round(4 + depth * 34)}%, transparent)` } : undefined}>{button(row, column, since ? <>{text(row, column)}<small className="cross-change">{since}</small></> : text(row, column), `${say(row, column)}${muted ? ": too few to say much" : ""}${since ? `; ${since} against ${change!.words}` : ""}`)}</td>; })}
             {single && !shares && <td className="num">{count(cells[row][0].cases)}</td>}</tr>)}
         </tbody></table></div>
-      {shown.length < order.length && <p><button type="button" className="link-button" onClick={() => setEvery(true)}>Show all {count(order.length)} rows</button></p>}
+      {shown.length < listed.length && <p><button type="button" className="link-button" onClick={() => setEvery(true)}>Show all {count(order.length)} rows</button></p>}
       {notes.map((note) => <p key={note} className="filters-hint">{note}</p>)}
       {cell && cells[cell[0]]?.[cell[1]] && <CellBar cross={cross} cell={cell} text={text(...cell)} say={say(...cell)} counted={counted} ids={ids} caseOf={caseOf} steps={steps} busy={busy} onFilterCases={onFilterCases} onCompareCases={onCompareCases} onClose={() => setCell(null)} />}
     </section>

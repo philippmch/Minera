@@ -2,7 +2,7 @@ import { BoxName } from "./NodeName";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ViewBox } from "../layout";
 import { outOfView, outOfViewWords, panViewBox, readableViewBoxAt, zoomViewBoxAt } from "../graph-viewport";
-import { type PetriLayout } from "../petri-layout";
+import { ROWS_WHOLE, type PetriLayout } from "../petri-layout";
 import {
   decorationCoverage,
   decorationNotice,
@@ -44,11 +44,13 @@ interface PetriNetProps {
 // gains the process map's frequency/performance modes: frequency badges each
 // transition with how often it fired, performance labels each place with the
 // mean time tokens rested there.
-export function PetriNet({ layout, title, actions, decoration, annotations,
+export function PetriNet({ layout: net, title, actions, decoration, annotations,
   heading = "Petri net", disconnectedDescription = "short-loop activities the Alpha Miner cannot place", mode: controlledMode, onModeChange }: PetriNetProps) {
   const arrowId = `petri-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const svgRef = useRef<SVGSVGElement>(null);
-  const [view, setView] = useState<ViewBox>(layout.fit);
+  // Round LM-C259: a long net goes on in rows, as many as its panel asks for once it stands.
+  const [roomy, setRoomy] = useState({ net, layout: net }), layout = roomy.net === net ? roomy.layout : net;
+  const [view, setView] = useState<ViewBox>(net.fit);
   const [ownMode, setOwnMode] = useState<NetMode>("plain");
   const mode = controlledMode ?? ownMode;
   const setMode = (next: NetMode) => { setOwnMode(next); onModeChange?.(next); };
@@ -66,10 +68,12 @@ export function PetriNet({ layout, title, actions, decoration, annotations,
   // map does); Fit and a double click still show all of it.
   useLayoutEffect(() => {
     const svg = svgRef.current;
-    if (!svg) { setView(layout.fit); return; }
-    const start = layout.places.find((place) => place.kind === "source") ?? layout.places[0];
-    setView(readableViewBoxAt(layout.fit, svg.getBoundingClientRect(), start ? start.y : layout.fit.y + layout.fit.h / 2));
-  }, [layout]);
+    if (!svg) { setView(net.fit); return; }
+    const rect = svg.getBoundingClientRect(), own = net.inRoom?.(rect.width, rect.height) ?? net;
+    setRoomy({ net, layout: own });
+    const start = own.places.find((place) => place.kind === "source") ?? own.places[0], whole = own.folded && Math.max(own.fit.w / rect.width, own.fit.h / rect.height) <= ROWS_WHOLE;
+    setView(readableViewBoxAt(own.fit, rect, start ? start.y : own.fit.y + own.fit.h / 2, whole ? ROWS_WHOLE : undefined));
+  }, [net]);
 
   // React attaches wheel listeners as passive; a manual non-passive listener is
   // needed to preventDefault page scrolling while zooming.

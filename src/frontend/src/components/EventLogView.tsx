@@ -94,12 +94,13 @@ export function spanTime(value: string, other: string, dateOnly = false, wholeMi
   return formatTimestamp(value !== other && value.slice(0, 16) === other.slice(0, 16) ? value : value.replace(/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)\.\d+/, "$1"), dateOnly, wholeMinutes, unnamed);
 }
 
-/** Round LM-C258: a case's first and last time, the zone they share written once: "2011-10-01 00:38:44 → 2011-10-13 10:37:37 +02:00". */
+/** Round LM-C258: a case's first and last time, the zone they share written once: "2011-10-01 00:38:44 → 2011-10-13 10:37:37 +02:00". Round LM-C259: and so the day: "2011-10-01 08:15:39 → 08:16:21 +02:00". */
 export function spanWords(first: string, last: string, dateOnly = false, wholeMinutes = false, unnamed = false): string {
   const from = spanTime(first, last, dateOnly, wholeMinutes, unnamed);
   if (!last || last === first) return from;
   const to = spanTime(last, first, dateOnly, wholeMinutes, unnamed), zone = / (?:UTC|[+-]\d\d:?\d\d)$/.exec(to)?.[0];
-  return `${zone && from.endsWith(zone) ? from.slice(0, -zone.length) : from} → ${to}`;
+  const same = !zone || from.endsWith(zone), day = to.slice(0, 11);
+  return `${zone && same ? from.slice(0, -zone.length) : from} → ${same && /^\d{4}-\d\d-\d\d $/.test(day) && from.startsWith(day) ? to.slice(11) : to}`;
 }
 
 /**

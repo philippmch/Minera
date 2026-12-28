@@ -269,7 +269,8 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
   // Round LM-C48: rows by start, length or end; time as dates or since each case started; dots coloured by a column.
   const [order, setOrder] = useState<DottedOrder>("start");
   const [relative, setRelative] = useState(false);
-  const near = useNearDates(traces), { within } = near;
+  // Round LM-C259: counted from each case's start the chart needs no part of the log's time.
+  const near = useNearDates(traces), within = near.main && relative ? near.far?.within ?? null : near.within;
   // Round MM: a big chart is laid out in slices; another order keeps the last one on show until it is ready.
   const laidOut = useSlicedKept(() => buildDottedChartSlices(traces, order, within), [traces, order, within], [traces, within], !(data.event_count > LAID_OUT_AT_ONCE)), chart = laidOut ?? NO_CHART;
   const clock = useMemo(() => dataClock(data, traces), [data, traces]);
@@ -473,7 +474,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
           </select>
         </label>
       </div>
-      <FarDatesLine near={near} />
+      {(near.far || !relative) && <FarDatesLine near={near} clock={clock} />}
       <svg
         ref={svgRef}
         className={pickable ? "dotted-chart dotted-pickable" : openCase ? "dotted-chart dotted-openable" : "dotted-chart"}

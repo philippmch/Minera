@@ -1437,6 +1437,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
   margin: 0;
   padding: 0;
   border-top: 1px solid var(--line);
+  container-type: inline-size;
 }
 
 .case {
@@ -1532,6 +1533,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
   overflow: hidden;
 }
 .case-seq-dot { flex-shrink: 0; }
+/* Round LM-C259: in a narrow window the times a case began and ended at are worth more than the strip of its steps; the end was cut off. */
+@media (min-width: 601px) { @container (max-width: 860px) { .case-row { gap: 12px; } .case-seq { display: none; } .case-span { white-space: normal; } } }
 
 .case-seq-dot {
   width: 7px;
@@ -3599,6 +3602,7 @@ a.btn-ghost { text-decoration: none; }
 .cross-table td.num, .cross-table th.num { min-width: 64px; }
 .cross-table td.num:not(:has(> .cross-cell)) { padding: 7px 10px; }
 .cross-table .cross-cell[aria-pressed="true"] { outline: 2px solid var(--copper); outline-offset: -2px; }
+.cross-table .cross-empty > td { color: var(--ink-70); font-weight: 400; }
 .cross-table td.cross-few { color: var(--ink-70); font-style: italic; }
 .cross-table td.cross-all { font-weight: 600; border-left: 1px solid var(--line); }
 .cross-scroll { max-height: 75vh; overflow: auto; }
