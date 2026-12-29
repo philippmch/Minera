@@ -2,7 +2,7 @@ import { csvBlob,serverCsvBlob } from "./download";
 import { logConversionQuery,logUtilityQuery,type LogConversionOptions,type LogConversionSelector,type LogUtilityOptions } from "./api";
 import { backendFetch } from "./backend-fetch";
 import { isLogConversionResult,isLogUtilityResult,type LogConversionResult,type LogUtilityResult,type LogConversionLog,type LogUtilityLog,type LogConversionGraph } from "./types";
-import { exactList,cellText,deferredXes,type ExactList } from "./transformation-workspace";
+import { exactList,cellText,deferredXes,madeLog,type ExactList } from "./transformation-workspace";
 
 export type PreparationMethod="conversion"|"utilities";
 export const CONVERSION_METHODS=[['to_event_log','Event log'],['to_event_stream','Event stream'],['to_data_frame','Event table'],['to_nx','Attributed graph'],['df_to_event_log_1v','One trace per variant'],['df_to_event_log_nv','All traces by variant']] as const;
@@ -68,6 +68,7 @@ export async function preparedTableCsv(run:PreparationRun,selected="",signal?:Ab
 export function preparedXes(output:PreparedOutput):Blob {if(output.xes===null)throw new Error(`XES export is unavailable: ${output.xes_error ?? "the backend returned no XES"}`);return new Blob([output.xes],{type:"application/xml"});}
 /** The output's XES: the one the run carries, or a big output's asked for again by its run's request (`output=<id>`). */
 export async function preparedXesBlob(run:Pick<PreparationRun,"request_url">,output:PreparedOutput,signal?:AbortSignal,toOpen=false):Promise<Blob> {
+  if(toOpen&&output.xes!==null&&run.request_url)return madeLog(`${run.request_url}&output=${encodeURIComponent(output.id)}`,()=>preparedXes(output),signal);
   if(output.xes!==null||!output.xes_deferred)return preparedXes(output);
   if(!run.request_url)throw new Error("Run the preparation again to get this log.");
   return deferredXes(`${run.request_url}&output=${encodeURIComponent(output.id)}`,signal,toOpen);

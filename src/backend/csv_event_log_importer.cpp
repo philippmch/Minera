@@ -4715,6 +4715,8 @@ std::optional<std::string> csv_rows_as_written(const CsvRowSelection& selection)
   static const std::vector<CsvRowSelection::Changed> kUnchanged;
   const auto& changed = selection.changed ? *selection.changed : kUnchanged;
   auto change = changed.begin();
+  // The cells of a row to write anew, by column; no text: the time.
+  std::vector<std::pair<std::size_t, const std::string*>> cells;
   for (std::size_t place = 0; next(); ++place) {
     if (lone_cr) return std::nullopt;
     // The import takes the first row's shape for all of them.
@@ -4740,23 +4742,28 @@ std::optional<std::string> csv_rows_as_written(const CsvRowSelection& selection)
       if (quoted) result += '"';
       written = field.first + field.second;
     };
+    cells.clear();
+    const std::string* renamed = selection.renamed_column ? selection.renamed(row - 1) : nullptr;
     bool timed = !selection.time_column;
-    const auto put_time = [&] {
-      timed = true;
-      const auto field = csv_field_place(record, selection.delimiter, *selection.time_column);
-      if (!field || written_year_first(record.substr(field->first, field->second))) return;
-      const auto time = selection.time(row - 1);
-      if (!time.empty() && written_year_first(time)) put(*field, time);
-    };
     for (; change != changed.end() && change->row == row - 1; ++change) {
-      if (!timed && *selection.time_column < change->column) put_time();
       if (selection.time_column == change->column) timed = true;
-      const auto field = csv_field_place(record, selection.delimiter, change->column);
-      // A name with blanks around it would lose them on being read.
-      if (!field || trimmed_view(change->text).size() != change->text.size()) return std::nullopt;
-      put(*field, change->text);
+      if (!renamed || selection.renamed_column != change->column) cells.emplace_back(change->column, &change->text);
     }
-    if (!timed) put_time();
+    if (renamed) cells.emplace_back(*selection.renamed_column, renamed);
+    if (!timed) cells.emplace_back(*selection.time_column, nullptr);
+    if (cells.size() > 1) std::sort(cells.begin(), cells.end());
+    for (const auto& [column, text] : cells) {
+      const auto field = csv_field_place(record, selection.delimiter, column);
+      if (!text) {
+        if (!field || written_year_first(record.substr(field->first, field->second))) continue;
+        const auto time = selection.time(row - 1);
+        if (!time.empty() && written_year_first(time)) put(*field, time);
+        continue;
+      }
+      // A name with blanks around it would lose them on being read.
+      if (!field || trimmed_view(*text).size() != text->size()) return std::nullopt;
+      put(*field, *text);
+    }
     result += record.substr(written);
     result += line_end;
   }

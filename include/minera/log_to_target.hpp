@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,13 @@ struct LogToTargetResult {
 
 [[nodiscard]] LogToTargetResult log_to_target(
     const EventLog& log, const LogToTargetOptions& options = {});
+
+// Round PO: the same rows case by case, without holding them all. `begin` gets
+// the result without its rows, `take` a case's place and its rows until it
+// answers false. What log_to_target refuses is thrown before either is called.
+void scan_log_to_target(const EventLog& log, const LogToTargetOptions& options,
+                        const std::function<void(const LogToTargetResult&)>& begin,
+                        const std::function<bool(std::size_t, std::vector<std::vector<double>>&&)>& take);
 
 // Readable aliases for callers that use "transform" terminology.
 [[nodiscard]] inline LogToTargetResult transform_log_to_target(

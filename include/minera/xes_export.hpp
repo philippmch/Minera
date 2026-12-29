@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -82,6 +84,12 @@ void write_xes(std::ostream& out,
 // Serializes plain XML or gzip bytes according to the explicit option.
 [[nodiscard]] std::string serialize_xes(
     const EventLog& log, const XesExportOptions& options = {});
+
+// Round PO: the log with `made(i)` in place of each trace i, which has as many
+// events. A trace is made as it is written, on up to four threads, and not
+// held: a relabelled copy of 6.8 million events was refused on 16 GB.
+[[nodiscard]] std::string serialize_xes(const EventLog& log, const XesExportOptions& options,
+                                        const std::function<Trace(std::size_t)>& made);
 
 // Writes binary-safe XES output. Compression defaults from the .gz suffix;
 // an explicitly compressed path without that suffix receives one.

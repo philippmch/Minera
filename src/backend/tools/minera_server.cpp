@@ -12749,18 +12749,65 @@ minera::EventLog output_preview(const minera::EventLog& log) {
   return preview;
 }
 
+bool respond_kept_rows(httplib::Response& response, const MinedSession& session, const std::vector<char>& selected,
+                       const RenamedSteps& renamed = {});
+
+// How a log made from the open one is written, for the app to open next or to
+// download. Nulls are omitted, as pm4py writes None/NaN. A table's has the
+// standard keys (round PO): with "order_no", "step" and "when" for keys it was
+// refused with "KeyError: 'concept:name'" as soon as it was opened.
+minera::XesExportOptions made_log_options(const MinedSession& session) {
+  minera::XesExportOptions options;
+  options.standard_keys = options.standard_role_keys = options.utc_timestamps = standard_keys_for_session(session);
+  return options;
+}
+
+// Round PO: an output that holds the first events of cases of the open log
+// (a part of its cases, or cases cut short), as the rows of the table they
+// came from: 6.8 million events are 480 MB so, and 2.2 GB as XES. False where
+// it is no such output or the log no such table; its XES is written then.
+bool respond_output_rows(httplib::Response& response, const MinedSession& session, const minera::EventLog& output) {
+  if (!session.active_source || !session.log_ready) return false;
+  const auto& log = session_log(session);
+  std::unordered_map<std::string_view, std::size_t> cases;
+  cases.reserve(log.traces.size());
+  for (std::size_t t = 0; t < log.traces.size(); ++t)
+    if (!cases.emplace(log.traces[t].case_id, t).second) return false;
+  const auto rows = active_source_trace_table_rows(session);
+  if (rows.size() != log.traces.size()) return false;
+  std::vector<char> selected(session.active_source->checked_table_row_count());
+  for (const auto& trace : output.traces) {
+    const auto found = cases.find(trace.case_id);
+    if (found == cases.end()) return false;
+    const auto t = found->second;
+    cases.erase(found);  // a case told twice is no case of the table
+    const auto& source = log.traces[t].events;
+    if (trace.events.size() > source.size() || rows[t].size() != source.size()) return false;
+    for (std::size_t e = 0; e < trace.events.size(); ++e) {
+      const auto& made = trace.events.get()[e];
+      const auto& event = source.get()[e];
+      if (&made != &event && (made.input_order != event.input_order || made.activity != event.activity || made.timestamp != event.timestamp))
+        return false;
+      selected[rows[t][e]] = 1;
+    }
+  }
+  return respond_kept_rows(response, session, selected);
+}
+
 // `output=<id>`: that output's XES as the whole response; with `keep=true` it
-// is also kept for the /api/mine that opens it (KeptUpload). False when the
+// is also kept for the /api/mine that opens it (KeptUpload), and with
+// `table=true` as rows of the open table where it can be. False when the
 // request names no output.
 bool respond_output_xes(const httplib::Request& request, httplib::Response& response,
-                        const std::vector<PreparationLogView>& outputs) {
+                        const std::vector<PreparationLogView>& outputs, const MinedSession& source) {
   if (!request.has_param("output")) return false;
   const auto id = request.get_param_value("output");
   for (const auto& output : outputs) {
     if (output.id != id) continue;
     if (output.whole && !output.whole->refused.empty()) throw std::invalid_argument(output.whole->refused);
-    minera::XesExportOptions options;  // nulls omitted, as pm4py writes None/NaN
-    auto xes = minera::serialize_xes(*output.log, options);
+    if (ocel_query_bool(request, "keep", false) && ocel_query_bool(request, "table", false) &&
+        respond_output_rows(response, source, *output.log)) return true;
+    auto xes = minera::serialize_xes(*output.log, made_log_options(source));
     if (ocel_query_bool(request, "keep", false)) respond_kept_xes(response, std::move(xes));
     else response.set_content(std::move(xes), "application/xml");
     return true;
@@ -12801,7 +12848,8 @@ std::string preparation_json(const MinedSession& session, std::string result,
       if (first) { activity_attribute = key; first = false; }
       complete = complete && !event.activity.empty() && key == activity_attribute;
     }
-    minera::XesExportOptions options;  // nulls omitted, as pm4py writes None/NaN
+    const auto options = made_log_options(session);
+    if (options.standard_keys) activity_attribute = "concept:name";
     body += "{\"id\":" + quote(output.id) + ",\"name\":" + quote(output.name) +
         ",\"case_count\":" + std::to_string(output.cases()) +
         ",\"event_count\":" + std::to_string(output.events()) +
@@ -12854,7 +12902,7 @@ void handle_log_conversion(const httplib::Request& request,
         "log_conversion_return_variants",
         "log_conversion_max_variants_to_return",
         "log_conversion_max_graph_nodes",
-        "log_conversion_max_graph_edges", "source_id", "include_source", "output", "keep", "table_rows"};
+        "log_conversion_max_graph_edges", "source_id", "include_source", "output", "keep", "table", "table_rows"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -12961,7 +13009,7 @@ void handle_log_conversion(const httplib::Request& request,
         result.variant == minera::LogConversionVariant::kAllTracesPerVariant;
     const auto outputs = log_output ? std::vector<PreparationLogView>{{"log", "Converted log", &result.log}}
                                     : std::vector<PreparationLogView>{};
-    if (include_source && respond_output_xes(request, response, outputs)) return;
+    if (include_source && respond_output_xes(request, response, outputs, *session)) return;
     // A big converted log goes as its preview (round LV, as preparation_json).
     const bool previewed = include_source && outputs_previewed(outputs);
     auto body = [&] {
@@ -13356,8 +13404,8 @@ void handle_log_query(const httplib::Request& request,httplib::Response& respons
 }
 // Round OD: the wanted events as the rows of the CSV file they came from, kept
 // for the app to open next; false where they cannot be written so.
-bool respond_kept_rows(httplib::Response& response,const MinedSession& session,const std::vector<char>& selected){
- auto rows=active_source_rows_csv(session,selected);
+bool respond_kept_rows(httplib::Response& response,const MinedSession& session,const std::vector<char>& selected,const RenamedSteps& renamed){
+ auto rows=active_source_rows_csv(session,selected,renamed);
  if(!rows)return false;
  response.set_header("X-Minera-Event-Count",std::to_string(rows->events));response.set_header("X-Minera-Case-Count",std::to_string(rows->cases));
  respond_kept_log(response,std::move(rows->text),"text/csv");
@@ -16897,32 +16945,47 @@ bool transformation_source_requested(const httplib::Request& request,
   return value == "true";
 }
 
+#include "transformation_rows.hpp"
+
+// `split` with `options`: a label split whose first cases (all of them, unless
+// `previewed`) are `split_log`. `shown`: the answer has the first cases alone.
 std::string transformation_json(const MinedSession& session,
-                                std::string result_json,
-                                const minera::LabelSplittingResult* split = nullptr,
+                                std::string result_json, const std::optional<ShownPart>& shown = std::nullopt,
+                                const minera::LabelSplit* split = nullptr, const minera::EventLog* labelled = nullptr,
                                 const minera::LabelSplittingOptions* options = nullptr, bool previewed = false) {
   const auto quote = minera::embedding_runtime::detail::escape_json;
   std::string body = "{\"family\":\"LOG_TRANSFORMATION\",\"source_id\":" +
       quote(std::to_string(session.query_source_id)) + ",\"cases\":[";
-  for (std::size_t i = 0; i < require_prepared_log(session).traces.size(); ++i) {
+  const auto& source_log = require_prepared_log(session);
+  const auto named = shown ? shown->cases : source_log.traces.size();
+  for (std::size_t i = 0; i < named; ++i) {
     if (i) body += ',';
-    const auto& trace = require_prepared_log(session).traces[i];
+    const auto& trace = source_log.traces[i];
     body += "{\"index\":" + std::to_string(i) + ",\"case_id\":" + quote(trace.case_id) +
         ",\"event_count\":" + std::to_string(trace.events.size()) + '}';
   }
-  body += "],\"result\":" + result_json + ',';
+  body += "],";
+  if (shown) {
+    std::size_t empty = 0;
+    for (const auto& trace : source_log.traces) empty += trace.events.empty();
+    body += "\"shown\":{\"case_count\":" + std::to_string(source_log.traces.size()) + ",\"event_count\":" +
+            std::to_string(source_log.event_count()) + ",\"empty_case_count\":" + std::to_string(empty) +
+            ",\"row_count\":" + std::to_string(shown->rows) + "},";
+  }
+  body += "\"result\":" + result_json + ',';
   if (split && options) {
-    minera::XesExportOptions export_options;  // nulls omitted, as pm4py writes None/NaN
+    const auto& split_log = *labelled;
+    const auto export_options = made_log_options(session);
     // A big log's XES is asked for on its own (round LV, as preparation_json).
     if (previewed)
-      body += "\"preview_case_count\":" + std::to_string(std::min(kPreviewOutputCases, split->log.trace_count())) +
+      body += "\"preview_case_count\":" + std::to_string(split_log.trace_count()) +
               ",\"transformed_xes\":null,\"transformed_xes_error\":null,\"transformed_xes_deferred\":true";
     else
       body += embedded_xes_fields("transformed_xes",
-          [&] { return minera::serialize_xes(split->log, export_options); });
+          [&] { return minera::serialize_xes(split_log, export_options); });
     const bool projected = minera::activity_alias_key(options->target_key) || options->target_key == "concept:name";
     std::string activity_attribute = projected ? "concept:name" : options->target_key;
-    if (projected) for (const auto& trace : split->log.traces) if (!trace.events.empty()) {
+    if (projected && !export_options.standard_keys) for (const auto& trace : split_log.traces) if (!trace.events.empty()) {
       if (!trace.events.front().activity_source_key.empty()) activity_attribute = trace.events.front().activity_source_key;
       break;
     }
@@ -16933,22 +16996,14 @@ std::string transformation_json(const MinedSession& session,
       return attribute ? *attribute : std::string{};
     };
     body += ",\"activity_attribute\":" + quote(activity_attribute) + ",\"label_rows\":[";
-    bool first = true, complete = true;
-    std::size_t changed = 0;
-    const auto& source_log = require_prepared_log(session);
-    const auto& split_log = split->log;
+    // A preview's rows are those of its cases (round PN: 1.4 million of them
+    // were 160 MB), with the number of changes in all of them.
+    bool first = true;
     for (std::size_t i = 0; i < split_log.traces.size(); ++i) {
       for (std::size_t j = 0; j < split_log.traces[i].events.size(); ++j) {
         const auto& before = source_log.traces[i].events[j];
         const auto& after = split_log.traces[i].events[j];
         const auto output = value(after, options->target_key);
-        complete = complete && !output.empty();
-        // A preview's rows are those of its cases (round PN: 1.4 million of
-        // them were 160 MB), with the number of changes in all of them.
-        if (previewed) {
-          changed += output != value(before, options->target_key);
-          if (i >= kPreviewOutputCases) continue;
-        }
         if (!first) body += ',';
         first = false;
         body += "{\"case_index\":" + std::to_string(i) + ",\"event_index\":" + std::to_string(j) +
@@ -16957,8 +17012,8 @@ std::string transformation_json(const MinedSession& session,
             ",\"output\":" + quote(output) + '}';
       }
     }
-    body += "],\"complete_activity_field\":" + std::string(complete ? "true" : "false");
-    if (previewed) body += ",\"changed_label_count\":" + std::to_string(changed);
+    body += "],\"complete_activity_field\":" + std::string(split->complete() ? "true" : "false");
+    if (previewed) body += ",\"changed_label_count\":" + std::to_string(split->changed());
   } else body += "\"transformed_xes\":null";
   body += '}';
   std::lock_guard<std::mutex> lock(g_session_mutex);
@@ -16987,7 +17042,7 @@ void handle_log_to_target(const httplib::Request& request,
     static const std::set<std::string> allowed = {
         "target_variant",       "target_activity_key",
         "target_timestamp_key", "target_enable_padding",
-        "target_pad_size",      "target_activities", "source_id", "include_source"};
+        "target_pad_size",      "target_activities", "source_id", "include_source", "rows", "output"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -17004,9 +17059,30 @@ void handle_log_to_target(const httplib::Request& request,
     const auto options = minera::parse_log_to_target_params(lookup, present);
     if (include_source && options.pad_size > 100000)
       throw std::invalid_argument("target padding exceeds the workflow limit of 100000 rows per case");
-    const auto result = minera::log_to_target(require_prepared_log(*session), options);
+    const auto& log = require_prepared_log(*session);
+    if (asked_csv(request, include_source)) {
+      respond_csv_lines(response, [session, options](CsvLines& lines) { return write_targets_csv(require_prepared_log(*session), options, lines); });
+      return;
+    }
+    minera::LogToTargetResult result;
+    std::optional<ShownPart> shown;
+    if (const auto most = asked_rows(request, include_source)) {
+      std::size_t longest = 0;
+      for (const auto& trace : log.traces) longest = std::max(longest, trace.events.size());
+      const std::size_t pad = !options.enable_padding ? 0 : options.explicit_pad_size || options.pad_size != 0 ? options.pad_size : longest;
+      shown = shown_part(log.traces.size(), *most, [&](std::size_t t) { return std::max(pad, log.traces[t].events.size()); });
+      std::vector<std::vector<std::vector<double>>> rows;
+      minera::scan_log_to_target(log, options, [&](const minera::LogToTargetResult& head) { result = head; },
+                                 [&](std::size_t, std::vector<std::vector<double>>&& own) {
+                                   rows.push_back(std::move(own));
+                                   return !shown || rows.size() < shown->cases;
+                                 });
+      result.rows = std::move(rows);
+    } else {
+      result = minera::log_to_target(log, options);
+    }
     auto body = minera::log_to_target_json(result);
-    if (include_source) body = transformation_json(*session, std::move(body));
+    if (include_source) body = transformation_json(*session, std::move(body), shown);
     response.set_content(body, "application/json");
   } catch (const std::exception& error) {
     response.status = 400;
@@ -17057,7 +17133,7 @@ void handle_log_to_features(const httplib::Request& request,
         "feature_enable_resource_workload", "feature_enable_first_last_activity_index",
         "feature_enable_max_concurrent_events", "feature_enable_max_concurrent_events_per_activity",
         "feature_epsilon", "feature_min_num_different_string_values",
-        "feature_max_num_different_string_values", "source_id", "include_source"};
+        "feature_max_num_different_string_values", "source_id", "include_source", "rows", "output"};
     for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown features parameter: " + key); }
     const auto lookup = [&](std::string_view name) { const auto key = std::string(name); return request.has_param(key) ? request.get_param_value(key) : std::string{}; };
     const auto present = [&](std::string_view name) { return request.has_param(std::string(name)); };
@@ -17068,8 +17144,18 @@ void handle_log_to_features(const httplib::Request& request,
     // ids: a typed cell per number held 3.6 GB on Road Traffic Fines (the
     // JSON is the same; round LV).
     options.numbers_only = !options.add_case_identifier_column;
-    auto body = minera::log_to_features_json(minera::log_to_features(require_prepared_log(*session), options));
-    if (include_source) body = transformation_json(*session, std::move(body));
+    const bool csv = asked_csv(request, include_source);
+    const auto most = asked_rows(request, include_source);
+    auto result = minera::log_to_features(require_prepared_log(*session), options);
+    if (csv) {
+      respond_csv_lines(response, [session, whole = std::make_shared<const minera::LogToFeaturesResult>(std::move(result))](CsvLines& lines) {
+        return write_features_csv(require_prepared_log(*session), *whole, lines);
+      });
+      return;
+    }
+    const auto shown = most ? cut_features(result, *most) : std::nullopt;
+    auto body = minera::log_to_features_json(result);
+    if (include_source) body = transformation_json(*session, std::move(body), shown);
     response.set_content(body, "application/json");
   } catch (const std::exception& error) { response.status = 400; response.set_content(error_json(error.what()), "application/json"); }
 }
@@ -17089,7 +17175,7 @@ void handle_log_util(const httplib::Request& request,
         "variant", "train_percentage", "seed", "split_input", "prefix_length",
         "activity", "activity_key", "timestamp_key", "activities",
         "feature_min_different_values", "feature_max_different_values",
-        "feature_consider_all_attributes", "feature_mandatory_attributes", "source_id", "include_source", "output", "keep"};
+        "feature_consider_all_attributes", "feature_mandatory_attributes", "source_id", "include_source", "output", "keep", "table"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -17101,7 +17187,7 @@ void handle_log_util(const httplib::Request& request,
     // `json(previewed)` writes the result, with its logs cut to their
     // previews when the outputs are too big to send whole (round LV).
     const auto publish = [&](const auto& json, const std::vector<PreparationLogView>& outputs) {
-      if (include_source && respond_output_xes(request, response, outputs)) return;
+      if (include_source && respond_output_xes(request, response, outputs, *session)) return;
       const bool previewed = include_source && outputs_previewed(outputs);
       std::string result = json(previewed);
       if (include_source) result = preparation_json(*session, std::move(result), outputs, previewed);
@@ -17390,7 +17476,7 @@ void handle_label_splitting(const httplib::Request& request,
         "label_splitting_variant", "label_splitting_activity_key",
         "label_splitting_target_key", "label_splitting_prefix_length",
         "label_splitting_suffix_length", "label_splitting_min_edge_weight",
-        "label_splitting_activities_suffix", "label_splitting_target_activities", "source_id", "include_source", "output", "keep"};
+        "label_splitting_activities_suffix", "label_splitting_target_activities", "source_id", "include_source", "output", "keep", "rows", "table"};
     for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown label_splitting parameter: " + key); }
     const auto lookup = [&](std::string_view name) { const auto key = std::string(name); return request.has_param(key) ? request.get_param_value(key) : std::string{}; };
     const auto present = [&](std::string_view name) { return request.has_param(std::string(name)); };
@@ -17398,14 +17484,32 @@ void handle_label_splitting(const httplib::Request& request,
     if (request.has_param("output") && !include_source)
       throw std::invalid_argument("output requires include_source");
     const auto options = minera::parse_label_splitting_params(lookup, present);
-    const auto result = minera::split_activity_labels(require_prepared_log(*session), options);
-    const std::vector<PreparationLogView> outputs{{"log", "Transformed log", &result.log}};
-    if (include_source && respond_output_xes(request, response, outputs)) return;
+    const auto& log = require_prepared_log(*session);
+    const auto rows = asked_rows(request, include_source);
+    const minera::LabelSplit split(log, options);
+    if (include_source && request.has_param("output")) {
+      if (request.get_param_value("output") != "log")
+        throw std::invalid_argument("this result has no output log named " + request.get_param_value("output"));
+      if (ocel_query_bool(request, "keep", false) && ocel_query_bool(request, "table", false) && options.target_key == "concept:name" &&
+          session->active_source) {
+        const std::vector<char> all(session->active_source->checked_table_row_count(), 1);
+        if (respond_kept_rows(response, *session, all, [&](std::size_t t, std::size_t e) { return split.label(t, e); })) return;
+      }
+      // Each case is made as it is written (round PO).
+      auto xes = minera::serialize_xes(log, made_log_options(*session), [&](std::size_t t) { return split.relabelled(t); });
+      if (ocel_query_bool(request, "keep", false)) respond_kept_xes(response, std::move(xes));
+      else response.set_content(std::move(xes), "application/xml");
+      return;
+    }
     // A big relabelled log goes as its preview (round LV).
-    const bool previewed = include_source && outputs_previewed(outputs);
-    auto body = previewed ? minera::label_splitting_json({result.variant, output_preview(result.log)})
-                          : minera::label_splitting_json(result);
-    if (include_source) body = transformation_json(*session, std::move(body), &result, &options, previewed);
+    const bool previewed = include_source && log.event_count() > kInlineOutputEvents;
+    const minera::LabelSplittingResult result{options.variant, split.first_cases(previewed ? kPreviewOutputCases : log.traces.size())};
+    auto body = minera::label_splitting_json(result);
+    if (include_source) {
+      std::optional<ShownPart> shown;
+      if (previewed && rows) shown = ShownPart{result.log.traces.size(), log.event_count()};
+      body = transformation_json(*session, std::move(body), shown, &split, &result.log, &options, previewed);
+    }
     response.set_content(body, "application/json");
   } catch (const std::exception& error) { response.status = 400; response.set_content(error_json(error.what()), "application/json"); }
 }

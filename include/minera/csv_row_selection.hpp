@@ -34,6 +34,10 @@ struct CsvRowSelection {
     std::string text;
   };
   const std::vector<Changed>* changed = nullptr;
+  // A column written anew in every wanted row (the steps of a label split,
+  // round PO): its text by row, null where the cell stays as it is.
+  std::optional<std::size_t> renamed_column;
+  std::function<const std::string*(std::size_t row)> renamed;
 };
 
 // Nothing where the rows cannot be told apart for certain: the file holds

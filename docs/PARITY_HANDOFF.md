@@ -17502,6 +17502,48 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PO, the hundred-thirty-ninth usability round: logs made in the Transform view open again, and label splitting, tables and simulation work on 6.8 million events
+(big logs/speed/memory line, on LM-C276). C++ and frontend.
+
+**Found on the way:** "Open the training log", "Open this log" and "Open transformed log" failed for every table whose columns have names of their own ("order", "step", "when"), at any size, with "KeyError: 'concept:name'". The log was written with the table's names for keys, and opened as if it had the standard ones.
+
+| 6.8 million events (600,000 cases), 16 GB, 4 cores | before | now |
+|---|---|---|
+| Label splitting | refused | 1.1 s, no extra memory |
+| Opening the split log in the page | not possible | 17 s, server 6.7 GB at most |
+| Opening the training part (80% of the cases) | failed | 15 s, server 6.5 GB at most |
+| Case features, the answer | 9.6 s, 97 MB | 6.5 s, 0.8 MB; the whole table as CSV 6.5 s, 67 MB |
+| Prediction targets, the answer | 12.6 s, 187 MB, 7.0 GB at most | 0.9 s, 0.1 MB, 5.8 GB; as CSV 1.9 s, 345 MB |
+| Monte Carlo simulation, 100 cases | 21 s | 1.7 s |
+
+| 1.4 million events | before | now |
+|---|---|---|
+| Label splitting | 2.3 s, 9.7 MB | 0.24 s, 2.5 MB |
+| Case features | 3.6 s, 19 MB | 1.5 s, 0.8 MB |
+| Prediction targets | 2.7 s, 37 MB | 0.2 s, 0.1 MB |
+| Monte Carlo simulation | 3.3 s | 0.35 s |
+
+What changed:
+- **Logs made from a table open as rows of that table** (`keep=true&table=true` of label splitting, log utilities and conversions; `respond_output_rows`, `RenamedSteps`): the file as it was, with the chosen rows and, for a label split, the new steps. 6.8 million events are 486 MB so and 2.2 GB as XES. They are read with the columns, zones and settings of the open log, small logs too. Where rows cannot be had (prefixes of every length are cases the table does not have) the XES has the standard keys, the resource and lifecycle included, and so have the downloads.
+- **Label splitting** (`LabelSplit`) gives every event the number of its label, looks at each distinct way of a case once and makes a relabelled case when it is asked for. The XES is written while the cases are made (`serialize_xes(log, options, made)`). The result, its ties and its error texts are those of before.
+- **Feature tables and prediction targets** come with the rows of their first cases (`rows=5000`) and how many there are in all (`shown`). CSV is written by the server (`output=csv`), the report, the data and the process cube fetch the whole table when they are asked for.
+- **Token replay for a simulation or stochastic playout** replays cases of the same steps once (`first_case_of_same_steps`), and the times are fitted on up to four threads.
+- The split log is named after the open one ("orders - split steps").
+
+Checked: 1,680 random small logs (CSV and XES, typed, empty and mixed columns), about 48,000 requests answer the same on the server before and after, refusals included, but for the keys of the XES made from a table. 1,981 tables of features and targets: the server's CSV has the cells of the page's, the first rows are those of the whole. 2,880 logs made from random tables open with the same cases, steps and hand-offs as rows and as XES (a column of whole numbers whose only gap is cut away reads "1" and not "1.0"). The fixture replay is 2,673 unchanged. The 253 of 957 backend tests the change can reach pass, the others were not built. vitest 15,762 of 15,762 and tsc on LM-C276. The changed core files also compile with clang.
+
+Lessons:
+- Press "Open" on what a tool makes, with a table that has its own column names. The recorded logs with standard names hid this failure.
+- Leave the compiler alone while a server holds 6.8 million events: the system ended the server, not the question.
+- A preview answer needs its totals beside it; the page must not count what it was sent.
+
+Ideas for PP, biggest first:
+- Clustering of 600,000 cases 8 s, spread evenly (its own copy of the log, a word for each cell), and 42 MB, nearly all of it the list of cases with their ids.
+- Case features 6.5 s although only 5,000 rows are shown: the columns are found from all events.
+- Downloading the XES of a split log of 6.8 million events needs 4 GB more for the text; it could be sent as it is written.
+- From PM, still open: Find batches 167 MB, the query behind a cube 11 s, "How cases end" 7 s, the attribute network's first 10,000 links by name in place of the busiest, "Find links" ending in too many links with its first settings.
+- Label splitting on logs with thousands of different surroundings per step was only tried on small logs; the grouping grows with their square.
+
 Round PN, the hundred-thirty-eighth usability round: the Transform view, "Cases waiting" and cut cases work on 6.8 million events
 (big logs/speed/memory line, on LM-C274). C++ and frontend.
 

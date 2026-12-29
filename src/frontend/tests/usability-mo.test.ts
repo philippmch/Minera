@@ -20,8 +20,8 @@ describe("prepared logs open by the name the backend keeps them under", () => {
   it("asks for the file to be kept when it is opened", async () => {
     const asked = backend();
     for (const [blob, url] of [
-      [await preparedXesBlob(prepared, output, undefined, true), `${prepared.request_url}&output=training&keep=true`],
-      [await transformedXesBlob(relabelled, undefined, true), `${relabelled.request_url}&output=log&keep=true`],
+      [await preparedXesBlob(prepared, output, undefined, true), `${prepared.request_url}&output=training&keep=true&table=true`],
+      [await transformedXesBlob(relabelled, undefined, true), `${relabelled.request_url}&output=log&keep=true&table=true`],
     ] as const) {
       const file = keptXesFile(blob, "orders - training.xes");
       expect([file.name, file.type, await file.text(), keptUpload(file)]).toEqual(["orders - training.xes", "application/xml", "<log/>", "kept-9"]);
@@ -29,12 +29,10 @@ describe("prepared logs open by the name the backend keeps them under", () => {
     }
   });
 
-  it("keeps nothing for a download, nor for a log that came with its result", async () => {
+  it("keeps nothing for a download", async () => {
     const asked = backend();
     expect(keptUpload(await preparedXesBlob(prepared, output))).toBeUndefined();
     expect(asked()).toEqual([`${prepared.request_url}&output=training`]);
-    const small = keptXesFile(await preparedXesBlob(prepared, { ...output, xes: "<log/>", xes_deferred: undefined }, undefined, true), "small.xes");
-    expect([await small.text(), keptUpload(small)]).toEqual(["<log/>", undefined]);
   });
 });
 

@@ -1062,7 +1062,11 @@ struct CsvSelection {
 // Per row of the checked table: whether it is wanted. Nothing where the log
 // has no such rows (another format, a renamed case) or they cannot be told
 // apart for certain; an XES file is written then.
-std::optional<CsvSelection> active_source_rows_csv(const MinedSession& session, const std::vector<char>& selected) {
+// With `renamed` the step of every wanted event is written anew, as that says
+// it (null: as it is; round PO).
+using RenamedSteps = std::function<const std::string*(std::size_t trace, std::size_t event)>;
+std::optional<CsvSelection> active_source_rows_csv(const MinedSession& session, const std::vector<char>& selected,
+                                                   const RenamedSteps& renamed = {}) {
   if (!session.active_source || !session.log_ready || session.csv_delimiter == '\0') return std::nullopt;
   const auto& source = *session.active_source;
   const auto* original = source.original_table_if_available();
@@ -1071,6 +1075,7 @@ std::optional<CsvSelection> active_source_rows_csv(const MinedSession& session, 
   if (ordinals.size() != selected.size()) return std::nullopt;
   std::vector<char> wanted(original->rows.size());
   std::vector<const minera::Event*> events(wanted.size());
+  std::vector<const std::string*> steps(renamed ? wanted.size() : 0);
   CsvSelection result;
   const auto& log = session_log(session);
   const auto traces = active_source_trace_table_rows(session);
@@ -1086,6 +1091,7 @@ std::optional<CsvSelection> active_source_rows_csv(const MinedSession& session, 
       if (place >= wanted.size() || wanted[place]) return std::nullopt;
       wanted[place] = 1;
       events[place] = &log.traces[t].events[e];
+      if (renamed) steps[place] = renamed(t, e);
       ++result.events;
     }
     if (result.events != before) ++result.cases;
@@ -1099,6 +1105,12 @@ std::optional<CsvSelection> active_source_rows_csv(const MinedSession& session, 
   if (const auto time = std::find(columns.begin(), columns.end(), source.selectors().timestamp_key); time != columns.end())
     rows.time_column = static_cast<std::size_t>(time - columns.begin());
   rows.time = [&](std::size_t row) { return std::string_view(events[row]->timestamp); };
+  if (renamed) {
+    const auto step = std::find(columns.begin(), columns.end(), source.selectors().activity_key);
+    if (step == columns.end()) return std::nullopt;
+    rows.renamed_column = static_cast<std::size_t>(step - columns.begin());
+    rows.renamed = [&](std::size_t row) { return steps[row]; };
+  }
   // A renamed step, person or value has its new name, as the log shows it.
   std::vector<minera::CsvRowSelection::Changed> changed;
   const auto& keys = source.selectors();

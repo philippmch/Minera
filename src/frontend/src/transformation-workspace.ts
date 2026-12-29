@@ -1,4 +1,4 @@
-import { csvBlob } from "./download";
+import { csvBlob,serverCsvBlob } from "./download";
 import {rememberKeptUpload} from "./kept-uploads";
 import { logToFeaturesQuery,logToTargetQuery,labelSplittingQuery,type LogToFeaturesOptions,type LogToTargetOptions,type LabelSplittingOptions } from "./api";
 import { backendFetch } from "./backend-fetch";
@@ -71,20 +71,25 @@ export interface TransformationCase {index:number;case_id:string;event_count:num
 export interface LabelRow {case_index:number;event_index:number;input:string;previous:string;output:string;}
 /** A big label split (over 100,000 events) comes as a preview: the result's log holds its first `preview_case_count` cases, and its XES
  * (`transformed_xes_deferred`) is asked for again by `request_url` with `output=log` when it is opened or downloaded (round LV). */
-export interface TransformationRun {family:"LOG_TRANSFORMATION";source_id:string;cases:TransformationCase[];result:LogToFeaturesResult|LogToTargetResult|LabelSplittingResult;transformed_xes:string|null;transformed_xes_error?:string|null;transformed_xes_deferred?:boolean;preview_case_count?:number;changed_label_count?:number;activity_attribute?:string;complete_activity_field?:boolean;label_rows?:LabelRow[];data_json:string;report_json:string;request_url?:string;}
+/** Round PO: a table of more rows than a page looks through (TABLE_ROWS) comes with those of its first cases; `cases` names these, and
+ * this says how much there is in all. The whole table is fetched when a file of it is asked for (transformationCsvBlob, wholeTransformation). */
+export interface ShownPart {case_count:number;event_count:number;empty_case_count:number;row_count:number;}
+export const TABLE_ROWS=5000;
+export interface TransformationRun {shown?:ShownPart;family:"LOG_TRANSFORMATION";source_id:string;cases:TransformationCase[];result:LogToFeaturesResult|LogToTargetResult|LabelSplittingResult;transformed_xes:string|null;transformed_xes_error?:string|null;transformed_xes_deferred?:boolean;preview_case_count?:number;changed_label_count?:number;activity_attribute?:string;complete_activity_field?:boolean;label_rows?:LabelRow[];data_json:string;report_json:string;request_url?:string;}
 export function isTransformationRun(value:unknown):value is Omit<TransformationRun,"data_json"|"report_json"> {
   if(!value||typeof value!=="object")return false;const run=value as Partial<TransformationRun>;
   if(run.family!=="LOG_TRANSFORMATION"||typeof run.source_id!=="string"||!run.source_id||!Array.isArray(run.cases)||!run.cases.every((trace,index)=>!!trace&&trace.index===index&&typeof trace.case_id==="string"&&Number.isSafeInteger(trace.event_count)&&trace.event_count>=0))return false;
-  const cases=run.cases;
+  const cases=run.cases,part=run.shown;
+  if(part!==undefined&&!(!!part&&[part.case_count,part.event_count,part.empty_case_count,part.row_count].every(n=>Number.isSafeInteger(n)&&n>=0)&&cases.length<=part.case_count))return false;
   if(isLogToFeaturesResult(run.result)) {
     const r=run.result;if(run.transformed_xes!==null)return false;
-    if(r.variant==="event_based"){const longest=cases.reduce((length,trace)=>Math.max(length,trace.event_count),0);return r.event_rows!.length===cases.length&&r.event_rows!.every(rows=>rows.length===longest&&rows.every(row=>row.length===r.feature_names.length));}
+    if(r.variant==="event_based"){const longest=cases.reduce((length,trace)=>Math.max(length,trace.event_count),0);const padded=part?r.event_rows![0]?.length??0:longest;return padded>=longest&&r.event_rows!.length===cases.length&&r.event_rows!.every(rows=>rows.length===padded&&rows.every(row=>row.length===r.feature_names.length));}
     if(r.variant==="trace_based")return r.trace_rows!.length===cases.length&&(!r.case_ids||r.case_ids.length===cases.length);
     return true;
   }
   if(isLogToTargetResult(run.result)) {
     // pm4py pads each case shorter than the pad size up to it and leaves longer cases as they are.
-    const r=run.result;if(run.transformed_xes!==null||r.trace_count!==cases.length||r.rows.length!==cases.length||r.classes.length!==r.target_width)return false;
+    const r=run.result;if(run.transformed_xes!==null||r.trace_count!==(part?.case_count??cases.length)||r.rows.length!==cases.length||r.classes.length!==r.target_width)return false;
     const pad=r.rows.reduce((size,rows,i)=>rows.length>(cases[i]?.event_count??0)?Math.max(size,rows.length):size,0);
     return r.rows.every((rows,i)=>rows.length===(r.padded?Math.max(cases[i].event_count,pad):cases[i].event_count)&&rows.every(row=>row.length===r.target_width));
   }
@@ -98,13 +103,36 @@ export function isTransformationRun(value:unknown):value is Omit<TransformationR
 export async function requestTransformation(method:TransformationMethod,sourceId:string,options:LogToFeaturesOptions|LogToTargetOptions|LabelSplittingOptions,signal?:AbortSignal):Promise<TransformationRun> {
   if(!sourceId)throw new Error("Refresh the transformation source first.");
   const query=method==="features"?logToFeaturesQuery(options as LogToFeaturesOptions):method==="targets"?logToTargetQuery(options as LogToTargetOptions):labelSplittingQuery(options as LabelSplittingOptions);
-  const route=method==="features"?"log-to-features":method==="targets"?"transform-target":"label-splitting";const params=new URLSearchParams(query);params.set("source_id",sourceId);params.set("include_source","true");
+  const route=method==="features"?"log-to-features":method==="targets"?"transform-target":"label-splitting";const params=new URLSearchParams(query);params.set("source_id",sourceId);params.set("include_source","true");params.set("rows",String(TABLE_ROWS));
   const request_url=`/api/${route}?${params}`;const response=await backendFetch(request_url,{method:"POST",...(signal?{signal}:{})});const raw=await response.text();let value:unknown;try{value=JSON.parse(raw);}catch{throw new Error("The backend returned an invalid transformation response.");}
   if(value&&typeof value==="object"&&"error"in value)throw new Error(String((value as {error:unknown}).error));if(!response.ok)throw new Error(`Transformation returned ${response.status}.`);if(!isTransformationRun(value))throw new Error("The backend returned an invalid transformation result.");if(value.source_id!==sourceId)throw new Error("The source log changed; refresh the transformation source.");
   if(value.result.family!==({features:"LOG_TO_FEATURES",targets:"LOG_TO_TARGET",labels:"LABEL_SPLITTING"} as const)[method])throw new Error("The backend returned a different transformation method.");
   const variant=method==="features"?(options as LogToFeaturesOptions).features_variant:method==="targets"?(options as LogToTargetOptions).target_variant:(options as LabelSplittingOptions).label_splitting_variant;
   if(variant!==undefined&&value.result.variant!==variant)throw new Error("The backend returned a different transformation variant.");
   return {...value,data_json:raw,report_json:`{"family":"TRANSFORMATION_REPORT","request":${JSON.stringify({method,source_id:sourceId,options})},"response":${raw}}`,request_url};
+}
+/** How much a run stands for, shown or not. */
+export function transformationTotals(run:TransformationRun):ShownPart {
+  if(run.shown)return run.shown;
+  return {case_count:run.cases.length,event_count:run.cases.reduce((sum,trace)=>sum+trace.event_count,0),empty_case_count:run.cases.filter(trace=>!trace.event_count).length,row_count:transformationMatrix(run).count};
+}
+const refusal=async(response:Response,otherwise:string):Promise<string>=>{const text=await response.text();try{const value=JSON.parse(text) as {error?:unknown};if(typeof value.error==="string")return value.error;}catch{/* not JSON */}return `${otherwise} (HTTP ${response.status}).`;};
+/** The run with all its rows: asked for again where only the first ones came. A label split stays a preview, its log is an XES of its own. */
+export async function wholeTransformation(run:TransformationRun,signal?:AbortSignal):Promise<TransformationRun> {
+  if(!run.shown||run.result.family==="LABEL_SPLITTING")return run;
+  if(!run.request_url)throw new Error("Run the transformation again to get all of it.");
+  const response=await backendFetch(run.request_url.replace(/&rows=\d+/,""),{method:"POST",...(signal?{signal}:{})});
+  if(!response.ok)throw new Error(await refusal(response,"The table could not be read"));
+  const raw=await response.text(),request=run.report_json.slice(0,run.report_json.indexOf(',"response":'));
+  return {...JSON.parse(raw) as TransformationRun,data_json:raw,report_json:`${request},"response":${raw}}`,request_url:run.request_url};
+}
+/** The table as a CSV file, written by the backend where the page has only its first rows. */
+export async function transformationCsvBlob(run:TransformationRun,signal?:AbortSignal):Promise<Blob> {
+  if(!run.shown||run.result.family==="LABEL_SPLITTING")return transformationCsv(run);
+  if(!run.request_url)throw new Error("Run the transformation again to get this table.");
+  const response=await backendFetch(`${run.request_url}&output=csv`,{method:"POST",...(signal?{signal}:{})});
+  if(!response.ok)throw new Error(await refusal(response,"The table could not be written"));
+  return serverCsvBlob(await response.blob());
 }
 export function cellText(value:unknown):string {if(value===null)return "null";if(typeof value==="object"&&value!==null&&"value"in value)return String((value as {value:unknown}).value);return String(value);}
 export interface MatrixRow {metadata:unknown[];values:unknown[];}
@@ -122,16 +150,22 @@ export function transformationCsv(run:TransformationRun):Blob {
   for(let index=0;index<matrix.count;index++){const row=matrix.rowAt(index);lines.push([...row.metadata,...row.values].map(quote).join(","));}return csvBlob([lines.join("\r\n")+"\r\n"]);
 }
 export function transformedXes(run:TransformationRun):Blob {if(run.transformed_xes===null)throw new Error(typeof run.transformed_xes_error==="string"?`XES export is unavailable: ${run.transformed_xes_error}`:"This transformation does not produce an XES log.");return new Blob([run.transformed_xes],{type:"application/xml"});}
-/** A deferred XES: the server's error in words, or the log. With `toOpen` the backend keeps it for the open that follows (kept-uploads). */
+/** A deferred XES: the server's error in words, or the log. With `toOpen` the backend keeps it for the open that follows (kept-uploads),
+ * and may answer with rows of the open table instead (text/csv; round PO). */
 export async function deferredXes(url:string,signal?:AbortSignal,toOpen=false):Promise<Blob> {
-  const response=await backendFetch(toOpen?`${url}&keep=true`:url,{method:"POST",...(signal?{signal}:{})});
-  if(!response.ok){const text=await response.text();let message=`The log could not be written (HTTP ${response.status}).`;try{const value=JSON.parse(text) as {error?:unknown};if(typeof value.error==="string")message=value.error;}catch{/* not JSON */}throw new Error(message);}
-  const body=await response.blob(),blob=body.type==="application/xml"?body:new Blob([body],{type:"application/xml"});
+  const response=await backendFetch(toOpen?`${url}&keep=true&table=true`:url,{method:"POST",...(signal?{signal}:{})});
+  if(!response.ok)throw new Error(await refusal(response,"The log could not be written"));
+  const body=await response.blob(),blob=body.type==="application/xml"||/^text\/csv\b/i.test(body.type)?body:new Blob([body],{type:"application/xml"});
   if(toOpen)rememberKeptUpload(blob,response.headers.get("X-Minera-Kept-Upload"));
   return blob;
 }
+/** A log to open, whatever its size: as rows of the open table where the backend can write them, else the XES the run carries (round PO). */
+export async function madeLog(url:string,carried:()=>Blob,signal?:AbortSignal):Promise<Blob> {
+  try{return await deferredXes(url,signal,true);}catch(cause){if(signal?.aborted)throw cause;return carried();}
+}
 /** The relabelled log's XES: the one the run carries, or a big log's asked for again by the run's request. */
 export async function transformedXesBlob(run:TransformationRun,signal?:AbortSignal,toOpen=false):Promise<Blob> {
+  if(toOpen&&run.transformed_xes!==null&&run.request_url)return madeLog(`${run.request_url}&output=log`,()=>transformedXes(run),signal);
   if(run.transformed_xes!==null||!run.transformed_xes_deferred)return transformedXes(run);
   if(!run.request_url)throw new Error("Run the transformation again to get this log.");
   return deferredXes(`${run.request_url}&output=log`,signal,toOpen);

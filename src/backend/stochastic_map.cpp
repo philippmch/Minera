@@ -1,6 +1,7 @@
 #include "minera/activity_alias.hpp"
 #include "minera/stochastic_map.hpp"
 #include "minera/petri_reference_arcs.hpp"
+#include "parallel_parts.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,8 @@
 #include <iomanip>
 #include <limits>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <sstream>
@@ -499,9 +502,10 @@ StochasticMapFitResult fit_stochastic_map_with_report(
   // pm4py's map of a frame (round IC) supplies each trace's firings.
   if (options.activation_sequences && options.activation_sequences->size() != log.traces.size())
     throw std::invalid_argument("stochastic map: one activation sequence per trace is required");
-  const auto activation_sequences = options.activation_sequences
-      ? *options.activation_sequences
-      : replay_token_activation_sequences(log, net, options.replay);
+  const auto replayed = options.activation_sequences
+      ? nullptr
+      : std::make_shared<const std::vector<std::vector<std::size_t>>>(replay_token_activation_sequences(log, net, options.replay));
+  const auto& activation_sequences = replayed ? *replayed : *options.activation_sequences;
   StochasticMapFitResult result;
   // Labels pm4py's statistics read as falsy objects (round HM).
   std::vector<bool> falsy(net.activities().size(), false);
@@ -509,9 +513,8 @@ StochasticMapFitResult fit_stochastic_map_with_report(
     falsy[activity] = net.activities()[activity].empty() ||
                       std::find(options.falsy_labels.begin(), options.falsy_labels.end(),
                                 net.activities()[activity]) != options.falsy_labels.end();
-  std::vector<StochasticMapTransitionStatistics> statistics(net.transitions().size());
-  for (std::size_t index = 0; index < statistics.size(); ++index)
-    statistics[index].transition = index;
+  std::vector<StochasticMapTransitionStatistics> none(net.transitions().size());
+  for (std::size_t index = 0; index < none.size(); ++index) none[index].transition = index;
   auto selected_attribute = [](const Event& event, std::string_view key)
       -> const EventAttribute* {
     const EventAttribute* selected = nullptr;
@@ -554,8 +557,13 @@ StochasticMapFitResult fit_stochastic_map_with_report(
         key == event.activity_source_key) return event.activity;
     return std::nullopt;
   };
-  for (std::size_t trace_index = 0; trace_index < activation_sequences.size(); ++trace_index) {
-    ++result.replayed_traces;
+  // Round PO: cases in contiguous parts, each with its own statistics.
+  result.replayed_traces = activation_sequences.size();
+  std::vector<std::pair<std::size_t, std::vector<StochasticMapTransitionStatistics>>> parts;
+  std::mutex parts_mutex;
+  detail::in_parallel_parts(activation_sequences.size(), 2000, [&](std::size_t begin, std::size_t end) {
+  auto statistics = none;
+  for (std::size_t trace_index = begin; trace_index < end; ++trace_index) {
     const auto& trace = log.traces[trace_index];
     std::vector<std::uint64_t> marking(net.place_count(), 0);
     if (options.replay.initial_marking.empty()) {
@@ -714,6 +722,26 @@ StochasticMapFitResult fit_stochastic_map_with_report(
       }
     }
   }
+  const std::lock_guard<std::mutex> lock(parts_mutex);
+  parts.emplace_back(begin, std::move(statistics));
+  });
+  std::sort(parts.begin(), parts.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+  auto statistics = none;
+  detail::in_parallel_tasks(statistics.size(), activation_sequences.size(), 2000, [&](std::size_t index) {
+    auto& stats = statistics[index];
+    std::size_t samples = 0;
+    for (const auto& part : parts) samples += part.second[index].performance.size();
+    stats.performance.reserve(samples);
+    stats.log_indices.reserve(samples);
+    for (auto& part : parts) {
+      auto& found = part.second[index];
+      stats.activations += found.activations;
+      stats.enablings += found.enablings;
+      stats.performance.insert(stats.performance.end(), found.performance.begin(), found.performance.end());
+      stats.log_indices.insert(stats.log_indices.end(), found.log_indices.begin(), found.log_indices.end());
+      found = {};
+    }
+  });
   for (const auto& stats : statistics) {
     if (stats.enablings == 0 && stats.activations == 0) continue;
     auto record = default_transition(net, stats.transition, options);

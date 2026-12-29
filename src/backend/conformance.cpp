@@ -11,6 +11,7 @@
 #include "model_footprints.hpp"
 #include "packed_alignment_search.hpp"
 #include "parallel_parts.hpp"
+#include "shared_case.hpp"
 #include "root_cause_trace_key.hpp"
 #include "root_cause_unicode.hpp"
 #include "token_replay_context.hpp"
@@ -9353,22 +9354,93 @@ TokenReplayResult replay_token_result(
   return result;
 }
 
-std::vector<std::vector<std::size_t>> replay_token_activation_sequences(
-    const EventLog& event_log, const PetriNet& net, TokenReplayOptions options) {
-  const auto rows = replay_token_trace_rows(event_log, net, std::move(options), false);
+namespace {
+
+// Per case the first case of the same steps, as the model numbers them; an
+// activity it does not have is one step for all of them (`null_step` for a
+// missing one). Nothing where an event cannot be read.
+std::optional<std::vector<std::size_t>> first_case_of_same_steps(
+    const EventLog& log, const std::string& selector, const Replayer& replayer, std::optional<std::size_t> null_step) {
+  constexpr auto kUnknown = std::numeric_limits<std::uint32_t>::max();
+  const auto code_of = [&](std::optional<std::size_t> id) { return id ? static_cast<std::uint32_t>(*id) : kUnknown; };
+  std::vector<std::size_t> begins(log.traces.size() + 1);
+  for (std::size_t t = 0; t < log.traces.size(); ++t) begins[t + 1] = begins[t] + log.traces[t].events.size();
+  std::vector<std::uint32_t> steps(begins.back());
+  try {
+    detail::in_parallel_parts(log.traces.size(), 2000, [&](std::size_t begin, std::size_t end) {
+      std::unordered_map<std::string_view, std::uint32_t> known;
+      for (std::size_t t = begin; t < end; ++t) {
+        auto at = begins[t];
+        for (const auto& event : log.traces[t].events) {
+          const auto* plain = plain_replay_activity(event, selector);
+          if (plain)
+            if (const auto found = known.find(*plain); found != known.end()) {
+              steps[at++] = found->second;
+              continue;
+            }
+          const auto activity = selected_replay_activity(event, selector);
+          const auto code = activity.model_label ? code_of(replayer.activity_id(*activity.model_label))
+                            : !activity.display_name ? code_of(null_step) : kUnknown;
+          if (plain) known.emplace(*plain, code);
+          steps[at++] = code;
+        }
+      }
+    });
+  } catch (const std::invalid_argument&) {
+    return std::nullopt;
+  }
+  std::vector<std::size_t> first(log.traces.size());
+  std::unordered_map<std::string_view, std::size_t> seen;
+  for (std::size_t t = 0; t < first.size(); ++t) {
+    const std::string_view key(reinterpret_cast<const char*>(steps.data() + begins[t]), (begins[t + 1] - begins[t]) * sizeof(std::uint32_t));
+    first[t] = seen.try_emplace(key, t).first->second;
+  }
+  return first;
+}
+
+// What each case fires. Cases of the same steps fire the same transitions, so
+// the first of them is replayed for all (round PO: a simulation of 6.8 million
+// events replayed 600,000 cases of a few dozen ways one by one).
+std::vector<std::vector<std::size_t>> activation_sequences(
+    const EventLog& event_log, const PetriNet& net, TokenReplayOptions options, bool full_result, bool enabled_transitions) {
   std::vector<std::vector<std::size_t>> result;
+  if (options.variant == TokenReplayVariant::kForward) {
+    validate_token_replay_event_limit(event_log, options);
+    const Replayer replayer(net, options.initial_marking, options.final_marking, &options, full_result);
+    if (const auto first = first_case_of_same_steps(event_log, options.activity_attribute, replayer,
+                                                    full_result ? replayer.null_activity_id() : std::nullopt)) {
+      EventLog ways;
+      std::vector<std::size_t> way_of(first->size());
+      for (std::size_t t = 0; t < first->size(); ++t) {
+        if ((*first)[t] == t) {
+          way_of[t] = ways.traces.size();
+          ways.traces.push_back(detail::shared_case(event_log.traces[t]));
+        } else {
+          way_of[t] = way_of[(*first)[t]];
+        }
+      }
+      const auto rows = replay_token_trace_rows(ways, net, std::move(options), false, full_result, enabled_transitions);
+      result.reserve(way_of.size());
+      for (const auto way : way_of) result.push_back(rows[way].activated_transitions);
+      return result;
+    }
+  }
+  const auto rows = replay_token_trace_rows(event_log, net, std::move(options), false, full_result, enabled_transitions);
   result.reserve(rows.size());
   for (const auto& row : rows) result.push_back(row.activated_transitions);
   return result;
 }
 
+}  // namespace
+
+std::vector<std::vector<std::size_t>> replay_token_activation_sequences(
+    const EventLog& event_log, const PetriNet& net, TokenReplayOptions options) {
+  return activation_sequences(event_log, net, std::move(options), false, true);
+}
+
 std::vector<std::vector<std::size_t>> detail::replay_token_activation_sequences_null_silent(
     const EventLog& event_log, const PetriNet& net, TokenReplayOptions options) {
-  const auto rows = replay_token_trace_rows(event_log, net, std::move(options), false, true, false);
-  std::vector<std::vector<std::size_t>> result;
-  result.reserve(rows.size());
-  for (const auto& row : rows) result.push_back(row.activated_transitions);
-  return result;
+  return activation_sequences(event_log, net, std::move(options), true, false);
 }
 
 AlignmentResult check_alignment(const EventLog& event_log,

@@ -185,6 +185,25 @@ class EventReader {
 
 LogToTargetResult log_to_target(const EventLog& log,
                                 const LogToTargetOptions& options) {
+  LogToTargetResult result;
+  std::vector<std::vector<std::vector<double>>> all;
+  scan_log_to_target(
+      log, options,
+      [&](const LogToTargetResult& head) {
+        result = head;
+        all.reserve(head.trace_count);
+      },
+      [&](std::size_t, std::vector<std::vector<double>>&& rows) {
+        all.push_back(std::move(rows));
+        return true;
+      });
+  result.rows = std::move(all);
+  return result;
+}
+
+void scan_log_to_target(const EventLog& log, const LogToTargetOptions& options,
+                        const std::function<void(const LogToTargetResult&)>& begin,
+                        const std::function<bool(std::size_t, std::vector<std::vector<double>>&&)>& take) {
   if (!is_known_variant(options.variant)) {
     throw std::invalid_argument("log_to_target: unknown variant");
   }
@@ -275,7 +294,7 @@ LogToTargetResult log_to_target(const EventLog& log,
                                : options.explicit_pad_size || options.pad_size != 0 ? options.pad_size
                                                                                     : longest;
 
-  result.rows.reserve(log.traces.size());
+  begin(result);
   for (std::size_t t = 0; t < log.traces.size(); ++t) {
     const auto size = log.traces[t].events.size();
     std::vector<std::vector<double>> rows;
@@ -307,9 +326,8 @@ LogToTargetResult log_to_target(const EventLog& log,
       rows.push_back(options.variant == LogToTargetVariant::NEXT_ACTIVITY
                          ? std::vector<double>(classes.size(), 0.0)
                          : std::vector<double>{0.0});
-    result.rows.push_back(std::move(rows));
+    if (!take(t, std::move(rows))) return;
   }
-  return result;
 }
 
 }  // namespace minera

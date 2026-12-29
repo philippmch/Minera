@@ -1004,7 +1004,8 @@ const EventAttribute* stored_log_name(const EventLog& log) {
 void write_xes_with_options(std::ostream& out, const EventLog& log,
                             std::string_view requested_name,
                             bool infer_metadata, XesExportVariant variant, bool preserve_nulls,
-                            int standard_keys, bool utc_timestamps = false) {
+                            int standard_keys, bool utc_timestamps = false,
+                            const std::function<Trace(std::size_t)>& made = {}) {
   const auto globals = effective_globals(log.metadata);
   std::set<std::string> inferred_prefixes;
   if (infer_metadata) {
@@ -1094,7 +1095,7 @@ void write_xes_with_options(std::ostream& out, const EventLog& log,
     write_typed_attribute(out, "  ", attribute, variant, preserve_nulls);
   }
 
-  const auto write_trace = [&](std::ostream& out, const Trace& trace) {
+  const auto write_one = [&](std::ostream& out, const Trace& trace) {
     out << "  <trace>\n";
     // Looked up under its source key, written under its output key.
     const auto case_key =
@@ -1133,6 +1134,10 @@ void write_xes_with_options(std::ostream& out, const EventLog& log,
     }
     out << "  </trace>\n";
   };
+  const auto write_trace = [&](std::ostream& out, std::size_t trace) {
+    if (made) write_one(out, made(trace));
+    else write_one(out, log.traces[trace]);
+  };
   // Round LM-C35: a big log's traces are written on up to four threads, a
   // round of about 64k events at a time (each thread a run of traces into a
   // buffer of its own), the buffers going out in trace order. A trace's
@@ -1143,7 +1148,7 @@ void write_xes_with_options(std::ostream& out, const EventLog& log,
   for (const auto& trace : log.traces) total_events += trace.events.size();
   constexpr std::size_t kRoundEvents = std::size_t{1} << 16;
   if (threads < 2 || total_events < 2 * kRoundEvents) {
-    for (const auto& trace : log.traces) write_trace(out, trace);
+    for (std::size_t trace = 0; trace < log.traces.size(); ++trace) write_trace(out, trace);
   } else {
     std::size_t next = 0;
     while (next < log.traces.size()) {
@@ -1160,7 +1165,7 @@ void write_xes_with_options(std::ostream& out, const EventLog& log,
       const auto write_part = [&](std::size_t part) {
         try {
           std::ostringstream buffer;
-          for (auto trace = bounds[part]; trace < bounds[part + 1]; ++trace) write_trace(buffer, log.traces[trace]);
+          for (auto trace = bounds[part]; trace < bounds[part + 1]; ++trace) write_trace(buffer, trace);
           texts[part] = std::move(buffer).str();
         } catch (...) {
           errors[part] = std::current_exception();
@@ -1190,11 +1195,12 @@ std::string to_xes(const EventLog& log, std::string_view name) {
 }
 
 namespace {
-void write_xes_as_asked(std::ostream& out, const EventLog& log, const XesExportOptions& options) {
+void write_xes_as_asked(std::ostream& out, const EventLog& log, const XesExportOptions& options,
+                        const std::function<Trace(std::size_t)>& made = {}) {
   (void)xes_export_variant_name(options.variant);
   write_xes_with_options(out, log, options.name, options.infer_metadata, options.variant, options.preserve_nulls,
                          options.standard_keys ? (options.standard_role_keys ? kStandardRoleKeys : 1) : 0,
-                         options.utc_timestamps);
+                         options.utc_timestamps, made);
 }
 }  // namespace
 
@@ -1207,10 +1213,11 @@ std::string detail::serialize_xes_gzip(const EventLog& log, const XesExportOptio
   return buffer.finish();
 }
 
-std::string serialize_xes(const EventLog& log,
-                           const XesExportOptions& options) {
+std::string serialize_xes(const EventLog& log, const XesExportOptions& options) { return serialize_xes(log, options, {}); }
+
+std::string serialize_xes(const EventLog& log, const XesExportOptions& options, const std::function<Trace(std::size_t)>& made) {
   std::ostringstream out;
-  write_xes_as_asked(out, log, options);
+  write_xes_as_asked(out, log, options, made);
   // Moved out of the stream, not copied (a 580 MB document was copied twice).
   auto xml = std::move(out).str();
   if (!options.compress.value_or(false)) return xml;
