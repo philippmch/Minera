@@ -3219,6 +3219,8 @@ const STILL_RUNNING = 0.1;
  * "Requested delivery in January 2026: typically 7.0h" was said of orders placed the day before. Round LM-C143: and those
  * that go with longer ones only because many of the others still run: a print shop's orders "with Station “Carrier”" took
  * 4 days and "the others" 1.2, which were the 36 not shipped yet. These must stand out among the cases that are over, too.
+ * Round LM-C273: and so must shorter ones where many run on either side: a court's room whose hearings are far off "took less
+ * time, 40.5 days, the others 77", as 35% of its cases and 28% of the others still run; those that are over take as long in both.
  */
 function* leaveOutRunning(traces: readonly Trace[], found: DurationStandOut[], breakdowns: readonly AttributeBreakdown[], running: ReadonlySet<string>, durations: readonly (number | null)[]): Slices<void> {
   if (!running.size) return;
@@ -3240,10 +3242,11 @@ function* leaveOutRunning(traces: readonly Trace[], found: DurationStandOut[], b
       over.push(took);
       if (held) own.push(took);
     } });
-    if (item.median < item.othersMedian) { if (mostly(open, cases, openOthers, others)) found.splice(at, 1); continue; }
-    if (!mostly(openOthers, others, open, cases)) continue;
+    const shorter = item.median < item.othersMedian;
+    if (shorter && mostly(open, cases, openOthers, others)) { found.splice(at, 1); continue; }
+    if (shorter ? open < STILL_RUNNING * cases : !mostly(openOthers, others, open, cases)) continue;
     const again = compareMedians(inOrder(over.all()), inOrder(own.all()), leastGap(traces));
-    if (!again || again.median < again.othersMedian) found.splice(at, 1);
+    if (!again || again.median < again.othersMedian !== shorter) found.splice(at, 1);
   }
 }
 

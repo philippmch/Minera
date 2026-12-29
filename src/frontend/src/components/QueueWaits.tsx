@@ -3,6 +3,7 @@ import { clockDay, clockText, type LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { growingCasesWords, growingSentence, growingWorkWords, type GrowingWait } from "../growing-waits";
 import { onPlanCases, onPlanSentence, toldPlans, type OnPlan } from "../on-plan";
+import { overdueCases, overdueSentence, type Overdue } from "../overdue";
 import { queueCasesWords, queueCourseSlices, queueMostWords, queueSentence, queueWhose, type QueueCourse, type QueueFinding } from "../queue-waits";
 import { newStepCases, newStepSentence, type NewStep } from "../new-steps";
 import { standstillCases, standstillSentence, type Standstill } from "../standstills";
@@ -52,6 +53,25 @@ export function OnPlanTimes({ items, cases, names, busy, onFilterCases }: {
         {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${onPlanCases(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.late, (index) => cases.table.ids[index]), true, onPlanCases(item, names))}>Keep only those {count(item.late.length)}</button>}</p>
     </div></li>)}</ul>
     <p className="query-intro">{told.some(({ own }) => own) ? "Each step is held against the time planned on its own row, the first time a case comes to it." : "Each planned time is held against the step that usually comes nearest to it."}</p>
+  </div>;
+}
+
+/** Round LM-C273: the cases whose day has passed without what was due. */
+export function OverdueCases({ items, cases, busy, onFilterCases, fileBase, list }: {
+  items: readonly Overdue[]; cases: LogCases; busy?: boolean;
+  onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
+  fileBase?: string;
+  /** The cases at these places as a list to work through. */
+  list?: (places: Int32Array) => Slices<SheetTable[]>;
+}) {
+  if (!items.length) return null;
+  return <div className="what-changed queue-waits">
+    <h3>Overdue as the log ends</h3>
+    <ul>{items.map((item) => <li key={`${item.label}:${item.step ?? ""}`}><div className="queue-wait">
+      <p>{overdueSentence(item).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
+        {onFilterCases && item.ids.length < cases.table.ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${overdueCases(item)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, overdueCases(item))}>Keep only those {count(item.ids.length)}</button>}
+        {fileBase !== undefined && list && <>{" "}<WorkListButton file={`${fileBase} - overdue for ${fileSafe(item.step ?? item.label)}`} label={`the ${count(item.ids.length)} ${overdueCases(item)}`} tables={() => list(item.ids)} /></>}</p>
+    </div></li>)}</ul>
   </div>;
 }
 

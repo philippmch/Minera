@@ -338,7 +338,7 @@ export function endBoardSentences({ ends, all, running, changes, values, told, t
   for (const change of changes) out.push(shareChangeSentence(change, names));
   for (const [value, end, also = []] of told) {
     const { words, over, cases, way } = values[value], others = withoutAlso(values, value, end, also);
-    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` ${verb(ends[end].step)} ${endNamed(ends[end], names)}, ${shareOfCases(others.held, others.over)} of ${way ? besideValue(values[value]) : "the others"}${also.length ? `; also with ${also.map((at) => `${quoted(values[at].name)} (${shareText(values[at].cases[end], values[at].over)})`).join(" and ")}` : ""}.`]);
+    out.push([{ b: `${shareOfCases(cases[end], over, true)} of the ${words}` }, ` ${verb(ends[end].step)} ${endNamed(ends[end], names)}${ends[end].after === undefined ? "" : ` after ${quoted(names[ends[end].after!])}`}, ${shareOfCases(others.held, others.over)} of ${way ? besideValue(values[value]) : "the others"}${also.length ? `; also with ${also.map((at) => `${quoted(values[at].name)} (${shareText(values[at].cases[end], values[at].over)})`).join(" and ")}` : ""}.`]);
   }
   for (const item of together) out.push(endTogetherSentence(item, endName(ends[item.end], names), verb(ends[item.end].step)));
   if (tooLong) out.push(openTooLongSentence(tooLong, endName(ends[tooLong.end], names), names));
@@ -367,6 +367,13 @@ export const slightInShort = (board: EndBoard): boolean[] => [false, ...board.to
   return further || more - less < SLIGHT && more < 2 * less;
 })];
 const SLIGHT = 0.1;
+
+/** Round LM-C273: and which of much: that 47% of the warranty claims from 100,000 km on are refused, 7% of the others, was left to the report. */
+export const strongInShort = (board: EndBoard): boolean[] => [false, ...board.told.slice(0, 2).map(([value, end, also = []]) => {
+  const { cases, over } = board.values[value], others = withoutAlso(board.values, value, end, also), share = cases[end] / over, beside = others.held / others.over;
+  return share - beside >= FAR_APART && share >= FAR_TIMES * beside;
+})];
+const FAR_APART = 0.3, FAR_TIMES = 3;
 /**
  * Whether that tells of the cases with a value ("Customer type “New customer”"). Round LM-C167: that 39% of the loans "of
  * 35,000 or more" end with “Decline” says of those "of 50,000 or more" that they go through it: a number's ranges are one matter.

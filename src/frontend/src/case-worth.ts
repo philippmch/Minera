@@ -64,6 +64,14 @@ export function* keptStateSlices(whole: FlatCases, { table, running }: { table: 
   const all = yield* runningCaseSlices(whole);
   return haveEnds(whole, all) ? (yield* runningKeptOf(table, [whole, all, running], () => runningKept(whole, all, table, running))).running : null;
 }
+/**
+ * Round LM-C273: the cases a filter keeps, each still running or over as the log as opened says it, for whether they are in time: of 26 grants kept
+ * because their answer is overdue "92% finish by their Decision due", as among themselves they all end where they wait.
+ */
+export function* casesInWholeSlices<C extends { table: FlatCases; running: Uint8Array }>(whole: FlatCases | null | undefined, cases: C): Slices<C> {
+  const states = whole ? yield* keptStateSlices(whole, cases) : null;
+  return states ? { ...cases, running: states } : cases;
+}
 const haveEnds = (whole: FlatCases, running: Uint8Array) => running.reduce((sum, state) => sum + Number(state === 0), 0) >= FEWEST_FINISHED * whole.ids.length;
 
 /** From this part of the cases kept on, unfinished ones are what was filtered for, and their durations are only how long they have taken so far. */

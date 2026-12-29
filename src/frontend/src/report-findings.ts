@@ -5,19 +5,19 @@ import { daysGroupSlices } from "./days-group";
 import { handsGroupsSlices } from "./hands-group";
 import { sheetWithUnits } from "./unit-words";
 import { shownEndMarks } from "./end-marks";
-import { type AttributeBreakdown, attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable, withoutOnesOfValues, type SpanMeasure } from "./attribute-breakdown";
+import { type AttributeBreakdown, attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable, withoutOnesOfValues } from "./attribute-breakdown";
 import { comesNextSlices, listedInWorkbook, nextInSheet, turnsOf, turnsTable, workListSlices } from "./work-list";
-import { keptStateSlices, standingKeptSlices, standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
+import { casesInWholeSlices, keptStateSlices, standingKeptSlices, standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
 import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountPicks, amountValues, chosenAmount, otherSide, type CaseAmounts, type ChosenAmount } from "./case-amounts";
 import { breaches, brokenMostOften, brokenOverTimeSlices, ruleTables } from "./broken-rules";
 import { ruleResultSlices, type CaseRule } from "./case-rules";
 import { phaseSheets, phaseStaySlices, type Phase } from "./phases";
 import { casesOfLogSlices, type FlatCases } from "./flat-cases";
-import { caseTargets, countTarget, MISSED, MOST_TARGETS, NO_TARGET, targetByValue, targetColumns, targetLateness, withDueTarget, type TargetSetting } from "./case-target";
+import { caseTargets, countTarget, MISSED, targetByValue, targetColumns, targetLateness, type TargetSetting } from "./case-target";
 import { answersLast, askedAfterOf, asksCustomer, ownWaits } from "./asked-after";
 import { askAhead, helped, nextFinding, type FindingJob } from "./finding-help";
-import { stepOfDate } from "./case-dates";
 import { onlyLate, onPlanSlices, onPlanTable } from "./on-plan";
+import { overdueSlices, ownDateSlices } from "./overdue";
 import { comparisonTables } from "./compare";
 import { sinceTables } from "./since-export";
 import { overviewTables } from "./group-overview";
@@ -95,18 +95,6 @@ export interface ReportRequest {
 const ROWS = 10;
 /** The latest cases that break a rule. */
 const LATEST = 5;
-
-/** Cases that have the date and are over for it to be told, the part of all they must be, and of them that must keep it: a date hardly any case keeps is no deadline of theirs. */
-const DATED = 20, OF_ALL = 0.3, ANY_KEPT = 0.05;
-/** Round LM-C136: the log names a deadline of each case ("Decide by") and no target is set by it: how many keep it, and the targets with it. */
-function* ownDateSlices(cases: LogCases, settings: readonly TargetSetting[], measure: SpanMeasure): Slices<ReportFindings["ownDate"]> {
-  const [first] = [...cases.table.dates ?? []].filter(([, { named }]) => named);
-  if (!first || settings.some(({ due }) => due) || settings.length >= MOST_TARGETS) return null;
-  const set = withDueTarget(settings.length ? settings : [NO_TARGET], first[0], stepOfDate(first[1], cases.table)), [result] = yield* targetsOfLogSlices(cases, caseTargets(set.slice(-1), null), measure);
-  if (!result) return null;
-  const kept = countTarget(result), of = kept.met + kept.missed;
-  return of >= DATED && of >= OF_ALL * cases.table.ids.length && kept.met >= ANY_KEPT * of ? { target: result.target, kept, lateness: targetLateness(result), set } : null;
-}
 
 /** How long the cases take, in the unit and clock the whole report uses. */
 function* reportDurationSlices(request: ReportRequest) {
@@ -330,11 +318,12 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   cases: LogCases; breakdowns: readonly AttributeBreakdown[]; amount: ChosenAmount | null; endings: CaseEndings; clock: LogClock; schedule: WorkingSchedule | null; measure: Measure; dateOnly: boolean;
 }) {
   const { traces } = request;
-  const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
-  const ownDate = yield* ownDateSlices(cases, request.targets ?? [], measure);
+  const inWhole = yield* casesInWholeSlices(request.whole, cases), results = yield* targetsOfLogSlices(inWhole, caseTargets(request.targets ?? [], schedule), measure);
+  const ownDate = yield* ownDateSlices(inWhole, request.targets ?? [], measure);
   // Round LM-C268: but not what the line above says by the same date already.
   // Round LM-C272: nor what a target says that was set by it, now that a "Decide by" is a plan as well.
   const told = new Set([ownDate?.target.due?.label, ...results.map(({ target }) => target.due?.label)]), onPlan = (yield* onPlanSlices(cases.table, yield* casePeriodSlices(cases.table, clock, measure, cases.later))).filter((item) => !told.has(item.label) && !(request.allCases && onlyLate(item)));
+  const overdue = yield* overdueSlices(inWhole, [...ownDate ? [ownDate.result] : [], ...results], onPlan);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
   const { named, outsiders, nobodyIs } = whoIs(request);
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
@@ -355,7 +344,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const own = yield* ownApprovalSlices(traces, cases.table, cases.running, endings.open?.start?.ids);
   const ownApprovals = own && !(request.rules ?? []).some(({ kind, a, b }) => kind === "people" && [a, b].sort().join("\u0000") === [own.rule.a, own.rule.b].sort().join("\u0000")) ? { result: own, often: brokenMostOften(own, traces, cases.table) } : null;
   const found = {
-    rules, ownApprovals, ownDate, onPlan, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+    rules, ownApprovals, ownDate, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, standing, comesNext,
   };
   return { found, changes: () => logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }) };

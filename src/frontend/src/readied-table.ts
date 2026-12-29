@@ -5,6 +5,7 @@
 import type {MineOptions} from "./api";
 import {csvDataRows, csvHeaderNames} from "./app-logic";
 import {fileWithShortNames, rolesInFile, rolesNamed} from "./column-paths";
+import {combinedLogOf} from "./combined-log";
 import {logColumnRoles} from "./components/LogColumnsLine";
 import {joinedFileChoice, rememberJoinedFile} from "./csv-activity-join";
 import {fileWithDatesRead} from "./csv-date-order";
@@ -15,6 +16,7 @@ import {fileWithFirstStages} from "./csv-first-stages";
 import {fileOldestFirst, keepNewestFirst} from "./csv-newest-first";
 import {endsOpen, fileWithOpenEnds, openEndsText} from "./csv-open-ends";
 import {fileInTieOrder, keepTieOrder} from "./csv-row-order";
+import {fileWithoutRowsAhead} from "./csv-rows-ahead";
 import {fileWithStepMarks, fileWithStepsTogether, keepsEveryEvent, keepStepsTogether, lifecycleWords, startsAndEnds, stepsReadTogether} from "./csv-step-marks";
 import {keepLeftOutColumns} from "./opened-log-file";
 import {jsonTableNote} from "./json-table";
@@ -146,6 +148,18 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
       asPicked = picked;
       if (miningOptions?.caseColumn) keepStepsTogether(changes, {...stepsReadTogether(changes)!, roles: Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn"] as const).flatMap(role => miningOptions![role] ? [[role, miningOptions![role]!]] : []))});
       picked = file = keepLeftOutColumns(file, changes);
+      if (choice) rememberJoinedFile(picked, choice);
+    }
+  }
+  // Round LM-C273: appointments already made (a court's hearings of the months to come) have not happened yet.
+  if (joinSteps && id && step && time && !keepsEveryEvent(picked) && !stepsReadTogether(picked)) {
+    const happened = await fileWithoutRowsAhead(file, delimiter, {id, step, time}, picked, !!combinedLogOf(picked));
+    if (!live()) return null;
+    if (happened) {
+      const choice = joinedFileChoice(picked);
+      asPicked = picked;
+      if (miningOptions?.caseColumn) keepStepsTogether(happened, {...stepsReadTogether(happened)!, roles: Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const).flatMap(role => miningOptions![role] ? [[role, miningOptions![role]!]] : []))});
+      picked = file = keepLeftOutColumns(file, happened);
       if (choice) rememberJoinedFile(picked, choice);
     }
   }

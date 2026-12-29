@@ -1,0 +1,78 @@
+// Round LM-C273: the cases that are overdue as the log ends.
+//
+// "“Returned” comes after “Loan end” in 23% of the cases" counts the paintings that came back late. Those that are out still, weeks after
+// their day, were in no figure and on no list, though they are the ones somebody can call about today; and of the grants "275 are late" did
+// not say that 48 of them have no answer yet. Told are how many, by how much, and whose they mostly are, with the cases to keep and to
+// work through.
+import { stepOfDate } from "./case-dates";
+import { caseTargets, countTarget, MET, MISSED, MOST_TARGETS, NO_TARGET, OPEN, targetLateness, withDueTarget, type CaseTarget, type TargetCount, type TargetResult, type TargetSetting } from "./case-target";
+import type { SpanMeasure } from "./attribute-breakdown";
+import type { ComparisonText } from "./compare";
+import type { OnPlan } from "./on-plan";
+import { targetsOfLogSlices, type LogCases } from "./over-time";
+import { inChunks, type Slices } from "./slices";
+import { ascending } from "./sorted";
+import { mostOften, type LateWhy } from "./target-late";
+import { longDuration } from "./timing-overview";
+
+export interface Overdue {
+  /** The date's name, and the step that has not come; null where the case is to be over by then. */
+  label: string;
+  step: string | null;
+  /** The places of the cases, those overdue longest first, and how long half of them are at most (seconds of the calendar). */
+  ids: Int32Array;
+  typical: number;
+  /** The value whose cases are overdue most often, of all whose day has come. */
+  often: LateWhy["often"];
+}
+
+/** Cases that have the date and are over for it to be told, the part of all they must be, and of them that must keep it: a date hardly any case keeps is no deadline of theirs. */
+const DATED = 20, OF_ALL = 0.3, ANY_KEPT = 0.05;
+/** So many are told of; and where more of those whose day has come never got there, the step is not always recorded. */
+const FEWEST = 5, AT_MOST = 0.25;
+
+export interface OwnDate { target: CaseTarget; kept: TargetCount; lateness: number; set: readonly TargetSetting[]; result: TargetResult }
+/** Round LM-C136: the log names a deadline of each case ("Decide by") and no target is set by it: how many keep it, and the targets with it. */
+export function* ownDateSlices(cases: LogCases, settings: readonly TargetSetting[], measure: SpanMeasure): Slices<OwnDate | null> {
+  const [first] = [...cases.table.dates ?? []].filter(([, { named }]) => named);
+  if (!first || settings.some(({ due }) => due) || settings.length >= MOST_TARGETS) return null;
+  const set = withDueTarget(settings.length ? settings : [NO_TARGET], first[0], stepOfDate(first[1], cases.table)), [result] = yield* targetsOfLogSlices(cases, caseTargets(set.slice(-1), null), measure);
+  if (!result) return null;
+  const kept = countTarget(result), of = kept.met + kept.missed;
+  return of >= DATED && of >= OF_ALL * cases.table.ids.length && kept.met >= ANY_KEPT * of ? { target: result.target, kept, lateness: targetLateness(result), set, result } : null;
+}
+
+/** The cases whose day has passed without what is due, for the targets by a date (`results`) and the steps held against a planned one (`plans`). */
+export function* overdueSlices({ table, running, end }: LogCases, results: readonly TargetResult[], plans: readonly OnPlan[]): Slices<Overdue[]> {
+  const found: Overdue[] = [], size = table.ids.length;
+  const add = (label: string, step: string | null, state: (index: number) => number, at: Float64Array) => {
+    const met = Int8Array.from(running, (_, index) => state(index)), late: number[] = [];
+    let due = 0;
+    met.forEach((own, index) => { if (own !== OPEN) due++; if (own === MISSED) late.push(index); });
+    if (late.length < FEWEST || late.length > AT_MOST * due || found.some((item) => item.label === label && item.step === step)) return;
+    late.sort((a, b) => at[a] - at[b]);
+    const times = ascending(late.map((index) => (end - at[index]) / 1000));
+    found.push({ label, step, ids: Int32Array.from(late), typical: times[Math.ceil(0.5 * times.length) - 1], often: mostOften({ met }, table) });
+  };
+  for (const { target, met, waits } of results) {
+    const at = target.due && table.dates?.get(target.due.id)?.at;
+    if (!at) continue;
+    add(target.due!.label, target.due!.step, (index) => !(at[index] < end) ? OPEN : waits[index] && met[index] === MISSED ? MISSED : met[index] === MET || met[index] === MISSED ? MET : OPEN, at);
+    yield;
+  }
+  for (const { label, step, own, leeway } of plans) {
+    const at = own ? undefined : [...table.dates?.values() ?? []].find((date) => date.label === label)?.at;
+    if (!at) continue;
+    const came = new Uint8Array(size);
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let event = table.offsets[index]; event < table.offsets[index + 1]; event++) if (table.steps[event] === step) { came[index] = 1; break; } });
+    add(label, table.names[step], (index) => !(at[index] + 1000 * leeway < end) ? OPEN : came[index] ? MET : running[index] ? MISSED : OPEN, at);
+  }
+  return found;
+}
+
+/** "41 cases are overdue as the log ends: “Loan end” has passed without “Returned”, typically 12 days ago. 18 of them are cases with Borrower “Tate”." */
+export function overdueSentence({ label, step, ids, typical, often }: Overdue): ComparisonText[] {
+  return [{ b: `${ids.length.toLocaleString("en-US")} cases` }, " are ", { b: "overdue" }, ` as the log ends: “${label}” has passed ${step === null ? "and they are not over" : `without “${step}”`}, typically ${longDuration(typical)} ago.`,
+    ...(often ? [` ${often.late === ids.length ? "All" : often.late.toLocaleString("en-US")} of them ${often.late === 1 ? "is a case" : "are cases"} with `, { b: `${often.label} “${often.value}”` }, "."] : [])];
+}
+export const overdueCases = ({ label, step }: Overdue): string => `cases whose “${label}” has passed ${step === null ? "and that are not over" : `without “${step}”`}`;
