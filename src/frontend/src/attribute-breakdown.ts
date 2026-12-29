@@ -37,6 +37,7 @@ import type { Trace, TraceEvent } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
 import { countsWork, pricedBySize, withoutPrices } from "./case-counts";
 import { fromTheNumber } from "./limit-sides";
+import { conditionOn } from "./condition-names";
 import { bandLabel, bandLimits, bandWords, joinedBandLabel, keepsRange, numberBandsOf, type NumberBand } from "./number-bands";
 import { eventNumberSlices, numberLimitSlices, stepLimitSlices, type EventNumbers, type StepLimit } from "./step-limits";
 import { onlyOtherMonths, startPeriods } from "./same-months";
@@ -2729,7 +2730,7 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
   const complement = (item: StandOut) => item.share < item.wholeShare && found.some((other) => other !== item && other.key === item.key && other.level === item.level
     && other.step === item.step && other.share > other.wholeShare && other.cases + item.cases === total && other.wholeCases + item.wholeCases === whole.cases);
   const leftOver = (item: StandOut) => item.cases === item.wholeCases && emptied.has(`${item.level}:${item.key}:${item.step ?? ""}`);
-  const named = (item: StandOut) => (item.wholeCases === item.cases || item.wholeCases - item.cases === whole.cases - total) && filters.some((text) => text.includes(`${item.key} “`)) || filters.some((text) => keepsRange(text, item.key));
+  const named = (item: StandOut) => (item.wholeCases === item.cases || item.wholeCases - item.cases === whole.cases - total) && filters.some((text) => text.includes(`${item.key} “`)) || filters.some((text) => keepsRange(text, item.key) || conditionOn(text, item.key));
   return found
     .filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(`${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.wholeCases}`)) && !complement(item) && !leftOver(item) && !named(item))
     .sort((a, b) => Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare) || b.cases - a.cases || (a.label < b.label ? -1 : 1))

@@ -59,9 +59,11 @@ import { resourceWaitSlices } from "./resource-waits";
 import type { SheetTable } from "./sheet-export";
 import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
 import { countedCasesSlices, logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "./over-time";
+import { withoutConditionChanges } from "./condition-names";
 import { changeTables, logChangeSlices, type LogChanges } from "./log-changes";
 import { sharedSlices, wholly, type Slices } from "./slices";
 import { startPathWaitSlices, startVariantDurationSlices } from "./start-durations";
+import { withCaseColumnSlices } from "./case-table";
 import { activityTable, caseDurationTableSlices, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
 import { caseDurationWithStartSlices, caseSteps, stepTimingSlices } from "./step-durations";
 import { stepSpansSlices, stepSpansTable } from "./step-spans";
@@ -166,14 +168,16 @@ export function* reportFindingSlices(request: ReportRequest, tell?: (findings: R
   // Whatever is worked out differently with another setting belongs here. The models that follow may bring steps of their own.
   const by = [data, data.activities, working.on && working, logSpan?.[0], logSpan?.[1], allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, whole, amountPicks(), shownEndMarks()];
   const work = found(traces, by, () => findingSlices(request, (findings) => { soFar.set(traces, { by, findings, each: null }); }, (each) => { soFar.set(traces, { by, findings: soFar.get(traces)?.findings ?? each, each }); }));
+  // Round LM-C292: nor what the filters themselves bring about.
+  const seen = (findings: ReportFindings): ReportFindings => ({ ...findings, filters, map, mapNote, ...(findings.changes ? { changes: withoutConditionChanges(findings.changes, filters) } : {}) });
   let told: ReportFindings | null = null, toldEach: ReportFindings | null = null;
   for (;;) {
     const step = work.next();
-    if (step.done) { complete.add(traces); return { ...step.value, filters, map, mapNote }; }
+    if (step.done) { complete.add(traces); return seen(step.value); }
     const now = tell || tellEach ? soFar.get(traces) : undefined;
     if (now && (now.findings !== told || now.each !== toldEach) && now.by.length === by.length && now.by.every((item, index) => Object.is(item, by[index]))) {
-      if (now.findings !== told) { told = now.findings; tell?.({ ...told, filters, map, mapNote }); }
-      if (now.each !== toldEach) { toldEach = now.each; if (toldEach) tellEach?.({ ...toldEach, filters, map, mapNote }); }
+      if (now.findings !== told) { told = now.findings; tell?.(seen(told)); }
+      if (now.each !== toldEach) { toldEach = now.each; if (toldEach) tellEach?.(seen(toldEach)); }
     }
     yield step.value;
   }
@@ -412,7 +416,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
   if (sections.has("durations")) {
     const cases = request.whole ? yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null) : null, states = cases && (yield* keptStateSlices(request.whole!, cases));
     const durations = (by: Measure) => column ? caseDurationWithStartSlices(traces, column, by) : caseDurationSlices(traces, by);
-    tables.push(yield* caseDurationTableSlices(traces, yield* durations(measure), working ? yield* durations(calendarSeconds) : null, yield* caseEndWordSlices(traces, activities, findings.endings, states && { ids: cases!.table.ids, states }), source, findings.targetColumns));
+    tables.push(yield* withCaseColumnSlices(yield* caseDurationTableSlices(traces, yield* durations(measure), working ? yield* durations(calendarSeconds) : null, yield* caseEndWordSlices(traces, activities, findings.endings, states && { ids: cases!.table.ids, states }), source, findings.targetColumns), traces, { activities, clock: findings.clock, startSource: source }));
     if (findings.standing?.length) {
       const own = cases ?? (yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null)), amount = findings.amount ? chosenAmount(own.table.amounts) : null;
       const next = findings.comesNext ?? (yield* comesNextSlices(findings.standing, own.table, request.whole ?? null)), turns = turnsOf(findings.standing, next, amount);

@@ -530,7 +530,10 @@ An opened log shows the raw events first; the views are:
   paths, durations, waits, differences, work over time, steps, people), with a
   title and notes of your own and the sections you pick. Download it for Word,
   for PowerPoint or as a web page, print it or save it as PDF, and take every
-  figure behind it as an Excel workbook. The charts in the Word and PowerPoint
+  figure behind it as an Excel workbook. Its first sheet says what log it is of,
+  what the filters leave out, your notes, what was found, and what each sheet
+  holds, for whoever gets only the file; the cases come with their own columns.
+  Printed, the pages of all of them are numbered. The charts in the Word and PowerPoint
   files are Office's own: click one to change its colours, names or kind, or
   its figures with "Edit Data". In PowerPoint the process map is boxes and
   arrows you can move, rename and delete, and a long process goes on in further

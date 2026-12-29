@@ -37,7 +37,16 @@ export interface SheetTable {
   rows: Iterable<readonly SheetCell[]>;
   /** Round LM-C14: how many rows `rows` gives, when known, for the progress of a big workbook. */
   size?: number;
+  /** Round LM-C292: what the sheet holds, in a line, for the workbook's first page. */
+  about?: string;
 }
+
+/**
+ * Round LM-C292: a first page for a workbook that is sent on: whoever got only the file saw a sheet "Activities" and forty
+ * more, and nowhere which log they are of, which of its cases were left out, or what a sheet holds. The rows are a word and
+ * the lines beside it; the list of the sheets, each a link, comes below them.
+ */
+export interface WorkbookCover { title: string; rows: readonly { head: string; lines: readonly string[] }[]; }
 
 /** Round LM-C14: how far a workbook is written: rows written, of `total` (null when a table does not say). */
 export interface XlsxProgress { rows: number; total: number | null; }
@@ -45,6 +54,7 @@ export interface XlsxProgress { rows: number; total: number | null; }
 export interface XlsxOptions {
   /** Round LM-C105: what the workbook says of itself to Minera, kept where Excel keeps a document's own properties. */
   about?: string;
+  cover?: WorkbookCover;
   onProgress?: (progress: XlsxProgress) => void;
   signal?: AbortSignal;
 }
@@ -56,9 +66,11 @@ export const EXCEL_MAX_CELL = 32_767;
 
 const STYLE: Record<SheetColumnKind, number> = { text: 0, count: 2, number: 3, hours: 3, percent: 4, date: 5 };
 const HEADER_STYLE = 1;
+/** The first page's title, words in front, texts and links. */
+const TITLE_STYLE = 6, FRONT_STYLE = 7, TEXT_STYLE = 8, LINK_STYLE = 9;
 
 const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="0.0%"/><numFmt numFmtId="165" formatCode="yyyy-mm-dd hh:mm:ss"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="0.0%"/><numFmt numFmtId="165" formatCode="yyyy-mm-dd hh:mm:ss"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="16"/><name val="Calibri"/></font><font><u/><sz val="11"/><color rgb="FF1F5FA8"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="10"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
 /** Text as XML character data: markup escaped, characters XML cannot hold dropped, cut to what a cell holds. */
 export function xmlEscape(text: string): string {
@@ -143,6 +155,32 @@ function cellRest(value: SheetCell, column: ColumnCells, texts: SharedTexts): st
 
 const WIDTH: Record<SheetColumnKind, number> = { text: 12, count: 10, number: 12, hours: 12, percent: 10, date: 20 };
 
+/** Round LM-C292: printed, a table is as wide as the page, with its headings and the sheet's name on each; it ran over as many pages side by side as it had columns to spare. */
+const FIT_TO_WIDTH = `<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>`;
+const PAGE = `<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>&amp;L&amp;A&amp;RPage &amp;P of &amp;N</oddFooter></headerFooter>`;
+
+/** A sheet's name in a reference: 'Waits for “A”'!A1. */
+const referred = (name: string) => `'${name.replace(/'/g, "''")}'`;
+
+/** The first page. Written after the sheets, as only then their rows are counted. */
+function coverXml({ title, rows }: WorkbookCover, sheets: readonly { name: string; about?: string; rows: number }[]): string {
+  let r = 0;
+  const cell = (column: string, text: string, style: number) => text ? `<c r="${column}${r}" t="inlineStr" s="${style}"><is><t xml:space="preserve">${xmlEscape(text)}</t></is></c>` : "", row = (cells: () => string) => { r++; return `<row r="${r}">${cells()}</row>`; };
+  const links: string[] = [], body = [row(() => cell("A", title, TITLE_STYLE)), row(() => "")];
+  for (const { head, lines } of rows) {
+    if (!lines.length) continue;
+    body.push(...lines.map((line, at) => row(() => cell("A", at ? "" : head, FRONT_STYLE) + cell("B", line, TEXT_STYLE))), row(() => ""));
+  }
+  body.push(row(() => COVER_LIST.map((text, at) => cell("ABC"[at], text, HEADER_STYLE)).join("")));
+  for (const { name, about = "", rows: held } of sheets) body.push(row(() => {
+    links.push(`<hyperlink ref="A${r}" location="${xmlEscape(`${referred(name)}!A1`)}" display="${xmlEscape(name)}"/>`);
+    return cell("A", name, LINK_STYLE) + cell("B", about, TEXT_STYLE) + `<c r="C${r}" s="${STYLE.count}"><v>${held}</v></c>`;
+  }));
+  const wide = Math.max(12, ...rows.map(({ head }) => head.length + 2), ...sheets.map(({ name }) => name.length + 2));
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${FIT_TO_WIDTH}<sheetViews><sheetView showGridLines="0" workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/>`
+    + `<cols><col min="1" max="1" width="${wide}" customWidth="1"/><col min="2" max="2" width="100" customWidth="1"/><col min="3" max="3" width="10" customWidth="1"/></cols><sheetData>${body.join("")}</sheetData>${links.length ? `<hyperlinks>${links.join("")}</hyperlinks>` : ""}${PAGE}</worksheet>`;
+}
+
 /** The sheet's XML, in parts (a big log is millions of cells). */
 function* sheetXml(table: SheetTable, written: { rows: number }, texts: SharedTexts): Generator<string> {
   const kinds = table.columns.map((column) => column.kind ?? "text");
@@ -158,7 +196,7 @@ function* sheetXml(table: SheetTable, written: { rows: number }, texts: SharedTe
     : Math.max(width, Math.min(60, ...sample.map((row) => typeof row[i] === "string" ? (row[i] as string).length + 2 : 0))));
   const last = columnLetters(Math.max(0, table.columns.length - 1));
   yield `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">`
-    + `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
+    + `${FIT_TO_WIDTH}<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
     + `<sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("")}</cols><sheetData>`;
   const letters = table.columns.map((_, i) => columnLetters(i));
   yield `<row r="1">${table.columns.map((column, i) => `<c r="${letters[i]}1" t="inlineStr" s="${HEADER_STYLE}"><is><t xml:space="preserve">${xmlEscape(column.header)}</t></is></c>`).join("")}</row>`;
@@ -177,7 +215,7 @@ function* sheetXml(table: SheetTable, written: { rows: number }, texts: SharedTe
     write(next.value);
     if (chunk.length > 1 << 19) { yield chunk; chunk = ""; }
   }
-  yield chunk + `</sheetData>${r > 1 ? `<autoFilter ref="A1:${last}${r}"/>` : ""}</worksheet>`;
+  yield chunk + `</sheetData>${r > 1 ? `<autoFilter ref="A1:${last}${r}"/>` : ""}${PAGE}</worksheet>`;
 }
 
 // --- zip ---------------------------------------------------------------------------------------
@@ -241,12 +279,17 @@ export const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsh
 /** Round LM-C105: where a workbook of a log says which of its columns are which, and the property's name. */
 export const CUSTOM_PROPERTIES = "docProps/custom.xml", ABOUT = "Minera log";
 
+/** The first page's own name among the sheets. */
+export const COVER_NAME = "About";
+/** The headings of its list of sheets, by which such a workbook is known when it is opened again. */
+export const COVER_LIST = ["Sheet", "What it holds", "Rows"] as const;
+
 /** The tables as an Excel workbook, one sheet each, in order. */
 export async function xlsxBlob(tables: readonly SheetTable[], options: XlsxOptions = {}): Promise<Blob> {
   if (!tables.length) throw new Error("there is no table to write.");
-  const { onProgress, signal } = options;
-  const taken = new Set<string>();
-  const names = tables.map((table) => { const name = sheetName(table.name, taken); taken.add(name); return name; });
+  const { onProgress, signal, cover } = options;
+  const taken = new Set<string>(cover ? [COVER_NAME] : []);
+  const own = tables.map((table) => { const name = sheetName(table.name, taken); taken.add(name); return name; }), names = cover ? [COVER_NAME, ...own] : own;
   const text = (xml: string) => [xml];
   // Round LM-C14: the sheets are written a piece at a time, letting the page
   // breathe (and say how far it got) between pieces: 900,000 events froze the
@@ -256,21 +299,27 @@ export async function xlsxBlob(tables: readonly SheetTable[], options: XlsxOptio
   // Round NM: and each piece is compressed while the next one is written (see pack.ts), never all of them held.
   const shared = new SharedTexts(), turn = turnTaker(signal);
   let told = Date.now();
+  const held: number[] = [];
   async function* sheet(table: SheetTable) {
+    const before = written.rows;
     for (const xml of sheetXml(table, written, shared)) {
       yield xml;
       if (Date.now() - told > 60) { onProgress?.({ rows: written.rows, total }); told = Date.now(); }
       await turn();
     }
+    held.push(written.rows - before);
     if (table === tables[tables.length - 1]) onProgress?.({ rows: written.rows, total });
     signal?.throwIfAborted();
   }
-  const sheets = tables.map((table, i): ZipPart => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheet(table) }));
-  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>${tables.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`;
+  const first = cover ? 2 : 1, sheets = tables.map((table, i): ZipPart => ({ name: `xl/worksheets/sheet${i + first}.xml`, data: sheet(table) }));
+  function* coverPage() { yield coverXml(cover!, tables.map(({ about }, i) => ({ name: own[i], about, rows: held[i] }))); }
+  if (cover) sheets.push({ name: "xl/worksheets/sheet1.xml", data: coverPage() });
+  const printed = `<definedNames>${own.map((name, i) => `<definedName name="_xlnm.Print_Titles" localSheetId="${i + first - 1}">${xmlEscape(referred(name))}!$1:$1</definedName>`).join("")}</definedNames>`;
+  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>${names.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`;
   const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>`;
   const app = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Minera</Application></Properties>`;
-  const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets>${names.map((name, i) => `<sheet name="${xmlEscape(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`;
-  const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${tables.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${tables.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId${tables.length + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>`;
+  const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets>${names.map((name, i) => `<sheet name="${xmlEscape(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets>${printed}</workbook>`;
+  const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${names.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${names.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId${names.length + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>`;
   const about = options.about === undefined ? null : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="${ABOUT}"><vt:lpwstr>${xmlEscape(options.about)}</vt:lpwstr></property></Properties>`;
   return zipBlob([
     { name: "[Content_Types].xml", data: text(about ? contentTypes.replace("</Types>", `<Override PartName="/${CUSTOM_PROPERTIES}" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>`) : contentTypes) },

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { downloadBlob } from "../download";
-import { copiesLater, copyText, copyTextLater, tableTsv, tableTsvSlices, xlsxBlob, type SheetTable } from "../sheet-export";
+import { copiesLater, copyText, copyTextLater, tableTsv, tableTsvSlices, xlsxBlob, type SheetTable, type WorkbookCover } from "../sheet-export";
 import { inSlices, wholly, type Slices } from "../slices";
 
 /** Rows copied before the button could say that it is at it. */
@@ -19,7 +19,7 @@ function* copied(made: SheetTable[] | Slices<SheetTable[]>): Slices<{ text: stri
  * workbook. Round MM: `tables` may answer sliced work (slices.ts), so the page
  * goes on answering while a big log's tables are counted for the workbook.
  */
-export function TableExport({ tables, file, label, disabled = false, copy = true, excel = true, names }: {
+export function TableExport({ tables, file, label, disabled = false, copy = true, excel = true, names, cover }: {
   /** `only`: the first alone is wanted, to be copied, and at once. */
   tables: (only?: "first") => SheetTable[] | Slices<SheetTable[]>;
   /** The workbook's file name, without ".xlsx". */
@@ -31,6 +31,8 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
   excel?: boolean;
   /** Round LM-C53: the buttons' own words where "Copy" and "Excel" would be read as another export's. */
   names?: { copy?: string; excel?: string };
+  /** Round LM-C292: a first page for the workbook, of the tables in it. */
+  cover?: (tables: readonly SheetTable[]) => WorkbookCover;
 }) {
   const [state, setState] = useState<{ kind: "copied" | "error" | "busy"; text?: string; copying?: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -66,7 +68,7 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
     settle({ kind: "busy" });
     try {
       const made = tables();
-      const blob = await xlsxBlob(Array.isArray(made) ? made : await inSlices(made), { onProgress: ({ rows, total }) => setState({ kind: "busy", text: total ? `${Math.floor(Math.min(1, rows / total) * 100)} %` : undefined }) });
+      const all = Array.isArray(made) ? made : await inSlices(made), blob = await xlsxBlob(all, { ...(cover && all.length ? { cover: cover(all) } : {}), onProgress: ({ rows, total }) => setState({ kind: "busy", text: total ? `${Math.floor(Math.min(1, rows / total) * 100)} %` : undefined }) });
       downloadBlob(blob, `${file}.xlsx`);
       settle(null);
     } catch (cause) {

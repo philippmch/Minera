@@ -16,7 +16,7 @@ import { daysPutRight, sheetWithDaysRight, type SwappedDays } from "./swapped-da
 import { rowsUnderHeader } from "./csv-preamble";
 import { cellLooks, likeRow, lookColumns, themeColours } from "./row-looks";
 import { BinarySheetReader, BinaryStringReader, BinaryStyleReader, BinaryWorkbookReader } from "./xlsb-cells";
-import { ABOUT, CUSTOM_PROPERTIES } from "./sheet-export";
+import { ABOUT, COVER_LIST, COVER_NAME, CUSTOM_PROPERTIES } from "./sheet-export";
 import { inSlices, wholly, type Slices } from "./slices";
 import { readThrough, SharedStringReader, SheetReader, xmlText, type NumberShown } from "./xlsx-cells";
 import { archiveEntries, type ArchiveEntry } from "./zip-archive";
@@ -323,6 +323,8 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
   const process = pickedProcess(sheet), program = (sheet === undefined || process !== undefined) && kind === "sheet" ? yield* programSheets(all, process) : null;
   if (program) return program;
   if (process !== undefined) sheet = undefined;
+  // Round LM-C292: a report's own figures, opened again: its cases, and not joined with sheets that say something of many of them ("Kinds of cases", "Resources").
+  if (sheet === undefined && all.some(({ name, rows }) => name === COVER_NAME && rows.some((row) => COVER_LIST.every((head, at) => row[at] === head))) && all.some(({ name }) => name === CASES_SHEET)) sheet = CASES_SHEET;
   // Round LM-C119: a table that starts further in, with remarks beside it, or a block for each case.
   const layouts = new Map<string, SheetLayoutNote>();
   // Round LM-C120: a sheet a week of one plan; and two tables on one sheet, read as two sheets.
@@ -368,6 +370,8 @@ function* programSheets(all: readonly WorkbookSheet[], process?: string): Slices
   if (!log) return null;
   return { parts: log.parts, opened: log.used, rows: log.rows, others: sheets.filter(({ name, hidden }) => !hidden && !log.used.includes(name)).map(sheetRowsOf), program: programNoteOf(log) };
 }
+/** The sheet of a report's figures with a row for each case. */
+const CASES_SHEET = "Cases";
 const monthsOf = (header: string[], sheets: readonly WorkbookSheet[]) => monthDays(header, sheets.map((part) => ({ title: part.name, rows: headerAndBody(part.rows).body })));
 function* sheetTableSlices(all: readonly WorkbookSheet[], sheet: string | undefined, kind: "sheet" | "table"): Slices<WorkbookTable> {
   const full = all.filter((candidate) => filled(candidate.rows).length >= 2);

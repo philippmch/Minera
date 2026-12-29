@@ -153,7 +153,7 @@ describe("round LM-C65: the report's files", () => {
     }
     const file = new File([await reportDocx(report(), async () => new Uint8Array([137, 80, 78, 71]))], "report.docx");
     const entries = await archiveEntries(file);
-    expect(entries.map((entry) => entry.path)).toEqual(["[Content_Types].xml", "_rels/.rels", "docProps/core.xml", "word/document.xml", "word/styles.xml", "word/numbering.xml", "word/_rels/document.xml.rels", ...[1, 2, 3].flatMap((at) => [`word/charts/reportChart${at}.xml`, `word/charts/_rels/reportChart${at}.xml.rels`, `word/embeddings/reportFigures${at}.xlsx`]), "word/media/picture1.png"]);
+    expect(entries.map((entry) => entry.path)).toEqual(["[Content_Types].xml", "_rels/.rels", "docProps/core.xml", "word/document.xml", "word/styles.xml", "word/numbering.xml", "word/footer1.xml", "word/_rels/document.xml.rels", ...[1, 2, 3].flatMap((at) => [`word/charts/reportChart${at}.xml`, `word/charts/_rels/reportChart${at}.xml.rels`, `word/embeddings/reportFigures${at}.xlsx`]), "word/media/picture1.png"]);
     for (const entry of entries.filter((item) => !/\.(png|xlsx)$/.test(item.path))) elements(await (await extractEntry(file, entry)).text());
   });
 });

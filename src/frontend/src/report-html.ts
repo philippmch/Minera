@@ -55,7 +55,7 @@ export const REPORT_CSS = `
 .report .picture svg{width:100%;height:auto;display:block;margin:0 auto}
 @media (max-width:600px){.report{padding:24px 16px}}
 @media print{
-@page{margin:16mm}
+@page{margin:16mm;@bottom-right{content:counter(page) " / " counter(pages);font:8pt ${REPORT_FONT};color:#6b655b}}
 .report{max-width:none;padding:0;font-size:11pt}
 .report h2,.report h3,.report .lead{break-after:avoid}
 .report tr,.report li,.report .figures,.report .picture,.report .together,.report .lead{break-inside:avoid}

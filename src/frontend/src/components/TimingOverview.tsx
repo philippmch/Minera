@@ -5,6 +5,7 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { type DurationBucket, dayDuration, longDuration, caseDurationSlices, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type CaseDuration, type Measure, type WaitingStep } from "../timing-overview";
 import { dataClock, sentenceTime } from "../log-clock";
 import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
+import { withoutConditionChanges } from "../condition-names";
 import { anyChange, changeTables, logChangeSlices } from "../log-changes";
 import { WhatChanged } from "./WhatChanged";
 import { GrowingWaits, HeldUpCases, ItsDaySteps, NewSteps, OnPlanTimes, OverdueCases, QueueWaits, SetDaySteps, Standstills } from "./QueueWaits";
@@ -59,6 +60,7 @@ import { pathWaitReasonSlices, startWaitReasonSlices, stepDurationReasonSlices, 
 
 /** Round LM-C30: above this many events the workbook explains the first 3 steps and waits, else 10. */
 const WHY_LARGE_LOG = 300_000;
+import { withCaseColumnSlices } from "../case-table";
 import { caseDurationTableSlices, stepDurationTable, waitTable } from "../stat-tables";
 import { stepStaySlices, stepStayTable } from "../step-stays";
 import { amountText } from "../case-amounts";
@@ -79,7 +81,7 @@ const NO_DURATIONS: readonly CaseDuration[] = [], NO_WAITS: readonly WaitingStep
 /** Case durations and the steps where cases wait longest, shown on open. */
 const percentOf = (part: number, whole: number) => part / whole < 0.01 ? "<1%" : `${Math.round(part / whole * 100)}%`;
 
-export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtered = false, wholeId, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths, onCompareSince, onCompareLate, onDropSteps, onTable, onPhases, onCondition }: {
+export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtered = false, filters, wholeId, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths, onCompareSince, onCompareLate, onDropSteps, onTable, onPhases, onCondition }: {
   data: MineraExport; onFilter?: (request: MapFilterRequest) => void;
   /** Round LM-C44: merge steps written in more than one way, whose times the tables below split. */
   onMergeSteps?: (groups: LookalikeSteps[]) => void;
@@ -89,6 +91,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   logSpan?: readonly [number, number] | null;
   /** The cases are a filtered part of the log. */
   filtered?: boolean;
+  /** The filters in words. */
+  filters?: readonly string[];
   /** Names the log as opened, whose cases are kept beside the filtered ones. */
   wholeId?: string;
   /** The filters already keep or leave out the cases that stop early. */
@@ -177,7 +181,9 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const alone = function* (cases: LogCases) { return systems.length || marks[""] ? yield* aloneChangeSlices(yield* systemWorkSlices(cases, systems, marks[""] === true, clock, measure, outsiders), cases, clock, measure) : null; };
   const who = useWhoElse(data), wanted = { traces, activities: activityNames, logSpan, measure: schedule?.measure, who };
   useAskAhead(load.status === "ready", wanted);
-  const changes = useSliced(function* () { return cases && periods && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount, periods, yield* alone(cases), wanted) : null; }, [cases, periods, results, endings, traces, clock, schedule, measure, amount?.values, systems, outsiders, marks], small);
+  const allChanges = useSliced(function* () { return cases && periods && results && endings ? yield* logChangeSlices(traces, cases, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure }), clock, measure, results, endings.open?.start?.ids, amount, periods, yield* alone(cases), wanted) : null; }, [cases, periods, results, endings, traces, clock, schedule, measure, amount?.values, systems, outsiders, marks], small);
+  // Round LM-C292: but for what the filters themselves bring about.
+  const changes = useMemo(() => allChanges && filters?.length ? withoutConditionChanges(allChanges, filters) : allChanges, [allChanges, filters]);
   const spans = useSliced(() => cases ? stepSpansSlices(cases.table, measure) : known(null), [cases, measure], small);
   // Round LM-C118: and what comes of the cases that waited long.
   const lateOutcomes = useSliced(() => cases ? longWaitSlices(wanted, cases, clock, schedule?.dayHours ?? null) : known(null), [cases, clock, measure, schedule], small);
@@ -260,7 +266,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     const states = whole && cases ? yield* keptStateSlices(whole, cases) : null;
     const ends = yield* caseEndWordSlices(traces, activityNames, endings ?? (load.status === "ready" ? yield* caseEndingSlices(traces, activityNames, logSpan, schedule?.measure) : null), states && { ids: cases!.table.ids, states });
     return [
-      yield* caseDurationTableSlices(traces, durations, calendar, ends, startSource, cases && results ? targetColumns(cases.table.ids, results) : undefined),
+      yield* withCaseColumnSlices(yield* caseDurationTableSlices(traces, durations, calendar, ends, startSource, cases && results ? targetColumns(cases.table.ids, results) : undefined), traces, { activities: data.activities.map(({ name }) => name), clock, startSource }),
       ...(allSteps.length ? [stepDurationTable(allSteps, Boolean(schedule), stepWhy)] : []),
       ...(stays?.length ? [stepStayTable(stays, Boolean(schedule), tiedColumn)] : []),
       ...(phaseStays && cases ? phaseSheets(phaseStays, cases.table.ids, phases, Boolean(schedule)) : []),

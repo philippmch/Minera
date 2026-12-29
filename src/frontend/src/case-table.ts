@@ -208,6 +208,25 @@ export function* caseTableSlices(traces: readonly Trace[], options: CaseTableOpt
   return tableOf(traces, options, yield* caseColumnSlices(traces));
 }
 
+/** What a table of cases that has their times and steps already says better: all but the case's own columns. */
+const OF_THE_CASE: ReadonlySet<string> = new Set(["Started", "Ended", "Duration (hours)", "Working hours", "Events", "First step", "Last step", "Path", "Resources", "Cut short"]);
+/**
+ * Round LM-C292: a sheet with a row for each case (its id first) and the columns the log has of the case behind it: who got only the
+ * workbook saw which cases took longest, and not of which branch, customer or amount they are, nor could they be filtered by it.
+ */
+export function* withCaseColumnSlices(table: SheetTable, traces: readonly Trace[], options: Pick<CaseTableOptions, "activities" | "clock" | "startSource">): Slices<SheetTable> {
+  const places = new Map(traces.map((trace) => [trace.case_id as SheetCell, trace])), listed = [...table.rows], ordered = listed.map(([id]) => places.get(id)!);
+  if (ordered.some((trace) => !trace)) return table;
+  yield;
+  const own = yield* caseTableSlices(ordered, { ...options, hidden: OF_THE_CASE });
+  if (own.columns.length < 2) return table;
+  function* rows(): Generator<SheetCell[]> {
+    let place = 0;
+    for (const [, ...cells] of own.rows) yield [...listed[place++], ...cells];
+  }
+  return { ...table, columns: [...table.columns, ...own.columns.slice(1)], rows: { [Symbol.iterator]: rows }, size: listed.length };
+}
+
 function tableOf(traces: readonly Trace[], options: CaseTableOptions, found: CaseColumns): SheetTable {
   const { activities, clock, startSource, measure, endings } = options, { ownKeys, ids, hasResource } = found;
   const skip = new Set<string>(startSource?.kind === "column" ? [startSource.key, ...ownKeys] : ownKeys);

@@ -78,6 +78,7 @@ import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
 import { nextWords, turnsOf, type ComesNext } from "./work-list";
 import { ALL_STAND, aheadWords, standingTotal, standingWords, stoodFor, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
+import { filtersAfterCount } from "./condition-names";
 import { changesInBrief, furtherTimes, limitMoves, passedShares, passedSpells, shareChanges, wholeChangeSentence, type LogChanges, type PassedSpell } from "./log-changes";
 import { partChangeSentence } from "./part-changes";
 import { periodsBy, shareChangeSentence, type ShareChange } from "./share-changes";
@@ -1591,7 +1592,7 @@ export function reportAbout(f: ReportFindings, dataset: string, written: Date): 
   ]];
   // Round OC: names given anew leave nothing out ("A part of the log: 120,000 of 120,000 cases, “Assess” named “Assess claim”").
   if (f.filters.length) about.push([f.allCases === null ? `The whole log, with ${f.filters.join("; ")}.`
-    : `A part of the log: ${count(f.data.trace_count)} of ${count(f.allCases)} cases, ${f.filters.join("; ")}.`]);
+    : `A part of the log: ${count(f.data.trace_count)} of ${count(f.allCases)} cases, ${filtersAfterCount(f.filters)}.`]);
   return about;
 }
 

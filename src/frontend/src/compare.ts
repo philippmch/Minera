@@ -24,6 +24,7 @@ import type { FlatCases } from "./flat-cases";
 import { leastGap, leastGapBeside } from "./least-gap";
 import type { MissingValues } from "./missing-values";
 import { nextStepSlices, toldNext, type NextShare } from "./next-steps";
+import { conditionOn } from "./condition-names";
 import { keepsRange } from "./number-bands";
 import { numberList, type Numbers } from "./number-list";
 import { numberBesideSentence, numberInSheet, numbersBesideSlices, numbersBesideWords, type NumberBeside } from "./numbers-by-value";
@@ -748,7 +749,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   // Round LM-C181: nor "0% of them are cases with no fragile" of the cases with fragile “yes”.
   // Round LM-C195: nor "None of them are cases with no Tags" of the cases kept for Tags holding “damp”.
   // Round LM-C269: nor "46% of them are cases with Country “India”, 16% of the cases the filters leave out" of the cases kept for Country “India”, “China” or “USA”.
-  const picked = ({ label, value, cases, of, none }: KindShare) => keptBy.some((text) => keepsRange(text, label) || !none && text.includes(`${label} “`) && text.includes(`“${value}”`)) || ([0, 1] as const).some((side) => cases[side] === 0 || cases[side] === of[side]) && keptBy.some((text) => text.includes(`${label} “`) || text.includes(`${label} holding “`) || none && text.includes(`no ${label}`));
+  const picked = ({ label, value, cases, of, none }: KindShare) => keptBy.some((text) => keepsRange(text, label) || conditionOn(text, label) || !none && text.includes(`${label} “`) && text.includes(`“${value}”`)) || ([0, 1] as const).some((side) => cases[side] === 0 || cases[side] === of[side]) && keptBy.some((text) => text.includes(`${label} “`) || text.includes(`${label} holding “`) || none && text.includes(`no ${label}`));
   for (const kind of [...compared.kinds].sort((x, y) => Number(gapOfKind(y) > 0) - Number(gapOfKind(x) > 0))) {
     const { cases, of } = kind;
     // Round LM-C252: "100% of them are cases with no vendor, 84% of the others" is that none of them waits for one.

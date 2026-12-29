@@ -3646,6 +3646,8 @@ a.btn-ghost { text-decoration: none; }
 .case-condition-line { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-left: 12px; border-left: 2px solid var(--line); max-width: 100%; }
 .case-condition { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; max-width: 100%; }
 .case-condition select, .case-condition input { font-family: var(--font-mono); font-size: 13px; padding: 5px 7px; max-width: min(100%, 34ch); background: var(--paper-raised); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); }
+/* Round LM-C292: as wide as what is picked, not as its longest option: a condition stays on one line. */
+.case-condition select { field-sizing: content; }
 .case-condition input[type="number"] { width: 12ch; }
 .case-condition input[type="text"] { width: 24ch; }
 .case-condition select:focus, .case-condition input:focus { outline: none; border-color: var(--copper); }
