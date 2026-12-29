@@ -32,6 +32,9 @@ const EITHER_WAY = 0.1;
 /** Of a change in what comes next, the part that must be one in what comes at all. */
 const STAYS = 0.5;
 
+/** Round LM-C283: of the finished cases that were at another step, the part that came (back) to the one asked about, from which on a case that stands there may yet. */
+const COMES_BACK = 0.2;
+
 interface Way { after: number; step: number; }
 interface Reached { when: CasePeriods; stands: Uint8Array; }
 
@@ -67,6 +70,8 @@ export function* onwardChangeSlices({ table, running, end: made }: Pick<LogCases
   } });
   // Of steps that run beside each other either comes next.
   const beside = ways.map((_, at) => turned[at] > EITHER_WAY * both[at] && turned[at] < (1 - EITHER_WAY) * both[at]);
+
+  const back = yield* comesBackSlices();
 
   // A quick look at every way in every part, for the steps worth asking the whole question of.
   const open = new Float64Array(count), all = new Float64Array(count), flagged = new Set<number>(), width2 = asked.length + ways.length, everyone = [null, ...parts.map(({ cases }) => cases)];
@@ -113,7 +118,29 @@ export function* onwardChangeSlices({ table, running, end: made }: Pick<LogCases
     }, parts, periods, 1, ERRORS);
   }
 
-  /** The cases by the period they first came to a step in, and those that still stand at it. */
+  /**
+   * Round LM-C283: from which steps (`step * width + after`) cases come back to one. A home is offered again to whoever refuses the first, six weeks
+   * later: of those who had their first offer in October half waited for the second, and "since October 87% of the cases that come to “Offer
+   * made” go on to “Offer accepted”, 98% before" was told of them. They have not gone on another way, they are not through.
+   */
+  function* comesBackSlices(): Slices<Uint8Array> {
+    const was = new Int32Array(width), again = new Int32Array(width * width), known = new Int32Array(width).fill(-1), behind: number[] = [];
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+      if (running[index] === RUNNING) continue;
+      behind.length = 0;
+      for (let at = offsets[index + 1] - 1; at >= offsets[index]; at--) {
+        const step = steps[at];
+        // From the end on, so the last time a case is at a step is met first.
+        if (known[step] === index) continue;
+        known[step] = index; was[step]++;
+        for (const after of behind) again[step * width + after]++;
+        behind.push(step);
+      }
+    } });
+    return Uint8Array.from(again, (cases, at) => { const step = Math.floor(at / width); return Number(at % width !== step && cases >= COMES_BACK * was[step] && was[step] > 0); });
+  }
+
+  /** The cases by the period they first came to a step in, and those that still stand at it, or may come to it again. */
   function* reachedSlices(after: number, clock: LogClock, moment: number): Slices<Reached | null> {
     const moments = new Map<number, number>(), momentOf = new Int32Array(size).fill(-1), some: number[] = [], stands = new Uint8Array(size), of = new Int16Array(size).fill(-1);
     // One time of each moment is asked for its period, not every case's.
@@ -126,7 +153,7 @@ export function* onwardChangeSlices({ table, running, end: made }: Pick<LogCases
         momentOf[index] = known ?? some.length;
         if (known === undefined) { moments.set(own, some.length); some.push(ends[at]); }
       }
-      if (running[index] === RUNNING && steps[offsets[index + 1] - 1] === after) stands[index] = 1;
+      if (running[index] === RUNNING && at < offsets[index + 1]) { const last = steps[offsets[index + 1] - 1]; if (last === after || back[last * width + after]) stands[index] = 1; }
     } });
     const times = Float64Array.from(some), grouping = yield* startGroupingSlices({ first: times, last: times, seconds: times }, clock, null), periods = grouping ? everyGroup(grouping) : [];
     if (periods.length < 4) return null;

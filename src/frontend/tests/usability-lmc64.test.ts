@@ -146,8 +146,8 @@ describe("round LM-C64: amounts", () => {
 
   it("leaves other columns as they are", async () => {
     const found = (header: string, rows: string[][], delimiter = ",") => amountColumns(header.split(","), rows, delimiter).map((column) => column.newName);
-    // Dates, addresses, versions, phone numbers, sizes, several currencies or units, codes, plain numbers.
-    expect(found("Case,Day,IP,Version,Phone,Size,Mixed,Units,Code,Plain", [["1", "03.03.2025", "10.0.0.1", "1.2.3", "+49 123 456 789", "42 L", "$5", "5 kg", "4711-A", "5.5"], ["1", "04.03.2025", "10.0.0.2", "1.2.4", "+49 123 456 788", "40 L", "€5", "500 g", "4712-B", "7"]])).toEqual([]);
+    // Dates, addresses, versions, phone numbers, sizes, several units, codes, plain numbers (several currencies are read since round LM-C283).
+    expect(found("Case,Day,IP,Version,Phone,Size,Mixed,Units,Code,Plain", [["1", "03.03.2025", "10.0.0.1", "1.2.3", "+49 123 456 789", "42 L", "$5", "5 kg", "4711-A", "5.5"], ["1", "04.03.2025", "10.0.0.2", "1.2.4", "+49 123 456 788", "40 L", "€5", "500 g", "4712-B", "7"]])).toEqual(["Mixed"]);
     // Thousands both with and without a comma are no thousands; a German file's own numbers are the importer's.
     expect(found("Case,Ref", [["1", "1,234"], ["2", "12345"]])).toEqual([]);
     expect(found("Case,Betrag", [["1", "1.234,50"], ["2", "2,5"]], ";")).toEqual([]);

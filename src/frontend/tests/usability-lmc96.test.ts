@@ -44,7 +44,8 @@ describe("round LM-C96: amounts written short", () => {
     expect(read("Memory", ["512 MB", "2 GB"])).toBeNull();
     expect(read("Length", ["5m", "12 m"])).toEqual(["Length (m)", "5", "12"]);
     expect(read("Budget", ["5m", "12m"])).toEqual(["Budget", "5000000", "12000000"]);
-    expect(read("Amount", ["$5k", "12 €"])).toBeNull();
+    // Round LM-C283: two currencies are read, each amount's in a column beside it.
+    expect(read("Amount", ["$5k", "12 €"])).toEqual(["Amount", "5000", "12"]);
   });
 
   it("are written as plain numbers when a file opens, and said", async () => {

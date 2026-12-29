@@ -7,7 +7,7 @@ import { areUsualColumns, type AttributeBreakdown, type SpanMeasure } from "./at
 import { withDoersSlices } from "./change-doers";
 import { handsText, withHandsSlices, type NewHands } from "./change-hands";
 import { withHoursSlices } from "./change-hours";
-import { changeBesidesSlices, sparedWords, type ChangeBesides } from "./change-besides";
+import { allButSparedSlices, changeBesidesSlices, sparedWords, type ChangeBesides } from "./change-besides";
 import { tellsHowFarSlices } from "./as-soon";
 import { saysOutcome } from "./case-columns";
 import { busySpellCases, busySpellSlices, busySpellTold, type BusySpell } from "./busy-spells";
@@ -155,7 +155,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   const ended: CasePeriods = leavers ? { ...when, seconds: some(when.seconds, NaN) } : when, timed: CasePeriods = leavers ? { ...ended, of: some(when.of, -1), ended: true } : when, marked = leavers ? { ended: true as const } : {};
   const all = yield* changeParts(traces, cases, breakdowns, when, amount), { amounts, ofAmount } = all;
   // Round OX: the cases with "Open" are other ones on the next day: which there are more of is asked, what those with it do is not.
-  const status = yield* statusColumnsSlices(all.columns, cases.table), lasting = (part: LogPart) => !status.has(part.by), parts = all.parts.filter(lasting), columns = all.columns.filter(lasting);
+  const status = yield* statusColumnsSlices(all.columns, cases.table), lasting = (part: LogPart) => !status.has(part.by), columns = all.columns.filter(lasting), parts = yield* allButSparedSlices(periods, all.parts.filter(lasting), columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), ended);
   // Round LM-C115: where a step moved, whatever is timed from or to it, or to the one it passed, is timed otherwise since then: only its own new wait is news, once, of all of them.
   // Round LM-C279: but where that only follows from a longer wait, the wait is told.
   const order: ShareChange[] = [], turned: ShareChange[] = [];
@@ -185,6 +185,9 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
     // Larger orders are no news of the cases with a large order, nor of those with much freight.
     amounts: yield* amountChangeSlices(cases, amounts, columns.filter((part) => !ofAmount(part)), when),
   }, cases, ended, periods, { amounts, measure, ranges: new Set([...columns, ...told.map(({ part }) => part)].filter(ofAmount).map(({ group }) => group)) }), traces, cases, when, periods);
+  // Round LM-C283: the cases of whoever does the step there is more of are other ones than before.
+  const own = new Map(parts.flatMap((part) => part.by === "resource" ? [[part.group, part.group.id.trim().toLowerCase()] as const] : []));
+  if (found.parts.some(({ group }) => own.has(group))) found.parts = yield* notByOwnStepSlices(found.parts, own, cases.table);
   // Round LM-C138: asked last, of the steps nothing is told of yet.
   const onward = joinedShares(yield* onwardChangeSlices(cases, columns, when, [...steps, ...order, ...ends], clock), columns);
   if (onward.length) found.onward = onward;
@@ -225,6 +228,23 @@ function onlyLater({ deed, moved, cases, held, at }: ShareChange, times: readonl
   const longer = moved === deed.then ? 1 : -1;
   return times.some(({ value, group, at: since, median, also }) => value.kind === "time" && !group && Math.abs(since - at) <= 1 && ((median[1] - median[0]) * longer > 0 && [value, ...also].some(({ to }) => to === moved)
     || median[1] > median[0] && value.from === deed.step && value.to === deed.then));
+}
+
+/** Of a change, the part that comes of a step, and the part of that step's times that somebody does it, for the cases with that somebody to be the ones with the step. */
+const BY_THE_STEP = 0.5, THEIR_OWN = 0.5;
+/**
+ * Round LM-C283: "since September more of the cases “Support” worked on go through “Address corrected”, so they take 1.1 hours less". Support works
+ * on a case to correct its address, or to refund it: that there are more of the first is what changed, and no case is any quicker for it.
+ */
+function* notByOwnStepSlices(changes: readonly PartChange[], who: ReadonlyMap<CaseGroup, string>, { steps, people }: LogCases["table"]): Slices<PartChange[]> {
+  const kept: PartChange[] = [];
+  for (const change of changes) {
+    const name = who.get(change.group), doer = name === undefined || !people ? -1 : people.names.indexOf(name), more = doer < 0 ? [] : (change.origins ?? []).flatMap(({ deed, of }) => of >= BY_THE_STEP && (deed.kind === "through" || deed.kind === "again") ? [deed.step] : []);
+    const times = [0, 0];
+    if (more.length) yield* inChunks(steps.length, (from, to) => { for (let at = from; at < to; at++) if (steps[at] === more[0]) times[Number(people!.of[at] === doer)]++; });
+    if (!more.length || times[1] < THEIR_OWN * (times[0] + times[1])) kept.push(change);
+  }
+  return kept;
 }
 
 /** Cases without the other step there must be on both sides, and how much of the change their own wait must account for. */
@@ -474,9 +494,10 @@ export function wholeChangeTold(periods: GroupOverview | null | undefined, chang
   if (without) return { head: [`Since ${sinceName(periods!.rows[change.row])} `, { b: `${without[0]} cases` }, ` ${without[1]}, so cases take ${duration(change.mean[0] - change.mean[1])} less: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before.`], rest: texts(hands), why: texts(hands) };
   const wait = line && !from && changes ? mainWait(periods, changes) : undefined;
   if (wait) return { ...line!, rest: [...line!.rest, " Most of that comes from ", { b: wait.group!.name.words }, ".", ...texts(hands)] };
+  const spared = line && changes?.besides?.spared ? sparedWords(changes.besides.spared, duration) : [];
   const dated = line && !from && changes ? datedWait(periods, changes) : undefined, step = dated?.value.kind === "time" ? dated.value.from : null;
-  if (dated) return { ...line!, rest: [...line!.rest, ` ${step === null ? "It" : `From “${names[step]}” it`} typically takes ${duration(dated.median[1])} `, { b: `since ${dated.since.since ?? dated.since.short}` }, `, ${duration(dated.median[0])} before.`, ...texts(hands)] };
-  const beyond = line && changes && !from && !mainPart(periods, changes) ? changes.besides?.beyond : undefined, spared = line && changes?.besides?.spared ? sparedWords(changes.besides.spared, duration) : [];
+  if (dated) return { ...line!, rest: [...line!.rest, ` ${step === null ? "It" : `From “${names[step]}” it`} typically takes ${duration(dated.median[1])} `, { b: `since ${dated.since.since ?? dated.since.short}` }, `, ${duration(dated.median[0])} before.`, ...texts(hands), ...spared] };
+  const beyond = line && changes && !from && !mainPart(periods, changes) ? changes.besides?.beyond : undefined;
   if (beyond) return { ...line!, rest: [...line!.rest, " Without the ", { b: beyond.group.name.words }, ", what is left of that is no more than chance.", ...texts(hands)] };
   return line && { ...line, rest: [...line.rest, ...texts(from, hands), ...spared], why: [...from ? [from] : line.why.length ? line.why : texts(hands), ...spared] };
 }

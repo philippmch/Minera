@@ -50,6 +50,21 @@ export function* changeBesidesSlices(whole: GroupOverview | null, parts: readonl
     const left = gapOf(rest);
     if (left.gap * way <= LEFT * gap * way && Math.abs(left.gap) <= CHANCE * left.error) return { beyond: part };
   }
+  const spared = yield* sparedSlices(whole, columns, { of, seconds, periods, recent });
+  if (spared) found.spared = spared;
+  return found;
+}
+
+/** The values of one column whose cases take as long as before, while those of all its others changed. */
+function* sparedSlices(whole: GroupOverview | null, columns: readonly LogPart[], { of, seconds, periods, recent }: Pick<CasePeriods, "of" | "seconds" | "periods" | "recent">): Slices<Spared | undefined> {
+  const change = whole?.change, start = change ? periods.findIndex(({ from }) => from === change.from) : -1;
+  if (!change || start < 1) return undefined;
+  const counts = (index: number) => of[index] >= 0 && !recent?.[of[index]] && !Number.isNaN(seconds[index]), all = nothing();
+  yield* inChunks(of.length, (from, to) => { for (let index = from; index < to; index++) if (counts(index)) add(all[Number(of[index] >= start)], seconds[index]); });
+  if (all.some(({ cases }) => cases < 2)) return undefined;
+  const { gap } = gapOf(all), way = Math.sign(change.mean[1] - change.mean[0]);
+  if (Math.sign(gap) !== way) return undefined;
+  let found: Spared | undefined;
   let widest = 0;
   for (const by of new Set(columns.map((part) => part.by))) {
     const own = columns.filter((part) => part.by === by);
@@ -60,9 +75,35 @@ export function* changeBesidesSlices(whole: GroupOverview | null, parts: readonl
     const cases = still.reduce((sum, { sides }) => sum + sides[1].cases, 0);
     if (!still.length || still.length > MOST_SPARED || others.length < 2 * still.length || others.some((item) => item.gap * way < CHANGED * gap * way) || cases <= widest) continue;
     widest = cases;
-    found.spared = { groups: still.map(({ group }) => group), mean: still.reduce((sum, { sides }) => sum + sides[1].sum, 0) / cases };
+    found = { groups: still.map(({ group }) => group), mean: still.reduce((sum, { sides }) => sum + sides[1].sum, 0) / cases };
   }
   return found;
+}
+type Spared = NonNullable<ChangeBesides["spared"]>;
+
+/** The part of a range's cases that must be with, or without, the spared values for the range to stand for that; and the part of the cases such a column must have. */
+const STANDS_FOR = 0.98, NEARLY_ALL = 0.95;
+/**
+ * Round LM-C283: a recycling yard's customers pay three weeks later since August, all but private ones, who pay at the gate. They come in cars, so
+ * "Since Aug 2025 cases with Tara (kg) of 3,750 or more typically spend 35 days between “Weighed out” and “Payment”" was told: nobody is
+ * asked to pay by the weight of the car. Where the ranges of a number only part the spared kind of cases from the others, those others are looked at in their place.
+ */
+export function* allButSparedSlices(whole: GroupOverview | null, parts: readonly LogPart[], columns: readonly LogPart[], when: CasePeriods): Slices<readonly LogPart[]> {
+  const ranges = new Map<string, LogPart[]>();
+  for (const part of columns) if (part.group.band) ranges.set(part.by, [...ranges.get(part.by) ?? [], part]);
+  if (!ranges.size) return parts;
+  const spared = yield* sparedSlices(whole, columns.filter(({ group }) => !group.band && group.name.words.endsWith(` “${group.name.short}”`)), when);
+  if (!spared) return parts;
+  const { groups } = spared, size = when.of.length, is = new Uint8Array(size), names = groups.map(({ name }) => `“${name.short}”`).join(" or ");
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (groups.some((group) => group.holds(index))) is[index] = 1; });
+  const standsFor = [...ranges].flatMap(([by, own]) => {
+    const sides = own.map(({ cases }) => cases.reduce((sum, index) => sum + is[index], 0) / cases.length);
+    return own.length > 1 && own.reduce((sum, { cases }) => sum + cases.length, 0) >= NEARLY_ALL * size && sides.every((share) => share >= STANDS_FOR || share <= 1 - STANDS_FOR) && sides.some((share) => share >= STANDS_FOR) ? [by] : [];
+  });
+  if (!standsFor.length) return parts;
+  const of = columns.find(({ group }) => group === groups[0])!, { short, words } = groups[0].name, holds = (index: number) => is[index] === 0;
+  const group: CaseGroup = { id: `not:${groups.map(({ id }) => id).join("|")}`, name: { short: `not ${names}`, words: `${words.slice(0, -short.length - 2)}other than ${names}` }, holds };
+  return [...parts.filter(({ by }) => !standsFor.includes(by)), { group, by: of.by, column: true, cases: Int32Array.from({ length: size }, (_, index) => index).filter(holds) }];
 }
 
 /** " Cases with Post “Oslo” take 17 days, as before." */

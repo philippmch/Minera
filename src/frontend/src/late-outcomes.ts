@@ -37,7 +37,7 @@ import { waitSteps } from "./waiting-steps";
 import { Counts, Paths } from "./step-counts";
 
 /** A time as people set one, and as a target is typed. */
-export interface RoundTime { seconds: number; words: string; amount: string; unit: TargetUnit; }
+export interface RoundTime { seconds: number; words: string; amount: string; unit: TargetUnit; /** Round LM-C283: less round than those beside it. */ odd?: true; }
 
 /** Of the cases that come to `to` more than `cut` after `from` (null: after their start), how many go through `then` later on, and of the others. `itself`: `to`, which is a wait, took longer than that. */
 export interface LateOutcome { from: number | null; to: number; itself?: true; then: number; /** The step before `then` that the same cases go through. */ twin?: number; cut: RoundTime; late: { cases: number; held: number }; soon: { cases: number; held: number }; /** The late cases, by their places in the log. */ ids: Int32Array; /** Round LM-C189: not that they go on to `then`, but what the column says there; counted are the cases it says something of. */ value?: { label: string; words: string }; }
@@ -71,6 +71,14 @@ export function roundTimes(dayHours: number | null): RoundTime[] {
     : [...short.filter(({ seconds }) => seconds < dayHours * HOUR), ...amounts(dayHours * HOUR, "days", "working day", [1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 45, 60, 90, 120, 180])];
 }
 
+/**
+ * Round LM-C283: with the times between those. Meals that take over 70 minutes are refunded in a third of the cases, the others hardly ever:
+ * between one hour and two there was none, and "more than 1 hour: 19%, otherwise 2%" was told. Only where it parts them so much better.
+ */
+const BETTER = 1.05;
+const oddTimes = (dayHours: number | null): RoundTime[] => [...amounts(MINUTE, "minutes", "minute", [3, 4, 7, 20, 40, 45, 50, 70, 75, 80, 90, 100]), ...amounts(HOUR, "hours", "hour", [3, 5, 6, 10])].filter(({ seconds }) => dayHours === null || seconds < dayHours * HOUR).map((time) => ({ ...time, odd: true as const }));
+const allTimes = (dayHours: number | null): RoundTime[] => [...roundTimes(dayHours), ...oddTimes(dayHours)].sort((a, b) => a.seconds - b.seconds);
+
 /** Five points or more, and a quarter more of those that do, or do not. */
 const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
 
@@ -78,7 +86,9 @@ const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap
 interface Way { from: number | null; to: number; itself?: true; cases: Int32Array; seconds: Float64Array; }
 /** What a column given at the end says: each case's place among the values, and which of these are meant (`flip`: the other ones, and what they are called). */
 interface Said { column: CaseColumn; words: string; is: Uint8Array; flip?: string; }
-interface Found { way: Way; cut: RoundTime; then: number; said?: Said; late: { cases: number; held: number }; soon: { cases: number; held: number }; weight: number; }
+interface Found { way: Way; cut: RoundTime; then: number; said?: Said; late: { cases: number; held: number }; soon: { cases: number; held: number }; weight: number; /** Where the cut is a less round time: what the best round one says, which must be sure by itself. */ round?: Pick<Found, "late" | "soon" | "weight">; }
+/** How well a time parts the cases, a rounder one before others about as good. */
+const clear = ({ cut, weight }: Pick<Found, "cut" | "weight">): number => cut.odd ? weight / BETTER : weight;
 
 export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | "running">, when: CasePeriods | null, measure: Measure, dayHours: number | null = null): Slices<LateOutcome[]> {
   const { names, offsets, steps, ends, starts, columns, people } = table, size = table.ids.length, width = names.length;
@@ -107,7 +117,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
   const targets = names.map((_, step) => step).filter((step) => reached[step] >= 2 * FEWEST).sort((a, b) => reached[b] - reached[a]).slice(0, MOST_STEPS);
 
   const moment = (at: number) => starts && starts[at] <= ends[at] ? starts[at] : ends[at];
-  const times = roundTimes(dayHours), found: Found[] = [], given = yield* givenAtTheEnd();
+  const times = allTimes(dayHours), found: Found[] = [], given = yield* givenAtTheEnd();
   let looked = 0;
   for (const to of targets) {
     const later = names.map((_, step) => step).filter((step) => step !== to && follows(to, step));
@@ -135,7 +145,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
         let total = 0;
         for (let band = 0; band <= cuts.length; band++) total += held[band * later.length + then];
         if (total < HOLDERS || way.cases.length - total < HOLDERS) continue;
-        let lateCases = 0, lateHeld = 0, best: Found | null = null;
+        let lateCases = 0, lateHeld = 0, best: Found | null = null, round: Found["round"];
         for (let cut = cuts.length - 1; cut >= 0; cut--) {
           lateCases += all[cut + 1]; lateHeld += held[(cut + 1) * later.length + then];
           const soonCases = way.cases.length - lateCases, soonHeld = total - lateHeld;
@@ -144,16 +154,20 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
           const share = lateHeld / lateCases, beside = soonHeld / soonCases;
           if (!wide(share, beside)) continue;
           const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(lateCases * soonCases / way.cases.length);
-          if (!best || beyond > best.weight) best = { way, cut: cuts[cut], then: later[then], late: { cases: lateCases, held: lateHeld }, soon: { cases: soonCases, held: soonHeld }, weight: beyond };
+          const own = { late: { cases: lateCases, held: lateHeld }, soon: { cases: soonCases, held: soonHeld }, weight: beyond };
+          if (!cuts[cut].odd && beyond > (round?.weight ?? 0)) round = own;
+          if (!best || clear({ cut: cuts[cut], weight: beyond }) > clear(best)) best = { way, cut: cuts[cut], then: later[then], ...own };
         }
-        if (best) found.push(best);
+        if (best) found.push({ ...best, round });
       }
       yield;
       for (const column of given) yield* whatIsSaid(column, way);
     }
   }
   const errors = errorsAmong(Math.max(1, looked)), ending = endingShares();
-  const sure = found.filter(({ late, soon }) => sharesApart(late.held, late.cases, soon.held, soon.cases, errors)).sort((a, b) => worth(b) - worth(a)).slice(0, CLOSER);
+  const apart = ({ late, soon }: Pick<Found, "late" | "soon">) => sharesApart(late.held, late.cases, soon.held, soon.cases, errors);
+  // So many more times are looked at that one of them stands out by luck: a round one must tell already.
+  const sure = found.filter((item) => apart(item) && (!item.cut.odd || item.round !== undefined && apart(item.round))).sort((a, b) => worth(b) - worth(a)).slice(0, CLOSER);
   const told: Found[] = [], kinds = sure.length ? yield* caseKindSlices(table, when) : [];
   for (const item of sure) {
     if (told.length === TOLD) break;
@@ -196,7 +210,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
     const own: Way = { from: way.from, to: way.to, ...(way.itself ? { itself: true as const } : {}), cases: kept.map((at) => way.cases[at]), seconds: Float64Array.from(kept, (at) => way.seconds[at]) }, sorted = ascending(own.seconds), low = quantile(sorted, SIDE), high = quantile(sorted, 1 - LATE_SIDE), cuts = times.filter(({ seconds }) => seconds >= low && seconds < high);
     yield;
     for (const said of values) {
-      let best: Found | null = null, total = 0;
+      let best: Found | null = null, total = 0, round: Found["round"];
       const all = new Int32Array(cuts.length + 1), held = new Int32Array(cuts.length + 1);
       for (let at = 0; at < own.cases.length; at++) { const is = said.is[column.of[own.cases[at]]]; let band = 0; while (band < cuts.length && own.seconds[at] > cuts[band].seconds) band++; all[band]++; held[band] += is; total += is; }
       yield;
@@ -212,13 +226,14 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
         if (said.flip !== undefined && Math.abs(share - beside) >= SAYS_THE_WAIT) { best = null; break; }
         if (!wide(share, beside)) continue;
         const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(lateCases * soonCases / own.cases.length);
-        if (best && beyond <= best.weight) continue;
+        if (!cuts[cut].odd && beyond > (round?.weight ?? 0)) round = { late: { cases: lateCases, held: lateHeld }, soon: { cases: soonCases, held: soonHeld }, weight: beyond };
+        if (best && clear({ cut: cuts[cut], weight: beyond }) <= clear(best)) continue;
         // Told is what there is more of after a long wait: "under 3", or "3 or more".
         const other = share < beside && said.flip !== undefined;
         best = { way: own, cut: cuts[cut], then: step, said: other ? { ...said, words: said.flip!, is: said.is.map((one) => 1 - one) } : said, weight: beyond,
           late: { cases: lateCases, held: other ? lateCases - lateHeld : lateHeld }, soon: { cases: soonCases, held: other ? soonCases - soonHeld : soonHeld } };
       }
-      if (best) found.push(best);
+      if (best) found.push({ ...best, round });
     }
   }
 

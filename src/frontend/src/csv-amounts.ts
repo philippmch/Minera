@@ -7,8 +7,8 @@
 // row per amount in Cases by attribute, nothing for clustering. A column
 // whose every cell is such a number in one unit is written here as plain
 // numbers, its unit kept in its name ("Amount ($)", "Weight (kg)"). A
-// column of several currencies or units, or with any other text, stays as
-// it is.
+// column of several units, or with any other text, stays as it is; one of
+// several currencies keeps them in a column beside it (Round LM-C283).
 
 import { CSV_ROLE_NAMES, csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, suggestCsvColumns } from "./app-logic";
 import { amountKind } from "./case-amounts";
@@ -188,10 +188,19 @@ export interface AmountColumn { name: string; index: number; unit: string; decim
    * Round LM-C97: its cells name their side: the two words, the one a bare cell is on (null where none is), and either the
    * column the words go to or, for a balance, the word that is below nothing.
    */
-  sides?: { words: readonly [string, string]; bare: string | null; column: string | null; below: string | null } }
+  sides?: { words: readonly [string, string]; bare: string | null; column: string | null; below: string | null };
+  /**
+   * Round LM-C283: "CHF 1'234.50" and "EUR 88.20" in one column of an expenses list: which currency each is in goes to a
+   * column of its own. It was text before, so nothing told that claims of 1,000 or more go back for questions.
+   */
+  currencies?: { column: string; codes: readonly string[] } }
 
 const isCurrency = (unit: string) => new RegExp(`^(?:${CURRENCY})$`).test(unit);
 const SAME_UNIT: Readonly<Record<string, string>> = { "$": "usd", "€": "eur", "£": "gbp", "¥": "jpy", "₹": "inr", "%": "percent|pct|prozent" };
+
+const CODES: Readonly<Record<string, string>> = { "€": "EUR", "£": "GBP", "₹": "INR", "US$": "USD", "A$": "AUD", "AU$": "AUD", "C$": "CAD", "CA$": "CAD", "HK$": "HKD", "NZ$": "NZD", "S$": "SGD", "R$": "BRL", "MX$": "MXN", "zł": "PLN", "Kč": "CZK", "Ft": "HUF", "RMB": "CNY" };
+/** One word for one currency: "€" and "EUR" are the same; a bare "$" stays, whose it is is not said. */
+const codeOf = (unit: string): string => CODES[unit] ?? unit;
 
 /** "Amount" in "$" is "Amount ($)"; a name that says its unit stays. */
 function nameWithUnit(name: string, unit: string, taken: readonly string[]): string {
@@ -236,8 +245,9 @@ function decided(names: readonly string[], all: ReadonlyMap<number, ColumnMarks>
   for (const [index, item] of marks) {
     if (item.bad || !item.filled || item.comma && item.point) continue;
     const scaled = inPowers(names[index], item), units = [...item.units].filter((unit) => !scaled || !METRES.includes(unit));
-    if (units.length > 1 || item.powers.size && !scaled) continue;
-    const unit = units[0] ?? "";
+    const codes = [...new Set(units.map(codeOf))].sort(), mixed = codes.length > 1 && units.every(isCurrency) && !item.sides;
+    if (codes.length > 1 && !mixed || item.powers.size && !scaled) continue;
+    const unit = mixed ? "" : units[0] ?? "";
     // A currency may stand on some cells only; "5" beside "5 kg" may be anything.
     if (unit && item.bare && !isCurrency(unit)) continue;
     const apart = threesMark(item, comma > point, known);
@@ -251,13 +261,24 @@ function decided(names: readonly string[], all: ReadonlyMap<number, ColumnMarks>
     const quoted = delimiter === "," && item.comma > 0;
     if (!item.dressed && !(item.grouped && !importer) && !thousands && !quoted && !apart) continue;
     const newName = nameWithUnit(names[index], unit, names);
-    found.push({ name: names[index], index, unit, decimal, newName, example: examples.get(index) ?? item.dot, ...(scaled ? { scaled } : {}), ...(item.sides ? { sides: sidesOf(item.sides, newName, names) } : {}) });
+    found.push({ name: names[index], index, unit, decimal, newName, example: examples.get(index) ?? item.dot, ...(scaled ? { scaled } : {}), ...(mixed ? { currencies: { column: currencyColumnName(newName, [...names, ...found.map((other) => other.currencies?.column ?? "")]), codes } } : {}), ...(item.sides ? { sides: sidesOf(item.sides, newName, names) } : {}) });
   }
   return found;
 }
 
 /** The column a column's side words are kept in: "Amount Dr/Cr" (case-amounts.ts reads it, SIDE_COLUMN). */
 export const sideColumnName = (name: string, words: readonly [string, string]) => `${name} ${words[0]}/${words[1]}`;
+
+/** "Currency", or "Tax currency" where the file or a column before has one. */
+function currencyColumnName(name: string, taken: readonly string[]): string {
+  const wanted = [taken.some((other) => /currency|währung|devise|valuta|moneda/i.test(other)) ? `${name} currency` : "Currency", `${name} currency`, `${name} (currency)`];
+  return wanted.find((own) => !taken.includes(own)) ?? `${name} currency ${taken.length}`;
+}
+/** The currency a cell names; "" where it names none. */
+function currencyWord(text: string, scaled = false): string {
+  const parts = (scaled ? scaledParts(text) : null) ?? amountParts(text);
+  return parts && parts !== "zero" && parts.unit ? codeOf(parts.unit) : "";
+}
 
 function sidesOf({ first, second, words, bare: without, nothing }: SideMarks, name: string, names: readonly string[]): AmountColumn["sides"] {
   const bare = without > nothing ? words[Number(first > 0)] : null, column = sideColumnName(name, words);
@@ -320,7 +341,7 @@ function sidedAmount(text: string, column: AmountColumn): string {
 const plainOf = (column: AmountColumn) => eachOnce((cell) => column.sides ? sidedAmount(cell, column) : plainAmount(cell, column.decimal, column.scaled));
 
 export function withPlainAmounts(text: string, delimiter: string, columns: readonly AmountColumn[], plain: readonly ((cell: string) => string)[] = columns.map(plainOf)): string {
-  if (!columns.some(({ sides }) => sides?.column)) {
+  if (!columns.some(({ sides, currencies }) => sides?.column || currencies)) {
     const order = columns.map((_, at) => at).sort((a, b) => columns[a].index - columns[b].index), records = new CellRows(text, delimiter, order.map((at) => columns[at].index));
     while (records.next()) {
       if (records.index > 0 && records.single) records.keep();
@@ -334,7 +355,8 @@ export function withPlainAmounts(text: string, delimiter: string, columns: reado
     if (at > 0 && values.length === 1) return record;
     const added: string[] = [];
     for (const column of columns) {
-      const written = values[column.index] ?? "", { sides } = column;
+      const written = values[column.index] ?? "", { sides, currencies } = column;
+      if (currencies) added.push(at === 0 ? currencies.column : currencyWord(written, column.scaled));
       if (sides?.column) added.push(at === 0 ? sides.column : sideWord(written, column));
       if (column.index < values.length) values[column.index] = at === 0 ? column.newName : sides ? sidedAmount(written, column) : plainAmount(written, column.decimal, column.scaled);
     }
@@ -426,5 +448,5 @@ export function amountsText(columns: readonly AmountColumn[]): string {
   const listed = columns.slice(0, 6).map((column) => `“${column.newName}” (written “${column.example}”)`);
   const more = columns.length - listed.length;
   if (more > 0) listed.push(`${more} more`);
-  return `${listed.length < 2 ? listed.join("") : `${listed.slice(0, -1).join(", ")} and ${listed[listed.length - 1]}`} ${columns.length === 1 ? "is" : "are"} read as ${columns.length === 1 ? "a number" : "numbers"}, so ${columns.length === 1 ? "it" : "they"} can be filtered by size and compared.${columns.map(({ newName, sides }) => sides?.column ? ` Which side each “${newName}” is on (${sides.words.join(" or ")}) stands in “${sides.column}”.` : sides?.below ? ` A “${newName}” with “${sides.below}” is below nothing.` : "").join("")}`;
+  return `${listed.length < 2 ? listed.join("") : `${listed.slice(0, -1).join(", ")} and ${listed[listed.length - 1]}`} ${columns.length === 1 ? "is" : "are"} read as ${columns.length === 1 ? "a number" : "numbers"}, so ${columns.length === 1 ? "it" : "they"} can be filtered by size and compared.${columns.map(({ newName, sides, currencies }) => currencies ? ` “${newName}” is in several currencies (${currencies.codes.slice(0, 4).join(", ")}${currencies.codes.length > 4 ? " and more" : ""}): the one of each amount stands in “${currencies.column}”, and none is converted.` : sides?.column ? ` Which side each “${newName}” is on (${sides.words.join(" or ")}) stands in “${sides.column}”.` : sides?.below ? ` A “${newName}” with “${sides.below}” is below nothing.` : "").join("")}`;
 }

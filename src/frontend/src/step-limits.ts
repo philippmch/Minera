@@ -362,8 +362,14 @@ function onTheirSides(cuts: number, at: number, mean: (low: number, high: number
   return true;
 }
 
-/** The number at which the share of the cases that go through a step jumps most surely, or null. */
-function* jumpAmong(read: Read, order: Int32Array, asked: readonly number[]): Slices<Jump | null> {
+/**
+ * The number at which the share of the cases that go through a step jumps most surely, or null.
+ *
+ * Round LM-C283: with numbers that are `known` already, that of another step elsewhere. Loads over 5,000 kg are moved to another scale, 38%
+ * of them and 3% of the others, but it is private customers who bring little, and they pay at once: the column's number was theirs, its ranges
+ * ended at 4,000 and the finding was "4,000 or more: 21%". A step that jumps at a known number itself is no other one.
+ */
+function* jumpAmong(read: Read, order: Int32Array, asked: readonly number[], known: readonly number[] = []): Slices<Jump | null> {
   const { from, did } = read, cases = order.length, width = asked.length, place = placesOf(asked, read.went.most), cuts = cutsOf(read, order);
   // Of each step, its cases below each of those numbers.
   const below = new Float64Array((cuts.length + 1) * width), running = new Float64Array(width);
@@ -374,15 +380,23 @@ function* jumpAmong(read: Read, order: Int32Array, asked: readonly number[]): Sl
   } });
   below.set(running, cuts.length * width);
   const angle = (held: number, of: number) => 2 * Math.asin(Math.sqrt(held / of)), all = [...cuts, cases];
-  let best: { step: number; at: number; sure: number } | null = null;
   const sureness = (step: number, at: number) => { const cut = cuts[at], held = below[at * width + step], over = cases - cut; return cut < LIMIT_CASES || over < LIMIT_CASES ? 0 : Math.abs(angle(running[step] - held, over) - angle(held, cut)) * Math.sqrt(cut * over / cases); };
-  for (let step = 0; step < width; step++) for (let at = 0; at < cuts.length; at++) { const sure = sureness(step, at); if (sure > (best?.sure ?? SURE)) best = { step, at, sure }; }
+  const surest: { step: number; at: number; sure: number }[] = [];
+  for (let step = 0; step < width; step++) {
+    let own: { step: number; at: number; sure: number } | null = null;
+    for (let at = 0; at < cuts.length; at++) { const sure = sureness(step, at); if (sure > (own?.sure ?? SURE)) own = { step, at, sure }; }
+    if (own) surest.push(own);
+  }
+  surest.sort((a, b) => b.sure - a.sure);
+  const share = (step: number, low: number, high: number) => ((high < 0 ? 0 : below[high * width + step]) - (low < 0 ? 0 : below[low * width + step])) / ((high < 0 ? 0 : all[high]) - (low < 0 ? 0 : all[low]));
+  const jumps = ({ step, at }: { step: number; at: number }) => {
+    const jump = share(step, at, cuts.length) - share(step, -1, at), [down, up] = besideCut(cuts, at, cases), usual = running[step] / cases;
+    return Math.abs(jump) >= JUMP && (share(step, at, up) - share(step, down, at)) / jump >= THERE_TOO
+      && (!read.few || onTheirSides(cuts.length, at, (low, high) => share(step, low, high), (low, high) => Math.sqrt(usual * (1 - usual) / ((high < 0 ? 0 : all[high]) - (low < 0 ? 0 : all[low])))));
+  };
+  const best = known.length ? surest.find((own) => known.every(elsewhere(read.values, order, read.values[order[cuts[own.at]]])) && jumps(own)) : surest[0] && jumps(surest[0]) ? surest[0] : undefined;
   if (!best) return null;
-  const { step, at } = best, share = (low: number, high: number) => ((high < 0 ? 0 : below[high * width + step]) - (low < 0 ? 0 : below[low * width + step])) / ((high < 0 ? 0 : all[high]) - (low < 0 ? 0 : all[low]));
-  const jump = share(at, cuts.length) - share(-1, at), [down, up] = besideCut(cuts, at, cases);
-  if (Math.abs(jump) < JUMP || (share(at, up) - share(down, at)) / jump < THERE_TOO) return null;
-  const usual = running[step] / cases;
-  if (read.few && !onTheirSides(cuts.length, at, share, (low, high) => Math.sqrt(usual * (1 - usual) / ((high < 0 ? 0 : all[high]) - (low < 0 ? 0 : all[low]))))) return null;
+  const { step, at } = best;
   const around = aboutAsSure(cuts, at, (other) => sureness(step, other)), [low] = around, close = closeCuts(read, order, cuts, around), heldBelow = new Float64Array(close.length), asks = asked[step];
   yield;
   const goes = (index: number) => { for (let one = from[index]; one < from[index + 1]; one++) if (did[one] === asks) return 1; return 0; };
@@ -539,5 +553,10 @@ export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) =>
    * Round LM-C260: that bikes of 3,000 km and more are repaired for money, the newer ones under warranty, hid that of the quotes sent for those
    * of 6,000 km and more 36% are declined, 8% of the others: a column had one number.
    */
-  function* another(known: readonly number[]): Slices<number | null> { return !few && asked.length ? (yield* jumpAfter(read, order, asked, known))?.at ?? null : null; }
+  function* another(known: readonly number[]): Slices<number | null> {
+    if (few || !asked.length) return null;
+    const own = yield* jumpAmong(read, order, asked, known), after = yield* jumpAfter(read, order, asked, known);
+    // Told more closely by the cases that may do the step at all: of the quotes sent 36% are declined from 6,000 km on, of all bikes it jumps at 5,900.
+    return (own && (!after || own.sure > after.sure && elsewhere(read.values, order, own.at)(after.at)) ? own : after)?.at ?? null;
+  }
 }
