@@ -4,13 +4,14 @@
 // person has a row: how long its cases take, and how that time is made up of
 // the times between steps, so the row that waits at one step stands out.
 
+import { alikeGroupsSlices, type Asked } from "./alike-groups";
 import type { SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountShare, amountFigures, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import { carriedOverSlices } from "./carried-over";
 import { BEFORE, SINCE, spanHoldsSlices } from "./as-soon";
 import { caseSpanSlices, type CaseGroup } from "./case-groups";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, targetShareHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
-import { AN_END, brokenShare, endedEarly, gapWords, inFull, meansDiffer, reasonsText, sharesApart, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
+import { AN_END, averagesApart, brokenShare, endedEarly, gapWords, inFull, meansDiffer, reasonsText, sharesApart, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
 import { errorsAmong } from "./chance";
 import { farApart, farGaps, howFarSlices, type FarApart, type FarCounts } from "./how-far";
 import { brokenApart, brokenSince, smallShare } from "./broken-rules";
@@ -22,6 +23,7 @@ import { TO_COME } from "./log-parts";
 import { endBoardSentences, endBoardTables, type EndBoard } from "./how-they-end";
 import { hours, type SheetTable } from "./sheet-export";
 import { shareText } from "./share-words";
+import type { Trace } from "./types";
 import { inChunks, wholly, type Slices } from "./slices";
 import { partedTimesWalk, type TimePart } from "./step-spans";
 import { middleOf } from "./timing-overview";
@@ -76,6 +78,8 @@ export interface OverviewRow {
   ends: EndCounts & { apart: readonly boolean[] };
   /** Round LM-C165: how far its cases get, and where that is beyond chance beside the other cases. */
   far?: FarCounts & { apart: FarApart; others: FarCounts };
+  /** Round QD: they get as far as cases as likely to be in the group do. */
+  sameFar?: true;
   /** Round LM-C94: what its cases are worth. */
   amount?: AmountFigures;
   /** The first day of a period ("2025-03-01"). */
@@ -124,6 +128,8 @@ export interface GroupOverview {
   far?: { steps: readonly number[]; all: FarCounts; ended: GroupOverview | null };
   /** Round LM-C94: the amount added up for each group. */
   amount?: string;
+  /** Round QD: groups by a value of single steps, some of which stand out from all the cases only as cases of many steps come to more of them. */
+  asManySteps?: true;
   /** The groups are periods or logs that follow each other. */
   inOrder: boolean;
   /** Of periods: when cases began to take longer or shorter, if they did. */
@@ -144,7 +150,7 @@ const ENDS_SHOWN = 6, ENDS_TOLD = 2;
 const UNFINISHED = 0.1;
 
 /** What the cases are held to and by, for an overview of them. */
-export interface OverviewHeld { running?: Uint8Array | null; /** Round LM-C124: how likely each case goes on after all (`laterCaseSlices`). */ later?: ArrayLike<number> | null; targets?: readonly TargetResult[]; rules?: readonly RuleResult[]; amount?: ChosenAmount | null; /** Round LM-C122: the groups are the steps cases end with. */ byEnd?: boolean; /** Round LM-C165: the only cases looked at. */ only?: (index: number) => boolean; /** Round OX: when the log was made. */ end?: number; }
+export interface OverviewHeld { running?: Uint8Array | null; /** Round LM-C124: how likely each case goes on after all (`laterCaseSlices`). */ later?: ArrayLike<number> | null; targets?: readonly TargetResult[]; rules?: readonly RuleResult[]; amount?: ChosenAmount | null; /** Round LM-C122: the groups are the steps cases end with. */ byEnd?: boolean; /** Round LM-C165: the only cases looked at. */ only?: (index: number) => boolean; /** Round OX: when the log was made. */ end?: number; /** Round QD: the cases, to hold groups by a value of single steps against cases as likely to come to it. */ traces?: readonly Trace[]; }
 
 /**
  * Round OZ: which cases a group holds, asked of the log once. Who worked on a case is read from its events, and the page stood
@@ -272,6 +278,21 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   };
   const rows: OverviewRow[] = [];
   for (let index = 0; index < every; index++) { if (cases[index] > 0) rows.push(rowOf(shown[index], index)); yield; }
+  // Round QD: every machine's cases took longer "than the other cases": those of many steps come to more of them.
+  const got = (index: number) => still![index] === 0 || inOrder && still![index] === RUNNING;
+  // Round LM-C165: phones "take 6.7 hours less" where only more of them leave off before the long waits.
+  const far = held.byEnd || !every ? null : yield* howFarSlices(table, still, every + 1, (index, into) => { for (let group = 0; group < every; group++) if (shown[group].holds(index)) into(group); into(every); }, measure);
+  const isOver = (index: number) => still?.[index] !== RUNNING && table.offsets[index + 1] > table.offsets[index], met = (result: { met: ArrayLike<number> }): Asked => (index) => result.met[index] === MET ? 1 : result.met[index] === MISSED ? 0 : NaN;
+  const asked: Asked[] = [(index) => spans[index], ...(far ? [(index: number) => still![index] === RUNNING ? NaN : Number(got(index))] : []), ...ends.map((step): Asked => (index) => isOver(index) ? Number(table.steps[table.offsets[index + 1] - 1] === step) : NaN), ...rules.map(met), ...targets.map(met)];
+  const alike = overlap && !inOrder && held.traces ? yield* alikeGroupsSlices(held.traces, count, shown, asked, errors, held.only) : null, onlySteps = new Set<string>();
+  if (alike) for (const row of rows) {
+    const from = shown.findIndex(({ id }) => id === row.id) * asked.length, endsFrom = from + (far ? 2 : 1), rulesFrom = endsFrom + ends.length, targetsFrom = rulesFrom + rules.length;
+    if (!alike[from]) { if (row.apart) onlySteps.add(row.id); row.apart = false; row.notable = row.notable.map(() => false); }
+    if (far && !alike[from + 1]) row.sameFar = true;
+    row.ends = { ...row.ends, apart: row.ends.apart.map((apart, place) => apart && alike[endsFrom + place] === 1) };
+    row.rules = row.rules.map((own, place) => ({ ...own, apart: own.apart && alike[rulesFrom + place] === 1 }));
+    row.targets = row.targets.map((own, place) => alike[targetsFrom + place] ? own : { ...own, alike: true });
+  }
   // One slow group makes all the others shorter "than the other cases": the one that explains most is told first, and
   // the next beside what is left without it.
   const standOut: string[] = [];
@@ -284,7 +305,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     if (!(yield* spanHoldsSlices(change.mean[1] - change.mean[0], table, (index) => side[index], held.end, measure, only ? (_index, _table, cut) => !cut : undefined, still ? (index) => still[index] === RUNNING : undefined))) change = null;
   }
   const turned = change ? shown.findIndex((group) => group.id === rows[change.row].id) : -1;
-  const waiting = new Set([...shown.keys()].filter((group) => !unfinished[group]));
+  const waiting = new Set([...shown.keys()].filter((group) => !unfinished[group] && (!alike || alike[group * asked.length] === 1)));
   // Round LM-C193: groups that share cases (tags) are looked at among the cases in none of those told before: "software takes
   // 20 hours less" was only that few of its cases hold "laptop", the tag that takes longer.
   const told: CaseGroup[] = [];
@@ -307,7 +328,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     for (const group of waiting) {
       const own: { timed: ArrayLike<number>; sums: ArrayLike<number>; squares: ArrayLike<number> } = beside ?? { timed, sums, squares };
       const mine = own.timed[group], sum = own.sums[group], others = left.cases - mine;
-      if (!meansDiffer(sum, own.squares[group], mine, left.sum - sum, left.squares - own.squares[group], others, errors)) continue;
+      if (!averagesApart(sum, own.squares[group], mine, left.sum - sum, left.squares - own.squares[group], others, errors)) continue;
       const gap = sum / mine - (left.sum - sum) / others, weight = Math.abs(gap) < leastGap(table) ? 0 : gap * gap * mine * others / left.cases;
       // Told is how it compares with all other cases, so that has to go the same way.
       if (beside && !(rows.find((row) => row.id === shown[group].id)!.gap * gap > 0)) continue;
@@ -323,14 +344,12 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     else if (!overlap) left = { cases: left.cases - timed[best], sum: left.sum - sums[best], squares: left.squares - squares[best] };
   }
   const { median, mean, p90 } = figures[every];
-  // Round LM-C165: phones "take 6.7 hours less" where only more of them leave off before the long waits.
-  const far = held.byEnd || !every ? null : yield* howFarSlices(table, still, every + 1, (index, into) => { for (let group = 0; group < every; group++) if (shown[group].holds(index)) into(group); into(every); }, measure);
   // Round LM-C166: of periods too; those of their cases that still run make a period read short, as they do elsewhere.
-  const got = (index: number) => still![index] === 0 || inOrder && still![index] === RUNNING;
-  const ended = far ? yield* groupOverviewSlices(table, shown.map((group) => ({ ...group, holds: (index: number) => got(index) && group.holds(index) })), measure, inOrder, { byEnd: true, only: got, ...(held.end === undefined ? {} : { end: held.end }), ...(inOrder ? { running: still, later: held.later } : {}) }) : null;
+  const ended = far ? yield* groupOverviewSlices(table, shown.map((group) => ({ ...group, holds: (index: number) => got(index) && group.holds(index) })), measure, inOrder, { byEnd: true, only: got, ...(held.traces ? { traces: held.traces } : {}), ...(held.end === undefined ? {} : { end: held.end }), ...(inOrder ? { running: still, later: held.later } : {}) }) : null;
   if (far) for (const row of rows) {
     const group = shown.findIndex(({ id }) => id === row.id), all = far.groups[every], own = far.groups[group], less = (a: readonly number[], b: readonly number[]) => a.map((count, step) => count - b[step]), others = { of: less(all.of, own.of), came: less(all.came, own.came), past: less(all.past, own.past), left: less(all.left, own.left), took: [] };
-    row.far = { ...own, others, apart: farApart(own, others, sharesApart, every) };
+    const apart = farApart(own, others, sharesApart, every), none = (list: readonly boolean[]) => list.map(() => false);
+    row.far = { ...own, others, apart: row.sameFar ? { came: none(apart.came), left: none(apart.left) } : apart };
   }
   // A case left at the second step was not quick: beside each other stand the times of those that get to an end.
   if (ended) for (const row of rows) {
@@ -342,7 +361,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   if (!inOrder) rows.sort((a, b) => (Number.isNaN(b.mean) ? -1 : b.mean) - (Number.isNaN(a.mean) ? -1 : a.mean));
   return {
     ...(far ? { far: { steps: far.steps, all: far.groups[every], ended } } : {}),
-    names: table.names, rows, all: { cases: size, ...(ended ? { median: ended.all.median, mean: ended.all.mean, p90: ended.all.p90 } : { median, mean, p90 }), running: running[every], targets: kept[every], rules: ruled[every], ends: endCounts(every), ...(amount ? { amount: amountFigures(amount.values) } : {}) }, ends, ...(amount ? { amount: amount.label } : {}), targets: targets.map((result) => result.target), rules: rules.map((result) => result.rule), inOrder, change: ended ? ended.change && { ...ended.change, row: since! } : change, more: groups.length - shown.length, overlap, standOut: ended ? ended.standOut : standOut, started: table.starts !== null,
+    names: table.names, rows, all: { cases: size, ...(ended ? { median: ended.all.median, mean: ended.all.mean, p90: ended.all.p90 } : { median, mean, p90 }), running: running[every], targets: kept[every], rules: ruled[every], ends: endCounts(every), ...(amount ? { amount: amountFigures(amount.values) } : {}) }, ends, ...(amount ? { amount: amount.label } : {}), targets: targets.map((result) => result.target), rules: rules.map((result) => result.rule), inOrder, change: ended ? ended.change && { ...ended.change, row: since! } : change, more: groups.length - shown.length, overlap, ...((ended ? ended.asManySteps : rows.some(({ id, gap }) => onlySteps.has(id) && gap > 0)) ? { asManySteps: true as const } : {}), standOut: ended ? ended.standOut : standOut, started: table.starts !== null,
     times: ended ? ended.times : added.map((entry) => ({ from: entry.from, to: entry.to, perCase: entry.sum[every] / timed[every], ...(entry.part ? { piece: true as const } : {}) })),
     waits: ended ? ended.waits : waits.map((entry) => ({ from: entry.from, to: entry.to, perCase: entry.sum[every] / timed[every] })),
   };
@@ -478,7 +497,9 @@ export function overviewSentences(overview: GroupOverview, duration: (seconds: n
     line.push(".");
     out.push(line);
   }
-  if (!out.length) out.push(["No group's cases take longer or shorter than the others on average, beyond what chance would have."]);
+  const more = "Cases with many steps come to more of the groups, so the groups’ averages are above that of all cases.";
+  if (!out.length) out.push([overview.asManySteps ? `No group’s cases take longer or shorter than others that go through as many steps. ${more}` : "No group's cases take longer or shorter than the others on average, beyond what chance would have."]);
+  else if (overview.asManySteps) out.push([more]);
   targets.forEach((target, place) => out.push(...targetSentences(overview.all.targets[place], target, place, rows, change)));
   out.push(...ruleSentences(overview), ...endSentences(overview, far ? new Set(far.steps) : undefined));
   return out;
@@ -504,8 +525,8 @@ const FAR_TOLD = 3;
 function farSentences({ rows, names, overlap, far: whole }: GroupOverview, steps: readonly number[]): ComparisonText[][] {
   const end = steps.length - 1, less = (a: readonly number[], b: readonly number[]) => a.map((count, step) => count - b[step]), without = (a: FarCounts, b: FarCounts): FarCounts => ({ of: less(a.of, b.of), came: less(a.came, b.came), past: less(a.past, b.past), left: less(a.left, b.left), took: [] });
   // Where phones leave off, desktops and tablets get further "than the others": the group that explains most is told first, the next beside those left.
-  const lines: { name: GroupName; far: NonNullable<OverviewRow["far"]>; at: number | undefined }[] = [], waiting = new Set(rows.filter(({ far }) => far));
-  for (let rest = whole!.all; lines.length < FAR_TOLD && waiting.size > 1;) {
+  const lines: { name: GroupName; far: NonNullable<OverviewRow["far"]>; at: number | undefined }[] = [], waiting = new Set(rows.filter(({ far, sameFar }) => far && !sameFar));
+  for (let rest = whole!.all; lines.length < FAR_TOLD && waiting.size > (rows.some(({ sameFar }) => sameFar) ? 0 : 1);) {
     const [best] = [...waiting].flatMap((row) => {
       const far = row.far!, others = without(rest, far), apart = farApart(far, others, sharesApart, rows.length), [at] = farGaps(far, others, apart), of = Math.min(far.of[end], others.of[end]);
       if (of <= 0 || !apart.came[end] && at === undefined) return [];
@@ -517,7 +538,7 @@ function farSentences({ rows, names, overlap, far: whole }: GroupOverview, steps
     waiting.delete(best.row);
     if (!overlap) rest = without(rest, best.far);
   }
-  if (!lines.length) return [[`The cases of each group get to “${names[steps[end]]}” about as often as the others.`]];
+  if (!lines.length) return [[`The cases of each group get to “${names[steps[end]]}” about as often as ${rows.some(({ sameFar }) => sameFar) ? "others that go through as many steps" : "the others"}.`]];
   return lines.map(({ name, far, at }) => [{ b: name.short }, `: ${shareText(far.came[end], far.of[end])} of its cases get to “${names[steps[end]]}”, ${shareText(far.others.came[end], far.others.of[end])} of the others.`,
     ...(at === undefined ? [] : [" ", { b: shareText(far.left[at], far.past[at]) }, ` of those that come to “${names[steps[at]]}” leave off there, ${shareText(far.others.left[at], far.others.past[at])} of the others.`])]);
 }
@@ -569,7 +590,7 @@ function targetSentences(all: TargetCount, target: CaseTarget, place: number, ro
   }
   const shared = rows.filter((row) => !row.unfinished).map((row) => {
     const own = row.targets[place], of = own.met + own.missed, metOthers = all.met - own.met, others = all.met + all.missed - of;
-    return { row, met: own.met, of, metOthers, others, gap: of && others ? own.met / of - metOthers / others : 0, apart: of > 0 && others > 0 && sharesApart(own.met, of, metOthers, others) };
+    return { row, met: own.met, of, metOthers, others, gap: of && others ? own.met / of - metOthers / others : 0, apart: !own.alike && of > 0 && others > 0 && sharesApart(own.met, of, metOthers, others) };
   }).filter((item) => item.apart).sort((a, b) => a.gap - b.gap);
   const told = shared.length > 2 ? [shared[0], shared[shared.length - 1]] : shared;
   return [line, ...told.map((item): ComparisonText[] => [{ b: item.row.name.short }, ` keeps it ${item.gap < 0 ? "less" : "more"} often: `, { b: shareText(item.met, item.of) }, ` of its cases, ${shareText(item.metOthers, item.others)} of the others.`])];

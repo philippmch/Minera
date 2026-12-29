@@ -119,6 +119,6 @@ export function joinedGroup(...ranges: readonly CaseGroup[]): CaseGroup {
     // "16.18 – 266.32" and "266.39 – 487.94": from the one's first number to the other's last.
     const label = joinedBandLabel(low.name.short, high.name.short, high.band!.below);
     return { id: `${low.id}|${high.id}`, name: { ...low.name, short: label, words: low.name.words.replace(bandWords(low.name.short), bandWords(label)) }, band: { min: low.band!.min, max: high.band!.max, from: low.band!.from, below: high.band!.below },
-      holds: (index) => low.holds(index) || high.holds(index), ...(low.cases !== undefined && high.cases !== undefined ? { cases: low.cases + high.cases } : {}) };
+      holds: (index) => low.holds(index) || high.holds(index), ...(low.inEvent && high.inEvent ? { inEvent: (index: number, event: number) => low.inEvent!(index, event) || high.inEvent!(index, event) } : {}), ...(low.cases !== undefined && high.cases !== undefined ? { cases: low.cases + high.cases } : {}) };
   });
 }

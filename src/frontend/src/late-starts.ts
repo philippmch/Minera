@@ -1,0 +1,123 @@
+// Round QD: the cases that started so late that only the quick ones of them are over, when the cases started before a day are set beside those since.
+//
+// Whoever compared the cases since July with those before read "cases started from 24 Jun 2024 on typically take 12.7 days, the other
+// cases 21.1 days" of a process in which nothing had changed: of the cases of the last weeks the slow ones are not over yet, or, in a list
+// of closed cases, not in it. The file was made at some moment, and each case had the time up to then only. So those that started later than
+// nearly all cases need are left out on both sides, and that is said beside the figures. Where too few would be left ("since last week") the
+// two are held to the same time instead: how many were over within the days that half of the later ones have had.
+
+import { RUNNING } from "./case-target";
+import { begunBeforeSlices } from "./begun-before";
+import { dayWords } from "./case-groups";
+import type { CaseSides, Comparison, Pair } from "./compare";
+import { flatSpan, type FlatCases } from "./flat-cases";
+import { clockDay, type LogClock } from "./log-clock";
+import { inOrder } from "./sorted";
+import { inChunks, type Slices } from "./slices";
+
+/** Nearly all cases: this share of those that had the time. */
+const NEARLY_ALL = 0.98;
+/** Cases that must have had it for that to be known, and cases that must be left on either side. */
+const KNOWN_BY = 30, LEFT = 30;
+/** The share of its cases a side must keep: the first weeks after a change say little of the months since. */
+const KEPT = 0.4;
+/** Below this share of either side they change nothing. */
+const FEW = 0.01;
+
+/** A list of closed cases has less than this part of the running ones to be expected of those that started late. */
+const STILL_RUN = 0.25;
+/** The steps that close a case must do so for this share of those that are over. */
+const CLOSED_BY = 0.5;
+
+/** Of the cases of each side that have had this long (seconds), how many had come to the step that closes them within it; `step` null for several such steps. */
+export interface WithinTime { seconds: number; over: Pair<number>; of: Pair<number>; step: number | null; }
+
+export interface LateStarts {
+  sides: CaseSides;
+  /** How many are left out, and since when (ms), null for none. */
+  left: { cases: number; from: number; closed: boolean } | null;
+  /** Where too few would be left; `within` null in a list of closed cases, which has none that are not. */
+  tooSoon: { within: WithinTime | null } | null;
+}
+
+export interface StartSides { sides: CaseSides; /** What a reader is to know of the cases left out, null for none. */ note: string | null; /** Where one side had too little time, or lacks what came before: see `tooSoonToTell`. */ soon?: NonNullable<Comparison["soon"]>; }
+
+/** The cases started before a day and those since, without those that cannot be held against each other: the ones begun before the log does (begun-before.ts), and those that started too late. */
+export function* startSidesSlices(table: FlatCases, sides: CaseSides, names: Pair<string>, running: Uint8Array | null, end: number | null, clock: LogClock): Slices<StartSides> {
+  const begun = yield* begunBeforeSlices(table, sides, names);
+  if (begun.why) return { sides, note: null, soon: { within: null, why: begun.why } };
+  const { sides: own, left, tooSoon } = yield* lateStartSlices(table, begun.sides, running, end), notes = begun.note ? [begun.note] : [];
+  if (left) {
+    const one = left.cases === 1;
+    notes.push(`${left.cases.toLocaleString("en-US")} ${one ? "case" : "cases"} started since ${dayWords(clockDay(clock, left.from))} ${one ? "is" : "are"} left out here: ${left.closed ? "of the cases from then the log has only the quick ones, which are over already." : "of the cases from then only the quick ones are over yet."}`);
+  }
+  return { sides: own, note: notes.length ? notes.join(" ") : null, ...(tooSoon ? { soon: tooSoon } : {}) };
+}
+
+/** `running`: the cases that probably still run; `end`: when the log was made (ms). */
+export function* lateStartSlices(table: FlatCases, sides: CaseSides, running: Uint8Array | null, end: number | null = null): Slices<LateStarts> {
+  const { ids, names, offsets, steps, ends, starts } = table, size = ids.length, until = end ?? flatSpan(table)?.[1] ?? NaN, nothing: LateStarts = { sides, left: null, tooSoon: null };
+  if (Number.isNaN(until)) return nothing;
+  const had = new Float64Array(size).fill(NaN), took = new Float64Array(size).fill(NaN);
+  // The last step of each case, how many ended with it, and how many are waiting there: whoever stops at one of those is only known to be over later on.
+  const closing = new Int32Array(size).fill(-1), ended = new Int32Array(names.length), waiting = new Int32Array(names.length);
+  let timed = 0;
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+    let first = Infinity, last = -Infinity;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+      const began = starts && starts[at] <= ends[at] ? starts[at] : ends[at];
+      if (began < first) first = began;
+      if (ends[at] > last) last = ends[at];
+    }
+    if (!(first <= last)) continue;
+    timed++; had[index] = Math.max(0, until - first); closing[index] = steps[offsets[index + 1] - 1];
+    if (running?.[index] === RUNNING) waiting[closing[index]]++; else { took[index] = last - first; ended[closing[index]]++; }
+  } });
+  if (timed < KNOWN_BY) return nothing;
+  yield;
+  // The shortest time that nearly all cases that had it were over within: as it grows, cases come in by how long they took and go by how long they had.
+  const allHad = inOrder(had.filter((value) => !Number.isNaN(value))), overHad = inOrder(had.filter((_, index) => !Number.isNaN(took[index]))), allTook = inOrder(took.filter((value) => !Number.isNaN(value)));
+  yield;
+  let need = Infinity;
+  for (let place = 0, gone = 0, overGone = 0; place < allTook.length; place++) {
+    const time = allTook[place];
+    if (place + 1 < allTook.length && allTook[place + 1] === time) continue;
+    while (gone < allHad.length && allHad[gone] < time) gone++;
+    while (overGone < overHad.length && overHad[overGone] < time) overGone++;
+    const those = allHad.length - gone;
+    if (those < KNOWN_BY) break;
+    if (place + 1 - overGone >= NEARLY_ALL * those) { need = time; break; }
+  }
+  const all = [0, 0], late = [0, 0];
+  let due = 0, still = 0;
+  yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) {
+    if (Number.isNaN(had[index])) continue;
+    const own = had[index] < need;
+    if (own) { due += 1 - placeIn(allTook, had[index]) / allTook.length; if (running?.[index] === RUNNING) still++; }
+    if (sides[index]) { all[sides[index] - 1]++; if (own) late[sides[index] - 1]++; }
+  } });
+  if (late.every((cases, side) => cases < FEW * all[side])) return nothing;
+  const closed = still < STILL_RUN * due;
+  if (late.every((cases, side) => all[side] - cases >= Math.max(LEFT, KEPT * all[side]))) {
+    const own = sides.slice();
+    let from = Infinity;
+    for (let index = 0; index < size; index++) if (own[index] && had[index] < need) { own[index] = 0; if (until - had[index] < from) from = until - had[index]; }
+    return { sides: own, left: { cases: late[0] + late[1], from, closed }, tooSoon: null };
+  }
+  yield;
+  const closes = names.map((_, step) => ended[step] > 0 && !waiting[step]), by = closes.flatMap((own, step) => own ? [step] : []);
+  if (closed || by.reduce((sum, step) => sum + ended[step], 0) < CLOSED_BY * allTook.length) return { sides, left: null, tooSoon: { within: null } };
+  // The time that half of all cases take, as there a difference shows most; or that half of the cases have had on the side that had less of it.
+  const middle = ([1, 2] as const).map((side) => { const own = inOrder(had.filter((value, index) => sides[index] === side && !Number.isNaN(value))); return own.length ? own[own.length >> 1] : 0; }), time = Math.min(...middle, allTook[allTook.length >> 1]);
+  const over = [0, 0], of = [0, 0];
+  for (let index = 0; index < size; index++) if (sides[index] && had[index] >= time) { of[sides[index] - 1]++; if (closes[closing[index]] && took[index] <= time) over[sides[index] - 1]++; }
+  const most = by.reduce((best, step) => ended[step] > ended[best] ? step : best, by[0]), closings = by.reduce((sum, step) => sum + ended[step], 0);
+  return { sides, left: null, tooSoon: { within: { seconds: time / 1000, over: [over[0], over[1]], of: [of[0], of[1]], step: ended[most] >= NEARLY_ALL * closings ? most : null } } };
+}
+
+/** How many of the numbers in order are `value` or less. */
+function placeIn(sorted: ArrayLike<number>, value: number): number {
+  let low = 0, high = sorted.length;
+  while (low < high) { const middle = low + high >> 1; if (sorted[middle] <= value) low = middle + 1; else high = middle; }
+  return low;
+}

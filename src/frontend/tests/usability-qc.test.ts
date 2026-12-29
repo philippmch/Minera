@@ -71,7 +71,7 @@ const orders = (seed: number, keep: Kept, { until = 365, wait = 9 } = {}) => {
 };
 const sidesAt = (traces: Trace[], day: number) => Uint8Array.from(traces, ({ events }) => Date.parse(events[0].timestamp!) < B + day * DAY ? 1 : 2);
 const names = ["cases that started before 1 Jul", "cases that started since"] as const;
-const begun = (traces: Trace[], day: number) => { const { table } = flatOf(traces), sides = sidesAt(traces, day); return { ...wholly(begunBeforeSlices(table, sides as never, names as never)) } as unknown as { sides: Uint8Array; note: string | null }; };
+const begun = (traces: Trace[], day: number) => { const { table } = flatOf(traces), sides = sidesAt(traces, day); return { ...wholly(begunBeforeSlices(table, sides as never, names as never)) } as unknown as { sides: Uint8Array; note: string | null; why?: string }; };
 
 describe("round QC: cases started before a day and since, of the export of a period", () => {
   it("leaves out those whose first steps are missing and says so", () => {
@@ -86,8 +86,10 @@ describe("round QC: cases started before a day and since, of the export of a per
     expect(sides.filter((side) => side === 0).length).toBeGreaterThan(200);
   });
   it("keeps them where few others are left, and says how they read", () => {
-    const traces = orders(3, "window"), { sides, note } = begun(traces, 122);
-    expect(note).toBe("Many cases that started before 1 Jul were already under way when the log begins: it lacks their first steps, so they read shorter than they were.");
+    const traces = orders(3, "window"), { sides, note, why } = begun(traces, 122);
+    // Round QD: in place of figures that do not compare, not below them.
+    expect(note).toBeNull();
+    expect(why).toBe("many cases that started before 1 Jul were already under way when the log begins, and it lacks their first steps");
     expect([...sides]).toEqual([...sidesAt(traces, 122)]);
   });
   it("leaves a log alone that begins with its process", () => {

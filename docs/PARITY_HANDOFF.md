@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–QC (2026-11-05 to 2026-12-29, cloud container)
+## Review-fix loop, rounds T–QD (2026-11-05 to 2026-12-29, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,41 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round QD, the hundred-fifty-fourth usability round: Compare no longer tells differences that only the end of the log or the number of steps makes
+(big logs/speed/memory line, on LM-C299). Frontend only.
+
+Every view was first walked through in Chrome with 260,000 orders and 1.4 million events: nothing took longer than 4 s, no error. What was wrong was what Compare said. It was asked about the groups of QB's made logs in which nothing is related to anything (`gen_null.py`, 33 logs), so each sentence that tells a difference is wrong but for a few by weekday, where the offices are closed at weekends.
+
+| Made logs in which nothing is related to anything | before | now |
+|---|---|---|
+| One group beside the others: false sentences by a machine or a person | about 1,220 | 15 or fewer |
+| by when the cases started | 174 | 2 |
+| by any column, weekday, hour or part of the month | about 120 | about 40 |
+| Groups side by side by a value of single steps, 436 tables: false sentences | 290 | 2 |
+| Cells marked in those tables | 7,629 | 3,844 |
+
+What changed:
+- **Machines, people, whatever stands with each step** (as-many-steps.ts, alike-groups.ts). A case of twelve steps comes to more machines than one of four, so the cases of every machine took longer, did more steps twice and ended otherwise "than the other cases". It is now asked how likely each case was to come to the value by the steps it goes through, and what is not there between cases alike in that is told as no finding: "Cases with Machine “M06” typically take 7.7 days, the other cases 7 days, but so do cases of as many steps: they have 6.6 steps, the other cases 5.9, and the more a case has, the likelier it is to be among them." Side by side: "No group’s cases take longer or shorter than others that go through as many steps", and why all averages are above the one of all cases.
+- **Before and since a day** (late-starts.ts). "6.9 days shorter" was told where the slow ones of the late cases were only not over yet. Cases started too late for nearly all like them to be over are left out on both sides, with a note that says how many and why, as with those begun before the log. Where too few would be left, both sides are held to the same time instead: "Within 12.1 days of their start 43% of the cases started from 1 Jul 2024 on had come to “Goods delivered”, 30% of the other cases."
+- **A few cases that happen to be quick** lie close to each other, and were told by how little they differ. Below 200 cases the spread of both groups together counts (`averagesApart`), in Compare and side by side.
+- **"They go through the same steps about as often, but not in the same order"** was told where only more of one group came to the end. Now the order itself has to differ.
+
+Checked: planted causes, 12 made logs each, are told but for weak ones: a change of all waits to 0.6 since a day in 12 of 12, rework by a machine in 12 of 12, a region whose cases take 1.5 times as long in 10 (11 before), a machine after which waits are 2.2 times as long in 7 of 12 by itself (11 before) and 8 side by side (10 before). The unplanted machine beside it was told as well before (45 false lines), and is not now. Compare takes as long as before: 0.3 s on 1.4 million events. The whole frontend test run, on LM-C298, had one real failure of 16,175 (a row's own mark had been held to the new bar as well), fixed; after that and the last wording the test files near the change, and again on LM-C299. No C++ changed.
+
+Lessons:
+- A group told apart by something that stands with single steps is a group of long cases. Whatever is asked of it needs cases alike in their steps beside it.
+- Both ways of asking the same thing have to be fixed: Compare was right about a machine while the table it opens with still named it.
+- Look at the sentence that takes the place of a removed one: "about as often as the other cases: 89% and 77%" was no better than what it replaced.
+
+Ideas for QE, biggest first:
+- The cells marked under "Where the time goes" are still held to the old bar in small groups (customers of a few cases); in made logs all 3,844 are luck.
+- A machine that makes waits twice as long is lost in 4 or 5 of 12 logs where cases touch many machines; asking for the time after its steps, rather than the whole case's, would find it.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
 
 Round QC, the hundred-fifty-third usability round: hours of the day are no longer blamed for what slow cases do, and comparisons and object-centric overviews say what the export of a period lacks
 (big logs/speed/memory line, on LM-C297). Frontend, and one question more to the server.

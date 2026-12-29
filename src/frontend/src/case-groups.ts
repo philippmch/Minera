@@ -16,7 +16,7 @@ import { saysDoneYet } from "./case-columns";
 import { cameLater, cameWithAStep } from "./given-late";
 import { clockDay, clockOffset, clockText, UTC_CLOCK, type LogClock } from "./log-clock";
 import { joinedGroup } from "./joined-parts";
-import { cellAt, leanLog } from "./lean-cases";
+import { cellAt, cellIn, doerIn, leanLog } from "./lean-cases";
 import { isMadeUp, MADE_UP_DAY, madeUpDay, madeUpWeek } from "./made-up-day";
 import { numberOfOne } from "./measures";
 import { namesPeriods } from "./period-values";
@@ -34,6 +34,8 @@ export interface CaseGroup {
   /** Its cases, when known without looking (shown in the list). */
   cases?: number;
   holds: (index: number) => boolean;
+  /** Round QD: of a value each step has one of its own of, whether the step at a place of the case has it: cases of many steps come to more of them (as-many-steps.ts). */
+  inEvent?: (index: number, event: number) => boolean;
   /** The step every one of its cases goes through (or repeats): no finding of the comparison. */
   given?: number;
   /** Round LM-C209: of an end the steps that are done in either order there, `given` the last (same-ends.ts). */
@@ -446,8 +448,9 @@ function groupResources(traces: readonly Trace[]): Grouping | null {
     for (const event of trace.events) if (event.resource) own.add(event.resource);
     for (const name of own) counts.set(name, (counts.get(name) ?? 0) + 1);
   }
+  const who = doerIn(traces);
   const groups = [...counts].filter(([, cases]) => cases < traces.length).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, LISTED)
-    .map(([name, cases]): CaseGroup => ({ id: name, cases, holds: (index) => traces[index].events.some((event) => event.resource === name),
+    .map(([name, cases]): CaseGroup => ({ id: name, cases, holds: (index) => traces[index].events.some((event) => event.resource === name), inEvent: (index, event) => who(index, event) === name,
       name: { short: name, words: `cases “${name}” worked on` } }));
   const placed = new Map(groups.map((group, place) => [group.id, place])), met = new Set<number>();
   return groups.length ? { id: "resource", label: "Who worked on them", column: false, groups, placesOf: rememberedPlaces(traces.length, (index, into) => {
@@ -512,6 +515,12 @@ function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Group
       name: { short: row.label, words: every && saysNothing(row.value) ? `cases without ${key}` : `cases with ${key} ${row.band ? bandWords(row.label) : row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}` } };
   });
   const without = traces.length - entry.cases;
+  const single = level === "event" && !entry.perCase;
+  if (single) groups.forEach((group, place) => { group.inEvent = (index, event) => {
+    if (!coded) return read(cellIn(traces[index], event, key)).includes(place);
+    const code = coded.codes[coded.starts[index] + event];
+    return code > 0 && (placesBy[code] ??= read(coded.texts[code - 1])).includes(place);
+  }; });
   if (groups.length && without > 0) groups.push({ id: NO_VALUE_GROUP, cases: without, name: { short: `No ${key}`, words: `cases without ${key}` },
     holds: (index) => of(index).includes(rows.length) });
   const tests = rows.map(rowTest), none = groups.length > rows.length ? rows.length : -1, known = new Map<string, readonly number[]>(), met = new Int32Array(groups.length).fill(-1);

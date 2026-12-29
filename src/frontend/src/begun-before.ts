@@ -21,7 +21,11 @@ export interface BegunBefore {
   sides: CaseSides;
   /** What a reader is to know of them, null where there are none. */
   note: string | null;
+  /** Round QD: too few would be left, and this is why how long cases take does not compare. */
+  why?: string;
 }
+
+const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
 
 /** `names`: how the two sides are called ("cases that started before 1 Jul"). */
 export function* begunBeforeSlices(table: FlatCases, sides: CaseSides, names: Pair<string>): Slices<BegunBefore> {
@@ -37,7 +41,7 @@ export function* begunBeforeSlices(table: FlatCases, sides: CaseSides, names: Pa
     : `${counted} that began before the log's own time ${one ? "is" : "are"} left out here: of the cases from then it has only those that were still open, the slow ones.` };
   // Of the side they are the larger part of.
   const most = names[gone[0] * (gone[1] + left[1]) >= gone[1] * (gone[0] + left[0]) ? 0 : 1], manyOf = `Many ${most.startsWith("the ") ? "of " : ""}${most}`;
-  return { sides, note: underWay
-    ? `${manyOf} were already under way when the log begins: it lacks their first steps, so they read shorter than they were.`
-    : `${manyOf} began before the log's own time: it has only those that were still open then, so they read longer than cases were.` };
+  return { sides, note: null, why: underWay
+    ? `${lowerFirst(manyOf)} were already under way when the log begins, and it lacks their first steps`
+    : `${lowerFirst(manyOf)} began before the log's own time, which has only the slow ones of those` };
 }

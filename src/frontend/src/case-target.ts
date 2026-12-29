@@ -247,7 +247,7 @@ export function targetCasesWords({ span, by, due, words }: CaseTarget, met: bool
 }
 
 /** Cases that kept the target and that missed it; the others are still running, or have no time. */
-export interface TargetCount { met: number; missed: number; /** Round LM-C166: only cases that get to the end are counted, as many leave off on the way. */ ended?: true; }
+export interface TargetCount { met: number; missed: number; /** Round LM-C166: only cases that get to the end are counted, as many leave off on the way. */ ended?: true; /** Round QD: and cases as likely to be in the group keep it as often. */ alike?: true; }
 
 /** What became of a case: it kept the target, missed it, is still running within it, or the target is not for it. */
 export const RUNNING = 1, STOPPED = 2;

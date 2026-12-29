@@ -21,6 +21,7 @@ import { endBehind } from "./ended-otherwise";
 import { NO_VALUE } from "./case-columns";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import type { FlatCases } from "./flat-cases";
+import type { WithinTime } from "./late-starts";
 import { leastGap, leastGapBeside } from "./least-gap";
 import type { MissingValues } from "./missing-values";
 import { nextStepSlices, toldNext, type NextShare } from "./next-steps";
@@ -87,6 +88,8 @@ export interface TimeShare {
   perCase: Pair<number>;
   /** The averages differ beyond chance (three standard errors, more among many times). */
   notable: boolean;
+  /** Round QD: so do the typical ones: as many of the one group's times lie above the middle of all as chance would not have it. */
+  typicalApart?: true;
   /** Round LM-C205: only as the cases of one group have more to do: the column that says how much ("systems"), and whether the first group has more. Among cases with as much the two take about as long. */
   bySize?: { of: string; more: boolean };
 }
@@ -97,6 +100,8 @@ export interface KindShare { id: string; label: string; value: string; cases: Pa
   /** Round LM-C163: the cases without a value in the column; `value` says so. */ none?: true; }
 /** How a value that is missing is listed among the values of its column. */
 export const NONE_GIVEN = "(no value)";
+/** Steps of an average case, in words. */
+const eachCase = (steps: number): string => (Math.round(steps * 10) / 10).toLocaleString("en-US");
 const kindWords = ({ label, value, none }: KindShare) => none ? `no ${label}` : `${label} “${value}”`;
 
 export interface RuleShare { rule: CaseRule; kept: Pair<TargetCount>; notable: boolean; }
@@ -140,9 +145,13 @@ export interface Comparison {
   amount?: { label: string; groups: Pair<AmountFigures>; apart: boolean };
   /** Round LM-C237: how long the cases of each are in the phases of the process, where some are set. */
   phases?: readonly PhaseBeside[];
+  /** Round QD: the durations are only apart as cases of more steps are likelier to come to what the first group is told by (as-many-steps.ts); "partly": among cases of as many they still are, but no more than chance would have them. */
+  asManySteps?: "wholly" | "partly";
+  /** Round QD: the cases of one group started so late that only the quick ones are over (late-starts.ts): how many were over within the time they had, null in a list of closed cases. */
+  soon?: { within: WithinTime | null; /** In place of "of those that started late the log has only the quick ones". */ why?: string };
 }
 
-export interface ComparedFar extends HowFar { apart: FarApart; typical: Pair<number>; durationsApart: boolean; }
+export interface ComparedFar extends HowFar { apart: FarApart; typical: Pair<number>; durationsApart: boolean; /** Round QD: more or fewer of the one get to the end, as do others that go through as many steps. */ asManySteps?: true; }
 /** Two groups told apart by one of these are picked by how far their cases get or how long they take. */
 const PICKED_FAR = new Set(["end", "step", "duration"]);
 function* farSlices(table: FlatCases, sides: CaseSides, running: Uint8Array | null, measure: SpanMeasure): Slices<ComparedFar | null> {
@@ -151,7 +160,7 @@ function* farSlices(table: FlatCases, sides: CaseSides, running: Uint8Array | nu
   const [one, two] = far.groups, took = [ascending(one.took), ascending(two.took)] as const;
   if (took.some((own) => own.length < FEWEST) || !one.left.some(Boolean) && !two.left.some(Boolean)) return null;
   const together = new Float64Array([...took[0], ...took[1]]); inOrder(together);
-  return { ...far, apart: farApart(one, two, sharesApart), typical: [middleOf(took[0]), middleOf(took[1])], durationsApart: compareMedians(together, took[0], leastGap(table), false) !== null && apart(together, took[0]) };
+  return { ...far, apart: farApart(one, two, sharesApart), typical: [middleOf(took[0]), middleOf(took[1])], durationsApart: compareMedians(together, took[0], leastGap(table), false) !== null && apart(together, took[0], QUESTIONS) };
 }
 
 const middle = (values: ArrayLike<number>) => {
@@ -193,10 +202,20 @@ export const endedEarly = (running: Pair<number>, cases: Pair<number>): boolean 
  * Round LM-C159: whether half of the one group still runs, and fewer of the other: what their cases have taken so far does not
  * compare. The 219 that wait for a survey "finished within 16 hours", and the wait none of them is through with was "13 days less".
  */
-export const mostlyOpen = ({ ends: { running }, groups: [a, b] }: Pick<Comparison, "ends" | "groups">): boolean => endedEarly(running, [a.cases, b.cases]) && Math.max(running[0] / a.cases, running[1] / b.cases) >= MOST_OPEN;
+export const mostlyOpen = ({ ends: { running }, groups: [a, b], soon }: Pick<Comparison, "ends" | "groups" | "soon">): boolean => soon !== undefined || endedEarly(running, [a.cases, b.cases]) && Math.max(running[0] / a.cases, running[1] / b.cases) >= MOST_OPEN;
+
+/**
+ * Round QD: two groups one of which had too little time: what its cases take, go through and end with so far is that of the quick ones, and no
+ * finding. What kind of cases they are is.
+ */
+export const tooSoonToTell = (compared: Comparison, soon: NonNullable<Comparison["soon"]>): Comparison => ({
+  ...compared, soon, far: null, durationsApart: false, meansApart: false, ends: { ...compared.ends, early: true, behind: undefined, steps: compared.ends.steps.map((step) => ({ ...step, notable: false })) },
+  steps: compared.steps.map((step) => ({ ...step, notable: false, notableAgain: false })), times: compared.times.map((time) => ({ ...time, notable: false })), next: compared.next.map((way) => ({ ...way, notable: false })),
+  ...(compared.phases ? { phases: compared.phases.map((phase) => ({ ...phase, notable: false, notableAgain: false })) } : {}),
+});
 
 /** How long the cases of each take, a row a figure: of those that mostly still run, how long they have taken so far. */
-export function durationFigures(compared: Pick<Comparison, "ends" | "groups" | "far" | "names">, shown: (seconds: number) => string): [string, string, string][] {
+export function durationFigures(compared: Pick<Comparison, "ends" | "groups" | "far" | "names" | "soon">, shown: (seconds: number) => string): [string, string, string][] {
   const [a, b] = compared.groups, { far } = compared;
   // Round LM-C165: whoever leaves off at the second step was not quick.
   if (far && !mostlyOpen(compared)) { const end = far.steps.length - 1, [one, two] = far.groups.map(({ came, of }) => shareText(came[end], of[end])); return [[`Get to “${compared.names[far.steps[end]]}”`, one, two], ["Typical duration of those that get to the end", shown(far.typical[0]), shown(far.typical[1])]]; }
@@ -261,6 +280,20 @@ export function meansDiffer(sumA: number, squaresA: number, ofA: number, sumB: n
   const gap = Math.abs(meanA - meanB);
   return gap > 0 && gap >= errors * Math.sqrt(variance);
 }
+
+/** Round QD: Compare asks some ten such questions of any two groups (how long they take, where, what they go through, how they end), and what a value is held against stands alone on its page. */
+const QUESTIONS = 10;
+/**
+ * Round QD: the same, by how far the cases of both lie apart all in all: eight cases that happen to have been quick lie close to each other, and
+ * "on average they take 8.4 days shorter" was told of them by how little they differ. More than A_FEW_CASES tell their spread themselves.
+ */
+export function averagesApart(sumA: number, squaresA: number, ofA: number, sumB: number, squaresB: number, ofB: number, errors: number): boolean {
+  if (!meansDiffer(sumA, squaresA, ofA, sumB, squaresB, ofB, errors)) return false;
+  if (Math.min(ofA, ofB) >= A_FEW_CASES) return true;
+  const mean = (sumA + sumB) / (ofA + ofB), variance = Math.max(0, (squaresA + squaresB) / (ofA + ofB) - mean * mean);
+  return Math.abs(sumA / ofA - sumB / ofB) >= errors * Math.sqrt(variance * (1 / ofA + 1 / ofB));
+}
+const A_FEW_CASES = 200;
 
 /**
  * The times a case is made up of, in order: between each two steps (`from`, `to`), and of the steps themselves (`from`
@@ -503,7 +536,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   const between = (some: number, others: number) => some + others > 0 && some + others < cases[0] + cases[1];
   let looked = 0;
   for (let step = 0; step < count; step++) looked += Number(between(through[0][step], through[1][step])) + Number(between(again[0][step], again[1][step]));
-  const stepErrors = errorsAmong(looked), timeErrors = errorsAmong([...entries.values()].filter(({ values: [a, b] }) => a.length + b.length >= 2 * FEWEST).length);
+  const timesLooked = QUESTIONS * [...entries.values()].filter(({ values: [a, b] }) => a.length + b.length >= 2 * FEWEST).length, stepErrors = errorsAmong(looked), timeErrors = errorsAmong(timesLooked);
   // Round LM-C133: "over 99% go through “Paid”, 92% of the other cases" said no more than that some of the others still run: a case that may yet come to a step is none that goes without.
   const known = (step: number, side: 0 | 1) => cases[side] - still[side] + came[side][step];
   const shares: StepShare[] = names.map((_, step) => ({
@@ -517,10 +550,11 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   const times: TimeShare[] = [];
   for (const entry of entries.values()) {
     if (!entry.sum[0] && !entry.sum[1]) continue;
+    const notable = averagesApart(entry.sum[0], entry.squares[0], timed[0], entry.sum[1], entry.squares[1], timed[1], timeErrors), typicalApart = notable && timesApart(entry.values[0].all(), entry.values[1].all(), timesLooked);
     times.push({
       from: entry.from, to: entry.to, times: [entry.values[0].length, entry.values[1].length], median: [middle(entry.values[0].all()), middle(entry.values[1].all())],
       perCase: [entry.sum[0] / timed[0], entry.sum[1] / timed[1]],
-      notable: meansDiffer(entry.sum[0], entry.squares[0], timed[0], entry.sum[1], entry.squares[1], timed[1], timeErrors),
+      notable, ...(typicalApart ? { typicalApart } : {}),
     });
   }
   const gain = (time: TimeShare) => Math.abs(time.perCase[0] - time.perCase[1]);
@@ -543,11 +577,19 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   return {
     names, groups: [figures[0], figures[1]], kinds, hands, numbers, next, far, ends: byEnd(by) ? { ...ended, steps: [] } : ended,
     // Round LM-C129: as the Event log tells it of the cases through a step, which said "7.1 days, the others 8.2: shorter" of what was "no more apart than chance would have them" here.
-    durationsApart: compareMedians(together, sorted[0], leastGap(table), false) !== null && apart(together, sorted[0]),
-    meansApart: meansDiffer(total(sorted[0]), squares(sorted[0]), timed[0], total(sorted[1]), squares(sorted[1]), timed[1]),
+    durationsApart: compareMedians(together, sorted[0], leastGap(table), false) !== null && apart(together, sorted[0], QUESTIONS),
+    meansApart: averagesApart(total(sorted[0]), squares(sorted[0]), timed[0], total(sorted[1]), squares(sorted[1]), timed[1], errorsAmong(QUESTIONS)),
     steps: shares, times, overlapping, started: starts !== null, paths: common, targets: targets.map(({ target }, place) => ({ target, kept: kept[place] })), rules: ruled.map((item) => ({ ...item, notable: brokenApart(...item.kept, ruled.length) })),
     ...(amount && worth && worth[0].cases && worth[1].cases ? { amount: { label: amount.label, groups: [worth[0], worth[1]] as const, apart: worthApart(amount.values, sides) } } : {}),
   };
+}
+
+/** Whether two groups' times lie on different sides of the middle of all of them, beyond chance. */
+function timesApart(own: ArrayLike<number>, others: ArrayLike<number>, looked: number): boolean {
+  if (own.length < FEWEST || others.length < FEWEST) return false;
+  const all = new Float64Array(own.length + others.length);
+  all.set(own); all.set(others, own.length);
+  return apart(inOrder(all), own, looked);
 }
 
 /** Whether a typical case of the first group is worth notably more or less than one of the second. */
@@ -652,6 +694,29 @@ function pastSkipped({ steps, times, groups }: Comparison): readonly TimeShare[]
 }
 
 /**
+ * Round QD: "Within 9 days of their start 48% of the cases started from 1 Dec 2024 on had come to “Claim closed”, 47% of the other cases: no
+ * notable difference. The later ones have not had more time yet." of two groups one of which had too little of it.
+ */
+function soonLine({ within, why }: NonNullable<Comparison["soon"]>, names: readonly string[], group: Pair<GroupName>, share: (part: number, whole: number) => string, duration: (seconds: number) => string): ComparisonText[] {
+  if (!within || !(within.seconds > 0) || Math.min(...within.of) < FEWEST) return ["How long cases take ", { b: "does not compare" }, `: ${why ?? "of those that started late the log has only the quick ones, which are over already"}.`];
+  const { over, of, step } = within;
+  return [`Within ${duration(within.seconds)} of their start `, { b: share(over[0], of[0]) }, ` of the ${group[0].words} ${step === null ? "were over" : `had come to “${names[step]}”`}, ${share(over[1], of[1])} of ${group[1].words}${sharesApart(over[0], of[0], over[1], of[1], errorsAmong(QUESTIONS)) ? "" : ": no notable difference"}. The later ones have not had more time yet, so how long they take in the end does not compare.`];
+}
+
+/**
+ * Whether the two do the same steps in another order: of the common paths made of the same steps, one more often than the other group. Round QD: any
+ * path that more of the one took was told as that, also where the others only had not come to its last step.
+ */
+function otherOrder(paths: readonly PathShare[]): boolean {
+  const alike = new Map<string, PathShare[]>();
+  for (const path of paths) { const key = [...path.steps].sort((a, b) => a - b).join(" "), own = alike.get(key); if (own) own.push(path); else alike.set(key, [path]); }
+  return [...alike.values()].some((own) => {
+    const of = ([0, 1] as const).map((side) => own.reduce((sum, { cases }) => sum + cases[side], 0));
+    return own.length > 1 && own.some(({ cases }) => sharesApart(cases[0], of[0], cases[1], of[1]));
+  });
+}
+
+/**
  * What the two groups differ in, a sentence each: how long they take, where that comes from, what they do
  * that the others do not. `given` is the step the first group was picked by, `byDuration` that it was picked by
  * how long its cases take (neither is news then).
@@ -678,7 +743,15 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     const more = beyond.length > TOGETHER ? beyond.length - TOGETHER + 1 : 0, named = beyond.slice(0, more ? TOGETHER - 1 : TOGETHER).map(({ step }) => `“${names[step]}”`).join(", ");
     out.push([`${first} typically take `, { b: duration(a.median) }, ", as ", { b: "none of them comes to" }, ` ${more ? `${named} or ${more} more steps` : named.replace(/, (“[^“]*”)$/, " or $1")}; ${others} typically take ${duration(b.median)}, and ${share(beyond[0].cases[1], b.cases)} of them come to “${names[beyond[0].step]}”.`]);
   }
+  else if (compared.soon) out.push(soonLine(compared.soon, names, group, share, duration));
   else if (open) out.push([{ b: ends.running[0] === a.cases ? "All" : share(ends.running[0], a.cases) }, ` of ${group[0].words} probably still run, ${share(ends.running[1], b.cases)} of ${others}: how long they have taken so far does not compare.`]);
+  // Round QD: "cases with Machine “M08” typically take 7.8 days, the other cases 6.9 days", and so those with any machine.
+  else if (compared.asManySteps && duration(a.median) !== duration(b.median)) {
+    const more = a.steps > b.steps ? `they have ${eachCase(a.steps)} steps, ${others} ${eachCase(b.steps)}` : null;
+    out.push([`${first} typically take ${duration(a.median)}, ${others} ${duration(b.median)}, `, ...(compared.asManySteps === "wholly"
+      ? ["but ", { b: "so do cases of as many steps" }, `: ${more ? `${more}, and the more a case has, the likelier it is to be among them` : "which steps a case goes through decides whether it is among them"}.`]
+      : [`but ${more ? `${more}, and ` : ""}among cases that go through as many the two are `, { b: "no more apart than chance" }, " would have them."])]);
+  }
   else if (a.timed && b.timed && (a.max > 0 || b.max > 0)) {
     if (compared.durationsApart) out.push([`${first} typically take `, { b: duration(a.median) }, `, ${others} ${duration(b.median)}${behind ? `, ${why}` : ""}.`]);
     else if (duration(a.median) === duration(b.median)) out.push([`${first} and ${others} take equally long: typically ${duration(a.median)}.`]);
@@ -700,7 +773,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   // Of cases that end early, the waits they never come to made up all of it: where both wait, and how long.
   if (!open && byEnd) {
     if (!beyond.length && !far && compared.meansApart && !compared.durationsApart && Math.abs(gap) >= least) out.push(["On average they take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, "."]);
-    const waits = compared.times.filter((time) => time.notable && time.times[0] >= Math.max(FEWEST, OFTEN * a.cases) && time.times[1] >= FEWEST && Math.abs(time.median[0] - time.median[1]) >= A_LONGER * Math.min(...time.median)
+    const waits = compared.times.filter((time) => time.notable && time.typicalApart && time.times[0] >= Math.max(FEWEST, OFTEN * a.cases) && time.times[1] >= FEWEST && Math.abs(time.median[0] - time.median[1]) >= A_LONGER * Math.min(...time.median)
       && Math.sign(time.median[0] - time.median[1]) === Math.sign(time.perCase[0] - time.perCase[1]) && duration(time.median[0]) !== duration(time.median[1])).slice(0, 2);
     for (const time of waits) out.push(["They typically spend ", { b: `${duration(time.median[0])} ${timeWords(time, names)}` }, `, ${others}${time.times[1] < OFTEN * b.cases ? " that come to both" : ""} ${duration(time.median[1])}.`]);
   }
@@ -721,7 +794,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   }
   // Round LM-C114: cases that take as long all in all may still wait longer somewhere, made up for elsewhere: the one place where most of that is.
   else if (!open && !compared.durationsApart && a.timed && b.timed) {
-    const time = compared.times.find((time) => time.notable && Math.min(...time.times) >= FEWEST && Math.abs(time.median[0] - time.median[1]) >= A_LONGER * Math.min(...time.median) && Math.abs(time.perCase[0] - time.perCase[1]) >= OF_A_CASE * b.mean
+    const time = compared.times.find((time) => time.notable && time.typicalApart && Math.min(...time.times) >= FEWEST && Math.abs(time.median[0] - time.median[1]) >= A_LONGER * Math.min(...time.median) && Math.abs(time.perCase[0] - time.perCase[1]) >= OF_A_CASE * b.mean
       && Math.sign(time.median[0] - time.median[1]) === Math.sign(time.perCase[0] - time.perCase[1]) && duration(time.median[0]) !== duration(time.median[1]));
     if (time) out.push(["But they typically spend ", { b: `${duration(time.median[0])} ${timeWords(time, names)}` }, `, ${others} ${duration(time.median[1])}.`, ...sizeText([time])]);
   }
@@ -849,9 +922,8 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   for (const steps of again) out.push([
     { b: share(steps[0].again[0], a.cases) }, ` of them do `, ...[...steps].sort((x, y) => inOrder(x.step, y.step)).flatMap(({ step }, place): ComparisonText[] => [...(place ? [" and "] : []), { b: `“${names[step]}”` }]), ` more than once, ${share(steps[0].again[1], b.cases)} of ${others}.`,
   ]);
-  const [path] = compared.paths;
   // Round LM-C252: nor of cases that mostly still run: they have not come to the steps the others went through.
-  if (!open && !told.length && !theirs.size && !again.length && !inRounds.size && !ways.length && !endsTold && !byEnd && !(byStep && compared.steps.some((step) => step.notable && echoes(step.cases, [a.cases, b.cases])))) out.push([path && sharesApart(path.cases[0], a.cases, path.cases[1], b.cases)
+  if (!open && !told.length && !theirs.size && !again.length && !inRounds.size && !ways.length && !endsTold && !byEnd && !(byStep && compared.steps.some((step) => step.notable && echoes(step.cases, [a.cases, b.cases])))) out.push([otherOrder(compared.paths)
     ? `They go through the same steps about as often, but not in the same order.` : `They go through the same steps about as often as ${others}.`]);
   // "over 99%" and "under 1%" begin a sentence like any other word.
   return out.map(([run, ...rest]) => [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest]);
@@ -873,6 +945,7 @@ function farLines(far: ComparedFar, names: readonly string[], first: string, oth
   const { steps, groups: [a, b], apart, typical } = far, end = steps.length - 1, name = (at: number) => `“${names[steps[at]]}”`, came = [a, b].map((own) => shareText(own.came[end], own.of[end])), out: ComparisonText[][] = [];
   const at = farGaps(a, b, apart).slice(0, LEFT_AT);
   out.push(apart.came[end] ? [`${first}: `, { b: came[0] }, " get to ", { b: name(end) }, `, ${came[1]} of ${others}.`]
+    : far.asManySteps ? [`${first}: ${came[0]} get to ${name(end)}, ${came[1]} of ${others}, but `, { b: "so do cases of as many steps" }, "."]
     : [`${first} get to ${name(end)} about as often as ${others}: ${came[0] === came[1] ? came[0] : `${came[0]} and ${came[1]}`}.`]);
   for (const step of at) out.push([{ b: shareText(a.left[step], a.past[step]) }, " of those that come to ", { b: name(step) }, ` leave off there, ${shareText(b.left[step], b.past[step])} of ${others}.`]);
   if (typical[0] > 0 || typical[1] > 0) out.push(far.durationsApart ? ["Those that get to the end typically take ", { b: duration(typical[0]) }, `, ${duration(typical[1])} with ${others}.`]
