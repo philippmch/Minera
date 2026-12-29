@@ -144,8 +144,9 @@ describe("how long cases of a kind usually wait (round PD)", () => {
     const snails = Array.from({ length: 900 }, (_, i) => i).filter((i) => i % 4 === 0 && i % 23 && i <= 892).map((i) => (60 + i % 7) * HOUR), usual = usualWait(snails);
     for (const { index, waited } of stopped) if (index % 4 === 0) expect(all.has(index)).toBe(waited <= usual);
     expect(all.size).toBeGreaterThan(0);
-    const again = wholly(casesOfLogSlices(orders(), NAMES)), single = new Set(stopped.flatMap((item) => [...wholly(stillUsualSlices(again, [item]))]));
-    expect(single).toEqual(all);
+    const again = wholly(casesOfLogSlices(orders(), NAMES)), ofSnail = stopped.filter(({ index }) => index % 4 === 0), single = new Set(ofSnail.flatMap((item) => [...wholly(stillUsualSlices(again, [item]))]));
+    // Round LM-C281: of the others it counts how many have stopped there, which one by one is not known.
+    expect(single).toEqual(new Set([...all].filter((index) => index % 4 === 0)));
     expect(wholly(stillUsualSlices(table, stopped))).toEqual(all);
   });
 });

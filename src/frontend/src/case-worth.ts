@@ -6,7 +6,7 @@
 
 import type { SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountFigures, amountKey, type AmountFigures, type ChosenAmount } from "./case-amounts";
-import { STOPPED, runningCaseSlices, stalledCasesOf } from "./case-target";
+import { RUNNING, STOPPED, runningCaseSlices, stalledCasesOf } from "./case-target";
 import { flatSpan, type FlatCases } from "./flat-cases";
 import { edgeKey } from "./layout";
 import { unendedSlices } from "./open-steps";
@@ -173,17 +173,20 @@ export const tiedHeader = (label: string) => `${label} waiting there on an avera
 /**
  * Each case's amount for as long as it waits, over the length of the log: 10,000 waiting for 3 days in a log of 30 is
  * 1,000 on an average day. On the calendar, whatever hours the page counts: the money waits at night too.
+ * Round LM-C281: a case still open (`cases`) waits at its last step until the log ends, as "Cases in progress" counts it:
+ * cars parked until today counted for nothing at the step they stand at.
  */
-export function tiedUpSlices(table: FlatCases, amount: ChosenAmount | null): Slices<TiedUp | null> {
+export function tiedUpSlices(table: FlatCases, amount: ChosenAmount | null, cases?: { running: Uint8Array; end: number | null }): Slices<TiedUp | null> {
   // Round NA: worked out once for the views that ask for it.
-  return addTiedUpOf(table, [...amountKey(amount)], () => addTiedUp(table, amount));
+  return addTiedUpOf(table, [...amountKey(amount), cases?.running, cases?.end], () => addTiedUp(table, amount, cases));
 }
 const addTiedUpOf = sharedSlices<TiedUp | null>();
 
-function* addTiedUp(table: FlatCases, amount: ChosenAmount | null): Slices<TiedUp | null> {
+function* addTiedUp(table: FlatCases, amount: ChosenAmount | null, cases?: { running: Uint8Array; end: number | null }): Slices<TiedUp | null> {
   const span = flatSpan(table);
-  if (!amount || amount.difference || !span || span[1] <= span[0]) return null;
-  const { offsets, ends, steps, starts, names, ids } = table, { values } = amount, length = span[1] - span[0], count = names.length;
+  if (!amount || amount.difference || !span) return null;
+  const { offsets, ends, steps, starts, names, ids } = table, { values } = amount, until = cases?.running.includes(RUNNING) ? Math.max(span[1], cases.end ?? span[1]) : span[1], length = until - span[0], count = names.length;
+  if (length <= 0) return null;
   // Round LM-C96: what is left of money in and out ties nothing up where it is as often below nothing.
   let above = 0, below = 0;
   for (const value of values) if (value > 0) above += value; else if (value < 0) below -= value;
@@ -207,6 +210,7 @@ function* addTiedUp(table: FlatCases, amount: ChosenAmount | null): Slices<TiedU
         }
         before = at;
       }
+      if (before >= 0 && cases?.running[index] === RUNNING && until > last) { byStep[steps[before]] += worth * (until - last) / length; last = until; }
       if (last > first) all += worth * (last - first) / length;
     }
   });

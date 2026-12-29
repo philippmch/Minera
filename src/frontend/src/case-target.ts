@@ -430,9 +430,10 @@ function* markRunning(table: FlatCases, end: number | null = null): Slices<{ run
   // Round LM-C207: a machine not worth repairing is over once it is handed back, though the others are paid after that.
   const { offsets, steps, names } = table, over = yield* otherEndSlices({ cases: size, names, length: (index) => offsets[index + 1] - offsets[index], step: (index, at) => steps[offsets[index] + at] }, lastStep, ending, withStep, usual, (index) => running[index] === STOPPED, function* () { return table.columns; });
   for (let index = 0; index < size; index++) if (over?.[index]) running[index] = 0; else if (running[index] === STOPPED) stopped.push({ index, step: lastStep[index], waited: logEnd - lastTime[index] });
-  for (const index of yield* stillUsualSlices(table, stopped, stalled)) running[index] = RUNNING;
   // Round LM-C187: and those whose last step has started and not ended, whether cases usually end there or not.
   const unended = yield* unendedSlices(table, logEnd);
+  // Round LM-C281: how many stopped at a step counts here (`waitLongerSlices`): the same ones as open-cases.ts asks of.
+  for (const index of yield* stillUsualSlices(table, unended ? stopped.filter((item) => !unended[item.index]) : stopped, stalled)) running[index] = RUNNING;
   if (unended) for (let index = 0; index < size; index++) if (unended[index]) running[index] = RUNNING;
   return { running, stalled };
 }

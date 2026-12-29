@@ -160,7 +160,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const unfinished = filtered && standing !== null && standingTotal(standing).cases >= ALL_STAND * data.trace_count;
   // Round LM-C278: nor of policies that last until they are cancelled.
   const last = casesLast(endings), soFar = unfinished || last;
-  const tied = useSliced(() => cases ? tiedUpSlices(cases.table, amount) : known(null), [cases, amount?.values], small);
+  const tied = useSliced(() => cases ? tiedUpSlices(cases.table, amount, cases) : known(null), [cases, amount?.values], small);
   const tiedHead = tied && amount && <th title={`On an average day of the log, cases worth this much (${amount.label}) wait here: each case's own for as long as it waits`}>Tied up</th>;
   const tiedColumn = tied && amount ? { label: amount.label, tied } : undefined;
   // Round LM-C236: the phases the steps were put into, and how long cases are in each.

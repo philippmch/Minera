@@ -4,6 +4,7 @@
 // 24 of its applications had "stopped early", so "7% of the cases with faculty “Medicine” end with “Documents checked”, none
 // of the others" was told of cases nobody had decided on yet. Those that would be given up on are held to what their own kind waits.
 import { NO_VALUE, saysOutcome } from "./case-columns";
+import { beyondLuck } from "./chance";
 import type { FlatCases } from "./flat-cases";
 import { numberList, placeList } from "./number-list";
 import { inChunks, type Slices } from "./slices";
@@ -29,8 +30,58 @@ const FEWEST = 30, MOST_VALUES = 12, FAR_LONGER = 2;
  */
 export function* stillUsualSlices(table: FlatCases, stopped: readonly { index: number; step: number; waited: number }[], stalled?: Set<number>): Slices<Set<number>> {
   const still = yield* asTheirKindSlices(table, stopped);
-  for (const index of yield* stalledCaseSlices(table, stopped)) { still.add(index); stalled?.add(index); }
+  for (const index of [...yield* stalledCaseSlices(table, stopped), ...yield* waitLongerSlices(table, stopped.filter(({ index }) => !still.has(index)))]) { still.add(index); stalled?.add(index); }
   return still;
+}
+
+/** How long ago, in usual waits, a case must have come to a step for what became of it to be known; such cases at least, and cases that wait there to be told from those of before. */
+const LONG_AGO = 2, OF_THEM = 60, MORE_WAIT = 8;
+/** How many times the share left behind of before is left behind now, at least, and beyond luck by so many standard errors. */
+const MORE_LEFT = 3, SURE = 4;
+
+/**
+ * Round LM-C281: a scan has taken 45 days since October, 20 before. Of those referred in October a third still wait in December, longer than
+ * 95% ever did, and "98 cases stop early" was said of them; what is over of October was the quick part, so nothing told of the longer wait
+ * either. What became of the cases that came to the step long ago says which it is: where (nearly) all of them went on in the end, however
+ * late, those there now still wait; and so do they where far more are there than were ever left behind. Where cases have always been given
+ * up at that step, they are.
+ */
+function* waitLongerSlices({ offsets, steps, ends, names, ids }: FlatCases, stopped: readonly { index: number; step: number; waited: number }[]): Slices<number[]> {
+  if (!stopped.length) return [];
+  const asked = new Map<number, { index: number; waited: number }[]>();
+  for (const item of stopped) { const own = asked.get(item.step); if (own) own.push(item); else asked.set(item.step, [item]); }
+  const lists = names.map((_, step) => asked.has(step) ? { when: numberList(), took: numberList() } : null), stands = new Map(stopped.map((item) => [item.index, item]));
+  // Each time a case came to one of these steps, and how long until it went on; Infinity where it is taken for stopped there.
+  yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
+    let before = -1;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+      if (Number.isNaN(ends[at])) continue;
+      const own = before >= 0 && ends[at] >= ends[before] ? lists[steps[before]] : null;
+      if (own) { own.when.push(ends[before]); own.took.push(ends[at] - ends[before]); }
+      before = at;
+    }
+    const stand = stands.get(index), own = stand && lists[stand.step];
+    if (own && before >= 0) { own.when.push(ends[before]); own.took.push(Infinity); }
+  } });
+  const out: number[] = [];
+  for (const [step, theirs] of asked) {
+    yield;
+    const when = lists[step]!.when.all(), took = lists[step]!.took.all(), waits = took.filter((wait) => wait !== Infinity);
+    if (waits.length < OF_THEM) continue;
+    const usual = usualWait(waits), first = theirs[0], end = lists[step]!.when.all().reduce((most, time) => Math.max(most, time), -Infinity), logEnd = Math.max(end, whenOf(first.index) + first.waited), long = logEnd - LONG_AGO * usual;
+    let before = 0, left = 0, since = 0, there = 0;
+    const late: number[] = [];
+    for (let at = 0; at < when.length; at++) {
+      if (when[at] < long) { before++; if (took[at] === Infinity) left++; else if (took[at] > usual) late.push(took[at]); }
+      else if (when[at] <= logEnd - usual) { since++; if (took[at] === Infinity) there++; }
+    }
+    if (before < OF_THEM) continue;
+    const more = there >= MORE_WAIT && there * before >= MORE_LEFT * left * since && beyondLuck(there, since, left, before, SURE);
+    for (const { index, waited } of theirs) if (waited <= LONG_AGO * usual && (more || late.reduce((sum, wait) => sum + Number(wait > waited), 0) > left)) out.push(index);
+  }
+  return out;
+
+  function whenOf(index: number): number { let last = -Infinity; for (let at = offsets[index]; at < offsets[index + 1]; at++) if (ends[at] > last) last = ends[at]; return last; }
 }
 
 /** Round PD: by table, what cases of a kind usually wait at a step ("step/kind/value"; "step" alone: too few waits there to tell), null where no longer than the others. The cases' ends ask it of the same steps right after which of them still run. */

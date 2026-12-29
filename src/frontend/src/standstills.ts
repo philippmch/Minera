@@ -63,6 +63,8 @@ const GO_THERE = 0.6;
  * go on to it, a column tells which (or an amount from which on), if this many of them go the way that most with the same value go, and it is known of so many.
  */
 const SOME_GO_THERE = 0.1, TOLD_BY = 0.85, OF_KIND = 20;
+/** Of the times a step took, this share is over within what counts as its own time at the end of the log. */
+const NEARLY_ALWAYS = 0.95;
 /** What has not been done for more than this part of the days before is no longer done, and nobody waits for it. */
 const LATELY = 0.5;
 /** The step is one person's from this share on. */
@@ -235,10 +237,23 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
     const by = doer(events, last, next), each = new Map(held.map((index, place) => [index, waits[place]]));
     return [{ step, ...(where ? { where, among } : {}), last, next, ...(by ? { by } : {}), waited, usual: typical, ids: Int32Array.from(each.keys()), waits: Float64Array.from(each.values()), weight: held.length * (waited - typical) }];
 
+    /** How long before the end of the log this step may have begun without being in it (ms): as long as nearly all of its times took, unless those not over are listed too. */
+    function unseen(): number {
+      if (!starts) return 0;
+      const took: number[] = [];
+      for (const at of events) {
+        if (Number.isNaN(starts[at])) { if (at + 1 === offsets[caseOf[at] + 1]) return 0; } else if (ends[at] > starts[at]) took.push(ends[at] - starts[at]);
+      }
+      return took.length >= FEWEST / 2 ? inOrder(Float64Array.from(took))[Math.floor(NEARLY_ALWAYS * (took.length - 1))] : 0;
+    }
+
     /** Round LM-C251: the same of the days from the last time it was done to the end of the log, and the cases that have come to it and still wait. */
     function sinceThen(): Found | null {
       let quiet = 0, meanwhile = 0, all = 0, outside = 0;
-      for (let day = from; day < days; day++) { if (!own(day)) continue; const rest = every[day] - done[day]; if (day > to) { meanwhile += rest; quiet++; } else { all += rest; outside++; } }
+      // Round LM-C281: a tool sent away to be calibrated takes two weeks there and is in the log once that is over: "“Calibrated outside” has not been
+      // done since 3 Dec: 13 cases wait" was told of 13 that were there. What began in the time it takes before the end is not to be seen yet.
+      const seen = dayOf(final - unseen()) - begin;
+      for (let day = from; day <= Math.min(seen, days - 1); day++) { if (!own(day)) continue; const rest = every[day] - done[day]; if (day > to) { meanwhile += rest; quiet++; } else { all += rest; outside++; } }
       const others = pauses.map((pause) => pause.rested).sort((a, b) => a - b), nearly = others[Math.min(others.length - 1, Math.floor(NEARLY * others.length))] ?? 0;
       if (quiet < DAYS || !others.length || events.length / (open + 1) * quiet < DUE || quiet < LONGER * Math.max(1, nearly) || quiet <= others.at(-1)! || quiet > LATELY * outside || meanwhile / quiet < GOES_ON * all / Math.max(1, outside)) return null;
       let last = -Infinity;
@@ -257,7 +272,7 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
         }
       }
       const ways = new Map<number, (index: number) => boolean>(), goesThere = (index: number, from: number) => { if (next[from] >= GO_THERE * came[from]) return true; let way = ways.get(from); if (!way) ways.set(from, way = next[from] >= SOME_GO_THERE * came[from] ? byKind(step, from, long, among) : () => false); return way(index); };
-      const held = stopped.filter((index) => { const at = offsets[index + 1] - 1, from = steps[at]; return from !== step && came[from] > 0 && (ends[at] >= last || measure(ends[at], last) <= usual) && goesThere(index, from); });
+      const held = stopped.filter((index) => { const at = offsets[index + 1] - 1, from = steps[at]; return dayOf(ends[at]) - begin <= seen && from !== step && came[from] > 0 && (ends[at] >= last || measure(ends[at], last) <= usual) && goesThere(index, from); });
       const each = Float64Array.from(held, (index) => measure(ends[offsets[index + 1] - 1], final)), waited = middleOf(inOrder(Float64Array.from(each)));
       if (held.length < WAITED || !(waited >= FAR * usual) || !(waited - usual >= measureOfDay()) || !(waited >= THROUGH * measure(last, final))) return null;
       const by = doer(events, last, Infinity);

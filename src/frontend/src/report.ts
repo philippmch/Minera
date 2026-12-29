@@ -784,7 +784,17 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C139: whose visits fail twice as often stood far down the Event log, while its first lines had room for it.
   // Round LM-C255: that half of one broker's loans go through “Unterlagen nachgefordert”, 13% of the others, and that a quarter do it more than once, none of the others, were two lines.
   const againOf = (item: OutcomeStandOut) => combined.find(({ causes: [cause, other], comes }) => comes?.again && !other && cause.kind === "value" && (comes.step === item.step || comes.step === item.twin) && item.label === `${cause.key} ${cause.words}`)?.comes;
-  const againToo = (item: OutcomeStandOut) => { const again = againOf(item); return again && (item.twin !== undefined || again.held / again.cases - again.othersHeld / again.others >= FAR_APART) ? `; ${shareOfCases(again.held, again.cases)} do “${activityNames[again.step]}” more than once, ${shareOfCases(again.othersHeld, again.others)} of the others` : ""; };
+  // Round LM-C281: whose grants are returned for their budget twice hand them in again twice as well: one line, not two.
+  const againElsewhere = (item: OutcomeStandOut) => againOf(item) && combined.find(({ causes: [cause, other], comes }) => comes?.again && !other && cause.kind === "value" && comes.step !== item.step && comes.step !== item.twin && item.label === `${cause.key} ${cause.words}`);
+  const againToo = (item: OutcomeStandOut) => {
+    const again = againOf(item);
+    if (!again) return "";
+    const share = again.held / again.cases, beside = again.othersHeld / again.others;
+    if (item.twin === undefined && !againElsewhere(item) && share - beside < FAR_APART && !(again.after === undefined && share - beside >= MANY_TIMES_GAP && share >= MANY_TIMES * beside)) return "";
+    // Round LM-C281: "24% go through “Awaria ponowna”; 32% do it more than once" are 32% of those that come to it.
+    return again.after === undefined ? `; ${shareOfCases(again.held, again.cases)} do “${activityNames[again.step]}” more than once, ${shareOfCases(again.othersHeld, again.others)} of the others`
+      : `; of those that come to “${activityNames[again.after]}” ${shareOfCases(again.held, again.cases)} do it more than once, ${shareOfCases(again.othersHeld, again.others)} of the others`;
+  };
   const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "longer" | "here" | "slight") => { const [share, others] = outcomeShares(item, true); tell({ view: "log", kind }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${outcomeDeed(item, activityNames)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activityNames)}${againToo(item)}.${item.within ? ` ${whereWords(item)}` : ""}`]); of(casesWithValue(item, total)); };
   // Round LM-C166: that fewer phones with the long form come to the price is that more of them leave off at the step before.
   const leftSooner = ({ causes, comes }: CombinedCause) => along && comes && board?.together.some(({ words, among }) => causes.every((cause) => cause.kind === "value" && [words, among].some((side) => side.endsWith(` with ${cause.key} ${cause.words}`) || side === `with ${cause.key} ${cause.words}`)));
@@ -808,7 +818,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const third = second ? undefined : telling.find(alsoTold);
   const first = outcome && !known(outcome) && tellsMuch(outcome) ? besidesRest(outcome) : undefined, outcomesTold = [first, second, third].filter((item) => item !== undefined);
   // Round LM-C176: that 29% of the payments' tickets are reopened, 9% of the others, and that 13% of them are more than once, is one thing.
-  const saidAsOutcome = ({ causes: [cause, other], comes }: CombinedCause) => Boolean(comes?.again && !other && cause.kind === "value" && outcomesTold.some((item) => (item.step === comes.step || item.twin === comes.step) && item.label === `${cause.key} ${cause.words}`));
+  const saidAsOutcome = ({ causes: [cause, other], comes }: CombinedCause) => Boolean(comes?.again && !other && cause.kind === "value" && outcomesTold.some((item) => (item.step === comes.step || item.twin === comes.step || againElsewhere(item)?.comes === comes) && item.label === `${cause.key} ${cause.words}`));
   // Round LM-C182: that all changes of a medium risk go to the board, unless they are urgent, is how the process is laid out, and stood before which ones are rolled back.
   // Round LM-C192: so is it that all orders of 5,000 or more whose price was changed are approved twice, which three lines told, one an approver.
   const laidOut = ({ causes, comes }: CombinedCause) => comes !== undefined && (!comes.again || causes.length > 1) && comes.held >= LAID_OUT * comes.cases && !endsThere(data, comes.step);

@@ -235,6 +235,8 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const repeats = again && { ...again, ...(source?.kind === "lifecycle" ? { twoRows: true as const } : {}), by: yield* repeatsBySlices(table, again.step, traces) };
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
   if (work && inProgress) Object.assign(first, overTime(withStillOpen(work, cases.running)));
+  // Round LM-C281: nor is what waits on an average day over with a case's last step so far.
+  first.tied = yield* tiedUpSlices(table, amount, cases);
   tell({ ...first, complete: ["waits", "work"] });
   yield;
   const found = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure), endings = noProcess(traces) ? { ...found, open: null, stopped: null } : found, reached = request.stoppedFiltered ? null : reachedEnd(durations, buckets, endings);

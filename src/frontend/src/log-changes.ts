@@ -196,6 +196,8 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   if (found.order?.some((change) => onlyLater(change, found.times))) { const order = found.order.filter((change) => !onlyLater(change, found.times)); if (order.length) found.order = order; else delete found.order; }
   const { parts: held, only } = onlyPart(found, periods, when.periods.map(({ from }) => from), new Set(parts.filter((part) => part.by === "step").map((part) => part.group)));
   found.parts = held;
+  // Round LM-C281: a longer wait of all is no news where one part of the log takes longer for it and the others do not (those that go through a step of their own: `notOfPartsSlices`).
+  found.times = found.times.filter(({ value, group, median }) => group || value.kind !== "time" || !held.some(({ group: part, mean, others, reasons }) => !part.id.startsWith("through:") && reasons?.some(({ from, to, gap }) => from === value.from && to === value.to && gap * (median[1] - median[0]) > 0) && Math.abs(others[1] - others[0]) <= STILL * Math.abs(mean[1] - mean[0])));
   if (found.times.length && held.length) found.times = yield* notOfPartsSlices(found.times, held, cases.table);
   // A step comes to be taken by a case, a person to work on it: what it is of is a column's to say.
   // Round LM-C131: a log of four years is shown by its quarters; what a bad March was is only seen by month.
@@ -425,6 +427,20 @@ function mainWait(periods: GroupOverview | null | undefined, changes: LogChanges
 }
 
 /**
+ * Round LM-C281: "Since Aug 2025 cases take 5.6 days longer, 2.9 days more between “Calibrated” and “Certificate”" of a certificate that has waited nine
+ * days since September: those started in August were the first to run into it, and nothing had happened in August. The wait that most of the
+ * change goes by, of all cases, where it began in another period than the cases did.
+ */
+function datedWait(periods: GroupOverview | null | undefined, changes: LogChanges): ValueChange | undefined {
+  const change = periods?.change;
+  if (!change || changes.only || changes.whole.length || mainPart(periods, changes)) return undefined;
+  const start = periods.rows[change.row].name.short, gap = change.mean[1] - change.mean[0], reasons = change.reasons.map(({ time, gap: part }) => ({ ...timeOf(periods, time), part })), [most] = reasons;
+  // Longer from whichever step the cases come: the reasons that lead to the same one.
+  if (!most || reasons.reduce((sum, { to, part }) => sum + (to === most.to ? part : 0), 0) < MAINLY * gap === gap > 0) return undefined;
+  return changes.times.find(({ value, group, since, median, from }) => !group && value.kind === "time" && value.from === most.from && value.to === most.to && since.short !== start && Date.parse(from) > Date.parse(change.from) && (median[1] - median[0]) * gap > 0);
+}
+
+/**
  * Round LM-C189: "Since Sep 2026 68% of the cases with Reason “Too late” have Network “Ahlen”" is that more of Ahlen's cases are refused, which
  * is where a reason is given: the step of these very cases has changed, and is told of them. Nor does a reason that comes with the refusal
  * (`comesWith`) say more: "20% go through “Refused”, 6% before. Most of that comes from more cases with Reason “Too late”".
@@ -458,6 +474,8 @@ export function wholeChangeTold(periods: GroupOverview | null | undefined, chang
   if (without) return { head: [`Since ${sinceName(periods!.rows[change.row])} `, { b: `${without[0]} cases` }, ` ${without[1]}, so cases take ${duration(change.mean[0] - change.mean[1])} less: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before.`], rest: texts(hands), why: texts(hands) };
   const wait = line && !from && changes ? mainWait(periods, changes) : undefined;
   if (wait) return { ...line!, rest: [...line!.rest, " Most of that comes from ", { b: wait.group!.name.words }, ".", ...texts(hands)] };
+  const dated = line && !from && changes ? datedWait(periods, changes) : undefined, step = dated?.value.kind === "time" ? dated.value.from : null;
+  if (dated) return { ...line!, rest: [...line!.rest, ` ${step === null ? "It" : `From “${names[step]}” it`} typically takes ${duration(dated.median[1])} `, { b: `since ${dated.since.since ?? dated.since.short}` }, `, ${duration(dated.median[0])} before.`, ...texts(hands)] };
   const beyond = line && changes && !from && !mainPart(periods, changes) ? changes.besides?.beyond : undefined, spared = line && changes?.besides?.spared ? sparedWords(changes.besides.spared, duration) : [];
   if (beyond) return { ...line!, rest: [...line!.rest, " Without the ", { b: beyond.group.name.words }, ", what is left of that is no more than chance.", ...texts(hands)] };
   return line && { ...line, rest: [...line.rest, ...texts(from, hands), ...spared], why: [...from ? [from] : line.why.length ? line.why : texts(hands), ...spared] };
@@ -489,7 +507,7 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   const main = mainPart(periods, changes), partTold = (part: PartChange) => partChangeTold(part, duration, names, sharesOf(part.group, () => part.at));
   // Round LM-C139: more of the leads are lost, but only those from a webinar: that is told of these, not of all and of these.
   const [origin] = changes.whole, inPart = origin && !changes.only && origin.of >= MAINLY ? all.find((change) => change.group && change.deed === origin.deed && !change.limit && Math.abs(change.periods.findIndex(({ name }) => name === start) - change.at) <= 1) : undefined;
-  const wait = inPart ? undefined : mainWait(periods, changes);
+  const wait = inPart ? undefined : mainWait(periods, changes) ?? datedWait(periods, changes);
   // Round LM-C256: of a colleague it all comes from, theirs.
   const timedOf = ({ doer, group, since }: ValueChange) => doer ? { places: doer.ids, words: doerCasesWords(doer, since, names) } : partOf(group);
   if (inPart) {
