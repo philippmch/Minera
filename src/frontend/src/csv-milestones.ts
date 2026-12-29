@@ -21,6 +21,7 @@ import { sageColumns } from "./csv-sage";
 import { CellRows } from "./csv-cells";
 import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
+import { madeFirst, plannedBesideDone } from "./csv-record-dates";
 import { statusDates } from "./csv-status-dates";
 import { DATE_WORD, isStageDate, nameWords, oneDateWord, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
 import { DID_NOT_COME } from "./not-come";
@@ -251,18 +252,23 @@ const SYSTEM_NAME = /^(sys[_ ]|_)|^(record|row|etl|load|insert|import)(ed)?[_ ]|
 
 /**
  * Round LM-C65: a date in eight digits ("20240704", as SAP's table exports write it; "00000000" and "99991231" where
- * there is none) with its dashes, else null.
+ * there is none) with its dashes, else null. Round LM-C299: and one with its time, in twelve or fourteen.
  */
 export function dashedDate(text: string): string | null {
-  const match = /^(0000|(?:1[89]|2\d)\d\d|9999)(\d\d)(\d\d)$/.exec(text.trim());
+  const match = /^(0000|(?:1[89]|2\d)\d\d|9999)(\d\d)(\d\d)(?:([01]\d|2[0-3])([0-5]\d)([0-5]\d)?)?$/.exec(text.trim());
   if (!match) return null;
-  const [, year, month, day] = match;
+  const [, year, month, day, hour, minute, second] = match;
   const none = year === "0000" && month === "00" && day === "00";
-  return none || Number(month) >= 1 && Number(month) <= 12 && Number(day) >= 1 && Number(day) <= 31 ? `${year}-${month}-${day}` : null;
+  return none || Number(month) >= 1 && Number(month) <= 12 && Number(day) >= 1 && Number(day) <= 31 ? `${year}-${month}-${day}${hour ? ` ${hour}:${minute}:${second ?? "00"}` : ""}` : null;
 }
+/**
+ * Round LM-C299: or all of them with their time run on ("202505222235", as a hospital's systems write it). A number made of the day and a count
+ * ("202505220042") reads as one too, but such counts begin at 0001 each day: some of the times must be of the working day.
+ */
+const runOnDates = (values: readonly string[]): boolean => values.length >= 3 && values.every((value) => dashedDate(value) !== null) && (values.some((value) => value.trim().length !== 12) || values.filter((value) => value.trim().slice(8) >= "0600").length >= values.length * 0.5);
 
 /** Round LM-C65: the values are dates, written with separators or (all of them) in eight digits. */
-const areDates = (values: readonly string[]) => values.filter(looksLikeDate).length >= values.length * 0.8 || datesAndWords(values) || values.length >= 3 && values.every((value) => dashedDate(value) !== null);
+const areDates = (values: readonly string[]) => values.filter(looksLikeDate).length >= values.length * 0.8 || datesAndWords(values) || runOnDates(values);
 
 /** Round LM-C296: the words among a column's dates that say more than "not yet", for the picker to name. */
 const wordsAmong = (values: readonly string[]): { words?: string[] } => { const words = [...new Set(values.filter(saysMore))]; return words.length ? { words } : {}; };
@@ -428,7 +434,7 @@ function bookedOn(names: readonly string[], rows: readonly string[][], dates: Mi
   return booked.filled >= rows.length * 0.2 ? 1 : 0;
 }
 
-const WHAT_SCHEDULED = /^[a-z][a-z -]*[a-z][ _-](?:scheduled|booked)(?:[ _-](?:at|on|date|time))?$/;
+const WHAT_SCHEDULED = /^(?:[a-z][a-z -]*[a-z][ _-])?(?:scheduled|booked)(?:[ _-](?:at|on|date|time|dttm|datetime))?$/;
 /**
  * Round LM-C290: "Interview scheduled" between "Screened" and "Interview held" may be when it was agreed or the day it was agreed for. It is a
  * step where it comes after the date before it and lies before the one after it, on another day: a plan lies on the day itself. Tells
@@ -526,6 +532,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
     if (date.filled >= rows.length * 0.2) common++;
   }
   common -= saidAgain(names, rows, dates);
+  common -= plannedBesideDone(rows, dates);
   const slashes = slashDatesDayFirst(dates.filter((date) => !date.notes).flatMap((date) => valuesOf(names.indexOf(date.name))));
   common -= notYet(names, rows, dates, slashes);
   common -= askedFor(names, rows, dates, slashes);
@@ -533,6 +540,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   common += bookedOn(names, rows, dates, slashes);
   common += scheduledFirst(names, rows, dates, slashes);
   common += statusDates(names, rows, dates, slashes);
+  common += madeFirst(names, rows, dates, slashes);
   daysOfSteps(names, rows, dates, slashes);
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
     const values = valuesOf(names.indexOf(date.name));

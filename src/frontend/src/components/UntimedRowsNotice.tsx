@@ -3,10 +3,18 @@ import { useEffect, useState } from "react";
 import type { CsvRoleColumns } from "../app-logic";
 import type { LogClock } from "../log-clock";
 import { overdueRows, type OverdueRows } from "../overdue-rows";
+import { shownStillOpen, type StillOpen } from "../still-open";
 import { taskStepsText } from "../overdue-tasks";
 import { longDuration } from "../timing-overview";
 import type { UntimedRows } from "../types";
 import { untimedRowsText } from "../untimed-rows";
+
+/** Round LM-C299: " Nobody has done these steps yet: their 48 cases count as still running.": there is no time to correct. */
+export function undoneRowsText(missing: number, open: StillOpen | null): string | null {
+  if (!open?.rows) return null;
+  const all = open.rows >= missing, one = open.ids.length === 1;
+  return ` ${all ? `Nobody has done ${missing === 1 ? "this step" : "these steps"} yet` : `Nobody has done ${open.rows.toLocaleString("en-US")} of them yet`}: ${all && missing > 1 ? "their" : "the"} ${one ? "case counts" : `${open.ids.length.toLocaleString("en-US")} cases count`} as still running.${all ? "" : " Correct the times of the others in the file to include them."}`;
+}
 
 /** " 52 of them are overdue as the log ends: their “Due date” has passed, typically 41 days ago, and nobody has done them yet." */
 export const overdueRowsText = (found: OverdueRows): string =>
@@ -29,7 +37,7 @@ export function UntimedRowsNotice({ untimed, rows, onFilterCases }: { untimed: U
   const text = untimedRowsText(untimed);
   if (!text) return null;
   return <div className="lifecycle-steps-notice" role="status">
-    <p>{text}{rows ? overdueRowsText(rows) : " The other events opened; correct those times in the file to include them."}</p>
+    <p>{text}{rows ? overdueRowsText(rows) : undoneRowsText(untimed!.missing + untimed!.unreadable, untimed!.events ? null : shownStillOpen()) ?? " The other events opened; correct those times in the file to include them."}</p>
     {rows && <div className="query-actions"><button type="button" className="lifecycle-steps-action" onClick={() => onFilterCases(rows.cases, true, `cases with a row left out though its “${rows.label}” has passed`)}>Keep only {rows.cases.length === 1 ? "that case" : `those ${rows.cases.length.toLocaleString("en-US")} cases`}</button></div>}
   </div>;
 }

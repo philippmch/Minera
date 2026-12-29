@@ -121,6 +121,9 @@ const WENT_RIGHT = /^(success(ful(ly)?)?|succeeded|passed|pass|ok(ay)?|done|comp
 export const cutShort = (key: string, value: string, took: number, others: number): boolean =>
   saysOutcome(key) && (took < others ? NOT_DONE.test(value.trim()) || WENT_WRONG.test(value) : WENT_RIGHT.test(value.trim()));
 
+/** The column of how many rows one step was put together of, where nothing in the file says what they are. */
+export const ROWS_COUNT = "rows (count)";
+
 /** Round OZ: how something ended, in the words exports have for it: "Dismissed", "Paid", "Abgelehnt", "Partially paid", "Not guilty". */
 const VERDICT = /^(?:(?:not|partly|partially|fully|auto|teilweise|voll|nicht)[ -]?)?(?:dismissed|paid|unpaid|settled|refunded|reimbursed|written off|approved|accepted|granted|denied|rejected|refused|declined|cancell?ed|withdrawn|abandoned|voided|upheld|overturned|guilty|liable|convicted|acquitted|passed|failed|success|successful|succeeded|failure|unsuccessful|timed out|won|lost|hired|bezahlt|beglichen|genehmigt|bewilligt|angenommen|abgelehnt|zurückgezogen|storniert|eingestellt|bestanden|durchgefallen|gewonnen|verloren|payée?|acceptée?|refusée?|annulée?|pagado|pagada|aprobad[oa]|rechazad[oa]|cancelad[oa]|pagat[oa]|approvat[oa]|respint[oa]|annullat[oa]|betaald|goedgekeurd|afgewezen|geannuleerd)$/iu;
 export const isVerdict = (value: string): boolean => VERDICT.test(value.trim());
@@ -224,6 +227,8 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     const names = [...column.values.keys()];
     // Round LM-C160: "+02:00" in place of "+01:00" is summer in Berlin, not another kind of case.
     if (onlyOffsets(names)) continue;
+    // Round LM-C299: nor of how many rows the app itself put a step together (csv-step-lines.ts).
+    if (id.startsWith("event:") && column.label === ROWS_COUNT) continue;
     // Round LM-C188: nor is the stage a move left ("97% of them are cases with from “Shipped”"), which says again what they went through.
     if (id.startsWith("event:") && names.length > 1 && !numbers(names) && saysStepBefore(traces, column.label)) continue;
     if (id.startsWith("event:") && (namesCases(traces, column.label) || !numbers(names) && saysStepLength(traces, column.label))) continue;

@@ -6,13 +6,14 @@
 import { dayFirstDates, readsAsDate } from "./attribute-breakdown";
 import { csvHeaderNames, csvRecords, type CsvRoleColumns } from "./app-logic";
 import { dateInstant } from "./case-dates";
-import { saysDoneYet, STILL_OPEN } from "./case-columns";
+import { saysDoneYet, saysOutcome, STILL_OPEN } from "./case-columns";
 import { forEachPieceOf } from "./csv-date-time";
 import { plannedColumnName } from "./csv-column-guess";
 import type { LogClock } from "./log-clock";
 import type { ComparisonText } from "./compare";
 import { taskStepsText, type OverdueTasks } from "./overdue-tasks";
 import { ascending } from "./sorted";
+import type { StillOpen } from "./still-open";
 import { startNamed } from "./step-durations";
 import { longDuration } from "./timing-overview";
 
@@ -23,8 +24,19 @@ const FEWEST = 5, MOST_ROWS = 200_000;
 /** Texts of a column that says whether a row is done, at most. */
 const TEXTS = 12;
 
-/** Of the file's rows without a time, those with a planned day before `end` (ms): of the column most of them have. */
-export async function overdueRows(file: File, delimiter: string, { caseColumn, activityColumn, timestampColumn }: CsvRoleColumns, clock: LogClock, end: number): Promise<OverdueRows | null> {
+/** Round LM-C299: the rows without a time that are not done, by the column that says so (`byStatus`) or for want of a time alone; `planned` (ms): their day, by the column `label` that most of them have. */
+export interface UndoneRows { undone: { id: string; step: string; planned: number }[]; label: string | null; byStatus: boolean }
+const read = new WeakMap<File, { by: string; rows: Promise<UndoneRows | null> }>();
+/** Read once for the notes and for what counts as still running. */
+export function leftOutRows(file: File, delimiter: string, roles: CsvRoleColumns, clock: LogClock): Promise<UndoneRows | null> {
+  const by = JSON.stringify([delimiter, roles.caseColumn, roles.activityColumn, roles.timestampColumn, clock]), known = read.get(file);
+  if (known?.by === by) return known.rows;
+  const rows = readLeftOut(file, delimiter, roles, clock);
+  read.set(file, { by, rows });
+  return rows;
+}
+
+async function readLeftOut(file: File, delimiter: string, { caseColumn, activityColumn, timestampColumn }: CsvRoleColumns, clock: LogClock): Promise<UndoneRows | null> {
   let names: string[] = [], roles: number[] = [], planned: number[] = [], texts: Set<string>[] = [], full = false;
   const left: string[][] = [];
   await forEachPieceOf(file, (text) => {
@@ -34,7 +46,7 @@ export async function overdueRows(file: File, delimiter: string, { caseColumn, a
       roles = [caseColumn, activityColumn, timestampColumn].map((name) => names.indexOf(name ?? ""));
       planned = names.flatMap((name, at) => !roles.includes(at) && plannedColumnName(name) && !startNamed(name) ? [at] : []);
       texts = names.map(() => new Set());
-      if (roles.some((at) => at < 0) || !planned.length) return false;
+      if (roles.some((at) => at < 0) || !planned.length && !names.some((name, at) => !roles.includes(at) && saysOutcome(name))) return false;
     }
     for (const record of records) {
       const cells = csvHeaderNames(record, delimiter);
@@ -45,21 +57,25 @@ export async function overdueRows(file: File, delimiter: string, { caseColumn, a
     }
     return true;
   });
-  if (full || left.length < FEWEST) return null;
+  if (full || !left.length) return null;
   // Where a column says which rows are done, what was cancelled without a day is not overdue.
-  const status = names.findIndex((name, at) => !roles.includes(at) && saysDoneYet(name, [...texts[at]]));
-  const undone = status < 0 ? left : left.filter((cells) => STILL_OPEN.test(cells[status]?.trim() ?? ""));
-  let best: Pick<OverdueRows, "label" | "rows"> | null = null;
+  const status = names.findIndex((name, at) => !roles.includes(at) && saysDoneYet(name, [...texts[at]])), byStatus = status >= 0;
+  const undone = byStatus ? left.filter((cells) => STILL_OPEN.test(cells[status]?.trim() ?? "")) : left;
+  let best: { at: number; filled: number; dayFirst: boolean } | null = null;
   for (const at of planned) {
     const days = undone.map((cells) => cells[at]?.trim() || null), filled = days.filter((day) => day !== null);
-    if (filled.filter((day) => readsAsDate(day!)).length < 0.9 * filled.length) continue;
-    const dayFirst = dayFirstDates([...days, ...texts[at]]), rows = undone.flatMap((cells, row) => {
-      const time = days[row] === null ? NaN : dateInstant(days[row]!, dayFirst, clock);
-      return time < end ? [{ id: cells[roles[0]].trim(), step: cells[roles[1]].trim(), since: (end - time) / 1000 }] : [];
-    });
-    if (rows.length >= FEWEST && rows.length > (best?.rows.length ?? 0)) best = { label: names[at], rows };
+    if (!filled.length || filled.filter((day) => readsAsDate(day!)).length < 0.9 * filled.length) continue;
+    if (filled.length > (best?.filled ?? 0)) best = { at, filled: filled.length, dayFirst: dayFirstDates([...days, ...texts[at]]) };
   }
-  return best && overdueOf(best);
+  return { byStatus, label: best && names[best.at], undone: undone.map((cells) => { const day = best && cells[best.at]?.trim(); return { id: cells[roles[0]].trim(), step: cells[roles[1]].trim(), planned: day ? dateInstant(day, best!.dayFirst, clock) : NaN }; }) };
+}
+
+/** Of the file's rows without a time, those with a planned day before `end` (ms): of the column most of them have. */
+export async function overdueRows(file: File, delimiter: string, roles: CsvRoleColumns, clock: LogClock, end: number): Promise<OverdueRows | null> {
+  const left = await leftOutRows(file, delimiter, roles, clock);
+  if (!left || left.label === null) return null;
+  const rows = left.undone.flatMap(({ id, step, planned }) => planned < end ? [{ id, step, since: (end - planned) / 1000 }] : []);
+  return rows.length >= FEWEST ? overdueOf({ label: left.label, rows }) : null;
 }
 
 /** The same of the cases shown alone (`among`), those overdue longest first; null where none of them has one. */
@@ -77,3 +93,20 @@ export const leftOutOverdueText = (found: OverdueRows): ComparisonText[] => {
   const one = found.tasks === 1;
   return [{ b: `${found.tasks.toLocaleString("en-US")} step${one ? "" : "s"}` }, ` of ${found.cases.length.toLocaleString("en-US")} case${found.cases.length === 1 ? "" : "s"} ${one ? "is" : "are"} `, { b: "overdue" }, ` as the log ends: ${one ? "its" : "their"} “${found.label}” has passed, typically ${longDuration(found.typical)} ago, and nobody has done ${one ? "it" : "them"} yet.${taskStepsText(found)} ${one ? "It has" : "They have"} no time in the file, so ${one ? "it is" : "they are"} in no other figure here.`];
 };
+
+/** Round LM-C299: the open cases (still-open.ts) of rows left out for an empty time, or null where none is known to be. */
+export function stillOpenOf({ undone, byStatus }: UndoneRows, end: number): StillOpen | null {
+  const until = new Map<string, number | null>();
+  for (const { id, planned } of undone) {
+    if (byStatus) until.set(id, null);
+    else if (Number.isFinite(planned) && !(until.get(id)! >= planned)) until.set(id, planned);
+  }
+  return until.size ? { ids: [...until.keys()], until: [...until.values()], end, ...(byStatus && { rows: undone.length }) } : null;
+}
+
+/** Files above this are not gone through before their log is shown. */
+const MOST_BYTES = 64 << 20;
+export async function stillOpenIn(file: File, delimiter: string, roles: CsvRoleColumns, clock: LogClock, end: number): Promise<StillOpen | null> {
+  const rows = file.size <= MOST_BYTES ? await leftOutRows(file, delimiter, roles, clock).catch(() => null) : null;
+  return rows && stillOpenOf(rows, end);
+}

@@ -160,6 +160,8 @@ import { AddColumnForm } from "./components/AddColumnForm";
 import { RulesView } from "./components/RulesView";
 import { KeepWholeCases } from "./components/KeepWholeCases";
 import { carrySystemMarks, NO_PERSON, setSystemMarks, systemMarksOf } from "./system-work";
+import { stillOpenIn } from "./overdue-rows";
+import { showStillOpen } from "./still-open";
 import { carryEndMarks, endMarksOf, followEndMarks, setEndMarks, showEndMarksOf } from "./end-marks";
 import { carryCaseRules, caseRulesOf, followRules, setCaseRules, type CaseRule } from "./case-rules";
 import { carryCaseTargets, caseTargetsOf, followTargets, setCaseTargets } from "./case-target";
@@ -1145,12 +1147,16 @@ export default function App() {
         // Round LM-C76: what the log's setup is remembered by: the columns as picked, before any steps were put together.
         const joinedFrom = joinedFileChoice(picked)?.file, header = joinedFrom ? csvHeaderLine(await joinedFrom.slice(0, 1 << 16).text()) : csvHeader;
         const columns = restored ? null : header ? csvHeaderNames(header, usedDelimiter ?? ",") : analysis ? attributeNames(analysis) : null;
+        // Round LM-C299: before anything is worked out from its cases, which of them have steps in the file that nobody has done yet.
+        const untimed = analysis?.trace_summary?.untimed_rows, spanNow = analysis ? logSpan(analysis) : null, clockNow = analysis ? dataClock(analysis) : undefined;
+        const stillOpen = untimed && !untimed.events && untimed.missing > 0 && spanNow && clockNow ? await stillOpenIn(file, options.delimiter ?? ",", options, clockNow, spanNow[1]) : null;
         if (!accepts()) return;
         const chosen = chosenColumns(miningOptions, joinedFileChoice(picked));
         rememberUnnamedZone(descriptor.source_id, noZone);
         liveSource.current = descriptor.source_id; showPageLog(descriptor.source_id, analysis?.trace_summary?.run_id);
         setLiveSourceId(descriptor.source_id);
         clearSourceCaches();
+        showStillOpen(stillOpen);
         nameOwners(options.resourceColumn, [...analysis?.event_attributes ?? [], ...analysis?.case_attributes ?? []].map(({ key }) => key));
         setSource({
           ...descriptor,

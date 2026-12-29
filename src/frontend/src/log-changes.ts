@@ -7,6 +7,7 @@ import { areUsualColumns, type AttributeBreakdown, type SpanMeasure } from "./at
 import { withDoersSlices } from "./change-doers";
 import { handsText, withHandsSlices, type NewHands } from "./change-hands";
 import { withHoursSlices } from "./change-hours";
+import { closesCases } from "./closing-step";
 import { allButSparedSlices, changeBesidesSlices, sparedWords, type ChangeBesides } from "./change-besides";
 import { tellsHowFarSlices } from "./as-soon";
 import { saysOutcome } from "./case-columns";
@@ -148,6 +149,9 @@ function* withTargets(found: LogChanges, traces: readonly Trace[], given: LogCas
   return targets.length ? { ...found, targets: yield* targetOriginsSlices(targets, found.causes ?? [], cases, when, results, new Set(columns.filter(ofAmount).map(({ group }) => group))) } : found;
 }
 
+/** Round LM-C299: "Since Jul cases take 2.5 days less", and below it that those with state “Closed” do: 92% of all, and that a case is closed is why nothing changes. */
+const saysOnlyOver = ({ column, group }: LogPart): boolean => column && closesCases(group.name.short);
+
 function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, cutAtStart: readonly string[], amount: ChosenAmount | null, periods: GroupOverview | null, alone: ShareChange | null): Slices<LogChanges> {
   const cases = yield* underNewNames(yield* countedOfSlices(given)), when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
   if (!when) return NONE;
@@ -156,7 +160,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   const ended: CasePeriods = leavers ? { ...when, seconds: some(when.seconds, NaN) } : when, timed: CasePeriods = leavers ? { ...ended, of: some(when.of, -1), ended: true } : when, marked = leavers ? { ended: true as const } : {};
   const all = yield* changeParts(traces, cases, breakdowns, when, amount), { amounts, ofAmount } = all;
   // Round OX: the cases with "Open" are other ones on the next day: which there are more of is asked, what those with it do is not.
-  const status = yield* statusColumnsSlices(all.columns, cases.table), lasting = (part: LogPart) => !status.has(part.by), columns = all.columns.filter(lasting), parts = yield* allButSparedSlices(periods, all.parts.filter(lasting), columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), ended);
+  const status = yield* statusColumnsSlices(all.columns, cases.table), lasting = (part: LogPart) => !status.has(part.by), columns = all.columns.filter(lasting), parts = yield* allButSparedSlices(periods, all.parts.filter((part) => lasting(part) && !saysOnlyOver(part)), columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), ended);
   // Round LM-C115: where a step moved, whatever is timed from or to it, or to the one it passed, is timed otherwise since then: only its own new wait is news, once, of all of them.
   // Round LM-C279: but where that only follows from a longer wait, the wait is told.
   const order: ShareChange[] = [], turned: ShareChange[] = [];

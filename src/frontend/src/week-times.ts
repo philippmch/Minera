@@ -195,12 +195,14 @@ export function monthPlace(clock: LogClock, time: number): MonthPlace {
   }
   return place;
 }
+/** The days of a month counted from its beginning; the others are from its end. */
+const FROM_BEGINNING = 15;
 type MonthPlace = readonly [place: number, turn: number, date: number];
 /** Round NQ: of each day once: three million events are of a few hundred days, and a calendar date was made twice for each of them. */
 const MONTH_PLACES = new Map<number, MonthPlace>();
 function placeOfDay(date: Date): MonthPlace {
   const day = date.getUTCDate(), month = 12 * (date.getUTCFullYear() - 1970) + date.getUTCMonth();
-  return day <= 15 ? [day - 1, month, day] : [30 - (new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate() - day), month + 1, day];
+  return day <= FROM_BEGINNING ? [day - 1, month, day] : [30 - (new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate() - day), month + 1, day];
 }
 
 /** Round LM-C289: the half-hours of the day that hold nearly all of a step for it to be done by the timetable. */
@@ -1127,7 +1129,10 @@ export function windowWords({ unit, from, length, after, before }: WeekWindow): 
   if (unit === "month") {
     const days = (many: number) => many === 1 ? "day" : `${many} days`, last = PLACES.month - from;
     if (from === 0) return `${length === 1 ? "on" : "in"} the first ${days(length)} of a month`;
-    return last >= length ? `${length === 1 ? "on" : "in"} the last ${days(length)} of a month` : `in the last ${days(last)} of a month or the first ${days(length - last)} of the next`;
+    // Round LM-C299: neither at the beginning nor at the end: "Accruals", from the 2nd to the 5th, was "done in the last 4 days of a month only".
+    if (from + length <= FROM_BEGINNING) return datesWords(from + 1, from + length);
+    if (last > length) return length === 1 ? `${last - 1} days before the last of a month` : `${last - 1} to ${last - length} days before the last of a month`;
+    return last === length ? `${length === 1 ? "on" : "in"} the last ${days(length)} of a month` : `in the last ${days(last)} of a month or the first ${days(length - last)} of the next`;
   }
   if (unit === "hour") return `between ${clockHour(from)} and ${clockHour(from + length)}`;
   if (length === 1) return `on a ${WEEKDAYS[from]}${after === undefined ? "" : ` after ${clockHour(after)}`}${before === undefined ? "" : ` before ${clockHour(before)}`}`;
@@ -1135,6 +1140,8 @@ export function windowWords({ unit, from, length, after, before }: WeekWindow): 
 }
 
 const ordinal = (day: number) => `${day}${day % 10 === 1 && day !== 11 ? "st" : day % 10 === 2 && day !== 12 ? "nd" : day % 10 === 3 && day !== 13 ? "rd" : "th"}`;
+/** "on the 25th of a month", "on the 24th or 25th of a month", "from the 23rd to the 25th of a month". */
+const datesWords = (first: number, last: number): string => first === last ? `on the ${ordinal(first)} of a month` : last === first + 1 ? `on the ${ordinal(first)} or ${ordinal(last)} of a month` : `from the ${ordinal(first)} to the ${ordinal(last)} of a month`;
 /** "on Tuesdays and Fridays", "on the 25th of a month", "on the 24th or 25th of a month", "from the 23rd to the 25th of a month", "in the last 2 days of a month". */
 /** "Mondays and Tuesdays", "Mondays, Wednesdays and Fridays", "Mondays to Wednesdays". */
 const daysInWords = (days: readonly number[]): string => {
@@ -1142,7 +1149,7 @@ const daysInWords = (days: readonly number[]): string => {
   return last > 1 && days.every((day, at) => day === days[0] + at) ? `${names[0]} to ${names[last]}` : last > 0 ? `${names.slice(0, last).join(", ")} and ${names[last]}` : names[0];
 };
 export const ownDaysWords = ({ days, dates, window }: WeekFinding & { kind: "days" }): string => days.length ? `on ${daysInWords(days)}`
-  : !dates ? windowWords(window) : dates[0] === dates[1] ? `on the ${ordinal(dates[0])} of a month` : dates[1] === dates[0] + 1 ? `on the ${ordinal(dates[0])} or ${ordinal(dates[1])} of a month` : `from the ${ordinal(dates[0])} to the ${ordinal(dates[1])} of a month`;
+  : dates ? datesWords(...dates) : windowWords(window);
 
 /** What the times outside of it are called. */
 const restWords = ({ unit, after }: WeekWindow) => after !== undefined ? "at that time on other days" : unit === "hour" ? "at other times" : unit === "day" ? "on other days" : "in the rest of the month";

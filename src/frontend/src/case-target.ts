@@ -30,6 +30,7 @@ import { inChunks, onceThere, sharedSlices, type Slices } from "./slices";
 import { casesOfTable } from "./step-columns";
 import { readStored, writeStored } from "./storage";
 import { unendedSlices } from "./open-steps";
+import { shownStillOpen } from "./still-open";
 import { OPEN_WAIT_SHARE, stillUsualSlices, usualWait } from "./usual-waits";
 import type { WorkingSchedule } from "./working-hours";
 import { ascending, inOrder, orderOf } from "./sorted";
@@ -424,7 +425,7 @@ export function* stalledCasesOf(table: FlatCases, end: number | null = null): Sl
  * Round PE: what the cases' states go by, kept by when the steps ended: the log as opened is held for its filtered views
  * as a table of its own with the same steps (KeepWholeCases.tsx), and all was worked out again for it after the first filter.
  */
-const statesBy = ({ steps, offsets, starts, names, columns }: FlatCases, end: number | undefined) => [steps, offsets, starts, names, columns, end, shownEndMarks()];
+const statesBy = ({ steps, offsets, starts, names, columns }: FlatCases, end: number | undefined) => [steps, offsets, starts, names, columns, end, shownEndMarks(), shownStillOpen()];
 // Round NA: worked out once for the views that ask for it.
 const markedOf = (table: FlatCases, end: number | null) => markRunningOf(table.ends, statesBy(table, end ?? flatSpan(table)?.[1]), () => onceThere(casesOfTable(table) ?? table, () => markRunning(table, end)));
 const markRunningOf = sharedSlices<{ running: Uint8Array; stalled: ReadonlySet<number> }>();

@@ -5,6 +5,7 @@ import { daysGroupSlices } from "./days-group";
 import { handsGroupsSlices } from "./hands-group";
 import { sheetWithUnits } from "./unit-words";
 import { shownEndMarks } from "./end-marks";
+import { shownStillOpen } from "./still-open";
 import { type AttributeBreakdown, attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable, withoutOnesOfValues } from "./attribute-breakdown";
 import { comesNextSlices, listedInWorkbook, nextInSheet, turnsOf, turnsTable, workListSlices } from "./work-list";
 import { casesInWholeSlices, keptStateSlices, standingKeptSlices, standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
@@ -175,7 +176,7 @@ export const foundBefore = (traces: readonly Trace[]): boolean => complete.has(t
 export function* reportFindingSlices(request: ReportRequest, tell?: (findings: ReportFindings) => void, tellEach?: (findings: ReportFindings) => void): Slices<ReportFindings> {
   const { data, traces, working, logSpan, allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, whole, filters = [], map, mapNote } = request;
   // Whatever is worked out differently with another setting belongs here. The models that follow may bring steps of their own.
-  const by = [data, data.activities, working.on && working, logSpan?.[0], logSpan?.[1], allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, whole, amountPicks(), shownEndMarks()];
+  const by = [data, data.activities, working.on && working, logSpan?.[0], logSpan?.[1], allCases, stoppedFiltered, targets, rules, systemMarks, allAmounts, whole, amountPicks(), shownEndMarks(), shownStillOpen()];
   const work = found(traces, by, () => findingSlices(request, (findings) => { soFar.set(traces, { by, findings, each: null }); }, (each) => { soFar.set(traces, { by, findings: soFar.get(traces)?.findings ?? each, each }); }));
   // Round LM-C292: nor what the filters themselves bring about.
   const seen = (findings: ReportFindings): ReportFindings => ({ ...findings, filters, map, mapNote, ...(findings.changes ? { changes: withoutConditionChanges(findings.changes, filters) } : {}) });

@@ -9,6 +9,7 @@
 import { eventTimes } from "./attribute-breakdown";
 import type { FlatCases } from "./flat-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
+import { openByRows, shownStillOpen } from "./still-open";
 import type { Trace } from "./types";
 
 /** A step that has two times mostly, and so often at least, is one that takes time. */
@@ -19,7 +20,17 @@ const LACKING = 0.03;
 const FORGOTTEN = 2;
 
 /** 1 for each case whose last step still runs when the log ends (`end`, ms); null where the log does not say when steps start, or none does. */
-export const unendedSlices = (table: FlatCases, end: number): Slices<Uint8Array | null> => unendedOf(table, [end], () => findUnended(table, end));
+export const unendedSlices = (table: FlatCases, end: number): Slices<Uint8Array | null> => unendedOf(table, [end, shownStillOpen()], function* () {
+  return withOpenRows(yield* findUnended(table, end), table.ids, ({ offsets, ends }) => (index) => { let last = NaN; for (let at = offsets[index]; at < offsets[index + 1]; at++) if (!(ends[at] <= last) && !Number.isNaN(ends[at])) last = ends[at]; return last; }, table, end);
+});
+/** Round LM-C299: the value of a case that runs as the file has steps of it nobody has done yet (still-open.ts). */
+export const OPEN_ROWS = 2;
+function withOpenRows<Of>(unended: Uint8Array | null, ids: readonly string[], lastOf: (of: Of) => (index: number) => number, of: Of, end: number): Uint8Array | null {
+  const open = openByRows(ids, lastOf(of), end);
+  if (!open) return unended;
+  for (let index = 0; index < open.length; index++) open[index] = unended?.[index] ? unended[index] : open[index] && OPEN_ROWS;
+  return open;
+}
 const unendedOf = sharedSlices<Uint8Array | null>();
 
 function* findUnended({ offsets, steps, starts, ends, names }: FlatCases, end: number): Slices<Uint8Array | null> {
@@ -59,6 +70,12 @@ const LIFECYCLE_START = /^start$/i, LIFECYCLE_COMPLETE = /^(complete|completed|e
 
 /** The same for a log with an event for the start and one for the end of a step (XES): the last event of a case is a start. */
 export function* begunLastSlices(traces: readonly Trace[], steps: number, end: number): Slices<Uint8Array | null> {
+  return byOpenRows(yield* findBegunLast(traces, steps, end), traces, end);
+}
+/** The cases of a log whose steps have no start of their own, with those the file has open steps of. */
+export const byOpenRows = (unended: Uint8Array | null, traces: readonly Trace[], end: number): Uint8Array | null =>
+  withOpenRows(unended, shownStillOpen() ? traces.map(({ case_id }) => case_id) : [], () => (index) => { let last = NaN; for (const time of eventTimes(traces[index])) if (!Number.isNaN(time) && !(time <= last)) last = time; return last; }, null, end);
+function* findBegunLast(traces: readonly Trace[], steps: number, end: number): Slices<Uint8Array | null> {
   const starts = new Uint32Array(steps), ended = new Uint32Array(steps), longest = new Float64Array(steps), open: [number, number, number][] = [];
   yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
     const { events } = traces[index], times = eventTimes(traces[index]), running = new Map<number, number>();

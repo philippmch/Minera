@@ -45,8 +45,8 @@ const FEWEST = 5, EVENTS = 4, SEVERAL = 0.6, OWN_WAY = 0.75, MOST_PARTS = 50;
 const UNSURE = 0.4, LEFT = 0.6;
 /** The share of the steps done again in a case, and how much of that may be left within the parts. */
 const AGAIN = 0.3, STILL_AGAIN = 1 / 3;
-/** What numbers its cases by itself, so that the same numbers come in each of them. */
-const NUMBERS_ITS_OWN = /(^|[^a-z])(site|standort|plant|werk|branch|filiale|company|bukrs|mandant|tenant|store|shop|depot|warehouse|lager|location|clinic|hospital|school|office|agency|agence|region|country|land|year|jahr|gjahr|sede|sucursal|sito)([^a-z]|$)/;
+/** What numbers its cases by itself, so that the same numbers come in each of them. Round LM-C299: and the period a company's books are closed for, every month anew. */
+const NUMBERS_ITS_OWN = /(^|[^a-z])(site|standort|plant|werk|branch|filiale|company|bukrs|mandant|tenant|store|shop|depot|warehouse|lager|location|clinic|hospital|school|office|agency|agence|region|country|land|year|jahr|gjahr|sede|sucursal|sito|(?:fiscal |posting |closing |accounting |buchungs)?period[eoa]?|month|monat|monate?s?abschluss|quarter|quartal|mes|mois|maand|mese|trimestre|semester|cycle|season)([^a-z]|$)/;
 /** Round OT: train 1000 runs again every day, and a kitchen's order 17 comes again tomorrow: the day such a number is of, by its name, and what runs daily, where any day beside it is that. */
 const DAY_OF = /(^|[^a-z])(?:betriebs|verkehrs|fahr|geschafts|(?:service|operating|operations?|operational|business|trading|run|flight|departure|trip|shift)[ _-]?)(?:tag|day|date|datum)$/;
 const RUNS_DAILY = /(^|[^a-z])(?:zug|train|flight|flug|fahrt|trip|voyage|umlauf|lauf|kurs|tren|vuelo|vol|treno|volo|trein|vlucht|tog)[ _-]?(?:no|nr|num|number|nummer|id|code|numero)?$/;

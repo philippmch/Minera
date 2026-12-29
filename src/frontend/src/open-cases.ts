@@ -44,7 +44,8 @@ import { numbersOf } from "./number-list";
 import type { DurationStats, Trace } from "./types";
 import { calendarSeconds } from "./calendar-seconds";
 import { endSteps, shownEndMarks } from "./end-marks";
-import { begunLastSlices, unendedSlices } from "./open-steps";
+import { begunLastSlices, byOpenRows, OPEN_ROWS, unendedSlices } from "./open-steps";
+import { shownStillOpen } from "./still-open";
 import { inChunks, onceThere, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import { turnedDownSlices } from "./turned-down";
@@ -74,6 +75,8 @@ export interface CutSide {
   at: number;
   /** Round LM-C187: the steps that have started and not ended (open-steps.ts), most cases first; those cases are not in `steps`. */
   unended?: { activity: number; name: string; cases: number }[];
+  /** Round LM-C299: how many the file has steps of that nobody has done yet (still-open.ts); they are in neither list. */
+  openRows?: number;
   /** The steps cases usually end (start) with: at least half of the cases with them end (start) there, most cases first. */
   usual: string[];
   /** Round LM-C278: the steps such cases stand at that last until something ends them (lasting.ts), most cases first: they have no usual end to come to. */
@@ -285,7 +288,7 @@ export function* caseEndingSlices(traces: readonly Trace[], activities: readonly
   // Round MV: worked out once for the views that ask for it.
   return yield* endingsOf(traces, endingsBy(activities, span, measure), () => onceThere(traces, () => endingSlices(traces, activities, span, measure)));
 }
-const endingsOf = sharedSlices<CaseEndings>(), endingsBy = (activities: readonly string[], span: readonly [number, number] | null | undefined, measure?: SpanMeasure) => [activities.join("\u0000"), shownEndMarks(), span?.[0], span?.[1], measure ?? calendarSeconds];
+const endingsOf = sharedSlices<CaseEndings>(), endingsBy = (activities: readonly string[], span: readonly [number, number] | null | undefined, measure?: SpanMeasure) => [activities.join("\u0000"), shownEndMarks(), shownStillOpen(), span?.[0], span?.[1], measure ?? calendarSeconds];
 /** Round NT: a whole log's span says no more than its cases do: with and without it they were gone through twice. */
 function* spanThatCounts(traces: readonly Trace[], span?: readonly [number, number] | null): Slices<readonly [number, number] | null | undefined> {
   if (span && !(yield* farDateSlices(traces))) { const [first, last] = yield* timesSpan(traces); if (!(span[0] < first || span[1] > last)) return null; }
@@ -368,8 +371,10 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   /** `still`: those longer there than that, as cases of their kind are. */
   const side = (edges: Array<[number, number]>, counts: Uint32Array, are: Uint8Array, waits: number[][], within: Float64Array, distance: (time: number) => number, at: number, last: boolean, still?: ReadonlySet<number>): CutSide | null => {
     const ids: string[] = [], count = new Uint32Array(steps), standing = new Uint32Array(steps);
+    let openRows = 0;
     for (let c = 0; c < traces.length; c++) {
       const [step, time] = edges[c];
+      if (last && unended?.[c] === OPEN_ROWS) { ids.push(traces[c].case_id); openRows++; continue; }
       if (last && unended?.[c]) { ids.push(traces[c].case_id); if (step >= 0 && step < steps) standing[step]++; continue; }
       if (step < 0 || step >= steps || Number.isNaN(within[step]) || last && over?.[c]) continue;
       if (distance(time) <= within[step] || still?.has(c)) { ids.push(traces[c].case_id); count[step]++; }
@@ -377,7 +382,7 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
     }
     if (!ids.length) return null;
     const own = stepsOf(standing, waits, within).map(({ activity, name, cases }) => ({ activity, name, cases }));
-    return { ids, steps: stepsOf(count, waits, within), ...(own.length ? { unended: own } : {}), at, usual: usualSteps(counts, are) };
+    return { ids, steps: stepsOf(count, waits, within), ...(own.length ? { unended: own } : {}), ...(openRows ? { openRows } : {}), at, usual: usualSteps(counts, are) };
   };
   yield;
   const earlyWithin = usualWaits(ending, lastOnes, after), long: { index: number; step: number; waited: number }[] = [];
@@ -443,7 +448,7 @@ function* askedNote(traces: readonly Trace[], activities: readonly string[], { a
 /** Round LM-C187: 1 for each case whose last step has started and not ended when the log ends; null where there is none. */
 function* stillAtSlices(traces: readonly Trace[], activities: readonly string[], end: number): Slices<Uint8Array | null> {
   const source = logStartSource(traces);
-  if (!source) return null;
+  if (!source) return byOpenRows(null, traces, end);
   if (source.kind === "column") return yield* unendedSlices(yield* casesOfLogSlices(traces, activities), end);
   // The start of a step is the last thing the case has: it runs if such steps end otherwise, and it began no longer ago than twice the longest.
   return yield* begunLastSlices(traces, activities.length, end);

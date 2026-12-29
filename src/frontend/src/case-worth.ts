@@ -10,7 +10,7 @@ import { stepOfDate } from "./case-dates";
 import { RUNNING, STOPPED, runningCaseSlices, stalledCasesOf } from "./case-target";
 import { flatSpan, type FlatCases } from "./flat-cases";
 import { edgeKey } from "./layout";
-import { unendedSlices } from "./open-steps";
+import { OPEN_ROWS, unendedSlices } from "./open-steps";
 import { hours, type SheetTable } from "./sheet-export";
 import { hiddenKey, inChunks, sharedSlices, type Slices } from "./slices";
 import { middleOf } from "./timing-overview";
@@ -34,6 +34,8 @@ export interface StepStanding {
   worth: AmountFigures | null;
   /** Round LM-C187: those for which the step has started and not ended, where there are such (open-steps.ts). */
   ongoing?: number;
+  /** Round LM-C299: those with steps in the file that nobody has done yet (still-open.ts). */
+  undone?: number;
   /** Round LM-C287: those with a date of theirs still ahead as the log ends ("Due back"), which one, and that what it is for is not done yet. */
   ahead?: { label: string; cases: number };
 }
@@ -128,9 +130,9 @@ function* findStanding(table: FlatCases, running: Uint8Array, end: number, measu
     cases.sort((a, b) => since[b] - since[a] || a - b);
     const worth = amount && amountFigures(cases.map((index) => amount.values[index]));
     const late = cases.map((index) => running[index] === STOPPED || stalled.has(index));
-    const ongoing = unended ? cases.reduce((sum, index) => sum + unended[index], 0) : 0;
+    const ongoing = unended ? cases.reduce((sum, index) => sum + Number(unended[index] === 1), 0) : 0, undone = unended ? cases.reduce((sum, index) => sum + Number(unended[index] === OPEN_ROWS), 0) : 0;
     const due = ahead ? cases.reduce((sum, index) => sum + Number(ahead.holds(index)), 0) : 0;
-    rows.push({ ...(ongoing ? { ongoing } : {}), ...(due ? { ahead: { label: ahead!.label, cases: due } } : {}), activity: table.names[step], cases, since: cases.map((index) => since[index]), long: late.reduce((sum, own) => sum + Number(own), 0), late, median: middleOf(Float64Array.from(cases, (index) => since[index]).sort()), max: since[cases[0]], worth });
+    rows.push({ ...(ongoing ? { ongoing } : {}), ...(undone ? { undone } : {}), ...(due ? { ahead: { label: ahead!.label, cases: due } } : {}), activity: table.names[step], cases, since: cases.map((index) => since[index]), long: late.reduce((sum, own) => sum + Number(own), 0), late, median: middleOf(Float64Array.from(cases, (index) => since[index]).sort()), max: since[cases[0]], worth });
   }
   const total = (row: StepStanding) => row.worth?.total ?? 0;
   return rows.sort((a, b) => total(b) - total(a) || b.cases.length - a.cases.length || a.activity.localeCompare(b.activity));
@@ -164,8 +166,11 @@ export function aheadWords(rows: readonly StepStanding[]): string {
 export function standingWords(rows: readonly StepStanding[], last = false): string {
   const { cases } = standingTotal(rows), ongoing = rows.reduce((sum, row) => sum + (row.ongoing ?? 0), 0), one = cases === 1;
   if (last) return `still ${one ? "goes" : "go"} on`;
-  if (!ongoing) return `${one ? "has" : "have"} got no further than a step most cases go on from`;
-  return `${one ? "is" : "are"} at a step that has not ended${ongoing < cases ? ", or have got no further than one most cases go on from," : ""}`;
+  // Round LM-C299: or the file has steps of theirs that nobody has done yet (still-open.ts).
+  const undone = rows.reduce((sum, row) => sum + (row.undone ?? 0), 0);
+  if (!ongoing && !undone) return `${one ? "has" : "have"} got no further than a step most cases go on from`;
+  const ways = [...(undone ? [`${one ? "has" : "have"} steps in the file that nobody has done yet`] : []), ...(ongoing ? [`${one ? "is" : "are"} at a step that has not ended`] : []), ...(ongoing + undone < cases ? ["have got no further than one most cases go on from,"] : [])];
+  return ways.length > 2 ? `${ways[0]}, ${ways[1]}, or ${ways[2]}` : ways.join(", or ");
 }
 
 /** All of them together: the cases, and what they are worth. */

@@ -7,6 +7,7 @@ import { caseSpanSlices, everyGroup, startGroupingSlices } from "./case-groups";
 import { lastingSlices } from "./lasting";
 import { laterPartSlices, RUNNING, runningCaseSlices, targetResultSlices, type CaseTarget, type TargetResult } from "./case-target";
 import { shownEndMarks } from "./end-marks";
+import { shownStillOpen } from "./still-open";
 import { casesOfLogSlices, flatSpan, type FlatCases } from "./flat-cases";
 import { groupOverviewSlices, type GroupOverview } from "./group-overview";
 import type { LogClock } from "./log-clock";
@@ -22,7 +23,7 @@ const FAR_END = 5 * 366 * 86_400_000;
 /** `logEnd`: when the log as opened ends, for a filtered part of it. */
 export function logCasesSlices(traces: readonly Trace[], names: readonly string[], logEnd: number | null = null): Slices<LogCases> {
   // Round NA: worked out once for the views that ask for it, so that what each finds in these cases answers the others too.
-  return logCasesOf(traces, [names.join("\u0000"), logEnd, shownEndMarks()], () => readLogCases(traces, names, logEnd));
+  return logCasesOf(traces, [names.join("\u0000"), logEnd, shownEndMarks(), shownStillOpen()], () => readLogCases(traces, names, logEnd));
 }
 const logCasesOf = sharedSlices<LogCases>();
 

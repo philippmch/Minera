@@ -18,24 +18,25 @@ function Side({ side, end, when }: { side: CutSide; end: boolean; when: string }
   const one = side.ids.length === 1;
   const steps = side.steps.slice(0, SHOWN_STEPS);
   const more = side.steps.length - steps.length;
-  const { unended = [] } = side, there = unended.reduce((sum, { cases }) => sum + cases, 0);
+  const { unended = [], openRows = 0 } = side, there = unended.reduce((sum, { cases }) => sum + cases, 0);
   const usual = side.usual.slice(0, 3).map((name) => `“${cutName(name)}”`).join(", ") + (side.usual.length > 3 ? ` and ${side.usual.length - 3} more` : "");
   return (
     <>
       <strong>{numberFormat.format(side.ids.length)} case{one ? " was" : "s were"} probably {end ? "still running when the log ends" : "already running when the log begins"}</strong> ({when}):{" "}
+      {openRows > 0 && <>{openRows === side.ids.length ? one ? "it has" : "they have" : `${numberFormat.format(openRows)} of them ${openRows === 1 ? "has" : "have"}`} steps in the file that nobody has done yet.{(there > 0 || steps.length > 0) && " "}</>}
       {there > 0 && <>
-        {there === side.ids.length ? one ? "its" : "their" : `of ${numberFormat.format(there)} the`} last step has started and not ended:{" "}
+        {there === side.ids.length ? one ? "its" : "their" : `${openRows > 0 ? "Of" : "of"} ${numberFormat.format(there)} the`} last step has started and not ended:{" "}
         {unended.slice(0, SHOWN_STEPS).map(({ activity, name, cases }, index) => <span key={activity} title={name}>{index > 0 ? ", " : ""}“{cutName(name)}” ({numberFormat.format(cases)})</span>)}
         {unended.length > SHOWN_STEPS ? ` and ${unended.length - SHOWN_STEPS} more step${unended.length === SHOWN_STEPS + 1 ? "" : "s"}` : ""}.{steps.length > 0 && " "}
       </>}
-      {steps.length > 0 && <>{there > 0 ? "The others" : one ? "it" : "they"} {end ? "stopped at a step most cases go on from, less than its usual wait before the end" : `${one ? "starts" : "start"} at a step most cases come to from an earlier one, less than its usual wait after the start`}:{" "}
+      {steps.length > 0 && <>{there > 0 || openRows > 0 ? "The others" : one ? "it" : "they"} {end ? "stopped at a step most cases go on from, less than its usual wait before the end" : `${one ? "starts" : "start"} at a step most cases come to from an earlier one, less than its usual wait after the start`}:{" "}
       {steps.map((step, index) => (
         <span key={step.activity} title={`95% of the ${numberFormat.format(step.goOn)} times a case ${end ? "went on from" : "came to"} “${step.name}”, it did within ${longDuration(step.within)}`}>
           {index > 0 ? ", " : ""}“{cutName(step.name)}” ({numberFormat.format(step.cases)})
         </span>
       ))}
       {more > 0 ? ` and ${more} more step${more === 1 ? "" : "s"}` : ""}.</>}
-      {usual && !(there > 0 && !steps.length) && <> Cases usually {end ? "end" : "start"} with {usual}.</>}
+      {usual && !(there + openRows > 0 && !steps.length) && <> Cases usually {end ? "end" : "start"} with {usual}.</>}
     </>
   );
 }
