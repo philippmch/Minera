@@ -8,6 +8,7 @@
 import { OWNER_KEY } from "./owner-key";
 import { tellsHowFarSlices } from "./as-soon";
 import { countsOn } from "./counts-on";
+import { namedDoBy } from "./do-by";
 import { askedAfterOf, asksCustomer } from "./asked-after";
 import { givenAfter, givenAtTheEnd } from "./given-late";
 import { cellAt, eventsOf, firstOf, leanLog, LeanTrace, stepAt, stepsIn, type LeanCases, eventsIn } from "./lean-cases";
@@ -172,6 +173,8 @@ export const saysNothing = (value: string): boolean => { const text = value.trim
 
 /** Cases read to tell whether a column holds the case's duration, and how closely the two must go together. */
 const RESTATE_SAMPLE = 2000, RESTATE_CASES = 20, RESTATE = 0.97;
+/** Round LM-C276: how closely a price goes with the time it is for: many share the same one. */
+const PRICED = 0.85;
 
 /**
  * Round LM-C74: whether a number of each case is how long the case took ("throughput days", "Resolution time (h)"): the
@@ -184,8 +187,10 @@ export function restatesDuration(traces: readonly Trace[], valueOf: (trace: Trac
 /**
  * `second`: how much a second is in what `spanOf` gives. Round LM-C183: `counted`, only where the number counts seconds, minutes,
  * hours, days or weeks of the time, not where the time grows with it: the pages of a print job are why printing takes longer.
+ * Round LM-C276: `price`: an amount of money that follows the time step by step is what the time costs, whatever an hour does: "Cases with
+ * Amount of 12 or more take longer: typically 5.6 hours, the others 1.7" was told of a car park.
  */
-export function restatesSpan(cases: number, valueOf: (index: number) => string | null | undefined, spanOf: (index: number) => number, second: number, counted = false): boolean {
+export function restatesSpan(cases: number, valueOf: (index: number) => string | null | undefined, spanOf: (index: number) => number, second: number, counted = false, price = false): boolean {
   const step = Math.max(1, Math.floor(cases / RESTATE_SAMPLE)), values: number[] = [], spans: number[] = [];
   for (let index = 0; index < cases; index += step) {
     const text = valueOf(index)?.trim(), value = text ? numberOrClock(text) : NaN;
@@ -202,8 +207,11 @@ export function restatesSpan(cases: number, valueOf: (index: number) => string |
   // Round LM-C179: a rental of one day is back after 22 to 26 hours: a third of the cases share a number and none a time, so the
   // order of the days booked could never be that of the days taken to more than 0.975. A number that is the time in a unit of
   // it is held to what it could be; one the time only grows with (the pieces of a batch) says what makes it longer.
-  return both / own >= RESTATE && inUnits(values, spans, second);
+  return both / own >= RESTATE && (price && both / Math.sqrt(own * other) >= PRICED || inUnits(values, spans, second));
 }
+
+/** Round LM-C276: an amount of money, which may be what the time costs. */
+const isPrice = ({ key }: Pick<AttributeBreakdown, "key">): boolean => amountKind(key) === 2;
 
 /** Round LM-C187: a time as its minutes ("1:20" is 80, or 1 and a third where it is minutes and seconds: a unit of time both ways), and a number as it is. */
 export function numberOrClock(text: string): number {
@@ -1240,7 +1248,7 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   for (const entry of result) if (!entry.restates && (entry.level === "case" ? holdsTime(entry.key) : timeBetweenSteps(entry.key))) entry.restates = "duration";
   for (const entry of result) if (!entry.restates && entry.level === "event" && saysWay(entry.key)) entry.restates = "path";
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
-    && restatesSpan(size, valueOf(entry), spanOf, 1000))) entry.restates = "duration";
+    && restatesSpan(size, valueOf(entry), spanOf, 1000, false, isPrice(entry)))) entry.restates = "duration";
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
   // Round LM-C91: one value for every case tells no case from another ("payment_sequential": 1).
@@ -1861,7 +1869,7 @@ const START_NAME = /(?:^|[^a-z])(order|ordered|created?|creation|creat|received?
 /** "OrderDate" as "order date", "Fälligkeit" as "falligkeit". */
 const plainWords = (key: string) => key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
 /** Whether a column's name says that it is a deadline, or that it is when the case began. */
-export const deadlineName = (key: string): boolean => DEADLINE_NAME.test(plainWords(key));
+export const deadlineName = (key: string): boolean => { const name = plainWords(key); return DEADLINE_NAME.test(name) || namedDoBy(name); };
 export function startDateName(key: string): boolean { const name = plainWords(key); return START_NAME.test(name) && !END_NAME.test(name); }
 
 /**
@@ -3191,7 +3199,7 @@ function* leaveOutWaits(traces: readonly Trace[], found: DurationStandOut[], bre
   for (const entry of numbers) {
     yield;
     const valueOf = caseValues(traces, entry), sampled = traces.length / stride;
-    const way = [...waits].find(([, { cases, times }]) => cases.length >= HAVE_WAIT * sampled && restatesSpan(cases.length, (at) => valueOf(cases[at]), (at) => times[at], 1))?.[0];
+    const way = [...waits].find(([, { cases, times }]) => cases.length >= HAVE_WAIT * sampled && restatesSpan(cases.length, (at) => valueOf(cases[at]), (at) => times[at], 1, false, isPrice(entry)))?.[0];
     if (way === undefined) continue;
     const without = new Float64Array(traces.length).fill(NaN);
     yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
@@ -4087,7 +4095,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       if (!entry.values.some((_, row) => told(row))) continue;
       yield;
       // Round OY: a number that is this wait ("TAXI_OUT") says nothing of it, and took the place of what does (the airport that is slow).
-      if (entry.numeric) { const valueOf = caseValues(traces, entry); if (restatesSpan(cases.length, (at) => valueOf(cases[at]), (at) => times[at], 1)) continue; }
+      if (entry.numeric) { const valueOf = caseValues(traces, entry); if (restatesSpan(cases.length, (at) => valueOf(cases[at]), (at) => times[at], 1, false, isPrice(entry))) continue; }
       let taken = 0;
       const parts = Array.from(counts, (count) => room.subarray(taken, taken += count)), filled = new Int32Array(counts.length);
       for (let at = 0; at < cases.length; at++) { const row = rows[cases[at]]; if (row >= 0) parts[row][filled[row]++] = times[at]; }
@@ -4424,7 +4432,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     const entry = perCase.find(({ key, level }) => key === item.key && level === item.level)!;
     if (!entry.numeric || way < 0) return false;
     const own = timesOf(item), sideways = waysOf.get(own)!, along = numbersOf(Int32Array, sideways, (_, place) => place).filter((place) => sideways[place] === way), valueOf = caseValues(traces, entry);
-    return restatesSpan(along.length, (index) => valueOf(own.cases[along[index]]), (index) => own.times[along[index]], 1);
+    return restatesSpan(along.length, (index) => valueOf(own.cases[along[index]]), (index) => own.times[along[index]], 1, false, isPrice(entry));
   };
   /**
    * Round LM-C199: whether a value's cases wait longer for a step only as they leave out one between: "Cases with Reminder “none”

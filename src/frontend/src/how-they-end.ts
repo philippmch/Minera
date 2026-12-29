@@ -13,6 +13,7 @@ import { withoutClosingSlices } from "./closing-step";
 import { sharesApart, type ComparisonText } from "./compare";
 import { decidedSlices } from "./decided-cases";
 import { endsAfterSlices } from "./ends-after";
+import { lastedSlices } from "./how-long-open";
 import { endStepSlices, type EndStep } from "./end-steps";
 import { endsTogetherSlices, endTogetherSentence, saysAlone, type EndTogether, type Factor } from "./ends-together";
 import type { FlatCases } from "./flat-cases";
@@ -225,6 +226,8 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
     // An end (nearly) all or none of one side come to lies behind the step, or is reached around it only: that is the way there.
     const apart = ways.map((count, end) => groups[end].given !== undefined && Math.min(count / cases, rest[end] / others) > NEVER && Math.max(count / cases, rest[end] / others) < ALWAYS && wide(count / cases, rest[end] / others) && wide(count / elsewhere[0], rest[end] / elsewhere[1]) && sharesApart(count, cases, rest[end], others, stepErrors) && (!matched || (count / cases - matched[end]) / (count / cases - rest[end] / others) >= LEFT) && !byWaiting(count, end) ? Math.sign(count / cases - rest[end] / others) : 0);
     for (let end = 0; end < width; end++) if (apart[end] && !(yield* onSameKinds(side, end, ways[end] / cases - rest[end] / others))) apart[end] = 0;
+    // Round LM-C276: whoever breaks off a course of treatments had fewer of them to miss.
+    if (apart.some(Boolean)) { const lasted = yield* lastedSlices(table, step, again, (index) => of[index] < 0 ? -1 : side(index)); if (lasted) apart.forEach((own, end) => { if (own && lasted(of, end, ways[end] / cases - rest[end] / others) < LEFT) apart[end] = 0; }); }
     if (!apart.some(Boolean)) continue;
     found.push({ by: "step", column: again ? "Done more than once" : "Step on the way", id: `${again ? "again" : "through"}:${name}`, name, words: again ? `cases doing “${name}” more than once` : `cases going through “${name}”`, way: again ? "again" : "step", ...(waited === null || soon ? {} : { waited: true as const }),
       over: cases, cases: ways, others: { over: others, cases: rest }, apart, side, weights: weightsOf(ways, cases, rest, others, apart), months: monthsOf(side) });

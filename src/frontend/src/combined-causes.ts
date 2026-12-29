@@ -52,7 +52,7 @@ import { comesTo, firstTwin, lastThere, twinWords } from "./step-twins";
 import { atUsual, mayCount, paceOf, sameWords } from "./step-pace";
 import type { Trace } from "./types";
 import { EITHER_WAY, momentSteps, momentTallySlices, stepsDoneAgain } from "./step-moments";
-import { dayOf, hourOf, ownHours, weekUnits, windowWords, type WeekWindow } from "./week-times";
+import { dayOf, hourOf, overlap, ownHours, weekUnits, windowWords, type WeekWindow } from "./week-times";
 import { givenNumber } from "./zero-unset";
 
 export type Sought = { level: AttributeBreakdown["level"] } & ({ value: string; /** Round LM-C184: other values that go the same way. */ or?: readonly string[]; /** Round LM-C193: it is an item of a list. */ item?: AttributeValueRow["item"] } | { from: number; years?: true } | { below: number; years?: true; /** Round LM-C209: a 0 stands for none given (zero-unset.ts). */ unset?: true });
@@ -1031,6 +1031,8 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
     let side = sidesOf(a, own, b, other);
     // Both: 0; the first alone: 1; the second alone: 2; neither: 3.
     let causes: readonly [Cause, Cause] = [own.cause, other.cause];
+    // Round LM-C276: articles handed in "between 8:00 and 20:00", "between 9:00 and 21:00" and "between 10:00 and 22:00" are copy-edited: that is one thing.
+    if (told.some((item) => (step === undefined ? item.waits && item.waits.from === ways[way!].from && item.waits.to === ways[way!].to : item.comes?.step === steps[step]) && hoursMoved(item.causes, causes))) continue;
     // Round LM-C272: a hotel's floor 3 and its room 301 together are its suites, which take longer on every floor: that is asked of any two values, not only of numbers.
     const kinds = asKinds.filter((kind) => kind !== candidate.a && kind !== candidate.b);
     // Round LM-C263: values side by side are told together only where each of them is so by itself, beside those of the other thing without them.
@@ -1255,6 +1257,13 @@ function withValuesJoined(told: readonly CombinedCause[], sides: readonly Int8Ar
     out.push(joined);
   });
   return out;
+}
+/** What two windows have in common, of the shorter one; `over`: of both taken together. */
+const shares = (over: number, a: number, b: number) => over * (a + b) / (1 + over) / Math.min(a, b);
+/** Round LM-C276: whether two pairs are the same thing beside (mostly) the same hours or days of the same step. */
+function hoursMoved(told: CombinedCause["causes"], own: CombinedCause["causes"]): boolean {
+  const moment = (causes: CombinedCause["causes"]) => causes.find((cause) => cause.kind === "when"), rest = (causes: CombinedCause["causes"]) => JSON.stringify(causes.filter((cause) => cause.kind !== "when")), [a, b] = [moment(told), moment(own)];
+  return a !== undefined && b !== undefined && a.step === b.step && told.length === own.length && rest(told) === rest(own) && shares(overlap(a.window, b.window), a.window.length, b.window.length) >= 0.5;
 }
 /** "“A”, “B” or “C”"; numbers from the smallest up. */
 const orWords = (parts: readonly string[]): string => {

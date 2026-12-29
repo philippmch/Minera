@@ -13,6 +13,7 @@ import {milestoneColumns} from "./csv-milestones";
 import {statusTimes} from "./csv-status-times";
 import {stepDurationColumns} from "./csv-step-duration";
 import {shortBeside} from "./csv-said-in-short";
+import {DO_BY} from "./do-by";
 import {stepBeside} from "./csv-step-beside";
 import {prospectBeside, shiftColumns} from "./csv-shifts-and-prospects";
 import {sampleEndColumn} from "./step-durations";
@@ -374,7 +375,7 @@ const looksDated = (name: string) => WHEN_OF.test(folded(name).trim());
 /** "transaction" of "TransactionType" and of "Transaction Date". */
 const stem = (name: string): string => folded(name).replace(/[ _-]?(?:type|kind|name|code|desc|description|date|time|timestamp|datetime|at|on)$/, "");
 /** Whether a column name says it holds a plan ("Planned Start", "Due date", "Soll-Beginn"), not what happened. */
-export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED_HINT);
+export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED_HINT) || hinted(name, DO_BY);
 /** Round LM-C117: what did happen beside its plan ("Ist-Lieferung" beside "Lieferdatum", "Actual Delivery" beside "Delivery Date"). */
 const ACTUAL_HINT = /^(?!.*(?:start|begin|departure|inizio|debut|anfang)).*(^|[^a-z])(actual|ist|tatsachlich\w*|effective|effettiv[ao]|reell?e?|real)([^a-z]|$)/;
 // Round LM-C67: names written together ("CreatedById", "actor_login"), and a hospital's staff.
@@ -600,14 +601,14 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Round LM-C138: "TransactionDate" goes with "TransactionType" ("EffectiveDate" beside it is from when the policy holds).
     // Round LM-C139: "Aktion am" goes with "Aktion" itself, more surely than with a kind of one.
     const kinds = names.filter(name => hinted(name, EVENT_KIND)).map(name => stem(name)), ofKind = ({name}: ColumnProfile) => steps.includes(beside(name, WHEN_OF)) ? 2 : Number(kinds.includes(stem(name)));
-    const ordered = [...dates].sort((a, b) => Number(a.filled < often) - Number(b.filled < often) || Number(hinted(a.name, PLANNED_HINT)) - Number(hinted(b.name, PLANNED_HINT)) || Number(hinted(a.name, VALUE_DATE)) - Number(hinted(b.name, VALUE_DATE)) || ofKind(b) - ofKind(a) ||
+    const ordered = [...dates].sort((a, b) => Number(a.filled < often) - Number(b.filled < often) || Number(plannedColumnName(a.name)) - Number(plannedColumnName(b.name)) || Number(hinted(a.name, VALUE_DATE)) - Number(hinted(b.name, VALUE_DATE)) || ofKind(b) - ofKind(a) ||
       Number(hinted(b.name, ACTUAL_HINT)) - Number(hinted(a.name, ACTUAL_HINT)) ||
       Number(hinted(b.name, END_HINT)) - Number(hinted(a.name, END_HINT)) ||
       Number(hinted(b.name, CHANGED_HINT)) - Number(hinted(a.name, CHANGED_HINT)) ||
       Number(hinted(b.name, TIME_HINT)) - Number(hinted(a.name, TIME_HINT)) || a.index - b.index);
     // Round LM-C67: a day beside the moment itself ("event_date" and "event_timestamp" in microseconds, Google
     // Analytics' export): the moment.
-    const moments = free().filter(column => hinted(column.name, TIME_HINT) && !hinted(column.name, PLANNED_HINT) && unixTimeUnit(rows, column.index) !== null && writtenTimeColumn(rows, column.index) === false);
+    const moments = free().filter(column => hinted(column.name, TIME_HINT) && !plannedColumnName(column.name) && unixTimeUnit(rows, column.index) !== null && writtenTimeColumn(rows, column.index) === false);
     // Round LM-C138: "endTs" before "startTs", as of written times.
     const moment = moments.find(column => hinted(column.name, END_HINT)) ?? moments[0];
     const day = ordered[0] && rows.every(row => !/\d:\d\d/.test(row[ordered[0].index] ?? ""));
@@ -819,7 +820,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Round LM-C242: a table with a row each time an incident changed (Microsoft Sentinel) says "ClosedTime" on the last of them only. All others
     // were left out; the time each row was written at stands beside it.
     else if (dated[0].filled < rows.length * 0.5) {
-      const always = dated.find(column => column.filled >= rows.length * 0.95 && column.name !== guess.caseColumn && !hinted(column.name, PLANNED_HINT) && movesWithin(rows, caseIndex, column.index));
+      const always = dated.find(column => column.filled >= rows.length * 0.95 && column.name !== guess.caseColumn && !plannedColumnName(column.name) && movesWithin(rows, caseIndex, column.index));
       if (always) guess.timestampColumn = always.name;
     }
   }

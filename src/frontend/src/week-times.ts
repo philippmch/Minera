@@ -68,7 +68,7 @@ export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
  * Hours of the day (0 to 23), days of the week (0: Monday) or of the month (0: the 1st; 30: its last day, 29: the one before it,
  * see `monthPlace`), `length` of them from `from` on, past the end from the first again.
  */
-export interface WeekWindow { unit: "hour" | "day" | "month"; from: number; length: number; /** Round LM-C255: from this hour of the (one) day on (early-rest.ts). */ after?: number; }
+export interface WeekWindow { unit: "hour" | "day" | "month"; from: number; length: number; /** Round LM-C255: from this hour of the (one) day on (early-rest.ts). */ after?: number; /** Round LM-C276: or until this one. */ before?: number; }
 
 /**
  * Whom it takes longer with then, or (round LM-C159) with which value of a column, and what it typically takes the others at that
@@ -532,6 +532,8 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   for (const item of found) {
     if (told.length === TOLD) break;
     if (byStep(item) && told.filter(byStep).length === TOLD_BY_STEP) continue;
+    // Round LM-C276: nor by when the step before was done what comes instead of the next one at an hour of its own.
+    if (item.what.kind === "step" && item.what.next && found.some(({ what, weight }) => what.kind === "step" && what.instead !== undefined && what.instead === (item.what as { at?: number }).at && what.step === (item.what as { step: number }).step && weight >= 0.5 * item.weight)) continue;
     if (told.some((other) => saysTheSame(other, item)) || onlyAgain(item) || !everyMonth(item) || !comesAgain(item) || !kinds.every(({ count, of }) => stands(item, count, of))) continue;
     told.push(item);
     yield;
@@ -632,6 +634,9 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   /**
    * Round LM-C264: which of two steps comes, by when it does. One talk in five on a Friday afternoon is missed, one in twenty at any other
    * time: an appointment is made for that hour, and only when the step before it was done and when the case began were looked at.
+   *
+   * Round LM-C276: of a course of treatments each follows on the one before, so that a missed one comes instead of just that: "After “Treatment” from
+   * Tuesday to Thursday, “Did not attend” comes next in 13% of the times" was told, and not that it is Monday mornings. And of a day also until when.
    */
   function* insteadOf(): Slices<void> {
     const next = new Float64Array(width * width), before = new Float64Array(width * width), had = new Int32Array(width);
@@ -645,17 +650,19 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     // Of each step that comes now and then: what usually follows on the step before it, where the one is not done after the other.
     const pairs = names.flatMap((_, step) => {
       const from = most((other) => other === step ? 0 : next[other * width + step]), usual = from < 0 ? -1 : most((other) => other === from ? 0 : next[from * width + other]);
-      return usual >= 0 && usual !== step && through[step] >= FEWEST && through[step] <= 0.5 * through[usual] && before[usual * width + step] <= NOT_AFTER * through[step] ? [{ step, usual }] : [];
+      // The step before comes again itself, mostly, and so it does after this one.
+      if (from >= 0 && next[from * width + from] > (usual < 0 ? 0 : next[from * width + usual]) && next[from * width + from] >= 2 * next[from * width + step] && 2 * next[step * width + from] >= names.reduce((sum, _, other) => sum + next[step * width + other], 0)) return through[step] >= FEWEST ? [{ step, usual: from, round: true }] : [];
+      return usual >= 0 && usual !== step && through[step] >= FEWEST && through[step] <= 0.5 * through[usual] && before[usual * width + step] <= NOT_AFTER * through[step] ? [{ step, usual, round: false }] : [];
     }), byTime = units.filter((unit) => unit !== "month");
-    const sure = errorsAmong(pairs.length * (byTime.reduce((sum, unit) => sum + windowsOf(unit), 0) + 24));
-    for (const { step, usual } of pairs) {
+    const sure = errorsAmong(pairs.length * (byTime.reduce((sum, unit) => sum + windowsOf(unit), 0) + 14 * 24));
+    for (const { step, usual, round } of pairs) {
       yield;
       const at = placeList(), of = placeList();
       for (const index of over) for (let place = offsets[index]; place < offsets[index + 1]; place++) if ((steps[place] === step || steps[place] === usual) && !Number.isNaN(ends[place])) { at.push(place); of.push(index); }
       // A refusal goes out the next morning, an invitation three days later: on another weekday for that alone. Both must take as long to come.
       const took = [numberList(), numberList()];
       const [events, whose] = [at.all(), of.all()];
-      for (let place = 0; place < events.length; place++) { const own = events[place]; if (own > offsets[whose[place]] && !Number.isNaN(ends[own - 1])) took[Number(steps[own] === step)].push(moment(own) - ends[own - 1]); }
+      for (let place = 0; place < events.length; place++) { const own = events[place]; if (own > offsets[whose[place]] && !Number.isNaN(ends[own - 1]) && (!round || steps[own - 1] === usual)) took[Number(steps[own] === step)].push(moment(own) - ends[own - 1]); }
       const quarters = took.map((times) => [0.25, 0.5, 0.75].map((share) => times.length ? quantile(ascending(times.all()), share) : 0));
       // Round LM-C267: a prescription typed in wrongly is put right half an hour later, a right one goes to the insurer at once, or, where the doctor was
       // asked, the next morning at eight: "comes instead 9% of the times between 9:00 and 21:00, 2% at other times" was only that.
@@ -667,19 +674,22 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       if (both[0].reduce((sum, share, hour) => sum + Math.min(share, both[1][hour]), 0) < SAME_HOURS) continue;
       for (const unit of byTime) {
         let one: Asked = { places: Uint8Array.from(done, (place) => (unit === "hour" ? hours : days)[place]), does, cases, when: (place) => moment(done[place]) }, best = bestWindow(one, unit, true, sure);
-        if (!best) continue;
-        // Of one day, from which hour on, where the morning of it is as any other time.
-        if (unit === "day" && best.window.length === 1 && units.includes("hour")) {
-          const day = best.window.from, weight = best.weight;
-          for (let after = HOURS[0]; after < 24 - HOURS[0]; after++) {
-            const places = Uint8Array.from(done, (place) => days[place] === day && hours[place] < after ? (day + 3) % 7 : days[place]), sides: { cases: [number, number]; held: [number, number] } = { cases: [0, 0], held: [0, 0] };
-            places.forEach((place, count) => { const side = place === day ? 0 : 1; sides.cases[side]++; sides.held[side] += does[count]; });
-            const { cases: [own, rest], held: [ownHeld, restHeld] } = sides;
-            if (own < FEWEST || !sharesApart(ownHeld, own, restHeld, rest, sure)) continue;
+        // Of one day, from which hour on or until which, where the rest of it is as any other time.
+        if (unit === "day" && units.includes("hour") && (!best || best.window.length === 1)) {
+          const whole = best?.weight ?? 0, tally = [new Float64Array(7 * 24), new Float64Array(7 * 24)], all = [0, 0];
+          done.forEach((place, count) => { const key = 24 * days[place] + hours[place]; tally[0][key]++; tally[1][key] += does[count]; all[0]++; all[1] += does[count]; });
+          for (const day of best ? [best.window.from] : [0, 1, 2, 3, 4, 5, 6]) for (const late of [true, false]) for (let hour = HOURS[0]; hour < 24 - (late ? HOURS[0] : 0); hour++) {
+            const [own, ownHeld] = tally.map((counts) => counts.subarray(24 * day + (late ? hour : 0), 24 * day + (late ? 24 : hour)).reduce((sum, count) => sum + count, 0)), [rest, restHeld] = [all[0] - own, all[1] - ownHeld];
+            const sides: { cases: [number, number]; held: [number, number] } = { cases: [own, rest], held: [ownHeld, restHeld] };
+            if (own < FEWEST || rest < FEWEST || ownHeld * rest < restHeld * own || !sharesApart(ownHeld, own, restHeld, rest, sure)) continue;
             const heavier = Math.abs(Math.asin(Math.sqrt(ownHeld / own)) - Math.asin(Math.sqrt(restHeld / rest))) * 2 * Math.sqrt(own * rest / (own + rest));
-            if (heavier >= Math.max(best.weight * (1 - 1e-9), HALF_DAY * weight)) { best = { window: { ...best.window, after }, weight: heavier, ...sides }; one = { ...one, places }; }
+            if (!best || heavier >= Math.max(best.weight * (1 - 1e-9), HALF_DAY * whole)) {
+              best = { window: { unit, from: day, length: 1, ...(late ? { after: hour } : { before: hour }) }, weight: heavier, ...sides };
+              one = { ...one, places: Uint8Array.from(done, (place) => days[place] === day && hours[place] >= hour !== late ? (day + 3) % 7 : days[place]) };
+            }
           }
         }
+        if (!best) continue;
         if (!best.held[1] || best.held[0] / best.cases[0] < Math.max(OFTENER * best.held[1] / best.cases[1], 0.05 + best.held[1] / best.cases[1])) continue;
         // Round LM-C262: those who are there at some hours only are held against themselves.
         if (people && !stands({ best, asked: { ...one, cases: numbersOf(Int32Array, done, (_, place) => place) } }, people.names.length + 1, numbersOf(Int32Array, done, (place) => people.of[place] + 1))) continue;
@@ -958,6 +968,12 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
 
   /** Whether the same wait, or a step the same cases go through (or just the others), is told already for much the same time. */
   function saysTheSame(a: Candidate, b: Candidate): boolean {
+    // Round LM-C276: "“Did not attend” comes instead of “Treatment” 22% of the times on a Monday" and "14% of the times between 8:00 and 10:00", which were those of the Mondays.
+    if (a.what.kind === "step" && b.what.kind === "step" && b.what.instead !== undefined && a.what.instead === b.what.instead && a.what.step === b.what.step) {
+      const all = [0, 0], did = [0, 0], { best: { window, cases, held }, asked: { places, does } } = b;
+      places.forEach((place, at) => { if (inside(a.best.window, a.asked.places[at])) return; const side = inside(window, place) ? 0 : 1; all[side]++; did[side] += does[at]; });
+      return Math.min(...all) < FEWEST || did[0] / all[0] - did[1] / all[1] < LEFT * (held[0] / cases[0] - held[1] / cases[1]);
+    }
     if (a.what.kind !== b.what.kind || a.best.window.unit !== b.best.window.unit) return false;
     // Round LM-C171: what goes by when they came to one step and by when they started, or came to another one, is counted of different cases.
     if (a.asked.cases !== b.asked.cases) [a, b] = ofTheSameCases(a, b);
@@ -1001,14 +1017,14 @@ export function overlap(a: WeekWindow, b: WeekWindow): number {
 
 const clockHour = (hour: number) => `${hour % 24}:00`;
 /** "between 17:00 and 23:00", "on a Friday", "from Friday to Sunday", "at the weekend", "in the last 5 days of a month". */
-export function windowWords({ unit, from, length, after }: WeekWindow): string {
+export function windowWords({ unit, from, length, after, before }: WeekWindow): string {
   if (unit === "month") {
     const days = (many: number) => many === 1 ? "day" : `${many} days`, last = PLACES.month - from;
     if (from === 0) return `${length === 1 ? "on" : "in"} the first ${days(length)} of a month`;
     return last >= length ? `${length === 1 ? "on" : "in"} the last ${days(length)} of a month` : `in the last ${days(last)} of a month or the first ${days(length - last)} of the next`;
   }
   if (unit === "hour") return `between ${clockHour(from)} and ${clockHour(from + length)}`;
-  if (length === 1) return `on a ${WEEKDAYS[from]}${after === undefined ? "" : ` after ${clockHour(after)}`}`;
+  if (length === 1) return `on a ${WEEKDAYS[from]}${after === undefined ? "" : ` after ${clockHour(after)}`}${before === undefined ? "" : ` before ${clockHour(before)}`}`;
   return from === 5 && length === 2 ? "at the weekend" : length === 2 ? `on a ${WEEKDAYS[from]} or ${WEEKDAYS[(from + 1) % 7]}` : `from ${WEEKDAYS[from]} to ${WEEKDAYS[(from + length - 1) % 7]}`;
 }
 
