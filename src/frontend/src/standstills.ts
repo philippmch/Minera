@@ -16,6 +16,7 @@
 import type { SpanMeasure } from "./attribute-breakdown";
 import { calendarSeconds } from "./calendar-seconds";
 import { kindColumns, NO_VALUE } from "./case-columns";
+import { dueAmong } from "./chance";
 import { beginTogether, caseSpanSlices, dayWords } from "./case-groups";
 import type { ComparisonText } from "./compare";
 import { clockDay, clockOffset, UTC_CLOCK, type LogClock } from "./log-clock";
@@ -157,6 +158,8 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
     every[dayAt[at] = dayOf(time) - begin]++;
     if (wanted[step]) eventsOf[step][filled[step]++] = at;
   } });
+  // Round QB: how many values' pauses are looked at in all.
+  const asked = wanted.filter(Boolean).length, askedOf = eventsOf.reduce((sum, { length }) => sum + columns.reduce((own, { values }) => own + Math.min(values.length, Math.floor(length / FEWEST)), 0), 0);
   for (let step = 0; step < width; step++) {
     if (!wanted[step]) continue;
     const events = eventsOf[step];
@@ -209,16 +212,16 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
     for (let day = from; day <= to; day++) { if (!own(day)) continue; const rest = every[day] - done[day], beside = ofStep[day] - done[day]; if (day > longest.after && day < longest.until) { meanwhile += rest; forOthers += beside; inside++; } else { all += rest; usually += beside; outside++; } }
     if (meanwhile / inside < GOES_ON * all / Math.max(1, outside)) return [];
     // Nor is it one value's where the step rested for the others too, for some of these days or all of them.
-    const due = usually / Math.max(1, outside) * inside;
-    if (where && due >= DUE_FOR_OTHERS && forOthers < GOES_ON * due) return [];
+    const dueThem = usually / Math.max(1, outside) * inside;
+    if (where && dueThem >= DUE_FOR_OTHERS && forOthers < GOES_ON * dueThem) return [];
     let last = -Infinity, next = Infinity;
     for (const at of events) { const time = moment(at), day = dayAt[at]; if (day === longest.after && time > last) last = time; if (day === longest.until && time < next) next = time; }
     // Who came to it while it stood still, and how long all others wait.
-    const held: number[] = [], waits: number[] = [], otherwise: number[] = [], earlier: number[] = [], later: number[] = [], beside = BESIDE * (next - last);
+    const held: number[] = [], waits: number[] = [], came: number[] = [], otherwise: number[] = [], earlier: number[] = [], later: number[] = [], beside = BESIDE * (next - last);
     for (const at of events) {
       const index = caseOf[at], since = at > offsets[index] ? ends[at - 1] : NaN, until = moment(at);
       if (!(until >= since) || at > offsets[index] && steps[at - 1] === step) continue;
-      if (since >= last && since < next && until >= next) { held.push(index); waits.push(measure(since, until)); }
+      if (since >= last && since < next && until >= next) { held.push(index); waits.push(measure(since, until)); came.push(since); }
       else {
         const wait = measure(since, until);
         otherwise.push(wait);
@@ -226,10 +229,14 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
         if (since < last && since >= last - beside) earlier.push(wait);
       }
     }
-    const waited = middleOf(inOrder(Float64Array.from(waits))), typical = middleOf(inOrder(Float64Array.from(otherwise)));
+    const waited = middleOf(inOrder(Float64Array.from(waits))), sorted = inOrder(Float64Array.from(otherwise)), typical = middleOf(sorted);
     if (held.length < WAITED || otherwise.length < FEWEST / 2 || !(waited >= FAR * typical) || !(waited - typical >= measureOfDay())) return [];
     // Round LM-C251: where a step before it takes three weeks longer, nothing comes to this one for three weeks.
     if (!(waited >= THROUGH * measure(last, next))) return [];
+    // Round QB: nor is it one where waits differ widely anyway. "With Machine “M10”, “Work started” was not done between 15 Jan and 22 Jan 2024: 10 cases waited
+    // for it, typically 97 days instead of 14 days" was luck, one of thousands of such weeks: whoever still waits then waits long. Each case would have been
+    // done by the end of the pause as often as the others are that wait so long; how unlikely it is that none was is what tells.
+    if (due(came, sorted, last, next) < dueAmong((where ? askedOf : asked) * Math.max(1, open / longest.rested))) return [];
     // Nor can it be told from a wait that is longer for good while hardly any case has come and gone since.
     if (later.length < SEEN) return [];
     // An appointment is given three weeks ahead from September on, not one: for two weeks nobody comes, and nothing stood still.
@@ -278,6 +285,12 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
       const by = doer(events, last, Infinity);
       return { step, ...(where ? { where, among } : {}), last, next: final, still: true, ...(by ? { by } : {}), waited, usual, ids: Int32Array.from(held), waits: each, weight: held.length * (waited - usual) };
     }
+  }
+
+  /** Round QB: how many of the cases that came at these times should have gone on between `last` and `next`, by how long the others waited (`sorted`): the logarithm of the odds that none did. */
+  function due(came: readonly number[], sorted: Float64Array, last: number, next: number): number {
+    const still = (seconds: number) => { let low = 0, high = sorted.length; while (low < high) { const middle = (low + high) >> 1; if (sorted[middle] > seconds) high = middle; else low = middle + 1; } return (sorted.length - low + 0.5) / (sorted.length + 1); };
+    return came.reduce((sum, since) => sum + Math.log((since < last ? still(measure(since, last)) : 1) / still(measure(since, next))), 0);
   }
 
   /** Round LM-C252: which cases go on from one step to another, by the column, or the amount from which on, that parts those that do from the others best. */

@@ -84,7 +84,7 @@ function* countResources(traces: readonly Trace[], activityNames: readonly strin
     const compared = compareMedians(sortedAll, ascending(person.times), leastGap(traces), true, asked.length);
     if (compared) apart.push({ key: "", value, step: null, compared });
   }
-  const chance = yield* longerByChance(traces, durations, apart, (events, at) => events[at].resource);
+  const chance = yield* longerByChance(traces, durations, apart, (events, at) => events[at].resource, asked.length);
   const versus = new Map(apart.filter((item) => !chance.has(item)).map((item) => [item.value, item.compared]));
   for (const [name, person] of people) {
     yield;

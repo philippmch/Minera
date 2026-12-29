@@ -55,8 +55,20 @@ export async function requestOcelAttributes(file: File, signal?: AbortSignal): P
   return (await ask(file, "", "OCEL_OBJECT_ATTRIBUTES", signal)).types as OcelTypeAttributes[];
 }
 
+/** Round QB: what a log of some objects cannot tell by itself: the steps that end an object of the type in the log they were
+    taken from, and when that one ends. Repairs that all wait for their part end with the same step, as if it ended them. */
+interface WholeLog { type: string; ended_by: readonly string[]; end_ms: number }
+/** For a log opened here the log it was taken from, for any other what its chart said last. */
+const takenFrom = new WeakMap<File, WholeLog>(), charted = new WeakMap<File, WholeLog>();
+function ofWhole(file: File, type: string): Record<string, string> {
+  const whole = takenFrom.get(file);
+  return whole?.type === type ? { ended_by_json: JSON.stringify(whole.ended_by), until_ms: String(whole.end_ms) } : {};
+}
+
 export async function requestOcelValueHistory(file: File, type: string, attribute: string, signal?: AbortSignal): Promise<OcelValueHistory> {
-  return await ask(file, `?${new URLSearchParams({ object_type: type, attribute_key: attribute })}`, "OCEL_VALUE_HISTORY", signal) as unknown as OcelValueHistory;
+  const history = await ask(file, `?${new URLSearchParams({ object_type: type, attribute_key: attribute, ...ofWhole(file, type) })}`, "OCEL_VALUE_HISTORY", signal) as unknown as OcelValueHistory;
+  charted.set(file, { type, ended_by: history.ended_by, end_ms: history.end_ms });
+  return history;
 }
 
 export interface OcelValueGroup {
@@ -90,7 +102,7 @@ export interface OcelValueReasons {
 
 /** What the values begin with and give way to, and whose last longer or go another way. */
 export async function requestOcelValueReasons(file: File, type: string, attribute: string, signal?: AbortSignal): Promise<OcelValueReasons> {
-  return await ask(file, `?${new URLSearchParams({ object_type: type, attribute_key: attribute, reasons: "true" })}`, "OCEL_VALUE_REASONS", signal) as unknown as OcelValueReasons;
+  return await ask(file, `?${new URLSearchParams({ object_type: type, attribute_key: attribute, reasons: "true", ...ofWhole(file, type) })}`, "OCEL_VALUE_REASONS", signal) as unknown as OcelValueReasons;
 }
 
 const figure = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 6 });
@@ -134,6 +146,8 @@ async function openedLog(file: File, asked: Record<string, string>, called: stri
   if (!log) throw new Error("The server's log of these objects cannot be read.");
   const base = file.name.replace(/\.gz$/i, "").replace(/\.[^.]+$/, "");
   const named = new File([log], `${base} (${asked.object_type}, ${called.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").slice(0, 60)}).json${log.type === "application/gzip" ? ".gz" : ""}`, { type: log.type });
+  const known = takenFrom.get(file), whole = known?.type === asked.object_type ? known : charted.get(file);
+  if (whole?.type === asked.object_type) takenFrom.set(named, whole);
   markObjectCentricFile(named);
   nameAnsweredOcelLog(named, response);
   return named;
@@ -154,7 +168,7 @@ export function findingFilter(type: string, attribute: string, finding: OcelValu
   };
 }
 export const ocelLogOfFinding = (file: File, type: string, attribute: string, finding: OcelValueFinding, dimensions: readonly OcelValueDimension[], signal?: AbortSignal): Promise<File> =>
-  openedLog(file, findingFilter(type, attribute, finding, dimensions), `${finding.value}${finding.next === undefined ? "" : ` to ${finding.next}`}, ${groupName(finding)}`, signal);
+  openedLog(file, { ...findingFilter(type, attribute, finding, dimensions), ...ofWhole(file, type) }, `${finding.value}${finding.next === undefined ? "" : ` to ${finding.next}`}, ${groupName(finding)}`, signal);
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const month = (date: Date) => date.toLocaleString("en-GB", { month: "short", timeZone: "UTC" });

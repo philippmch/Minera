@@ -29,7 +29,7 @@ import { cameOfCases } from "./case-columns";
 import { paidForSteps } from "./paid-for";
 import { columnGrouping } from "./case-groups";
 import { RUNNING as OPEN } from "./case-target";
-import { beyondLuck, errorsAmong, fewestOf, outcomeErrors } from "./chance";
+import { beyondLuck, errorsAmong, fewestOf } from "./chance";
 import { sharesApart as apartByShare } from "./compare";
 import { fewerGiven, missingValueSlices, type MissingValues } from "./missing-values";
 import { SMALLEST } from "./log-parts";
@@ -323,7 +323,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (cases < fewest || others < fewest || byNumber.has(asked[step])) continue;
       const share = held / cases, beside = rest / others;
       if (Math.max(share, beside) >= ALWAYS && Math.min(share, beside) <= NEVER) decided.add(step);
-      if (!wide(share, beside) || !sharesApart(held, cases, rest, others, outcomeErrors(looked, share - beside)) || goesWithLimit(column, row, step, share)) continue;
+      if (!wide(share, beside) || !sharesApart(held, cases, rest, others, errorsAmong(looked)) || goesWithLimit(column, row, step, share)) continue;
       // How far beyond chance it is; what cases end with, and what they do more often, is told first.
       const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases * others / (cases + others));
       own.push({ column, row, step, held, cases, weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (share > beside ? 1.5 : 1) * (2 * column.allHeld[step] <= column.all ? ends.has(asked[step]) ? RARER : RARER_STEP : 1) * (Math.min(share, beside) <= NEVER || Math.max(share, beside) >= ALWAYS ? 0.5 : 1) });

@@ -25,6 +25,7 @@ import { shareText } from "./share-words";
 import { inChunks, wholly, type Slices } from "./slices";
 import { partedTimesWalk, type TimePart } from "./step-spans";
 import { middleOf } from "./timing-overview";
+import { underWaySlices } from "./under-way";
 import { ascending } from "./sorted";
 
 export interface OverviewTime {
@@ -65,6 +66,8 @@ export interface OverviewRow {
   recent?: true;
   /** Round LM-C152: a period told no findings of, as many of its cases are in the log only because they were still open when its time began. */
   early?: true;
+  /** Round QB: that because the log lacks the first steps of many of its cases, which were under way when it begins. */
+  halfway?: true;
   /** How many of its cases kept each target. */
   targets: readonly TargetCount[];
   /** Round LM-C110: and each rule, and whether it breaks that more or less often than the other cases beyond chance. */
@@ -218,7 +221,9 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   // Periods whose cases have not all finished read short: they are shown, but neither told nor set against the others.
   // Round LM-C152: and those of before the log's time hold their slow cases only.
   const carried = inOrder && shown.some((group) => group.from) ? yield* carriedOverSlices(yield* caseSpanSlices(table, measure)) : null;
-  const early = shown.map((group, place) => carried !== null && carried.cases.reduce((sum, index) => sum + (group.holds(index) ? 1 : 0), 0) >= UNFINISHED * Math.max(1, cases[place]));
+  const many = (places: Int32Array | undefined | null, place: number) => !!places && places.reduce((sum, index) => sum + (shown[place].holds(index) ? 1 : 0), 0) >= UNFINISHED * Math.max(1, cases[place]);
+  const underWay = inOrder && shown.some((group) => group.from) ? yield* underWaySlices(table) : null;
+  const halfway = shown.map((_, place) => many(underWay?.cases, place)), early = halfway.map((cut, place) => cut || many(carried?.cases, place));
   const unfinished = shown.map((_, group) => early[group] || inOrder && (running[group] >= UNFINISHED * cases[group] && running[group] > 0 || coming[group] > 0 && coming[group] >= TO_COME * cases[group]));
   const finished = (values: ArrayLike<number>) => { let sum = values[every]; for (let group = 0; group < every; group++) if (unfinished[group]) sum -= values[group]; return sum; };
   const finishedTimed = finished(timed);
@@ -262,7 +267,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     return {
       name: group.name, id: group.id, cases: cases[index], timed: timed[index], median: figures[index].median, mean: figures[index].mean, p90: figures[index].p90, ...against(index, sums, squares),
       perCase: Float64Array.from(added, (entry) => timed[index] ? entry.sum[index] / timed[index] : NaN), gaps: Float64Array.from(parts, (part) => part.gap), notable: parts.map((part) => part.apart),
-      running: running[index], unfinished: unfinished[index], ...(early[index] ? { early: true as const } : unfinished[index] && running[index] < UNFINISHED * cases[index] ? { recent: true as const } : {}), targets: kept[index], rules: ruled[index].map((own, place) => ({ ...own, apart: brokenApart(own, { met: ruled[every][place].met - own.met, missed: ruled[every][place].missed - own.missed }, every * rules.length) })), ends: { ...endCounts(index), apart: ends.map((step) => endApart(index, step)) }, ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
+      running: running[index], unfinished: unfinished[index], ...(early[index] ? { early: true as const, ...(halfway[index] ? { halfway: true as const } : {}) } : unfinished[index] && running[index] < UNFINISHED * cases[index] ? { recent: true as const } : {}), targets: kept[index], rules: ruled[index].map((own, place) => ({ ...own, apart: brokenApart(own, { met: ruled[every][place].met - own.met, missed: ruled[every][place].missed - own.missed }, every * rules.length) })), ends: { ...endCounts(index), apart: ends.map((step) => endApart(index, step)) }, ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
     };
   };
   const rows: OverviewRow[] = [];

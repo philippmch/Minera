@@ -3,6 +3,7 @@
 #include "minera/ocel.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -14,6 +15,13 @@ namespace minera {
 // The object types with their attributes, and what kind of values each has.
 [[nodiscard]] std::string ocel_object_attributes_json(const Ocel& log);
 
+// Round QB: what a log of some objects of another log cannot tell by itself. Repairs that all wait for their part end with
+// the same step, as if it ended them, and the log ends with the last of these steps: none of them would be waiting.
+struct OcelWholeLog {
+  std::vector<std::string> ended_by;   // the steps that end an object of the type there; none others do here
+  std::optional<std::int64_t> until;   // when that log ends, in microseconds
+};
+
 struct OcelValueHistoryOptions {
   std::string object_type;
   std::string attribute;
@@ -21,6 +29,7 @@ struct OcelValueHistoryOptions {
   std::size_t most_values = 8;    // with a series of their own; the others are one
   std::size_t most_objects = 12;  // up to so many objects with numbers have a series each
   std::size_t most_choices = 300;
+  std::optional<OcelWholeLog> whole;  // the log these objects were taken from
 };
 
 // How many objects have each value (or, for numbers, their sum), averaged over each of up to `most_periods` periods, and
@@ -45,6 +54,7 @@ struct OcelValueGroup {
   std::string by_attribute;
   std::optional<std::string> name;    // the group: its name, or for a number its limits
   std::optional<double> from, below;
+  std::optional<OcelWholeLog> whole;
 };
 
 // By row of the log's objects, 1 for those. Throws std::invalid_argument where the log has no such value or group.

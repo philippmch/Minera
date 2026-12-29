@@ -30,7 +30,7 @@ describe("round QA: two things together that wait longer", () => {
     for (const seed of [8, 74, 75]) expect(said(seed).told).toEqual([]);
   }, 30_000);
   it("are told where they do", () => {
-    const { slow, told } = said(8, 5);
+    const { slow, told } = said(8, 7);
     expect(told).toEqual([expect.stringMatching(new RegExp(`${slow}.*Tuesday`))]);
   }, 30_000);
 });

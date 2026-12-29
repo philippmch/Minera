@@ -3035,7 +3035,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     const item: DurationStandOut = { ...asked, ...compared };
     found.push(item); parts.set(item, part); bases.set(item, base);
   }
-  yield* leaveOutChance(traces, found, breakdowns, varying, durationsOf);
+  yield* leaveOutChance(traces, found, breakdowns, varying, durationsOf, looked.length);
   yield* leaveOutSteps(traces, found, varying);
   yield* leaveOutWaits(traces, found, breakdowns, durationsOf, measure);
   // Round LM-C205: translations with a fee of 400 or more take longer as they have more words.
@@ -3435,14 +3435,14 @@ const FAIR_ERRORS = 3;
  * difference (in the cases' rank by duration) must go the same way and be a
  * good part of it. A value no step shares with another is left as it is.
  */
-function* leaveOutChance(traces: readonly Trace[], found: DurationStandOut[], breakdowns: readonly AttributeBreakdown[], varying: ReadonlySet<string>, durations: readonly (number | null)[]): Slices<void> {
+function* leaveOutChance(traces: readonly Trace[], found: DurationStandOut[], breakdowns: readonly AttributeBreakdown[], varying: ReadonlySet<string>, durations: readonly (number | null)[], looked: number): Slices<void> {
   // Round LM-C78: the bands of a number too ("Scrap Qty in 11 – 36", which an order that is worked on longer meets).
   const bands = new Map(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values[0]?.band).map((entry) => [entry.key, { rows: entry.values, lookup: rowLookup(entry) }]));
   const asked = found.filter((item) => item.level === "event" && (varying.has(item.key) || bands.has(item.key)));
   const chance = yield* longerByChance(traces, durations, asked, (events, at, key) => {
     const value = cellAt(events[at], key), banded = bands.get(key);
     return banded ? banded.rows[banded.lookup(value)]?.label : value;
-  });
+  }, looked);
   if (chance.size) found.splice(0, found.length, ...found.filter((item) => !chance.has(item)));
 }
 
@@ -3452,8 +3452,8 @@ function* leaveOutChance(traces: readonly Trace[], found: DurationStandOut[], br
  * of Resources ask the same: with rework, everyone's cases came out longer than the others', as every long case meets
  * everyone.
  */
-export function* longerByChance<T extends { key: string; value: string; step: number | null }>(traces: readonly Trace[], durations: readonly (number | null)[], asked: readonly T[], read: (events: Trace["events"], at: number, key: string) => string | null | undefined): Slices<Set<T>> {
-  const chance = new Set<T>();
+export function* longerByChance<T extends { key: string; value: string; step: number | null }>(traces: readonly Trace[], durations: readonly (number | null)[], asked: readonly T[], read: (events: Trace["events"], at: number, key: string) => string | null | undefined, /** Round QB: values looked at in all: any case that does a step twice meets twice as many machines, so what is left without that must be as sure as was asked for. */ looked = 1): Slices<Set<T>> {
+  const chance = new Set<T>(), errors = Math.max(FAIR_ERRORS, errorsAmong(looked));
   if (!asked.length) return chance;
   // Each case's place among all by duration, 0 to 1 (equal ones share the middle of theirs).
   const timed = ascending(durations.filter((value): value is number => value !== null));
@@ -3519,7 +3519,7 @@ export function* longerByChance<T extends { key: string; value: string; step: nu
     }
     // Too few cases did the same steps with another value to tell.
     if (weights < DURATION_CASES / 2) continue;
-    if (sum / weights / apartBy(holding, whole) < FAIR_SHARE || Math.abs(sum) < FAIR_ERRORS * Math.sqrt(variance)) chance.add(item);
+    if (sum / weights / apartBy(holding, whole) < FAIR_SHARE || Math.abs(sum) < errors * Math.sqrt(variance)) chance.add(item);
   }
   return chance;
 }

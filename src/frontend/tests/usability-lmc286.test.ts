@@ -1,7 +1,6 @@
 // Round LM-C286: visits that were missed, columns filled in on the way, who is behind late starts, deadlines and objections, and fewer findings by luck.
 import { describe, expect, it } from "vitest";
 import { caseGapSlices } from "../src/case-columns";
-import { errorsAmong, outcomeErrors } from "../src/chance";
 import { milestoneColumns } from "../src/csv-milestones";
 import { casesOfLogSlices } from "../src/flat-cases";
 import { plainText } from "../src/log-parts";
@@ -162,7 +161,6 @@ describe("round LM-C286: one longer wait", () => {
 });
 
 describe("round LM-C286: who is named by luck", () => {
-  it("needs more than one question does", () => { expect(outcomeErrors(100, 0.06)).toBeGreaterThan(errorsAmong(100) + 0.3); expect(outcomeErrors(100, -0.2)).toBe(errorsAmong(100)); expect(outcomeErrors(0, 0.2)).toBe(3); });
   it("is nobody, where all end alike", () => {
     const NAMES = ["Noted", "Called", "Excused"], told: string[] = [];
     for (let seed = 0; seed < 6; seed++) {

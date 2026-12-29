@@ -38,6 +38,8 @@ const MANY_STAND = 3 * FEWEST;
 const APART = 0.05;
 /** The part of a period's waits that may go on for those that are over to speak for a longer wait. */
 const HALF_OPEN = 0.6;
+/** Round QB: groups of like age the waits are compared in, the part of a change that must be there still, and its standard errors. */
+const AGES = 20, STILL_THERE = 0.5, AGE_ERRORS = 3;
 /** Milliseconds: no period begins within a quarter of an hour, in any time zone; those of a log of days may be minutes. */
 const MINUTE = 60_000, DAY = 1440 * MINUTE;
 
@@ -203,6 +205,7 @@ function* sinceItBegan(waits: Waits, change: ValueChange | null, { table }: Pick
     if (!parted || parted.point.mean[1] <= parted.point.mean[0]) return null;
   }
   const { point, usable } = parted;
+  if (!ofLikeAge(weights ? mine : timed, new Set(usable), usable[point.at], point.mean[1] - point.mean[0])) return null;
   const apart = ([first, second]: readonly [number, number], [a, b]: readonly [number, number]) => (b - a) ** 2 * first * second / (first + second) ** 2;
   const since = usable[point.at], clear = apart(point.cases, point.mean);
   if (change) {
@@ -240,6 +243,28 @@ function* sinceItBegan(waits: Waits, change: ValueChange | null, { table }: Pick
     periods: groups.map(({ name }, at) => ({ name: name.short, cases: lists[at].length, median: halves ? halves[at] : lists[at].length ? middleOf(ascending(lists[at])) : NaN, usable: counted.has(at) })),
   } };
 
+  /**
+   * Round QB: whether waits that began when the case was as old were longer (or shorter) too. An export of the orders of one quarter goes on for
+   * months: who comes to a step long after the last order came in is slow, and was so before. "Since May 2024 cases typically spend 24.1 days between
+   * “Items packed” and “Goods shipped”, 8.8 days before" was said of a log in which nothing had changed.
+   */
+  function ofLikeAge(places: readonly number[], counted: ReadonlySet<number>, since: number, gap: number): boolean {
+    const { offsets, ends } = table, own = places.filter((place) => counted.has(of[place])), ages = shareRanks(own.map((place) => begins[place] - ends[offsets[holders[place]]]));
+    const cases = [new Float64Array(AGES), new Float64Array(AGES)], sums = [new Float64Array(AGES), new Float64Array(AGES)];
+    let square = 0;
+    own.forEach((place, at) => {
+      const age = Math.min(AGES - 1, Math.floor(ages[at] * AGES)), side = Number(of[place] >= since), weight = weights?.[place] ?? 1;
+      cases[side][age] += weight; sums[side][age] += weight * ranks[place]; square += weight * ranks[place] ** 2;
+    });
+    let both = 0, apart = 0, within = square;
+    for (let age = 0; age < AGES; age++) {
+      const [before, after] = [cases[0][age], cases[1][age]], all = before + after;
+      if (all > 0) within -= (sums[0][age] + sums[1][age]) ** 2 / all;
+      if (before > 0 && after > 0) { both += before * after / all; apart += before * after / all * (sums[1][age] / after - sums[0][age] / before); }
+    }
+    const total = cases[0].reduce((sum, value) => sum + value, 0) + cases[1].reduce((sum, value) => sum + value, 0), still = both > 0 ? apart / both * Math.sign(gap) : 0;
+    return still >= STILL_THERE * Math.abs(gap) && still >= AGE_ERRORS * Math.sqrt(within / total / both);
+  }
   /** Of the cases that still wait: how long so far in `spent`, what that counts as in `ranks`, and the part of such cases that come to this step in the end. */
   function* openWaitSlices(): Slices<Float64Array> {
     const over = ascending(timed.map((place) => spent[place])), parts = new Float64Array(all).fill(1), order = Array.from(waits.onward.took.keys()).sort((a, b) => waits.onward.took[a] - waits.onward.took[b]);

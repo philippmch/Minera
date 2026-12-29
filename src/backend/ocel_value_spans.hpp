@@ -15,6 +15,7 @@
 #include <deque>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -65,7 +66,8 @@ struct Lives {
   std::vector<std::int64_t> time;      // of the log's events; the least number where it cannot be read
 };
 
-inline Lives lives_of(const Ocel& log, const std::vector<std::uint32_t>& rows, const ocel_values::Changes& changes) {
+inline Lives lives_of(const Ocel& log, const std::vector<std::uint32_t>& rows, const ocel_values::Changes& changes,
+                      const std::optional<OcelWholeLog>& whole = std::nullopt) {
   Lives lives;
   lives.of.resize(log.objects.size());
   std::vector<char> asked(log.objects.size());
@@ -125,7 +127,9 @@ inline Lives lives_of(const Ocel& log, const std::vector<std::uint32_t>& rows, c
   std::vector<std::pair<std::size_t, std::uint32_t>> ending;
   for (std::uint32_t step = 0; step < counts.size(); ++step) {
     const auto& count = counts[step];
-    ends[step] = count.early >= 5 ? count.early_last * 2 >= count.early : count.all > 0 && count.all_last * 2 >= count.all;
+    ends[step] = whole ? std::find(whole->ended_by.begin(), whole->ended_by.end(), activities.id(step)) != whole->ended_by.end()
+                 : count.early >= 5 ? count.early_last * 2 >= count.early
+                                    : count.all > 0 && count.all_last * 2 >= count.all;
     if (ends[step] && count.all_last) ending.emplace_back(count.all_last, step);
   }
   std::stable_sort(ending.begin(), ending.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
@@ -190,15 +194,16 @@ struct Told {
 };
 
 // Throws std::invalid_argument for a type or attribute the log does not have.
-inline Told told_of(const Ocel& log, const std::string& object_type, const std::string& wanted) {
+inline Told told_of(const Ocel& log, const std::string& object_type, const std::string& wanted,
+                    const std::optional<OcelWholeLog>& of = std::nullopt) {
   const auto rows = rows_of_type(log, object_type);
   const ocel_values::Changes changes(log);
-  auto lives = lives_of(log, rows, changes);
+  auto lives = lives_of(log, rows, changes, of);
 
   Told told;
   auto& [spans, names, choices, kept_lives, in_log, in_progress, without, numbers, whole, least, most, begin, end] = told;
   bool known = false;
-  end = lives.last_event;
+  end = of && of->until ? std::max(lives.last_event, *of->until) : lives.last_event;
   // A change long before the first event or after the last one (1970, 9999) is no reason for an empty chart.
   const auto reach = lives.first_event == kNever ? kDay * 366 : std::max(kDay, lives.last_event - lives.first_event);
   const auto near = [&](std::int64_t time) {

@@ -8,7 +8,7 @@
 
 import { compareMedians, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { NO_VALUE, saysOutcome } from "./case-columns";
-import { outcomeErrors } from "./chance";
+import { errorsAmong } from "./chance";
 import { MET, MISSED, OPEN, type CaseTarget, type TargetResult } from "./case-target";
 import { compareSlices, gapWords, sharesApart, timeWords, type ComparisonText } from "./compare";
 import type { FlatCases } from "./flat-cases";
@@ -114,7 +114,7 @@ function valueMostOften({ target, met }: Pick<TargetResult, "met"> & { target?: 
   }
   // Round LM-C78: beyond chance among as many values as were looked at.
   // Round LM-C287: for a few points as sure as what comes of cases (chance.ts): in 5 of 120 made-up logs somebody was named by luck, "With Kind “Theatre” 15% are late, with the others 21%".
-  return found.filter(({ often }) => sharesApart(often.late, often.of, often.lateOthers, often.others, outcomeErrors(looked, often.late / often.of - often.lateOthers / often.others))).sort((a, b) => b.weight - a.weight || Number(MADE.test(a.often.label)) - Number(MADE.test(b.often.label)))[0] ?? null;
+  return found.filter(({ often }) => sharesApart(often.late, often.of, often.lateOthers, often.others, errorsAmong(looked))).sort((a, b) => b.weight - a.weight || Number(MADE.test(a.often.label)) - Number(MADE.test(b.often.label)))[0] ?? null;
 }
 /** A value or a range whose cases are late more or less often, and how much that says. */
 interface Often { often: NonNullable<LateWhy["often"]>; weight: number; /** The column, and whether a case has it. */ id: string; holds: (index: number) => boolean; }

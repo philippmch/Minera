@@ -528,7 +528,7 @@ bool settled(const Span& span, const Told& told, double still) {
 std::vector<char> ocel_objects_of_value_group(const Ocel& log, const OcelValueGroup& group) {
   OcelValueHistoryOptions options;
   options.object_type = group.object_type, options.attribute = group.attribute;
-  const auto told = told_of(log, group.object_type, group.attribute);
+  const auto told = told_of(log, group.object_type, group.attribute, group.whole);
   const auto& spans = told.spans;
   const auto around = group.by_type.empty() ? Surroundings{} : surroundings_of(log, group.object_type, told);
   const auto dimensions = dimensions_of(log, options, told, around, &group);
@@ -573,7 +573,7 @@ std::vector<char> ocel_objects_of_value_group(const Ocel& log, const OcelValueGr
 }
 
 std::string ocel_value_reasons_json(const Ocel& log, const OcelValueHistoryOptions& options) {
-  const auto told = told_of(log, options.object_type, options.attribute);
+  const auto told = told_of(log, options.object_type, options.attribute, options.whole);
   std::ostringstream out;
   out.precision(15);
   out << "{\"family\":\"OCEL_VALUE_REASONS\",\"object_type\":";

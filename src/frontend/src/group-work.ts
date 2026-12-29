@@ -234,7 +234,7 @@ export function* groupWorkSlices(traces: readonly Trace[], key: string): Slices<
   const chance = yield* longerByChance(traces, durations, apart, (events, at) => {
     const from = at > 0 ? valueOf(events[at - 1], key) : null, to = from === null ? null : valueOf(events[at], key);
     return to === null || from === to ? null : `${from}\u0000${to}`;
-  });
+  }, asked.length);
   const othersTime = new Map(apart.filter((item) => !chance.has(item)).map((item) => [item.value, item.othersMedian]));
   const returns = [...bounceTriples.values()].sort((a, b) => b.cases - a.cases || byName(a.path.join("\u0000"), b.path.join("\u0000"))).slice(0, GROUP_RETURNS);
   const times = yield* medians([...groups.values()].map((group) => group.times)), waited = yield* medians([...handovers.values()].map(({ waits }) => waits)), taken = yield* medians([...handovers.values()].map((handover) => handover.caseTimes));

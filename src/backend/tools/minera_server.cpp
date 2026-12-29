@@ -8734,6 +8734,18 @@ minera::OcelObjectValueFilter ocel_object_value_filter(const httplib::Request& r
   return filter;
 }
 
+// Round QB: the log these objects were taken from, where the request tells of it: the steps that end them there, and when it ends.
+std::optional<minera::OcelWholeLog> ocel_whole_log(const httplib::Request& request) {
+  const auto until = ocel_filter_limit(request, "until_ms");
+  if (until.has_value() != request.has_param("ended_by_json")) throw std::invalid_argument("ended_by_json and until_ms go together");
+  if (!until) return std::nullopt;
+  if (std::abs(*until) > 4e14) throw std::invalid_argument("until_ms is no time");
+  minera::OcelWholeLog whole;
+  whole.ended_by = minera::parse_literal_string_vector_json(request.get_param_value("ended_by_json"));
+  whole.until = static_cast<std::int64_t>(*until * 1000);
+  return whole;
+}
+
 // Round QA: the objects a difference between values speaks of ("What makes a difference" in the app), as a log.
 minera::Ocel ocel_log_of_value_group(const minera::Ocel& log, const httplib::Request& request) {
   minera::OcelValueGroup group;
@@ -8750,6 +8762,7 @@ minera::Ocel ocel_log_of_value_group(const minera::Ocel& log, const httplib::Req
   if (group.name.has_value() == (group.from || group.below))
     throw std::invalid_argument("object_value_group requires either by_name or by_from and by_below");
   group.still = ocel_query_bool(request, "still", false);
+  group.whole = ocel_whole_log(request);
   if (group.still && group.next) throw std::invalid_argument("still and next do not go together");
   return minera::ocel_log_of_objects(log, group.object_type, minera::ocel_objects_of_value_group(log, group));
 }
@@ -8760,7 +8773,7 @@ void handle_ocel_object_values(const httplib::Request& request, httplib::Respons
   try {
     for (const auto& [key, value] : request.params) {
       (void)value;
-      if (key != "object_type" && key != "attribute_key" && key != "reasons")
+      if (key != "object_type" && key != "attribute_key" && key != "reasons" && key != "ended_by_json" && key != "until_ms")
         throw std::invalid_argument("unknown OCEL object values parameter: " + key);
     }
     minera::OcelValueHistoryOptions options;
@@ -8768,6 +8781,7 @@ void handle_ocel_object_values(const httplib::Request& request, httplib::Respons
     options.attribute = request.get_param_value("attribute_key");
     if (options.object_type.empty() != options.attribute.empty())
       throw std::invalid_argument("object_type and attribute_key go together");
+    options.whole = ocel_whole_log(request);
     const bool reasons = ocel_query_bool(request, "reasons", false);
     if (reasons && options.attribute.empty()) throw std::invalid_argument("reasons need an object_type and an attribute_key");
     const auto& body = ocel_request_body(request, "log");
@@ -8793,7 +8807,7 @@ void handle_ocel_filter(const httplib::Request& request,
         "allowed", "include_open_source", "attribute_values_json", "column_kind",
         "timestamp_key", "from_json", "to_json", "minimum_counts_json",
         "allowed_json", "activity_key", "object_type_key", "temporary_column", "temporary_separator",
-        "values_json", "at_least", "at_most", "moment", "value", "next", "still", "by_type", "by_attribute", "by_name", "by_from", "by_below",
+        "values_json", "at_least", "at_most", "moment", "value", "next", "still", "by_type", "by_attribute", "by_name", "by_from", "by_below", "ended_by_json", "until_ms",
         "preview_rows", "output", "open_output"};
     for (const auto& [key, value] : request.params) {
       (void)value;

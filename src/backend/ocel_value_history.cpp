@@ -195,7 +195,7 @@ std::string ocel_object_attributes_json(const Ocel& log) {
 }
 
 std::string ocel_value_history_json(const Ocel& log, const OcelValueHistoryOptions& options) {
-  auto told = told_of(log, options.object_type, options.attribute);
+  auto told = told_of(log, options.object_type, options.attribute, options.whole);
   auto& [spans, names, choices, lives, in_log, in_progress, without, numbers, whole, least, most, begin, end] = told;
   if (begin == kNever) begin = end == std::numeric_limits<std::int64_t>::min() ? 0 : end;
   const Periods periods(begin, std::max(begin, end), std::max<std::size_t>(2, options.most_periods));
@@ -211,7 +211,7 @@ std::string ocel_value_history_json(const Ocel& log, const OcelValueHistoryOptio
   write_text(out, options.attribute);
   out << ",\"kind\":\"" << (own ? "own" : amounts ? "numbers" : "values") << "\",\"objects\":" << in_log
       << ",\"in_progress\":" << in_progress << ",\"without_value\":" << without << ",\"ended_by\":[";
-  for (std::size_t i = 0; i < std::min<std::size_t>(5, lives.ended_by.size()); ++i) {
+  for (std::size_t i = 0; i < std::min<std::size_t>(50, lives.ended_by.size()); ++i) {
     if (i) out << ',';
     write_text(out, lives.ended_by[i]);
   }

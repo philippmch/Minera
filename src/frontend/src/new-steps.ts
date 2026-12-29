@@ -50,20 +50,26 @@ function* findNewSince({ names, offsets, steps, ends }: LogCases["table"]): Slic
   } });
   const asked = names.map((_, step) => step).filter((step) => times[step] >= FEWEST && first[step] - from >= Math.max(DAYS * DAY, BEFORE * (to - from)) && to - first[step] >= AFTER * (to - from));
   if (!asked.length) return since;
-  const place = new Int32Array(width).fill(-1), early = asked.map(() => 0), before = asked.map(() => 0), delays: number[][] = asked.map(() => []), seen = new Int32Array(asked.length).fill(-1);
+  const place = new Int32Array(width).fill(-1), early = asked.map(() => 0), before = asked.map(() => 0), delays: number[][] = asked.map(() => []), endHere = asked.map(() => 0), overBefore = asked.map(() => 0), seen = new Int32Array(asked.length).fill(-1);
   asked.forEach((step, at) => { place[step] = at; });
-  yield* inChunks(size, (start, end) => { for (let index = start; index < end; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+  yield* inChunks(size, (start, end) => { for (let index = start; index < end; index++) { for (let at = offsets[index]; at < offsets[index + 1]; at++) {
     const when = ends[at], own = place[steps[at]];
     if (Number.isNaN(when)) continue;
     asked.forEach((step, other) => { if (when < first[step]) before[other]++; });
     if (own < 0) continue;
     if (when < first[steps[at]] + (to - first[steps[at]]) / 4) early[own]++;
     if (seen[own] !== index) { seen[own] = index; delays[own].push(when - ends[offsets[index]]); }
+  }
+    const last = offsets[index + 1] - 1;
+    if (last < offsets[index]) continue;
+    asked.forEach((step, other) => { if (steps[last] === step) endHere[other]++; else if (ends[last] < first[step]) overBefore[other]++; });
   } });
   let all = 0;
   for (const count of times) all += count;
   asked.forEach((step, at) => {
     const gone = first[step] - from, left = to - first[step], usual = delays[at].sort((a, b) => a - b)[Math.floor(delays[at].length / 2)];
+    // Round QB: an export of the cases closed since February has none that was over before: what they end with is not new then.
+    if (2 * endHere[at] >= delays[at].length && overBefore[at] < FEWEST) return;
     if (delays[at].length >= FEWEST && gone >= LATER * usual && times[step] * gone / left >= DUE && early[at] >= FROM_THE_START * times[step] / 4 && before[at] / gone >= PACE * (all - before[at] - times[step]) / left) since[step] = first[step];
   });
   return since;

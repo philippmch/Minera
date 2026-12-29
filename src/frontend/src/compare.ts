@@ -16,7 +16,7 @@ import { amountCell, amountFigures, amountKind, amountTextOf, type AmountFigures
 import { brokenApart, smallShare } from "./broken-rules";
 import { ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import { alikeInSize, countsOfCases, onlyBySize } from "./case-counts";
-import { errorsAmong } from "./chance";
+import { beyondLuck, errorsAmong } from "./chance";
 import { endBehind } from "./ended-otherwise";
 import { NO_VALUE } from "./case-columns";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
@@ -242,11 +242,15 @@ function endsOf(last: Pair<Int32Array>, running: Pair<number>, cases: Pair<numbe
     .sort((a, b) => Math.abs(share(b.step, 0) - share(b.step, 1)) - Math.abs(share(a.step, 0) - share(a.step, 1))) };
 }
 
+/** Cases of the rarer kind to be expected in the smaller group from which on the standard errors hold. */
+const ENOUGH = 20;
 /** Whether two shares differ by 5 points or more, beyond chance (three standard errors of their difference; more among many, chance.ts). */
 export function sharesApart(a: number, ofA: number, b: number, ofB: number, errors = 3): boolean {
   if (ofA < FEWEST || ofB < FEWEST) return false;
   const gap = Math.abs(a / ofA - b / ofB), all = (a + b) / (ofA + ofB);
-  return gap >= 0.05 && gap >= errors * Math.sqrt(all * (1 - all) * (1 / ofA + 1 / ofB));
+  if (!(gap >= 0.05 && gap >= errors * Math.sqrt(all * (1 - all) * (1 / ofA + 1 / ofB)))) return false;
+  // Round QB: standard errors make too much of a few: that 5 of a vendor's 32 orders skip a step 2% skip was 5.6 of them, and is luck once in 1,500.
+  return Math.min(all, 1 - all) * Math.min(ofA, ofB) >= ENOUGH || beyondLuck(a, ofA, b, ofB, errors);
 }
 
 /** Whether two averages differ beyond chance, from their sums and sums of squares over `ofA` and `ofB` cases. */

@@ -34,9 +34,10 @@ describe("the more values are looked at, the further apart one must be (round LM
   it("raises the bar from three standard errors", () => {
     expect(errorsAmong(0)).toBe(3);
     expect(errorsAmong(1)).toBe(3);
-    expect(errorsAmong(18)).toBe(3);
-    expect(errorsAmong(100)).toBeCloseTo(3.48, 2);
-    expect(errorsAmong(1000)).toBeCloseTo(4.06, 2);
+    expect(errorsAmong(3)).toBe(3);
+    expect(errorsAmong(18)).toBeCloseTo(3.45, 2);
+    expect(errorsAmong(100)).toBeCloseTo(3.89, 2);
+    expect(errorsAmong(1000)).toBeCloseTo(4.42, 2);
     expect(sharesApart(60, 100, 40, 100)).toBe(false);
     expect(sharesApart(62, 100, 40, 100)).toBe(true);
     expect(sharesApart(62, 100, 40, 100, errorsAmong(100))).toBe(false);

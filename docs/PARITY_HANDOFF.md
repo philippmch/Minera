@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–PZ (2026-11-05 to 2026-12-29, cloud container)
+## Review-fix loop, rounds T–QB (2026-11-05 to 2026-12-29, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,45 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round QB, the hundred-fifty-second usability round: "In short" says hardly anything any more that is only luck, exports of a period no longer look as if the process had changed, and the chart of stuck objects shows them as waiting
+(big logs/speed/memory line, on LM-C295). C++ and frontend.
+
+QA had tested one kind of sentence, causes made of two things, in logs where nothing is related to anything. This round did so with everything "In short" says. `gen_null.py` makes such logs by a seed: 600 to 15,000 cases, 3 months to 2 years, with and without start times, office hours, repeated steps, cases that leave off, cases of slow customers, up to 13 more columns. Vendors, regions, machines, clerks, months and days have nothing to do with how long anything takes or what comes next, so each sentence that names one is wrong. From seed 81 on every third log is an export of the cases closed in a period, and every third one of the events of a period, as many are in practice.
+
+| Made logs in which nothing is related to anything, with a false line in "In short" | before | now |
+|---|---|---|
+| 80 whole logs | 22 | 3 |
+| 27 more whole logs | 12 | 4 |
+| 27 exports of the cases closed in a period | 8 | 1 |
+| 26 exports of the events of a period | 16 | 1 |
+
+What changed:
+- **An export of the events of a period** has of the cases under way when it begins only their later steps. They looked quick, and "since Jul 2024 cases take 6.5 days longer" was told of a process that had not changed. `underWaySlices` (under-way.ts) finds them: they start with a step most cases come to from another one, and at the beginning at least three times as many do so as later on. The search for changes leaves them out. In "Side by side" by when cases started, and in the report, the periods with many of them say "under way before" and are not held against the others.
+- **An export of the cases closed in a period** has no case that was over before: the step they end with is no longer told as "new since".
+- **Waits by when they began** (`ofLikeAge` in waits-began.ts): once no new cases come, only slow ones are left to begin a wait. A longer wait must show between waits that began at a like age of the case.
+- **The bar for being named** (`NAMED_BY_CHANCE` in chance.ts) is one false name in a hundred lists instead of one in twenty, as "In short" is made of some forty lists. Shares of few cases are counted out (`beyondLuck` in `sharesApart`) where less than 20 of the rarer kind are due: 25 of 32 is not so rare beside 96%.
+- **A pause of a step** (standstills.ts) must be too long for the pace at which the step is done, over all pauses and values looked at.
+- **A person or machine that takes longer** is held to how many of them are looked at also in the comparison of like cases, in resource-work.ts and group-work.ts.
+- **Stuck objects** (QA's first idea): the repairs opened with "Open these" all end with "Accept quote", which was taken for the step that ends a repair, so none seemed to wait. The page now hands over the steps that end them in the log they came from and when that one ends (`ended_by_json` and `until_ms` of `/api/ocel/object-values` and of the filter `object_value_group`; `OcelWholeLog`). The chart shows 134 repairs waiting, "for 204 days". A log opened from there again keeps it. After a reload of the page it is not known any more.
+
+Checked: what is left in the 160 made logs is four times the hour or day a step is done (see below), one clerk of overlapping teams who does do that step more often, and four lines by chance. Causes planted in made logs are told as before: 11 of 12 made of two things, waits of a lot, a machine or a kind of case, steps that come next; of 40 logs in which one kind of case became twice as quick 18 are told, 19 before. Of eleven logs like real ones (containers, permits, complaints, building violations, Olist, warehouse, delivery, manufacturing, dunning, retail, policies) "In short" says the same but for one line about one of hundreds of street blocks, in the same time. The new C++ test is clean under the address and undefined-behaviour sanitizers, and the changed files compile with clang. The fixture replay is 2,673 unchanged. The 385 of 976 backend tests the change can reach pass, the others were not built. vitest on LM-C293: 16,092 of 16,092, three of them by themselves after they ran into the 5 s limit beside the build; after the rebase onto LM-C295 1,350 near the change; tsc is clean. The first macOS build with PZ's and QA's C++ (CI 52596776892) passes all 975 tests.
+
+Lessons:
+- A made log in which nothing is related to anything is the quickest way to find false sentences, and the exports must be cut as people cut them. Most of what was wrong was not chance but what a cut leaves out.
+- Leaving out only the first of the cases that start halfway made it worse: fewer and fewer cases then seemed to do the first step. What is left out must be left out alike over all of the time.
+- A bar shared by many lists is changed in one place (`errorsAmong`), but tests with planted causes near it have to be looked at one by one.
+
+Ideas for QC, biggest first:
+- "From “Work started” to “Solution sent” it typically takes 9.5 working days where “Work started” is between 8:00 and 10:00, 6.6 at other times" is still told in 4 of the 160 logs, all with office hours: the steps of slow cases are more often put off to the next morning. Compare within cases of a like pace, as `ofLikeAge` does.
+- Compare of the cases before and after a day says that those started late may not be over yet, but not that of those under way when the log begins the first steps are missing (`underWaySlices` knows them).
+- An object-centric export of a period has the same gap at its beginning; its overview says nothing of it.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; what an XML request does beside the reading takes 1 s.
+- Splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
 
 Round QA, the hundred-fifty-first usability round: "In short" no longer names causes that are only luck, and object-centric logs say where objects get stuck and open those a sentence speaks of
 (big logs/speed/memory line, on LM-C293). C++ and frontend. "QA" is the round's letter, not quality assurance.

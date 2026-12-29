@@ -10,6 +10,7 @@ import type { ComparisonText, GroupName } from "./compare";
 import type { FlatCases } from "./flat-cases";
 import type { LogClock } from "./log-clock";
 import { inChunks, sharedSlices, type Slices } from "./slices";
+import { underWaySlices, type UnderWay } from "./under-way";
 
 /** Cases on each side of a change, at least; and parts looked at of each column, those with the most cases. */
 export const FEWEST = 30;
@@ -60,16 +61,17 @@ export function casePeriodSlices(table: FlatCases, clock: LogClock, measure: Spa
 }
 const findPeriodsOf = sharedSlices<CasePeriods | null>();
 
-/** Round LM-C152: of the time before an export's own it holds the slow cases only, which tell nothing of how that time was. */
-function withoutCarried(spans: CaseSpans, carried: CarriedOver | null): CaseSpans {
-  if (!carried) return spans;
+/** Round LM-C152: of the time before an export's own it holds the slow cases only, which tell nothing of how that time was.
+    Round QB: nor do cases whose first steps it lacks (under-way.ts). */
+function withoutCarried(spans: CaseSpans, carried: CarriedOver | null, underWay: UnderWay | null): CaseSpans {
+  if (!carried && !underWay) return spans;
   const first = spans.first.slice(), seconds = spans.seconds.slice();
-  for (const index of carried.cases) first[index] = seconds[index] = NaN;
+  for (const cases of [carried?.cases, underWay?.halfway]) if (cases) for (const index of cases) first[index] = seconds[index] = NaN;
   return { ...spans, first, seconds };
 }
 
 function* findPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null, byMonth: boolean): Slices<CasePeriods | null> {
-  const spans = withoutCarried(yield* caseSpanSlices(table, measure), yield* carriedOverSlices(yield* caseSpanSlices(table, measure))), grouping = yield* startGroupingSlices(spans, clock, null, byMonth), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
+  const spans = withoutCarried(yield* caseSpanSlices(table, measure), yield* carriedOverSlices(yield* caseSpanSlices(table, measure)), yield* underWaySlices(table)), grouping = yield* startGroupingSlices(spans, clock, null, byMonth), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
   if (periods.length < 4 || size < SMALLEST) return null;
   const of = new Int16Array(size).fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(spans.seconds[index])) of[index] = periods.findIndex((period) => period.holds(index)); });
