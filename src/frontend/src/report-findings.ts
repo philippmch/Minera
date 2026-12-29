@@ -20,6 +20,7 @@ import { onlyLate, onPlanSlices, onPlanTable } from "./on-plan";
 import { heldUpSlices, withoutHeldUp } from "./held-up";
 import { overdueSlices, ownDateSlices } from "./overdue";
 import { farAheadSlices } from "./far-ahead";
+import { itsDaySlices, shortBeforeSlices } from "./before-date";
 import { oneWaySlices } from "./one-way";
 import { setDaySlices, withoutSetDays } from "./set-days";
 import { comparisonTables } from "./compare";
@@ -346,6 +347,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const heldUp = endings.stopped?.along || mostStop(endings.stopped) ? [] : yield* heldUpSlices(inWhole, measure);
   const setDays = noProcess(traces) ? [] : yield* setDaySlices(cases.table, clock, measure);
   const oneWay = noProcess(traces) ? null : yield* oneWaySlices(cases, measure), farAhead = yield* farAheadSlices(inWhole, onPlan);
+  const itsDays = noProcess(traces) ? [] : yield* itsDaySlices(cases.table, clock, measure), shortBefore = yield* shortBeforeSlices(inWhole, clock, farAhead);
   const { named, outsiders, nobodyIs } = whoIs(request);
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
   const alone = yield* aloneChangeSlices(systemWork, cases, clock, measure);
@@ -366,7 +368,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const ownApprovals = own && !(request.rules ?? []).some(({ kind, a, b }) => kind === "people" && [a, b].sort().join("\u0000") === [own.rule.a, own.rule.b].sort().join("\u0000")) ? { result: own, often: brokenMostOften(own, traces, cases.table) } : null;
   const found = {
     rules, ownApprovals, ownDate, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
-      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, standing, comesNext,
+      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, itsDays, shortBefore, standing, comesNext,
   };
   return { found, changes: function* () { return withoutHeldUp(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, heldUp); } };
 }

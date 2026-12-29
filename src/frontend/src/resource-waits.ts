@@ -9,6 +9,7 @@ import { kindColumns } from "./case-columns";
 import { alikeInSize, countsOfCases } from "./case-counts";
 import type { ComparisonText } from "./compare";
 import { helped, type HelpWanted } from "./finding-help";
+import type { ItsDay } from "./before-date";
 import type { FlatCases } from "./flat-cases";
 import { handsNextSlices, type HandsNext } from "./hands-next";
 import { kindSkipSlices } from "./kind-skips";
@@ -261,9 +262,22 @@ const ALIKE = 1.5;
 const MOST = 0.5;
 const listed = (parts: readonly ComparisonText[][]): ComparisonText[] => parts.flatMap((part, at) => at ? [at === parts.length - 1 ? " and " : ", ", ...part] : part);
 
+/** Round LM-C282: a resource's waits but those for the day a case names. */
+function withoutItsDays(wait: ResourceWait | undefined, itsDays: readonly ItsDay[]): ResourceWait | undefined {
+  if (!wait || !wait.steps.some(({ step }) => itsDays.some((item) => item.step === step))) return wait;
+  const steps = wait.steps.filter(({ step }) => !itsDays.some((item) => item.step === step));
+  return steps.length ? { ...wait, steps, times: steps.reduce((sum, { times }) => sum + times, 0), sum: steps.reduce((all, { sum }) => all + sum, 0), typical: steps[0].typical } : undefined;
+}
+
 /** "Of the time cases take, 24% goes by waiting for Mairie (typically 26 days each time), 21% for Client (10 days) and 17% for Enedis (31 days)." Null where the time is spread over many. */
-export function longestWaitedSentence(waits: ResourceWaits, resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[] | null {
-  const all = resources.flatMap((name) => { const wait = waits.of.get(name.trim().toLowerCase()); return wait?.times ? [{ name, wait, share: wait.sum / waits.total }] : []; }).sort((a, b) => b.share - a.share);
+export function longestWaitedSentence(waits: ResourceWaits, resources: readonly string[], names: readonly string[], duration: (seconds: number) => string, itsDays: readonly ItsDay[] = []): ComparisonText[] | null {
+  const all = resources.flatMap((name) => { const wait = withoutItsDays(waits.of.get(name.trim().toLowerCase()), itsDays); return wait?.times ? [{ name, wait, share: wait.sum / waits.total }] : []; }).sort((a, b) => b.share - a.share);
+  // Round LM-C282: the gates that scan a ticket keep nobody waiting until the evening of the performance.
+  const days = itsDays.map(({ step, label }) => ({ label, sum: [...waits.of.values()].reduce((sum, { steps }) => sum + (steps.find((own) => own.step === step)?.sum ?? 0), 0) })).filter(({ sum }) => sum > 0);
+  if (days.length) {
+    const next = all.filter(({ share }) => share >= NEXT).slice(0, NAMED);
+    return ["Of the time cases take, ", ...listed([...days.map(({ label, sum }, at): ComparisonText[] => [{ b: `${shareText(sum, waits.total)} ${at ? "" : "goes by waiting "}for the “${label}”` }]), ...next.map(({ name, wait, share }): ComparisonText[] => [`${shareText(share * waits.total, waits.total)} for `, { b: name }, ` (typically ${duration(wait.typical)} each time)`])]), "."];
+  }
   if (all.length < 3 || all[0].share < Math.max(FIRST, ABOVE_ALL * all.reduce((sum, { share }) => sum + share, 0) / all.length)) return null;
   // Round LM-C219: nor do the five of a rental desk a sixth each, before the same step (the days until a car is fetched), though the assessor and the system have less.
   const same = all.filter(({ wait }) => wait.steps[0]?.step === all[0].wait.steps[0]?.step);

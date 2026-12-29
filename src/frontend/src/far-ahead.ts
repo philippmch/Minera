@@ -144,7 +144,7 @@ function* countedFromLater({ offsets, steps, ends, names, ids }: LogCases["table
 }
 
 /** Whether both sides are still apart, by half as much at least, among cases with the same value of a column. */
-function staysWithin({ of, values }: CaseColumn, ahead: Int32Array, { days, below, held, cases, othersHeld, others }: FarAhead, does: Uint8Array): boolean {
+export function staysWithin({ of, values }: CaseColumn, ahead: Int32Array, { days, below, held, cases, othersHeld, others }: Pick<FarAhead, "days" | "below" | "held" | "cases" | "othersHeld" | "others">, does: Uint8Array): boolean {
   const own = new Float64Array(4 * values.length);
   let gap = 0, weights = 0;
   for (let index = 0; index < ahead.length; index++) if (ahead[index] >= 0 && of[index] !== NO_VALUE) { const cell = 4 * of[index] + (ahead[index] < days === below ? 0 : 2); own[cell]++; own[cell + 1] += does[index]; }

@@ -97,7 +97,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   // Round MM: in slices on a big log (the table shows its events first, these columns a moment later).
   const work = useSliced(() => traces.length ? resourceWorkSlices(traces, activityNames) : known(null), [traces, activityNames], !(data.event_count >= SLICED_EVENTS));
   const [marks] = useSystemMarks(shownLogName(data.dataset ?? ""));
-  const { waits, week, duration, measure } = useResourceWaits(data, traces, activityNames, logSpan?.[1] ?? null);
+  const { waits, week, itsDays, duration, measure } = useResourceWaits(data, traces, activityNames, logSpan?.[1] ?? null);
   // Round LM-C146: whose work itself takes longer, where the log says when steps start.
   const slowWork = useSliced(() => traces.length ? longerStepSlices({ traces, breakdowns: [], activities: activityNames, logSpan, measure }) : known(null), [traces, activityNames, logSpan, measure], !(data.event_count >= SLICED_EVENTS));
   // Round LM-C169: where one person has each case, how each one's cases end, and whose go wrong or take long.
@@ -154,7 +154,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
     .sort((a, b) => (b!.versus!.median - b!.versus!.othersMedian) - (a!.versus!.median - a!.versus!.othersMedian)) : [];
 
   // Round LM-C114: whom the cases wait for, and at which steps one of several people takes longer than the others.
-  const all = network.resources.map((resource) => resource.name), mostWaited = waits && longestWaitedSentence(waits, all, activityNames, duration), worked = waits && workedSentence(waits, all, duration);
+  const all = network.resources.map((resource) => resource.name), mostWaited = waits && longestWaitedSentence(waits, all, activityNames, duration, itsDays), worked = waits && workedSentence(waits, all, duration);
   const workLines = slowWorkers(slowWork ?? []).filter(({ step, reason }) => !waits?.slow.some((item) => item.work && item.step === step && item.people.some(({ name }) => name === reason.value.trim().toLowerCase())))
     .map((item) => item.when ? weekSentence(item.when, activityNames, duration) : slowWorkSentence(item, activityNames, duration));
   const waitLines = waits || workLines.length || owned?.lines.length ? [...(owned?.lines ?? []), ...(worked ? [worked] : []), ...(mostWaited && !oneOwner ? [mostWaited] : []), ...slowHandsLines(waits?.slow ?? [], week, all, activityNames, duration, slowWork ?? []), ...(waits?.larger ?? []).map((item) => largerJobsSentence(item, all, activityNames, duration)), ...workLines, ...(waits?.next ?? []).map((next) => handsNextSentence(next, all, activityNames))] : [];

@@ -147,8 +147,8 @@ function hasSides(name: string, { family, first, second, large, bare, nothing, i
 /** A balance stands on one side or the other of nothing; an amount booked is so much, on a side. */
 const BALANCE = /balance|saldo|kontostand|\bstand\b|solde/i;
 
-interface ColumnMarks { sides?: SideMarks;  filled: number; bad: boolean; comma: number; point: number; either: number; dressed: number; grouped: number; units: Set<string>; bare: number; long: number; /** "1,234", but not "40.857". */ threes: number; /** The powers of ten written as words, whether one of them can be nothing else, and a part of one ("1.2k"). */ powers: Set<number>; plainly: boolean; part: boolean }
-const newMarks = (): ColumnMarks => ({ filled: 0, bad: false, comma: 0, point: 0, either: 0, dressed: 0, grouped: 0, units: new Set(), bare: 0, long: 0, threes: 0, powers: new Set(), plainly: false, part: false });
+interface ColumnMarks { sides?: SideMarks;  filled: number; bad: boolean; comma: number; point: number; either: number; dressed: number; grouped: number; units: Set<string>; bare: number; long: number; /** "1,234", but not "40.857". */ threes: number; /** "16.100", the first of them, and the numbers below a thousand without a mark. */ dotted: number; dot: string; short: number; /** The powers of ten written as words, whether one of them can be nothing else, and a part of one ("1.2k"). */ powers: Set<number>; plainly: boolean; part: boolean }
+const newMarks = (): ColumnMarks => ({ filled: 0, bad: false, comma: 0, point: 0, either: 0, dressed: 0, grouped: 0, units: new Set(), bare: 0, long: 0, threes: 0, dotted: 0, dot: "", short: 0, powers: new Set(), plainly: false, part: false });
 
 /** What a cell says of its column's amounts: null for no amount, "zero" for an accountant's nothing. */
 interface Reading { parts: Parts; mark: ReturnType<typeof markOf>; zero: boolean; grouped: boolean; /** Marks that part neither thousands nor a fraction: "03.03.2025", "10.0.0.1". */ bad: boolean }
@@ -177,9 +177,9 @@ function see(marks: ColumnMarks, cell: string): void {
   if (parts.power) { marks.powers.add(parts.power); if (!LOOSE.test(parts.word!)) marks.plainly = true; if (/[.,]/.test(parts.digits)) marks.part = true; }
   if (parts.unit) marks.units.add(parts.unit); else if (!parts.power && !zero) marks.bare++;
   if (seen.bad) { marks.bad = true; return; }
-  if (mark === "comma") marks.comma++; else if (mark === "point") marks.point++; else if (mark === "either") { marks.either++; if (parts.digits.includes(",")) marks.threes++; }
+  if (mark === "comma") marks.comma++; else if (mark === "point") marks.point++; else if (mark === "either") { marks.either++; if (parts.digits.includes(",")) marks.threes++; else { marks.dotted++; marks.dot ||= value; } }
   if (grouped) marks.grouped++;
-  if (mark === "none" && parts.digits.length > 3) marks.long++;
+  if (mark === "none" && parts.digits.length > 3) marks.long++; else if (mark === "none" && !zero) marks.short++;
 }
 
 /** The amounts of a file: the columns written as plain numbers, how each is read, and the names they get. */
@@ -211,12 +211,27 @@ function inPowers(name: string, { powers, plainly, part, units, bare }: ColumnMa
   return plainly || [...units].some(isCurrency) || amountKind(name) === 2 || powers.size + Number(metres && !powers.has(6)) > 1 || powers.has(3) && (part || bare > 0);
 }
 
+/** So many numbers with one mark before three digits are thousands, beside plain ones below a thousand. */
+const IN_THREES = 3;
+/**
+ * Round LM-C282: the thousands' mark of a column that has no other: "16.100" and "7.720" beside "160" are 16,100 kg, 7,720 and
+ * 160, as three digits of a fraction would be 16.1 or stand behind the 160 too. A weighbridge's lorries weighed 16.1 kg.
+ * Where the file's other numbers have decimal commas (`commas`), or another column is known to be written so (`known`: "Netto"
+ * has the 160, "Brutto" does not), "16.100" needs no 160 beside it.
+ */
+function threesMark(item: ColumnMarks, commas = false, known?: ReadonlySet<string | null>): "." | "," | null {
+  if (item.comma || item.point || item.long || item.dotted > 0 === item.threes > 0) return null;
+  const mark = item.dotted ? "." : ",";
+  return item.either >= IN_THREES && item.short > 0 || commas && mark === "." || known?.has(mark) ? mark : null;
+}
+
 function decided(names: readonly string[], all: ReadonlyMap<number, ColumnMarks>, delimiter: string, examples: ReadonlyMap<number, string>): AmountColumn[] {
   const marks = new Map([...all].map(([index, item]) => [index, item.sides && hasSides(names[index], item.sides) ? { ...item.sides.inner, dressed: 1, sides: item.sides } : { ...item, sides: undefined }]));
   // The file's own way to write a decimal, for a column that does not tell ("11,000 KG" beside "1.234,50").
   let comma = 0, point = 0;
   for (const item of marks.values()) if (!item.bad && !(item.comma && item.point)) { comma += Number(item.comma > 0); point += Number(item.point > 0); }
   const usual = comma !== point ? comma > point ? "comma" as const : "point" as const : delimiter === ";" ? "comma" as const : "point" as const;
+  const known = new Set([...marks.values()].map((item) => item.bad ? null : threesMark(item)));
   const found: AmountColumn[] = [];
   for (const [index, item] of marks) {
     if (item.bad || !item.filled || item.comma && item.point) continue;
@@ -225,7 +240,8 @@ function decided(names: readonly string[], all: ReadonlyMap<number, ColumnMarks>
     const unit = units[0] ?? "";
     // A currency may stand on some cells only; "5" beside "5 kg" may be anything.
     if (unit && item.bare && !isCurrency(unit)) continue;
-    const decimal = item.comma ? "comma" as const : item.point ? "point" as const : usual;
+    const apart = threesMark(item, comma > point, known);
+    const decimal = apart ? apart === "." ? "comma" as const : "point" as const : item.comma ? "comma" as const : item.point ? "point" as const : usual;
     // "1,234" and "999" of a file with decimal points; thousands written both with and without a comma are something else.
     // Round LM-C91: "40.857" has no thousands: the note named a column of latitudes, though nothing was changed in it.
     const thousands = decimal === "point" && delimiter === "," && item.threes > 0 && !item.long;
@@ -233,9 +249,9 @@ function decided(names: readonly string[], all: ReadonlyMap<number, ColumnMarks>
     const importer = delimiter !== "," && decimal === "comma";
     // Round LM-C96: "-120,00" in quotes between commas (PayPal in German) is read by nobody else.
     const quoted = delimiter === "," && item.comma > 0;
-    if (!item.dressed && !(item.grouped && !importer) && !thousands && !quoted) continue;
+    if (!item.dressed && !(item.grouped && !importer) && !thousands && !quoted && !apart) continue;
     const newName = nameWithUnit(names[index], unit, names);
-    found.push({ name: names[index], index, unit, decimal, newName, example: examples.get(index) ?? "", ...(scaled ? { scaled } : {}), ...(item.sides ? { sides: sidesOf(item.sides, newName, names) } : {}) });
+    found.push({ name: names[index], index, unit, decimal, newName, example: examples.get(index) ?? item.dot, ...(scaled ? { scaled } : {}), ...(item.sides ? { sides: sidesOf(item.sides, newName, names) } : {}) });
   }
   return found;
 }
@@ -356,7 +372,8 @@ const marksJob = tableJob("amount marks", ({ names, delimiter, sided, text }: { 
 
 /** Adds what a later piece says of a column to what the ones before it said. */
 function join(marks: ColumnMarks, later: ColumnMarks): void {
-  for (const key of ["filled", "comma", "point", "either", "dressed", "grouped", "bare", "long", "threes"] as const) marks[key] += later[key];
+  for (const key of ["filled", "comma", "point", "either", "dressed", "grouped", "bare", "long", "threes", "dotted", "short"] as const) marks[key] += later[key];
+  marks.dot ||= later.dot;
   for (const key of ["bad", "plainly", "part"] as const) marks[key] ||= later[key];
   for (const unit of later.units) marks.units.add(unit);
   for (const power of later.powers) marks.powers.add(power);

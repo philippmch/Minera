@@ -165,7 +165,7 @@ export function* combinedCauseSlices(traces: readonly Trace[], { table, running,
   // Round LM-C201: two pairs of plan and price told of an onboarding call that is for 20 seats or more, without exception: a step with a limit of its own has nothing left to explain.
   const ruled = new Set(breakdowns.flatMap(({ limits }) => limits?.filter(({ since }) => since === undefined).map(({ step }) => step) ?? []));
   const byRule = ({ causes, comes }: CombinedCause) => comes !== undefined && causes.length > 1 && !comes.again && !comes.after && [comes.step, comes.twin].some((step) => step !== undefined && ruled.has(step)) && comes.held * comes.others > comes.othersHeld * comes.cases;
-  return [...gaps, ...alone, ...pairs.filter((pair) => !byRule(pair) && !byWay(pair, table, read.over) && !byDayWaited(pair, table, read, clock)), ...again];
+  return [...gaps, ...alone, ...pairs.filter((pair) => !byRule(pair) && !byOneNumber(pair, kinds, read, table) && !byWay(pair, table, read.over) && !byDayWaited(pair, table, read, clock)), ...again];
 }
 
 /**
@@ -193,6 +193,27 @@ function byDayWaited({ causes, waits, ids }: CombinedCause, { offsets, steps, en
   let beside = 0, longer = 0;
   for (let place = 0; place < 14; place += 2) if (cases[place] >= SAME_KIND && cases[place + 1]) { beside += cases[place + 1]; longer += sums[place + 1] - cases[place + 1] * sums[place] / cases[place]; }
   return beside >= BESIDE * total(cases, 1) && longer / beside < BESIDE * all;
+}
+
+/**
+ * Round LM-C282: whether one number says as much as the two things together. Refunds are asked for orders of 6 seats or more, and as a seat in the balcony costs 23, "38% of the cases with
+ * Area “Balcony” and Order total of 100 or more go through “Refund requested”" says so of a part of them; that a load weighs 5 tonnes was told as "Tara under 7,800 and Brutto of 11,400 or more".
+ */
+function byOneNumber({ causes, comes, ids }: CombinedCause, facets: readonly Facet[], read: Read, table: LogCases["table"]): boolean {
+  if (!comes || comes.again || comes.after !== undefined || causes.length < 2 || !causes.some((cause) => cause.kind === "value" && cause.sought && !("value" in cause.sought))) return false;
+  const does = casesThrough(table, comes.step), told = new Uint8Array(read.size);
+  for (const index of ids) told[index] = 1;
+  return facets.some(({ numbers, picks }) => {
+    if (!numbers || picks.some(({ cause }) => causes.some((own) => own.kind === "value" && cause.kind === "value" && own.key === cause.key))) return false;
+    const known = idsOf((index) => read.over[index] === 1 && !Number.isNaN(numbers[index]), read.size), size = known.length;
+    if (size < NEARLY_ALL * read.over.reduce((sum, own) => sum + own, 0)) return false;
+    let through = 0, both = 0, held = 0;
+    for (const index of known) { through += does[index]; if (told[index]) { both++; held += does[index]; } }
+    const parted = (cases: number, own: number) => likely(own, cases) + likely(through - own, size - cases), asMuch = parted(both, held);
+    known.sort((a, b) => numbers[a] - numbers[b]);
+    for (let at = 0, own = 0; at < size - 1; at++) { own += does[known[at]]; if (numbers[known[at]] !== numbers[known[at + 1]] && at + 1 >= FEWEST && size - at - 1 >= FEWEST && parted(at + 1, own) >= asMuch) return true; }
+    return false;
+  });
 }
 
 /** Round LM-C278: whether it is what the cases had been through by then that more of them go on so, and not the hour or the day a step was done (way-before.ts). */

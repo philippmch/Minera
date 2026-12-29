@@ -36,6 +36,7 @@ import { heldUpBeside, heldUpCases, heldUpSentence, withoutHeldOutcomes, type He
 import { overdueCases, overdueSentence, type Overdue } from "./overdue";
 import { setDaysSentence, type SetDays } from "./set-days";
 import { farAheadCases, farAheadSentence, type FarAhead } from "./far-ahead";
+import { itsDaySentence, shortBeforeCases, shortBeforeSentence, type ItsDay, type ShortBefore } from "./before-date";
 import { goesWithCases, goesWithSentence, timeGoesSentence, type OneWay } from "./one-way";
 import { onPlanCases, onPlanSentence, toldPlans, type OnPlan } from "./on-plan";
 import { behindStandstill, standstillCases, standstillSentence, type Standstill } from "./standstills";
@@ -227,6 +228,9 @@ export interface ReportFindings {
   /** Round LM-C275: where the time of a log goes whose cases are all one thing that lasts, and what goes with how far ahead cases began. */
   oneWay?: OneWay | null;
   farAhead?: readonly FarAhead[];
+  /** Round LM-C282: the steps that wait for the day a case names, and what comes of a step done shortly before it. */
+  itsDays?: readonly ItsDay[];
+  shortBefore?: readonly ShortBefore[];
   ownDate?: { target: CaseTarget; kept: TargetCount; lateness: number; set: readonly TargetSetting[] } | null;
   /** Round LM-C94: what the cases are worth (`reading`: how a case's own is read where it changes), and all of the log's when they are a part of it. */
   amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null; /** Round LM-C96: what went out beside what came in, and what is left. */ other?: ReturnType<typeof otherSide>; /** Round LM-C97: what was planned beside what it came to. */ plan?: AgainstPlan | null; /** Round LM-C202: "1.6% of the Quantity". */ share?: string | null; /** Round LM-C98: the case furthest from its plan. */ furthest?: { id: string; planned: number; actual: number } };
@@ -412,7 +416,7 @@ const apart = ({ median, othersMedian }: { median: number; othersMedian: number 
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
 interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources"; kind?: "news" | "held" | "end" | "path" | "wait" | "work" | "minor" | "slight" | "longer" | "plain" | "here" | "booked"; /** The heading it stands under there. */ part?: string; /** Round LM-C273: it tells cases far apart, which a line of its kind before it is not to hide. */ strong?: boolean }
-const OVERDUE_PART = "Overdue as the log ends", WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait", STANDSTILL_PART = "When a step stood still", NEW_PART = "Steps that are new", PLAN_PART = "Planned and real times", HELD_UP_PART = "Held up as the log ends", SET_DAYS_PART = "Steps on a few set days";
+const OVERDUE_PART = "Overdue as the log ends", WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait", STANDSTILL_PART = "When a step stood still", NEW_PART = "Steps that are new", PLAN_PART = "Planned and real times", HELD_UP_PART = "Held up as the log ends", SET_DAYS_PART = "Steps on a few set days", ITS_DAY_PART = "Steps that wait for their day";
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[]; /** Round LM-C253: the cases it is about. */ cases?: FoundCases }
 
@@ -646,14 +650,18 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C274: school places are offered on 3 March, whenever a family applied.
   const setDays = (f.setDays ?? []).filter(({ step }) => onDays?.step !== step), forDays = !stand && !inSteps && setDays.some(({ step }) => activityNames[step] === wait?.to);
   for (const item of setDays) tell({ view: "timing", ...(forDays || stand ? { kind: "wait" } as const : {}), part: SET_DAYS_PART }, setDaysSentence(item, activityNames, duration));
+  // Round LM-C282: nor is a month until the evening of the performance a wait for anybody.
+  const itsDays = f.itsDays ?? [], forItsDay = !stand && !inSteps && itsDays.some(({ step, share }) => wait ? activityNames[step] === wait.to : share >= 0.5);
+  for (const item of itsDays.slice(0, 1)) tell({ view: "timing", kind: forItsDay || stand ? "wait" : "minor", part: ITS_DAY_PART }, itsDaySentence(item, activityNames, duration));
   // Round LM-C275: that all the time of a machine's stops goes from “Stopped” to “Running again” is what a stop is.
   if (f.oneWay && !stand) tell({ view: "log", kind: "wait" }, timeGoesSentence(f.oneWay, activityNames, duration));
   for (const item of f.oneWay?.with ?? []) { tell({ view: "log", kind: "plain" }, goesWithSentence(item)); of(casesAt(item.ids, goesWithCases(item), total)); }
   for (const item of f.farAhead ?? []) { tell({ view: "log", kind: item.late ? "held" : "plain" }, farAheadSentence(item, activityNames)); of(casesAt(item.ids, farAheadCases(item, activityNames), total)); }
+  for (const item of f.shortBefore ?? []) { tell({ view: "log", kind: "plain" }, shortBeforeSentence(item, activityNames)); of(casesAt(item.ids, shortBeforeCases(item, activityNames), total)); }
   // Round LM-C275: that a donor's gifts come a month apart left no room for whose cancel twice as often.
   // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
   // Round LM-C157: nor what is said again with its reason: that “Paid with payroll” comes on the 25th only.
-  if (wait && !stand && !inSteps && !forDays && !f.oneWay && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: wait.from === wait.to ? "here" : "wait", part: "Where cases wait longest" }, [
+  if (wait && !stand && !inSteps && !forDays && !forItsDay && !f.oneWay && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: wait.from === wait.to ? "here" : "wait", part: "Where cases wait longest" }, [
     ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.`,
   ]);
   // Round LM-C93: a step that mostly rests is no work.
@@ -1158,6 +1166,8 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (f.overdue?.length) differences.push({ kind: "text", text: ["Cases whose day has passed without what was due:"] }, { kind: "list", items: f.overdue.map(overdueSentence) });
   if (heldUpOf(f).length) differences.push({ kind: "text", text: ["Cases that are still at a step others of their time have gone on from:"] }, { kind: "list", items: heldUpOf(f).map((item) => heldUpSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (f.setDays?.length) differences.push({ kind: "text", text: ["Steps that all cases take on a few set days:"] }, { kind: "list", items: f.setDays.map((item) => setDaysSentence(item, data.activities.map((activity) => activity.name), duration)) });
+  if (f.itsDays?.length) differences.push({ kind: "text", text: ["Steps that wait for a day the case names:"] }, { kind: "list", items: f.itsDays.map((item) => itsDaySentence(item, data.activities.map((activity) => activity.name), duration)) });
+  if (f.shortBefore?.length) differences.push({ kind: "text", text: ["What comes of steps done shortly before a day the case names:"] }, { kind: "list", items: f.shortBefore.map((item) => shortBeforeSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.farAhead?.length) differences.push({ kind: "text", text: ["How far ahead cases began of a day they name:"] }, { kind: "list", items: f.farAhead.map((item) => farAheadSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.oneWay?.goes && f.oneWay.with.length) differences.push({ kind: "text", text: [`What ${f.oneWay.goes.label} it is more often:`] }, { kind: "list", items: f.oneWay.with.map(goesWithSentence) });
   if (f.growing?.length) differences.push({ kind: "text", text: ["Ever more cases wait for some steps:"] }, { kind: "list", items: f.growing.map((item) => growingSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
@@ -1202,7 +1212,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const people = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count);
   if (people.length) {
     const total = people.reduce((sum, person) => sum + person.event_count, 0), work = f.resourceWork, waits = f.booked?.noProcess ? null : f.resourceWaits ?? null, shown = people.slice(0, ROWS), all = people.map((person) => person.name), names = data.activities.map((activity) => activity.name);
-    const oneOwner = f.oneOwner ?? oneOwnerLog(data.resources), ends = f.ownerEnds ?? null, mostWaited = waits && !oneOwner && longestWaitedSentence(waits, all, names, f.duration), worked = waits && workedSentence(waits, all, f.duration), said = waits ? [...(worked ? [worked] : []), ...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration, f.stepsLonger ?? []), ...(waits.larger ?? []).map((item) => largerJobsSentence(item, all, names, f.duration)), ...waits.next.filter((next) => !toldOfThen(f.combined, next)).map((next) => handsNextSentence(next, all, names))] : [];
+    const oneOwner = f.oneOwner ?? oneOwnerLog(data.resources), ends = f.ownerEnds ?? null, mostWaited = waits && !oneOwner && longestWaitedSentence(waits, all, names, f.duration, f.itsDays), worked = waits && workedSentence(waits, all, f.duration), said = waits ? [...(worked ? [worked] : []), ...(mostWaited ? [mostWaited] : []), ...slowHandsLines(waits.slow, f.weekTimes ?? [], all, names, f.duration, f.stepsLonger ?? []), ...(waits.larger ?? []).map((item) => largerJobsSentence(item, all, names, f.duration)), ...waits.next.filter((next) => !toldOfThen(f.combined, next)).map((next) => handsNextSentence(next, all, names))] : [];
     add("resources", [
       ...(f.booked ? bookedBlocks(f.booked) : []),
       // Round LM-C114: whom the cases wait for, and who takes longer at a step than the others who do it.

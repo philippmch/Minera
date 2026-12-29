@@ -4,8 +4,10 @@
 // again.
 
 import { areUsualColumns, caseSpan, durationStandOutSlices, logStartSource, rowReachSlices, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type AttributeValueRow, type DurationStandOut, type RowReach, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
+import { itsDaySlices } from "./before-date";
 import { calendarSeconds } from "./calendar-seconds";
 import { combinedCauseSlices, type CombinedCause } from "./combined-causes";
+import { setDaySlices } from "./set-days";
 import { shownEndMarks } from "./end-marks";
 import { endedOtherwiseSlices } from "./ended-otherwise";
 import { helped, type FindingJob } from "./finding-help";
@@ -52,9 +54,17 @@ export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[
   () => byHelper("longer", asked, function* () {
     // Round LM-C278: of cases that last until something ends them, longer ones only began earlier.
     if (casesLast(yield* endingsOf(asked))) return [];
-    const found = yield* durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); }, function* () { return leftOffIds(yield* endingsOf(asked)); }), source = logStartSource(asked.traces), measure = asked.measure ?? calendarSeconds;
+    const found = yield* withoutItsDate(asked, yield* durationStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); }, function* () { return leftOffIds(yield* endingsOf(asked)); })), source = logStartSource(asked.traces), measure = asked.measure ?? calendarSeconds;
     return yield* endedOtherwiseSlices(found, asked.breakdowns, () => logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.traces, (index) => { const span = caseSpan(asked.traces[index], source); return span ? measure(span.first, span.last) : NaN; });
   }));
+
+/** Round LM-C282: "Cases with Performance date in November take longer" is that they were booked longer ahead: until that day all of them wait. */
+function* withoutItsDate(asked: FindingsAsked, found: DurationStandOut[]): Slices<DurationStandOut[]> {
+  const dates = new Set(asked.breakdowns.filter((entry) => entry.dates).map(({ key }) => key));
+  if (!found.some(({ key }) => dates.has(key))) return found;
+  const { table } = yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), days = yield* itsDaySlices(table, logClock(asked.traces), asked.measure ?? calendarSeconds);
+  return found.filter(({ key }) => !(dates.has(key) && days.some(({ label }) => label === key)));
+}
 
 /** Round LM-C166: how many of the cases with each value of a column get to the end, in a log cases leave off in all along the way (`rowReachSlices`); null elsewhere. */
 export function* reachByValueSlices(asked: FindingsAsked, entry: AttributeBreakdown): Slices<{ end: string; rows: ReadonlyMap<AttributeValueRow, RowReach> } | null> {
@@ -107,7 +117,13 @@ export const numberSlices = (asked: FindingsAsked): Slices<NumberStandOut[]> => 
 
 /** The values whose cases wait longer or shorter at a step: whichever steps are marked as an end. */
 export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> => waiting(asked.traces, keyOf({ ...asked, logSpan: null }, null),
-  () => byHelper("waits", asked, () => waitStandOutSlices(asked.traces, asked.breakdowns, asked.activities, TOLD, asked.measure)));
+  () => byHelper("waits", asked, function* () {
+    const { table } = yield* logCasesSlices(asked.traces, asked.activities, null), clock = logClock(asked.traces), measure = asked.measure ?? calendarSeconds;
+    // Round LM-C282: whose papers are corrected late waits less for the same day of the jury: "from “Note saisie” to “Validée par le jury”: typically 13 days, the others 24 days".
+    const days = new Set([...(yield* setDaySlices(table, clock, measure)).flatMap(({ step, beside }) => [step, ...beside]), ...(yield* itsDaySlices(table, clock, measure)).map(({ step }) => step)]);
+    const found = yield* waitStandOutSlices(asked.traces, asked.breakdowns, asked.activities, days.size ? 2 * TOLD : TOLD, asked.measure), forTheDay = ({ step, direction, neighbour }: WaitStandOut) => direction === "before" ? days.has(step) : neighbour !== null && days.has(neighbour);
+    return !days.size ? found : found.filter((item) => !forTheDay(item)).slice(0, TOLD).map(({ further, ...item }) => { const left = further?.filter((other) => !forTheDay(other)); return left?.length ? { ...item, further: left } : item; });
+  }));
 
 /** Whether all but the times a finding is told of are of the one who is slow at some hours or days: of two robots, the other one is the quicker. */
 const othersOf = ({ cases: [inside, outside] }: WeekFinding, { name, others }: StepDurationStandOut["reason"]) => name === "org:resource" && Math.abs(inside + outside - others) <= 0.02 * others;

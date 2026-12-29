@@ -7,7 +7,7 @@ import { dataClock, sentenceTime } from "../log-clock";
 import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
 import { anyChange, changeTables, logChangeSlices } from "../log-changes";
 import { WhatChanged } from "./WhatChanged";
-import { GrowingWaits, HeldUpCases, NewSteps, OnPlanTimes, OverdueCases, QueueWaits, SetDaySteps, Standstills } from "./QueueWaits";
+import { GrowingWaits, HeldUpCases, ItsDaySteps, NewSteps, OnPlanTimes, OverdueCases, QueueWaits, SetDaySteps, Standstills } from "./QueueWaits";
 import { LateOutcomes } from "./LateOutcomes";
 import { WeekTimes } from "./WeekTimes";
 import { lateOutcomeTable } from "../late-outcomes";
@@ -19,6 +19,7 @@ import { onlyLate, onPlanSlices, onPlanTable } from "../on-plan";
 import { noProcess } from "../booked-hours";
 import { heldUpBeside, heldUpSlices, withoutHeldUp } from "../held-up";
 import { overdueSlices, ownDateSlices } from "../overdue";
+import { itsDaySlices } from "../before-date";
 import { setDaySlices, withoutSetDays } from "../set-days";
 import { standstillsKeptSlices, standstillSlices, standstillTable } from "../standstills";
 import { queueTable, queueWaitSlices } from "../queue-waits";
@@ -190,6 +191,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const heldUp = useSliced(() => !inWhole || !endings || endings.stopped?.along || mostStop(endings.stopped) ? known(null) : heldUpSlices(inWhole, measure), [inWhole, endings, measure], small);
   const setDays = useSliced(() => cases && !noProcess(traces) ? setDaySlices(cases.table, clock, measure) : known([]), [cases, traces, clock, measure], small);
   const changed = useMemo(() => { if (!setDays) return { periods: null, changes: null }; const own = withoutSetDays(periods, changes, setDays); return { ...own, changes: withoutHeldUp(own.changes, heldUp ?? []) }; }, [periods, changes, setDays, heldUp]);
+  // Round LM-C282: and the steps that wait for the day a case names.
+  const itsDays = useSliced(() => cases && !noProcess(traces) ? itsDaySlices(cases.table, clock, measure) : known([]), [cases, traces, clock, measure], small);
   // Round LM-C262: and the steps that came in while the log went on.
   const begun = useSliced(function* () { return cases && changes && !filtered ? newStepsBesides(yield* newStepSlices(cases), changes) : null; }, [cases, changes, filtered], small);
   const growing = useSliced(() => cases && !filtered ? growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);
@@ -314,6 +317,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       {cases && overdue && <OverdueCases items={overdue} cases={cases} busy={busy} onFilterCases={onFilterCases} fileBase={fileBase} list={standing ? (places) => workList(onlyThese(standing, places)) : undefined} />}
       {cases && heldUp && <HeldUpCases items={heldUpBeside(heldUp, standstills ?? [])} cases={cases} names={activityNames} duration={shown} busy={busy} onFilterCases={onFilterCases} fileBase={fileBase} list={standing ? (places) => workList(onlyThese(standing, places)) : undefined} />}
       {setDays && weekTimes && <SetDaySteps items={setDays.filter(({ step }) => !weekTimes.some((item) => item.kind === "days" && !item.by && !item.where && item.step === step))} names={activityNames} duration={shown} />}
+      {itsDays && <ItsDaySteps items={itsDays} names={activityNames} duration={shown} />}
       {cases && standstills && <Standstills items={standstills} cases={cases} names={activityNames} clock={clock} duration={shown} busy={busy} onFilterCases={onFilterCases} fileBase={fileBase} list={standing ? (places) => workList(onlyThese(standing, places)) : undefined} />}
       {cases && begun && <NewSteps items={begun} cases={cases} names={activityNames} clock={clock} busy={busy} onFilterCases={onFilterCases} />}
       {cases && growing && <GrowingWaits items={growing} cases={cases} names={activityNames} clock={clock} duration={shown} busy={busy} onFilterCases={onFilterCases} />}

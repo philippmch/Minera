@@ -14,7 +14,7 @@ import { timeOf, type GroupOverview } from "./group-overview";
 import type { LogChanges } from "./log-changes";
 import { clockOffset, type LogClock } from "./log-clock";
 import { shareText } from "./share-words";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import type { CaseTime } from "./value-changes";
 
@@ -47,7 +47,10 @@ const A_WEEK = 7;
 /** Days named one by one. */
 const NAMED = 3;
 
-export function* setDaySlices({ offsets, steps, ends, names, ids }: FlatCases, clock: LogClock, measure: SpanMeasure): Slices<SetDays[]> {
+const setDaysOf = sharedSlices<SetDays[]>();
+export const setDaySlices = (table: FlatCases, clock: LogClock, measure: SpanMeasure): Slices<SetDays[]> => setDaysOf(table, [clock, measure], () => readSetDays(table, clock, measure));
+
+function* readSetDays({ offsets, steps, ends, names, ids }: FlatCases, clock: LogClock, measure: SpanMeasure): Slices<SetDays[]> {
   const size = ids.length, on = names.map(() => new Map<number, number>()), before = names.map(() => new Map<number, number>()), times = new Int32Array(names.length);
   const dayOf = (time: number) => Math.floor((time + 60_000 * clockOffset(clock, time)) / DAY), add = (days: Map<number, number>, day: number) => { days.set(day, (days.get(day) ?? 0) + 1); };
   // Each case's first time at each step, held against the step right before it.

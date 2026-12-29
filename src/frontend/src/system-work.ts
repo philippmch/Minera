@@ -22,6 +22,7 @@ import { leastGap } from "./least-gap";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, FEWEST, sinceWords, UNFINISHED } from "./log-parts";
 import type { LogCases } from "./over-time";
+import { itsDaySlices } from "./before-date";
 import { caseWaitPieces, type ResourceWaits } from "./resource-waits";
 import type { ShareChange } from "./share-changes";
 import { shareText } from "./share-words";
@@ -172,6 +173,8 @@ export interface SystemWork {
   system: number; people: number; outside: number; nobody: number;
   /** Round LM-C113: the time of the finished cases by who does the step it ends with (seconds): what they wait for. */
   waits: Readonly<Record<Waited, number>>;
+  /** Round LM-C282: and by waiting for the day a case names, whoever is there on it. */
+  day?: { label: string; sum: number };
   /** Round LM-C174: and of that time what is work on the cases, not waiting; 0 where the log knows no starts. */
   worked: number;
   /** The steps, those people do most often first. */
@@ -240,7 +243,7 @@ function* countSystemWork({ table, running, later }: Pick<LogCases, "table" | "r
   }
   yield;
   const when = yield* casePeriodSlices(table, clock, measure, later);
-  const work: SystemWork = { system, people: person, outside, nobody, ...yield* waitedFor(table, running, (who) => who < 0 ? nobodyIs ? "system" : "nobody" : mask[who] === SYSTEM ? "system" : mask[who] ? "outside" : "people", measure), touched, onlyStep, cases, without, one, running: open, unclear, times: yield* timesApart(table, touched, measure), periods: null, change: null, stepChanges: [],
+  const work: SystemWork = { system, people: person, outside, nobody, ...yield* waitedFor(table, running, (who) => who < 0 ? nobodyIs ? "system" : "nobody" : mask[who] === SYSTEM ? "system" : mask[who] ? "outside" : "people", measure, clock), touched, onlyStep, cases, without, one, running: open, unclear, times: yield* timesApart(table, touched, measure), periods: null, change: null, stepChanges: [],
     compared: own.filter(({ only }) => only > 0).sort((a, b) => b.only - a.only).slice(0, LISTED).map(({ step }) => step),
     steps: own.filter((item) => item.system + item.people + item.outside + item.nobody > 0).sort((a, b) => b.people - a.people || b.system - a.system || b.outside - a.outside || a.step - b.step) };
   if (!when) return work;
@@ -299,11 +302,13 @@ function* findAloneChange(work: SystemWork, { table }: Pick<LogCases, "table">, 
 }
 
 /** The finished cases' time by who does the step each part of it ends with. */
-function* waitedFor(table: FlatCases, running: Uint8Array, by: (who: number) => Waited, measure: SpanMeasure): Slices<Pick<SystemWork, "waits" | "worked">> {
+function* waitedFor(table: FlatCases, running: Uint8Array, by: (who: number) => Waited, measure: SpanMeasure, clock: LogClock): Slices<Pick<SystemWork, "waits" | "worked" | "day">> {
   const waits = { system: 0, people: 0, outside: 0, nobody: 0 }, { of } = table.people!;
   let worked = 0;
-  yield* caseWaitPieces(table, running, measure, (at, seconds, wait) => { const waited = Number.isNaN(wait) ? 0 : wait; waits[by(of[at])] += waited; worked += seconds - waited; });
-  return { waits, worked };
+  const days = yield* itsDaySlices(table, clock, measure), itsDays = new Set(days.map(({ step }) => step));
+  let day = 0;
+  yield* caseWaitPieces(table, running, measure, (at, seconds, wait) => { const waited = Number.isNaN(wait) ? 0 : wait; if (itsDays.has(table.steps[at])) day += waited; else waits[by(of[at])] += waited; worked += seconds - waited; });
+  return { waits, worked, ...(day ? { day: { label: days[0].label, sum: day } } : {}) };
 }
 
 function* timesApart(table: FlatCases, touched: Int32Array, measure: SpanMeasure): Slices<SystemWork["times"]> {
@@ -351,9 +356,9 @@ export function withoutPersonSentence(work: SystemWork, duration: (seconds: numb
 const LEAST_WAIT = 0.01;
 /** Round LM-C113: what the cases wait for, where a system or someone outside is part of it: "Of the time cases take, 52% goes by waiting for “Kunde”, 40% for staff and 8% for systems." */
 export function waitSentence(work: SystemWork, outsiders: readonly string[]): ComparisonText[] | null {
-  const all = work.waits.system + work.waits.people + work.waits.outside + work.waits.nobody + work.worked;
-  const label: Record<Waited, string> = { system: "systems", people: handWords(work).people, outside: outsideWords(outsiders), nobody: "steps that name nobody" };
-  const parts = (Object.keys(label) as Waited[]).map((who) => ({ who, share: work.waits[who] / all })).filter(({ share }) => share >= LEAST_WAIT).sort((a, b) => b.share - a.share);
+  const all = work.waits.system + work.waits.people + work.waits.outside + work.waits.nobody + (work.day?.sum ?? 0) + work.worked;
+  const label: Record<Waited | "day", string> = { day: `the “${work.day?.label}”`, system: "systems", people: handWords(work).people, outside: outsideWords(outsiders), nobody: "steps that name nobody" };
+  const parts = (Object.keys(label) as (Waited | "day")[]).map((who) => ({ who, share: (who === "day" ? work.day?.sum ?? 0 : work.waits[who]) / all })).filter(({ share }) => share >= LEAST_WAIT).sort((a, b) => b.share - a.share);
   if (!(all > 0) || parts.length < 2) return null;
   const [first, ...rest] = parts.map(({ who, share }) => ({ share: shareText(share, 1), who: label[who] }));
   return ["Of the time cases take, ", { b: `${first.share} goes by waiting for ${first.who}` }, `, ${list(rest.map(({ share, who }) => `${share} for ${who}`))}${work.worked >= LEAST_WAIT * all ? `; ${shareText(work.worked, all)} is work on them` : ""}.`];

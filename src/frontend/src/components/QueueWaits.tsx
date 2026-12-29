@@ -7,6 +7,7 @@ import { heldUpCases, heldUpSentence, type HeldUp } from "../held-up";
 import { overdueCases, overdueSentence, type Overdue } from "../overdue";
 import { queueCasesWords, queueCourseSlices, queueMostWords, queueSentence, queueWhose, type QueueCourse, type QueueFinding } from "../queue-waits";
 import { newStepCases, newStepSentence, type NewStep } from "../new-steps";
+import { itsDaySentence, type ItsDay } from "../before-date";
 import { setDaysSentence, type SetDays } from "../set-days";
 import { standstillCases, standstillSentence, type Standstill } from "../standstills";
 import { fileSafe } from "../download";
@@ -102,6 +103,16 @@ export function SetDaySteps({ items, names, duration }: { items: readonly SetDay
     <h3>Steps on a few set days</h3>
     <ul>{items.map((item) => <li key={item.step}><p>{setDaysSentence(item, names, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}</p></li>)}</ul>
     <p className="query-intro">That cases which come later wait less for the same day is no change, and is not told as one.</p>
+  </div>;
+}
+
+/** Round LM-C282: the steps that are done on the day a case names, and not before, however early all else is. */
+export function ItsDaySteps({ items, names, duration }: { items: readonly ItsDay[]; names: readonly string[]; duration: (seconds: number) => string }) {
+  if (!items.length) return null;
+  return <div className="what-changed queue-waits">
+    <h3>Steps that wait for their day</h3>
+    <ul>{items.map((item) => <li key={item.step}><p>{itsDaySentence(item, names, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}</p></li>)}</ul>
+    <p className="query-intro">Nobody holds these cases up: how long they wait goes by how far ahead they began of that day.</p>
   </div>;
 }
 

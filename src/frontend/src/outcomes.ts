@@ -183,14 +183,38 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     from[index + 1] = did.length;
   } });
 
+  // Round LM-C282: what the cases still running have done, and what finished ones went on to from the step each stands at: a load that is weighed and waits to be paid is not sent back at the gate any more.
+  const openFrom = new Int32Array(size + 1), openDid: number[] = [], standAt = new Int32Array(width).fill(-1), standing: number[] = [];
+  yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
+    if (running[index] === OPEN && offsets[index] < offsets[index + 1]) {
+      const own = steps[offsets[index + 1] - 1];
+      if (standAt[own] < 0) { standAt[own] = standing.length; standing.push(own); }
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) if (place[steps[at]] >= 0 && seen[steps[at]] !== index + 1) { seen[steps[at]] = index + 1; openDid.push(place[steps[at]]); }
+    }
+    openFrom[index + 1] = openDid.length;
+  } });
+  const wentOn = new Int32Array(standing.length * asked.length), stood = new Int32Array(standing.length), after = new Set<number>(), left = new Set<number>();
+  if (standing.length) yield* inChunks(over.length, (start, to) => { for (let which = start; which < to; which++) {
+    after.clear(); left.clear();
+    for (let at = offsets[over[which] + 1] - 1; at >= offsets[over[which]]; at--) {
+      const spot = standAt[steps[at]];
+      if (spot >= 0 && !left.has(spot)) { left.add(spot); stood[spot]++; for (const step of after) wentOn[spot * asked.length + step]++; }
+      if (place[steps[at]] >= 0) after.add(place[steps[at]]);
+    }
+  } });
+  const mayStill = (at: number, step: number) => wentOn[at * asked.length + step] > NEVER * stood[at] || !stood[at];
+
   // Round LM-C145: the steps each asked one comes only after, the one the fewest cases take first. What a case did is in the
   // order it first came to it.
   const everyGate = yield* comesAfterSlices(from, did, over, asked.length, 1), gates = everyGate.map((own) => own.filter((gate) => through[asked[gate]] <= SOME_TAKE * over.length)), ways = yield* waysTo(), waysOf: number[][] = asked.map(() => []);
   ways.forEach(({ step }, way) => waysOf[step].push(way));
+  // Round LM-C282: a step done before the other one and again after it was not counted: "88% of the cases with repository “mobile” that come to “changes_requested” go on to “synchronize”, 72%
+  // of the others", where all do: the others' build had failed before.
+  const doneAfter = (index: number, step: number, gate: number) => { let at = offsets[index]; const end = offsets[index + 1]; while (at < end && steps[at] !== gate) at++; while (++at < end) if (steps[at] === step) return true; return false; };
   // The ways each finished case went, one case after another.
   const wayFrom = new Int32Array(size + 1), went: number[] = [];
   yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
-    for (let at = from[index]; at < from[index + 1]; at++) for (const way of waysOf[did[at]]) for (let before = from[index]; before < at; before++) if (did[before] === ways[way].gate) { went.push(way); break; }
+    for (let at = from[index]; at < from[index + 1]; at++) for (const way of waysOf[did[at]]) { let gate = from[index]; while (gate < from[index + 1] && did[gate] !== ways[way].gate) gate++; if (gate < at || gate < from[index + 1] && doneAfter(index, asked[did[at]], asked[ways[way].gate])) went.push(way); }
     wayFrom[index + 1] = went.length;
   } });
 
@@ -203,7 +227,8 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     if (!grouping?.placesOf || !rows.length) { yield; continue; }
     if (entry.limits) limited.push(...yield* limitsOf(entry, entry.limits));
     const of = new Int16Array(size).fill(-1), cases = new Float64Array(rows.length), open = new Float64Array(rows.length), held = new Float64Array(rows.length * asked.length), allHeld = new Float64Array(asked.length), then = new Float64Array(rows.length * ways.length), allThen = new Float64Array(ways.length), told = rows.map((row) => !saysNothing(row.value));
-    let all = 0, allOpen = 0;
+    const openHeld = new Float64Array(rows.length * asked.length), allOpenHeld = new Float64Array(asked.length), openAt = new Float64Array(rows.length * standing.length), allOpenAt = new Float64Array(standing.length), mayGoOn = new Float64Array(rows.length);
+    let all = 0, allOpen = 0, allMayGoOn = 0;
     yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
       // Of a column with many values only the most frequent are listed. The cases with the rest are "the others" too: 7% of
       // the cases with one product were held against 45% of 651 others, those with the products listed, not 37% of all 1,432.
@@ -212,11 +237,15 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       let row = rows.length, without = false;
       grouping.placesOf!(index, (at) => { if (at >= rows.length) without = !entry.list; else if (row === rows.length) row = at; });
       if (without || row < rows.length && !told[row]) continue;
-      if (running[index] === OPEN) { if (row < rows.length) open[row]++; allOpen++; continue; }
+      if (running[index] === OPEN) {
+        if (row < rows.length) { open[row]++; openAt[row * standing.length + standAt[steps[offsets[index + 1] - 1]]]++; } allOpen++; allOpenAt[standAt[steps[offsets[index + 1] - 1]]]++;
+        for (let at = openFrom[index]; at < openFrom[index + 1]; at++) { if (row < rows.length) openHeld[row * asked.length + openDid[at]]++; allOpenHeld[openDid[at]]++; }
+        continue;
+      }
       of[index] = row; all++;
       if (row < rows.length) cases[row]++;
       // Round LM-C124: one that may go on after all is known as little.
-      if (later?.[index]) { if (row < rows.length) open[row] += later[index]; allOpen += later[index]; }
+      if (later?.[index]) { if (row < rows.length) { open[row] += later[index]; mayGoOn[row] += later[index]; } allOpen += later[index]; allMayGoOn += later[index]; }
       for (let at = from[index]; at < from[index + 1]; at++) { if (row < rows.length) held[row * asked.length + did[at]]++; allHeld[did[at]]++; }
       for (let at = wayFrom[index]; at < wayFrom[index + 1]; at++) { if (row < rows.length) then[row * ways.length + went[at]]++; allThen[went[at]]++; }
     } });
@@ -229,7 +258,13 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (!skip) return;
       const known = cases[row], others = all - known, sure = known < fewest || others < fewest ? [] : asked.flatMap((_, step) => {
         const own = held[row * asked.length + step], beside = (allHeld[step] - own) / others, more = own / known > beside, at = (own + (more ? 0 : open[row])) / (known + open[row]);
-        return at > beside === more && Math.abs(at - beside) >= SURELY ? [step] : [];
+        if (at > beside === more && Math.abs(at - beside) >= SURELY) return [step];
+        // Round LM-C282: "98% with “Gewerbe” end with “Zahlung”, 81% of the others" stood in place of the 19% of the private loads sent back at the gate, 2% of the others: the invoices still
+        // to be paid are none of these. Each side with all that its running cases may still do, and the other with none of it.
+        let mine = mayGoOn[row], theirs = allMayGoOn - mine;
+        for (let place = 0; place < standing.length; place++) if (mayStill(place, step)) { mine += openAt[row * standing.length + place]; theirs += allOpenAt[place] - openAt[row * standing.length + place]; }
+        const did = openHeld[row * asked.length + step], ownShare = Math.min(1, (own + did + (more ? 0 : mine)) / (known + open[row])), besides = Math.min(1, (allHeld[step] - own + allOpenHeld[step] - did + (more ? theirs : 0)) / (others + allOpen - open[row]));
+        return ownShare > besides === more && wide(ownShare, besides) ? [step] : [];
       });
       if (sure.length) unsure.set(row, new Set(sure)); else cases[row] = 0;
     });
