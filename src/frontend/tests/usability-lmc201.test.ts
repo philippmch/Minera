@@ -71,7 +71,7 @@ describe("what the cases filtered for have more or less of", () => {
   });
   it("stands among the first lines of the filtered log and in the report", () => {
     const { compared, names } = kept(cases, pa6), { findings } = findingsOf(cases.filter(pa6)), shown = { ...findings, comparison: { compared, names, given: null, byDuration: false } };
-    expect(linesOf(shown).slice(0, 3).some((line) => line.startsWith("They have higher Scrap"))).toBe(true);
+    expect(linesOf(shown).slice(0, 3).some((line) => /^(?:They|The cases shown) have higher Scrap/.test(line))).toBe(true);
     const table = reportSections(shown).find(({ id }) => id === "comparison")!.blocks.find((block) => block.kind === "table" && block.columns[0].header === "Number");
     expect(table).toMatchObject({ rows: [expect.arrayContaining(["Scrap"])] });
   });

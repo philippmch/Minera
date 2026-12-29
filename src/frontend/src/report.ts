@@ -436,7 +436,7 @@ const SOME_OF_THEM = 0.1;
 /** Round LM-C142: from this far apart on what comes of the cases with a value is told before the last of the news. */
 const FAR_APART = 0.3;
 /** Round LM-C201: or so many times as often, and so far apart: that comes before what is only a figure of the log. */
-const MANY_TIMES = 3, MANY_TIMES_GAP = 0.12;
+const MANY_TIMES = 3, MANY_TIMES_GAP = 0.12, /** Round LM-C289: or, of ten times as often. */ TEN_TIMES_GAP = 0.07;
 /** Round LM-C263: and of cases that came to nothing: 18% of the patients without a reminder do not come, 6% of the others. */
 const NOTHING_TIMES = 2, NOTHING_GAP = 0.1;
 /** Round LM-C274: so many cases held up at a step come first of all. */
@@ -819,7 +819,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C178: that visas for students need an interview hid that a third of those for business are withdrawn, 8% of the others: a value of the same column, and an end.
   const otherEnd = (item: OutcomeStandOut) => item.label !== outcome.label && endsThere(data, item.step) && !endsThere(data, outcome.step);
   // Round LM-C201: that 27% of the orders made with one tool are reworked, 6% of the others, stood below how often a step is done again and which takes the most work.
-  const timesAsOften = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return gap(item) >= MANY_TIMES_GAP && held / cases >= MANY_TIMES * othersHeld / others; };
+  // Round LM-C289: nor that things mould in one of five fridges: 12% of what lies there, under 1% elsewhere.
+  const timesAsOften = (item: OutcomeStandOut) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return gap(item) >= MANY_TIMES_GAP && held / cases >= MANY_TIMES * othersHeld / others || gap(item) >= TEN_TIMES_GAP && held / cases >= 10 * othersHeld / others; };
   // Round LM-C260: that repairs out of warranty are quoted, and none of the others, left no room for the bikes of 6,000 km and more whose quotes are declined nine times as often.
   const alsoTold = (item: OutcomeStandOut) => outcome !== undefined && (item.key !== outcome.key || otherEnd(item)) && ![outcome.step, outcome.twin].includes(item.step) && item.twin !== outcome.step && tellsMuch(item) && !known(item);
   const apartFrom = also?.find((item) => !known(item)), second = apartFrom && onlyTheirs(apartFrom) && telling.some((item) => alsoTold(item) && !onlyTheirs(item) && timesAsOften(item)) ? undefined : apartFrom;
@@ -847,7 +848,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const tellPairs = (pairs: readonly CombinedCause[]) => { for (const item of pairs) { tell({ view: "log", kind: !item.comes || endPairs.includes(item) ? "plain" : pairKind(item) }, causeSentence(item, activityNames, duration)); of(casesAt(item.ids, causeCasesWords(item, activityNames), total, item.causes.length === 2 ? (traces) => causeParts(item, traces) : undefined)); } }, pairs = combined.filter((pair) => !leftSooner(pair) && !saidAsOutcome(pair) && !saidOfPair(pair));
   const placed = (item: OutcomeStandOut) => item === cancelled ? "longer" : onlyTheirs(item) ? gap(item) >= FAR_APART && !nightly ? "longer" : "here" : gap(item) >= FAR_APART ? "plain" : timesAsOften(item) ? "longer" : "here";
   // Round PF: 14% of a mailing's readers click on a link in one program, 6% in the others, which is no ten points: told where there is room.
-  const slightly = telling.find((item) => { if (outcomesTold.some(({ key, step, twin }) => key === item.key || step === item.step || twin === item.step || item.twin === step)) return false; const { held, cases, othersHeld, others } = outcomeCounts(item); return held / cases >= HALF_AS_MANY * othersHeld / others && !known(item); });
+  // Round LM-C289: what is so many times as often is no slight thing: that the volunteers' samples are sent back in 31%, 3% of the others, was told last of all.
+  const slightly = telling.find((item) => { if (outcomesTold.some(({ key, step, twin }) => key === item.key || step === item.step || twin === item.step || item.twin === step)) return false; const { held, cases, othersHeld, others } = outcomeCounts(item); return held / cases >= HALF_AS_MANY * othersHeld / others && !known(item) && (onlyTheirs(item) || !timesAsOften(item)); });
   if (slightly) tellOutcome(slightly, "slight");
   const afterOthers: OutcomeStandOut[] = [];
   // Round LM-C262: that failed payments by card end with a cancellation left out that students cancel after a new price, and that payments by direct debit fail: what parts after a step none of those told part after.
@@ -950,7 +952,11 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (farthest) tell({ view: "log", kind: "here" }, ["Cases with ", { b: farthest.label }, ` typically wait ${duration(farthest.median)} ${waitFor(farthest, activityNames)}, the others ${duration(farthest.othersMedian)}.`]);
   // "over 99%" begins a sentence like any other word.
   // Round LM-C252: whose cases do a step again is among the first lines, unless another line tells what is with these cases, or since when more do it.
-  if (repeated?.at && !repeated.at.kind && !newly.some((line) => line.includes(`do “${f.repeats!.step}” more than once`)) && !items.some((item) => item !== repeated && item.at && item.text.some((run) => (typeof run === "string" ? run : run.b).includes(f.repeats!.by!.label)))) repeated.at = { ...repeated.at, kind: "plain" };
+  // Round LM-C289: where another line does, it comes last, if there is room: that a third of the volunteers' samples go back for labels is why they are received twice.
+  if (repeated?.at && !repeated.at.kind) {
+    const label = f.repeats!.by!.label, known = newly.some((line) => line.includes(`do “${f.repeats!.step}” more than once`)) || items.some((item) => item !== repeated && item.at && item.text.some((run) => (typeof run === "string" ? run : run.b).includes(label)));
+    repeated.at = { ...repeated.at, kind: known ? "slight" : "plain" };
+  }
   // Round LM-C271: that no two projects take the same path, or how long goes by from one entry to the next, is nothing a time sheet is opened for.
   // Round LM-C272: nor in the report, where all of it still stood.
   return (f.booked?.noProcess ? items.filter(({ at }) => !at || SHEET_KINDS.has(at.kind)) : items).map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
@@ -1002,7 +1008,20 @@ export function besideTheRest({ comparison, duration, filters }: Pick<ReportFind
   if (!apart || !first.some((run) => typeof run === "string" && run.includes(names[1].words))) return [];
   // Round LM-C174: that a target is kept as often as by the others is no news, and how often it is kept has a line of its own.
   const shown = lines.filter((line) => !(typeof line.at(-1) === "string" && (line.at(-1) as string).endsWith(", no notable difference."))).slice(0, MOST_BESIDE);
-  return shown.map((text, index) => ({ at: { view: index === shown.length - 1 ? "compare" : "log" }, text }));
+  const told = differenceFirst(shown, names, compared.durationsApart || compared.meansApart);
+  return told.map((text, index) => ({ at: { view: index === told.length - 1 ? "compare" : "log" }, text }));
+}
+
+/**
+ * Round LM-C289: "The cases shown take about as long as the cases the filters leave out: typically 62 days and 59 days, no more apart than chance would have them" was the first thing said of a
+ * volunteers' samples, a third of which are sent back for labels. Where they take as long, what does set them apart comes first.
+ */
+function differenceFirst(lines: readonly SummaryItem["text"][], names: NonNullable<ReportFindings["comparison"]>["names"], apart: boolean): readonly SummaryItem["text"][] {
+  const [length, ...rest] = lines, but = rest.filter(([run]) => typeof run === "string" && run.startsWith("But they ")), [first, ...more] = rest.filter((line) => !but.includes(line)), ours = names[0].words;
+  if (apart || !first || typeof length[0] !== "string" || !length[0].startsWith(`${upper(ours)} `)) return lines;
+  const [run, next, ...others] = first;
+  const named: SummaryItem["text"] | null = typeof run === "string" ? /^They (?!go through the same)/.test(run) ? [run.replace("They", upper(ours)), ...first.slice(1)] : null : typeof next === "string" && next.startsWith(" of them ") ? [run, next.replace("them", ours), ...others] : null;
+  return named ? [named, ...more, [length[0].replace(upper(ours), "They"), ...length.slice(1)], ...but] : lines;
 }
 
 /**

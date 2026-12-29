@@ -328,6 +328,10 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases * others / (cases + others));
       own.push({ column, row, step, held, cases, weight: beyond * (ends.has(asked[step]) ? 2 : 1) * (share > beside ? 1.5 : 1) * (2 * column.allHeld[step] <= column.all ? ends.has(asked[step]) ? RARER : RARER_STEP : 1) * (Math.min(share, beside) <= NEVER || Math.max(share, beside) >= ALWAYS ? 0.5 : 1) });
     }
+    // Round LM-C289: "69% of the cases with Hazardous “Y” go through “Loaded” and “Unloaded”, 98% of the others" was that 29% of them are refused: of the many with "N" that they are loaded weighs
+    // most, and it is told of the few with "Y" in the end (byTheYes). So these are asked in the first place, where something comes of them that (nearly) never does of the others.
+    const [few] = column.cases.length === 2 ? column.entry.values.flatMap(({ value }, row) => YES_NO.test(value) && !NOT_SO.test(value) && NOT_SO.test(column.entry.values[1 - row].value) && column.cases[row] < NOT_FEW * column.all ? [row] : []) : [];
+    if (few !== undefined && own.some(({ row, step, held, cases }) => row === few && held > cases * NEVER && column.allHeld[step] - held <= NEVER * (column.all - cases))) own.splice(0, own.length, ...own.filter(({ row }) => row === few));
     // Round LM-C223: so is it where several values share a step: that all stories on politics and on business go through “Legal review”, and no others,
     // stood in place of what is different about politics, half of which go back to the author. Where there is nothing else to tell of the column it stays.
     const large = Array.from(column.cases, (_, row) => row).filter((row) => column.cases[row] >= fewest && !column.unsure.has(row));

@@ -37,6 +37,7 @@ import { everyTimeSlices, TimesByCase, withinRoundSlices } from "./every-time";
 import { parseBusinessHours, workingSeconds } from "./business-hours";
 import { kindColumns, NO_VALUE, saysOutcome, type CaseColumn } from "./case-columns";
 import { RUNNING } from "./case-target";
+import { itsDaySlices } from "./before-date";
 import { errorsAmong } from "./chance";
 import type { CombinedCause } from "./combined-causes";
 import { sharesApart, type ComparisonText } from "./compare";
@@ -197,6 +198,21 @@ const MONTH_PLACES = new Map<number, MonthPlace>();
 function placeOfDay(date: Date): MonthPlace {
   const day = date.getUTCDate(), month = 12 * (date.getUTCFullYear() - 1970) + date.getUTCMonth();
   return day <= 15 ? [day - 1, month, day] : [30 - (new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate() - day), month + 1, day];
+}
+
+/** Round LM-C289: the half-hours of the day that hold nearly all of a step for it to be done by the timetable. */
+const HALF_HOURS = 8, BY_TIMETABLE = 0.95;
+/** Whether a step is done at a few times of the day whatever was before it: a ferry sails at 6:30 and 11:00, and who is loaded early waits longer. */
+function byTimetable({ steps }: FlatCases, step: number, moment: (at: number) => number, clock: LogClock): boolean {
+  const counts = new Float64Array(48);
+  let all = 0;
+  for (let at = 0; at < steps.length; at++) if (steps[at] === step) {
+    const time = moment(at);
+    if (Number.isNaN(time)) continue;
+    const wall = time + clockOffset(clock, time) * 60_000;
+    counts[Math.floor((wall - Math.floor(wall / DAY) * DAY) / (HOUR / 2))]++; all++;
+  }
+  return all > 0 && ascending(counts).slice(-HALF_HOURS).reduce((sum, count) => sum + count, 0) >= BY_TIMETABLE * all;
 }
 
 const inside = ({ from, length, unit }: WeekWindow, at: number) => (at - from + PLACES[unit]) % PLACES[unit] < length;
@@ -549,6 +565,12 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   found.splice(0, found.length, ...apart.filter(({ what, best: { window: { unit } } }) => { const known = unit === "month" ? payday : byTruck; return !(what.kind === "case" ? known.size : what.kind === "wait" && known.has(what.to)); })
     // Round LM-C255: nor what the wait over a weekend for one step makes of the next ones.
     .filter(({ what, best: { window } }) => what.kind !== "wait" || !early.some((item) => item.to === what.to || item.from === what.from && window.unit === "day" && inside(window, item.window.from))));
+  // Round LM-C289: what waits for the day its case names, or for the next sailing, is not held up by the hour the step before it was done at.
+  const waited = new Set(found.flatMap(({ what }) => what.kind === "wait" ? [what.to] : []));
+  if (waited.size) {
+    const forIts = new Set((yield* itsDaySlices(table, clock, measure)).map(({ step }) => step)), timed = new Set([...waited].filter((step) => byTimetable(table, step, moment, clock)));
+    found.splice(0, found.length, ...found.filter(({ what, best: { window: { unit } } }) => what.kind !== "wait" || !forIts.has(what.to) && !(unit === "hour" && timed.has(what.to))));
+  }
   found.sort((a, b) => b.weight - a.weight);
   const kinds = found.length ? kindsOfCases() : [], told: Candidate[] = [];
   for (const item of found) {

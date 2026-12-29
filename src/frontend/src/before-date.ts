@@ -148,9 +148,10 @@ export function* shortBeforeSlices({ table, running, later }: LogCases, clock: L
       const known = ahead[gate];
       for (let next = 0; next < width; next++) {
         // A reminder sent three days before is not sent to who comes the day before: of the step the date is for nothing follows from the days left.
-        if (next === step || like?.[next] || onIt[next]) continue;
+        if (next === step || onIt[next]) continue;
         let all = 0;
         for (let place = 0; place < wide; place++) all += went[(gate * wide + place) * width + next];
+        if (like?.[next] && 2 * all > known) continue;
         if (all < 12 || known - all < 12) continue;
         let within = 0, held = 0, top: (ShortBefore & { weight: number }) | null = null;
         for (const [place, days] of LEFT.entries()) {

@@ -615,6 +615,10 @@ function oneDateEach(names: readonly string[], rows: readonly string[][], caseCo
 
 /** Times of day a row holds at least to be read as a case's milestones: a date with one or two is an event with its start and end. */
 const CLOCKS = 3;
+/** Round LM-C289: how many different times a timetable has at most, as a part of the rows; and rows with a time only few have. */
+const TIMETABLE = 0.2, SELDOM = 2;
+/** The part of a row's times that may lie before the one before them. */
+const GO_BACK = 0.2;
 /** The next time in a row is on the next day when it is earlier than the one before it by more than this (seconds): less is a slip. */
 const MIDNIGHT = 6 * 3600;
 const DAY = 86_400_000;
@@ -633,7 +637,7 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
   const columns = names.map((name, index) => ({ name, index, values: valuesOf(index), planned: plannedColumnName(name) }));
   const days = columns.filter((column) => share(column.values, looksLikeDateOnly) && column.values.filter(Boolean).length >= 0.9 * rows.length);
   const clocks = columns.filter((column) => !days.includes(column) && (!spanName(column.name) || CLOCK_EDGE.test(plain(column.name))) && share(column.values, looksLikeTimeOfDay));
-  const facts = clocks.filter((column) => !column.planned);
+  let facts = clocks.filter((column) => !column.planned);
   // Round LM-C279: a day and a time each for when a row's absence or booking began and ended ("Beginndatum, Beginnzeit, Enddatum, Endzeit").
   const spans = rowsBetweenClocks(names, rows, days, facts);
   if (spans) return spans;
@@ -646,13 +650,24 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
   const main = days.find((column) => !column.planned) ?? days[0];
   const dayOf = (clock: { name: string }) => days.find((column) => stem(column.name) !== "" && stem(column.name) === stem(clock.name)) ?? main;
   // Times that do not follow each other along the row are something else (a set-up time, opening hours).
-  const shared = facts.filter((clock) => dayOf(clock) === main);
-  let steps = 0, back = 0;
-  for (let row = 0; row < rows.length; row++) {
-    const times = shared.map((clock) => clockSeconds(clock.values[row])).filter((time) => !Number.isNaN(time));
-    for (let at = 1; at < times.length; at++) { steps++; if (times[at] < times[at - 1] && times[at - 1] - times[at] <= MIDNIGHT) back++; }
-  }
-  if (back > 0.2 * steps) return null;
+  const backs = (without: readonly { index: number }[]) => {
+    const shared = facts.filter((clock) => !without.some(({ index }) => index === clock.index) && dayOf(clock) === main);
+    let steps = 0, back = 0;
+    for (let row = 0; row < rows.length; row++) {
+      const times = shared.map((clock) => clockSeconds(clock.values[row])).filter((time) => !Number.isNaN(time));
+      for (let at = 1; at < times.length; at++) { steps++; if (times[at] < times[at - 1] && times[at - 1] - times[at] <= MIDNIGHT) back++; }
+    }
+    return steps ? back / steps : 0;
+  };
+  // Round LM-C289: a ferry's vehicles have the "Departure" they are booked on, one of four times of the day, before those they checked in, were loaded and sailed at; a practice's patients an
+  // "Appointment" on the quarter of an hour. As these seemed to go back, the table opened by the dates it had besides, or as events. What the timetable says is no step, and stays a column: by it
+  // is told that lorries wait longest for the 23:30.
+  const onQuarters = (clock: { values: readonly string[] }) => { const filled = clock.values.filter(Boolean); return filled.filter((value) => clockSeconds(value) % 900 === 0).length / filled.length; };
+  const set = (clock: { values: readonly string[] }) => { const filled = clock.values.filter(Boolean); return filled.length >= 0.9 * rows.length && (new Set(filled).size <= TIMETABLE * filled.length || onQuarters(clock) >= 0.95 && facts.some((other) => onQuarters(other) < 0.5)); };
+  // One of them, else all: a delivery's "Window from" and "Window to".
+  const fixed = backs([]) > GO_BACK ? facts.filter(set) : [], timetable = backs([]) > GO_BACK ? [...fixed.map((clock) => [clock]), fixed].filter((some) => some.length && facts.length - some.length >= CLOCKS).find((some) => backs(some) <= GO_BACK) : [];
+  if (!timetable) return null;
+  facts = facts.filter((clock) => !timetable.includes(clock));
   // Round LM-C219: what a visit cost ("£47.20") is another on each row of a day and names none of them.
   const others = columns.filter((column) => !days.includes(column) && !clocks.includes(column) && !KIND_NAME.test(plain(column.name)) && !measuresOnly(names, rows, column.name) && column.values.filter(Boolean).length >= 0.95 * rows.length);
   const unique = (values: readonly string[]) => { const filled = values.filter(Boolean); return new Set(filled).size === filled.length; };
@@ -675,8 +690,14 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
   // Round LM-C219: where nothing says whose a row is (a practice's day sheet, whose patients are called Bella and Max), each is a case of its own.
   const eachRow = !caseColumn && facts.length >= CLOCKS && rows.length >= 5 && !suggestCsvColumns(names).activityColumn && (lines || !names.some((name) => caseNamed(name)));
   if (!caseColumn && !eachRow) return null;
-  const dates = clocks.map((clock): MilestoneDate => ({ name: clock.name, filled: clock.values.filter(Boolean).length, step: !clock.planned, ...(clock.planned ? { why: "plan" as const } : {}), day: dayOf(clock).name }));
-  const dayFirst = slashDatesDayFirst(days.flatMap((column) => column.values.filter(Boolean)));
+  // Round LM-C289: and what few rows have: that a vehicle was refused or left behind. And what has its own day beside its time, when it was booked.
+  const seldom = columns.filter((column) => !days.includes(column) && !clocks.includes(column) && !column.planned && !spanName(column.name) && (() => { const filled = column.values.filter(Boolean); return filled.length >= SELDOM && filled.length < Math.max(3, 0.2 * rows.length) && filled.every(looksLikeTimeOfDay); })());
+  const whole = own ? sampledColumns(names, rows).dates.filter((date) => date.step && !date.days && !date.notes && date.filled && !days.some(({ name }) => name === date.name)) : [];
+  const dates = columns.flatMap((column): MilestoneDate[] => {
+    if (clocks.includes(column) || seldom.includes(column)) return [{ name: column.name, filled: column.values.filter(Boolean).length, step: !column.planned && !timetable.includes(column), ...(column.planned || timetable.includes(column) ? { why: "plan" as const } : {}), ...(timetable.includes(column) ? {} : { day: dayOf(column).name }) }];
+    return whole.filter(({ name }) => name === column.name);
+  });
+  const dayFirst = slashDatesDayFirst([...days, ...columns.filter(({ name }) => whole.some((date) => date.name === name))].flatMap((column) => column.values.filter(Boolean)));
   return {
     caseColumn: caseColumn?.name ?? null, ...(eachRow ? { likely: true, eachRow } : own ? {} : { caseDay: main.name }), ...(again && !lines ? { again: true } : {}), dayFirst,
     dates, ...calledOff(names, rows, dates, dayFirst),

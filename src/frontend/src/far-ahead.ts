@@ -99,7 +99,8 @@ export function* farAheadSlices({ table, running, later, end }: LogCases, plans:
           ...(below ? { held: fewer, cases: others, othersHeld: more, others: cases } : { held: more, cases, othersHeld: fewer, others }) };
       }
       // That fewer of those booked long ahead arrive is that more of them are called off: of the step the date is for it is not told.
-      if (top && !(like?.[what] && !top.late)) best.push(top);
+      // Round LM-C289: a rare one that shares a word with the date is not that step: hearings asked for four days before the “Data da audiência” are put off ("Audiência adiada") six times as often.
+      if (top && !(like?.[what] && !top.late && 2 * all[what] > known)) best.push(top);
     }
     // What one borrower's loans need, a licence first and more time to come back, is told of the borrower.
     const does = ({ step, late: isLate }: FarAhead): Uint8Array => {

@@ -239,14 +239,19 @@ void precisions() {
   const auto stopped = measured(paths, tight);
   check(!stopped.computed && stopped.exhausted && !stopped.error.empty(), "a small limit stops it without a figure");
 
-  minera::PrecisionOptions cancelled;
-  std::atomic<int> asked = 0;
-  cancelled.cancelled = [&] { return ++asked > 3; };
+  // Only the calling thread asks, before each 16th prefix it takes itself: on
+  // a busy machine the others may have searched the rest before it has asked
+  // four times (once on macOS, round LM-C289), so it is tried again then.
   bool raised = false;
-  try {
-    (void)measured(paths, cancelled);
-  } catch (const std::exception& error) {
-    raised = std::string(error.what()).find("cancelled") != std::string::npos;
+  for (int tries = 0; tries < 50 && !raised; ++tries) {
+    minera::PrecisionOptions cancelled;
+    std::atomic<int> asked = 0;
+    cancelled.cancelled = [&] { return ++asked > 3; };
+    try {
+      (void)measured(paths, cancelled);
+    } catch (const std::exception& error) {
+      raised = std::string(error.what()).find("cancelled") != std::string::npos;
+    }
   }
   check(raised, "it can be cancelled while it searches");
 }
