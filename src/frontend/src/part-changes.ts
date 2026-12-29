@@ -143,7 +143,7 @@ export function* partChangeSlices({ table, running, end }: Pick<LogCases, "table
       let done = 0;
       if (step !== null) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) done++;
       return step === null || done >= times;
-    });
+    }, (index) => running[index] === RUNNING);
   }
 
   /**

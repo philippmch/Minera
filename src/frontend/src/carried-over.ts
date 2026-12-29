@@ -22,6 +22,13 @@ const CARRIED = 8, AFTER = 60;
 const UNLIKELY = 9;
 /** Cases come as often before that moment as after it where none is missing. */
 const MISSING = 0.7;
+/**
+ * Round QC: a quarter's closed cases that take a month lack as many of its last weeks, the ones not over yet, as of the weeks before it: they come as
+ * often before as after, and "since the week of 29 Jan 16.5 days between “Goods shipped” and “Goods delivered”, 32 days before" was told of nothing.
+ * Then it is this many times as unlikely that none ended earlier, and from the first day on as many end as ever: this part of what is
+ * usual in the first TENTH of the time. Where a process only began with the log its first cases end one by one.
+ */
+const FAR_UNLIKELIER = 3, AT_ONCE = 0.7, TENTH = 0.1;
 
 /**
  * The cases carried over into the log from before its time, or null where the log has none. In any log a few cases start
@@ -50,9 +57,16 @@ function* findCarried({ first, last, seconds }: CaseSpans): Slices<CarriedOver |
     sum -= Math.log(1 - low / (took.length + 1));
   }
   const usual = after.length / (latest - at) * (at - earliest);
-  if (sum <= UNLIKELY || before.length >= MISSING * usual) return null;
+  if (sum <= UNLIKELY || before.length >= MISSING * usual && !(sum > FAR_UNLIKELIER * UNLIKELY && endAtOnce())) return null;
   // As the median case duration of the log.
   const median = (places: Iterable<number>) => { const taken = ascending(Array.from(places, (index) => seconds[index]).filter((value) => !Number.isNaN(value))), half = taken.length >> 1; return taken.length % 2 ? taken[half] : (taken[half - 1] + taken[half]) / 2; };
   const old = new Set(before);
   return { cases: Int32Array.from(before), at, typical: [median(seconds.keys()), median([...seconds.keys()].filter((index) => !old.has(index)))] };
+
+  function endAtOnce(): boolean {
+    let end = -Infinity, all = 0, soon = 0;
+    for (const time of last) if (time > end) end = time;
+    for (const time of last) if (!Number.isNaN(time)) { all++; if (time <= at + TENTH * (end - at)) soon++; }
+    return soon >= AT_ONCE * TENTH * all;
+  }
 }

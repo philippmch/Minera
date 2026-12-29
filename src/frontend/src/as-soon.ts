@@ -82,14 +82,24 @@ export function* shareHoldsSlices(gap: number, side: SideOf, since: Doing, befor
 /** How much of each case does something (0 or 1, or how likely it does), and which cases are asked. */
 export interface Doing { does: ArrayLike<number>; counts: (index: number) => boolean; }
 
-/** Whether cases take less since then by themselves; `stays`: which cases are among those told of, as they are in a table. */
-export function* spanHoldsSlices(gap: number, table: FlatCases, side: SideOf, end: number | undefined, measure: SpanMeasure, stays: (index: number, table: FlatCases, cut: boolean) => boolean = () => true): Slices<boolean> {
+/** Round QC: of the cases that would still run since then, if they were as those before, the part that must be there for the file to have them. */
+const STILL_RUN = 1 / 3;
+
+/**
+ * Whether cases take less since then by themselves; `stays`: which cases are among those told of, as they are in a table.
+ * Round QC: `runs`: which cases still run. A list of closed cases has none: of the last months the slow ones are not in it at all, and "since Jul 2025
+ * cases take 2 days less" was told as few that take over half a year could be. Then those from before that would not have been over are no cases of it either.
+ */
+export function* spanHoldsSlices(gap: number, table: FlatCases, side: SideOf, end: number | undefined, measure: SpanMeasure, stays: (index: number, table: FlatCases, cut: boolean) => boolean = () => true, runs?: (index: number) => boolean): Slices<boolean> {
   const soon = yield* asSoonSlices(table, side, end);
   if (!soon) return true;
-  const { seconds } = yield* caseSpanSlices(table, measure), { seconds: short } = yield* caseSpanSlices(soon.table, measure), cases = [0, 0], sums = [0, 0], squares = [0, 0];
+  const { seconds } = yield* caseSpanSlices(table, measure), { seconds: short } = yield* caseSpanSlices(soon.table, measure), cases = [0, 0], sums = [0, 0], squares = [0, 0], all = [0, 0];
+  let cut = 0, running = 0;
+  if (runs) yield* inChunks(seconds.length, (from, to) => { for (let index = from; index < to; index++) { const own = side(index); if (own === BEFORE) { all[own]++; cut += soon.cut[index]; } else if (own === SINCE) { all[own]++; if (runs(index)) running++; } } });
+  const closed = runs !== undefined && running * all[BEFORE] < STILL_RUN * cut * all[SINCE];
   yield* inChunks(seconds.length, (from, to) => { for (let index = from; index < to; index++) {
     const own = side(index);
-    if (own !== BEFORE && own !== SINCE) continue;
+    if (own !== BEFORE && own !== SINCE || closed && own === BEFORE && soon.cut[index]) continue;
     const took = own === BEFORE ? short[index] : seconds[index];
     if (Number.isNaN(took) || (own === BEFORE ? !stays(index, soon.table, soon.cut[index] === 1) : !stays(index, table, false))) continue;
     cases[own]++; sums[own] += took; squares[own] += took * took;

@@ -274,6 +274,7 @@
 #include "minera/ocel_playout.hpp"
 #include "minera/ocel_query.hpp"
 #include "minera/ocel_transform.hpp"
+#include "minera/ocel_under_way.hpp"
 #include "minera/ocel_value_history.hpp"
 #include "minera/ocel_xml.hpp"
 #include "minera/saw_nets.hpp"
@@ -9313,7 +9314,7 @@ void handle_ocel_discovery(const httplib::Request& request,
         "ocdfg_object_type_attribute", "ocdfg_business_hours",
         "ocdfg_business_hour_slots_json", "ocdfg_event_id_attribute",
         "ocdfg_timestamp_attribute", "ocdfg_workcalendar_json", "saw_activity_attribute",
-        "saw_object_type_attribute", "include_edge_metrics", "include_changing_values",
+        "saw_object_type_attribute", "include_edge_metrics", "include_changing_values", "include_under_way",
         "ocdfg_edge_metrics_event_id_key", "ocdfg_edge_metrics_object_id_key",
         "ocdfg_edge_metrics_object_type_key", "ocdfg_edge_metrics_activity_key",
         "ocdfg_edge_metrics_timestamp_key"};
@@ -9341,6 +9342,7 @@ void handle_ocel_discovery(const httplib::Request& request,
     if (summary && variant != "ocdfg" && variant != "ocpn")
       throw std::invalid_argument("summary requires the ocdfg or ocpn variant");
     const auto include_changing_values = ocel_query_bool(request, "include_changing_values", false);
+    const auto include_under_way = ocel_query_bool(request, "include_under_way", false);
     const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto kept_log = read_ocel_json(body, include_edge_metrics);
@@ -9447,6 +9449,10 @@ void handle_ocel_discovery(const httplib::Request& request,
     if (include_changing_values) {
       envelope.pop_back();
       envelope += ",\"changing_values\":" + minera::changing_values_json(log) + '}';
+    }
+    if (include_under_way) {
+      envelope.pop_back();
+      envelope += ",\"under_way\":" + minera::ocel_under_way_json(log) + '}';
     }
     if (include_edge_metrics) {
       envelope.pop_back();

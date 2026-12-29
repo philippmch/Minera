@@ -1745,6 +1745,17 @@ export interface OcelDiscoveryResult {
   result: Record<string, unknown>;
   edge_metrics?: OcdfgEdgeMetricsReport;
   changing_values?: OcelChangingValue[];
+  under_way?: OcelUnderWay[];
+}
+/** The objects of a type that were already under way when the log begins: it lacks their first steps. */
+export interface OcelUnderWay {
+  object_type: string;
+  /** Objects with a time, and those of them that were under way. */
+  objects: number;
+  under_way: number;
+  /** What most of the others start with, and how many do. */
+  start: string;
+  start_objects: number;
 }
 /** An object attribute whose value changes while the object lives. */
 export interface OcelChangingValue {

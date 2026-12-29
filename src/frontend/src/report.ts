@@ -265,7 +265,7 @@ export interface ReportFindings {
   complete?: readonly ReportSectionId[];
 }
 
-export interface ReportComparison { compared: Comparison; names: Pair<GroupName>; given: number | null; byDuration: boolean; byEnd?: boolean; }
+export interface ReportComparison { compared: Comparison; names: Pair<GroupName>; given: number | null; byDuration: boolean; byEnd?: boolean; /** Round QC: see begun-before.ts. */ begunBefore?: string; }
 
 const ROWS = 10;
 const count = (value: number) => value.toLocaleString("en-US");
@@ -1325,7 +1325,7 @@ function sinceBlocks({ since }: ReportFindings): ReportBlock[] {
 }
 
 /** Two groups of cases side by side: the sentences and figures of the Compare view, and its first rows. */
-function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuration, byEnd }: ReportComparison): ReportBlock[] {
+function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuration, byEnd, begunBefore }: ReportComparison): ReportBlock[] {
   const { duration } = f, [a, b] = compared.groups, steps = compared.names, time = (seconds: number) => Number.isNaN(seconds) ? "–" : duration(seconds);
   const timed = a.timed > 0 && b.timed > 0 && (a.max > 0 || b.max > 0), took = Math.max(a.median, b.median), spent = (seconds: number) => hardlyAny(seconds, took) ? "0" : duration(seconds);
   const heads: ReportColumn[] = names.map((name) => ({ header: name.short, right: true }));
@@ -1336,6 +1336,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
   return [
     { kind: "text", text: [`${count(a.cases)} beside ${count(b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
     { kind: "list", items: comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd, ...(names[0].words === FILTER_NAMES[0].words ? { keptBy: f.filters } : {}) }) },
+    ...(begunBefore ? [{ kind: "text" as const, small: true, text: [begunBefore] }] : []),
     { kind: "table", columns: [{ header: "" }, ...heads], rows: [
       ["Cases", count(a.cases), count(b.cases)],
       ...(timed ? durationFigures(compared, time) : []),

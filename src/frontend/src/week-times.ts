@@ -150,6 +150,9 @@ const MADE_FOR = 6;
 const SAME_DAY = 0.5, RUSH = 1.5;
 /** And of an even share of the next step, the part that must be done at those hours: at night there is none. */
 const AWAKE = 0.15;
+/** Round QC: the parts cases are taken in by how long their other waits are; and what must be left of a difference within them. A handful of waits tells a case's
+ * pace only roughly: of differences that are nothing but pace up to 0.63 was left, of planted ones 0.88 and more. */
+const PACES = 10, LEFT_BY_PACE = 0.75;
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** A step has days of its own where at most so many days of the week hold this share of it, on this many dates, and at most the other share of what comes before it. */
 /** Of the month: days in a row that hold it, and months it is done in. */
@@ -416,6 +419,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   const officeTimes = ({ from, at, done }: Times): Float64Array | null => { if (!office) return null; return numbersOf(Float64Array, at, (place, index) => from < 0 ? office.measure(starts![place], ends[place]) : moment(done[index]) > ends[place] ? office.measure(ends[place], moment(done[index])) : 0); };
   interface Candidate { best: Best; weight: number; /** Lies over a pause: told only where the others' does not. */ night?: true; asked: Asked; seconds?: Float64Array; /** In the log's working hours. */ office?: boolean; what: { kind: "wait"; from: number; to: number; who: number } | { kind: "work"; step: number; who: number } | { kind: "case" } | { kind: "step"; step: number; at?: number; next?: true; instead?: number }; }
   const found: Candidate[] = [];
+  let logsOfWaits: Float64Array | null = null;
   /** Times are held against each other by how many are over the middle of all: a few cases of a month each move no typical time. */
   const timed = (cases: Int32Array, at: (unit: WeekWindow["unit"], place: number) => number, when: Asked["when"], calendar: Float64Array, inOffice: () => Float64Array | null, elapsed: () => Float64Array, until: number, what: Candidate["what"]) => {
     let counted: Float64Array | null | undefined;
@@ -578,7 +582,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     if (byStep(item) && told.filter(byStep).length === TOLD_BY_STEP) continue;
     // Round LM-C276: nor by when the step before was done what comes instead of the next one at an hour of its own.
     if (item.what.kind === "step" && item.what.next && found.some(({ what, weight }) => what.kind === "step" && what.instead !== undefined && what.instead === (item.what as { at?: number }).at && what.step === (item.what as { step: number }).step && weight >= 0.5 * item.weight)) continue;
-    if (told.some((other) => saysTheSame(other, item)) || onlyAgain(item) || !everyMonth(item) || !comesAgain(item) || !kinds.every(({ count, of }) => stands(item, count, of)) || byWay(item)) continue;
+    if (told.some((other) => saysTheSame(other, item)) || onlyAgain(item) || !everyMonth(item) || !comesAgain(item) || !kinds.every(({ count, of }) => stands(item, count, of)) || byWay(item) || byPace(item)) continue;
     told.push(item);
     yield;
   }
@@ -994,7 +998,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
   }
 
   /** Whether the cases inside still differ from the others of their own kind: orders that come at night are the web shop's. */
-  function stands({ best: { window, cases, held }, asked: { places, does, cases: of } }: Pick<Candidate, "best" | "asked">, count: number, kind: ArrayLike<number>): boolean {
+  function stands({ best: { window, cases, held }, asked: { places, does, cases: of } }: Pick<Candidate, "best" | "asked">, count: number, kind: ArrayLike<number>, left = LEFT): boolean {
     const all = new Float64Array(2 * count), did = new Float64Array(2 * count), gap = held[0] / cases[0] - held[1] / cases[1];
     for (let place = 0; place < of.length; place++) { const at = 2 * kind[of[place]] + Number(inside(window, places[place])); all[at]++; did[at] += does[place]; }
     let compared = 0, more = 0, beyond = 0, spread = 0;
@@ -1004,7 +1008,35 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       compared += own; more += did[2 * at + 1] - own * did[2 * at] / others;
       beyond += did[2 * at + 1] - own * doing / both; spread += own * others * doing * (both - doing) / (both * both * (both - 1));
     }
-    return compared >= BESIDE * cases[0] && more / compared * Math.sign(gap) >= LEFT * Math.abs(gap) && beyond * Math.sign(gap) >= SURE * Math.sqrt(spread);
+    return compared >= BESIDE * cases[0] && more / compared * Math.sign(gap) >= left * Math.abs(gap) && beyond * Math.sign(gap) >= SURE * Math.sqrt(spread);
+  }
+
+  /**
+   * Round QC: whether it is the cases that are slow and not the hour. In an office what a slow case waits for is more often put off to the next
+   * morning than what a quick one does, so that of what is done between 8:00 and 10:00 more is of slow cases, and "9.5 working days where “Work
+   * started” is between 8:00 and 10:00, 6.6 at other times" was told where the hour did nothing. A case is held against those that take as long
+   * over their other waits; and each of those against the same waits begun at like hours, as an evening may hold up all that is done in it.
+   */
+  function byPace({ what, best, asked }: Candidate): boolean {
+    if (what.kind !== "wait" && what.kind !== "work" || best.window.unit === "month") return false;
+    const { window } = best, at = noted.at.all(), done = noted.done.all(), cases = noted.cases.all(), seconds = noted.seconds.all(), where = placeOf[window.unit], began = since?.[window.unit], groups = 2 * (width + 1) * width, logs = logsOfWaits ??= numbersOf(Float64Array, seconds, (value) => Math.log(least + value));
+    const count = new Float64Array(groups), sum = new Float64Array(groups), square = new Float64Array(groups);
+    const groupOf = (place: number) => { const own = at[place] === done[place]; return 2 * ((own ? 0 : steps[at[place]] + 1) * width + steps[done[place]]) + Number(inside(window, (own ? began! : where)[at[place]])); };
+    for (let place = 0; place < at.length; place++) { const group = groupOf(place), log = logs[place]; count[group]++; sum[group] += log; square[group] += log * log; }
+    const spread = numbersOf(Float64Array, count, (many, group) => many > 1 ? Math.sqrt(Math.max(0, square[group] / many - (sum[group] / many) ** 2)) : 0);
+    const beyond = (group: number, log: number) => spread[group] > 0 ? (log - sum[group] / count[group]) / spread[group] : 0;
+    const all = new Float64Array(size), waits = new Int32Array(size);
+    for (let place = 0; place < at.length; place++) { all[cases[place]] += beyond(groupOf(place), logs[place]); waits[cases[place]]++; }
+    // Each time without itself; of few others, so much less is known.
+    const times = timesOf.get(keyOf(what.kind === "work" ? -1 : what.from, what.kind === "work" ? what.step : what.to, what.who))!, first = 2 * ((what.kind === "work" ? 0 : what.from + 1) * width + (what.kind === "work" ? what.step : what.to));
+    const pace = numbersOf(Float64Array, times.at, (_, place) => { const index = times.cases[place], others = waits[index] - 1; return others > 0 ? (all[index] - beyond(first + Number(inside(window, asked.places[place])), Math.log(least + times.seconds[place]))) / (others + 2) : NaN; });
+    // The other waits must be longer as well then: a visit that ends after 90 minutes whatever came before has the shorter rest where the doctor was late.
+    const paces = [0, 0], known = [0, 0];
+    pace.forEach((value, place) => { if (Number.isNaN(value)) return; const own = Number(inside(window, asked.places[place])); paces[own] += value; known[own]++; });
+    if ((paces[1] / known[1] - paces[0] / known[0]) * Math.sign(best.held[0] / best.cases[0] - best.held[1] / best.cases[1]) <= 0) return false;
+    const sorted = ascending(pace.filter((value) => !Number.isNaN(value))), cuts = Array.from({ length: PACES - 1 }, (_, part) => quantile(sorted, (part + 1) / PACES));
+    const parts = numbersOf(Int32Array, pace, (value) => Number.isNaN(value) ? PACES : cuts.reduce((part, cut) => part + Number(value > cut), 0));
+    return !stands({ best, asked: { ...asked, cases: numbersOf(Int32Array, parts, (_, place) => place) } }, PACES + 1, parts, LEFT_BY_PACE);
   }
 
   /** Round LM-C156: whether it comes again with the months: a server that was down on 30 March makes no end of the month. */

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { OcelDiscoveryResult } from "../types";
 import { requestOcelDiscovery } from "../api";
-import { changingValueRows, ocelOverview } from "../ocel-overview";
+import { changingValueRows, ocelOverview, underWayNote, usualStart } from "../ocel-overview";
 import { objectTypeColors } from "../object-type-colors";
 import { longDuration } from "../timing-overview";
 import { OcelValueHistory } from "./OcelValueHistory";
@@ -28,7 +28,7 @@ export function OcelOverview({ result, file, onOpen }: { result: OcelDiscoveryRe
     setError(null);
     if (!needsOwn || !file || own?.file === file) return;
     const controller = new AbortController();
-    requestOcelDiscovery(file, { variant: "ocdfg", summary: true, changing_values: true }, controller.signal)
+    requestOcelDiscovery(file, { variant: "ocdfg", summary: true, changing_values: true, under_way: true }, controller.signal)
       .then(next => { if (!controller.signal.aborted) setOwn({ file, result: next }); })
       .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => controller.abort();
@@ -43,6 +43,7 @@ export function OcelOverview({ result, file, onOpen }: { result: OcelDiscoveryRe
   const activities = allActivities ? overview.activities : overview.activities.slice(0, 12);
   const waits = overview.waits.slice(0, 10);
   const changing = changingValueRows(source?.changing_values);
+  const cut = underWayNote(source?.under_way);
   const idOf = (row: { type: string; attribute: string }) => JSON.stringify([row.type, row.attribute]);
   const charted = changing.find(row => idOf(row) === picked) ?? changing.find(row => !row.own) ?? changing[0];
   return <section className="panel ocel-overview" aria-label="What this log holds">
@@ -53,10 +54,11 @@ export function OcelOverview({ result, file, onOpen }: { result: OcelDiscoveryRe
         <td><TypeName type={t.type} colors={colors} /></td>
         <td>{count(t.objects)}</td>
         <td>{average(t.eventsPerObject)}</td>
-        <td>{t.starts[0] ? `${t.starts[0].name} (${Math.round(t.starts[0].count / Math.max(1, t.objects) * 100)}%)` : "—"}</td>
+        <td>{usualStart(t, source?.under_way?.find(row => row.object_type === t.type))}</td>
         <td>{t.ends[0] ? `${t.ends[0].name} (${Math.round(t.ends[0].count / Math.max(1, t.objects) * 100)}%)` : "—"}</td>
         <td>{t.activities.slice(0, 3).map(a => a.name).join(", ")}{t.activities.length > 3 ? ` and ${t.activities.length - 3} more` : ""}</td>
       </tr>)}</tbody></table></div>
+    {cut && <p className="filters-hint">{cut}</p>}
     {changing.length > 0 && <>
       <h3>Values that change</h3>
       <p className="query-intro">What is recorded anew while an object lives. Pick one to see it over time. Open its type as a regular event log, above, and each step shows the value the object has by then.</p>

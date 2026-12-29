@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { begunBeforeSlices } from "../begun-before";
 import { amountKey, chosenAmount } from "../case-amounts";
 import { tellingColumns } from "../attribute-breakdown";
 import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupNames, groupSides, EVERY, logGroups, LOGS, manyGroups, pickGroups, startingChoice, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
@@ -57,7 +58,7 @@ export interface ComparisonState {
   /** The cases shown as arrays, once read. */
   flat: FlatCases | null;
   /** The two groups compared, null while they are read (or when one is empty). */
-  result: { compared: Comparison; names: Pair<GroupName>; ids: () => string[]; both: number; given: number | null; byDuration: boolean; byEnd: boolean } | null;
+  result: { compared: Comparison; names: Pair<GroupName>; ids: () => string[]; both: number; given: number | null; byDuration: boolean; byEnd: boolean; /** Round QC: which cases are left out as they had begun before the log does (begun-before.ts). */ begunBefore?: string } | null;
   /** Still working it out. */
   pending: boolean;
 }
@@ -162,7 +163,10 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
   }, [byLog, picked, logs, joined, choice.same, measure, duration, filtered], soon);
   const renamedBetween = useSliced(() => joined ? renamedIn(joined.table) : known(null), [joined], soon);
   const table = byFilter ? whole : byLog ? joined?.table ?? null : flat;
-  const sides = useMemo(() => byFilter ? { sides: rest!, both: 0 } : byLog ? joined && { sides: joined.sides, both: 0 } : picked && !picked.every && flat ? groupSides(flat.ids.length, picked.a, picked.b) : null, [byFilter, rest, byLog, joined, picked, flat]);
+  const grouped = useMemo(() => byFilter ? { sides: rest!, both: 0 } : byLog ? joined && { sides: joined.sides, both: 0 } : picked && !picked.every && flat ? groupSides(flat.ids.length, picked.a, picked.b) : null, [byFilter, rest, byLog, joined, picked, flat]);
+  // Round QC: by when they started, the cases of which the log has the last steps only stand all on one side.
+  const byDay = !aside && picked?.every === false && picked.grouping.id === "start", begun = useSliced(function* () { return byDay && flat && grouped ? yield* begunBeforeSlices(flat, grouped.sides, [picked.a.name.words, groupNames(picked.a, picked.b)[1].words]) : null; }, [byDay, flat, grouped, picked], small);
+  const sides = useMemo(() => !byDay || !grouped ? grouped : begun && { ...grouped, sides: begun.sides }, [byDay, grouped, begun]);
   const overview = useSliced(function* () {
     if (byLog && picked?.every) return together && { value: together.value && { value: together.value, label: "Log" } };
     if (!picked?.every || !flat || !results || !ruleResults || !later) return null;
@@ -193,9 +197,9 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
   }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id, traces, breakdowns, phases], soon);
   const result = useMemo(() => compared?.value && table && sides ? {
     compared: compared.value, names: byFilter ? FILTER_NAMES : groupNames(picked!.a, picked!.b), both: sides.both,
-    ids: () => table.ids.filter((_, index) => sides.sides[index] === 1),
-    given: byFilter ? null : picked!.a.given ?? null, byDuration: picked?.grouping.id === "duration", byEnd: picked?.grouping.id === "end" && picked.a.given !== undefined,
-  } : null, [compared, table, sides, byFilter, picked]);
+    ids: () => table.ids.filter((_, index) => grouped!.sides[index] === 1),
+    given: byFilter ? null : picked!.a.given ?? null, byDuration: picked?.grouping.id === "duration", byEnd: picked?.grouping.id === "end" && picked.a.given !== undefined, ...(byDay && begun?.note ? { begunBefore: begun.note } : {}),
+  } : null, [compared, table, sides, grouped, byFilter, picked, byDay, begun]);
   return {
     clock, schedule, duration, targetSettings, setTargets, groupings, rulesLeft: aside && rules.some((rule) => !inTables(rule)), canFilter: rest !== null, byFilter, picked, result, logs, flat,
     overview: overview?.value ?? null, stepChanges,

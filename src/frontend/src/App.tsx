@@ -806,7 +806,7 @@ export default function App() {
     const {ticket, controller} = beginSourceLoad();
     ocelRequest.current = controller;
     setMining(true);
-    requestOcelDiscovery(ocelFile, { ...options, summary: true, changing_values: true }, controller.signal)
+    requestOcelDiscovery(ocelFile, { ...options, summary: true, changing_values: true, under_way: true }, controller.signal)
       .then((result) => {
         if (ocelRequest.current !== controller || !sourceGate.current.accepts(ticket, controller.signal)) return;
         cacheGeneration.current += 1;
@@ -1100,7 +1100,7 @@ export default function App() {
           return;
         } else if (classified.kind === "ocel") {
           ocelRequest.current = controller;
-          const result = await requestOcelDiscovery(file, { variant: "ocdfg", summary: true, changing_values: true }, controller.signal);
+          const result = await requestOcelDiscovery(file, { variant: "ocdfg", summary: true, changing_values: true, under_way: true }, controller.signal);
           if (!accepts()) return;
           cacheGeneration.current += 1;
           setData(null);

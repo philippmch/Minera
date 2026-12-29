@@ -6816,6 +6816,8 @@ export interface OcelDiscoveryOptions extends OcpnDiscoveryFlags {
   summary?: boolean;
   /** Beside the OC-DFG: which object attributes change, and how often. */
   changing_values?: boolean;
+  /** Beside the OC-DFG: the objects already under way when the log begins. */
+  under_way?: boolean;
   include_edge_metrics?: boolean;
   ocdfg_edge_metrics_event_id_key?: string;
   ocdfg_edge_metrics_object_id_key?: string;
@@ -6846,6 +6848,7 @@ export function ocelDiscoveryQuery(options: OcelDiscoveryOptions = {}): string {
   if (options.variant !== undefined) query.set("variant", options.variant);
   if (options.summary && ["ocdfg", "ocpn"].includes(options.variant ?? "ocdfg")) query.set("summary", "true");
   if (options.changing_values && (options.variant ?? "ocdfg") === "ocdfg") query.set("include_changing_values", "true");
+  if (options.under_way && (options.variant ?? "ocdfg") === "ocdfg") query.set("include_under_way", "true");
   if ((options.variant ?? "ocdfg") === "ocdfg" && options.include_edge_metrics !== undefined) {
     if (typeof options.include_edge_metrics !== "boolean") throw new Error("include_edge_metrics must be boolean");
     query.set("include_edge_metrics", String(options.include_edge_metrics));

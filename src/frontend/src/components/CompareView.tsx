@@ -140,7 +140,7 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
       {state.since && <SincePanel since={state.since} busy={busy} onFilterCases={onFilterCases} />}
       {overview ? <GroupOverviewPanel overview={overview.value} label={overview.label} byStart={picked?.grouping.id === "start"} byEnd={picked?.grouping.id === "end"} changes={state.stepChanges}
           duration={duration} working={state.schedule !== null} onPick={(id) => pickFrom({ a: id })} onPickOf={(by, id) => pickFrom({ by, a: id })} onPart={(day) => pickFrom({ by: "start", a: "since", b: "before", since: day })} />
-        : result ? <Findings keptBy={byFilter ? filterWords : undefined} compared={result.compared} rulesLeft={state.rulesLeft} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byEnd={result.byEnd} byStart={picked?.grouping.id === "start"} duration={duration} working={state.schedule !== null} />
+        : result ? <Findings keptBy={byFilter ? filterWords : undefined} compared={result.compared} rulesLeft={state.rulesLeft} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byEnd={result.byEnd} byStart={picked?.grouping.id === "start"} begunBefore={result.begunBefore} duration={duration} working={state.schedule !== null} />
         : state.pending ? <p className="empty-note" role="status">Comparing the cases…</p>
         : <p className="empty-note" role="status">{picked ? "One of the two groups has no case of its own. Pick another." : "There is nothing in this log to tell its cases apart by."}</p>}
     </>
@@ -198,8 +198,8 @@ function JoinedNote({ names, joined, renamed, same, onSame }: {
   );
 }
 
-function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration, byEnd, byStart, duration, working }: {
-  compared: Comparison; keptBy?: readonly string[]; /** Some rules of the log are not told of these cases. */ rulesLeft: boolean; names: Pair<GroupName>; both: number; given: number | null; byDuration: boolean; byEnd: boolean; byStart: boolean; duration: (seconds: number) => string; working: boolean;
+function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration, byEnd, byStart, begunBefore, duration, working }: {
+  compared: Comparison; keptBy?: readonly string[]; /** Some rules of the log are not told of these cases. */ rulesLeft: boolean; names: Pair<GroupName>; both: number; given: number | null; byDuration: boolean; byEnd: boolean; byStart: boolean; begunBefore?: string; duration: (seconds: number) => string; working: boolean;
 }) {
   const [a, b] = compared.groups, steps = compared.names, { ends, far } = compared;
   const sentences = useMemo(() => comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd, keptBy }), [compared, names, duration, given, byDuration, byEnd, keptBy]);
@@ -223,6 +223,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
         <div className="panel-head"><h2>In short</h2><span className="panel-meta">{count(a.cases)} against {count(b.cases)} cases</span></div>
         <ul className="compare-sentences">{sentences.map((text, index) => <Sentence key={index} text={text} />)}</ul>
         {both > 0 && <p className="filters-hint">{counted(both)} belong to both; they count as {names[0].words}.</p>}
+        {begunBefore && <p className="filters-hint">{begunBefore}</p>}
         {byStart && <p className="filters-hint">Cases started late in the log may not have finished yet, so they read shorter than they will be.</p>}
         <p className="filters-hint">Differences go together with what the cases are told apart by; they need not be caused by it.</p>
         <div className="activity-table-scroll"><table className="activity-table compare-figures"><thead><tr><th aria-label="Figure" />{heads}</tr></thead>

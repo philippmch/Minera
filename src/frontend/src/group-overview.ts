@@ -281,7 +281,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     // Round OX: cases are no quicker where the slow ones are only not over yet.
     const sides = shown.map((group, place) => { const row = rows.findIndex(({ id }) => id === group.id); return row < 0 || unfinished[place] ? -1 : row < change!.row ? BEFORE : SINCE; }), only = held.only;
     const side = numbersOf(Int8Array, spans, (seconds, index) => { if (Number.isNaN(seconds)) return -1; const place = shown.findIndex((group) => group.holds(index)); return place < 0 ? -1 : sides[place]; });
-    if (!(yield* spanHoldsSlices(change.mean[1] - change.mean[0], table, (index) => side[index], held.end, measure, only ? (_index, _table, cut) => !cut : undefined))) change = null;
+    if (!(yield* spanHoldsSlices(change.mean[1] - change.mean[0], table, (index) => side[index], held.end, measure, only ? (_index, _table, cut) => !cut : undefined, still ? (index) => still[index] === RUNNING : undefined))) change = null;
   }
   const turned = change ? shown.findIndex((group) => group.id === rows[change.row].id) : -1;
   const waiting = new Set([...shown.keys()].filter((group) => !unfinished[group]));

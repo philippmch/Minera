@@ -2,7 +2,7 @@
 // DFG (the model Minera discovers when an OCEL opens): how many events,
 // objects and object types there are, what each object type goes through,
 // which activities involve which object types, and where objects wait.
-import type { OcelChangingValue, OcelDiscoveryResult } from "./types";
+import type { OcelChangingValue, OcelDiscoveryResult, OcelUnderWay } from "./types";
 
 type Pair = [string, string];
 interface ActivityEntry { events?: unknown; unique_objects?: unknown; total_objects?: unknown; }
@@ -169,4 +169,23 @@ export function changingValueRows(values: OcelChangingValue[] | undefined): Chan
         : top.map(([text, count]) => `${text || "(empty)"} (${share(count)})`).join(", ") + (different > top.length ? ` and ${(different - top.length).toLocaleString("en-US")} more` : ""),
     };
   }).sort((a, b) => b.changes - a.changes || a.type.localeCompare(b.type) || a.attribute.localeCompare(b.attribute));
+}
+
+/**
+ * What an object type usually starts with. Of the objects under way when the log begins the first steps are missing: what
+ * they start with here is whatever step came next, so the share is that of the others.
+ */
+export function usualStart(row: OcelTypeRow, underWay: OcelUnderWay | undefined): string {
+  const [name, among, of] = underWay ? [underWay.start, underWay.start_objects, underWay.objects - underWay.under_way] : [row.starts[0]?.name, row.starts[0]?.count ?? 0, row.objects];
+  return name === undefined ? "—" : `${name} (${Math.round(among / Math.max(1, of) * 100)}%)`;
+}
+
+/** Says which objects lack their first steps, those of the type with most of them first; null where none do. */
+export function underWayNote(rows: OcelUnderWay[] | undefined): string | null {
+  if (!rows?.length) return null;
+  const count = (n: number) => n.toLocaleString("en-US");
+  const parts = [...rows].sort((a, b) => b.under_way - a.under_way).slice(0, 3).map((row) => `${count(row.under_way)} of the ${count(row.objects)} objects of type “${row.object_type}”`);
+  const named = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
+  const more = rows.length > 3 ? `, and some of ${rows.length - 3} more ${rows.length === 4 ? "type" : "types"},` : "";
+  return `${named}${more} were already under way when the log begins. It lacks their first steps, so they look shorter than they were, and “Usually starts with” leaves them out.`;
 }

@@ -17502,6 +17502,41 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QC, the hundred-fifty-third usability round: hours of the day are no longer blamed for what slow cases do, and comparisons and object-centric overviews say what the export of a period lacks
+(big logs/speed/memory line, on LM-C297). Frontend, and one question more to the server.
+
+QB had left four false lines about hours of the day and three places where the cut of an export went unsaid. This round took those up, with QB's made logs in which nothing is related to anything (`gen_null.py`), so each sentence that names an hour, a month, a person or a value is wrong.
+
+| Made logs in which nothing is related to anything | before | now |
+|---|---|---|
+| Sentences about hours of the day, 131 logs | 11 | 0 |
+| 40 further logs (seeds 161 to 200), logs with a false line in "In short" | 7 | 3 |
+| 73 exports of the cases closed in a period, logs with a false line in "In short" | 10 | 7 |
+
+What changed:
+- **Hours of the day** (`byPace` in week-times.ts). In an office what a slow case waits for is more often put off to the next morning than what a quick one does, so that more of what is done between 8:00 and 10:00 is of slow cases, and "9.5 working days where “Work started” is between 8:00 and 10:00, 6.6 at other times" was told where the hour did nothing. Such a line is now told only where three quarters of the difference are left between cases that take as long over their other waits, each held against the same waits begun at like hours. Of false lines at most 0.63 was left, of planted ones at least 0.88. Where the other waits are not longer as well, nothing is taken away: a visit that is over after 90 minutes has the shorter rest where the doctor came late.
+- **A few months' closed cases** (carried-over.ts). Where cases take a month, such an export lacks as many slow ones at its end as it lacks quick ones at its beginning. They came as often before the time as in it, and so were not known as carried over: "since the week of 29 Jan 16.5 days between “Goods shipped” and “Goods delivered”, 32 days before". Now they are, where it is far too unlikely that none ended earlier and as many end from the first day on as ever.
+- **"Cases take less since"** (`spanHoldsSlices` in as-soon.ts) asks whether any cases still run. In a list of closed cases none do, and those from before that would not have been over in as short a time are left out of the comparison as well.
+- **Compare of the cases before and since a day** (begun-before.ts) leaves out the cases that had begun before the log does, on both sides, and says so: "381 cases that were already under way when the log begins are left out here: the log lacks their first steps", or, of closed cases, that it has only the slow ones from then. Where fewer than 30 cases would be left on a side they stay in, and the note says which side reads too short or too long. The same line stands in the report.
+- **An object-centric export of a period** says below its object types "354 of the 3,020 objects of type “order” … were already under way when the log begins", and "Usually starts with" is that of the others (99% instead of 87%). `include_under_way=true` of `/api/ocel/discover` with the OC-DFG gives them (`ocel_under_way_json`), about 0.1 s for 400,000 events. An answer without the question is as before.
+
+Checked: of planted hours none is lost. In 44 made logs where a step begun in a window of three hours waits twice as long, 19 of the 21 lines before are still there, and the two gone were false ones; 42 of 42 in another 72 made offices. Of the eleven logs like real ones "In short" says the same, in the same time (hpd, 1.7 million events, 42.7 s instead of 41.4 on this machine). The new C++ test is clean under the address and undefined-behaviour sanitizers, and the new file compiles with clang. The fixture replay is 2,673 unchanged. The 386 of 977 backend tests the change can reach pass, the others were not built. Of 16,138 frontend tests one failed, see below; after that change the 284 files about findings pass (two tests ran into their 5 s limit beside the build and pass by themselves), and again on LM-C297. Compare and the overview were looked at in Chrome with an export of the events since May of a made year of orders.
+
+Lessons:
+- Cases with a longer wait may have shorter others because of it. The full test run found that: one planted line, a doctor who runs late in the afternoon, was gone, while 44 planted logs had shown nothing.
+- A condition on how slow cases are belongs beside every finding about the clock: whatever is put off to the next morning collects slow cases there.
+- What a test plants must be seen to be told before the change as well: the first made office of `usability-qc.test.ts` planted hours too weak for either version.
+- Stop an older build before starting another in the same directory: both had compiled the server from two different states of its source.
+
+Ideas for QD, biggest first:
+- Compare of the cases before and since a day still tells "6.9 days shorter" where the late ones are only not over yet; that is said in a line below, but the cases still running could be left out as those begun before are now.
+- What is left in made logs is luck, or clerks of overlapping teams who do that step more often because they belong to both.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round QB, the hundred-fifty-second usability round: "In short" says hardly anything any more that is only luck, exports of a period no longer look as if the process had changed, and the chart of stuck objects shows them as waiting
 (big logs/speed/memory line, on LM-C295). C++ and frontend.
 
