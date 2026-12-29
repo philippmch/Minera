@@ -22,6 +22,7 @@ import { RUNNING, type TargetResult } from "./case-target";
 import { inBrief, inFull, texts, type ComparisonText, type Told } from "./compare";
 import { changeTold, sinceName, timeOf, type GroupOverview } from "./group-overview";
 import { joinedParts, joinedShares } from "./joined-parts";
+import { sparedTimeText, withSparedTimesSlices } from "./times-spared";
 import { limitChangeSlices, ofLimit, withSpared } from "./limit-changes";
 import { lastDoneSlices } from "./last-done";
 import type { LogClock } from "./log-clock";
@@ -194,6 +195,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   if (found.times.length) found.times = yield* apartFromCounts(found.times, cases.table, when);
   found.times = yield* sinceTheyBeganSlices(found.times, cases, when, clock, measure, ({ from, to }) => order.some(({ deed, moved }) => [deed.kind === "order" ? deed.step : -1, deed.kind === "order" ? deed.then : -1, moved].some((step) => step === from || step === to)));
   if (found.times.length) found.times = yield* withDoersSlices(yield* withHoursSlices(found.times, cases.table, when, clock, measure), cases.table, when, clock, measure);
+  if (found.times.length) found.times = yield* withSparedTimesSlices(found.times, columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), cases, when, clock, measure);
   // Round LM-C265: what other changes come from is known by now.
   found.kinds = found.kinds.filter((change) => !bitByBit(change, columns));
   if (found.order?.some((change) => onlyLater(change, found.times))) { const order = found.order.filter((change) => !onlyLater(change, found.times)); if (order.length) found.order = order; else delete found.order; }
@@ -536,7 +538,7 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
     named.add(inPart.deed); tell(true, shareChangeTold(inPart, names, duration), sharedBy(inPart));
   } else if (wait && periods?.change) {
     const [before, since] = periods.change.mean;
-    tell(true, { ...valueChangeTold(wait, names, duration), why: [` That makes cases take ${duration(Math.abs(since - before))} ${since > before ? "longer" : "less"}: ${duration(since)} on average, ${duration(before)} before.`] }, timedOf(wait));
+    tell(true, { ...valueChangeTold(wait, names, duration), why: [` That makes cases take ${duration(Math.abs(since - before))} ${since > before ? "longer" : "less"}: ${duration(since)} on average, ${duration(before)} before.`, ...texts(sparedTimeText(wait, duration))] }, timedOf(wait));
   } else if (!changes.only) {
     const whole = wholeChangeTold(periods, changes, names, duration, sharesOf(null, ({ periods: own }) => own.findIndex(({ name }) => name === start)));
     const more = main && main.mean[1] > main.mean[0];

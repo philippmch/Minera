@@ -415,6 +415,12 @@ function bookedOn(names: readonly string[], rows: readonly string[][], dates: Mi
 const SIGNED_BY = /[_ ](by|von|door|par|por)$/i;
 
 /**
+ * Round LM-C284: a blood bank's list has "Expired" beside "Issued" and "Discarded": when a unit was thrown away as nobody had asked for it in time. It was
+ * read as a day to come, as "Expiry date" is, so these units seemed to be still there. What ran out did so in some of the rows; a day it will is given in nearly all.
+ */
+const RAN_OUT = /^(?:date[_ ]?)?(?:expired|expirad[oa]|expirée?s?)(?:[_ ]?(?:at|on|le|el|em|date))?$/i, RAN_OUT_AT_MOST = 0.8;
+
+/**
  * The sampled rows' date columns and id-like columns. Round LM-C62: a date few rows have ("Cancelled at" of one order
  * in twenty) is a step too, where the table has others; it was not offered at all. `common` counts those a fifth of
  * the rows have.
@@ -436,7 +442,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
     const values = valuesOf(index);
     // Round LM-C60: a record's system dates ("sys_created_on" beside ServiceNow's "opened_at") are no step either.
     const why = isStageDate(name) ? undefined
-      : plannedColumnName(name) || EXPIRY_NAME.test(plain(name)) ? "plan" as const : LAST_NAME.test(plain(name)) || LAST_NAME.test(plain(name.replace(/([a-z\d])([A-Z])/g, "$1 $2"))) ? "last" as const : ofSystem(plain(name)) ? "system" as const
+      : plannedColumnName(name) || EXPIRY_NAME.test(plain(name)) && !(RAN_OUT.test(name.trim()) && values.length <= RAN_OUT_AT_MOST * rows.length) ? "plan" as const : LAST_NAME.test(plain(name)) || LAST_NAME.test(plain(name.replace(/([a-z\d])([A-Z])/g, "$1 $2"))) ? "last" as const : ofSystem(plain(name)) ? "system" as const
         : BIRTH_NAME.test(plain(name)) ? "birth" as const : ofAnother(name) ? "other" as const : undefined;
     if (!values.length) {
       if (!why && rows.length && (isStageDate(name) || DATE_NAME.test(plain(name.trim())) || /[a-z]Date$/.test(name.trim()))) dates.push({ name, filled: 0, step: false, why: "empty" });

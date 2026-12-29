@@ -568,7 +568,7 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     // Round LM-C184: and "items “6”" of parcels of shoes, where those of four or more are graded twice.
     const few = entry.numeric && !entry.values.some(({ band }) => band) && entry.values.length < 13 && !entry.more && [severalAmounts, countsUp].some((counts) => counts(entry.key, entry.values.map(({ value }) => Number(value))));
     if (few || entry.values.some(({ band }) => band)) {
-      const valueOf = caseValues(traces, entry), numbers = numbersOf(Float64Array, size, (_, index) => givenNumber(valueOf(index), entry.unset)), cuts = few ? entry.values.map(({ value }) => Number(value)).sort((x, y) => x - y).slice(1) : withLimits(tenths(numbers), numbers, [...(entry.limits ?? []).map(({ from }) => from), ...[entry.jump, entry.jumpAfter].filter((number) => number != null)]);
+      const valueOf = caseValues(traces, entry), numbers = numbersOf(Float64Array, size, (_, index) => givenNumber(valueOf(index), entry.unset)), cuts = few ? entry.values.map(({ value }) => Number(value)).sort((x, y) => x - y).slice(1) : withLimits(tenths(numbers), numbers, [...(entry.limits ?? []).map(({ from }) => from), ...[entry.jump, entry.jumpAfter, entry.jumpUntil].filter((number) => number != null)]);
       if (!cuts.length) continue;
       const years = numbers.every((value) => Number.isNaN(value) || isYear(value));
       yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(numbers[index])) { let bin = 0; while (bin < cuts.length && numbers[index] >= cuts[bin]) bin++; of[index] = bin; } });

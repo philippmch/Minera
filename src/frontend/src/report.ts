@@ -30,6 +30,7 @@ import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-b
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
 import { againIds, casesAt, casesOfGroup, casesOfStep, casesWithIds, casesWithValue, type FoundCases } from "./finding-cases";
+import { longerWaitText } from "./times-spared";
 import { growingCasesWords, growingSentence, type GrowingWait } from "./growing-waits";
 import { newStepCases, newStepsBesides, newStepSentence, type NewStep } from "./new-steps";
 import { heldUpBeside, heldUpCases, heldUpSentence, withoutHeldOutcomes, type HeldUp } from "./held-up";
@@ -586,7 +587,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   }
   for (const item of f.standstills ?? []) { tell({ view: "timing", kind: "news", part: STANDSTILL_PART }, standstillSentence(item, activityNames, f.clock, duration)); of(casesAt(item.ids, standstillCases(item, activityNames, f.clock), total)); }
   // Round LM-C158: that a step is behind and falls further behind comes before what cases took longer for it.
-  if (grows) { tell({ view: "timing", kind: "news", part: GROWING_PART }, growingSentence(grows, activityNames, f.clock, duration)); of(casesAt(grows.ids, growingCasesWords(grows, activityNames), total)); }
+  // Round LM-C284: since when they wait longer for it, and who does not, where "What changed" has that: its line is left out here.
+  const longer = grows && f.changes?.times.find(({ value, group, median }) => !group && value.kind === "time" && value.to === grows.step && median[1] > median[0]);
+  if (grows) { tell({ view: "timing", kind: "news", part: GROWING_PART }, [...growingSentence(grows, activityNames, f.clock, duration), ...(longer ? longerWaitText(longer, !grows.always) : [])]); of(casesAt(grows.ids, growingCasesWords(grows, activityNames), total)); }
   // Round LM-C274: what a kind of cases waits for now is still to be helped.
   for (const item of heldUpOf(f)) { tell({ view: "timing", kind: item.ids.length >= MANY_HELD ? "news" : "longer", part: HELD_UP_PART }, heldUpSentence(item, activityNames, duration)); of(casesAt(item.ids, heldUpCases(item, activityNames), total)); }
   for (const item of newStepsBesides(f.newSteps ?? [], f.changes).slice(0, 1)) if (!newly.some((line) => line.includes(`“${activityNames[item.step]}”`))) { tell({ view: "timing", kind: "news", part: NEW_PART }, newStepSentence(item, activityNames, f.clock)); of(casesAt(item.ids, newStepCases(item, activityNames), total)); }
@@ -1451,7 +1454,7 @@ function standingBlocks({ standing, amount, duration, data, comesNext, endings }
   return [
     { kind: "subheading", text: "Where the unfinished cases are" },
     { kind: "text", text: [{ b: counted(total.cases, "case") }, ` (${shareText(total.cases, data.trace_count)}) ${standingWords(standing, casesLast(endings))} when the log ends.`,
-      ...(money && total.carrying ? [` Their ${named!.name} comes to `, { b: named!.say(amountText(total.worth)) }, "."] : []),
+      ...(money && total.carrying ? [` ${one ? "Its" : "Their"} ${named!.name} comes to `, { b: named!.say(amountText(total.worth)) }, "."] : []),
       ...(total.long ? [` ${total.long === total.cases ? one ? "It has" : "All of them have" : `${count(total.long)} of them ${total.long === 1 ? "has" : "have"}`} been there longer than nearly all others needed to go on.`] : [])] },
     { kind: "table", columns: [{ header: "Step they are at" }, { header: "Cases", right: true }, { header: "Longer than usual", right: true }, { header: "There for", right: true }, ...(amount ? [{ header: amount.label, right: true }] : []), ...(comesNext?.size ? [{ header: "Usually comes next" }] : [])],
       rows: rows.map((row) => [row.activity, count(row.cases.length), row.long ? count(row.long) : "–", stoodFor(row.median, duration), ...(amount ? [row.worth?.cases ? amountText(row.worth.total) : "–"] : []), ...(comesNext?.size ? [nextWords(row.cases, comesNext) || "–"] : [])]) },

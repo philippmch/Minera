@@ -290,7 +290,7 @@ const AS_GOOD = 4;
 const HARDLY_LESS = 16, BESIDE = 0.02;
 
 /** A number at which something jumps, and how surely. */
-interface Jump { at: number; sure: number; }
+interface Jump { at: number; sure: number; /** Of a share, that of the step. */ step?: number; }
 /** The places in order at which a jump is looked for, each where the next number begins, so that cases of one number stay together. */
 function cutsOf({ values }: Read, order: Int32Array): number[] {
   const cases = order.length, cuts: number[] = [];
@@ -406,7 +406,33 @@ function* jumpAmong(read: Read, order: Int32Array, asked: readonly number[], kno
   if (low > 0) held = below[(low - 1) * width + step];
   for (let place = begin; nearby < close.length; place++) { if (place === close[nearby]) heldBelow[nearby++] = held; held += goes(order[place]); }
   const closely = (one: number) => { const cut = close[one], over = cases - cut; return cut < LIMIT_CASES || over < LIMIT_CASES ? 0 : Math.abs(angle(running[step] - heldBelow[one], over) - angle(heldBelow[one], cut)) * Math.sqrt(cut * over / cases); };
-  return jumpAt(read, order, close, surestOf(close, closely), closely);
+  return { ...jumpAt(read, order, close, surestOf(close, closely), closely), step: asks };
+}
+
+/** What is left of the difference between those within two numbers and those on their one side must be no more than this on their other side. */
+const AS_ELSEWHERE = 1 / 3;
+/**
+ * Round LM-C284: 46% of the books put aside for readers of 13 to 17 are never picked up, 11% of all others'. The number at which that jumps most surely
+ * is 18, and "Patron age under 18: 24%" laid it at the door of the children as well. Where the cases on one side of the number part
+ * again, and those beyond that do as the ones on its other side, this is the other end of the range.
+ */
+function* otherEnd(read: Read, order: Int32Array, { at, step }: Jump): Slices<number | null> {
+  if (read.few || step === undefined) return null;
+  const { values, from, did } = read, does = (index: number) => { for (let one = from[index]; one < from[index + 1]; one++) if (did[one] === step) return 1; return 0; };
+  const shareOf = (places: Int32Array) => { let held = 0; for (const index of places) held += does(index); return held / places.length; };
+  const cut = order.findIndex((index) => values[index] >= at);
+  let best: Jump | null = null;
+  for (const above of [false, true]) {
+    const own = above ? order.subarray(cut) : order.subarray(0, cut), others = above ? order.subarray(0, cut) : order.subarray(cut);
+    yield;
+    const jump = own.length < 2 * LIMIT_CASES ? null : yield* jumpAmong(read, own, [step]);
+    if (!jump || jump.sure <= (best?.sure ?? 0)) continue;
+    const inside = own.filter((index) => values[index] >= jump.at !== above), beyond = own.filter((index) => values[index] >= jump.at === above);
+    if (Math.min(inside.length, beyond.length) < LIMIT_CASES) continue;
+    const beside = shareOf(others), gap = shareOf(inside) - beside;
+    if (Math.abs(shareOf(beyond) - beside) <= AS_ELSEWHERE * Math.abs(gap)) best = jump;
+  }
+  return best?.at ?? null;
 }
 
 /** So many of the cases lie between two numbers a column is told by at least, as a part of all. */
@@ -518,7 +544,7 @@ export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<
   }, few);
 }
 /** What stepLimitSlices finds of a column. */
-export interface NumberLimits { limits: StepLimit[]; jump: number | null; after: number | null; }
+export interface NumberLimits { limits: StepLimit[]; jump: number | null; after: number | null; /** Round LM-C284: the other end of a range within which it is otherwise, beside `jump`. */ until?: number; }
 /** Round NR: the same from the log's events as numbers and each case's text. */
 export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) => string | null | undefined, few = false): Slices<NumberLimits> {
   const went = yield* wentSlices(log), { from, did } = went, size = log.starts.length - 1, numbers = new Float64Array(size), known = new Int32Array(size), through: number[] = new Array<number>(went.most).fill(0);
@@ -546,7 +572,7 @@ export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) =>
   if (limits.length) return { limits, jump: null, after: yield* another(limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])) };
   const share = asked.length ? yield* jumpAmong(read, order, asked) : null, wait = yield* waitJump(log, read, order);
   const jump = wait && wait.sure > (share?.sure ?? 0) ? wait : share;
-  if (jump) return { limits, jump: jump.at, after: yield* another([jump.at]) };
+  if (jump) { const until = yield* otherEnd(read, order, jump), after = yield* another(until === null ? [jump.at] : [jump.at, until]); return { limits, jump: jump.at, after, ...(until === null ? {} : { until }) }; }
   return { limits, jump: (asked.length ? yield* jumpAfter(read, order, asked) : null)?.at ?? null, after: null };
 
   /**

@@ -27,6 +27,7 @@ import { ascending, shareRanks } from "./sorted";
 import { caseTimesWalk } from "./step-spans";
 import { originShares, type ChangeOrigin } from "./share-changes";
 import { middleOf } from "./timing-overview";
+import { sparedTimeText, type SparedTime } from "./times-spared";
 import { windowWords } from "./week-times";
 
 /** A number a case has: what it is worth, or the time it spends between two steps (`from` null: on step `to` itself). */
@@ -52,6 +53,8 @@ export interface ValueChange {
   hours?: ChangeHours;
   /** Round LM-C255: the one person it changed by (change-doers.ts). */
   doer?: ChangeDoer;
+  /** Round LM-C284: the one kind of cases that waits no longer than before (times-spared.ts). */
+  spared?: SparedTime;
   /** Round LM-C106: other amounts of the cases that go with this one, and changed as it did. */
   beside?: readonly string[];
   /** Round LM-C106: which other changes of the log it comes from. */
@@ -427,8 +430,8 @@ export function valueChangeTold(change: ValueChange, names: readonly string[], d
     const hands = change.hands ? handsText(change.hands, names, group !== null) : change.doer ? doerText(change.doer, names, duration) : "";
     // Round LM-C248: "52 minutes, 45 before" is true of no hour where the nights take two hours and the days what they did.
     const { window, inside, outside } = change.hours ?? {}, [was, is] = inside?.map(said) ?? [said(before), said(now)], [then, still] = outside?.map(said) ?? [], elsewhere = outside ? ` At other times it is ${then === still ? `${still}, as before` : `${still}, ${then} before`}.` : "";
-    return { head: [`${sinceWords(since)} ${group ? group.name.words : "cases"} typically spend `, { b: `${is} ${timeWords(value, names)}${window ? ` ${windowWords(window)}` : ""}` }, `, ${was} before.`], why: texts(elsewhere, change.doer ? hands : from || hands),
-      rest: texts(elsewhere, also.length > 0 && ` The time ${also.map((time) => timeWords(time, names)).join(" and ")} is ${gap > 0 ? "longer" : "shorter"} too.`, from, hands, beside && ` The other cases spend ${beside}.`) };
+    return { head: [`${sinceWords(since)} ${group ? group.name.words : "cases"} typically spend `, { b: `${is} ${timeWords(value, names)}${window ? ` ${windowWords(window)}` : ""}` }, `, ${was} before.`], why: texts(elsewhere, change.doer ? hands : from || hands, sparedTimeText(change, duration)),
+      rest: texts(elsewhere, also.length > 0 && ` The time ${also.map((time) => timeWords(time, names)).join(" and ")} is ${gap > 0 ? "longer" : "shorter"} too.`, from, hands, sparedTimeText(change, duration), beside && ` The other cases spend ${beside}.`) };
   }
   // "Twice as much" of nothing, or of a loss, says nothing.
   const more = before > 0 && now > 0 ? now >= 3 * before ? `${amountText(Number((now / before).toPrecision(2)))} times what it was` : `${Math.round(100 * Math.abs(gap) / before)}% ${gap > 0 ? "higher" : "lower"}` : gap > 0 ? "higher" : "lower";

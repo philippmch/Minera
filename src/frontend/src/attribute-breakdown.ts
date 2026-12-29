@@ -146,6 +146,8 @@ export interface AttributeBreakdown {
   jump?: number;
   /** Round LM-C260: another number, at which the share of a step jumps only among the cases that come to the one before it. */
   jumpAfter?: number;
+  /** Round LM-C284: the other end of a range that begins or ends at `jump`, within which the share of a step is otherwise than on both sides of it. */
+  jumpUntil?: number;
   /** Round OX: a status that says how far its cases have come ("Open" where the ones with "Close" went on, as-soon.ts): how long they take follows from that. */
   howFar?: true;
   /** Round LM-C209: its 0 stands for none given (zero-unset.ts): a value by itself after the ranges, and no number among the others. */
@@ -1168,7 +1170,7 @@ function* rowsOfColumns(columns: readonly Column[], { traces, durations, starts,
     // Round OP: nor are the numbers of customers who come back.
     const idLike = mayName && ((perCase ? tallies.length >= 0.9 * entry.cases && !readsAsMeasure(entry.key, tallies.map(([value]) => Number(value))) : everyRow) || writtenAsCodes(entry.key, tallies.map(([value]) => value.trim())) || numbersOfThings(entry.key, tallies.map(([value]) => Number(value))));
     let build: () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period?: DatePeriod } = () => ({ values: [], more: null });
-    let limits: readonly StepLimit[] = [], jump: number | null = null, after: number | null = null;
+    let limits: readonly StepLimit[] = [], jump: number | null = null, after: number | null = null, until: number | undefined;
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.
     const list = lists ? lists.get(`${entry.level}:${key}`) ?? null : numeric || dates ? null : listSeparator(tallies.map(([value, tally]) => [value, tally.cases]));
     const ranged = tallies.length > 12 || numeric && !idLike && perCase && thinsOut(key, tallies.map(([value, tally]) => [Number(value), tally.cases]));
@@ -1177,12 +1179,12 @@ function* rowsOfColumns(columns: readonly Column[], { traces, durations, starts,
     if (list === null && numeric && !idLike && perCase && activity === undefined && (ranged || severalAmounts(key, tallies.map(([value]) => Number(value))) || countsUp(key, tallies.map(([value]) => Number(value))))) {
       const few = !ranged && !severalAmounts(key, tallies.map(([value]) => Number(value)));
       const textOf = columnValue(entry, { traces, starts }), given = unset ? (index: number) => { const text = textOf(index); return text && Number(text) === 0 ? null : text; } : textOf;
-      ({ limits, jump, after } = yield* (numbers || unset ? numberLimitSlices(numbers ?? (yield* eventNumberSlices(traces)), given, few) : stepLimitSlices(traces!, entry, few)));
+      ({ limits, jump, after, until } = yield* (numbers || unset ? numberLimitSlices(numbers ?? (yield* eventNumberSlices(traces)), given, few) : stepLimitSlices(traces!, entry, few)));
     }
     if (list !== null) build = listItems(tallies.map(([value, tally]) => [value, tally.cases]), list, defer);
     else if (numeric && !idLike && (ranged || limits.length > 0 || jump !== null)) {
       const zeros = unset ? tallies.filter(([text]) => Number(text) === 0).map(([text]) => text) : null;
-      const bands = numberBands(inNumberOrder(tallies), zeros, (size, bandOf) => defer(size, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null), [...new Set([...(jump === null ? [] : [jump]), ...(after === null ? [] : [after]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b));
+      const bands = numberBands(inNumberOrder(tallies), zeros, (size, bandOf) => defer(size, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null), [...new Set([...(jump === null ? [] : [jump]), ...(after === null ? [] : [after]), ...(until === undefined ? [] : [until]), ...limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])])].sort((a, b) => a - b));
       build = () => ({ values: bands(), more: null });
     } else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
     else if (!many) {
@@ -1199,7 +1201,7 @@ function* rowsOfColumns(columns: readonly Column[], { traces, durations, starts,
       .flatMap((group) => group.names.map((name) => ({ name, count: entry.values.get(name)!.cases })));
     built.push(() => {
       const { values, more, period: datePeriod } = build();
-      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more, ...(lookalikes.length ? { lookalikes } : {}), ...(limits.length ? { limits } : {}), ...(jump === null ? {} : { jump }), ...(after === null ? {} : { jumpAfter: after }), ...(unset ? { unset: true as const } : {}),
+      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more, ...(lookalikes.length ? { lookalikes } : {}), ...(limits.length ? { limits } : {}), ...(jump === null ? {} : { jump }), ...(after === null ? {} : { jumpAfter: after }), ...(until === undefined ? {} : { jumpUntil: until }), ...(unset ? { unset: true as const } : {}),
         ...(list !== null && values.length ? { list: { separator: list, items: values.length + (more?.values ?? 0) } } : {}) };
     });
   }
@@ -3158,7 +3160,8 @@ function asOneFinding<T extends Compared & { label: string; value: string; cases
   const gap = (item: Compared) => item.median - item.othersMedian;
   for (const entry of breakdowns) {
     // Numbers have an order of their own (numbersInOrder), and a case may hold several items of a list.
-    if (entry.numeric || entry.list || entry.dates || !(entry.perCase || entry.level === "case")) continue;
+    // Round LM-C284: the codes of two kinds of fish in a customs tariff ("0302110000", "0303140000") have none: only one of them was told, the other among the "others".
+    if (entry.numeric && !writtenAsCodes(entry.key, entry.values.map(({ value }) => value.trim())) || entry.list || entry.dates || !(entry.perCase || entry.level === "case")) continue;
     for (const sign of [1, -1]) {
       const own = out.filter((item) => entry.values.includes(item.row) && !item.onStep && !item.also && !item.row.band && !item.row.picked && Math.sign(gap(item)) === sign).sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)));
       if (own.length < 2) continue;
@@ -3391,7 +3394,7 @@ const ITS_STEPS = 0.95;
  * the other columns: the value furthest apart on either side is named. Numbers that are codes (a plant, a department)
  * hardly fall in two such halves, and then each is named.
  */
-function numberEnds<T extends Compared & { value: string; row: AttributeValueRow }>(found: readonly T[]): (item: T) => boolean {
+function numberEnds<T extends Compared & { key: string; value: string; row: AttributeValueRow }>(found: readonly T[]): (item: T) => boolean {
   const gap = (item: T) => item.median - item.othersMedian;
   const groups = new Map<string, T[]>();
   for (const item of found) {
@@ -3400,7 +3403,7 @@ function numberEnds<T extends Compared & { value: string; row: AttributeValueRow
   }
   const left = new Set<T>();
   for (const items of groups.values()) {
-    if (items.length < 3 || items.some((item) => item.row.band || item.row.period || item.value.trim() === "" || !Number.isFinite(Number(item.value)))) continue;
+    if (items.length < 3 || writtenAsCodes(items[0].key, items.map(({ value }) => value.trim())) || items.some((item) => item.row.band || item.row.period || item.value.trim() === "" || !Number.isFinite(Number(item.value)))) continue;
     const [longer, shorter] = [items.filter((item) => gap(item) > 0), items.filter((item) => gap(item) < 0)];
     const low = (side: readonly T[]) => Math.min(...side.map((item) => Number(item.value))), high = (side: readonly T[]) => Math.max(...side.map((item) => Number(item.value)));
     if (!longer.length || !shorter.length || !(low(longer) > high(shorter) || low(shorter) > high(longer))) continue;
@@ -4524,7 +4527,8 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     if (sides && most >= WAY_BY_WAY * total && sides.others.length < OTHERS_WAY * others && passesBy(at, item, way)) return;
     if (!sides || most < 0.9 * total) { if (leftWayByWay(item, [...ways[at].values()], total)) kept.push(item); return; }
     if (sides.others.length === others && most === total) { kept.push({ ...item, neighbour: way }); return; }
-    if (sides.others.length < DURATION_CASES) { if (!comesFromElsewhere(item)) kept.push(item); return; }
+    // Round LM-C284: nor are declarations of fish quick to send, as they are sent once the health certificate is there, which no others need: a shorter wait on a way of its own says nothing (LM-C193).
+    if (sides.others.length < DURATION_CASES) { if (!comesFromElsewhere(item) && item.median > item.othersMedian) kept.push(item); return; }
     const all = new Float64Array(sides.part.length + sides.others.length), part = inOrder(sides.part.all());
     all.set(part); all.set(sides.others.all(), part.length); inOrder(all);
     const compared = apartInOrder(all, part) ? compareMedians(all, part, leastGap(traces)) : null;
