@@ -59,6 +59,63 @@ export async function requestOcelValueHistory(file: File, type: string, attribut
   return await ask(file, `?${new URLSearchParams({ object_type: type, attribute_key: attribute })}`, "OCEL_VALUE_HISTORY", signal) as unknown as OcelValueHistory;
 }
 
+export interface OcelValueGroup {
+  /** A value, or an object's id; numbers have limits instead (null: none on that side). */
+  name?: string; from?: number | null; below?: number | null;
+  objects: number;
+  /** By value (OcelValueReasons.values): how often it gave way to another one, and how long it usually lasted, in seconds. */
+  stays: ([times: number, typical_s: number] | null)[];
+  /** By pair of OcelValueReasons.turns: the share that goes on from the one value to the other. */
+  shares: (number | null)[];
+}
+/** A way to part the objects: by an attribute of theirs, by the object of another type they are with, or by its attribute. */
+export interface OcelValueDimension { type: string | null; attribute: string | null; different: number; groups: OcelValueGroup[] }
+export interface OcelValueFinding {
+  value: string;
+  /** With it the figures are the shares that go on to this value, without it seconds. */
+  next?: string;
+  dimension: number;
+  name?: string; from?: number;
+  count: number; others: number; typical: number; others_typical: number;
+}
+export interface OcelValueReasons {
+  values: { value: string; times: number; left: number; begins: [step: string, times: number][]; next: [value: string | null, times: number][] }[];
+  /** What is told to come more often after a value. */
+  turns: [value: string, next: string][];
+  dimensions: OcelValueDimension[];
+  findings: OcelValueFinding[];
+}
+
+/** What the values begin with and give way to, and whose last longer or go another way. */
+export async function requestOcelValueReasons(file: File, type: string, attribute: string, signal?: AbortSignal): Promise<OcelValueReasons> {
+  return await ask(file, `?${new URLSearchParams({ object_type: type, attribute_key: attribute, reasons: "true" })}`, "OCEL_VALUE_REASONS", signal) as unknown as OcelValueReasons;
+}
+
+const figure = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 6 });
+/** "customer's contract", "workshop", "brand". */
+export const dimensionName = ({ type, attribute }: Pick<OcelValueDimension, "type" | "attribute">): string => type === null ? attribute ?? "" : attribute === null ? type : `${type}’s ${attribute}`;
+export function groupName({ name, from, below }: Pick<OcelValueGroup, "name" | "from" | "below">): string {
+  if (name !== undefined) return name || "(empty)";
+  if (typeof from !== "number") return `under ${figure(below ?? 0)}`;
+  return typeof below === "number" ? `${figure(from)} to under ${figure(below)}` : `${figure(from)} or more`;
+}
+/** "where the brand is Norda", "with workshop Essen". */
+export const whereGroup = (dimension: Pick<OcelValueDimension, "type" | "attribute">, group: Pick<OcelValueGroup, "name" | "from" | "below">): string =>
+  dimension.attribute === null ? `with ${dimension.type} ${groupName(group)}` : `where the ${dimensionName(dimension)} is ${groupName(group)}`;
+export const percent = (share: number) => share > 0 && share < 0.01 ? "under 1%" : `${Math.round(share * 100)}%`;
+/** What a difference is, in words; `lasts` writes a number of seconds. */
+export function findingText(finding: OcelValueFinding, dimensions: readonly OcelValueDimension[], lasts: (seconds: number) => string): string {
+  const where = whereGroup(dimensions[finding.dimension], finding);
+  return finding.next === undefined
+    ? `“${finding.value}” usually lasts ${lasts(finding.typical)} ${where}, otherwise ${lasts(finding.others_typical)}.`
+    : `After “${finding.value}” comes “${finding.next}” in ${percent(finding.typical)} ${where}, otherwise in ${percent(finding.others_typical)}.`;
+}
+/** The most frequent ones, as "Repair 92%, Test 8%"; one that nearly always comes stands without a share. */
+export function mostly(counts: readonly (readonly [string | null, number])[], of: number, none = "no value"): string {
+  const told = counts.filter(([, times]) => times >= of * 0.05 || times === counts[0][1]);
+  return told.map(([name, times]) => `${name ?? none}${times >= of * 0.95 ? "" : ` ${percent(times / of)}`}`).join(", ");
+}
+
 /** The objects of a type that end with a value, their events and the other objects in these, as a log to open. */
 export async function ocelLogOfValue(file: File, type: string, attribute: string, value: string, signal?: AbortSignal): Promise<File> {
   const form = new FormData();
@@ -163,5 +220,5 @@ const listed = (names: readonly string[]) => names.length > 1 ? `${names.slice(0
 /** From when to when an object counts. */
 export function countedFrom({ object_type, ended_by, objects, in_progress }: OcelValueHistory): string {
   if (!ended_by.length || in_progress === objects) return `Each ${object_type} counts from its first event on.`;
-  return `A ${object_type} counts from its first event until its last “${listed(ended_by.slice(0, 3))}”${ended_by.length > 3 ? " or a rarer last step" : ""}.`;
+  return `A ${object_type} counts from its first event until its last ${listed(ended_by.slice(0, 3).map((step) => `“${step}”`))}${ended_by.length > 3 ? " or a rarer last step" : ""}.`;
 }

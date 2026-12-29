@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–PS (2026-11-05 to 2026-12-29, cloud container)
+## Review-fix loop, rounds T–PZ (2026-11-05 to 2026-12-29, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,41 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round PZ, the hundred-fiftieth usability round: why some objects stay longer at a status than others, and big object-centric XML files are read in less time
+(big logs/speed/memory line, on LM-C292). C++ and frontend.
+
+PY's chart shows how many objects are at each status and for how long, but not why. A made log of a repair service (40,000 repairs, 300,480 events, nine statuses) has causes planted in it: the parts of one brand take longer to come, one workshop and heavy machines take longer in repair, and what one of 60 technicians repaired comes back more often. None of it could be found in the app. The same log without the causes, and PX's log of 80,000 parcels, are there to see that nothing is made up.
+
+| 16 GB, 4 cores | before | now |
+|---|---|---|
+| What makes a difference to a status, repair log (request, 300,480 events) | not there | 0.7 s |
+| the same for the parcel log (340,815 events) | not there | 1.0 s |
+| Object-centric XML of the parcel log (179 MB): its answer | 2.4 to 2.5 s | 1.9 to 2.1 s |
+| reading the file alone | 1.6 to 2.1 s | 1.0 to 1.2 s |
+
+What changed:
+- **"What makes a difference"** stands under the chart of "Values that change" (`ocel_value_reasons.cpp`, `reasons=true` of `/api/ocel/object-values`), in sentences: "“waiting for part” usually lasts 5.6 days where the brand is Norda, otherwise 1.4 days", "After “testing” comes “in repair” in 44% with technician T07, otherwise in 6%". Looked at are the objects' own attributes, the objects of other types they are with (types of 2 to 1,000 objects), and those objects' attributes. Numbers with more than 12 values are parted into tenths and told as "420 or more".
+- **A table compares every value by any of these**, also where nothing stands out. The cells a sentence speaks of are marked, their rows come first, and a row begins where a sentence's limit does.
+- **The table of values says which step a value begins with and what comes after it**, with shares where there are several ways on. "When the log ends" and "Finished with it" are one column, so that "Open these" fits beside them.
+- **When something is told:** at least 20 times on each side, at 15 or more different moments, half as long again (or half as often again and 4 points more), and 4.5 standard errors apart. Objects that come to a value at the same moment count as one: 180 parcels of one lorry are one observation. Up to three causes for each value; the second is looked for among what the first does not cover, so a workshop's country is not told beside the workshop.
+- **OCEL 2.0 XML is read without a tree of its elements** where a part of the file is written plainly (`PlainRows` in ocel_xml.cpp). A part with anything unusual goes the old way, with the same answer and the same words when it is refused.
+
+Checked: the reasons of 230 random object-centric logs agree with a model written apart in Python (`vrfuzz.py`; not its shares), and 60 value histories with PY's. 2,300 random XML files, a good part of them faulty, are read or refused with the same words before and now (`xfz.cpp`). All planted causes but one are told; that one, a contract with 1.3 times the wait, is under the limit. Nothing is told of the two logs without causes. The new C++ tests and 300 of the random XML files run clean under the address and undefined-behaviour sanitizers, the tests and 150 files under the thread sanitizer, and the changed files compile with clang. The fixture replay is 2,673 unchanged. The 383 of 974 backend tests the change can reach pass, the others were not built. vitest on LM-C291: 16,049 of 16,049; tsc is clean on LM-C292.
+
+Lessons:
+- Of two groups that say the same (one workshop, or the country of all others), the smaller one is meant. The variance of both sides has to go into the test, or the large one wins.
+- `start.sh` of the harness ended old servers with `ss`, which is not there in every container: a new build was looked at with the old server. It uses `pgrep` now. Look at the start time of the process when a change does not show.
+
+Ideas for QA, biggest first:
+- "Open these" for the objects a sentence speaks of. Objects that never leave a value are not in the table's times yet, only in "When the log ends".
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; what an XML request does beside the reading takes 1 s.
+- Splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+- An object-centric SQLite export is larger than its source because it writes the attribute tables in addition; that is meant so.
 
 Round PY, the hundred-forty-ninth usability round: how many objects have which status over time, a filter by such a value, and big XES logs no longer hold the page
 (big logs/speed/memory line, on LM-C290). C++ and frontend.

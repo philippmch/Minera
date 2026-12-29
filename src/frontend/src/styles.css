@@ -3400,6 +3400,12 @@ a.btn-ghost { text-decoration: none; }
 .ocel-value-pick { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .ocel-value-pick.on { font-weight: 600; text-decoration-thickness: 2px; }
 .ocel-value-table .btn-ghost { padding: 3px 9px; font-size: 12px; }
+.ocel-value-differences { margin-top: 18px; }
+.ocel-value-differences ul { margin: 0 0 14px; padding-left: 18px; }
+.ocel-value-differences li { margin: 4px 0; }
+.ocel-value-differences .ocel-value-pick { font-size: 13px; color: var(--muted); }
+.ocel-value-by { display: block; margin-bottom: 8px; }
+.ocel-value-table td.ocel-value-told { font-weight: 700; text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 4px; }
 @media (max-width: 600px) { .ocel-value-history { margin-inline: 12px; } }
 .compare-part { margin: 0 0 12px; }
 .compare-controls .compare-part, .compare-short .compare-part { font-size: 12px; padding: 6px 12px; }

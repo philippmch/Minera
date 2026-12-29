@@ -28,6 +28,11 @@ struct OcelValueHistoryOptions {
 // most objects have no other step after. Throws std::invalid_argument for a type or attribute the log does not have.
 [[nodiscard]] std::string ocel_value_history_json(const Ocel& log, const OcelValueHistoryOptions& options);
 
+// Round PZ: why some objects stay longer at a value than others, and what follows it. For each value what it begins with
+// and gives way to; for each thing the objects can be parted by (their attributes, the objects of other types they are
+// with, those objects' attributes) how long each part usually stays; and the differences that are beyond chance.
+[[nodiscard]] std::string ocel_value_reasons_json(const Ocel& log, const OcelValueHistoryOptions& options);
+
 enum class OcelValueMoment { kEver, kFirst, kLast };
 
 struct OcelObjectValueFilter {

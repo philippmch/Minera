@@ -13,6 +13,7 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <deque>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -27,6 +28,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace minera {
 namespace {
@@ -1229,6 +1231,274 @@ void each_element(std::string_view xml, const Take& take) {
   if (!stack.empty()) throw NotReadInParts("end");
 }
 
+// Round PZ: the elements of a part as they stand in its text, without a tree of strings for each. Whatever is not as
+// Minera, pm4py and the other tools write it (a comment, a prefix, a value of another shape, any error) is NotPlain, and
+// the part is read as a tree, which also words what is wrong.
+struct NotPlain {};
+
+class ElementViews {
+ public:
+  struct Attribute { std::string_view name, value; };
+  struct Element {
+    std::string_view name, text;
+    std::uint32_t attribute = 0, attributes = 0;
+    std::uint32_t child = 0, next = 0;  // 0: none, as the element itself comes first
+  };
+
+  explicit ElementViews(std::string_view xml) : xml_(xml) {}
+
+  // Reads the next element with all in it; false at the end.
+  bool read() {
+    elements_.clear();
+    attributes_.clear();
+    decoded_.clear();
+    open_.clear();
+    while (true) {
+      const auto tag = xml_.find('<', at_);
+      if (tag == std::string_view::npos) {
+        if (!open_.empty()) throw NotPlain{};
+        return false;
+      }
+      if (tag != at_ && !open_.empty()) add_text(xml_.substr(at_, tag - at_));
+      at_ = tag + 1;
+      if (at_ < xml_.size() && xml_[at_] == '/') {
+        ++at_;
+        if (open_.empty() || name() != elements_[open_.back().at].name) throw NotPlain{};
+        skip_space();
+        if (at_ >= xml_.size() || xml_[at_] != '>') throw NotPlain{};
+        ++at_;
+        open_.pop_back();
+      } else {
+        start_tag();
+      }
+      if (open_.empty()) return true;
+    }
+  }
+
+  const Element& root() const { return elements_.front(); }
+  const std::string_view* attribute(const Element& of, std::string_view key) const {
+    for (auto i = of.attribute; i < of.attribute + of.attributes; ++i)
+      if (attributes_[i].name == key) return &attributes_[i].value;
+    return nullptr;
+  }
+  std::string_view attribute_or(const Element& of, std::string_view key, std::string_view other = {}) const {
+    const auto* value = attribute(of, key);
+    return value != nullptr ? *value : other;
+  }
+  const Element* child(const Element& of, std::string_view name) const {
+    for (auto at = of.child; at != 0; at = elements_[at].next)
+      if (elements_[at].name == name) return &elements_[at];
+    return nullptr;
+  }
+  template <class Take>
+  void each(const Element& of, std::string_view name, const Take& take) const {
+    for (auto at = of.child; at != 0; at = elements_[at].next)
+      if (elements_[at].name == name) take(elements_[at]);
+  }
+
+ private:
+  struct Open { std::uint32_t at, last = 0; };
+
+  std::string_view name() {
+    const auto start = at_;
+    while (at_ < xml_.size() && !space(xml_[at_]) && xml_[at_] != '=' && xml_[at_] != '>' && xml_[at_] != '/' && xml_[at_] != ':') ++at_;
+    // A comment, a prefix.
+    if (at_ == start || at_ >= xml_.size() || xml_[at_] == ':' || xml_[start] == '!' || xml_[start] == '?') throw NotPlain{};
+    return xml_.substr(start, at_ - start);
+  }
+  void skip_space() {
+    while (at_ < xml_.size() && space(xml_[at_])) ++at_;
+  }
+  static bool space(char letter) { return letter == ' ' || (letter >= '\t' && letter <= '\r'); }
+  std::string_view decoded(std::string_view text) {
+    if (text.find('&') == std::string_view::npos) return text;
+    return decoded_.emplace_back(detail::decode_entities(text));
+  }
+  void add_text(std::string_view run) {
+    auto& element = elements_[open_.back().at];
+    if (element.text.empty()) {
+      element.text = decoded(run);
+    } else if (element.name == "attribute") {
+      // A value in pieces, with an element between them.
+      throw NotPlain{};
+    }
+  }
+  void start_tag() {
+    const auto called = name();
+    const auto at = static_cast<std::uint32_t>(elements_.size());
+    elements_.push_back({called, {}, static_cast<std::uint32_t>(attributes_.size()), 0, 0, 0});
+    if (!open_.empty()) {
+      auto& [parent, last] = open_.back();
+      (last == 0 ? elements_[parent].child : elements_[last].next) = at;
+      last = at;
+    }
+    while (true) {
+      skip_space();
+      if (at_ >= xml_.size()) throw NotPlain{};
+      if (xml_[at_] == '>') {
+        ++at_;
+        open_.push_back({at});
+        break;
+      }
+      if (xml_[at_] == '/') {
+        if (xml_.substr(at_, 2) != "/>") throw NotPlain{};
+        at_ += 2;
+        break;
+      }
+      const auto key = name();
+      skip_space();
+      if (at_ >= xml_.size() || xml_[at_] != '=') throw NotPlain{};
+      ++at_;
+      skip_space();
+      if (at_ >= xml_.size() || (xml_[at_] != '"' && xml_[at_] != '\'')) throw NotPlain{};
+      const auto end = xml_.find(xml_[at_], at_ + 1);
+      if (end == std::string_view::npos) throw NotPlain{};
+      attributes_.push_back({key, decoded(xml_.substr(at_ + 1, end - at_ - 1))});
+      at_ = end + 1;
+    }
+    elements_[at].attributes = static_cast<std::uint32_t>(attributes_.size()) - elements_[at].attribute;
+  }
+
+  std::string_view xml_;
+  std::size_t at_ = 0;
+  std::vector<Element> elements_;
+  std::vector<Attribute> attributes_;
+  std::vector<Open> open_;
+  std::deque<std::string> decoded_;  // the views of texts with "&amp;" and the like
+};
+
+// read_standard_object and read_standard_event for elements as they stand in the text.
+class PlainRows {
+ public:
+  PlainRows(std::string_view xml, const StandardTables& tables, StandardRows& rows)
+      : views_(xml), tables_(tables), rows_(rows) {}
+
+  void objects() {
+    auto& log = rows_.log;
+    while (views_.read()) {
+      const auto& on = views_.root();
+      if (on.name != "object") continue;
+      const std::string id(views_.attribute_or(on, "id")), type(views_.attribute_or(on, "type"));
+      const auto* attributes = views_.child(on, "attributes");
+      if (attributes == nullptr) throw NotPlain{};
+      keys_.clear();
+      entries_.clear();
+      views_.each(*attributes, "attribute", [&](const ElementViews::Element& element) {
+        const auto* named = views_.attribute(element, "name");
+        const auto* when = views_.attribute(element, "time");
+        if (named == nullptr || when == nullptr) throw NotPlain{};
+        auto value = value_of(element, declared(object_kinds_, tables_.object_types, tables_.object_untyped,
+                                                rows_.object_dates, rows_.object_texts, type, *named));
+        if (*when != "0" && !when->starts_with("1970-01-01T00:00:00")) check_time(*when);
+        auto key = static_cast<std::uint32_t>(std::find(keys_.begin(), keys_.end(), *named) - keys_.begin());
+        if (key == keys_.size()) keys_.push_back(*named);
+        entries_.push_back({key, std::move(value), *when});
+      });
+      // By name, in the order the names come in; the first value of each is the object's own.
+      if (entries_.size() != keys_.size())
+        std::stable_sort(entries_.begin(), entries_.end(), [](const Entry& a, const Entry& b) { return a.key < b.key; });
+      OcelObject object{id, type, {}};
+      object.attributes.reserve(keys_.size());
+      for (std::size_t i = 0; i < entries_.size(); ++i) {
+        auto& [key, value, when] = entries_[i];
+        if (i == 0 || entries_[i - 1].key != key) object.attributes.push_back({std::string(keys_[key]), std::move(value)});
+        else log.object_changes.push_back({id, type, std::string(when), std::string(keys_[key]), std::move(value)});
+      }
+      log.objects.push_back(std::move(object));
+      if (type != last_type_ || log.objects.size() == 1) log.object_type_attributes.try_emplace(last_type_ = type);
+      for (const std::string_view links : {"relationships", "objects"})
+        views_.each(on, links, [&](const ElementViews::Element& list) {
+          views_.each(list, "relationship", [&](const ElementViews::Element& link) {
+            log.o2o.push_back({id, std::string(views_.attribute_or(link, "object-id", views_.attribute_or(link, "objectId"))),
+                               std::string(views_.attribute_or(link, "qualifier"))});
+          });
+        });
+    }
+  }
+
+  // `known`: the objects read before.
+  void events(const ocel_ids::PlaceTable& known) {
+    auto& log = rows_.log;
+    while (views_.read()) {
+      const auto& en = views_.root();
+      if (en.name != "event") continue;
+      const auto* when = views_.attribute(en, "time") ? views_.attribute(en, "time") : views_.attribute(en, "timestamp");
+      if (when == nullptr) throw NotPlain{};
+      check_time(*when);
+      OcelEvent event{std::string(views_.attribute_or(en, "id")),
+                      std::string(views_.attribute_or(en, "type", views_.attribute_or(en, "activity"))), std::string(*when), {}};
+      if (const auto* attributes = views_.child(en, "attributes"))
+        views_.each(*attributes, "attribute", [&](const ElementViews::Element& element) {
+          const auto* named = views_.attribute(element, "name");
+          if (named == nullptr) throw NotPlain{};
+          auto value = value_of(element, declared(event_kinds_, tables_.event_types, tables_.event_untyped,
+                                                  rows_.event_dates, rows_.event_texts, event.activity, *named));
+          event.attributes.push_back({std::string(*named), std::move(value)});
+        });
+      if (event.activity != last_type_ || log.events.empty()) log.event_type_attributes.try_emplace(last_type_ = event.activity);
+      views_.each(en, "objects", [&](const ElementViews::Element& list) {
+        views_.each(list, "relationship", [&](const ElementViews::Element& link) {
+          const auto object = views_.attribute_or(link, "object-id", views_.attribute_or(link, "objectId"));
+          if (known.contains(object))
+            log.relations.push_back({event.id, std::string(object), std::string(views_.attribute_or(link, "qualifier"))});
+        });
+      });
+      log.events.push_back(std::move(event));
+    }
+  }
+
+ private:
+  enum class Kind { kText, kDate, kFloat };
+  struct Declared { std::string type, key; Kind kind; };
+  struct Entry { std::uint32_t key; OcelValue value; std::string_view when; };
+
+  // How the values of an attribute are read (standard_xml_value), found out once.
+  Kind declared(std::vector<Declared>& kinds, const StandardXmlAttributeTypes& table, const StandardXmlUntypedNames& untyped,
+                StandardXmlUntypedNames& dates, StandardXmlUntypedNames& texts, const std::string& type, std::string_view key) {
+    for (const auto& known : kinds)
+      if (known.key == key && known.type == type) return known.kind;
+    const std::string named(key);
+    if (has_name(untyped, type, named)) throw NotPlain{};
+    const auto* as = declared_as(table, type, named);
+    StandardRows::note(dates, texts, type, named, as);
+    const auto kind = as == nullptr                              ? Kind::kText
+                      : as->find("date") != std::string::npos  ? Kind::kDate
+                      : as->find("float") != std::string::npos ? Kind::kFloat
+                                                               : Kind::kText;
+    kinds.push_back({type, named, kind});
+    return kind;
+  }
+  OcelValue value_of(const ElementViews::Element& element, Kind kind) {
+    if (views_.attribute(element, "type") != nullptr || views_.attribute(element, "value") != nullptr || element.child != 0)
+      throw NotPlain{};
+    const auto text = element.text;
+    if (kind == Kind::kFloat) {
+      const auto number = detail::parse_python_float_text(std::string(text));
+      if (!number) throw NotPlain{};
+      return *number;
+    }
+    if (kind == Kind::kDate) {
+      if (text.empty()) throw NotPlain{};
+      check_time(text);
+    }
+    return text.empty() ? std::string("None") : std::string(text);
+  }
+  // Many changes and events have the time of the one before.
+  void check_time(std::string_view text) {
+    if (text == checked_ && !checked_.empty()) return;
+    check_ocel2_xml_date_text(text);
+    checked_.assign(text);
+  }
+
+  ElementViews views_;
+  const StandardTables& tables_;
+  StandardRows& rows_;
+  std::vector<Declared> object_kinds_, event_kinds_;
+  std::vector<std::string_view> keys_;
+  std::vector<Entry> entries_;
+  std::string checked_, last_type_;
+};
+
 // Reads the objects or events in `xml`, what a section holds, into `rows`.
 void read_section_in_parts(std::string_view xml, bool events, const StandardTables& tables, StandardRows& rows,
                            bool reject_lists) {
@@ -1248,7 +1518,17 @@ void read_section_in_parts(std::string_view xml, bool events, const StandardTabl
   starts.push_back(xml.size());
   std::vector<StandardRows> parts(starts.size() - 1);
   detail::in_parallel_tasks(parts.size(), xml.size(), kLargeXmlPart, [&](std::size_t i) {
-    each_element(xml.substr(starts[i], starts[i + 1] - starts[i]), [&](const Node& element) {
+    const auto text = xml.substr(starts[i], starts[i + 1] - starts[i]);
+    try {
+      PlainRows plain(text, tables, parts[i]);
+      if (events) plain.events(known);
+      else plain.objects();
+      return;
+    } catch (const NotPlain&) {
+    } catch (const std::invalid_argument&) {
+    }
+    parts[i] = {};
+    each_element(text, [&](const Node& element) {
       const auto name = local(element.name);
       if (events && name == "event") read_standard_event(element, tables, read, parts[i], reject_lists);
       if (!events && name == "object") read_standard_object(element, tables, parts[i], reject_lists);

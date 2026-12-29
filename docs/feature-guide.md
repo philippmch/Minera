@@ -1598,6 +1598,12 @@ analysis variants:
   object presets and related-object context. Set attribute names with JSON lists,
   including literal comma/Unicode names, and choose column limits, name style,
   object type, interaction source or neighbor graph where applicable.
+- **Values that change**, in the overview: click an attribute such as a status to
+  see how many objects have each value over time, how long they stay at it, what
+  comes then, and how many are at it when the log ends; **Open these** opens them
+  as a log. **What makes a difference** says whose objects stay longer at a value
+  or go on elsewhere, by their own attributes, the objects they are with, or
+  these objects' attributes, and a table compares every value by any of them.
 - **Object-centric statistics** for activities by type, object counts per event,
   activity associations, associations by type and edge associations/performance.
   Association filters select lifecycle starts/ends. Edge performance can measure

@@ -8739,7 +8739,7 @@ void handle_ocel_object_values(const httplib::Request& request, httplib::Respons
   try {
     for (const auto& [key, value] : request.params) {
       (void)value;
-      if (key != "object_type" && key != "attribute_key")
+      if (key != "object_type" && key != "attribute_key" && key != "reasons")
         throw std::invalid_argument("unknown OCEL object values parameter: " + key);
     }
     minera::OcelValueHistoryOptions options;
@@ -8747,10 +8747,13 @@ void handle_ocel_object_values(const httplib::Request& request, httplib::Respons
     options.attribute = request.get_param_value("attribute_key");
     if (options.object_type.empty() != options.attribute.empty())
       throw std::invalid_argument("object_type and attribute_key go together");
+    const bool reasons = ocel_query_bool(request, "reasons", false);
+    if (reasons && options.attribute.empty()) throw std::invalid_argument("reasons need an object_type and an attribute_key");
     const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto kept_log = read_ocel_json(body);
     response.set_content(options.attribute.empty() ? minera::ocel_object_attributes_json(*kept_log)
+                         : reasons                 ? minera::ocel_value_reasons_json(*kept_log, options)
                                                    : minera::ocel_value_history_json(*kept_log, options),
                          "application/json");
   } catch (const std::exception& error) {

@@ -122,6 +122,9 @@ int main(int argc, char** argv) {
     says("the attributes", values, 200, R"("attributes":[{"attribute":"status","numbers":false,"different":2,"changes":1}])");
     says("one of them over time", one, 200, R"("choices":[["new",1,1,0],["sent",1,0,1]])");
     says("a type without an attribute", values + "?object_type=parcel", 400, "go together");
+    says("what they begin with and give way to", one + "&reasons=true", 200,
+         R"({"value":"new","times":1,"left":1,"begins":[["sort",1]],"next":[["sent",1]]})");
+    says("reasons for no attribute", values + "?reasons=true", 400, "reasons need an object_type");
     says("a parameter it does not know", one + "&most=3", 400, "unknown OCEL object values parameter: most");
     says("an attribute the type does not have", values + "?object_type=parcel&attribute_key=weight", 400, "have no attribute weight");
     const std::string filter = "/api/ocel/filter?variant=object_values&object_type=parcel&attribute_key=status";
