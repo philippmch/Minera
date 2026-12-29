@@ -480,8 +480,20 @@ const OF_PROCESS: ReadonlySet<ReportSectionId> = new Set(["map", "variants", "du
 /** Round LM-C274: what comes of a kind of cases, but for what only says that they are held up. */
 const outcomesOf = (f: ReportFindings) => withoutHeldOutcomes(f.outcomes ?? [], f.heldUp ?? []);
 const heldUpOf = (f: ReportFindings) => heldUpBeside(f.heldUp ?? [], f.standstills ?? []);
-function summaryItems(f: ReportFindings): SummaryItem[] {
-  const { data, duration } = f, items: SummaryItem[] = [];
+/**
+ * Round LM-C296: that Finance hold the welcome meeting before the access is there, and that since May the goals are agreed before the training is done, is
+ * that the access and the training come late there and since then: told of the late step itself, which says why.
+ */
+function withoutLateOrders(f: ReportFindings): ReportFindings {
+  const late = toldPlans(f.onPlan);
+  if (!late.length) return f;
+  const oneOf = (item: OnPlan, ...steps: number[]) => steps.includes(item.step), order = f.changes?.order?.filter(({ deed, since }) => deed.kind !== "order" || !late.some((item) => oneOf(item, deed.step, deed.then) && item.since?.name.short === since.short));
+  const label = ({ often }: OnPlan) => often && `${often.label} “${often.value}”`;
+  return { ...f, ...(f.changes ? { changes: { ...f.changes, order } } : {}), ...(f.outcomes ? { outcomes: f.outcomes.filter((item) => item.before === undefined || !late.some((plan) => oneOf(plan, item.step, item.before!) && label(plan) === item.label)) } : {}) };
+}
+
+function summaryItems(found: ReportFindings): SummaryItem[] {
+  const f = withoutLateOrders(found), { data, duration } = f, items: SummaryItem[] = [];
   const tell = (at: ToldAt | null, ...lines: ReportText[][]) => { for (const text of lines) items.push({ at, text }); };
   // Round LM-C253: and which cases the line told last is about, so that they can be kept where it is read.
   const total = data.trace_count, of = (cases: FoundCases | undefined) => { if (cases) items[items.length - 1].cases = cases; };
@@ -780,7 +792,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     "Cases with ", { b: item.label }, ` typically wait ${duration(item.median)} ${waitFor(item, activityNames)}, the others ${duration(item.othersMedian)}.${reason ? "" : item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`, ...(reason ? [" ", { b: reason.days.by!.name }, ` does it there, ${ownDaysWords(reason.days)} only.`] : []),
   ]); of(casesWithValue(item, total, stepAt(item.onStep ? item.step : null))); }
   // Round PF: the patients of one ward of five wait 20 hours to go home, the others 7: a fiftieth of all the time, told where there is room.
-  const slightWait = held || alsoHeld ? undefined : longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => !told(item) && item.label !== value?.label && item.median >= SLIGHT_LONGER * item.othersMedian) }, ROOM_LOST, ROOM_LOST);
+  // Round LM-C296: and beside one other: that one crew's systems wait 12 days to be switched on, the others' 3, was silent for a network operator that takes its time.
+  const slightWait = held && alsoHeld || thirdHeld ? undefined : longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => !told(item) && ![held, alsoHeld].some((other) => other && (other.key === item.key || other.step === item.step && other.direction === item.direction || sameWaitOf(item, other))) && item.label !== value?.label && item.median >= SLIGHT_LONGER * item.othersMedian) }, ROOM_LOST, ROOM_LOST);
   // Round OY: one of 44 stations is on the scene after 8 minutes, the others after 3: too little of all the time for the lines above, and what a big log is opened for.
   const oneOfMany = longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => !told(item) && item.median >= ONE_WAITS * item.othersMedian && item.cases >= Math.max(MANY_CASES, ONE_OF_MANY[0] * data.trace_count) && item.cases <= ONE_OF_MANY[1] * data.trace_count) }, 0, 0);
   if (oneOfMany && ![held, alsoHeld, thirdHeld].includes(oneOfMany) && oneOfMany.label !== value?.label && !newlyLonger(oneOfMany.label)) { tell({ view: "log", kind: oneOfMany.median >= FAR_WAIT * oneOfMany.othersMedian ? "longer" : "here" }, [

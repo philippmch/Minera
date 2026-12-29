@@ -12,7 +12,8 @@ import { lastingSlices } from "./lasting";
 import { countTarget, MET, MISSED, RUNNING, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
 import { AN_END, type CaseSides, type GroupName, type Pair } from "./compare";
 import { beforeClosing, closingStep } from "./closing-step";
-import { cameWithAStep } from "./given-late";
+import { saysDoneYet } from "./case-columns";
+import { cameLater, cameWithAStep } from "./given-late";
 import { clockDay, clockOffset, clockText, UTC_CLOCK, type LogClock } from "./log-clock";
 import { joinedGroup } from "./joined-parts";
 import { cellAt, leanLog } from "./lean-cases";
@@ -656,12 +657,12 @@ function saidParts(grouping: Grouping | null, { level, perCase }: AttributeBreak
 const MOST_NUMBERED = 100;
 /** Round LM-C286: without the cases that have no value yet, where one comes with a step on the way: of the loans "without Courier" ever more are only not shipped yet. */
 const withoutToCome = (traces: readonly Trace[], grouping: Grouping | null, entry: AttributeBreakdown): Grouping | null =>
-  grouping?.groups.some(({ id }) => id === NO_VALUE_GROUP) && cameWithAStep(traces, entry) ? { ...grouping, toCome: true, groups: grouping.groups.filter(({ id }) => id !== NO_VALUE_GROUP) } : grouping;
+  grouping?.groups.some(({ id }) => id === NO_VALUE_GROUP) && (cameWithAStep(traces, entry) || cameLater(traces, entry)) ? { ...grouping, toCome: true, groups: grouping.groups.filter(({ id }) => id !== NO_VALUE_GROUP) } : grouping;
 /** Round LM-C102: the parts of a log a change may be in: the cases with a column's value, through a step, or a person's. */
 export function* partGroupingSlices(traces: readonly Trace[], cases: FlatCases, breakdowns: readonly AttributeBreakdown[]): Slices<Grouping[]> {
   const found: (Grouping | null)[] = [];
   // A date's values are periods themselves, and so are those of an intake or a fiscal year.
-  for (const entry of comparedColumns(breakdowns)) if (!namesPeriods(entry) && entry.key !== OWNER_KEY && !(entry.numeric && entry.distinct > MOST_NUMBERED && numberOfOne(entry.key))) { found.push(withoutToCome(traces, saidParts(columnGrouping(traces, entry), entry), entry)); yield; }
+  for (const entry of comparedColumns(breakdowns)) if (!namesPeriods(entry) && entry.key !== OWNER_KEY && !(entry.level === "event" && !entry.perCase && saysDoneYet(entry.key, entry.values.map(({ value }) => value))) && !(entry.numeric && entry.distinct > MOST_NUMBERED && numberOfOne(entry.key))) { found.push(withoutToCome(traces, saidParts(columnGrouping(traces, entry), entry), entry)); yield; }
   const steps = stepGrouping(cases);
   // The groups by a step repeated come after these: placesOf goes on naming the right ones.
   if (steps) found.push({ ...steps, groups: steps.groups.filter((group) => group.id.startsWith("through:")) });

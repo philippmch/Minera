@@ -344,7 +344,7 @@ const PLANNED_HINT = /[a-z][ _-](?:senast|senest)$|maaraaika|maarapaiva|viimeist
 // Round LM-C71: a warehouse's "TRAN_TYPE" and "TRAN_DESC", a conversation's "part_type".
 // Round LM-C134: "Vorgangscode", "Bewegungsschlüssel": an office's or a laboratory's steps in numbers.
 // Round LM-C238: "Buchungsart" of a time clock ("Kommen", "Pause Beginn"), "Buchungstext" of a bank ("KARTENZAHLUNG").
-const EVENT_KIND = /buchungs(?:art|typ|text)$|(^|[^a-z])(?:milestone|op|operation|stage|phase|step)[ _-]?(?:code|cd|desc|descr|description|name|nm|txt)$|(?:vorgangs?|schritt|ereignis|aktivitats|aktions|bewegungs|prozess|arbeitsgang|meldungs|tatigkeits)[ _-]?(?:code|schlussel|kz)$|(^|[^a-z])(history|event|action|activity|segment|part|tran|trans|transaction|txn|movement|encounter)[ _-]?(type|kind|name|code|desc|description)$|^work[ _-]?type$/;
+const EVENT_KIND = /buchungs(?:art|typ|text)$|(^|[^a-z])(?:milestone|op|operation|stage|phase|step)[ _-]?(?:code|cd|desc|descr|description|name|nm|txt)$|(?:vorgangs?|schritt|ereignis|aktivitats|aktions|bewegungs|prozess|arbeitsgang|meldungs|tatigkeits)[ _-]?(?:code|schlussel|kz)$|(^|[^a-z])(history|event|action|activity|segment|part|tran|trans|transaction|txn|movement|encounter|outcome|intake|disposition)[ _-]?(type|kind|name|code|desc|description)$|^work[ _-]?type$/;
 /** A number that says of which kind a row is ("PostHistoryTypeId", "status_id"). */
 const KIND_CODE = /(^|[^a-z])milestone[ _-]?(?:code|cd)$|(?:vorgangs?|schritt|status|ereignis|aktivitats|aktions|bewegungs|prozess|arbeitsgang|meldungs|tatigkeits)[ _-]?(?:code|schlussel|kz)$|(^|[^a-z])(type|kind|status|state|stage|step|event|action|activity|operation)([ _-]?(id|code|no|nr))?$/;
 /** A column of what a value became ("List After" beside "List Before", "New status" beside "Old status"). */
@@ -883,7 +883,10 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Round OU: whatever its name ends with ("SERVICER_NAME" beside the "CURRENT_LOAN_DELINQUENCY_STATUS" 0, 1, 2 of a loan's months).
     // Round LM-C148: and beside any text whose name says nothing of a step ("Plant" beside the "Status" 100, 200, 300 of an order).
     const kindWithin = (best: ColumnProfile | undefined) => best && (perCase.has(best) ? score(best) < 2 || !surelyStep(best.name) : score(best) <= 1 && !stepNamed(best.name)) ? notDates().find(column => column.numbers > column.filled * 0.5 && column.filled >= rows.length * 0.9 && column.distinct > 1 && column.distinct <= Math.min(40, column.filled * 0.3) && !URGENCY.test(folded(column.name).trim()) && (KIND_OF_CASE.test(folded(column.name).trim()) || hinted(column.name, KIND_CODE)) && !hinted(column.name, AMOUNT_NAME) && !caseLevelDate(rows, caseIndex, column.index)) : undefined;
-    const perCase = new Set(caseIndex < 0 ? [] : labels.filter(column => caseLevelDate(rows, caseIndex, column.index)));
+    // Round LM-C296: where a case hardly ever comes back (a shelter's outcomes, one an animal but for the few brought back), that these few
+    // have one and the same "Outcome Type" says nothing: "Sex upon Outcome" was taken for the step.
+    const ids = caseIndex < 0 ? [] : rows.map(row => row[caseIndex] ?? ""), seldom = ids.length - new Set(ids).size < ids.length * 0.1;
+    const perCase = new Set(caseIndex < 0 ? [] : labels.filter(column => !(seldom && hinted(column.name, EVENT_KIND)) && caseLevelDate(rows, caseIndex, column.index)));
     const ordered = [...labels].sort((a, b) => Number(perCase.has(a)) - Number(perCase.has(b)) || score(b) - score(a) || begins(b) - begins(a) || b.meanLength - a.meanLength || a.index - b.index);
     // Nothing but people or free text beside a step column that never changes: that column after all.
     // Round LM-C115: but few texts that change within the cases ("Status: Pending" beside the action "MODIFY") say more than one word for all rows.

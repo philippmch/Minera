@@ -3,6 +3,7 @@
 // cases (flat-cases.ts): a target can differ by them, also for the cases a
 // filter leaves out and for a log opened earlier, whose own rows are gone.
 
+import { namesMonths } from "./period-values";
 import { judgedByTime } from "./time-columns";
 import { onlyOffsets } from "./zoned-times";
 import { amountKind } from "./case-amounts";
@@ -38,6 +39,8 @@ export const NO_VALUE = 255;
 export const MOST_VALUES = 20;
 /** A column that changes within more of the cases than this describes their steps. */
 export const CHANGING = 0.1;
+/** Round LM-C296: the part of the cases from which on a column of the events is no one value a case. */
+const ONE_VALUE = 0.01;
 
 const OUTCOME = /(^|[^a-z])(outcome|result|resultat|résultat|uitkomst|utfall|udfald|ergebnis|esito|risultato|resultado|wynik|status|state|stato|statut|estado|conclusion|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)|(^|[^a-z])(defects?|errors?|failure|fault|scrap|reject(ion)?|stop|termination|hang ?up|fehler|ausschuss)[ _]?(codes?|reasons?|types?|causes?|grund|art)([^a-z]|$)/i;
 /**
@@ -101,6 +104,12 @@ export const cameOfCases = ({ key, cases, values }: { key: string; cases: number
 
 /** What was not done came to nothing: the jobs after a failed one are "skipped", whatever they run on. Nor is known what comes of what still runs. */
 export const NOT_DONE = /^(skipped|upstream[ _-]?failed|not[ _-]built|not (run|started|done|executed|applicable)|in[ _-]?progress|running|pending|queued|waiting|open|scheduled|planned|übersprungen|nicht (ausgeführt|gestartet)|laufend|offen|geplant|in bearbeitung)$/iu;
+const STILL_OPEN = /^(open|still open|pending|outstanding|to[ -]?do|not (started|done)( yet)?|in[ _-]?progress|ongoing|awaiting|offen|ausstehend|in bearbeitung|nicht begonnen|en cours|[àa] faire|pendiente|en curso|in corso|openstaand|in behandeling)$/iu, DONE_WITH = /^(done|completed?|closed|finished|erledigt|abgeschlossen|fertig|termin[ée]e?|fait|hecho|completad[oa]|terminado|completato|chiuso|afgerond|gereed|voltooid)$/iu;
+/**
+ * Round LM-C296: whether a column says of each step whether it is done yet ("Status": Done, Waived or Open, of the tasks new starters have). "Since October cases
+ * with Status “Open” make up 93% of all, none before" was the first line of such a list, and that a laptop comes late in "94% with Status “Done”, 0% without" stood in another.
+ */
+export const saysDoneYet = (label: string, values: readonly string[]): boolean => values.length <= MOST_VERDICTS && saysOutcome(label) && values.some((value) => STILL_OPEN.test(value.trim())) && values.some((value) => DONE_WITH.test(value.trim()));
 /** What is told sooner: that something went wrong, not that a call was passed on. */
 export const WENT_WRONG = /(^|[^\p{L}])(fail(ed|ure|s)?|errors?|abandon(ed)?|reject(ed|ion)?|refused|denied|declined|cancell?ed|abort(ed)?|timed?[ _-]?out|lost|missed|defect(ive)?|scrap(ped)?|nok|not ok|no show|unsuccessful|incomplete|returned|fehler(haft)?|fehlgeschlagen|abgelehnt|abgebrochen|storniert|verloren|ausschuss|nicht (ok|bestanden))([^\p{L}]|$)/iu;
 /** That it went as it should. */
@@ -221,7 +230,7 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     const order = names.map((_, place) => place).sort((a, b) => plain.compare(names[a], names[b]));
     const moved = new Uint8Array(names.length);
     order.forEach((place, at) => { moved[place] = at; });
-    columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))), ...(column.late >= FROM_START * column.cases && !givenOnTheWay(traces, column.label) ? { late: true as const } : {}), ...(came === null ? {} : { came }) });
+    columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && !(id.startsWith("event:") && column.changing > ONE_VALUE * column.cases && saysDoneYet(column.label, names)) && !namesMonths({ values: names.map((value) => ({ value })) }) && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))), ...(column.late >= FROM_START * column.cases && !givenOnTheWay(traces, column.label) ? { late: true as const } : {}), ...(came === null ? {} : { came }) });
   }
   // Round LM-C227: a number whose word stands in another column says nothing by itself, nor does the variant a process mining tool wrote down.
   for (const [id, column] of columns) {

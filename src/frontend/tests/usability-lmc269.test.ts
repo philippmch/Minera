@@ -60,7 +60,7 @@ describe("round LM-C269: a planned time on every step's row", () => {
   it("is what that step is held against, and a step that is only late after another is told with it", () => {
     const lines = plans(report(names, cars(0.6)));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^“Repaired” is more than 15 minutes later than “Planned” in 2\d% of the cases, typically [\d.]+ minutes before it\. With Insurer “Alba” that is 5\d%, with the others (8|9|1[0-3])%\. Then “Painted” mostly comes late too\.$/);
+    expect(lines[0]).toMatch(/^“Repaired” is more than 15 minutes later than “Planned” in 2\d% of the cases, typically by [\d.]+ (?:minutes|hours)\. With Insurer “Alba” that is 5\d%, with the others (8|9|1[0-3])%\. Then “Painted” mostly comes late too\.$/);
   });
   it("is late after the end of its day where only days are planned", () => {
     const [line] = plans(report(names, cars(0.6, { days: true })));

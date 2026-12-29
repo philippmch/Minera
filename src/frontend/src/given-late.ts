@@ -84,6 +84,12 @@ export function givenNoSooner(traces: readonly Trace[], key: string, than: strin
 /** Of a column of the events, whether its values come with the step: a reason for refusing with the refusal. */
 export const givenWith = (traces: readonly Trace[], key: string, step: number): boolean => givenOf(traces, key).with(step);
 
+/**
+ * Round LM-C296: whether most cases that have one got it after their first row. An animal has an "Outcome Subtype" once it leaves: "since November cases with
+ * Outcome Subtype “Foster” make up 8% of all, 16% before" was that many of those that came since are still there.
+ */
+export const cameLater = (traces: readonly Trace[], { level, key }: Pick<AttributeBreakdown, "level" | "key">): boolean => level !== "case" && givenOf(traces, key).after !== null;
+
 function givenOf(traces: readonly Trace[], key: string): WhenGiven {
   let columns = read.get(traces);
   if (!columns) read.set(traces, columns = new Map());

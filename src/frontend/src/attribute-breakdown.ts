@@ -19,7 +19,7 @@ import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
 import { saysStepLength } from "./step-lengths";
-import { cutShort, givesOpinion, saysDelay, saysInTime, saysOutcome } from "./case-columns";
+import { cutShort, givesOpinion, saysDelay, saysDoneYet, saysInTime, saysOutcome } from "./case-columns";
 import { paidForSteps } from "./paid-for";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
@@ -42,6 +42,7 @@ import { bandLabel, bandLimits, bandWords, joinedBandLabel, keepsRange, numberBa
 import { eventNumberSlices, numberLimitSlices, stepLimitSlices, type EventNumbers, type StepLimit } from "./step-limits";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { tellsWhenStarted } from "./when-started";
+import { namesMonths } from "./period-values";
 import { zeroIsUnset } from "./zero-unset";
 import { marksSlices } from "./marked-steps";
 import { namesCases } from "./restarted-numbers";
@@ -161,7 +162,7 @@ export { OWNER_KEY } from "./owner-key";
 /** An event's value in a column, whoever did it in that of the owners. */
 const cellOf = (event: Trace["events"][number], key: string): string | null | undefined => cellAt(event, key) ?? (key === OWNER_KEY ? event.resource : undefined);
 /** Round LM-C216: a column that says whether a case was in time ("made_sla") is no reason why it took long: it follows from that. Round OZ: nor is what the customer thought of it (late-outcomes.ts tells it the right way round). */
-const withoutInTime = (breakdowns: readonly AttributeBreakdown[], size: number) => breakdowns.filter(({ key, cases, distinct, howFar, numeric }) => !howFar && !judgedByTime(key) && (distinct > MOST_IN_TIME || !saysInTime(key)) && !(numeric && saysDelay(key)) && !givesOpinion(key, cases, size));
+const withoutInTime = (breakdowns: readonly AttributeBreakdown[], size: number) => breakdowns.filter(({ key, cases, distinct, howFar, numeric, values, level, perCase }) => !howFar && !namesMonths({ values }) && !(level === "event" && !perCase && saysDoneYet(key, values.map(({ value }) => value))) && !judgedByTime(key) && (distinct > MOST_IN_TIME || !saysInTime(key)) && !(numeric && saysDelay(key)) && !givesOpinion(key, cases, size));
 /** In time, late, and not yet known: one of more values says something else. */
 const MOST_IN_TIME = 4;
 export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter((entry) => !entry.restates && !onlyOffsets(entry.values.map(({ value }) => value)));

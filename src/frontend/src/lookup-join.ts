@@ -45,6 +45,8 @@ export function lookupModeOf(files: readonly File[]): LookupOpen | undefined {
 
 /** A table read whole: its column names and rows of cell texts. */
 export interface ParsedTable {
+  /** Round LM-C296: columns with words in the place of some dates, which the steps' reader kept apart. */
+  worded?: Array<{ column: string; words: string[]; as: string }>;
   name: string;
   /** Round LM-C227: what the columns of the other tables call it: "application" for loan_applications.csv. */
   called?: string;

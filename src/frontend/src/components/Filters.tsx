@@ -14,7 +14,7 @@ import { FilterChips } from "./FilterChips";
 import { describeFilters, shownCasesText } from "../filter-summary";
 import { filtersTold, type FilterPart } from "../filter-parts";
 import { withUnits } from "../unit-words";
-import { draftBefore, type FormDraft } from "../form-draft";
+import { askedAlone, draftBefore, type FormDraft } from "../form-draft";
 import { boundsInUnit, carriedWithoutFilters, durationFormUnit, filterFormSeed, withCarriedOptions } from "../filter-form-seed";
 import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filterEditorControl,exactFilterFields,type ExactFilterControls} from "../exact-filter-controls";
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
@@ -2221,6 +2221,7 @@ export function Filters({
   };
   // "Clear filters" re-mines once the cleared fields have rendered (apply reads them).
   const [clearPending, setClearPending] = useState(false);
+  const beside = useRef<FormDraft | null>(null);
   // Round LM-C81: something was set in the panel since it was last applied. The panel is longer than a screen and nothing
   // said that a choice at its top waits for a button at its end.
   const [unapplied, setUnapplied] = useState(initialPending !== undefined);
@@ -2322,7 +2323,12 @@ export function Filters({
   useEffect(() => {
     if (!clearPending) return;
     setClearPending(false);
-    apply();
+    // Round LM-C296: what stands in the panel unapplied is not applied along with what was kept elsewhere.
+    const own = beside.current;
+    let sent = false;
+    beside.current = null;
+    if (own && draft && onPut) gather((next) => { const { applied, draft: left } = askedAlone(own, next); sent = true; draft.current = left; onPut(applied); });
+    if (!sent) apply();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clearPending]);
   // A variant from the Variants list: "keep only" replaces any picked
@@ -2331,6 +2337,7 @@ export function Filters({
   useEffect(() => {
     if (!variantRequest || variantRequest.serial === lastVariantRequest.current) return;
     lastVariantRequest.current = variantRequest.serial;
+    beside.current = unapplied ? draft?.current ?? null : null;
     setVariantLists((current) => {
       if (variantRequest.keep || variantListsKeep || current.length === 0) return variantRequest.paths;
       const had = new Set(current.map((path) => JSON.stringify(path)));
@@ -2351,6 +2358,7 @@ export function Filters({
     const request = mapFilterRequest.request;
     // Round LM-C25: cases by id go straight to the filters (App), not through this form; so do renames (LM-C73).
     if (request.kind === "cases" || request.kind === "rename") return;
+    beside.current = unapplied ? draft?.current ?? null : null;
     // The hours of a working day of the shared schedule (whatever unit the form shows now).
     const schedule = workingFilterSchedule(workingSetting);
     const workingDayHours = "error" in schedule ? 8 : schedule.dayHours;

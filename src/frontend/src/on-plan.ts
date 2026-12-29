@@ -44,6 +44,8 @@ export interface OnPlan {
   leeway: number;
   /** Seconds after (less than 0: before) the plan, of half the cases at most. */
   typical: number;
+  /** Round LM-C296: seconds after the plan of half the late ones at most. */
+  lateBy?: number;
   /** Cases with both times, those more than the leeway before the plan, and the places of those after it. */
   cases: number;
   early: number;
@@ -260,7 +262,7 @@ function* heldTo(table: FlatCases, label: string, plannedAt: (index: number, tim
   if (offs.length < FEWEST || late.length < Math.max(FEWEST_LATE, LATE * offs.length) || days && offs.length - late.length < KEPT * offs.length) return null;
   // Round LM-C286: one carer comes half an hour late to nine visits in ten, and "with Area “North” that is 54%" was all that was told: who did the step was no column.
   const columns = withPeople(table, places), often = yield* mostOftenSlices({ met }, { ...table, columns });
-  return { label, step, begun, leeway, typical: middle(offs), cases: offs.length, early, late: Int32Array.from(late), often, ...sinceWhen(longDue(met, (index) => plannedAt(index, firstTime(table, index, step, begun)), offs, leeway, table), often, table.columns, when), ...(days ? { days } : {}) };
+  return { label, step, begun, leeway, typical: middle(offs), ...lateBy(offs, leeway), cases: offs.length, early, late: Int32Array.from(late), often, ...sinceWhen(longDue(met, (index) => plannedAt(index, firstTime(table, index, step, begun)), offs, leeway, table), often, table.columns, when), ...(days ? { days } : {}) };
 }
 
 /** The people who did each of these steps (its place in the flat cases, -1 for none), as one more column of the cases. */
@@ -284,10 +286,20 @@ function* ownPlans(table: FlatCases, { label, at: planned, days }: StepPlan, whe
     for (let at = 0; at < steps.length; at += every) if (!Number.isNaN(planned[at]) && !Number.isNaN(starts[at])) [false, true].forEach((which) => { apart[Number(which)].push(Math.abs(offOf(at, which))); });
     begun = startNamed(label) || apart[0].length > 0 && !END_NAMED.test(label) && middle(apart[1]) < middle(apart[0]);
   }
+  /**
+   * Round LM-C296: a task nobody has done yet stands in the log at the day it was given out, without a start, and counted as done in time: 45% of the
+   * laptops came late, where it was 48% of those handed over. Steps without a start that hardly ever come late, where the others do, are such tasks.
+   */
+  let notDone = false;
+  if (starts && !begun) {
+    const late = [0, 0], all = [0, 0];
+    yield* inChunks(steps.length, (from, to) => { for (let at = from; at < to; at++) if (!Number.isNaN(planned[at]) && !Number.isNaN(ends[at])) { const side = Number(Number.isNaN(starts[at])); all[side]++; if (offOf(at, false) > 0) late[side]++; } });
+    notDone = all[1] >= FEWEST_LATE && all[1] <= 0.5 * all[0] && late[1] <= 0.01 * all[1] && late[0] >= LATE * all[0];
+  }
   /** Where each case first comes to each step. */
   const firsts = names.map(() => new Int32Array(size).fill(-1));
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
-    if (Number.isNaN(planned[at]) || Number.isNaN(begun ? starts![at] : ends[at]) || firsts[steps[at]][index] >= 0) continue;
+    if (Number.isNaN(planned[at]) || Number.isNaN(begun ? starts![at] : ends[at]) || firsts[steps[at]][index] >= 0 || notDone && Number.isNaN(starts![at])) continue;
     firsts[steps[at]][index] = at;
   } });
   const found: OnPlan[] = [], states: Int8Array[] = [];
@@ -299,7 +311,7 @@ function* ownPlans(table: FlatCases, { label, at: planned, days }: StepPlan, whe
     if (leeway === undefined || apart > LEEWAYS.at(-1)![0]) continue;
     const met = Int8Array.from(places, (at) => at < 0 ? OPEN : offOf(at, begun) > leeway ? MISSED : MET), late = Int32Array.from(met.keys()).filter((index) => met[index] === MISSED);
     const quiet = late.length < Math.max(FEWEST_LATE, LATE * offs.length), columns = withPeople(table, places), often = quiet ? null : yield* mostOftenSlices({ met }, { ...table, columns });
-    found.push({ label, step, begun, leeway, typical: middle(offs), cases: offs.length, early: offs.filter((off) => off < -leeway).length, late, often, ...(quiet ? {} : sinceWhen(longDue(met, (index) => planned[places[index]], offs, leeway, table), often, columns, when)), own: true, ...(offs.length < NEARLY_ALL * size ? { some: true as const } : {}), ...(days ? { days } : {}), ...(quiet ? { quiet } : {}) });
+    found.push({ label, step, begun, leeway, typical: middle(offs), ...lateBy(offs, leeway), cases: offs.length, early: offs.filter((off) => off < -leeway).length, late, often, ...(quiet ? {} : sinceWhen(longDue(met, (index) => planned[places[index]], offs, leeway, table), often, columns, when)), own: true, ...(offs.length < NEARLY_ALL * size ? { some: true as const } : {}), ...(days ? { days } : {}), ...(quiet ? { quiet } : {}) });
     states.push(met);
   }
   // What is late only since a step before it was says nothing by itself.
@@ -322,6 +334,11 @@ function* ownPlans(table: FlatCases, { label, at: planned, days }: StepPlan, whe
 export const toldPlans = (items: readonly OnPlan[] | undefined): readonly OnPlan[] => items?.filter(({ quiet }) => !quiet) ?? [];
 
 const leewayWords = (leeway: number) => leeway < HOUR ? `${leeway / MINUTE} minutes` : "a day";
+/**
+ * Round LM-C296: how late the late ones are. "“Laptop handed over” is done after its “Due date” in 48% of the cases, typically on that day" was half of them
+ * and all of them in one sentence, and said nothing of what being late comes to.
+ */
+const lateBy = (offs: readonly number[], leeway: number): Pick<OnPlan, "lateBy"> => { const late = offs.filter((off) => off > leeway); return late.length ? { lateBy: middle(late) } : {}; };
 /** "4 minutes after it", "at that time". */
 const offWords = (typical: number, days?: boolean) => Math.abs(typical) < MINUTE ? days ? "on that day" : "at that time" : `${longDuration(Math.abs(typical))} ${typical < 0 ? "before" : "after"} it`;
 /** "is more than 15 minutes later than “Scheduled start”", "is done after its “Due date”". */
@@ -332,8 +349,8 @@ const sinceText = ({ since, often }: OnPlan): ComparisonText[] => since && typeo
 
 /** "“Wheels in” is more than 15 minutes later than its “Scheduled start” in 23% of the cases, typically 4 minutes after it. With Room “OR 3” that is 41%, with the others 17%." */
 export function onPlanSentence(item: OnPlan, names: readonly string[]): ComparisonText[] {
-  const { step, typical, cases, late, often, some, days, then } = item, steps = then?.map((other) => `“${names[other]}”`) ?? [];
-  return [`“${names[step]}” ${lateWords(item)} in `, { b: shareText(late.length, cases) }, ` of the cases${some ? " that come to it" : ""}, typically ${offWords(typical, days)}.`,
+  const { step, typical, lateBy: by, cases, late, often, some, days, then } = item, steps = then?.map((other) => `“${names[other]}”`) ?? [];
+  return [`“${names[step]}” ${lateWords(item)} in `, { b: shareText(late.length, cases) }, ` of the cases${some ? " that come to it" : ""}, typically ${by === undefined ? offWords(typical, days) : `by ${longDuration(by)}`}.`,
     ...(often ? [often.label === BY ? " Done by " : " With ", { b: often.label === BY ? often.value : oftenWords(often) }, ` that is ${shareText(often.late, often.of)}, ${often.label === BY ? "by" : "with"} the others ${shareText(often.lateOthers, often.others)}.`] : []), ...sinceText(item), ...(often ? withinText(often) : []),
     ...(steps.length ? [` Then ${steps.length > 1 ? `${steps.slice(0, -1).join(", ")} and ${steps.at(-1)}` : steps[0]} mostly ${steps.length > 1 ? "come" : "comes"} late too.`] : [])];
 }
@@ -343,8 +360,8 @@ export const onPlanCases = (item: OnPlan, names: readonly string[]): string => `
 export function onPlanTable(items: readonly OnPlan[], names: readonly string[]): SheetTable {
   return {
     name: "Planned and real times",
-    columns: [{ header: "Planned" }, { header: "Step" }, { header: "Held to" }, { header: "Cases", kind: "count" }, { header: "Typically after the plan (hours, less than 0: before)", kind: "hours" }, { header: "In time up to" }, { header: "Earlier", kind: "count" }, { header: "Later", kind: "count" }, { header: "Later most often with" }, ...(items.some(({ since }) => since) ? [{ header: "Since when" }] : [])],
-    rows: items.map((item) => [item.label, names[item.step], item.begun ? "its start" : "its time", item.cases, item.typical / 3600, item.days ? "the end of that day" : `${leewayWords(item.leeway)} after`, item.early, item.late.length,
+    columns: [{ header: "Planned" }, { header: "Step" }, { header: "Held to" }, { header: "Cases", kind: "count" }, { header: "Typically after the plan (hours, less than 0: before)", kind: "hours" }, { header: "The late ones typically by (hours)", kind: "hours" }, { header: "In time up to" }, { header: "Earlier", kind: "count" }, { header: "Later", kind: "count" }, { header: "Later most often with" }, ...(items.some(({ since }) => since) ? [{ header: "Since when" }] : [])],
+    rows: items.map((item) => [item.label, names[item.step], item.begun ? "its start" : "its time", item.cases, item.typical / 3600, item.lateBy === undefined ? null : item.lateBy / 3600, item.days ? "the end of that day" : `${leewayWords(item.leeway)} after`, item.early, item.late.length,
       item.often ? `${item.often.label === BY ? item.often.value : oftenWords(item.often)}: ${shareText(item.often.late, item.often.of)}, the others ${shareText(item.often.lateOthers, item.often.others)}` : "", ...(items.some(({ since }) => since) ? [sinceText(item).map((run) => typeof run === "string" ? run : run.b).join("").trim()] : [])]),
   };
 }

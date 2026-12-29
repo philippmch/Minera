@@ -77,7 +77,7 @@ describe("round LM-C272: the day something is to be done by", () => {
   }); };
   it("holds the step to it that keeps to it best, and names whose come late", () => {
     const line = report(names, loans((who) => who === "Basel" ? 0.4 : 0.05)).find((text) => text.includes("“Loan end”"));
-    expect(line).toMatch(/^“Returned” comes after “Loan end” in 1\d% of the cases, typically [\d.]+ days before it\. With Borrower “Basel” that is \d\d%, with the others \d%\.$/);
+    expect(line).toMatch(/^“Returned” comes after “Loan end” in 1\d% of the cases, typically by [\d.]+ days\. With Borrower “Basel” that is \d\d%, with the others \d%\.$/);
   });
   it("tells since when another value comes late than the one that always has", () => {
     const line = report(names, loans((who, month) => who === "Basel" ? 0.6 : who === "Tate" && month >= 6 ? 0.5 : 0.05)).find((text) => text.includes("“Loan end”"));

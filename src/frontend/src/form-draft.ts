@@ -59,6 +59,16 @@ export function withDraft(draft: FormDraft | null, applied: AppliedOptions): { f
   return spelled(form) === spelled(next) ? { form: applied } : { form: form as AppliedOptions, applied: next };
 }
 
+/**
+ * Round LM-C296: a step or a path kept on the Process map is set in the form, which then asked for (`next`) all that stood in it unapplied as well. What
+ * was asked for alone, over the filters as they were, and the draft that stays: without a filter that has just been set another way.
+ */
+export function askedAlone(draft: FormDraft, next: AppliedOptions): { applied: AppliedOptions; draft: FormDraft } {
+  const [before, now, asked] = [draft.before, draft.now, next].map((options) => options as Loose), left = { ...now };
+  for (const keys of FAMILIES) if (keys.some((key) => !Array.isArray(asked[key] ?? now[key]) && spelled(asked[key]) !== spelled(now[key]))) for (const key of keys) { if (before[key] === undefined) delete left[key]; else left[key] = before[key]; }
+  return { applied: withDraft({ before: draft.now, now: next }, draft.before).form, draft: { before: draft.before, now: left as AppliedOptions } };
+}
+
 /** What a form that started from `form` would ask for with `applied` alone, `now` being what it asks for as it starts. */
 export function draftBefore(form: AppliedOptions, applied: AppliedOptions, now: AppliedOptions): AppliedOptions {
   const changed = [...new Set([...Object.keys(form), ...Object.keys(applied)])].filter((key) => spelled((form as Loose)[key]) !== spelled((applied as Loose)[key]));

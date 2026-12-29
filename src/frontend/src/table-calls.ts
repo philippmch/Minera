@@ -21,10 +21,10 @@ export interface NamedTable { name: string; names: readonly string[]; called?: s
 const rawWords = (name: string): string[] => name.replace(/\.(csv|tsv|txt|xlsx|xlsm|xlsb|xls|ods|parquet|json|jsonl|ndjson)(\.gz)?$/i, "").replace(/^.*[/\\]/, "")
   .replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2").split(/[^\p{L}\d]+/u).filter((word) => plain(word) !== "");
 /** The words of a table's name without those that say how its file came about, or that `shared` says every table has at that end. */
-function ownWords(name: string, shared: { first?: string; last?: string } = {}): string[] {
+function ownWords(name: string, shared: { first?: string; last?: string; lead?: number } = {}): string[] {
   const own = rawWords(name), read = own.map(plain);
   let from = 0, to = own.length;
-  while (to - from > 1 && (OF_A_FILE.test(read[from]) || from === 0 && read[from] === shared.first)) from++;
+  while (to - from > 1 && (from < (shared.lead ?? 0) || OF_A_FILE.test(read[from]) || from === 0 && read[from] === shared.first)) from++;
   while (to - from > 1 && (OF_A_FILE.test(read[to - 1]) || to === own.length && read[to - 1] === shared.last)) to--;
   return own.slice(from, to);
 }
@@ -32,11 +32,15 @@ function ownWords(name: string, shared: { first?: string; last?: string } = {}):
 export const plainName = (name: string): string => ownWords(name).join("_") || name;
 
 /** The word every one of several names begins, or ends, with ("shop_orders", "shop_items"); not the thing they are all about ("order_items", "order_history" with an "order_id"). */
-function sharedWords(tables: readonly NamedTable[]): { first?: string; last?: string } {
+function sharedWords(tables: readonly NamedTable[]): { first?: string; last?: string; lead?: number } {
   const words = tables.map(({ name }) => rawWords(name).map(plain));
   if (words.length < 2 || words.some((own) => own.length < 2)) return {};
   const first = words[0][0], last = words[0][words[0].length - 1], about = tables.some(({ names }) => names.some((name) => plain(name).startsWith(singular(first))));
-  return { ...(!about && words.every((own) => own[0] === first) ? { first } : {}), ...(words.every((own) => own[own.length - 1] === last) ? { last } : {}) };
+  // Round LM-C296: "Animal_Center_Intakes" and "Animal_Center_Outcomes" are a centre's intakes and outcomes; "sales_order_items" are an order's.
+  let lead = 0;
+  while (words.every((own) => own.length > lead + 1 && own[lead] === words[0][lead])) lead++;
+  if (lead < 2 || tables.some(({ names }) => names.some((name) => plain(name).startsWith(singular(words[0][lead - 1]))))) lead = 0;
+  return { ...(lead ? { lead } : {}), ...(!about && words.every((own) => own[0] === first) ? { first } : {}), ...(words.every((own) => own[own.length - 1] === last) ? { last } : {}) };
 }
 
 /** For each table what the columns of the others call it, or undefined where that is its whole name (or nothing does). */

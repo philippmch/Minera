@@ -3079,6 +3079,8 @@ fieldset.csv-picker-roles { border: 0; margin: 0; padding: 0; min-width: 0; }
 .reading-notes-toggle:hover { color: var(--ink); text-decoration: underline; }
 /* Round LM-C91: the first lines of a long note. */
 .long-note { flex: 1 1 320px; min-width: 0; }
+/* Round LM-C296: below each other on a phone, the width it asks for beside the buttons was an empty box as high. */
+@media (max-width: 720px) { .lifecycle-steps-notice .long-note { flex: 0 1 auto; } }
 .long-note p { margin: 0; }
 .long-note-short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .long-note .reading-notes-toggle { margin: 4px 0 0; text-decoration: underline; }

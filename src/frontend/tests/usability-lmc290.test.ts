@@ -112,7 +112,7 @@ describe("round LM-C290: after a time of day that was agreed", () => {
     }
     return report(NAMES, until(NAMES, cases)).filter((line) => line.includes(`“${label}”`) && /later than/.test(line)).join("\n");
   };
-  it("it is told how many are called in late, and by whom", () => expect(visits(40)).toMatch(/^“Called in” is more than 15 minutes later than “Appointment” in \d+% of the cases, typically [^.]+(?:\.\d)? minutes after it\. With Doctor “Cole” that is (?:8|9)\d%, with the others \d+%/));
+  it("it is told how many are called in late, and by whom", () => expect(visits(40)).toMatch(/^“Called in” is more than 15 minutes later than “Appointment” in \d+% of the cases, typically by [^.]+(?:\.\d)? (?:minutes|hours)\. With Doctor “Cole” that is (?:8|9)\d%, with the others \d+%/));
   it("by whatever name, as all are on the quarter of an hour", () => expect(visits(40, "Slot")).toMatch(/later than “Slot”/));
   it("not of a time that has nothing to do with the steps", () => expect(visits(40, "Slot", true)).toBe(""));
 });

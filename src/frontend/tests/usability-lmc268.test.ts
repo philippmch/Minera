@@ -133,7 +133,7 @@ describe("round LM-C268: planned and real times", () => {
 
   it("says how many steps come late, and whose", () => {
     const [line] = report(visits("East"));
-    expect(line).toMatch(/^“Arrived” is more than 15 minutes later than “Scheduled start” in 2\d% of the cases, typically [\d.]+ minutes after it\. With Ward “East” that is (6[5-9]|7\d)%, with the others (8|9|1[0-3])%\.$/);
+    expect(line).toMatch(/^“Arrived” is more than 15 minutes later than “Scheduled start” in 2\d% of the cases, typically by [\d.]+ (?:minutes|hours?)\. With Ward “East” that is (6[5-9]|7\d)%, with the others (8|9|1[0-3])%\.$/);
   });
   it("names nobody where all are late alike, and says nothing of steps in time or of days without hours", () => {
     const [line] = report(visits("", 0.3));

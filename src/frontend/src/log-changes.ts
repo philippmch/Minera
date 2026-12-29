@@ -582,7 +582,10 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   // Round LM-C250: refunded before the parcel is opened, hardly any case is sent an exchange: "What changed" has both.
   const besideOrder = ({ deed, group, at, cases, held }: ShareChange) => deed.kind !== "order" && deed.kind !== "of" && group !== null && Math.abs(held[1] / cases[1] - held[0] / cases[0]) < FAR_APART && Boolean(changes.order?.some((order) => order.group?.id === group.id && Math.abs(order.at - at) <= 1));
   // More brokers make the cases longer, and more of them hand in papers: what follows from a cause named already is no news of its own.
-  for (const share of shareChanges(changes)) if (!within.has(share) && !besideOrder(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration), sharedBy(share));
+  // Round LM-C296: since July more of the cats are put down, and fewer adopted: one change, told by what they do now, and "What changed" has the other side.
+  const ups = shareChanges(changes).filter(({ deed }) => deed.kind !== "of" && deed.kind !== "order"), rises = ({ held, cases }: ShareChange) => held[1] / cases[1] > held[0] / cases[0];
+  const otherSide = (share: ShareChange) => share.group !== null && ups.includes(share) && ups.slice(0, ups.indexOf(share)).some((other) => other.group?.id === share.group!.id && Math.abs(other.at - share.at) <= 1 && rises(other) !== rises(share));
+  for (const share of shareChanges(changes)) if (!within.has(share) && !besideOrder(share) && !otherSide(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration), sharedBy(share));
   for (const change of changes.amounts) tell(false, valueChangeTold(change, names, duration), partOf(change.group));
   for (const { told, behind, cases } of passedShares(changes, names, duration)) tell(false, told, { places: behind, words: cases });
   return out;

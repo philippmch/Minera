@@ -15,6 +15,7 @@ import { changeLogColumns, changeTime } from "./csv-activity-join";
 import { guessCsvRoles, personNamed, surelyStep } from "./csv-column-guess";
 import { joinedDayClock, splitDateTimeColumns } from "./csv-date-time";
 import { dashedDate, gluedDate, isFillerDate, stepByColumns, stepNameOf, tableDates } from "./csv-milestones";
+import { namesNoDay, saysMore, wordsColumn } from "./date-words";
 import { DATE_WORD, nameWords, PREFIX_WORD } from "./csv-step-pairs";
 import { idText, joinedRows, keyColumns, lookupInfo, lookupNames, namesTheKey, planLookups, type KeyColumn, type LookupInfo, type ParsedTable } from "./lookup-join";
 import { listsCodes, MOST_SAID, withNamesOfCodes } from "./code-lists";
@@ -30,6 +31,8 @@ export const STEP_TABLE_ROWS = 1_000_000;
 /** The share of a table's rows that must name a case (or a row of the table leading to it). */
 const LINKED = 0.5;
 
+/** Tables of how something ended. */
+const ENDED_AS = /^(outcome|result|decision|disposition|resolution|verdict)$/;
 /** A table that names people, places or goods: its dates (a customer since 2019) are no steps of an order. */
 const MASTER = /^(customer|client|kunde|debitor|kreditor|supplier|vendor|lieferant|product|material|article|artikel|sku|user|employee|mitarbeiter|staff|person|people|contact|department|abteilung|team|plant|werk|location|store|warehouse|lager|country|region|city|category|calendar|currency|price|address|partner|company)$/;
 /** Words of a file's name that do not say what its rows are. */
@@ -76,6 +79,8 @@ export interface StepTablesInfo {
   twice?: Array<{ step: string; table: string; as: string; of: string }>;
   /** Round LM-C224: columns that hold names in place of numbers, and the lists of people these are from. */
   named?: NamedPeople[];
+  /** Round LM-C296: date columns with words in place of some dates, those words, and the column they are kept in. */
+  worded?: Array<{ column: string; words: string[]; as: string }>;
 }
 
 export interface StepTablesLog {
@@ -236,6 +241,14 @@ function historyTold(table: ParsedTable): ParsedTable {
 /** Row by row the case of a table, "" for none. */
 interface Link { cases: string[]; column: string; via?: number; reverse: boolean }
 
+/** Round LM-C296: what a date column says in words of some rows ("cancelled") in a column of its own beside it. */
+function wordsApart(table: ParsedTable): ParsedTable {
+  const worded = table.records ? [] : tableDates(table.names, [...sampleOf(table.rows)]).dates.filter((date) => date.step && date.words && !table.names.includes(wordsColumn(date.name)));
+  if (!worded.length) return table;
+  const places = worded.map(({ name }) => table.names.indexOf(name));
+  return { ...table, worded: worded.map(({ name, words }) => ({ column: name, words: words!.slice(0, 3), as: wordsColumn(name) })), names: [...table.names, ...worded.map(({ name }) => wordsColumn(name))], rows: table.rows.map((row) => [...row, ...places.map((at) => { const text = (row[at] ?? "").trim(); return saysMore(text) ? text : ""; })]) };
+}
+
 const idCache = new WeakMap<ParsedTable, Map<number, string[]>>();
 /** A column's ids, row by row (each way the tables may lead to each other asks for the same ones again). */
 function columnIds(table: ParsedTable, index: number): string[] {
@@ -276,7 +289,9 @@ function sourceOf(table: ParsedTable): Source {
   // Round LM-C226: a table of one date whose rows a list of codes tells apart: "Chest X-ray", not "Procedure" for all of them.
   const said = table.said !== undefined && dates.length === 1 && kindsOf(table.said) > 1 && new Set(table.rows.map((row) => row[table.names.indexOf(table.said!)] ?? "")).size <= MOST_SAID ? table.said : undefined;
   // The "errorID" of a machine's errors ("error3") and the "failure" of its failures ("comp2") say which one each was: "Failure: comp2".
-  const which = said === undefined && table.steps === undefined && dates.length === 1 ? table.names.find((name) => singular(nameWords(whoseName(name)).join("")) === singular(nameWords(noun).pop() ?? "") && kindsOf(name) > 1 && kindsOf(name) <= MOST_SAID && kindsOf(name) <= 0.5 * sample.length && sample.every((row) => { const value = (row[table.names.indexOf(name)] ?? "").trim(); return !value || /^[\p{L}_ -]*\p{L}[\p{L}\d_ -]*$/u.test(value); })) : undefined;
+  // Round LM-C296: and the "Outcome Type" of the outcomes ("Outcome: Adoption"), which says how each one ended.
+  const row = singular(nameWords(noun).pop() ?? "");
+  const which = said === undefined && table.steps === undefined && dates.length === 1 ? table.names.find((name) => (singular(nameWords(whoseName(name)).join("")) === row || ENDED_AS.test(row) && nameWords(name).join(" ") === `${row} type`) && kindsOf(name) > 1 && kindsOf(name) <= MOST_SAID && kindsOf(name) <= 0.5 * sample.length && sample.every((row) => { const value = (row[table.names.indexOf(name)] ?? "").trim(); return !value || /^[\p{L}_ -]*\p{L}[\p{L}\d_ -]*$/u.test(value); })) : undefined;
   const named = table.steps ?? said ?? which ?? ownStepColumn(table.names, table.rows), coded = named === undefined ? table.names.find((name) => sapStepWords(name) && kindsOf(name) > 1) : undefined;
   const became = named === undefined && coded === undefined && nameWords(noun).some((word) => HISTORY.test(word)) ? BECAME.flatMap((said) => table.names.filter((name) => said.test(plain(name)) && kindsOf(name) > 1))[0] : undefined, column = named ?? coded ?? became;
   const kinds = column === undefined ? 0 : kindsOf(column);
@@ -584,7 +599,7 @@ function* stepTablesSlices(tables: readonly ParsedTable[], alone = false): Slice
   if (tables.length < (alone ? 1 : 2) || tables.some((table) => table.records) || tables.reduce((sum, table) => sum + table.rows.length, 0) > STEP_TABLE_ROWS) return null;
   // Two event logs of the same cases (raw and cleaned), or two parts of one with other headers, are not one step each.
   if (tables.filter((table) => stepColumn(table.names) !== undefined).length > 1) return null;
-  tables = wholeNumbers(changesTold(tables).map(historyTold));
+  tables = wholeNumbers(changesTold(tables).map(historyTold)).map(wordsApart);
   const sources: Source[] = [];
   for (const table of tables) { sources.push(sourceOf(table)); yield; }
   // Round LM-C83: a table named "event" with a status, whose "event_history" tells each status it had: its rows are the
@@ -639,6 +654,7 @@ function* stepTablesSlices(tables: readonly ParsedTable[], alone = false): Slice
   const caseRow = new Map<string, number>();
   if (own >= 0) links[own]!.cases.forEach((id, row) => { if (id) caseRow.set(id, row); });
   const order = [...sources.keys()].filter((at) => links[at] && (used[at] || at === own)).sort((a, b) => Number(b === own) - Number(a === own));
+  const both = sameOfCase(sources, links, order.filter((at) => at !== own)), shownOnce = new Map<string, number>();
   for (const at of order) {
     const { table, dates, activity, resource, noun, clocks } = sources[at];
     const by = new Set(people[at].filter((name): name is string => !!name));
@@ -655,10 +671,13 @@ function* stepTablesSlices(tables: readonly ParsedTable[], alone = false): Slice
         })) return;
       }
       if (!table.rows.some((row) => (row[index] ?? "").trim())) return;
-      let shown = ID_ONLY.test(plain(name)) || at !== own && GENERIC.test(plain(name)) || taken.has(plain(name)) ? `${noun} ${name.replace(/^_+/, "")}` : name;
+      const once = at !== own && both.has(plain(name)) && !(own >= 0 && sources[own].table.names.some((other) => plain(other) === plain(name))), known = once ? shownOnce.get(plain(name)) : undefined;
+      if (known !== undefined) { kept[at].push([index, known]); return; }
+      let shown = once && !taken.has(plain(name)) ? name : ID_ONLY.test(plain(name)) || at !== own && GENERIC.test(plain(name)) || taken.has(plain(name)) ? `${noun} ${name.replace(/^_+/, "")}` : name;
       for (let n = 2; taken.has(plain(shown)); n++) shown = `${noun} ${name} ${n}`;
       taken.add(plain(shown));
       kept[at].push([index, names.push(shown) - 1]);
+      if (once) shownOnce.set(plain(name), names.length - 1);
     });
   }
 
@@ -681,7 +700,7 @@ function* stepTablesSlices(tables: readonly ParsedTable[], alone = false): Slice
       const days = clockAt < 0 && table.rows.every((row) => { const text = (row[index] ?? "").trim(); return !text || !/\d:\d\d/.test(text) || /[ T]0?0:00(:00(\.0+)?)?$/.test(text); });
       const take = (row: readonly string[], rowAt: number) => {
         const id = link.cases[rowAt], raw = (row[index] ?? "").trim();
-        if (!id || !raw || isFillerDate(raw, dayFirst) && !(source.far.has(date) && /(^|\D)2[12]\d\d(\D|$)/.test(raw))) return;
+        if (!id || !raw || namesNoDay(raw) || isFillerDate(raw, dayFirst) && !(source.far.has(date) && /(^|\D)2[12]\d\d(\D|$)/.test(raw))) return;
         const own = dashedDate(raw) ?? raw, text = clockAt >= 0 ? joinedDayClock(own.replace(/[ T]0?0:00(:00)?$/, ""), (row[clockAt] ?? "").trim()) : own, offset = offsetMinutes(text);
         const time = changeTime(text, dayFirst) + (wall && offset ? offset * 60_000 : 0);
         if (!Number.isFinite(time)) { info.unread++; return; }
@@ -748,7 +767,36 @@ function* stepTablesSlices(tables: readonly ParsedTable[], alone = false): Slice
       rows.push(out);
     }
   }
+  const worded = sources.flatMap(({ table }, at) => used[at] ? table.worded ?? [] : []);
+  if (worded.length) info.worded = worded;
   return { names, rows, info };
+}
+
+/** Values that must be there to compare, and the share of them that must say the same. */
+const ENOUGH_SAID = 20, SAID_ALIKE = 0.98;
+/**
+ * Round LM-C296: columns that several tables have under one name and that say the same of a case in each ("Breed" of a shelter's
+ * intakes and of its outcomes). They stood in the log twice, each empty on the steps of the other table, so that nothing said by
+ * them held for the whole case.
+ */
+function sameOfCase(sources: readonly Source[], links: ReadonlyArray<Link | null>, order: readonly number[]): ReadonlySet<string> {
+  const holding = new Map<string, Array<[number, number]>>(), same = new Set<string>();
+  for (const at of order) {
+    const { table, dates, activity, resource } = sources[at];
+    table.names.forEach((name, index) => { const key = plain(name); if (key && !ID_ONLY.test(key) && !dates.includes(name) && name !== activity && name !== resource) holding.set(key, [...holding.get(key) ?? [], [at, index]]); });
+  }
+  for (const [key, places] of holding) {
+    if (places.length < 2 || new Set(places.map(([at]) => at)).size < places.length) continue;
+    const said = new Map<string, string>();
+    let compared = 0, alike = 0;
+    for (const [at, index] of places) sources[at].table.rows.forEach((row, place) => {
+      const id = links[at]!.cases[place], value = (row[index] ?? "").trim(), before = said.get(id);
+      if (!id || !value) return;
+      if (before === undefined) said.set(id, value); else { compared++; if (before === value) alike++; }
+    });
+    if (compared >= ENOUGH_SAID && alike >= SAID_ALIKE * compared) same.add(key);
+  }
+  return same;
 }
 
 /** What two tables may write down apart for one moment. */
@@ -880,6 +928,7 @@ export function stepTablesText(info: StepTablesInfo): string {
     + (info.twice?.length ? ` ${listed(info.twice.map(({ step, table, as, of }) => `“${step}” of ${table} is “${as}” of ${of}`))}, at the same moment, and stand${info.twice.length === 1 ? "s" : ""} in the log once.` : "")
     + (info.unread ? ` ${count(info.unread)} date${info.unread === 1 ? "" : "s"} could not be read and made no step.` : "")
     + (info.dayPlaced ? ` ${count(info.dayPlaced)} date${info.dayPlaced === 1 ? "" : "s"} without a time of day stand${info.dayPlaced === 1 ? "s" : ""} beside the other steps of that day.` : "")
+    + (info.worded ?? []).map(({ column, words, as }) => ` Where “${column}” says ${words.map((word) => `“${word}”`).join(" or ")} instead of a date there is no such step; the word is kept in “${as}”.`).join("")
     + (info.named ?? []).map(({ list, columns }) => ` The numbers in ${listed(columns.map((name) => `“${name}”`))} are read as the names in ${list}.`).join("")
     + (info.skipped.length ? ` Not used: ${info.skipped.map((table) => `${table.name} (${table.reason})`).join(", ")}.` : "");
 }
