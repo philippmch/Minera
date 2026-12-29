@@ -1,5 +1,6 @@
 import type { ModelEvaluation, PetriAnalysisResult, PublicEvaluationValue } from "./types";
 import { nativeCell, nativeFieldRecord, nativeJson, nativeJsonBlob } from "./native-json";
+import { listedOf, shownResult } from "./repeated-results";
 import { hasNativeResponse, nativeResponseRequest } from "./native-response";
 
 export interface DiagnosticEntry {
@@ -118,7 +119,7 @@ function savedEntry(entry: DiagnosticEntry) {
   return { id: entry.id, kind: entry.kind, label: entry.label, dataset: entry.dataset, model: entry.model,
     model_generation: entry.model_generation,
     origin: hasNativeResponse(entry.result) ? "native_http_response" : "embedded_result",
-    request: nativeResponseRequest(entry.result) ?? null, native_result: entry.result };
+    request: nativeResponseRequest(entry.result) ?? null, ...listedOf(shownResult(entry.result)), native_result: entry.result };
 }
 const reportOf = (entry: DiagnosticEntry) => ({ family: "MODEL_DIAGNOSTICS_INSPECTION", ...savedEntry(entry) });
 const comparisonOf = (entries: DiagnosticEntry[]) => ({ family: "MODEL_DIAGNOSTICS_COMPARISON", entries: entries.map(savedEntry) });

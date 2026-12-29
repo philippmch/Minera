@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <vector>
 #include <string>
 #include "minera/event_log.hpp"
@@ -19,6 +20,9 @@ struct PetriMultiAlignmentOptions {
   std::vector<std::size_t> final_marking;
   // Event field used to construct the log variants.
   std::string activity_attribute = "concept:name";
+  // Asked before each run looked at; true ends the search with
+  // OperationCancelled, and what it throws ends it too (round PS).
+  std::function<bool()> cancelled;
 };
 
 struct PetriMultiAlignmentDiagnostics {

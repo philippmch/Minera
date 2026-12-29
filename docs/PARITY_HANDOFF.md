@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–PG (2026-11-05 to 2026-12-28, cloud container)
+## Review-fix loop, rounds T–PS (2026-11-05 to 2026-12-29, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,42 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round PS, the hundred-forty-third usability round: Conformance on logs where nearly every case takes its own path
+(big logs/speed/memory line, on LM-C282). C++ and frontend.
+
+Every tool was tried on a made hospital-like log: 958,978 events, 60,000 cases, 54,186 different paths. The views open within 2.3 s; what was slow, heavy or never ended was in Conformance.
+
+| In Chrome, 16 GB, 4 cores | before | now |
+|---|---|---|
+| "Evaluate model" | 15.4 s, 464 MB | 11.5 s, 3.6 MB |
+| Decomposed alignment | 13.2 s, 125 MB | 5.8 s, 3.7 MB |
+| Process-tree alignment | 6.1 s, 149 MB | 5.1 s, 2.6 MB |
+| DFG alignment | 3.8 s, 53 MB | 3.3 s, 0.9 MB |
+| Memory of the page after all of them | 2.2 GB | 1.1 GB |
+| Anti-alignment (the request) | 10.8 s | 0.8 s |
+| Multi-alignment (the request) | did not end, could not be stopped | ends after a minute and says why |
+| Token replay fitness of the Heuristics Miner's model (the request) | 20 s, 755 MB (more than a browser reads) | 15.5 s, 11 MB |
+
+What changed:
+- **A list of more than 1,000 different entries comes with the 1,000 that deviate most**, greatest cost or least fitness first (`RepeatedResultsAtMost`, header `X-Minera-Shown-Results`, only beside `X-Minera-Repeated-Results`). `"entries"` says how many there are, `"shown"` which these are; totals and fitness are those of all cases, as before. Logs whose cases share their paths are answered as before (the limit counts different entries). Without the header nothing changes.
+- The page says so, counts all, keeps each entry's place in the log and fetches the whole answer as a file ("Download all 60,000 entries", the DFG's 55 MB in 4 s). The server works it out again, so the page refuses it when another log or imported model is open by then. Reports carry a `listed` note.
+- **The anti- and the multi-alignment compare a run with all paths at once** (discounted_run_distances.hpp): steps are numbers, paths that begin alike share their columns, four threads.
+- **The decomposed alignment looks states up in a hash table** and prepares each net once (decomposed_reference.cpp). Ties go by the order states are reached in, so the alignments are the same.
+- These three take `max_time_ms` (the app sends a minute, five for the decomposed one), end in plain words and stop when the page goes away.
+
+Checked: the old and the new search for anti- and multi-alignments on 538,000 random nets, the decomposed one on about 24,000 random nets: no differences. About 4,800 answers of random small logs from the server before and after: the same without the header, and with it the entries that deviate most of the whole list, in order. The fixture replay is 2,673 unchanged; it caught what the random nets had not: a marking of nearly 2^64 tokens comes out negative as an int and still enables a transition. The 490 of 964 backend tests the change can reach pass, the others were not built. vitest 15,855 of 15,855 and tsc on LM-C281, the tests near the change again on LM-C282. The new lists, notes and the whole download were tried in Chrome. The changed core files also compile with clang.
+
+Lessons:
+- Logs on which cases share their paths hide what an answer costs per case: "entries once" (round PK) saved 99% there and nothing here. Try such changes on gen_ps.py's log too.
+- A new test on a made log of 400 cases found the decomposed alignment running for minutes. Where a search has no limit, a small log of loose order shows it.
+
+Ideas for PT, biggest first:
+- "Evaluate model" still computes for 8 s and token replay fitness of the Heuristics Miner's model for 15 s on this log. No single spot stands out: reading events' attributes, allocations, the replay.
+- Alignment-based fitness and `/api/align` write every case still (`write_alignments`); they have their own by_reference but no limit on what is shown.
+- "Inspect and save evaluation" stops the page for 1.4 s on this log.
+- "How cases end" 6 s on 6.8 million events: the server could say whether each case's rows are in the order of time, then the short query is right.
+- Label splitting where some events have no label still merges in turn. Links over date columns are still listed, up to a million.
 
 Round PR, the hundred-forty-second usability round: process cubes, "Find links", the attribute network and splitting a step's name answer in half the time or less on big logs
 (big logs/speed/memory line, on LM-C279). C++ and frontend.

@@ -99,6 +99,23 @@ class RepeatedResultsByReference {
   bool previous_;
 };
 
+// While an instance lives on a thread beside RepeatedResultsByReference, such
+// a list of more than `entries` distinct ones holds only the entries that
+// deviate most (greatest cost, least fitness; the earlier one first), and says
+// how many there are in all and which it shows: "entries": 60000,
+// "shown": [17, 4, ...] (round PS). Where nearly every case takes its own path
+// 60,000 cases were 464 MB for "Evaluate model".
+class RepeatedResultsAtMost {
+ public:
+  explicit RepeatedResultsAtMost(std::size_t entries);
+  ~RepeatedResultsAtMost();
+  RepeatedResultsAtMost(const RepeatedResultsAtMost&) = delete;
+  RepeatedResultsAtMost& operator=(const RepeatedResultsAtMost&) = delete;
+
+ private:
+  std::size_t previous_;
+};
+
 // While an instance lives on a thread, analysis_json takes the batches as
 // they are: batches read from a CSV upload's frame (case: trace attributes,
 // @@ columns, typed cells) name the log's trace and event but group by

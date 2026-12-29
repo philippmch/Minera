@@ -5895,6 +5895,37 @@ std::function<bool()> connection_cancel_hook(const httplib::Request& request) {
   return [&request] { return request.is_connection_closed(); };
 }
 
+// How many entries of a long list the page wants to see (round PS); 0: all.
+std::size_t shown_results_wanted(const httplib::Request& request) {
+  const auto text = request.get_header_value("X-Minera-Shown-Results");
+  std::size_t entries = 0;
+  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), entries);
+  return error == std::errc() && end == text.data() + text.size() ? entries : 0;
+}
+
+constexpr const char* kEveryRunAndPath = "it holds every run of the model against every different path of the log";
+
+// The anti- and multi-alignment look at one run after another until none can
+// be better, for hours where every case takes its own path, and so may the
+// decomposed alignment where a model allows nearly everything. The page says how
+// long it waits (max_time_ms); the search ends then, or when the page has gone.
+std::function<bool()> run_search_hook(const httplib::Request& request, std::string why) {
+  auto gone = connection_cancel_hook(request);
+  if (!request.has_param("max_time_ms")) return gone;
+  const auto text = request.get_param_value("max_time_ms");
+  long long limit = 0;
+  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), limit);
+  if (error != std::errc() || end != text.data() + text.size() || limit <= 0)
+    throw std::invalid_argument("max_time_ms: expected a positive integer");
+  return [gone = std::move(gone), why = std::move(why), limit, started = std::chrono::steady_clock::now()] {
+    if (std::chrono::steady_clock::now() - started > std::chrono::milliseconds(limit))
+      throw std::runtime_error("the search did not finish within " + std::to_string((limit + 999) / 1000) +
+                               " seconds: " + why +
+                               ". Keep fewer paths with a filter first, for example the most frequent ones");
+    return gone && gone();
+  };
+}
+
 // Server bounds of stochastic Petri playout (handle_playout and the playout
 // workbench). Silent firings do not count towards max_steps, so the visible
 // budget (traces * max_steps <= 1,000,000) does not bound the work: every
@@ -19255,14 +19286,14 @@ void handle_align_decomposed(const httplib::Request& request, httplib::Response&
         "model_move_cost", "tau_move_cost", "tau_model_cost",
         "sync_move_cost", "sync_cost", "activity_log_costs",
         "activity_model_costs", "activity_sync_costs", "initial_marking",
-        "final_marking", "activity_attribute"};
+        "final_marking", "activity_attribute", "max_time_ms"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
         throw std::invalid_argument(
             "unknown decomposed alignment parameter: " + key);
     }
-    const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_decomposed_alignment_params(lookup,present); o.cancelled=connection_cancel_hook(request); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; std::optional<minera::EventLog> steps_alone; const minera::EventLog* alignment_log=&checked_model_steps(*session,miner,present("activity_attribute"),steps_alone); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::align_decomposed(*alignment_log,it->second,o); auto body=minera::decomposed_alignment_json(r); reject_nonfinite_alignment_costs(body); response.set_content(std::move(body),"application/json"); }
+    const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_decomposed_alignment_params(lookup,present); o.cancelled=run_search_hook(request, "it weighs every way through the model for every different path of the log"); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; std::optional<minera::EventLog> steps_alone; const minera::EventLog* alignment_log=&checked_model_steps(*session,miner,present("activity_attribute"),steps_alone); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::align_decomposed(*alignment_log,it->second,o); auto body=minera::decomposed_alignment_json(r); reject_nonfinite_alignment_costs(body); response.set_content(std::move(body),"application/json"); }
   catch(const std::exception& e){response.status=400; response.set_content(error_json(e.what()),"application/json");}
 }
 
@@ -19270,14 +19301,14 @@ void handle_align_petri_anti(const httplib::Request& request, httplib::Response&
   std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
   if (!session) { response.status=409; response.set_content(error_json("no mined log; mine a log first"),"application/json"); return; }
   const auto miner=requested_miner(request); const auto it=session->nets.find(miner); if(it==session->nets.end()){response.status=400;response.set_content(error_json("unknown miner: "+miner),"application/json");return;}
-  try { static const std::set<std::string> allowed = {"miner", "variant", "exponent", "epsilon", "marking_limit", "max_states", "initial_marking", "final_marking", "activity_attribute"}; for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown Petri anti-alignment parameter: " + key); } const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_petri_anti_alignment_params(lookup,present); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; std::optional<minera::EventLog> steps_alone; const minera::EventLog* alignment_log=&checked_model_steps(*session,miner,present("activity_attribute"),steps_alone); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::anti_align_petri(it->second,*alignment_log,o); response.set_content(minera::petri_anti_alignment_json(r),"application/json"); } catch(const std::exception&e){response.status=400;response.set_content(error_json(e.what()),"application/json");}
+  try { static const std::set<std::string> allowed = {"miner", "variant", "exponent", "epsilon", "marking_limit", "max_states", "initial_marking", "final_marking", "activity_attribute", "max_time_ms"}; for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown Petri anti-alignment parameter: " + key); } const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_petri_anti_alignment_params(lookup,present); o.cancelled=run_search_hook(request, kEveryRunAndPath); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; std::optional<minera::EventLog> steps_alone; const minera::EventLog* alignment_log=&checked_model_steps(*session,miner,present("activity_attribute"),steps_alone); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::anti_align_petri(it->second,*alignment_log,o); response.set_content(minera::petri_anti_alignment_json(r),"application/json"); } catch(const std::exception&e){response.status=400;response.set_content(error_json(e.what()),"application/json");}
 }
 
 void handle_align_petri_multi(const httplib::Request& request, httplib::Response& response) {
   std::shared_ptr<const MinedSession> session; { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
   if (!session) { response.status=409; response.set_content(error_json("no mined log; mine a log first"),"application/json"); return; }
   const auto miner=requested_miner(request); const auto it=session->nets.find(miner); if(it==session->nets.end()){response.status=400;response.set_content(error_json("unknown miner: "+miner),"application/json");return;}
-  try { static const std::set<std::string> allowed = {"miner", "variant", "exponent", "marking_limit", "max_states", "initial_marking", "final_marking", "activity_attribute"}; for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown Petri multi-alignment parameter: " + key); } const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_petri_multi_alignment_params(lookup,present); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; std::optional<minera::EventLog> steps_alone; const minera::EventLog* alignment_log=&checked_model_steps(*session,miner,present("activity_attribute"),steps_alone); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::multi_align_petri(it->second,*alignment_log,o); response.set_content(minera::petri_multi_alignment_json(r),"application/json"); } catch(const std::exception&e){response.status=400;response.set_content(error_json(e.what()),"application/json");}
+  try { static const std::set<std::string> allowed = {"miner", "variant", "exponent", "marking_limit", "max_states", "initial_marking", "final_marking", "activity_attribute", "max_time_ms"}; for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown Petri multi-alignment parameter: " + key); } const auto key_field=model_key_field(request,*session,miner,"activity_attribute"); const auto lookup=[&](std::string_view n){const auto k=std::string(n); if(key_field.hides(n)) return std::string{}; return request.has_param(k)?request.get_param_value(k):std::string{};}; const auto present=[&](std::string_view n){return !key_field.hides(n)&&request.has_param(std::string(n));}; auto o=minera::parse_petri_multi_alignment_params(lookup,present); o.cancelled=run_search_hook(request, kEveryRunAndPath); cached_imported_markings(request, *session, miner, o); std::optional<minera::EventLog> projected_powl_log; std::optional<minera::EventLog> steps_alone; const minera::EventLog* alignment_log=&checked_model_steps(*session,miner,present("activity_attribute"),steps_alone); if(miner=="powl"){if(!present("activity_attribute")) o.activity_attribute=session->powl_activity_key; projected_powl_log=project_powl_activity(require_prepared_log(*session),o.activity_attribute,session->powl_timestamp_key,session->powl_case_id_key); alignment_log=&*projected_powl_log;} const auto r=minera::multi_align_petri(it->second,*alignment_log,o); response.set_content(minera::petri_multi_alignment_json(r),"application/json"); } catch(const std::exception&e){response.status=400;response.set_content(error_json(e.what()),"application/json");}
 }
 
 void handle_reduce_process_tree(const httplib::Request& request, httplib::Response& response) {
@@ -22485,6 +22516,9 @@ httplib::Server::Handler api_route_handler(std::string path,
     // The app reads what many cases share once (repeated-results.ts).
     const minera::RepeatedResultsByReference repeated(
         request.get_header_value("X-Minera-Repeated-Results") == "by-reference");
+    // Round PS: and of a list longer than it names here only what deviates
+    // most; the file of the whole answer is asked for without it.
+    const minera::RepeatedResultsAtMost shown_results(shown_results_wanted(request));
     // A request bound to an imported model runs only when that model is the
     // server's imported model both before and after the handler: ids are
     // never reused, so the handler's own session snapshot held it too.

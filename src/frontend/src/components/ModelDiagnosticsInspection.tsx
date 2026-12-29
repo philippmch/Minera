@@ -4,6 +4,8 @@ import { diagnosticCell, diagnosticComparison, diagnosticComparisonReportBlob, d
 import { nativeJson } from "../native-json";
 import { nativeResponseBlob, nativeResponseRequest } from "../native-response";
 import { NativeResultDetails } from "./RawJsonDetails";
+import { WholeResultButton } from "./WholeResultButton";
+import { shownResult } from "../repeated-results";
 import { downloadQueryBlob } from "../log-query";
 
 export function ModelDiagnosticsInspection({ entries }: { entries: DiagnosticEntry[] }) {
@@ -31,14 +33,16 @@ function DiagnosticResult({ entry }: { entry: DiagnosticEntry }) {
   const [tableId, setTableId] = useState("summary");
   const table = tables.find(item => item.id === tableId) ?? tables[0];
   const download = (file: Blob, suffix: string) => downloadQueryBlob(file, `minera-diagnostic-${entry.id}-${suffix}`);
-  const request = nativeResponseRequest(entry.result);
+  const request = nativeResponseRequest(entry.result), shown = useMemo(() => shownResult(entry.result), [entry]);
   return <>
     <p>{entry.label} · {entry.model} · model generation {entry.model_generation}. {request ? "Captured native HTTP response." : "Result embedded in the analysis; no submitted request was captured."}</p>
     {request && <details><summary>Exact submitted diagnostics request</summary><pre>{nativeJson(request,2)}</pre></details>}
+    {shown && <p>{shown.deviates ? `Of the ${shown.total.toLocaleString("en-US")} cases and paths replayed, the ${shown.at.length.toLocaleString("en-US")} that fit least are listed, those first.` : `All ${shown.total.toLocaleString("en-US")} cases and paths replayed fit. The first ${shown.at.length.toLocaleString("en-US")} are listed.`} The figures above and in the summary are those of all.</p>}
     <div className="query-actions">
-      <button className="btn-ghost" onClick={() => download(nativeResponseBlob(entry.result), "native.json")}>Download complete diagnostics native JSON</button>
+      {shown ? <WholeResultButton result={entry.result} shown={shown} name={`minera-diagnostic-${entry.id}-native.json`} />
+        : <button className="btn-ghost" onClick={() => download(nativeResponseBlob(entry.result), "native.json")}>Download complete diagnostics native JSON</button>}
       <button className="btn-ghost" onClick={() => download(diagnosticReportBlob(entry), "report.json")}>Download diagnostics report</button>
-      <button className="btn-ghost" onClick={() => download(new Blob([diagnosticCsv(table)], {type: "text/csv;charset=utf-8"}), encodeURIComponent(table.id) + ".csv")}>Download complete diagnostics table CSV</button>
+      <button className="btn-ghost" onClick={() => download(new Blob([diagnosticCsv(table)], {type: "text/csv;charset=utf-8"}), encodeURIComponent(table.id) + ".csv")}>{shown ? "Download the listed rows as CSV" : "Download complete diagnostics table CSV"}</button>
     </div>
     <label className="filters-field"><span>Diagnostic result table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>
       {tables.map(item => <option key={item.id} value={item.id}>{item.title} · {diagnosticRowCount(item)} rows</option>)}

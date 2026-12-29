@@ -17,6 +17,9 @@ export function showPageLog(sourceId: string | null, run?: string): void {
   shown = sourceId === null ? "none" : run ? `${run}.${sourceId}` : sourceId;
 }
 
+/** The log this page shows, as its requests name it. */
+export const pageLog = (): string | undefined => shown;
+
 /** Forgets that the page has a log at all, so requests go out as they are (tests). */
 export function forgetPageLog(): void {
   shown = undefined;

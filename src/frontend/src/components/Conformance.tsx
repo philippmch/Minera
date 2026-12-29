@@ -69,6 +69,7 @@ import {
   rulesTellMore,
 } from "../conformance";
 import { MINER_GROUPS } from "../miners";
+import { entryCount, shownEntries } from "../repeated-results";
 import { evaluationModelIds, optionalNumber } from "../app-logic";
 import { precomputedQualityRows } from "../model-comparison";
 import { PetriAnalysis } from "./PetriAnalysis";
@@ -1373,10 +1374,17 @@ function OtherAlignments({ data, importedAvailable, onRequestDfg, onRequestEditD
   </section>;
 }
 
+/** What the list below holds of a long result: the first entries, or (round PS) those that deviate most. */
+function PreviewNote({ list }: { list: readonly unknown[] }) {
+  const shown = shownEntries(list);
+  if (shown) return <small>{shown.deviates ? "The 30 entries that deviate most, those first." : "No entry deviates. The first 30 are shown."} {numberFormat.format(list.length)} can be inspected below, all {numberFormat.format(shown.total)} downloaded.</small>;
+  return list.length > 30 ? <small>Preview of the first 30 entries. Inspect every entry and download full results below.</small> : null;
+}
+
 function DfgResult({ result }: { result: DfgAlignmentResult }) {
   return <div className="other-result">
-    <p><strong>{numberFormat.format(result.alignments.length)}</strong> traces · {numberFormat.format(result.unique_variants)} unique variants searched</p>
-    {result.alignments.length > 30 && <small>Preview of the first 30 entries. Inspect every entry and download full results below.</small>}
+    <p><strong>{numberFormat.format(entryCount(result.alignments))}</strong> traces · {numberFormat.format(result.unique_variants)} unique variants searched</p>
+    <PreviewNote list={result.alignments} />
     <ol className="variant-list">{result.alignments.slice(0, 30).map((a, i) =>
       !a.computed ? <li className="variant" key={i}>
         <strong>No alignment</strong><p>The DFG has no accepting path for this trace.</p>
@@ -1387,17 +1395,17 @@ function DfgResult({ result }: { result: DfgAlignmentResult }) {
     {result.projected_dfg && <small>{result.projected_dfg.edges.length} projected edges · {result.projected_dfg.activities.length} activities</small>}
   </div>;
 }
-function DecomposedResultView({ result }: { result: DecomposedAlignmentResult }) { const first = result.traces[0]; const moves = first?.moves ?? first?.alignment ?? []; return <div className="other-result"><p><strong>{numberFormat.format(result.traces.length)}</strong> traces · {percent(result.fitness)} fitness · cost {numberFormat.format(result.total_cost)}</p><small>Visited {numberFormat.format(result.diagnostics.visited_states)} states · queued {numberFormat.format(result.diagnostics.queued_states)} · merges {numberFormat.format(result.diagnostics.merges)} · {result.complete ? "complete" : "incomplete"}{result.timed_out ? " · timed out" : ""}{result.exhausted ? " · exhausted" : ""}</small>{first && <div className="align-moves">{moves.map((move, i) => <span className={`align-move ${move.log === ">>" ? "model" : move.model === ">>" ? "log" : "sync"}`} key={i}>{move.log ?? "τ"} / {move.model ?? "τ"}</span>)}</div>}</div>; }
+function DecomposedResultView({ result }: { result: DecomposedAlignmentResult }) { const first = result.traces[0]; const moves = first?.moves ?? first?.alignment ?? []; return <div className="other-result"><p><strong>{numberFormat.format(entryCount(result.traces))}</strong> traces · {percent(result.fitness)} fitness · cost {numberFormat.format(result.total_cost)}</p><small>Visited {numberFormat.format(result.diagnostics.visited_states)} states · queued {numberFormat.format(result.diagnostics.queued_states)} · merges {numberFormat.format(result.diagnostics.merges)} · {result.complete ? "complete" : "incomplete"}{result.timed_out ? " · timed out" : ""}{result.exhausted ? " · exhausted" : ""}</small>{first && shownEntries(result.traces) && <p>{shownEntries(result.traces)!.deviates ? `The trace that deviates most, at cost ${numberFormat.format(first.cost)}.` : "No trace deviates. The first one:"} {numberFormat.format(result.traces.length)} can be inspected below, all {numberFormat.format(entryCount(result.traces))} downloaded.</p>}{first && <div className="align-moves">{moves.map((move, i) => <span className={`align-move ${move.log === ">>" ? "model" : move.model === ">>" ? "log" : "sync"}`} key={i}>{move.log ?? "τ"} / {move.model ?? "τ"}</span>)}</div>}</div>; }
 function PetriResultView({ kind, result }: { kind: "anti" | "multi"; result: PetriAntiAlignmentResult | PetriMultiAlignmentResult }) { return <div className="other-result"><p><strong>{kind === "anti" ? "Anti-alignment" : "Multi-alignment"}</strong> · objective {numberFormat.format(result.objective)}</p><div className="align-moves">{result.activities.map((activity, i) => <span className="align-move model" key={i}>{activity}</span>)}</div><small>Visible sequence</small><div className="align-moves">{result.transitions.map((transition, i) => <span className="align-move model" key={i}>t{transition}</span>)}</div><small>Transition sequence (includes silent moves) · visited {numberFormat.format(result.diagnostics.visited_states)} states · traversed {numberFormat.format(result.diagnostics.traversed_arcs)} · {result.diagnostics.exhausted ? "search exhausted" : "complete"}{kind === "anti" && "precision" in result ? ` · precision ${percent(result.precision)}` : kind === "multi" && "max_distance_to_log" in result ? ` · max distance ${numberFormat.format(result.max_distance_to_log)}` : ""}</small></div>; }
 function EditDistanceResultView({ result }: { result: EditDistanceResult }) { return <div className="other-result"><p><strong>{numberFormat.format(result.source_count)}</strong> source traces · {result.anti ? "anti-alignment" : "closest alignment"}</p><ol className="variant-list">{result.alignments.slice(0, 30).map((a, i) => <li className="variant" key={i}><div className="variant-top"><span className={`conf-pill ${grade(a.fitness)}`}>{percent(a.fitness)}</span><span className="variant-count">cost {numberFormat.format(a.cost)} · best/worst {numberFormat.format(a.best_worst_cost)} · denominator {numberFormat.format(a.denominator)} · target #{a.target_index}</span></div><div className="align-moves">{a.moves.map((m, j) => <span className={`align-move ${m.type}`} key={j}>{m.log} / {m.model}</span>)}</div></li>)}</ol></div>; }
 function EmdResultView({ result }: { result: EmdResult }) { return <div className="other-result"><p><strong>{result.distance === null ? "—" : result.distance.toFixed(6)}</strong> distance · {result.variant ?? "exact"} · {result.normalized ? "normalized masses" : "original masses"} · {result.computed ? "computed" : "not computed"}</p>{result.error && <small>{result.error}</small>}</div>; }
 
 function ProcessTreeResultView({ result }: { result: ProcessTreeAlignmentResult }) {
   return <div className="other-result">
-    <p><strong>{numberFormat.format(result.traces.length)}</strong> traces · {percent(result.fitness)} fitness · total cost {numberFormat.format(result.total_cost)}</p>
+    <p><strong>{numberFormat.format(entryCount(result.traces))}</strong> traces · {percent(result.fitness)} fitness · total cost {numberFormat.format(result.total_cost)}</p>
     <p className="variant-count">Variant {result.variant.replaceAll("_", " ")} · {result.computed ? "computed" : "not computed"} · {result.completed ? "completed" : "incomplete"}{result.timed_out ? " · timed out" : ""}{result.exhausted ? " · search exhausted" : ""}</p>
     <small>Visited {numberFormat.format(result.diagnostics.visited_states)} states · queued {numberFormat.format(result.diagnostics.queued_states)} · aligned {numberFormat.format(result.diagnostics.traces_aligned)} traces</small>
-    {result.traces.length > 30 && <small>Preview of the first 30 entries. Inspect every entry and download full results below.</small>}
+    <PreviewNote list={result.traces} />
     {result.diagnostics.message && <p className="variant-count">{result.diagnostics.message}</p>}
     <ol className="variant-list">{result.traces.slice(0, 30).map((trace, index) => <li className="variant" key={index}>
       <div className="variant-top"><span className={`conf-pill ${grade(trace.fitness)}`}>{percent(trace.fitness)}</span><span className="variant-count">cost {numberFormat.format(trace.cost)} · {trace.completed ? "complete" : "incomplete"}{trace.timed_out ? " · timed out" : ""}</span></div>

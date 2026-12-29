@@ -343,10 +343,10 @@ std::optional<DecomposedAlignmentResult> reference_align_decomposed(
   const auto shaped = reference_net(net, o);
   std::vector<DecomposedReferenceResult> aligned;
   DecomposedReferenceOracle oracle;
-  if (o.cancelled)
-    oracle.variant = [&o](const std::vector<std::string>&) {
-      throw_if_cancelled(o.cancelled, "decomposed alignment was cancelled");
-    };
+  if (o.cancelled) {
+    oracle.searching = [&o] { throw_if_cancelled(o.cancelled, "decomposed alignment was cancelled"); };
+    oracle.variant = [&oracle](const std::vector<std::string>&) { oracle.searching(); };
+  }
   try {
     aligned = reference_decomposed_alignments(shaped, distinct, oracle);
   } catch (const DecomposedReferenceError&) {

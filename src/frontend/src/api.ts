@@ -3675,15 +3675,19 @@ async function postNativeChecked<T>(path:string,guard:(value:unknown)=>value is 
   return parsed;
 }
 export function alignDecomposed(miner: string, options: DecomposedAlignmentOptions = {}): Promise<DecomposedAlignmentResult> {
-  const query = new URLSearchParams(decomposedAlignmentQuery(options)); query.set("miner", miner);
+  const query = new URLSearchParams(decomposedAlignmentQuery(options)); query.set("miner", miner); query.set("max_time_ms", String(DECOMPOSED_SEARCH_MS));
   return postAlignmentChecked(`/api/align-decomposed?${query.toString()}`, isDecomposedAlignmentResult, "decomposed alignment");
 }
+/** How long the anti- and multi-alignment may search; where every case takes its own path they would for hours. */
+const RUN_SEARCH_MS = 60_000;
+/** The decomposed one looks at each path by itself: long, but it ends on most logs. */
+const DECOMPOSED_SEARCH_MS = 300_000;
 export function alignPetriAnti(miner: string, options: PetriAntiAlignmentOptions = {}): Promise<PetriAntiAlignmentResult> {
-  const query = new URLSearchParams(petriAntiAlignmentQuery(options)); query.set("miner", miner);
+  const query = new URLSearchParams(petriAntiAlignmentQuery(options)); query.set("miner", miner); query.set("max_time_ms", String(RUN_SEARCH_MS));
   return postAlignmentChecked(`/api/align-petri-anti?${query.toString()}`, isPetriAntiAlignmentResult, "Petri anti-alignment");
 }
 export function alignPetriMulti(miner: string, options: PetriMultiAlignmentOptions = {}): Promise<PetriMultiAlignmentResult> {
-  const query = new URLSearchParams(petriMultiAlignmentQuery(options)); query.set("miner", miner);
+  const query = new URLSearchParams(petriMultiAlignmentQuery(options)); query.set("miner", miner); query.set("max_time_ms", String(RUN_SEARCH_MS));
   return postAlignmentChecked(`/api/align-petri-multi?${query.toString()}`, isPetriMultiAlignmentResult, "Petri multi-alignment");
 }
 export function reduceProcessTree(traceIndex: number, options: ProcessTreeReductionOptions = {}): Promise<ProcessTreeReductionResult> {

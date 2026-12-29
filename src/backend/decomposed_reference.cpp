@@ -1,11 +1,13 @@
 #include "minera/decomposed_reference.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
 #include <queue>
 #include <tuple>
+#include <utility>
 
 namespace minera {
 
@@ -47,112 +49,163 @@ DecomposedReferenceComponent component_of(const DecomposedReferenceNet& net, con
   return out;
 }
 
-// The synchronous product of a trace and a net, searched by Dijkstra.
+// The synchronous product of a trace and a net, searched by Dijkstra. States
+// are numbered as they are reached and ties go to the lower number, so how a
+// state is looked up does not show: a hash table over markings that lie one
+// behind the other (round PS; a map of vectors took two thirds of the time).
 class Aligner {
  public:
-  Aligner(const DecomposedReferenceNet& net, const std::vector<std::string>& trace) : net_(net), trace_(trace) {
+  explicit Aligner(const DecomposedReferenceNet& net) : places_(net.places.size()) {
     std::map<std::string, std::size_t> index;
     for (std::size_t p = 0; p < net.places.size(); ++p) index.emplace(net.places[p], p);
     std::map<std::string, std::size_t> transition;
     for (std::size_t t = 0; t < net.transitions.size(); ++t) transition.emplace(net.transitions[t].first, t);
-    pre_.resize(net.transitions.size());
-    post_.resize(net.transitions.size());
-    for (const auto& [source, target] : net.arcs) {
-      if (index.count(source) && transition.count(target)) pre_[transition.at(target)].push_back(index.at(source));
-      if (transition.count(source) && index.count(target)) post_[transition.at(source)].push_back(index.at(target));
+    transitions_.resize(net.transitions.size());
+    for (std::size_t t = 0; t < net.transitions.size(); ++t) {
+      transitions_[t].name = net.transitions[t].first;
+      transitions_[t].label = net.transitions[t].second;
     }
-    start_.assign(net.places.size(), 0);
-    final_.assign(net.places.size(), 0);
+    for (const auto& [source, target] : net.arcs) {
+      if (index.count(source) && transition.count(target))
+        transitions_[transition.at(target)].needs.push_back({index.at(source), 1});
+      if (transition.count(source) && index.count(target))
+        transitions_[transition.at(source)].gives.push_back(index.at(target));
+    }
+    for (auto& [name, label, needs, gives] : transitions_) {
+      std::sort(needs.begin(), needs.end());
+      std::vector<std::pair<std::size_t, int>> joined;
+      for (const auto& [place, tokens] : needs) {
+        if (!joined.empty() && joined.back().first == place) joined.back().second += tokens;
+        else joined.emplace_back(place, tokens);
+      }
+      needs = std::move(joined);
+    }
+    start_.assign(places_, 0);
+    final_.assign(places_, 0);
     for (const auto& [place, tokens] : net.initial) start_[index.at(place)] += static_cast<int>(tokens);
     for (const auto& [place, tokens] : net.final) final_[index.at(place)] += static_cast<int>(tokens);
   }
 
-  std::optional<DecomposedReferenceAlignment> run() {
-    struct Step {
-      std::size_t parent;
-      int kind;  // 0 log, 1 model, 2 sync
-      std::size_t transition;
-    };
-    std::map<State, std::size_t> seen;
-    std::vector<State> states;
-    std::vector<long long> costs;
-    std::vector<Step> steps;
-    std::vector<bool> closed;
+  // `searching` is called now and then, and ends a long search by throwing.
+  std::optional<DecomposedReferenceAlignment> run(const std::vector<std::string>& trace,
+                                                  const std::function<void()>& searching = {}) {
+    markings_.clear();
+    states_.clear();
+    table_.assign(64, 0);
     using Entry = std::pair<long long, std::size_t>;
     std::priority_queue<Entry, std::vector<Entry>, std::greater<>> open;
-    auto reach = [&](State state, long long cost, Step step) {
-      const auto found = seen.find(state);
-      if (found == seen.end()) {
-        seen.emplace(state, states.size());
-        states.push_back(std::move(state));
-        costs.push_back(cost);
-        steps.push_back(step);
-        closed.push_back(false);
-        open.emplace(cost, states.size() - 1);
-      } else if (!closed[found->second] && cost < costs[found->second]) {
-        costs[found->second] = cost;
-        steps[found->second] = step;
-        open.emplace(cost, found->second);
-      }
+    const auto reach = [&](const std::vector<int>& marking, std::size_t position, long long cost, std::size_t parent, int kind,
+                           std::size_t transition) {
+      const auto [at, added] = number_of(marking, position);
+      auto& state = states_[at];
+      if (!added && (state.closed || cost >= state.cost)) return;
+      state.cost = cost;
+      state.parent = parent;
+      state.kind = kind;
+      state.transition = transition;
+      open.emplace(cost, at);
     };
-    reach({start_, 0}, 0, {static_cast<std::size_t>(-1), -1, 0});
+    reach(start_, 0, 0, static_cast<std::size_t>(-1), -1, 0);
+    std::vector<int> here(places_), next(places_);
+    std::size_t closed = 0;
     while (!open.empty()) {
       const auto [cost, at] = open.top();
       open.pop();
-      if (closed[at] || cost != costs[at]) continue;
-      closed[at] = true;
-      const State state = states[at];
-      if (state.second == trace_.size() && state.first == final_) return path(at, costs[at], states, steps);
-      if (states.size() > kMaxStates) throw DecomposedReferenceError("alignment search exceeds its state limit");
-      if (state.second < trace_.size()) {
-        reach({state.first, state.second + 1}, cost + kDeviation, {at, 0, 0});
-      }
-      for (std::size_t t = 0; t < net_.transitions.size(); ++t) {
-        bool enabled = true;
-        auto marking = state.first;
-        for (const auto p : pre_[t]) {
-          if (marking[p] == 0) {
-            enabled = false;
-            break;
-          }
-          --marking[p];
-        }
-        if (!enabled) continue;
-        for (const auto p : post_[t]) ++marking[p];
-        const auto& label = net_.transitions[t].second;
-        reach({marking, state.second}, cost + (label ? kDeviation : kSilent), {at, 1, t});
-        if (label && state.second < trace_.size() && trace_[state.second] == *label)
-          reach({marking, state.second + 1}, cost, {at, 2, t});
+      if (states_[at].closed || cost != states_[at].cost) continue;
+      states_[at].closed = true;
+      std::copy_n(markings_.begin() + static_cast<std::ptrdiff_t>(at * places_), places_, here.begin());
+      const auto position = states_[at].position;
+      if (position == trace.size() && here == final_) return path(at, trace);
+      if (states_.size() > kMaxStates) throw DecomposedReferenceError("alignment search exceeds its state limit");
+      if (searching && ++closed % 4096 == 0) searching();
+      if (position < trace.size()) reach(here, position + 1, cost + kDeviation, at, 0, 0);
+      for (std::size_t t = 0; t < transitions_.size(); ++t) {
+        const auto& transition = transitions_[t];
+        // A count beyond an int has come out negative: more than is needed.
+        if (!std::all_of(transition.needs.begin(), transition.needs.end(),
+                         [&](const auto& need) { return here[need.first] < 0 || here[need.first] >= need.second; }))
+          continue;
+        next = here;
+        for (const auto& [place, tokens] : transition.needs) next[place] -= tokens;
+        for (const auto place : transition.gives) ++next[place];
+        reach(next, position, cost + (transition.label ? kDeviation : kSilent), at, 1, t);
+        if (transition.label && position < trace.size() && trace[position] == *transition.label)
+          reach(next, position + 1, cost, at, 2, t);
       }
     }
     return std::nullopt;
   }
 
  private:
-  using State = std::pair<std::vector<int>, std::size_t>;
+  struct NetTransition {
+    std::string name;
+    std::optional<std::string> label;
+    std::vector<std::pair<std::size_t, int>> needs;  // place and tokens
+    std::vector<std::size_t> gives;
+  };
+  struct State {
+    std::size_t position = 0;
+    std::size_t hash = 0;
+    long long cost = 0;
+    std::size_t parent = 0;
+    std::size_t transition = 0;
+    int kind = -1;  // 0 log, 1 model, 2 sync
+    bool closed = false;
+  };
 
-  template <typename Step>
-  DecomposedReferenceAlignment path(std::size_t at, long long cost, const std::vector<State>& states,
-                                    const std::vector<Step>& steps) const {
+  // The state's number, and whether it is a new one.
+  std::pair<std::size_t, bool> number_of(const std::vector<int>& marking, std::size_t position) {
+    std::uint64_t mixed = position + 1;
+    for (const int tokens : marking) {
+      mixed = (mixed ^ static_cast<std::uint32_t>(tokens)) * 0x9E3779B97F4A7C15ULL;
+      mixed ^= mixed >> 32;
+    }
+    const auto hash = static_cast<std::size_t>(mixed);
+    auto slot = hash & (table_.size() - 1);
+    for (; table_[slot] != 0; slot = (slot + 1) & (table_.size() - 1)) {
+      const std::size_t at = table_[slot] - 1;
+      const auto& state = states_[at];
+      if (state.hash == hash && state.position == position &&
+          std::equal(marking.begin(), marking.end(), markings_.begin() + static_cast<std::ptrdiff_t>(at * places_)))
+        return {at, false};
+    }
+    const auto at = states_.size();
+    table_[slot] = static_cast<std::uint32_t>(at + 1);
+    markings_.insert(markings_.end(), marking.begin(), marking.end());
+    auto& state = states_.emplace_back();
+    state.position = position;
+    state.hash = hash;
+    if (states_.size() * 2 > table_.size()) {
+      table_.assign(table_.size() * 4, 0);
+      for (std::size_t n = 0; n < states_.size(); ++n) {
+        auto place = states_[n].hash & (table_.size() - 1);
+        while (table_[place] != 0) place = (place + 1) & (table_.size() - 1);
+        table_[place] = static_cast<std::uint32_t>(n + 1);
+      }
+    }
+    return {at, true};
+  }
+
+  DecomposedReferenceAlignment path(std::size_t at, const std::vector<std::string>& trace) const {
     DecomposedReferenceAlignment out;
-    out.cost = cost;
-    while (steps[at].kind >= 0) {
-      const auto& step = steps[at];
-      const auto position = states[step.parent].second;
+    out.cost = states_[at].cost;
+    while (states_[at].kind >= 0) {
+      const auto& step = states_[at];
+      const auto position = states_[step.parent].position;
       DecomposedReferenceMove move;
       if (step.kind == 1) {
         move.trace_transition = ">>";
         move.log = ">>";
       } else {
-        move.log = trace_[position];
+        move.log = trace[position];
         move.trace_transition = "t_" + move.log + "_" + std::to_string(position);
       }
       if (step.kind == 0) {
         move.model_transition = ">>";
         move.model = ">>";
       } else {
-        move.model_transition = net_.transitions[step.transition].first;
-        move.model = net_.transitions[step.transition].second;
+        move.model_transition = transitions_[step.transition].name;
+        move.model = transitions_[step.transition].label;
       }
       out.moves.push_back(std::move(move));
       at = step.parent;
@@ -161,10 +214,13 @@ class Aligner {
     return out;
   }
 
-  const DecomposedReferenceNet& net_;
-  const std::vector<std::string>& trace_;
-  std::vector<std::vector<std::size_t>> pre_, post_;
+  std::size_t places_;
+  std::vector<NetTransition> transitions_;
   std::vector<int> start_, final_;
+  // The states of the search under way.
+  std::vector<int> markings_;
+  std::vector<State> states_;
+  std::vector<std::uint32_t> table_;  // number + 1, 0 where there is none
 };
 
 using Activities = std::map<std::string, std::vector<int>>;
@@ -251,7 +307,7 @@ long long reference_decomposed_move_cost(const DecomposedReferenceMove& move) {
 
 std::optional<DecomposedReferenceAlignment> reference_decomposed_alignment(const DecomposedReferenceNet& net,
                                                                            const std::vector<std::string>& trace) {
-  return Aligner(net, trace).run();
+  return Aligner(net).run(trace);
 }
 
 std::size_t reference_decomposed_best_worst_cost(const DecomposedReferenceNet& net) {
@@ -351,6 +407,7 @@ std::vector<DecomposedReferenceResult> reference_decomposed_alignments(
   std::vector<DecomposedReferenceComponent> objects(decomposition.begin(), decomposition.end());
   std::map<std::pair<std::size_t, std::vector<std::string>>, std::optional<DecomposedReferenceAlignment>> alignment_cache;
   std::map<std::set<std::vector<std::string>>, std::size_t> merge_cache;
+  std::map<std::size_t, Aligner> aligners;
   std::map<std::vector<std::string>, DecomposedReferenceResult> done;
   std::vector<DecomposedReferenceResult> out;
   for (const auto& trace : traces) {
@@ -387,7 +444,7 @@ std::vector<DecomposedReferenceResult> reference_decomposed_alignments(
       auto cached = alignment_cache.find(key);
       if (cached == alignment_cache.end()) {
         auto alignment = oracle.align ? oracle.align(object, objects[object], projection)
-                                      : reference_decomposed_alignment(objects[object].net, projection);
+                                      : aligners.try_emplace(object, objects[object].net).first->second.run(projection, oracle.searching);
         cached = alignment_cache.emplace(key, std::move(alignment)).first;
       }
       results.push_back(cached->second);

@@ -136,6 +136,8 @@ struct DecomposedReferenceOracle {
       align;
   std::function<void(const std::vector<std::size_t>& inputs, std::size_t merged)> merged;
   std::function<void(const std::vector<std::size_t>& components)> recomposed;
+  // Called now and then during one long search; ends it by throwing.
+  std::function<void()> searching;
 };
 
 struct DecomposedReferenceResult {

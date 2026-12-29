@@ -61,6 +61,8 @@ function namesImportedModel(input: string, body: RequestInit["body"]): boolean {
  * The init to send for `input`: unchanged unless it names the imported model
  * and an id is known, in which case the id header is added.
  */
+/** The imported model a request to `input` would be bound to now; undefined where it names none. */
+export const importedModelOf = (input: string): string | undefined => namesImportedModel(input, undefined) ? importedModelId : undefined;
 export function importedModelRequestInit(input: string, init?: RequestInit): RequestInit | undefined {
   if (importedModelId === undefined || !namesImportedModel(input, init?.body)) return init;
   const headers = new Headers(init?.headers);

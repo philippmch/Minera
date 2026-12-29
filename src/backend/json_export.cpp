@@ -17,6 +17,7 @@
 #include <new>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -62,6 +63,9 @@ thread_local bool t_compact_analysis_lists = false;
 thread_local bool t_case_results_by_reference = false;
 // Set while entries that many cases share are too (RepeatedResultsByReference).
 thread_local bool t_repeated_results_by_reference = false;
+// Above how many distinct entries only the ones that deviate most are listed
+// (RepeatedResultsAtMost); 0 lists them all.
+thread_local std::size_t t_repeated_results_most = 0;
 // Whether the long lists of pairs and rules are written by columns too
 // (JsonRecordList, round MP): the app asks for both at once.
 bool lists_by_columns() { return t_compact_analysis_lists && t_case_results_by_reference; }
@@ -194,10 +198,11 @@ std::string_view process_tree_alignment_move_type_name(ProcessTreeAlignmentMoveT
 struct DistinctTexts {
   std::vector<std::string> texts;
   std::vector<std::size_t> of;
+  bool too_many = false;  // more than the `most` asked for: nothing is listed
 };
 
 template <class Write>
-DistinctTexts distinct_texts(std::size_t count, Write&& write) {
+DistinctTexts distinct_texts(std::size_t count, Write&& write, std::size_t most = 0) {
   // Round NB: the results are written in parts side by side (110,000 cases'
   // Declare results took 0.35 s on one thread, the last section of the
   // answer to be ready), each part listing its own distinct ones; the parts
@@ -210,11 +215,14 @@ DistinctTexts distinct_texts(std::size_t count, Write&& write) {
   };
   std::vector<Part> parts;
   std::mutex parts_mutex;
+  std::atomic<bool> too_many{false};
   detail::in_parallel_parts(count, 10'000, [&](std::size_t begin, std::size_t end) {
     Part part{begin, end, {}};
     std::unordered_map<std::string, std::size_t> positions;
     std::ostringstream text;
     for (std::size_t n = begin; n < end; ++n) {
+      if (most != 0 && part.results.size() > most) too_many = true;
+      if (too_many) return;
       text.str({});
       write(text, n);
       const auto [it, inserted] = positions.emplace(std::move(text).str(), part.results.size());
@@ -224,6 +232,10 @@ DistinctTexts distinct_texts(std::size_t count, Write&& write) {
     const std::lock_guard<std::mutex> lock(parts_mutex);
     parts.push_back(std::move(part));
   });
+  if (too_many) {
+    all.too_many = true;
+    return all;
+  }
   std::sort(parts.begin(), parts.end(), [](const Part& left, const Part& right) { return left.begin < right.begin; });
   std::unordered_map<std::string_view, std::size_t> positions;
   std::vector<std::string*> results;
@@ -236,6 +248,10 @@ DistinctTexts distinct_texts(std::size_t count, Write&& write) {
     }
     for (std::size_t n = part.begin; n < part.end; ++n) all.of[n] = joined[all.of[n]];
   }
+  if (most != 0 && results.size() > most) {
+    all.too_many = true;
+    return all;
+  }
   all.texts.reserve(results.size());
   for (auto* text : results) all.texts.push_back(std::move(*text));
   return all;
@@ -247,10 +263,54 @@ void write_numbers(std::ostream& out, const std::vector<std::size_t>& numbers) {
   out << ']';
 }
 
+// A list by reference: each distinct entry once and which one each case has.
+// `shown` names the entries listed where they are not all of the `count`
+// (RepeatedResultsAtMost), those that deviate most first.
+struct ReferencedList {
+  DistinctTexts found;
+  std::size_t count = 0;
+  std::optional<std::vector<std::size_t>> shown;
+};
+
+// `deviation(n)` says how far entry n is from what it is held against.
+template <class Write, class Deviation>
+ReferencedList referenced_list(std::size_t count, Write&& write, Deviation&& deviation) {
+  ReferencedList list;
+  list.count = count;
+  const auto most = t_repeated_results_most;
+  list.found = distinct_texts(count, write, most);
+  if (!list.found.too_many) return list;
+  std::vector<double> values(count);
+  for (std::size_t n = 0; n < count; ++n) {
+    values[n] = deviation(n);
+    if (std::isnan(values[n])) values[n] = std::numeric_limits<double>::infinity();
+  }
+  auto& shown = list.shown.emplace(count);
+  std::iota(shown.begin(), shown.end(), std::size_t{0});
+  std::partial_sort(shown.begin(), shown.begin() + static_cast<std::ptrdiff_t>(most), shown.end(),
+                    [&](std::size_t a, std::size_t b) { return values[a] != values[b] ? values[a] > values[b] : a < b; });
+  shown.resize(most);
+  list.found = distinct_texts(most, [&](std::ostream& out, std::size_t n) { write(out, shown[n]); });
+  return list;
+}
+
+void write_referenced_list(std::ostream& out, const ReferencedList& list) {
+  out << "{\"results\": [";
+  for (std::size_t k = 0; k < list.found.texts.size(); ++k) out << (k != 0 ? ", " : "") << list.found.texts[k];
+  out << "], \"of_case\": ";
+  write_numbers(out, list.found.of);
+  if (list.shown) {
+    out << ", \"entries\": " << list.count << ", \"shown\": ";
+    write_numbers(out, *list.shown);
+  }
+  out << '}';
+}
+
 // The list whose entry n `write(out, n)` writes: written out, or while
 // RepeatedResultsByReference lives each distinct entry once.
-template <class Write>
-void write_repeated(std::ostream& out, std::size_t count, std::string_view comma, Write&& write) {
+template <class Write, class Deviation>
+void write_repeated(std::ostream& out, std::size_t count, std::string_view comma, Write&& write,
+                    Deviation&& deviation) {
   if (!t_repeated_results_by_reference) {
     out << '[';
     for (std::size_t n = 0; n < count; ++n) {
@@ -260,12 +320,7 @@ void write_repeated(std::ostream& out, std::size_t count, std::string_view comma
     out << ']';
     return;
   }
-  const auto found = distinct_texts(count, write);
-  out << "{\"results\": [";
-  for (std::size_t k = 0; k < found.texts.size(); ++k) out << (k != 0 ? ", " : "") << found.texts[k];
-  out << "], \"of_case\": ";
-  write_numbers(out, found.of);
-  out << '}';
+  write_referenced_list(out, referenced_list(count, write, deviation));
 }
 
 void write_process_tree_alignment(std::ostream& out,
@@ -314,7 +369,7 @@ void write_process_tree_alignment(std::ostream& out,
       out << '}';
     }
     out << "]}";
-  });
+  }, [&](std::size_t i) { return result.traces[i].cost; });
   out << '}';
 }
 
@@ -2188,20 +2243,25 @@ void write_conformance(std::ostream& out,
     out << ", \"count\": " << variants[i].count << ", \"fitness\": ";
     write_finite_or_null(out, variants[i].fitness);
     out << '}';
-  });
+  }, [&](std::size_t i) { return 1.0 - variants[i].fitness; });
   if (conformance.trace_diagnostics) {
     out << ", \"trace_diagnostics\": ";
     const auto& traces = *conformance.trace_diagnostics;
     if (t_repeated_results_by_reference) {
+      const auto list = referenced_list(traces.size(),
+          [&](std::ostream& text, std::size_t i) { write_token_replay_trace(text, traces[i], false); },
+          [&](std::size_t i) { return 1.0 - traces[i].trace_fitness; });
+      const auto listed = list.shown ? list.shown->size() : traces.size();
       out << "{\"case_ids\": [";
       bool counted = true;
       std::vector<std::size_t> indices;
-      indices.reserve(traces.size());
-      for (std::size_t i = 0; i < traces.size(); ++i) {
-        if (i) out << ", ";
-        write_json_string(out, traces[i].case_id);
-        indices.push_back(traces[i].trace_index);
-        counted = counted && traces[i].trace_index == i;
+      indices.reserve(listed);
+      for (std::size_t n = 0; n < listed; ++n) {
+        const auto& trace = traces[list.shown ? (*list.shown)[n] : n];
+        if (n) out << ", ";
+        write_json_string(out, trace.case_id);
+        indices.push_back(trace.trace_index);
+        counted = counted && trace.trace_index == n;
       }
       out << "], ";
       if (!counted) {
@@ -2210,13 +2270,13 @@ void write_conformance(std::ostream& out,
         out << ", ";
       }
       out << "\"entries\": ";
+      write_referenced_list(out, list);
+      out << '}';
+    } else {
+      write_repeated(out, traces.size(), ", ",
+          [&](std::ostream& text, std::size_t i) { write_token_replay_trace(text, traces[i], true); },
+          [](std::size_t) { return 0.0; });
     }
-    // Asked here, not in the lambda: it may run on helper threads.
-    const bool with_case = !t_repeated_results_by_reference;
-    write_repeated(out, traces.size(), ", ", [&](std::ostream& text, std::size_t i) {
-      write_token_replay_trace(text, traces[i], with_case);
-    });
-    if (!with_case) out << '}';
   }
   if (conformance.duration_diagnostics) {
     out << ", \"duration_diagnostics\": ";
@@ -5013,6 +5073,15 @@ RepeatedResultsByReference::~RepeatedResultsByReference() {
   t_repeated_results_by_reference = previous_;
 }
 
+RepeatedResultsAtMost::RepeatedResultsAtMost(std::size_t entries)
+    : previous_(t_repeated_results_most) {
+  t_repeated_results_most = entries;
+}
+
+RepeatedResultsAtMost::~RepeatedResultsAtMost() {
+  t_repeated_results_most = previous_;
+}
+
 AnalysisBatchFrameReferences::AnalysisBatchFrameReferences(bool frame)
     : previous_(t_batch_frame_references) {
   t_batch_frame_references = previous_ || frame;
@@ -6530,7 +6599,8 @@ std::string decomposed_alignment_json(const DecomposedAlignmentResult& result) {
   write_round_trip_double(out, result.fitness);
   out << ",\"best_worst_cost\":" << result.best_worst_cost << ",\"trace_count\":" << result.trace_count << ",\"total_cost\":" << result.total_cost
       << ",\"diagnostics\":{\"decompositions\":" << result.diagnostics.decompositions << ",\"components\":" << result.diagnostics.components << ",\"merges\":" << result.diagnostics.merges << ",\"cache_hits\":" << result.diagnostics.cache_hits << ",\"cache_misses\":" << result.diagnostics.cache_misses << ",\"border_disagreements\":" << result.diagnostics.border_disagreements << ",\"agreement_iterations\":" << result.diagnostics.agreement_iterations << ",\"visited_states\":" << result.diagnostics.visited_states << ",\"queued_states\":" << result.diagnostics.queued_states << ",\"traversed_arcs\":" << result.diagnostics.traversed_arcs << ",\"whole_net_fallback\":" << (result.diagnostics.whole_net_fallback?"true":"false") << ",\"note\":"; write_json_string(out,result.diagnostics.note); out << "},\"traces\":";
-  write_repeated(out, result.traces.size(), ",", [&](std::ostream& out, std::size_t i) { const auto& t=result.traces[i]; out<<"{\"activities\":["; for(std::size_t j=0;j<t.activities.size();++j){if(j)out<<',';write_json_string(out,t.activities[j]);} out<<"],\"count\":"<<t.count<<",\"complete\":"<<(t.complete?"true":"false")<<",\"timed_out\":"<<(t.timed_out?"true":"false")<<",\"exhausted\":"<<(t.exhausted?"true":"false")<<",\"cost\":"<<t.cost<<",\"fitness\":"; write_round_trip_double(out,t.fitness); out<<",\"best_worst_cost\":"<<t.best_worst_cost<<",\"moves\":["; for(std::size_t j=0;j<t.alignment.size();++j){if(j)out<<',';const auto&m=t.alignment[j];out<<"{\"log\":";if(m.log)write_json_string(out,*m.log);else out<<"null";out<<",\"model\":";if(m.model)write_json_string(out,*m.model);else out<<"null";out<<",\"transition\":"<<(m.transition==static_cast<std::size_t>(-1)?-1:static_cast<long long>(m.transition))<<"}";} out<<"]}"; });
+  write_repeated(out, result.traces.size(), ",", [&](std::ostream& out, std::size_t i) { const auto& t=result.traces[i]; out<<"{\"activities\":["; for(std::size_t j=0;j<t.activities.size();++j){if(j)out<<',';write_json_string(out,t.activities[j]);} out<<"],\"count\":"<<t.count<<",\"complete\":"<<(t.complete?"true":"false")<<",\"timed_out\":"<<(t.timed_out?"true":"false")<<",\"exhausted\":"<<(t.exhausted?"true":"false")<<",\"cost\":"<<t.cost<<",\"fitness\":"; write_round_trip_double(out,t.fitness); out<<",\"best_worst_cost\":"<<t.best_worst_cost<<",\"moves\":["; for(std::size_t j=0;j<t.alignment.size();++j){if(j)out<<',';const auto&m=t.alignment[j];out<<"{\"log\":";if(m.log)write_json_string(out,*m.log);else out<<"null";out<<",\"model\":";if(m.model)write_json_string(out,*m.model);else out<<"null";out<<",\"transition\":"<<(m.transition==static_cast<std::size_t>(-1)?-1:static_cast<long long>(m.transition))<<"}";} out<<"]}"; },
+      [&](std::size_t i) { return result.traces[i].cost; });
   out << '}'; return out.str();
 }
 
@@ -7170,6 +7240,8 @@ std::string dfg_alignment_json(const DfgAlignmentLogResult& result,
       if (j + 1 < a.alignment.size()) out << ',';
     }
     out << "]}";
+  }, [&](std::size_t i) {
+    return result.alignments[i].computed ? result.alignments[i].cost : std::numeric_limits<double>::infinity();
   });
   if (projection != nullptr) {
     out << ", \"projected_dfg\": {\"edges\": [";

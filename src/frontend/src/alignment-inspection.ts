@@ -3,6 +3,7 @@ import type { DfgAlignmentResult, EditDistanceResult, ProcessTreeAlignmentResult
   ProcessTreeReductionResult, EmdResult } from "./types";
 import { nativeCell, nativeJson, nativeJsonBlob } from "./native-json";
 import { lazyDiagnosticTable } from "./model-diagnostics";
+import { listedOf, shownEntries, type ShownEntries } from "./repeated-results";
 import { readNativeResponse, nativeResponseJson, nativeResponseRequest, hasNativeResponse, type NativeRequest } from "./native-response";
 
 export type AlignmentKind = "dfg" | "edit" | "process-tree" | "decomposed" | "anti" | "multi" | "reduction" | "emd";
@@ -17,7 +18,7 @@ export function alignmentRequest(result: InspectableAlignment): AlignmentRequest
 export function alignmentJson(result: InspectableAlignment): string { return nativeResponseJson(result); }
 const reportOf = (entry: AlignmentEntry, dataset: string) => ({ family: "ALIGNMENT_INSPECTION", kind: entry.kind, dataset,
     origin: hasNativeResponse(entry.result) ? "native_http_response" : "embedded_result",
-    request: nativeResponseRequest(entry.result) ?? null, native_result: entry.result });
+    request: nativeResponseRequest(entry.result) ?? null, ...listedOf(alignmentShown(entry.result)), native_result: entry.result });
 export function alignmentReport(entry: AlignmentEntry, dataset: string): string { return nativeJson(reportOf(entry, dataset), 2); }
 /** alignmentReport as a file, however long it is. */
 export function alignmentReportBlob(entry: AlignmentEntry, dataset: string): Blob {
@@ -62,6 +63,11 @@ export function alignmentTraceRows(result: InspectableAlignment): Record<string,
   const root = result as unknown as Record<string, unknown>;
   return (Array.isArray(root.alignments) ? root.alignments : Array.isArray(root.traces) ? root.traces : []).filter(record);
 }
+/** Which entries of them all alignmentTraceRows gives, where it is not every one. */
+export function alignmentShown(result: InspectableAlignment): ShownEntries | undefined {
+  const root = result as unknown as { alignments?: object; traces?: object };
+  return shownEntries(root.alignments ?? root.traces);
+}
 export function alignmentMoves(trace: Record<string, unknown>): unknown[] {
   return Array.isArray(trace.moves) ? trace.moves : Array.isArray(trace.alignment) ? trace.alignment : [];
 }
@@ -80,7 +86,7 @@ export function alignmentTables(entry: AlignmentEntry): AlignmentTable[] {
     ] });
   }
   if (record(root.diagnostics)) tables.push(properties("diagnostics", "Search diagnostics", root.diagnostics));
-  const traces = alignmentTraceRows(entry.result);
+  const traces = alignmentTraceRows(entry.result), shown = alignmentShown(entry.result);
   if (Array.isArray(root.alignments) || Array.isArray(root.traces)) {
     // Round PK: 190,000 cases have 1.4 million moves, of which one page is looked at: the rows are made when they are read.
     const later = (id: string, title: string, prefix: string[], lists: Iterable<unknown[]>, omit: string[], count: number, eachRow: (put: (identity: unknown[], list: unknown[], at: number) => void) => void) => {
@@ -92,10 +98,10 @@ export function alignmentTables(entry: AlignmentEntry): AlignmentTable[] {
       }));
     };
     later("traces", entry.kind === "decomposed" ? "Decomposed entries (native counts)" : "Alignment traces", ["entry_index"], [traces], ["moves", "alignment"], traces.length,
-      put => traces.forEach((_, i) => put([i], traces, i)));
+      put => traces.forEach((_, i) => put([shown?.at[i] ?? i], traces, i)));
     const moves = traces.map(alignmentMoves);
     later("moves", "All alignment moves", ["entry_index", "move_index"], moves, [], moves.reduce((sum, list) => sum + list.length, 0),
-      put => moves.forEach((list, i) => list.forEach((_, j) => put([i, j], list, j))));
+      put => moves.forEach((list, i) => list.forEach((_, j) => put([shown?.at[i] ?? i, j], list, j))));
   }
   if (record(root.projected_dfg)) {
     for (const [key, value] of Object.entries(root.projected_dfg)) if (Array.isArray(value))

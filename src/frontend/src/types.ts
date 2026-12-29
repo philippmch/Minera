@@ -1,3 +1,4 @@
+import { entryCount } from "./repeated-results";
 export interface ActivityStat {
   name: string;
   count: number;
@@ -3827,7 +3828,7 @@ function everyOnce(items: readonly unknown[], test: (item: unknown) => boolean):
 export function isDfgAlignmentResult(value: unknown): value is DfgAlignmentResult {
   if (!isRecord(value) || value.family !== "DFG" || value.variant !== "CLASSIC" ||
       !Number.isSafeInteger(value.unique_variants) || (value.unique_variants as number) < 0 ||
-      !Array.isArray(value.alignments) || (value.unique_variants as number) > value.alignments.length) return false;
+      !Array.isArray(value.alignments) || (value.unique_variants as number) > entryCount(value.alignments)) return false;
   return everyOnce(value.alignments, (a) => {
     if (!isRecord(a) || typeof a.computed !== "boolean") return false;
     if (!a.computed) return value.projected_dfg === undefined && value.projected_log === undefined &&

@@ -1,5 +1,7 @@
 #include "minera/petri_anti_alignment.hpp"
 
+#include "discounted_run_distances.hpp"
+#include "minera/cancellation.hpp"
 #include "minera/dfg_variants.hpp"
 
 #include <algorithm>
@@ -28,16 +30,6 @@ struct MarkingLess {
   }
 };
 
-// Discounted DP has an asymmetric prefix recurrence.  Its model-side rules
-// recognize null moves, tau, and n*-style labels; modeled interior cells
-// additionally recognize labels containing skip.
-bool silent_prefix(const Token& token) {
-  return token.tau || token.value == "tau" ||
-         (!token.value.empty() && token.value.front() == 'n');
-}
-bool silent_modeled_cell(const Token& token) {
-  return silent_prefix(token) || token.value.find("skip") != std::string::npos;
-}
 bool silent_run_label(const std::string& value) {
   return value.find("tau") != std::string::npos ||
          (!value.empty() && value.front() == 'n') ||
@@ -46,39 +38,6 @@ bool silent_run_label(const std::string& value) {
 
 bool silent_run_label(const Token& token) {
   return token.tau || silent_run_label(token.value);
-}
-
-double discounted_distance(Sequence s1, Sequence s2, double exponent) {
-  bool modeled = true;
-  if (s1.size() < s2.size()) {
-    std::swap(s1, s2);
-    modeled = false;
-  }
-  const std::size_t n = s1.size(), m = s2.size();
-  std::vector<double> previous(m + 1, 0.0), current(m + 1, 0.0);
-  auto weight = [exponent](std::size_t k) { return std::pow(exponent, -static_cast<double>(k)); };
-  for (std::size_t j = 1; j <= m; ++j) {
-    // In the unmodeled orientation, silent model elements are free along the
-    // initial row, matching the asymmetric discounted recurrence.
-    previous[j] = previous[j - 1] + ((!modeled && silent_prefix(s2[j - 1])) ? 0.0 : weight(j - 1));
-  }
-  for (std::size_t i = 1; i <= n; ++i) {
-    // Silent modeled moves are free along the initial column in this
-    // discounted recurrence; the ordinary diagnostic metric has separate
-    // raw-index borders below.
-    current[0] = previous[0] + ((modeled && silent_prefix(s1[i - 1])) ? 0.0 : weight(i - 1));
-    for (std::size_t j = 1; j <= m; ++j) {
-      const double edit = weight(i - 1 + j);
-      const double insertion = previous[j] + ((modeled && silent_modeled_cell(s1[i - 1])) ? 0.0 : edit);
-      const double deletion = current[j - 1] + ((!modeled && silent_prefix(s2[j - 1])) ? 0.0 : edit);
-      double diagonal = std::numeric_limits<double>::infinity();
-      if (s1[i - 1].value == s2[j - 1].value && s1[i - 1].tau == s2[j - 1].tau)
-        diagonal = previous[j - 1];
-      current[j] = std::min({deletion, insertion, diagonal});
-    }
-    previous.swap(current);
-  }
-  return previous[m];
 }
 
 double ordinary_insert_delete(const Sequence& model,
@@ -151,9 +110,6 @@ Sequence run_sequence(const Node& node, const PetriNet& net) {
   }
   return out;
 }
-Sequence variant_sequence(const std::vector<std::string>& v) {
-  Sequence out; for (const auto& s : v) out.push_back(Token{s, false}); return out;
-}
 
 bool path_less(const Node& a, const Node& b, const PetriNet& net) {
   auto key = [&net](const Node& n) {
@@ -197,17 +153,18 @@ PetriAntiAlignmentResult anti_align_petri(const PetriNet& net, const EventLog& l
   if (final.empty()) { final.assign(net.place_count(), 0); final[net.sink()] = 1; }
   if (initial.size() != net.place_count() || final.size() != net.place_count()) throw std::invalid_argument("petri marking vectors must match place_count");
   const std::size_t limit = options.max_states ? options.max_states : options.marking_limit;
+  detail::DiscountedRunDistances distances(net, variants, options.exponent);
+  CancellationCheck check(options.cancelled, "petri anti-alignment cancelled", variants.size() > 200 ? 1 : 64);
+  const auto smaller = [](double a, double b) { return std::min(a, b); };
+  std::vector<double> tail(distances.longest() + 1);
   auto bound = [&](const Node& n) {
-    const auto run = run_sequence(n, net); const double divisor = std::pow(1.0 + options.epsilon, static_cast<double>(run.size()));
-    double best = std::numeric_limits<double>::infinity();
-    for (const auto& v : variants) {
-      const auto d = discounted_distance(run, variant_sequence(v), options.exponent);
-      // The tail starts after the complete DP matrix (model + variant
-      // coordinates), while the normalization divisor uses model length.
-      const double tail = std::pow(options.exponent, -static_cast<double>(run.size() + v.size())) / (options.exponent - 1.0);
-      best = std::min(best, (d + tail) / divisor);
-    }
-    return -best;
+    const auto length = n.path.size(); const double divisor = std::pow(1.0 + options.epsilon, static_cast<double>(length));
+    // The tail starts after the complete DP matrix (model + variant
+    // coordinates), while the normalization divisor uses model length.
+    for (std::size_t k = 0; k < tail.size(); ++k)
+      tail[k] = std::pow(options.exponent, -static_cast<double>(length + k)) / (options.exponent - 1.0);
+    return -distances.over_paths(n.path, std::numeric_limits<double>::infinity(),
+                                 [&](std::size_t k, double d) { return (d + tail[k]) / divisor; }, smaller);
   };
   struct Compare {
     const PetriNet* net; bool operator()(const Node& a, const Node& b) const {
@@ -231,9 +188,9 @@ PetriAntiAlignmentResult anti_align_petri(const PetriNet& net, const EventLog& l
     // better than the incumbent (i.e. -priority <= best_score), stop.
     if (have_best && node.priority > -best_score) break;
     if (node.marking == final) {
-      const auto run = run_sequence(node, net); const double div = std::pow(1.0 + options.epsilon, static_cast<double>(run.size()));
-      double score = std::numeric_limits<double>::infinity();
-      for (const auto& v : variants) score = std::min(score, discounted_distance(run, variant_sequence(v), options.exponent) / div);
+      const double div = std::pow(1.0 + options.epsilon, static_cast<double>(node.path.size()));
+      const double score = distances.over_paths(node.path, std::numeric_limits<double>::infinity(),
+                                                [&](std::size_t, double d) { return d / div; }, smaller);
       if (!have_best || score > best_score ||
           (score == best_score && path_preferred(node, best_node, net))) {
         have_best = true; best_score = score; best_node = node;
@@ -253,6 +210,7 @@ PetriAntiAlignmentResult anti_align_petri(const PetriNet& net, const EventLog& l
       fire_petri_transition(t, marking);
       const auto closed_child = closed.find(marking);
       if (closed_child != closed.end() && closed_child->second > limit) { diagnostics.exhausted = true; continue; }
+      check();
       Node child{std::move(marking), node.path, 0.0}; child.path.push_back(ti); child.priority = bound(child);
       if (child.priority == node.priority) continue;
       queue.push(std::move(child)); ++diagnostics.queued_states;
