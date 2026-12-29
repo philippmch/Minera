@@ -28,6 +28,8 @@ function changes(rows: readonly string[][], index: number, caseIndex: number): n
 
 /** Round LM-C99: what an approver made of it. A log of a document's states has others beside these ("Submitted", "Paid"). */
 const VERDICT = /^(?:(?:pre-?|auto-?|not )?(?:approved?|accepted|confirmed|denied|rejected|declined|refused|returned|sent back|escalated|delegated|skipped|withdrawn|expired|pending|open)|genehmigt|freigegeben|abgelehnt|zurückgewiesen|offen|ausstehend|approuvé|refusé|aprobado|rechazado|)$/i;
+/** Round LM-C291: a verdict, or that all was well. */
+const WENT_SO = new RegExp(`${VERDICT.source}|^(?:ok|done|completed?|yes|no|agreed|passed|failed|not required|n/a)$`, "i");
 const NO_STEP = /(^|[^a-z])(currency|country|region|site|plant|company|customer|vendor|supplier|priority|title|subject|description|comments?|remarks?|notes?|product|item|amount|cost|price|total|channel|source|system)([^a-z]|$)/;
 
 /** The column that says which approval a verdict was given at ("Cost Center Owner", "Finance"), where each row of a case names another. */
@@ -44,9 +46,11 @@ function decidedAt(names: readonly string[], rows: readonly string[][], at: numb
 
 /** Round LM-C130: what a database did to a row: an audit trigger's "I", "U" and "D". The row's own status, which it led to, is the step. */
 const DONE_TO_ROW = /^(?:[IUDT]|INSERT|UPDATE|DELETE|TRUNCATE)$/i, STATE = /^(?:[\w.]*[._ ])?(?:status|state|stage|phase|zustand)$/;
+/** What it was before ("Old Status", "From State"). */
+const BEFORE_IT = /(^|[^a-z])(?:old|previous|prior|from|before|alt|ancien|anterior|precedente|oud)([^a-z]|$)/;
 function stateOf(names: readonly string[], rows: readonly string[][], caseIndex: number): string | undefined {
   return names.find((name, index) => {
-    if (index === caseIndex || !STATE.test(folded(name).trim())) return false;
+    if (index === caseIndex || !STATE.test(folded(name).trim()) || BEFORE_IT.test(folded(name))) return false;
     const states = new Set(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean));
     return states.size > 2 && states.size <= Math.min(40, rows.length * 0.5) && changes(rows, index, caseIndex) > 0;
   });
@@ -139,6 +143,24 @@ function whatWasEntered(names: readonly string[], rows: readonly string[][], at:
   }).sort((a, b) => b.changed - a.changed).find(({ changed }) => changed > 2 * own)?.name;
 }
 
+/**
+ * Round LM-C291: what a tool did to its own record ("Event Type": "Create", "Update", "Update", "Close"; "Mise à jour") beside the status or
+ * the label that says what that was about ("In progress", "Pièces reçues"): every case went from "Update" to "Update".
+ */
+const RECORDED = /^(?:(?:record|ticket|case|issue|item|entry)[ _-]?)?(?:creat(?:e|ed|ion)|insert(?:ed)?|add(?:ed)?|new|open(?:ed)?|re-?open(?:ed)?|clos(?:e|ed|ure)|delet(?:e|ed|ion)|remov(?:e|ed)|sav(?:e|ed)|restor(?:e|ed))$|^(?:creation|ouverture|cloture|suppression|anlage|angelegt|neuanlage|loschung|geloscht|geschlossen|alta|baja|creacion|cierre|apertura|criacao|abertura|encerramento|creazione|chiusura|aangemaakt|gesloten)$/;
+const UPDATED = /^(?:(?:record|ticket|case|issue|item|entry)[ _-]?)?(?:updat(?:e|ed)|modif(?:y|ied|ication)|chang(?:e|ed)|edit(?:ed)?)$|^(?:mise a jour|modification|anderung|geandert|aktualisiert|aktualisierung|actualizacion|modificacion|atualizacao|alteracao|aggiornamento|modifica|gewijzigd|wijziging)$/;
+const SAYS_MORE = /(^|[^a-z])(?:status|state|stage|phase|step|activity|action|label|libelle|description|bezeichnung|zustand|statut|estado|etat|etape|etapa|fase|stato|situacao|descripcion|descricao|descrizione|omschrijving)$/;
+function recordedOf(names: readonly string[], rows: readonly string[][], at: number, caseIndex: number): string | undefined {
+  const acts = rows.map((row) => folded((row[at] ?? "").trim())), updates = acts.filter((act) => UPDATED.test(act)).length;
+  if (updates < rows.length * 0.25 || !acts.every((act) => UPDATED.test(act) || RECORDED.test(act))) return undefined;
+  const own = new Set(acts).size;
+  return names.map((name, index) => {
+    const said = new Set(rows.map((row) => (row[index] ?? "").trim()));
+    const fits = index !== at && index !== caseIndex && !BEFORE_IT.test(folded(name)) && SAYS_MORE.test(folded(name).trim()) && !said.has("") && said.size > own && said.size <= Math.min(40, rows.length * 0.3) && [...said].every((value) => /\p{L}{2}/u.test(value));
+    return { name, changed: fits ? changes(rows, index, caseIndex) : 0 };
+  }).sort((a, b) => b.changed - a.changed).find(({ changed }) => changed > 0)?.name;
+}
+
 /** Round LM-C247: what kind of task each was ("TASK_TYPE_NAME": "Session", "Command" of Informatica's runs) beside its name ("INSTANCE_NAME": "s_m_load_orders"). */
 const KIND_OF_TASK = /^(?:(?:task|step|activity|component|node|element|instance|operator|job)[ _-]?(?:type|kind)|(?:type|kind)[ _-]of[ _-](?:task|step|activity))(?:[ _-]?name)?$/, TASK_CALLED = /^(?:(?:task|step|activity|component|node|element|operator|job)(?:[ _-]?instance)?|instance)[ _-]?(?:name|label)$/;
 function calledBeside(names: readonly string[], rows: readonly string[][], at: number, caseIndex: number): string | undefined {
@@ -170,6 +192,8 @@ export function stepBeside(names: readonly string[], rows: readonly string[][], 
   if (came) return came;
   const entered = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? whatWasEntered(names, rows, at, caseIndex) : undefined;
   if (entered) return entered;
+  const recorded = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? recordedOf(names, rows, at, caseIndex) : undefined;
+  if (recorded) return recorded;
   const step = at >= 0 && caseIndex >= 0 && rows.length >= 10 ? movedTo(names, rows, at, caseIndex) : undefined;
   if (step) return step;
   // Round LM-C106: nor is "PASS" of a product's tests or "success" of a job's models a step, beside the station or the model.
@@ -178,10 +202,12 @@ export function stepBeside(names: readonly string[], rows: readonly string[][], 
   if (at < 0 || caseIndex < 0 || rows.length < 10 || !DECIDED.test(folded(activity!))) return undefined;
   const told = (index: number) => new Set(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean));
   const decisions = told(at).size, own = changes(rows, at, caseIndex);
-  return names.find((name, index) => {
+  const beside = names.find((name, index) => {
     if (index === at || index === caseIndex || !STEP.test(folded(name)) || OF_THE_STEP.test(folded(name))) return false;
     const steps = told(index), filled = rows.filter((row) => (row[index] ?? "").trim() !== "").length;
     // Texts of their own that come back from case to case, more of them than decisions, and moving on where those stay the same.
     return filled >= rows.length * 0.9 && steps.size > decisions && steps.size <= Math.max(3, rows.length * 0.3) && ![...steps].every((step) => /^[\d.,\s-]+$/.test(step)) && changes(rows, index, caseIndex) > own;
   });
+  // Round LM-C291: "Decision" ("Approved" four times over) beside the "Role" that gave it, "Result" beside the workflow's "Node".
+  return beside ?? (rows.every((row) => WENT_SO.test((row[at] ?? "").trim())) ? decidedAt(names, rows, at, caseIndex) : undefined);
 }

@@ -457,6 +457,9 @@ export function firstCell(trace: Trace, key: string): string | null {
   for (let at = starts[index]; at < starts[index + 1]; at++) { const value = log.cellAt(at, key); if (value) return value; }
   return null;
 }
+/** Round LM-C291: the value the event at a place of a case has in a column; the event need not be made for that. */
+export const cellIn = (trace: Trace, place: number, key: string): string | null | undefined =>
+  trace instanceof LeanTrace ? trace.log.cellAt(trace.log.reader.starts[trace.index] + place, key) : trace.events[place]?.attributes?.[key];
 /** Round NY: the first timestamp of a case, undefined without any. */
 export function firstStamp(trace: Trace): string | undefined {
   if (!(trace instanceof LeanTrace)) return trace.events.find((event) => event.timestamp)?.timestamp;

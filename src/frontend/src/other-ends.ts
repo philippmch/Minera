@@ -22,8 +22,11 @@ const PLACES = 4, FEWEST = 10, ENDS = 0.9, OTHERS = 0.25;
  */
 export function* otherEndSlices({ cases, names, length, step }: CaseSteps, last: ArrayLike<number>, ending: ArrayLike<number>, withStep: ArrayLike<number>, usual: ArrayLike<number>, long: (index: number) => boolean, columns?: () => Slices<CaseColumns | undefined>): Slices<Uint8Array | null> {
   const steps = names.length, places = names.map((_, place) => place).filter((place) => !usual[place] && ending[place] >= FEWEST && withStep[place] - ending[place] >= FEWEST).sort((a, b) => ending[b] - ending[a]).slice(0, PLACES);
+  if (!places.length) return null;
   // Where most cases leave off somewhere along the way (loan applications declined at any step), no end is the usual one to tell others from.
-  if (!places.length || 2 * names.reduce((sum, _, place) => sum + (usual[place] ? ending[place] : 0), 0) < cases) return null;
+  // Round LM-C291: what kind of case it is still tells: approvals of hardware end with “Finance”, those of software go on to “Legal”.
+  const mostEnd = 2 * names.reduce((sum, _, place) => sum + (usual[place] ? ending[place] : 0), 0) >= cases;
+  if (!mostEnd && !columns) return null;
   const slot = new Int8Array(steps).fill(-1), met = new Uint32Array(steps * places.length), stayed = new Uint32Array(steps * places.length), all = new Uint32Array(places.length), stays = new Uint32Array(places.length);
   places.forEach((place, at) => { slot[place] = at; });
   const seen = new Int32Array(steps).fill(-1), before: number[] = [], ends = new Int32Array(places.length);
@@ -47,8 +50,8 @@ export function* otherEndSlices({ cases, names, length, step }: CaseSteps, last:
     all[at]++; if (stands) stays[at]++;
     for (const took of before) { met[at * steps + took]++; if (stands) stayed[at * steps + took]++; }
   }); });
-  const ways = met.map((count, id) => { const at = Math.floor(id / steps), others = all[at] - count; return Number(count >= FEWEST && others >= FEWEST && stayed[id] >= ENDS * count && stays[at] - stayed[id] <= OTHERS * others); });
-  const kinds = columns ? yield* kindsOver(yield* columns(), places, cases, { length, step }, last, long) : [];
+  const ways = met.map((count, id) => { const at = Math.floor(id / steps), others = all[at] - count; return Number(mostEnd && count >= FEWEST && others >= FEWEST && stayed[id] >= ENDS * count && stays[at] - stayed[id] <= OTHERS * others); });
+  const kinds = columns ? yield* kindsOver(yield* columns(), places, cases, { length, step }, last, long, mostEnd) : [];
   if (!ways.includes(1) && !kinds.length) return null;
   const over = new Uint8Array(cases);
   if (ways.includes(1)) yield* inChunks(cases, (from, to) => { for (let index = from; index < to; index++) if ((slot[last[index]] ?? -1) >= 0) gone(index, (at, place) => { if (last[index] === place && before.some((took) => ways[at * steps + took])) over[index] = 1; }); });
@@ -65,7 +68,7 @@ const ALL = 1, MANY = 2;
  * though some come back for a "Recheck". Round LM-C285: nor those whose Outcome is “Taken home untouched”: they stopped early only as nothing was done. Not a column that says how far a case has come, nor (the last of
  * `ends`) cases without a value where it may be filled in later: "Insurer" stands with those that never came to be paid as well, "Payment method" does not.
  */
-function* kindsOver(columns: CaseColumns | undefined, places: readonly number[], cases: number, { length, step }: Pick<CaseSteps, "length" | "step">, last: ArrayLike<number>, long: (index: number) => boolean): Slices<{ place: number; of: ArrayLike<number>; ends: number[] }[]> {
+function* kindsOver(columns: CaseColumns | undefined, places: readonly number[], cases: number, { length, step }: Pick<CaseSteps, "length" | "step">, last: ArrayLike<number>, long: (index: number) => boolean, mostEnd: boolean): Slices<{ place: number; of: ArrayLike<number>; ends: number[] }[]> {
   const asked = [...columns?.values() ?? []].filter(({ tells, label, values }) => tells && values.length > 0 && values.length <= MOST_VALUES && (!saysOutcome(label) || saysHowItEnded(label)));
   if (!asked.length) return [];
   // The cases that come to each place, but those that have only just come to it, and the step each goes on to from there (-1: none).
@@ -99,10 +102,23 @@ function* kindsOver(columns: CaseColumns | undefined, places: readonly number[],
     if (!holds(ends)) for (const [to, counts] of tally) {
       if (to < 0) continue;
       ends = all.map((_, value) => telling[value] && all[value] >= KIND_FEWEST && stay[value] >= MANY_END * all[value] && counts[value] <= NEVER * all[value] ? stay[value] >= ENDS * all[value] ? ALL : MANY : 0);
-      if (holds(ends) && sum(counts, ends) >= GO_ON * sum(all, ends)) break;
+      // Round LM-C291: to that step or to another these never go on to: software goes on to “Information Security” or to “Legal”.
+      const theirs = [...tally].reduce((total, [step, own]) => step >= 0 && all.every((count, value) => !ends[value] || own[value] <= NEVER * count) ? total + sum(own, ends) : total, 0);
+      if (holds(ends) && theirs >= GO_ON * sum(all, ends)) break;
       ends = [];
+    }
+    // Round LM-C291: where cases leave off all along the way, half of a kind's must end here, not the last of them to give up a sign-up.
+    if (holds(ends) && !mostEnd) {
+      const own = new Array<number>(without + 1).fill(0);
+      yield* inChunks(cases, (from, to) => { for (let index = from; index < to; index++) own[of[index] === NO_VALUE ? without : of[index]]++; });
+      ends = ends.map((how, value) => stay[value] >= MANY_END * own[value] ? how : 0);
     }
     if (holds(ends)) { found.push({ place, of, ends }); break; }
   }
   return found;
+}
+
+/** These and the cases turned down at their last step (turned-down.ts), 1 each. */
+export function withTurnedDown(over: Uint8Array | null, turned: Uint8Array | null | undefined): Uint8Array | null {
+  return !turned ? over : !over ? turned : over.map((one, index) => one || turned[index]);
 }

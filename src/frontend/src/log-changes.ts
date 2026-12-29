@@ -179,8 +179,10 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   const kinds: ShareChange[] = [];
   // Larger orders are told as what an order is worth; a column that says which step a case took ("approved by: system") is told as that step. Round LM-C137: of a part's cases as well.
   for (const change of yield* kindChangeSlices(cases, all.columns.filter((part) => !ofAmount(part)), when, status)) if (!steps.some((step) => sameCases(step.behind, change.behind) || saysWhoseStep(change, step, (at) => { const by = all.columns.find(({ group }) => change.deed.kind === "of" && group === change.deed.group)?.by ?? ""; return by.startsWith("event:") && givenWith(traces, by.slice(6), at); }))) kinds.push(yield* shareTakesSlices(change, cases, ended));
+  // Round LM-C291: that more requests for Movilidad are refused is why more of them go no further than the decision.
+  const stops = ends.filter((end) => !kinds.some((change) => saysTheSame(change, end)));
   const found: LogChanges = yield* withHandsSlices(yield* withOriginsSlices({
-    parts: slower, steps, kinds, ...(ends.length ? { ends } : {}), ...(order.length ? { order } : {}), ...(alone ? { alone: yield* shareTakesSlices(alone, cases, ended) } : {}), targets: [],
+    parts: slower, steps, kinds, ...(stops.length ? { ends: stops } : {}), ...(order.length ? { order } : {}), ...(alone ? { alone: yield* shareTakesSlices(alone, cases, ended) } : {}), targets: [],
     // Where a person or team is slower is told of them; a step's own cases are what the step's change says.
     times: yield* timeChangeSlices(cases, parts.filter((part) => part.by !== "step"), when, measure, order.length ? follows : undefined),
     // Larger orders are no news of the cases with a large order, nor of those with much freight.
@@ -494,6 +496,12 @@ function saysWhoseStep({ deed, group, at, behind }: ShareChange, step: ShareChan
 }
 const MOSTLY_IN = 0.6;
 
+/** Round LM-C291: whether a change of what comes of the cases of a part and one of where they stop have the same shares since the same day. */
+const SAME_SHARE = 0.02;
+function saysTheSame({ group, within, held, cases, at }: ShareChange, end: ShareChange): boolean {
+  const of = within?.group ?? group, shares = within?.shares ?? [held[0] / cases[0], held[1] / cases[1]];
+  return end.group !== null && of?.id === end.group.id && Math.abs(at - end.at) <= 1 && [0, 1].every((side) => Math.abs(shares[side] - end.held[side] / end.cases[side]) <= SAME_SHARE);
+}
 /** Whether two lists of cases, in order, are nearly the same. */
 function sameCases(a: Int32Array, b: Int32Array): boolean {
   let both = 0;

@@ -39,7 +39,7 @@ import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attrib
 import { fewLeave, leftAlong, LONGEST_WAY } from "./how-far";
 import { withoutLasting } from "./lasting";
 import { lateEntrySlices } from "./late-entries";
-import { otherEndSlices } from "./other-ends";
+import { otherEndSlices, withTurnedDown } from "./other-ends";
 import { numbersOf } from "./number-list";
 import type { DurationStats, Trace } from "./types";
 import { calendarSeconds } from "./calendar-seconds";
@@ -47,6 +47,7 @@ import { endSteps, shownEndMarks } from "./end-marks";
 import { begunLastSlices, unendedSlices } from "./open-steps";
 import { inChunks, onceThere, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
+import { turnedDownSlices } from "./turned-down";
 import { durationStats } from "./working-hours";
 import { STOPPED } from "./case-target";
 import { stillUsualSlices, usualWait } from "./usual-waits";
@@ -382,6 +383,8 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   const earlyWithin = usualWaits(ending, lastOnes, after), long: { index: number; step: number; waited: number }[] = [];
   // Round LM-C207: cases of one kind may be over at a step the others go on from.
   over = yield* otherEndSlices({ cases: traces.length, names: activities, length: (c) => eventsIn(traces[c]), step: stepAt }, lastSteps, ending, withStep, lastOnes, (c) => !unended?.[c] && end - lasts[c][1] > earlyWithin[lasts[c][0]], function* () { return (yield* casesOfLogSlices(traces, activities)).columns; });
+  // Round LM-C291: nor is one unfinished that was turned down at its last step.
+  over = withTurnedDown(over, yield* turnedDownSlices(traces));
   yield;
   lasts.forEach(([step, time], index) => { if (step >= 0 && step < steps && !unended?.[index] && !over?.[index] && end - time > earlyWithin[step]) long.push({ index, step, waited: end - time }); });
   const still = long.length ? yield* stillUsualSlices(yield* casesOfLogSlices(traces, activities), long) : undefined;

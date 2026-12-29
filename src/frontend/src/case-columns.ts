@@ -40,6 +40,12 @@ export const MOST_VALUES = 20;
 export const CHANGING = 0.1;
 
 const OUTCOME = /(^|[^a-z])(outcome|result|resultat|résultat|uitkomst|utfall|udfald|ergebnis|esito|risultato|resultado|wynik|status|state|stato|statut|estado|conclusion|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)|(^|[^a-z])(defects?|errors?|failure|fault|scrap|reject(ion)?|stop|termination|hang ?up|fehler|ausschuss)[ _]?(codes?|reasons?|types?|causes?|grund|art)([^a-z]|$)/i;
+/**
+ * Round LM-C291: what was decided or how it stands, as other languages say it: "Resolución", "Décision", "Besluit", "Situação". As a kind of case it made
+ * "Since August cases with Resolución “Concedida” make up 71% of all, 83% before" of applications that were only not decided yet.
+ */
+const DECIDED_ABROAD = /(^|[^a-z])(resolucion|decision|decisione|decisao|decyzja|rozstrzygniecie|besluit|beslissing|beslut|beslutning|afgorelse|avgorande|avgjorelse|paatos|karar|rozhodnuti|vysledek|eredmeny|rezultat|bescheid|entscheid(?:ung)?|zustand|etat|situacao|situacion|dictamen|veredicto|desenlace)([^a-z]|$)/;
+const unaccented = (label: string): string => label.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/ø/g, "o").replace(/æ/g, "ae").replace(/ł/g, "l");
 /** Round LM-C162: "Accepted: true" by itself is one, "Approved by" and "Approved amount" are not. */
 const CAME_OF_IT = /^(case:)?(is[ _]?)?(accepted|approved|rejected|refused|declined|cancell?ed|selected|withdrawn|granted|denied|won|lost|passed|failed|successful|bestanden)\??$/i;
 /** Round LM-C201: what the customer thought of it, given once all was done: a rating only of theirs, as a borrower's, a hotel's or an employee's is there before. Round OY: a shop's "review_score" too. */
@@ -57,7 +63,9 @@ const IN_TIME = /(^|[^\p{L}])(sla (met|missed|breach(ed)?|made|kept|violat(ed|io
 const ABOUT_IT = /(^|[^\p{L}])(reasons?|causes?|codes?|days?|hours?|minutes?|by|fees?|dates?|at|since|grund|gr[üu]nde|tage|raison|motivo)([^\p{L}]|$)/iu;
 /** Round LM-C285: "Outcome", "Test result", "Ergebnis": what came of a case, not how far it has come by now, as a status may say. */
 const HOW_IT_ENDED = /(^|[^\p{L}])(outcome|result|resultat|résultat|uitkomst|utfall|udfald|ergebnis|esito|risultato|resultado|wynik|conclusion|verdict|disposition)([^\p{L}]|$)/iu;
-export const saysHowItEnded = (label: string): boolean => HOW_IT_ENDED.test(spaced(label)) && !ABOUT_IT.test(spaced(label));
+/** Round LM-C291: and what was decided ("Decision", "Resolución", "Besluit"). */
+const DECISION = /(^|[^a-z])(decisions?|resolutions?|resolucion|decisione|decisao|decyzja|rozstrzygniecie|besluit|beslissing|beslut|beslutning|afgorelse|avgorande|avgjorelse|paatos|karar|rozhodnuti|vysledek|eredmeny|rezultat|bescheid|entscheid(?:ung)?|dictamen|veredicto)([^a-z]|$)/;
+export const saysHowItEnded = (label: string): boolean => (HOW_IT_ENDED.test(spaced(label)) || DECISION.test(unaccented(spaced(label)))) && !ABOUT_IT.test(spaced(label));
 /** Whether a column says whether a case was in time. */
 export const saysInTime = (label: string): boolean => IN_TIME.test(spaced(label)) && !ABOUT_IT.test(spaced(label));
 /** Round OY: "ARR_DELAY", "NAS_DELAY", "Delay (min)", "Days overdue", "Verspätung in Minuten": how late it was. */
@@ -87,7 +95,7 @@ export const saysBilled = (label: string): boolean => BILLED.test(spaced(label))
  * Round LM-C206: nor what it was billed: "92% of the cases with Bill of 244 or more go through “Surgery”".
  */
 /** Round OX: "ViolationStatus" and "LoanStatus" as well. */
-export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || OUTCOME.test(spaced(label)) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label) || saysInTime(label) || saysDelay(label) || judgedByTime(label);
+export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || OUTCOME.test(spaced(label)) || DECIDED_ABROAD.test(unaccented(spaced(label))) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label) || saysInTime(label) || saysDelay(label) || judgedByTime(label);
 /** Round LM-C201: the same of a column of a log of so many cases: a bare "Rating" or "Bewertung" is the customers' where many cases have none. */
 export const cameOfCases = ({ key, cases, values }: { key: string; cases: number; values?: readonly { value: string }[] }, size: number): boolean => saysOutcome(key) || givesOpinion(key, cases, size) || verdicts(values);
 

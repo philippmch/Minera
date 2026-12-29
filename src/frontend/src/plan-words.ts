@@ -25,7 +25,7 @@ const DONE_PLANS: readonly RegExp[] = [
   // A plan's review is done to the plan ("Plan review completed"), a target's or a schedule's is one that is planned.
   /(?<![a-z])plans?[ _-](?:review|check|examination|approval|submission|submittal|signature|sign[ _-]?off|consultation|conference|meeting)(?:[ _-](?:completed?|done|finished|passed|started|begun|held))?(?![a-z])/g,
   /[a-z]*plan(?:prufung|genehmigung|freigabe|erstellung|gesprach|besprechung|feststellung)(?:[ _-](?:abgeschlossen|begonnen|erfolgt|fertig))?(?![a-z])/g,
-  new RegExp(`(?<![a-z])(?:estimates?|limits?|deadlines?|schedules?)[ _-]${SAID}`, "g"),
+  new RegExp(`(?<![a-z])(?:estimates?|limits?|deadlines?|schedules?|planning)[ _-]${SAID}`, "g"),
   /(?<![a-z])(?:limits?|deadlines?|targets?)[ _-](?:exceeded|missed|reached|achieved|met|identified|hit|breached|set|agreed)(?![a-z])/g,
   /(?<![a-z])(?:forecasts?|terminplan)[ _-](?:submitted|sent|updated|published|revised|versendet|erstellt)(?![a-z])/g,
   /(?<![a-z])estimate(?:[ _-](?:date|no))?$/g,

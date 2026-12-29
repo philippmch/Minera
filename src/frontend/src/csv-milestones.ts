@@ -1024,6 +1024,17 @@ export function gluedDate(name: string): string | undefined {
 /** Round LM-C290: what was done, and the word before its day in another language ("Zurückgegeben am", "Validé le", "Pagado el", "Ontvangen op"). */
 const SAID_ON = /^(.*?(?:\p{L}{4,}(?:t|en)(?= am$| op$)|\p{L}{2,}(?:ée?s?|çue?|ise?|erte?)(?= le$)|\p{L}{2,}(?:[ai]d[oa]s?|ch[oa]|t[oa])(?= el$| em$| il$))) \p{L}{2}$/iu;
 /**
+ * Round LM-C291: the word ahead of a step that it is a date, as "Received Date" has it behind: "Fecha de solicitud", "Date de réception", "Date
+ * d'instruction", "Datum der Prüfung", "Datum ontvangst", "Data de análise", "Date received". Not in "Fecha y hora", "Datum bis" or "Datum des
+ * Antrags", which would not read as a step's name, nor in "Data entered".
+ */
+const DATE_AHEAD = /^(?:fecha(?: del?(?: l[ao]s?)?)?|date (?:de la|de l(?=['’])|du|des|de|d(?=['’]))|date of(?: the)?|date(?= (?:\p{L}{3,}ed|paid|sent|made)(?: |$))|datum(?: der| van(?: de| het)?)?|data (?:d[aeio]s?|del|della|dell(?=['’])))[ '’]\s*(\p{L}{4,}.*)$/iu;
+const NO_STEP_OF_DATE = /^(?:zeit|uhrzeit|hora|heure|time|tijd|tope|limite|límite|birth|nacimiento|naissance|nascimento|nascita|geburt|geboorte)(?![\p{L}])/iu;
+function withoutDateAhead(name: string): string {
+  const step = DATE_AHEAD.exec(name)?.[1];
+  return step && !NO_STEP_OF_DATE.test(step) ? step.charAt(0).toUpperCase() + step.slice(1) : name;
+}
+/**
  * Round LM-C60: a step's name from its column's: a name written for a program ("opened_at", "sys_created_on",
  * "CreatedDate", "resolved_date") reads as a word ("Opened", "Created", "Resolved"); a name written with spaces
  * ("Ship Date", "Approval Date") is kept as the table wrote it, but for the word before its day ("Paid at", "Erstellt am").
@@ -1045,6 +1056,8 @@ export function stepNameOf(name: string): string {
   const trimmed = oneDateWord(whole).replace(/(\S)\s+(?:dttm|datetime|timestamp)$/i, "$1").replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent|won|lost|done))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
   const done = SAID_ON.exec(trimmed)?.[1];
   if (done) return done;
+  const ahead = withoutDateAhead(trimmed);
+  if (ahead !== trimmed) return ahead;
   if (/\s/.test(trimmed) || !/[_a-z]/.test(trimmed)) return trimmed;
   if (!/_|[a-z][A-Z]/.test(trimmed) && trimmed !== trimmed.toLowerCase()) return trimmed;
   const stem = stepStem(trimmed);

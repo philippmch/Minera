@@ -15,6 +15,7 @@ import { clockWall, logClock, UTC_CLOCK, wallToInstant, type LogClock } from "./
 import { inChunks, sharedOnce, sharedSlices, SLICED_EVENTS, type Slices } from "./slices";
 import { rememberRows } from "./step-columns";
 import { caseSteps, findStartSource, logStarts, type StartSource } from "./step-durations";
+import { turnedDownSlices } from "./turned-down";
 import type { Trace } from "./types";
 
 export interface FlatCases {
@@ -40,6 +41,8 @@ export interface FlatCases {
   people?: { names: readonly string[]; of: Int32Array; /** Round LM-C136: as the log first writes them. */ spelled?: readonly string[] };
   /** Round LM-C110: the cases already under way when the log starts, 1 each; kept with a log whose cases are compared later. */
   begun?: Uint8Array;
+  /** Round LM-C291: the cases that were turned down at their last step (turned-down.ts), 1 each. */
+  turned?: Uint8Array;
 }
 
 /** `within` (far-dates.ts): times outside it stand for no date and are not read as times. */
@@ -125,7 +128,8 @@ function* readCases(traces: readonly Trace[], names: readonly string[]): Slices<
   const far = yield* farDateSlices(traces);
   const flat = yield* flatCaseSlices(traces, names, far?.within);
   rememberRows(flat, traces);
-  return { ...flat, columns: yield* caseColumnSlices(traces), gaps: yield* caseGapSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat)), amounts: yield* amountsOfLogSlices(traces, names) };
+  const turned = yield* turnedDownSlices(traces);
+  return { ...flat, ...(turned ? { turned } : {}), columns: yield* caseColumnSlices(traces), gaps: yield* caseGapSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat)), amounts: yield* amountsOfLogSlices(traces, names) };
 }
 
 /** The first time of each case (ms), NaN without one. */
@@ -240,11 +244,11 @@ export function* joinLogSlices(first: { table: FlatCases; clock: LogClock }, sec
     }
   });
   const people = a.people && b.people ? joinPeople(a.people, b.people) : undefined;
-  let begun: Uint8Array | undefined;
-  if (a.begun || b.begun) { begun = new Uint8Array(size); if (a.begun) begun.set(a.begun); if (b.begun) begun.set(b.begun, sizeA); }
+  const marked = (one: Uint8Array | undefined, other: Uint8Array | undefined) => { if (!one && !other) return undefined; const both = new Uint8Array(size); if (one) both.set(one); if (other) both.set(other, sizeA); return both; };
+  const begun = marked(a.begun, b.begun), turned = marked(a.turned, b.turned);
   const ids = new Set(a.ids), usedByB = new Set([...inB].map((id) => step[id]));
   return {
-    table: { names, ids: [...a.ids, ...b.ids], offsets, steps, ends, starts, columns: joinColumns(a.columns, b.columns), gaps: joinGaps(a.gaps, b.gaps, sizeA, b.ids.length), dates: joinDates(a.dates, b.dates, moved), amounts: joinAmounts(a.amounts, b.amounts), ...(people ? { people } : {}), ...(begun ? { begun } : {}) }, sides, shared: b.ids.reduce((sum, id) => sum + (ids.has(id) ? 1 : 0), 0),
+    table: { names, ids: [...a.ids, ...b.ids], offsets, steps, ends, starts, columns: joinColumns(a.columns, b.columns), gaps: joinGaps(a.gaps, b.gaps, sizeA, b.ids.length), dates: joinDates(a.dates, b.dates, moved), amounts: joinAmounts(a.amounts, b.amounts), ...(people ? { people } : {}), ...(begun ? { begun } : {}), ...(turned ? { turned } : {}) }, sides, shared: b.ids.reduce((sum, id) => sum + (ids.has(id) ? 1 : 0), 0),
     startsLeftOut: a.starts && !b.starts ? 0 : b.starts && !a.starts ? 1 : null,
     only: [[...inA].filter((id) => !usedByB.has(id)).map((id) => names[id]), [...usedByB].filter((id) => !inA.has(id)).map((id) => names[id])],
   };

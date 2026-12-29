@@ -22,8 +22,8 @@ export interface TableOf { traces: readonly Trace[]; names: readonly string[]; }
 export interface EndingsOf extends TableOf { logSpan: readonly [number, number] | null; measure: SpanMeasure; }
 
 export function* tableToSend({ traces, names }: TableOf): Slices<SentTable> {
-  const { offsets, steps, ends, starts, columns, gaps, dates, people } = yield* casesOfLogSlices(traces, names);
-  return { offsets, steps, ends, starts, columns, gaps, dates, ...(people ? { people } : {}) };
+  const { offsets, steps, ends, starts, columns, gaps, dates, people, turned } = yield* casesOfLogSlices(traces, names);
+  return { offsets, steps, ends, starts, columns, gaps, dates, ...(people ? { people } : {}), ...(turned ? { turned } : {}) };
 }
 export function* endingsToSend({ traces, names, logSpan, measure }: EndingsOf): Slices<SentEndings> {
   const { table, end } = yield* logCasesSlices(traces, names, logSpan?.[1] ?? null);

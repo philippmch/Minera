@@ -55,7 +55,7 @@ describe("the day a case was created on, beside its steps (round LM-C131)", () =
   const steps = (name: string) => {
     const [names, ...rows] = table(name), found = milestoneColumns(names, rows)!;
     const lines = withMilestoneSteps(table(name).map((row) => row.join(",")).join("\n"), ",", milestonePlan(names, found, names.slice(1))).split("\n");
-    return lines.slice(1, 4).map((line) => names.slice(1).find((step) => line.split(",").some((value) => value.length > 3 && step.startsWith(value))));
+    return lines.slice(1, 4).map((line) => names.slice(1).find((step) => line.split(",").some((value) => value.length > 3 && (step.startsWith(value) || step.toLowerCase().endsWith(` ${value.toLowerCase()}`)))));
   };
 
   it("stands before the steps of that day, also from the last column", () => {
