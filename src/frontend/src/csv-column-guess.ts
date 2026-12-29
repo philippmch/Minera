@@ -367,6 +367,8 @@ const SERVANT = /^servidor[a]?(?: responsavel)?$|^server(?: name)?$/;
 /** Round LM-C135: who did a step beside whom it was given to ("Completed By" beside "Assigned To"). */
 /** Round LM-C238: "User name" beside a "Hostname": who sat at the computer an alert came from, not who looked into it. */
 const AT_COMPUTER = /^(?:(?:logged[ _-]?(?:in|on)|local|affected|target)[ _-]?)?user(?:[ _-]?name)?$/;
+/** Names that end in who did it: "Brought by", "Apporté par", "Gemeldet von". */
+const BY_WHOM = /[a-z]{3}[ _-](?:by|par|por|von|durch|da|door|av|af|przez)$/;
 const GIVEN_TO = /^assign(?:ed(?:[ _-]?to)?|ee)$/, DONE_BY = /^(?:completed|done|performed|finished|executed|signed[ _-]?off|erledigt|ausgefuhrt)[ _-]?(?:by|von|durch)$/;
 const TOOK_ON = /^(?:(?:task|work[ _-]?item|activity|step|actual)[ _-]?owner|(?:claimed|accepted|taken)[ _-]?by)$/;
 /** Who did a step, rather than who a case belongs to ("create_by" beside "owner"). Round LM-C210: and "Ausgeführt von" beside the "Mitarbeiter" whose leave it is. */
@@ -907,7 +909,9 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     const group = (column: ColumnProfile) => Number(/(^|[^a-z])(role|rolle|group|gruppe|team|type|typ|department|email|e-mail|mail)$/i.test(column.name.trim()));
     // Round LM-C140: and the analyst before the program on a computer that is called an agent ("Agent Name": "PC-12").
     const reads = (column: ColumnProfile) => people.length > 1 && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)) && peopleValues(rows.map(row => (row[column.index] ?? "").trim()).filter(Boolean)) ? 1 : 0, reading = new Map(people.map(column => [column, reads(column)]));
-    guess.resourceColumn = people.sort((a, b) => doer(b) - doer(a) || group(a) - group(b) || reading.get(b)! - reading.get(a)! || a.index - b.index)[0]?.name
+    // Round LM-C288: "Apporté par" of a scrapyard ("Assurance", "Particulier") is one word a car, and the "Opérateur" beside it did the steps.
+    const ofTheCase = (column: ColumnProfile) => Number(people.length > 1 && BY_WHOM.test(folded(column.name).trim()) && caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)), whose = new Map(people.map(column => [column, ofTheCase(column)]));
+    guess.resourceColumn = people.sort((a, b) => doer(b) - doer(a) || group(a) - group(b) || reading.get(b)! - reading.get(a)! || whose.get(a)! - whose.get(b)! || a.index - b.index)[0]?.name
       ?? notDates().find(column => column.distinct > 1 && column.distinct < column.filled && (hinted(column.name, PERSON_NUMBER) || hinted(column.name, BADGE)))?.name;
     // Round LM-C73: in a table without column names, the texts that read as people ("Anna Schulz", "a.schulz@…").
     guess.resourceColumn ??= notDates().find(column => /^Column \d+$/.test(column.name) && column.distinct > 1 && column.distinct < column.filled &&

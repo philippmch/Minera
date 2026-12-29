@@ -109,6 +109,8 @@ const MONTHS = 4, IN_A_MONTH = 3, MOST_MONTHS = 0.75;
 const LONGER = 1.25;
 /** Of how much longer it takes somebody then, how much less it must be with the others for it to be told of that one, and how much there may be for it to be told of that one alone. */
 const LESS = 0.5, ALONE = 0.25;
+/** Round LM-C288: of those of one kind at some hours, how many of another kind there may be for the kind to be alone there. */
+const HARDLY_ANY = 0.05;
 /** Round LM-C214: the times one of the others needs on either side to be held against their own. */
 const OF_ANOTHER = 8;
 /** Six hours, or two days, with less than this share of what is done are a pause. */
@@ -158,6 +160,11 @@ const ON_FEW = 0.85;
 const OWN_TOLD = 2, TWO_DAYS = 2, BEFORE_THREE = 0.75, LONGER_THAN_OTHERS = 1.2;
 /** What is typically waited for it at least (seconds, on the calendar), and the part of all the cases' time. */
 const WAITED = 0.75 * 86_400, HOLDS = 0.05;
+
+/** Round LM-C288: how many times the longest gap between those days may typically be waited for them to be the reason. */
+const OWN_GAPS = 3;
+/** The most days that go by from one of these days of the week to the next. */
+const longestGap = (days: readonly number[]): number => Math.max(...days.map((day, at) => (days[(at + 1) % days.length] - day + 7) % 7 || 7));
 
 /** The hour of the day of a time on the log's clock, and its day of the week from Monday on. */
 export const hourAndDay = (clock: LogClock, time: number): readonly [hour: number, day: number] => [hourOf(clock, time), dayOf(clock, time)];
@@ -485,6 +492,12 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     for (let place = 0; place < lasted.length; place++) (belongs(what.who, all.done[place], all.cases[place], all.at[place]) ? ours : sides)[inside(window, places[all.at[place]]) ? 0 : 1].push(lasted[place]);
     const [longer, rest] = [ours, sides].map((both) => both.map((side) => side.length ? median(side.all()) : NaN) as [number, number]);
     // Round LM-C159: there are many more values than people, and one of them is by luck a little worse at the end of the month than all are.
+    // Round LM-C288: patients with an appointment do not come at night, emergencies do, and wait 80 minutes for the vet then, 12 by day. With no others there to hold them against, nothing was told.
+    if (what.who >= staff && !item.night && sides[0].length <= HARDLY_ANY * ours[0].length && sides[1].length >= FEWEST) {
+      others.set(item, [NaN, rest[1]]); alone.add(sameTimes(from, step, window.unit));
+      yield;
+      continue;
+    }
     if (!(rest[0] - rest[1] <= (item.night || what.who >= staff ? ALONE : LESS) * (longer[0] - longer[1])) || item.night && sides.some((side) => side.length < FEWEST)) continue;
     if (what.who < staff && !(alikeOthers(what.who, all, places, window, lasted) <= LESS * (longer[0] - longer[1]))) continue;
     others.set(item, rest);
@@ -817,6 +830,8 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       // Who works three days a week keeps nobody waiting where the others do the rest.
       if (three && who >= 0 && !(others[1] >= FEWEST && sum / waits.length >= LONGER_THAN_OTHERS * others[0] / others[1])) return [];
       if (waits.length < FEWEST || before > (three ? BEFORE_THREE : BEFORE_THEM) * waits.length || !(median(real.all()) >= WAITED) || !(share >= HOLDS)) return [];
+      // Round LM-C288: a reminder goes out 31 days after the bill, or on the Monday after: "done on Mondays, Thursdays and Fridays only: cases typically wait 31 days for it" laid at the days what is three of the 31.
+      if (!monthly && median(real.all()) > OWN_GAPS * longestGap(days) * 86_400) return [];
       const told: WeekFinding & { kind: "days" } = { kind: "days", window, cases: [held, all - held], ids: who < 0 ? new Int32Array(0) : Int32Array.from(new Set(cases.all())), step, days, ...(dates ? { dates } : {}), typical: median(waits), share, ...whose };
       return [{ told, sort: who < 0 ? null : sortOf(who), all: share * (who < 0 ? time : theirs) }];
     }).sort((a, b) => b.all - a.all);

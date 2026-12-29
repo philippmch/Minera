@@ -115,6 +115,10 @@ const YES_NO = /^\s*(yes|no|true|false|y|n|ja|nein|j|nee|oui|non|s[iíì]|sim|n[
 const NOT_SO = /^\s*(no|false|n|nein|nee|non|n[ãa]o|0)\s*$/i;
 /** Round LM-C250: how many times as often as the others' something must come of a value's cases to be told before the steps they come to less often for it. */
 const OFTEN = 3, AHEAD = 1.01;
+/** Round LM-C288: how much the parts that go on from a step to an end may differ for the two sides to do so alike. */
+const AS_OFTEN = 0.1;
+/** Round LM-C288: so far apart, and so many times as often, it is told of those with "no", where those with "yes" are no small part: that 2% of the VIPs hang up is told of the VIPs. */
+const NOT_SO_GAP = 0.12, NOT_FEW = 0.25;
 /** Further values named on a line. */
 const MORE = 3;
 /** The other values are alike when their shares lie within this part of the way to the odd one's. */
@@ -392,6 +396,17 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     told[at] = other; further.set(other, item);
     if (also.has(item)) also.set(other, also.get(item)!);
   });
+  // Round LM-C288: "48% of the cases with under 20 lessons end with “Retest booked”, 29% of the others; and 64% go through “Failed”, 39%" is that they fail: as many of either
+  // who failed book again. Of an end that comes after a step only, and as often after it, the step is told, and the end is left out.
+  told.forEach((item, at) => {
+    const other = further.get(item);
+    if (!other || !ends.has(asked[item.step]) || !everyGate[item.step].includes(other.step) || side(other) !== side(item)) return;
+    const { column } = item, own = item.held / other.held, beside = (column.allHeld[item.step] - item.held) / (column.allHeld[other.step] - other.held);
+    // None of the others comes to the step at all: which part of them goes on from there nobody can say.
+    if (!(Math.abs(own - beside) <= AS_OFTEN * Math.max(own, beside))) return;
+    told[at] = other; further.delete(item);
+    if (also.has(item)) also.set(other, also.get(item)!);
+  });
   // Round LM-C177: "74% with Fach “Medizin” go through “Abgelehnt”, 29% of the others; and 19% go through “Eingeschrieben”, 50%" is one thing: whoever is turned down does not enrol.
   for (const [item, other] of further) if (ends.has(asked[item.step]) && onlyWithout(item, other)) further.delete(item);
   const parts = yield* whereTheyPart(), within = yield* whereItLies();
@@ -436,6 +451,9 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   function byTheYes(item: OutcomeStandOut): OutcomeStandOut {
     const rows = read.find(({ entry }) => entry.key === item.key && entry.level === item.level)?.entry.values ?? [], yes = rows.length === 2 ? rows.find(({ value }) => value !== item.row.value) : undefined;
     if (!yes || !NOT_SO.test(item.row.value) || !YES_NO.test(yes.value) || NOT_SO.test(yes.value) || item.others >= item.cases || item.more || item.also || item.within || item.moved || forSomeOnly(item) || alwaysThere(item)) return item;
+    // Round LM-C288: who has no savings plan for the funeral is reminded to pay in 23%, the others in 5%: that is what comes of "nein", and "5% of the cases with “ja”, 23% of the others" was taken for no news.
+    const { cases, held, others, othersHeld } = item.after ?? item;
+    if (others >= NOT_FEW * (cases + others) && held / cases - othersHeld / others >= NOT_SO_GAP && held * others >= OFTEN * othersHeld * cases) return item;
     const turned = <T extends OutcomeShares>(shares: T): T => ({ ...shares, cases: shares.others, held: shares.othersHeld, others: shares.cases, othersHeld: shares.held });
     return { ...turned(item), row: yes, label: `${item.key} “${yes.label}”`, ...(item.after ? { after: turned(item.after) } : {}), ...(item.further ? { further: { ...item.further, held: item.further.othersHeld, othersHeld: item.further.held } } : {}) };
   }

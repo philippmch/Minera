@@ -377,6 +377,8 @@ export function targetLateness({ target, met, took }: TargetResult): number {
   return late.length ? late[Math.ceil(0.5 * late.length) - 1] : NaN;
 }
 
+/** Round LM-C288: the places of the cases that missed it, for them to be kept where their number is told. */
+export const missedPlaces = ({ met }: Pick<TargetResult, "met">): Int32Array => Int32Array.from(met.keys()).filter((index) => met[index] === MISSED);
 /** How many cases (of those `holds` names) kept and missed a target. */
 export function countTarget({ met, ended }: Pick<TargetResult, "met" | "ended">, holds?: (index: number) => boolean): TargetCount {
   const kept: TargetCount = { met: 0, missed: 0, ...(ended ? { ended } : {}) };

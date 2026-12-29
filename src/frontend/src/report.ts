@@ -10,7 +10,7 @@ import { cutName } from "./display-label";
 import type { FarDates } from "./far-dates";
 import { roughly } from "./amount-text";
 import { againstWords, amountKind, amountText, amountTextOf, type AgainstPlan, type AmountFigures, type otherSide } from "./case-amounts";
-import { targetDoes, targetGoal, targetHead, targetHolds, targetLimit, type CaseTarget, type TargetSetting, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
+import { targetCasesWords, targetDoes, targetGoal, targetHead, targetHolds, targetLimit, type CaseTarget, type TargetSetting, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
 import { brokenSentences, ownApprovalSentence, ruleSentence, smallShare, type BrokenOverTime, type OftenBroken } from "./broken-rules";
 import { brokenWords, ruleWords, type RuleResult } from "./case-rules";
 import { computeLayout } from "./layout";
@@ -213,7 +213,7 @@ export interface ReportFindings {
   workPictures: readonly { title: string; picture: ReportPicture }[];
   workNote: ReportText[] | null;
   /** Round LM-C68: the targets cases are held to, how many keep them (LM-C69: and, where they differ by a column, for each value). */
-  targets?: readonly { target: CaseTarget; kept: TargetCount; values: readonly TargetValueRow[]; lateness?: number;
+  targets?: readonly { target: CaseTarget; kept: TargetCount; values: readonly TargetValueRow[]; lateness?: number; /** Round LM-C288: the places of those that missed it. */ late?: Int32Array;
     /** Round LM-C71: what the late cases have in common, and how early or late the cases are as a picture. */
     why?: LateWhy | null; bands?: ReportPicture | null;
     /** Round LM-C94: what the late cases are worth. */
@@ -232,7 +232,7 @@ export interface ReportFindings {
   /** Round LM-C282: the steps that wait for the day a case names, and what comes of a step done shortly before it. */
   itsDays?: readonly ItsDay[];
   shortBefore?: readonly ShortBefore[];
-  ownDate?: { target: CaseTarget; kept: TargetCount; lateness: number; set: readonly TargetSetting[]; often?: LateWhy["often"] } | null;
+  ownDate?: { target: CaseTarget; kept: TargetCount; lateness: number; set: readonly TargetSetting[]; often?: LateWhy["often"]; late?: Int32Array } | null;
   /** Round LM-C94: what the cases are worth (`reading`: how a case's own is read where it changes), and all of the log's when they are a part of it. */
   amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null; /** Round LM-C96: what went out beside what came in, and what is left. */ other?: ReturnType<typeof otherSide>; /** Round LM-C97: what was planned beside what it came to. */ plan?: AgainstPlan | null; /** Round LM-C202: "1.6% of the Quantity". */ share?: string | null; /** Round LM-C98: the case furthest from its plan. */ furthest?: { id: string; planned: number; actual: number } };
   /** Round LM-C95: the unfinished cases by the step they are at, and what waits where on an average day. */
@@ -447,6 +447,8 @@ const OFTEN_THEN = { times: 2, apart: 0.15 };
 const FURTHER_GAP = 0.2;
 /** So many times as long some wait at some hours as at the others, and as others do then, for it to be among the first things; the part of the cases that do, and of what a case takes. */
 const NIGHTLY = 5, NIGHTLY_CASES = 0.03, NIGHTLY_WAIT = 0.1;
+/** Round LM-C288: or so long (seconds): that emergencies wait 80 minutes for the vet at night and 12 by day is little beside the three weeks an insurer takes to pay. */
+const HALF_AN_HOUR = 1800;
 /** Round LM-C171: or so many times as often: that 34% of what goes out on a Friday afternoon leads to an incident, else 5%, stood below the most common path. */
 const TIMES_APART = 4, APART = 0.2;
 const farApart = ({ held, cases, others, othersHeld, alone }: Pick<NonNullable<CombinedCause["comes"]>, "held" | "cases" | "others" | "othersHeld" | "alone">): boolean => {
@@ -534,7 +536,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C188: nor is what a third of them and none of the others come to: "38% of the laptops of one model go through “Imaging failed”, none of the others" and
   // "18% of the refunds by bank transfer go through “payout_failed”" stood in the report alone. It comes after what the others do as well.
   // Round LM-C254: the tickets of one site wait 13 hours in the evenings, 39 minutes else: below six lines, and one of them that 38% of the laptops go through "Waiting for vendor".
-  const nightly = f.weekTimes?.find((item) => item.kind === "wait" && Boolean(item.where ?? item.by ?? item.sent) && item.median[0] >= NIGHTLY * item.median[1] && item.median[0] >= NIGHTLY * (item.where ?? item.by ?? item.sent)!.others[0] && item.cases[0] >= NIGHTLY_CASES * data.trace_count && item.median[0] >= NIGHTLY_WAIT * (f.summary?.median ?? Infinity));
+  const nightly = f.weekTimes?.find((item) => item.kind === "wait" && Boolean(item.where ?? item.by ?? item.sent) && item.median[0] >= NIGHTLY * item.median[1] && !(item.median[0] < NIGHTLY * (item.where ?? item.by ?? item.sent)!.others[0]) && item.cases[0] >= NIGHTLY_CASES * data.trace_count && (item.median[0] >= NIGHTLY_WAIT * (f.summary?.median ?? Infinity) || item.median[0] >= HALF_AN_HOUR));
   const onlyTheirs = (item: OutcomeStandOut) => { const { held, cases } = outcomeCounts(item); return forSomeOnly(item) && !happensToSome(item) && held >= SOME_OF_THEM * cases && held <= MOST_OF_THEM * cases && !endsThere(data, item.step); };
   // Round LM-C142: a step for some cases only is how the process is laid out, but where it is the end of them it is what comes of them.
   // Round LM-C183: that texts into Spanish come back more often is one translator's, who is told by name.
@@ -600,8 +602,10 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (alone) tell({ view: "resources", ...(f.systems!.work.without < 0.05 * f.systems!.work.cases ? { kind: "minor" } as const : {}) }, alone);
   // Round LM-C273: of the late ones those that are not there yet are the ones to see to.
   const stillDue = (line: ReportText[] | null, { due }: CaseTarget) => { const open = due && f.overdue?.find((item) => item.label === due.label && item.step === due.step), last = line?.at(-1); return open && typeof last === "string" && last.endsWith(".") ? [...line!.slice(0, -1), `${last.slice(0, -1)}, and `, { b: count(open.ids.length) }, ` of them ${open.step === null ? open.ids.length === 1 ? "is not over" : "are not over" : `${open.ids.length === 1 ? "has" : "have"} still to get there`}.`] : line; };
-  for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) tell({ view: "timing", kind: "held" }, stillDue(line, target)!); }
-  if (f.ownDate) { const { target, kept, lateness, set, often } = f.ownDate, line = targetSentence(kept, target, kept.missed ? duration(lateness) : undefined); if (line) items.push({ at: { view: "timing", kind: kept.missed ? "held" : "minor" }, text: [...stillDue(line, target)!, ...(often ? lateWithText(often) : [])], hold: set }); }
+  // Round LM-C288: "100 are late" had no way to these 100, unless they were overdue still, or held against a planned time.
+  const lateOnes = (late: Int32Array | undefined, target: CaseTarget) => of(late && casesAt(late, targetCasesWords(target, false), total));
+  for (const { target, kept, lateness, late } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) { tell({ view: "timing", kind: "held" }, stillDue(line, target)!); lateOnes(late, target); } }
+  if (f.ownDate) { const { target, kept, lateness, set, often, late } = f.ownDate, line = targetSentence(kept, target, kept.missed ? duration(lateness) : undefined); if (line) { items.push({ at: { view: "timing", kind: kept.missed ? "held" : "minor" }, text: [...stillDue(line, target)!, ...(often ? lateWithText(often) : [])], hold: set }); lateOnes(late, target); } }
   for (const item of toldPlans(f.onPlan)) { tell({ view: "timing", kind: "held", part: PLAN_PART }, onPlanSentence(item, activityNames)); of(casesAt(item.late, onPlanCases(item, activityNames), total)); }
   const dues = [f.ownDate?.target.due, ...(f.targets ?? []).map(({ target }) => target.due)];
   // Round LM-C273: of cases kept because they are overdue that all of them are is no news.
@@ -1017,11 +1021,16 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   // Round LM-C251: which step takes the most work is told where nothing says where cases wait, else after what tells cases or people apart.
   const waits = kinds("wait").length ? kinds("wait") : kinds("work"), work = kinds("work").filter((item) => item !== waits[0]);
   const plain = kinds("plain"), ends = kinds("end"), first = [...kinds("booked"), ...changes.filter((item) => !again.includes(item)).slice(0, Math.max(1, MOST_NEWS - plain.length)), ...plain.slice(0, MOST_PLAIN), ...kinds("held").slice(0, 1), ...ends.slice(0, 1), ...ends.slice(1).filter(({ at }) => at!.strong).slice(0, 1), ...kinds("path"), ...waits.slice(0, 1), ...kinds("longer")];
-  const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], shown = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && !work.includes(item) && !again.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...work, ...here, ...again, ...kinds("slight")].slice(0, MOST_IN_SHORT - beside.length);
+  // Round LM-C288: that 12% do a step more than once, of nobody in particular, stood in the place of whose cases wait four times as long.
+  const repeats = all.filter(({ at }) => at!.view === "dfg" && !at!.kind), redone = f.repeats?.by ? [] : repeats;
+  const here = kinds("here"), below = [...kinds("longer").filter(({ at }) => at!.view === "log"), ...plain, ...here], ranked = [...first, ...all.filter((item) => !first.includes(item) && !here.includes(item) && !work.includes(item) && !again.includes(item) && !redone.includes(item) && item.at!.kind !== "minor" && item.at!.kind !== "slight"), ...work, ...here, ...redone, ...again, ...kinds("slight")], most = MOST_IN_SHORT - beside.length, shown = ranked.slice(0, most);
   shown.push(...kinds("longer").filter((item) => !shown.includes(item)).slice(0, BESIDES));
+  // Round LM-C288: nor does the usual path, which says how the process goes and not what is amiss, take the place of whose cases differ: one line more for that.
+  const figures = [...work, ...repeats, ...kinds("slight"), ...ends, ...waits], left = ranked.find((item) => !shown.includes(item) && !figures.includes(item));
+  if (left && shown.length < most + BESIDES && shown.some(({ at }) => at!.kind === "path")) shown.push(left);
   // Round LM-C259: of 7,554 incidents the first two lines were about 66 and 69 of them, and which way the others go stood below.
-  const few = shown.filter((item) => (item.at!.kind === "plain" || item.at!.kind === "news" && item.at!.part !== STANDSTILL_PART && item.at!.part !== GROWING_PART && item.at!.part !== HELD_UP_PART) && item.cases && item.cases.count < FEW_CASES * f.data.trace_count), most = shown.filter((item) => !few.includes(item)), after = most.reduce((last, { at }, place) => at!.kind === "path" || at!.kind === "wait" || at!.kind === "work" ? place + 1 : last, 0);
-  if (after) shown.splice(0, shown.length, ...most.slice(0, after), ...few, ...most.slice(after));
+  const few = shown.filter((item) => (item.at!.kind === "plain" || item.at!.kind === "news" && item.at!.part !== STANDSTILL_PART && item.at!.part !== GROWING_PART && item.at!.part !== HELD_UP_PART) && item.cases && item.cases.count < FEW_CASES * f.data.trace_count), others = shown.filter((item) => !few.includes(item)), after = others.reduce((last, { at }, place) => at!.kind === "path" || at!.kind === "wait" || at!.kind === "work" ? place + 1 : last, 0);
+  if (after) shown.splice(0, shown.length, ...others.slice(0, after), ...few, ...others.slice(after));
   return { shown: [...beside, ...shown], more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length };
 }
 

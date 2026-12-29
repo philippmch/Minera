@@ -13,7 +13,7 @@ import { breaches, brokenMostOften, brokenOverTimeSlices, ruleTables } from "./b
 import { ruleResultSlices, type CaseRule } from "./case-rules";
 import { phaseSheets, phaseStaySlices, type Phase } from "./phases";
 import { casesOfLogSlices, type FlatCases } from "./flat-cases";
-import { caseTargets, countTarget, MISSED, targetByValue, targetColumns, targetLateness, type TargetSetting } from "./case-target";
+import { caseTargets, countTarget, MISSED, missedPlaces, targetByValue, targetColumns, targetLateness, type TargetSetting } from "./case-target";
 import { answersLast, askedAfterOf, asksCustomer, ownWaits } from "./asked-after";
 import { askAhead, helped, nextFinding, type FindingJob } from "./finding-help";
 import { onlyLate, onPlanSlices, onPlanTable } from "./on-plan";
@@ -367,7 +367,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const own = yield* ownApprovalSlices(traces, cases.table, cases.running, endings.open?.start?.ids);
   const ownApprovals = own && !(request.rules ?? []).some(({ kind, a, b }) => kind === "people" && [a, b].sort().join("\u0000") === [own.rule.a, own.rule.b].sort().join("\u0000")) ? { result: own, often: brokenMostOften(own, traces, cases.table) } : null;
   const found = {
-    rules, ownApprovals, ownDate, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+    rules, ownApprovals, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, itsDays, shortBefore, standing, comesNext,
   };
   return { found, changes: function* () { return withoutHeldUp(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, heldUp); } };

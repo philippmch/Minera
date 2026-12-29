@@ -32,7 +32,7 @@ import { stepPlanSlices, type StepPlan } from "./step-plans";
 import { startNamed } from "./step-durations";
 import { ascending } from "./sorted";
 import { longDuration } from "./timing-overview";
-import { mostOftenSlices, oftenWords, type LateWhy } from "./target-late";
+import { BY, mostOftenSlices, oftenWords, withinText, type LateWhy } from "./target-late";
 
 export interface OnPlan {
   /** The planned column's name, and the step held against it: when it `begun`, or was done. */
@@ -73,7 +73,6 @@ const LATE = 0.05, FEWEST_LATE = 20;
 /** Round LM-C269: steps told of one planned column, of how many of the late cases a step before must have been late too for it to be why, and the people looked at. */
 const MOST_TOLD = 4, FOLLOWS = 0.75, MOST_PEOPLE = 100, NEARLY_ALL = 0.98;
 /** What stands for the ones who did the step among the columns. */
-const BY = "\u0000who did it";
 /** Cases the nearest step is looked for in, spread over the log. */
 const SAMPLED = 2000;
 
@@ -298,7 +297,7 @@ const sinceText = ({ since, often }: OnPlan): ComparisonText[] => since && typeo
 export function onPlanSentence(item: OnPlan, names: readonly string[]): ComparisonText[] {
   const { step, typical, cases, late, often, some, days, then } = item, steps = then?.map((other) => `“${names[other]}”`) ?? [];
   return [`“${names[step]}” ${lateWords(item)} in `, { b: shareText(late.length, cases) }, ` of the cases${some ? " that come to it" : ""}, typically ${offWords(typical, days)}.`,
-    ...(often ? [often.label === BY ? " Done by " : " With ", { b: often.label === BY ? often.value : oftenWords(often) }, ` that is ${shareText(often.late, often.of)}, ${often.label === BY ? "by" : "with"} the others ${shareText(often.lateOthers, often.others)}.`] : []), ...sinceText(item),
+    ...(often ? [often.label === BY ? " Done by " : " With ", { b: often.label === BY ? often.value : oftenWords(often) }, ` that is ${shareText(often.late, often.of)}, ${often.label === BY ? "by" : "with"} the others ${shareText(often.lateOthers, often.others)}.`] : []), ...sinceText(item), ...(often ? withinText(often) : []),
     ...(steps.length ? [` Then ${steps.length > 1 ? `${steps.slice(0, -1).join(", ")} and ${steps.at(-1)}` : steps[0]} mostly ${steps.length > 1 ? "come" : "comes"} late too.`] : [])];
 }
 

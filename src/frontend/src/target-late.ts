@@ -26,7 +26,7 @@ const TIMES = 3, STEPS = 2;
 export interface LateWhy {
   names: readonly string[];
   /** The value whose cases are late most often, beside all the other cases that have one. */
-  often: { label: string; value: string; /** Round LM-C287: of a range of numbers: "of 20 or more". */ range?: string; late: number; of: number; lateOthers: number; others: number } | null;
+  often: { label: string; value: string; /** Round LM-C287: of a range of numbers: "of 20 or more". */ range?: string; late: number; of: number; lateOthers: number; others: number; /** Round LM-C288: among those cases, the value of another column whose cases are late far more often than the rest of them. */ within?: Omit<NonNullable<LateWhy["often"]>, "within"> } | null;
   /** Seconds the late cases take longer on average, and the times that make it up, the largest first. */
   longer: number;
   times: readonly { from: number | null; to: number; gap: number }[];
@@ -109,7 +109,7 @@ function valueMostOften({ target, met }: Pick<TargetResult, "met"> & { target?: 
       if (!sharesApart(late[place], of[place], lateOthers, others)) return;
       if (OUTCOME.test(column.label) && (late[place] >= 0.9 * of[place] && lateOthers <= 0.1 * others || late[place] <= 0.1 * of[place] && lateOthers >= 0.9 * others)) return;
       const gap = late[place] / of[place] - lateOthers / others, weight = gap * gap * of[place] * others / all;
-      if (gap > 0 || either) found.push({ weight: gap > 0 ? weight : weight / SELDOM_COUNTS, often: { label: column.label, value, late: late[place], of: of[place], lateOthers, others } });
+      if (gap > 0 || either) found.push({ weight: gap > 0 ? weight : weight / SELDOM_COUNTS, id, holds: (index) => column.of[index] === place, often: { label: column.label, value, late: late[place], of: of[place], lateOthers, others } });
     });
   }
   // Round LM-C78: beyond chance among as many values as were looked at.
@@ -117,7 +117,7 @@ function valueMostOften({ target, met }: Pick<TargetResult, "met"> & { target?: 
   return found.filter(({ often }) => sharesApart(often.late, often.of, often.lateOthers, often.others, outcomeErrors(looked, often.late / often.of - often.lateOthers / often.others))).sort((a, b) => b.weight - a.weight || Number(MADE.test(a.often.label)) - Number(MADE.test(b.often.label)))[0] ?? null;
 }
 /** A value or a range whose cases are late more or less often, and how much that says. */
-interface Often { often: NonNullable<LateWhy["often"]>; weight: number; }
+interface Often { often: NonNullable<LateWhy["often"]>; weight: number; /** The column, and whether a case has it. */ id: string; holds: (index: number) => boolean; }
 
 /**
  * Round LM-C287: the same with the columns of numbers. Of a costume house's hires 52% of those of 20 costumes or more come back late, 11% of the
@@ -125,6 +125,19 @@ interface Often { often: NonNullable<LateWhy["often"]>; weight: number; }
  * of a step is (step-limits.ts), and told where it says more than any value does.
  */
 export function* mostOftenSlices(result: Parameters<typeof valueMostOften>[0], table: FlatCases, either = false): Slices<LateWhy["often"]> {
+  const best = yield* sliceMostOften(result, table, either);
+  if (!best || best.often.late / best.often.of <= best.often.lateOthers / best.often.others) return best?.often ?? null;
+  // Round LM-C288: burials in a coffin are to be held within ten days and urns within six weeks: "with “Erdbestattung” 16% are late, with the others 0%" left out that 38% are at one cemetery and 9% at the three others.
+  yield;
+  const { id, holds, often } = best, columns = table.columns && new Map([...table.columns].filter(([own]) => own !== id)), amounts = table.amounts && { ...table.amounts, columns: table.amounts.columns.filter((column) => column.id !== id) };
+  const among = yield* sliceMostOften({ ...result, met: result.met.map((state, index) => holds(index) ? state : OPEN) }, { ...table, columns, amounts }, false);
+  if (!among) return often;
+  const { late, of, lateOthers, others } = among.often, share = late / of, beside = lateOthers / others;
+  return late >= FEWEST && share - beside >= WITHIN_GAP && share >= WITHIN_TIMES * beside ? { ...often, within: among.often } : often;
+}
+/** Round LM-C288: how far apart, and how many times as often, some of the cases late most often must be late for it to be said of them. */
+const WITHIN_GAP = 0.1, WITHIN_TIMES = 2;
+function* sliceMostOften(result: Parameters<typeof valueMostOften>[0], table: FlatCases, either: boolean): Slices<Often | null> {
   const { target, met } = result, state = (index: number) => met[index] === MISSED ? 1 : met[index] === MET ? 0 : NaN;
   let best = valueMostOften(result, table, either);
   for (const { id, label, last, added, running, against } of table.amounts?.columns ?? []) {
@@ -148,10 +161,12 @@ export function* mostOftenSlices(result: Parameters<typeof valueMostOften>[0], t
     const weight = gap * gap * of[place] * others / all / (gap > 0 ? 1 : SELDOM_COUNTS);
     if (best && best.weight >= weight) continue;
     const value = bandLabel(of[2] ? { min: low, max: high, from: low, below: high } : place ? { min: low, max, from: low } : { min, max: low, below: low }, whole, !place, !of[2] && place === 1);
-    best = { weight, often: { label, value, range: bandWords(value), late: late[place], of: of[place], lateOthers, others } };
+    best = { weight, id, holds: (index) => part(last[index]) === place && !Number.isNaN(last[index]), often: { label, value, range: bandWords(value), late: late[place], of: of[place], lateOthers, others } };
   }
-  return best?.often ?? null;
+  return best;
 }
+/** The name of the column that says who did a step, which the file has none for (on-plan.ts). */
+export const BY = "\u0000who did it";
 /** "Country “UK”", "Costumes of 20 or more". */
 export const oftenWords = ({ label, value, range }: Pick<NonNullable<LateWhy["often"]>, "label" | "value" | "range">): string => `${label} ${range ?? `“${value}”`}`;
 
@@ -160,7 +175,10 @@ const SAME = 0.02;
 
 /** Round LM-C286: " With Country “UK” 9% are late, with the others 41%." */
 export const lateWithText = (often: NonNullable<LateWhy["often"]>, { late, of, lateOthers, others } = often): ComparisonText[] =>
-  [" With ", { b: oftenWords(often) }, ` ${shareText(late, of)} are late, with the others ${shareText(lateOthers, others)}.`];
+  [" With ", { b: oftenWords(often) }, ` ${shareText(late, of)} are late, with the others ${shareText(lateOthers, others)}.`, ...withinText(often)];
+/** Round LM-C288: " Of them it is 38% with Friedhof “Südfriedhof”, 9% without." */
+export const withinText = ({ within }: NonNullable<LateWhy["often"]>): ComparisonText[] =>
+  within ? [` Of them it is ${shareText(within.late, within.of)} ${within.label === BY ? "where done by" : "with"} `, { b: within.label === BY ? within.value : oftenWords(within) }, `, ${shareText(within.lateOthers, within.others)} ${within.label === BY ? "else" : "without"}.`] : [];
 
 /** What the cases late for a target have in common, or null while too few are late (or in time) to tell. */
 export function* lateWhySlices(table: FlatCases, result: TargetResult, measure: SpanMeasure): Slices<LateWhy | null> {
@@ -224,7 +242,7 @@ const count = (value: number) => value.toLocaleString("en-US");
 /** `lateWhySlices` in sentences: who is late, where the time went, what they do that the others do not. */
 export function lateSentences(why: LateWhy, target: CaseTarget, duration: (seconds: number) => string): ComparisonText[][] {
   const { names, often, times, given, waiting } = why, out: ComparisonText[][] = [], name = (step: number) => `“${names[step]}”`;
-  if (often) out.push(["Late most often: cases with ", { b: oftenWords(often) }, `, ${shareText(often.late, often.of)} of them; ${shareText(often.lateOthers, often.others)} of the others.`]);
+  if (often) out.push(["Late most often: cases with ", { b: oftenWords(often) }, `, ${shareText(often.late, often.of)} of them; ${shareText(often.lateOthers, often.others)} of the others.`, ...withinText(often)]);
   if (times.length) {
     const line: ComparisonText[] = ["The late ones take ", { b: `${duration(why.longer)} longer` }, target.span || target.due?.step ? " to get there, on average: " : " on average: "];
     times.forEach((time, index) => line.push(index === 0 ? "" : index === times.length - 1 ? " and " : ", ", `${gapWords([time.gap, 0], duration)} `, { b: timeWords(time, names) }));

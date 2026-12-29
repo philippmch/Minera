@@ -558,6 +558,8 @@ function partCause(key: string, sought: Extract<Sought, { from: number } | { bel
   return { kind: "value", key, words: none ? bandWords("0") : bandWords("from" in sought ? fromWords(sought.from, sought.years) : belowWords(sought.below, sought.years)), sought };
 }
 
+/** Round LM-C288: a car's "Énergie" is "Électrique" or "Diesel": what it runs on, and not what the work used up. */
+const FUEL = /energ|énerg/iu;
 /** What two things can be looked for among: the values of the columns, who did a step, the weekday a case starts on. */
 function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], tags: readonly AttributeBreakdown[], table: LogCases["table"], clock: LogClock): Slices<Facet[]> {
   const size = traces.length, facets: Facet[] = [], { offsets, steps, ends, starts, people, names } = table, known = new Set(people?.names);
@@ -565,7 +567,7 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     if (facets.length >= MOST_COLUMNS) break;
     if (entry.dates || entry.values.length < 2) continue;
     yield;
-    const of = new Int16Array(size).fill(-1), late = givenAfter(traces, entry), after = { ...(late ? { after: late } : {}), ...(comesOfWork(entry.key) ? { result: true as const } : {}) };
+    const of = new Int16Array(size).fill(-1), late = givenAfter(traces, entry), after = { ...(late ? { after: late } : {}), ...(comesOfWork(entry.key) && !(FUEL.test(entry.key) && !entry.numeric) ? { result: true as const } : {}) };
     // Round LM-C180: "Minutes to connect “55”" of connections of 35, 45, 55, 70 or 90 minutes: a few numbers are less than one of them as well.
     // Round LM-C184: and "items “6”" of parcels of shoes, where those of four or more are graded twice.
     const few = entry.numeric && !entry.values.some(({ band }) => band) && entry.values.length < 13 && !entry.more && [severalAmounts, countsUp].some((counts) => counts(entry.key, entry.values.map(({ value }) => Number(value))));
