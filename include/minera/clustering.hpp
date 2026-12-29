@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "minera/event_log.hpp"
@@ -156,6 +157,13 @@ struct ProfileClusteringResult {
     const EventLog& log, const ProfileClusteringOptions& options = {});
 
 [[nodiscard]] std::string profile_clustering_json(
+    const ProfileClusteringResult& result);
+
+// Round PP: each case's group as one character, instead of the labels and the
+// groups' members; at most 64 groups.
+inline constexpr std::string_view kGroupLetters =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+[[nodiscard]] std::string packed_profile_clustering_json(
     const ProfileClusteringResult& result);
 
 // The public SKLEARN_PROFILES default: the trace rows of

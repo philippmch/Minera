@@ -15,6 +15,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -24,6 +25,7 @@
 
 #include "minera/dataframe_columns.hpp"
 #include "minera/timestamp.hpp"
+#include "coded_columns.hpp"
 #include "dataframe_frame_in_place.hpp"
 #include "frame_cells.hpp"
 #include "frame_cells_found.hpp"
@@ -3319,6 +3321,8 @@ class BlockFeatures {
         std::find(given.event_strings.begin(), given.event_strings.end(), options_.activity_key) ==
             given.event_strings.end())
       given.event_strings.push_back(options_.activity_key);
+    if (coded_)
+      if (auto read = from_codes(given)) return read;
     return joined(given);
   }
 
@@ -3345,7 +3349,19 @@ class BlockFeatures {
 
   EventLog block(std::size_t first, std::size_t last, const std::set<std::string>* keys = nullptr,
                  std::size_t most_events = std::numeric_limits<std::size_t>::max(), bool all_but = false) const {
-    auto part = dataframe_frame_part(log_, first, last, keys, most_events, all_but);
+    // The last event of each case alone (from_codes).
+    std::optional<EventLog> lasts;
+    if (last_only_) {
+      copy_event_log_context(log_, lasts.emplace());
+      lasts->traces.resize(last - first);
+      for (std::size_t t = first; t < last; ++t) {
+        copy_trace_context(log_.traces[t], lasts->traces[t - first]);
+        lasts->traces[t - first].events.push_back(log_.traces[t].events.back());
+      }
+      last -= first;
+      first = 0;
+    }
+    auto part = dataframe_frame_part(lasts ? *lasts : log_, first, last, keys, most_events, all_but);
     // As read_features leaves the whole frame.
     if (options_.standard_keys && log_.dataframe_columns->csv_text)
       for (auto& trace : part.traces) trace.case_id_source_key.clear();
@@ -3411,7 +3427,7 @@ class BlockFeatures {
 
   // infer_event_keys, from the blocks.
   void infer_events() {
-    const auto blocks = starts_.size() - 1;
+    auto blocks = starts_.size() - 1;
     std::vector<EventKeyInference> told(blocks);
     std::vector<std::vector<Cells>> cells(blocks);
     std::vector<std::size_t> events(blocks);
@@ -3430,6 +3446,11 @@ class BlockFeatures {
     infer(0);
     for (std::size_t k = 0; k < told[0].keys.size(); ++k)
       if (settles(told[0].keys[k], told[0].string_values[k].size())) settled.insert(told[0].keys[k]);
+    if (blocks > 1 && infer_codes(told[0], cells[0], settled)) {
+      told.resize(1);
+      cells.resize(1);
+      blocks = 1;
+    }
     if (blocks > 1) over_blocks(infer, 1);
     std::map<std::string, std::size_t> places;
     for (const auto& part : told)
@@ -3475,7 +3496,330 @@ class BlockFeatures {
       else if (!of.bools && !of.dates && !of.strs) all.set_numeric[k] = true;
       else mixed.push_back(k);
     }
-    if (!mixed.empty()) infer_mixed(mixed);
+    if (!mixed.empty()) coded_ ? infer_mixed_codes(mixed) : infer_mixed(mixed);
+  }
+
+  // What the cells of a coded column are (round PP).
+  struct CodedCells {
+    std::vector<python::Scalar> in_order;  // each once, as the rows first name them
+    bool every = true;                     // every case has a cell that is not missing
+    std::size_t texts = 0;                 // how many str() the cells that are not missing have
+  };
+
+  // A cell as a number: its code, that of a missing one after them all.
+  [[nodiscard]] static std::uint32_t number_of(const detail::CodedColumn& column, std::size_t row) {
+    const auto code = column.codes[row];
+    return code == detail::CodedColumn::kMissing ? static_cast<std::uint32_t>(column.values.size()) : code;
+  }
+
+  // The frame of a row of each different cell of the key's column.
+  EventLog frame_of_values(const std::vector<detail::AlikeRows>& rows, const std::string& key) const {
+    auto frame = dataframe_frame_event_log(detail::log_of_rows(log_, *coded_, rows), std::set<std::string>{key});
+    if (options_.standard_keys)
+      for (auto& trace : frame.traces) trace.case_id_source_key.clear();
+    return frame;
+  }
+
+  // use(number, frame, trace, event) for each different cell of the key's
+  // column, in the order the rows first name them.
+  template <class Use>
+  void over_values(const std::string& key, const Use& use) const {
+    const auto& column = coded_->at(key);
+    const auto rows = detail::alike_rows(*coded_, {&column});
+    const auto frame = frame_of_values(rows, key);
+    std::size_t at = 0;
+    for (const auto& trace : frame.traces)
+      for (const auto& event : trace.events) use(number_of(column, rows[at++].row), frame, trace, event);
+  }
+
+  // Round PP: a table's columns that the first block did not settle, read from
+  // all rows as codes (coded_columns.hpp), put in the block's place in `told`
+  // and `cells`. False where the blocks have to be read: a copy of each of 6.8
+  // million events, twice, was most of what a grouping of their cases took.
+  bool infer_codes(EventKeyInference& told, std::vector<Cells>& cells, const std::set<std::string>& settled) {
+    using T = DataFrameColumnType;
+    using Kind = python::Scalar::Kind;
+    if (!log_.dataframe_columns->csv_text) return false;
+    for (const auto& trace : log_.traces)
+      if (trace.events.empty()) return false;
+    const auto head = block(0, 1, nullptr, 1);
+    std::vector<std::size_t> open;
+    std::set<std::string> keys{options_.activity_key};
+    for (std::size_t k = 0; k < told.keys.size(); ++k) {
+      const auto& key = told.keys[k];
+      if (settled.contains(key)) continue;
+      const auto type = frame_column_type(head, key);
+      if (!type) {
+        // What no case of the block has, not every case has.
+        if (told.any_traces[k] || told.numeric_traces[k]) return false;
+        continue;
+      }
+      if (*type == T::kInt64 || *type == T::kFloat64 || *type == T::kDate) continue;
+      open.push_back(k);
+      keys.insert(key);
+    }
+    const auto activity = frame_column_type(head, options_.activity_key);
+    if (activity != T::kString && activity != T::kInt64) return false;
+    coded_ = detail::coded_columns(log_, keys);
+    if (!coded_) return false;
+    for (const auto& [key, column] : coded_->columns) {
+      const auto kind = column.values.empty() ? Kind::kText : column.values.front().kind;
+      const bool taken = kind == Kind::kText || kind == Kind::kBool || (kind == Kind::kInt && key == options_.activity_key &&
+                         std::none_of(open.begin(), open.end(), [&](std::size_t k) { return told.keys[k] == key; }));
+      if (column.times || column.cases || !taken ||
+          !std::all_of(column.values.begin(), column.values.end(), [&](const auto& value) { return value.kind == kind; })) {
+        coded_.reset();
+        return false;
+      }
+    }
+    for (const auto k : open) {
+      const auto& key = told.keys[k];
+      const auto& column = coded_->at(key);
+      // What each different cell is, as infer_event_keys asks it.
+      std::vector<char> numeric(column.values.size() + 1, 0), any(column.values.size() + 1, 0);
+      auto& coded = coded_cells_[key];
+      auto& strings = told.string_values[k];
+      auto& own = cells[k];
+      own = {.typed = true, .count = coded_->rows};
+      told.has_string[k] = 0;
+      strings.clear();
+      std::set<std::string> texts;
+      over_values(key, [&](std::uint32_t number, const EventLog& frame, const Trace& trace, const Event& event) {
+        const auto cell = event_feature_cell(event, key);
+        const bool text = cell && native_string_cell(*cell);
+        numeric[number] = cell && trace_inference_numeric(*cell);
+        any[number] = text || numeric[number];
+        if (text) told.has_string[k] = 1;
+        if (any[number] && strings.size() <= 12) strings.insert(cell->value);
+        auto shown = cell_of(frame, trace, event, key);
+        own.strs = own.strs || shown.kind == Kind::kText;
+        own.bools = own.bools || shown.kind == Kind::kBool;
+        own.numbers = own.numbers || shown.kind == Kind::kBool || python::is_number(shown);
+        own.other = own.other || (shown.kind != Kind::kText && shown.kind != Kind::kBool && !python::is_number(shown));
+        if (!python::is_missing(shown) && texts.size() <= 12) texts.insert(python::str(shown));
+        coded.in_order.push_back(std::move(shown));
+      });
+      coded.texts = texts.size();
+      std::atomic<std::size_t> numeric_cases{0}, any_cases{0}, full_cases{0};
+      in_parallel_parts(log_.traces.size(), 20000, [&](std::size_t first, std::size_t last) {
+        std::size_t with_number = 0, with_any = 0, full = 0;
+        for (std::size_t t = first; t < last; ++t) {
+          bool has_number = false, has_any = false, has_cell = false;
+          for (auto row = coded_->case_rows[t]; row < coded_->case_rows[t + 1]; ++row) {
+            const auto number = number_of(column, row);
+            has_number = has_number || numeric[number];
+            has_any = has_any || any[number];
+            has_cell = has_cell || number < column.values.size();
+          }
+          with_number += has_number;
+          with_any += has_any;
+          full += has_cell;
+        }
+        numeric_cases += with_number;
+        any_cases += with_any;
+        full_cases += full;
+      });
+      told.numeric_traces[k] = numeric_cases;
+      told.any_traces[k] = any_cases;
+      coded.every = full_cases == log_.traces.size();
+    }
+    return true;
+  }
+
+  // infer_mixed of the coded columns.
+  void infer_mixed_codes(const std::vector<std::size_t>& mixed) {
+    for (const auto k : mixed) {
+      const auto found = coded_cells_.find(inference_.keys[k]);
+      if (found == coded_cells_.end()) continue;
+      bool object_first = false, date_first = false;
+      inference_.set_numeric[k] = cells_set_numeric(std::move(found->second.in_order), &object_first, &date_first);
+      inference_.object_first[k] = object_first;
+      inference_.date_first[k] = date_first;
+      object_taken_[k] = found->second.every && found->second.texts <= 12;
+    }
+  }
+
+  // `joined` from the codes: the marks of a case are read off its rows'
+  // numbers, and only its last event is framed, for the numbers a case has
+  // last and its own attributes. nullopt where the blocks have to be read.
+  std::optional<LogToFeaturesResult> from_codes(const ProfileAttributes& given) const {
+    using T = DataFrameColumnType;
+    constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
+    constexpr std::size_t kMostActivities = 2000;  // a table of their pairs is 16 MB
+    const auto cases = log_.traces.size();
+    const auto& rows_of = coded_->case_rows;
+    for (const auto& key : given.event_strings)
+      if (!coded_->columns.contains(key)) return std::nullopt;
+    for (const auto& key : given.event_numbers) {
+      const auto& columns = log_.dataframe_columns->columns;
+      const auto column = std::find_if(columns.begin(), columns.end(), [&](const auto& one) { return one.key == key; });
+      if (column == columns.end() ? key != "@@index" && key != "@@case_index"
+                                  : column->type != T::kInt64 && column->type != T::kFloat64)
+        return std::nullopt;
+    }
+    // The cases' own features and the numbers, as the blocks give them.
+    LogToFeaturesResult apart;
+    if (!given.case_strings.empty() || !given.case_numbers.empty() || !given.event_numbers.empty()) {
+      auto few = given;
+      few.event_strings.clear();
+      last_only_ = true;
+      std::optional<LogToFeaturesResult> read;
+      try {
+        read = joined(few);
+      } catch (...) {
+        last_only_ = false;
+        return std::nullopt;
+      }
+      last_only_ = false;
+      if (!read) return std::nullopt;
+      apart = std::move(*read);
+    }
+    const auto number_count = given.case_numbers.size() + given.event_numbers.size();
+    const auto case_marks = apart.feature_names.size() - number_count;
+
+    LogToFeaturesResult out;
+    out.variant = options_.variant;
+    auto& names = out.feature_names;
+    names.assign(apart.feature_names.begin(), apart.feature_names.begin() + static_cast<std::ptrdiff_t>(case_marks));
+    // A column's cells by the names the features give them.
+    const auto named = [&](const std::string& key, std::vector<std::string>& of_number) {
+      bool all = true;
+      of_number.assign(coded_->at(key).values.size() + 1, {});
+      over_values(key, [&](std::uint32_t number, const EventLog&, const Trace&, const Event& event) {
+        const EventCell cell(event, key);
+        if (cell) of_number[number] = root_cause_attribute_category(*cell);
+        else all = false;
+      });
+      return all;
+    };
+    // Adds the names, sorted, each once; where each value's one is.
+    const auto add_names = [&](const std::string& prefix, const std::vector<std::string>& values, const std::vector<char>& met) {
+      std::map<std::string_view, std::uint32_t> at;
+      for (std::size_t i = 0; i < values.size(); ++i)
+        if (met[i]) at.emplace(values[i], 0);
+      for (auto& [value, place] : at) {
+        place = static_cast<std::uint32_t>(names.size());
+        names.push_back(prefix + std::string(value));
+      }
+      std::vector<std::uint32_t> places(values.size(), kNone);
+      for (std::size_t i = 0; i < values.size(); ++i)
+        if (met[i]) places[i] = at.at(values[i]);
+      return places;
+    };
+    struct Strings {
+      const detail::CodedColumn* column;
+      std::vector<std::uint32_t> places;  // of each number's feature
+    };
+    std::vector<Strings> strings;
+    for (const auto& key : given.event_strings) {
+      const auto& column = coded_->at(key);
+      std::vector<std::string> values;
+      if (!named(key, values)) return std::nullopt;
+      std::vector<char> met(values.size(), 1);
+      met.back() = column.missing;
+      strings.push_back({&column, add_names("event:" + key + "@", values, met)});
+    }
+    const auto first_number = names.size();
+    names.insert(names.end(), apart.feature_names.begin() + static_cast<std::ptrdiff_t>(case_marks), apart.feature_names.end());
+    const auto& activity = coded_->at(options_.activity_key);
+    const auto activities = activity.values.size() + 1;
+    std::vector<std::uint32_t> pair_places;
+    std::uint32_t no_pair = kNone;
+    if (options_.enable_succ_def_representation) {
+      if (activities > kMostActivities) return std::nullopt;
+      std::vector<std::string> values;
+      if (!named(options_.activity_key, values)) return std::nullopt;
+      std::vector<char> met(activities * activities + 1, 0);
+      std::mutex merging;
+      in_parallel_parts(cases, 20000, [&](std::size_t first, std::size_t last) {
+        std::vector<char> own(met.size(), 0);
+        for (std::size_t t = first; t < last; ++t) {
+          if (rows_of[t + 1] - rows_of[t] < 2) own.back() = 1;
+          for (auto row = rows_of[t] + 1; row < rows_of[t + 1]; ++row)
+            own[number_of(activity, row - 1) * activities + number_of(activity, row)] = 1;
+        }
+        const std::lock_guard<std::mutex> lock(merging);
+        for (std::size_t i = 0; i < met.size(); ++i) met[i] = met[i] || own[i];
+      });
+      std::vector<std::string> pairs(met.size());
+      for (std::size_t from = 0; from < activities; ++from)
+        for (std::size_t to = 0; to < activities; ++to)
+          if (met[from * activities + to]) pairs[from * activities + to] = values[from] + "#" + values[to];
+      pairs.back() = "UNDEFINED";
+      pair_places = add_names("succession:" + options_.activity_key + "@", pairs, met);
+      no_pair = pair_places.back();
+    }
+    if (std::set<std::string_view>(names.begin(), names.end()).size() != names.size()) return std::nullopt;
+
+    // use(feature) for every feature that a case has, some more than once.
+    const auto over_marks = [&](std::size_t t, const auto& use) {
+      for (const auto& of : strings)
+        for (auto row = rows_of[t]; row < rows_of[t + 1]; ++row) use(of.places[number_of(*of.column, row)]);
+      if (pair_places.empty()) return;
+      if (rows_of[t + 1] - rows_of[t] < 2) use(no_pair);
+      for (auto row = rows_of[t] + 1; row < rows_of[t + 1]; ++row)
+        use(pair_places[number_of(activity, row - 1) * activities + number_of(activity, row)]);
+    };
+    auto width = names.size();
+    const auto over = [&] {
+      return options_.memory_budget && width * sizeof(double) * cases > options_.memory_budget;
+    };
+    std::vector<std::uint32_t> moved(width);
+    std::iota(moved.begin(), moved.end(), 0U);
+    if (options_.common_features && (width > options_.most_features || over())) {
+      std::vector<std::size_t> having(width, 0);
+      std::mutex merging;
+      in_parallel_parts(cases, 20000, [&](std::size_t first, std::size_t last) {
+        std::vector<std::size_t> own(width, 0), seen(width, kGone);
+        for (std::size_t t = first; t < last; ++t) {
+          over_marks(t, [&](std::uint32_t feature) {
+            if (std::exchange(seen[feature], t) != t) ++own[feature];
+          });
+          for (std::size_t i = 0; i < case_marks; ++i) own[i] += apart.trace_numbers[t][i] != 0.0;
+          for (std::size_t i = 0; i < number_count; ++i)
+            own[first_number + i] += apart.trace_numbers[t][case_marks + i] != 0.0;
+        }
+        const std::lock_guard<std::mutex> lock(merging);
+        for (std::size_t i = 0; i < width; ++i) having[i] += own[i];
+      });
+      const auto kept = common_features(names, having, options_.common_features);
+      out.rarer_left_out = keep_names(names, kept);
+      width = names.size();
+      std::uint32_t to = 0;
+      for (std::size_t i = 0; i < kept.size(); ++i) moved[i] = kept[i] ? to++ : kNone;
+    }
+    if (over()) throw std::invalid_argument(options_.over_budget);
+    auto& table = out.packed.emplace();
+    table.rows = cases;
+    table.features = width;
+    table.marks.resize(cases * width);
+    // A number may be left out too: "event:@@index" has an "@".
+    std::vector<std::size_t> held;
+    for (std::size_t i = 0; i < number_count; ++i)
+      if (moved[first_number + i] != kNone) {
+        held.push_back(i);
+        table.numbers.push_back(moved[first_number + i]);
+      }
+    table.number_values.resize(cases * held.size());
+    in_parallel_parts(cases, 20000, [&](std::size_t first, std::size_t last) {
+      for (std::size_t t = first; t < last; ++t) {
+        auto* const row = table.marks.data() + t * width;
+        over_marks(t, [&](std::uint32_t feature) {
+          if (moved[feature] != kNone) row[moved[feature]] = 1;
+        });
+        for (std::size_t i = 0; i < case_marks; ++i)
+          if (moved[i] != kNone && apart.trace_numbers[t][i] != 0.0) row[moved[i]] = 1;
+        for (std::size_t i = 0; i < held.size(); ++i)
+          table.number_values[t * held.size() + i] = apart.trace_numbers[t][case_marks + held[i]];
+      }
+    });
+    if (options_.packed) return out;
+    out.trace_numbers.resize(cases);
+    in_parallel_parts(cases, 4096, [&](std::size_t first, std::size_t last) {
+      for (std::size_t t = first; t < last; ++t) out.trace_numbers[t] = table.row(t);
+    });
+    out.packed.reset();
+    return out;
   }
 
   // The columns whose type hangs on the order of the set of their cells
@@ -3563,12 +3907,17 @@ class BlockFeatures {
     keys.insert(options_.activity_key);
     auto options = options_;
     options.let_go = {};
+    if (last_only_) {
+      options.enable_succ_def_representation = false;
+      options.common_features = 0;
+      options.memory_budget = 0;
+    }
     std::vector<Part> parts(blocks);
     std::vector<std::vector<std::size_t>> ends(blocks);
     over_blocks([&](std::size_t b) {
       const auto frame = block(starts_[b], starts_[b + 1], &keys);
       static_cast<LogToFeaturesResult&>(parts[b]) = read_features(frame, options, &given, &ends[b]);
-      if (options_.common_features) parts[b].hold();
+      if (options.common_features) parts[b].hold();
     });
     // Each kind's names are sorted, except for the numbers' own, which are
     // the same in every block.
@@ -3608,14 +3957,14 @@ class BlockFeatures {
       return std::nullopt;
     auto width = out.feature_names.size();
     const auto over = [&] {
-      return options_.memory_budget && width * sizeof(double) * log_.traces.size() > options_.memory_budget;
+      return options.memory_budget && width * sizeof(double) * log_.traces.size() > options.memory_budget;
     };
     std::vector<char> kept(width, 1);
-    if (options_.common_features && (width > options_.most_features || over())) {
+    if (options.common_features && (width > options.most_features || over())) {
       std::vector<std::size_t> cases(width, 0);
       for (std::size_t b = 0; b < blocks; ++b)
         for (std::size_t i = 0; i < place[b].size(); ++i) cases[place[b][i]] += parts[b].cases[i];
-      kept = common_features(out.feature_names, cases, options_.common_features);
+      kept = common_features(out.feature_names, cases, options.common_features);
       out.rarer_left_out = keep_names(out.feature_names, kept);
       width = out.feature_names.size();
       std::vector<std::size_t> moved(kept.size(), kGone);
@@ -3624,12 +3973,12 @@ class BlockFeatures {
       for (auto& own : place)
         for (auto& at : own) at = moved[at];
     }
-    if (over()) throw std::invalid_argument(options_.over_budget);
+    if (over()) throw std::invalid_argument(options.over_budget);
     out.trace_numbers.resize(log_.traces.size());
     over_blocks([&](std::size_t b) {
       for (std::size_t t = starts_[b]; t < starts_[b + 1]; ++t) {
         std::vector<double> row(width, 0.0);
-        if (options_.common_features) {
+        if (options.common_features) {
           for (const auto& [i, value] : parts[b].held[t - starts_[b]])
             if (place[b][i] != kGone) row[place[b][i]] = value;
           out.trace_numbers[t] = std::move(row);
@@ -3649,6 +3998,10 @@ class BlockFeatures {
   std::vector<std::size_t> starts_;  // each block's first case, and the end
   EventKeyInference inference_;
   std::vector<char> object_taken_;
+  // Round PP: the text columns of a table, where they could be read as codes.
+  std::optional<detail::CodedColumns> coded_;
+  std::map<std::string, CodedCells> coded_cells_;
+  mutable bool last_only_ = false;
 };
 
 // Bytes a cell of the whole log's frame takes with what is read from it

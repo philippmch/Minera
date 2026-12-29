@@ -107,6 +107,18 @@ export interface LinkOverview {
 }
 
 export function linkOverview(result: LinkAnalysisResult): LinkOverview {
+  const all = result.counted;
+  if (all)
+    return {
+      links: all.links,
+      events: result.event_count,
+      linkedEvents: all.linked_events,
+      cases: all.cases,
+      crossCase: all.across_cases,
+      pairs: all.pairs,
+      outColumn: result.out_column,
+      inColumn: result.in_column,
+    };
   const linked = new Set<number>();
   const cases = new Set<string>();
   let crossCase = 0;

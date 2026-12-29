@@ -3,7 +3,7 @@ import { type LogQuerySchema, requestLogQuerySchema, downloadQueryBlob } from '.
 import { ocelPreparedCsv } from '../ocel-preparation';
 import { nativeJson, nativeCell } from '../native-json';
 import { cellText } from '../transformation-workspace';
-import { RELATED_FIELDS, LINK_SWITCHES, FORMAT_FIELDS, defaultRelated, requestRelated, relatedGraph, mergedOpening, mergedXesFile, formattingTableFile, isRelatedTypedMerge, relatedTypedTableFile, RELATED_TYPED_TABLE_SLOTS, relatedOpeningActivity, relatedMergedFormatForm, relatedProjectionError, relatedNativeErrorText, type RelatedTableSlot, type RelatedRun, type RelatedForm } from '../related-logs';
+import { RELATED_FIELDS, LINK_SWITCHES, FORMAT_FIELDS, defaultRelated, requestRelated, linksNotListed, allLinksCsv, FILED_LINKS, relatedGraph, mergedOpening, mergedXesFile, formattingTableFile, isRelatedTypedMerge, relatedTypedTableFile, RELATED_TYPED_TABLE_SLOTS, relatedOpeningActivity, relatedMergedFormatForm, relatedProjectionError, relatedNativeErrorText, type RelatedTableSlot, type RelatedRun, type RelatedForm } from '../related-logs';
 import { activityDisplay, gapText, interleavingOverview, linkActivityGraph, linkOverview, relatedErrorText, relatedHeaderNames, suggestRelatedFields, type ActivityPair } from '../related-overview';
 import { numberFormat, type LinkAnalysisResult, type TimestampInterleavingsResult } from '../types';
 import { ModelGraph } from './ModelGraph';
@@ -45,6 +45,7 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
   const [run, setRun] = useState<RelatedRun | null>(null);
   const [failure, setFailure] = useState<RelatedRun | null>(null);
   const [pending, setPending] = useState(false);
+  const [writing, setWriting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [alignment, setAlignment] = useState<string | null>(null);
   const [selection, setSelection] = useState('summary');
@@ -142,6 +143,13 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
       if (request.current === controller) { request.current = null; setPending(false); }
     }
   };
+  const downloadLinks = async () => {
+    if (!run || writing) return;
+    setWriting(true); setError(null);
+    try { downloadQueryBlob(await allLinksCsv(run), 'minera-event-links.csv'); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setWriting(false); }
+  };
   const upload = (change: (file: File | null) => void, value: File | null) => { cancel(); setRun(null); setFailure(null); setError(null); setAlignment(null); change(value); };
   const changeMergeInput = (next: RelatedForm['mergeInputFormat']) => { cancel(); setForm(f => ({ ...f, mergeInputFormat: next })); setLeft(null); setRight(null); setRelations(null); setRun(null); setFailure(null); setError(null); };
   const reuseTyped = (slot: RelatedTableSlot, role: 'left' | 'right' | 'relations') => {
@@ -179,7 +187,7 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
               {LINK_SWITCHES.filter(([key]) => key !== 'link_analysis_keep_first_occurrence').map(([key, label]) => <label className="filters-field" key={key}><span>{label}</span><select value={form.switches[key] ?? 'native'} onChange={e => setForm(f => ({ ...f, switches: { ...f.switches, [key]: e.target.value as 'native' | 'true' | 'false' } }))}><option value="native">Default</option><option value="true">On</option><option value="false">Off</option></select></label>)}
             </div>
             {textFields(RELATED_FIELDS.links.filter(([key]) => key === 'link_analysis_index_column' || key === 'link_analysis_max_links'))}
-            <p>Maximum links stops the search with an error instead of returning a partial result. <button type="button" className="btn-ghost" disabled={!available} onClick={() => void refresh()}>Reload the open log</button></p>
+            <p>Without a maximum, all links are counted and the first ones listed. A maximum stops the search with an error when there are more. <button type="button" className="btn-ghost" disabled={!available} onClick={() => void refresh()}>Reload the open log</button></p>
           </details>
         </> : form.method === 'format' ? <>
           {fileInput('Event table JSON', '.json', formatFile, setFormatFile, 'Choose a table saved from a merge, or a complete formatting request.')}
@@ -221,6 +229,10 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
         <div className="kpi"><div className="kpi-value">{numberFormat.format(links.crossCase)}</div><div className="kpi-label">Across cases</div></div>
       </div>
       {!links.links && <p>No two events share a value in these columns. Choose other columns, or link every matching event.</p>}
+      {run && linksNotListed(run) > 0 && <>
+        <p>All links are counted here. The result tables below list the first {numberFormat.format(links.links - linksNotListed(run))} of them{links.links > FILED_LINKS ? `; ${numberFormat.format(links.links)} are too many for one file. Link each event to the next matching event only, or choose a column with more different values.` : '.'}</p>
+        {links.links <= FILED_LINKS && <div className="query-actions"><button className="btn-ghost" disabled={writing} onClick={() => void downloadLinks()}>{writing ? 'Writing the links…' : 'Download all links (CSV)'}</button></div>}
+      </>}
       <PairTable pairs={links.pairs} caption="Most frequent activity pairs" unit="Links" />
     </section>}
     {activityGraph && <ModelGraph graph={activityGraph} title="Links between activities (30 most frequent pairs)" minimumLabel="Minimum links" />}

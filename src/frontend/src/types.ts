@@ -1597,7 +1597,24 @@ export interface LinkAnalysisResult {
   propagate: boolean;
   event_count: number;
   links: LinkAnalysisLink[];
+  /** All links counted, where `links` lists only the first of them (round PP). */
+  counted?: CountedLinks;
   source_id?: string;
+}
+export interface CountedLinks {
+  links: number;
+  linked_events: number;
+  cases: number;
+  across_cases: number;
+  pairs: { source: string; target: string; count: number }[];
+}
+function isCountedLinks(value: unknown): value is CountedLinks {
+  if (!value || typeof value !== "object") return false;
+  const all = value as Partial<CountedLinks>;
+  const count = (number: unknown) => Number.isInteger(number) && (number as number) >= 0;
+  return count(all.links) && count(all.linked_events) && count(all.cases) && count(all.across_cases) &&
+    Array.isArray(all.pairs) && all.pairs.every((pair) => !!pair && typeof pair.source === "string" &&
+      typeof pair.target === "string" && count(pair.count));
 }
 function isLinkAnalysisEvent(value: unknown): value is LinkAnalysisEvent {
   if (!value || typeof value !== "object") return false;
@@ -1616,6 +1633,7 @@ export function isLinkAnalysisResult(value: unknown): value is LinkAnalysisResul
     (result.index_column === undefined || typeof result.index_column === "string") &&
     typeof result.keep_first_occurrence === "boolean" && typeof result.propagate === "boolean" &&
     typeof result.event_count === "number" && Number.isInteger(result.event_count) && result.event_count >= 0 &&
+    (result.counted === undefined || isCountedLinks(result.counted)) &&
     Array.isArray(result.links) && result.links.every((link) => !!link &&
       typeof link === "object" && isLinkAnalysisEvent(link.source) &&
       isLinkAnalysisEvent(link.target));

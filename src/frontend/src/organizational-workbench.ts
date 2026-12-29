@@ -277,10 +277,12 @@ export function organizationalWorkbenchTables(value: OrganizationalWorkbenchResu
 export async function runOrganizationalWorkbench(family: OrganizationalFamily, source: OrganizationalSource, form: OrganizationalWorkbenchForm, signal?: AbortSignal): Promise<OrganizationalWorkbenchRun> {
   const snapshot = {...source}, fields = organizationalWorkbenchFields(family, form, snapshot);
   signal?.throwIfAborted();
-  const path = ORGANIZATIONAL_PATHS[family] + "?" + new URLSearchParams(fields);
+  // Of more links than are listed, the busiest (round PP).
+  const asked = family === "network" ? [...fields, ["busiest", "true"]] : fields;
+  const path = ORGANIZATIONAL_PATHS[family] + "?" + new URLSearchParams(asked);
   // A request line holds 8 KiB: the groups of a few hundred people go in the body (round PM).
   const response = path.length <= 6000 ? await backendFetch(path, {method: "POST", signal})
-    : await backendFetch(ORGANIZATIONAL_PATHS[family], {method: "POST", signal, body: new URLSearchParams(fields).toString(), headers: {"Content-Type": "application/x-www-form-urlencoded"}});
+    : await backendFetch(ORGANIZATIONAL_PATHS[family], {method: "POST", signal, body: new URLSearchParams(asked).toString(), headers: {"Content-Type": "application/x-www-form-urlencoded"}});
   const value = await readNativeResponse(response, {path, fields});
   signal?.throwIfAborted();
   if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `${ORGANIZATIONAL_TITLES[family]} failed (${response.status}).`);

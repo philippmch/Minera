@@ -14,9 +14,13 @@
 #include <optional>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -807,6 +811,211 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
     }
   });
   return result;
+}
+
+namespace {
+
+class CodedLinkTable final : public CountedLinks {
+ public:
+  CodedLinkTable(const EventLog& log, const LinkAnalysisOptions& options, CodedLinks coded)
+      : log_(log), options_(options), coded_(std::move(coded)) {
+    // The key of each sorted row on both sides; a missing one matches a
+    // missing one, as in the listed merge.
+    std::size_t keys = 0;
+    for (const auto* numbers : {&coded_.out_numbers, &coded_.in_numbers})
+      for (const auto number : *numbers) keys = std::max(keys, number + 1);
+    missing_ = static_cast<std::uint32_t>(keys);
+    const auto count = coded_.order.size();
+    // The rows a key may be linked to, ascending.
+    starts_.assign(keys + 2, 0);
+    for (std::size_t at = 0; at < count; ++at) ++starts_[key_of(at, false) + 1];
+    std::partial_sum(starts_.begin(), starts_.end(), starts_.begin());
+    targets_.resize(count);
+    auto next = starts_;
+    for (std::size_t at = 0; at < count; ++at) targets_[next[key_of(at, false)]++] = static_cast<std::uint32_t>(at);
+    count_links();
+  }
+
+  const Summary& summary() const override { return summary_; }
+  std::size_t event_count() const override { return coded_.order.size(); }
+
+  void each(const std::function<bool(LinkAnalysisLink&&)>& use) const override {
+    for (std::size_t source = 0; source < coded_.order.size(); ++source) {
+      const auto [first, last] = targets_of(source);
+      for (auto at = first; at < last; ++at)
+        if (!use({event_at(source, true), event_at(targets_[at], false)})) return;
+    }
+  }
+
+ private:
+  [[nodiscard]] bool one_column() const { return coded_.out.name == coded_.in.name; }
+
+  [[nodiscard]] const detail::CodedColumn& column(bool out_side) const {
+    return coded_.columns.at((out_side ? coded_.out : coded_.in).name);
+  }
+
+  [[nodiscard]] std::uint32_t key_of(std::size_t at, bool out_side) const {
+    const auto code = column(out_side).codes[coded_.order[at]];
+    if (code == detail::CodedColumn::kMissing) return missing_;
+    return static_cast<std::uint32_t>((out_side || one_column() ? coded_.out_numbers : coded_.in_numbers)[code]);
+  }
+
+  [[nodiscard]] std::size_t case_of(std::size_t at) const {
+    const auto& rows = coded_.columns.case_rows;
+    return static_cast<std::size_t>(std::upper_bound(rows.begin(), rows.end(), coded_.order[at]) - rows.begin()) - 1;
+  }
+
+  // The places in targets_ of the rows a row is linked to.
+  [[nodiscard]] std::pair<std::size_t, std::size_t> targets_of(std::size_t source) const {
+    const auto key = key_of(source, true);
+    auto first = static_cast<std::size_t>(starts_[key]);
+    const auto last = static_cast<std::size_t>(starts_[key + 1]);
+    if (options_.look_forward)
+      first = static_cast<std::size_t>(std::upper_bound(targets_.begin() + static_cast<std::ptrdiff_t>(first),
+                                                        targets_.begin() + static_cast<std::ptrdiff_t>(last),
+                                                        static_cast<std::uint32_t>(source)) - targets_.begin());
+    return {first, options_.keep_first_occurrence ? std::min(last, first + 1) : last};
+  }
+
+  [[nodiscard]] LinkAnalysisEvent event_at(std::size_t at, bool out_side) const {
+    const auto trace = case_of(at);
+    const auto event = coded_.order[at] - coded_.columns.case_rows[trace];
+    const auto code = column(out_side).codes[coded_.order[at]];
+    const auto& scalars = out_side || one_column() ? coded_.out_scalars : coded_.in_scalars;
+    const auto& of = log_.traces[trace].events[event];
+    return {at, trace, event, log_.traces[trace].case_id, of.activity, of.timestamp,
+            code == detail::CodedColumn::kMissing ? std::string("nan") : python::str(scalars[code])};
+  }
+
+  void count_links() {
+    const auto count = coded_.order.size();
+    // Each sorted row's activity and case as numbers.
+    std::unordered_map<std::string_view, std::uint32_t> numbers;
+    std::vector<std::string_view> names;
+    std::vector<std::uint32_t> of_row(count), cases(count), case_of_row(count);
+    std::size_t row = 0;
+    for (std::size_t t = 0; t < log_.traces.size(); ++t)
+      for (const auto& event : log_.traces[t].events) {
+        const auto [at, added] = numbers.try_emplace(event.activity, static_cast<std::uint32_t>(names.size()));
+        if (added) names.push_back(event.activity);
+        of_row[row] = at->second;
+        case_of_row[row++] = static_cast<std::uint32_t>(t);
+      }
+    std::vector<std::uint32_t> activity(count);
+    for (std::size_t at = 0; at < count; ++at) {
+      activity[at] = of_row[coded_.order[at]];
+      cases[at] = case_of_row[coded_.order[at]];
+    }
+    of_row = {};
+    case_of_row = {};
+    // The rows each key links from, ascending: a key's links are its own.
+    const auto keys = starts_.size() - 1;
+    std::vector<std::uint32_t> from(keys + 1, 0), sources(count);
+    for (std::size_t at = 0; at < count; ++at) ++from[key_of(at, true) + 1];
+    std::partial_sum(from.begin(), from.end(), from.begin());
+    {
+      auto next = from;
+      for (std::size_t at = 0; at < count; ++at) sources[next[key_of(at, true)]++] = static_cast<std::uint32_t>(at);
+    }
+    std::vector<std::atomic<char>> linked(count);
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint64_t> pairs;
+    std::mutex merging;
+    std::atomic<std::size_t> next_key{0};
+    const auto width = names.size();
+    detail::in_parallel_parts(std::min<std::size_t>(4, count / 100000 + 1), 1, [&](std::size_t, std::size_t) {
+      std::unordered_map<std::uint64_t, std::uint64_t> own;
+      std::uint64_t links = 0, across = 0;
+      // The key's targets met so far, by activity and by case.
+      std::vector<std::uint64_t> met(width, 0);
+      std::vector<std::uint32_t> of_met;
+      std::unordered_map<std::uint32_t, std::uint64_t> met_cases;
+      constexpr std::size_t kKeysAtOnce = 256;
+      for (auto first = next_key.fetch_add(kKeysAtOnce); first < keys; first = next_key.fetch_add(kKeysAtOnce))
+        for (auto key = first; key < std::min(keys, first + kKeysAtOnce); ++key) {
+          const auto begin = starts_[key], end = starts_[key + 1];
+          if (begin == end || from[key] == from[key + 1]) continue;
+          if (options_.keep_first_occurrence) {
+            for (auto s = from[key]; s < from[key + 1]; ++s) {
+              const auto source = sources[s];
+              const auto [one, past] = targets_of(source);
+              if (one == past) continue;
+              const auto target = targets_[one];
+              ++links;
+              across += cases[source] != cases[target];
+              ++own[std::uint64_t{activity[source]} << 32 | activity[target]];
+              linked[source].store(1, std::memory_order_relaxed);
+              linked[target].store(1, std::memory_order_relaxed);
+            }
+            continue;
+          }
+          std::uint64_t held = 0;
+          auto target = end;  // the targets from here on are met
+          const auto meet = [&] {
+            const auto at = targets_[--target];
+            if (met[activity[at]]++ == 0) of_met.push_back(activity[at]);
+            ++met_cases[cases[at]];
+            ++held;
+          };
+          if (!options_.look_forward) while (target > begin) meet();
+          const auto earliest = sources[from[key]];
+          for (auto at = begin; at < end; ++at)
+            if (!options_.look_forward || targets_[at] > earliest) linked[targets_[at]].store(1, std::memory_order_relaxed);
+          for (auto s = from[key + 1]; s > from[key]; --s) {
+            const auto source = sources[s - 1];
+            while (target > begin && targets_[target - 1] > source) meet();
+            if (!held) continue;
+            links += held;
+            const auto same = met_cases.find(cases[source]);
+            across += held - (same == met_cases.end() ? 0 : same->second);
+            for (const auto to : of_met) own[std::uint64_t{activity[source]} << 32 | to] += met[to];
+            linked[source].store(1, std::memory_order_relaxed);
+          }
+          for (const auto to : of_met) met[to] = 0;
+          of_met.clear();
+          met_cases.clear();
+        }
+      const std::lock_guard<std::mutex> lock(merging);
+      summary_.links += links;
+      summary_.across_cases += across;
+      for (const auto& [pair, number] : own)
+        pairs[{static_cast<std::uint32_t>(pair >> 32), static_cast<std::uint32_t>(pair)}] += number;
+    });
+    std::vector<char> with(log_.traces.size(), 0);
+    for (std::size_t at = 0; at < count; ++at)
+      if (linked[at].load(std::memory_order_relaxed)) {
+        ++summary_.linked_events;
+        with[cases[at]] = 1;
+      }
+    summary_.cases = static_cast<std::size_t>(std::count(with.begin(), with.end(), 1));
+    for (const auto& [pair, number] : pairs)
+      summary_.pairs.push_back({std::string(names[pair.first]), std::string(names[pair.second]), number});
+    std::ranges::sort(summary_.pairs, [](const Pair& a, const Pair& b) {
+      return std::tie(b.links, a.source, a.target) < std::tie(a.links, b.source, b.target);
+    });
+  }
+
+  const EventLog& log_;
+  LinkAnalysisOptions options_;
+  CodedLinks coded_;
+  std::uint32_t missing_ = 0;
+  std::vector<std::uint32_t> starts_;   // each key's first place in targets_, and the end
+  std::vector<std::uint32_t> targets_;  // the sorted rows by their key
+  Summary summary_;
+};
+
+}  // namespace
+
+std::shared_ptr<const CountedLinks> CountedLinks::of(const EventLog& log, const LinkAnalysisOptions& options) {
+  if (!log.dataframe_columns || options.propagate || options.index_column.empty() ||
+      is_reserved_index_field(options.index_column) || options.max_links == 0)
+    return nullptr;
+  const auto keys = detail::frame_keys_of_log(log);
+  if (!keys.contains(frame_column_name(options.out_column)) || !keys.contains(frame_column_name(options.in_column)) ||
+      !keys.contains(frame_column_name(options.sorting_column)))
+    return nullptr;
+  auto coded = coded_links(log, options);
+  if (!coded) return nullptr;
+  return std::make_shared<const CodedLinkTable>(log, options, std::move(*coded));
 }
 
 std::string link_analysis_json(const LinkAnalysisResult& result) {

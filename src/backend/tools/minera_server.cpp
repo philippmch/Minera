@@ -13119,64 +13119,16 @@ void handle_network_analysis(const httplib::Request& request, httplib::Response&
       "network_analysis_edge_attribute", "network_analysis_edge_reference",
       "network_analysis_out_relation_attribute", "network_analysis_in_relation_attribute",
       "network_analysis_include_performance", "network_analysis_business_hours",
-      "network_analysis_business_hour_slots", "network_analysis_max_rows", "network_analysis_max_values", "source_id", "include_source"};
+      "network_analysis_business_hour_slots", "network_analysis_max_rows", "network_analysis_max_values", "source_id", "include_source", "busiest"};
     for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown network analysis parameter: " + key); }
     const auto lookup = [&](std::string_view n) { const auto k = std::string(n); return request.has_param(k) ? request.get_param_value(k) : std::string{}; };
     const auto present = [&](std::string_view n) { return request.has_param(std::string(n)); };
-    const auto options = minera::parse_network_analysis_params(lookup, present);
+    auto options = minera::parse_network_analysis_params(lookup, present);
+    options.keep_busiest = ocel_query_bool(request, "busiest", false);
     const bool include_source = organizational_source_requested(request, *session);
     response.set_content(organizational_response(request, *session,
         minera::network_analysis_json(minera::discover_network_analysis(require_prepared_log(*session), options)), include_source), "application/json");
   } catch (const std::exception& error) { response.status = 400; response.set_content(error_json(error.what()), "application/json"); }
-}
-
-void handle_link_analysis(const httplib::Request& request,
-                          httplib::Response& response) {
-  try {
-    std::shared_ptr<const MinedSession> session;
-    { std::lock_guard<std::mutex> lock(g_session_mutex); session = open_log_locked(); }
-    if (!session) {
-      response.status = 409;
-      response.set_content(error_json("no cached log; run /api/mine first"),
-                           "application/json");
-      return;
-    }
-    static const std::set<std::string> allowed = {
-        "link_analysis_out_column", "link_analysis_in_column",
-        "link_analysis_sorting_column", "link_analysis_index_column",
-        "link_analysis_look_forward",
-        "link_analysis_keep_first_occurrence", "link_analysis_propagate",
-        "link_analysis_max_links", "source_id", "include_source"};
-    for (const auto& [key, value] : request.params) {
-      (void)value;
-      if (!allowed.contains(key))
-        throw std::invalid_argument("unknown link analysis parameter: " + key);
-    }
-    const auto lookup = [&](std::string_view name) {
-      const auto key = std::string(name);
-      return request.has_param(key) ? request.get_param_value(key)
-                                    : std::string{};
-    };
-    const auto present = [&](std::string_view name) {
-      return request.has_param(std::string(name));
-    };
-    const bool include_source = transformation_source_requested(request, *session);
-    const auto options = minera::parse_link_analysis_params(lookup, present);
-    auto payload = minera::link_analysis_json(
-        minera::discover_link_analysis(require_prepared_log(*session), options));
-    if (include_source) {
-      payload.pop_back();
-      payload += ",\"source_id\":" + minera::embedding_runtime::detail::escape_json(
-          std::to_string(session->query_source_id)) + '}';
-      std::lock_guard<std::mutex> lock(g_session_mutex);
-      if (!held_log_locked(session->query_source_id))
-        throw std::invalid_argument("the source log changed during link analysis; run again");
-    }
-    response.set_content(payload, "application/json");
-  } catch (const std::exception& error) {
-    response.status = 400;
-    response.set_content(error_json(error.what()), "application/json");
-  }
 }
 
 void handle_roles(const httplib::Request& request, httplib::Response& response) {
@@ -13515,7 +13467,7 @@ bool clustering_cases_requested(const httplib::Request& request,
 
 std::string clustering_analysis_json(const MinedSession& session,
                                      std::shared_ptr<ClusteringAnalysis> analysis,
-                                     std::string result_json) {
+                                     std::string result_json, bool packed = false) {
   const auto quote = minera::embedding_runtime::detail::escape_json;
   if (analysis->profiles) {
     // The optional workflow includes native centroids; legacy JSON stays stable.
@@ -13539,12 +13491,27 @@ std::string clustering_analysis_json(const MinedSession& session,
   analysis->id = std::to_string(++g_clustering_sequence);
   std::string body = "{\"family\":\"CLUSTER_ANALYSIS\",\"analysis_id\":" + quote(analysis->id) +
       ",\"source_id\":" + quote(std::to_string(session.query_source_id)) +
-      ",\"result\":" + result_json + ",\"cases\":[";
-  for (std::size_t i = 0; i < require_prepared_log(session).traces.size(); ++i) {
-    if (i) body += ',';
-    const auto& trace = require_prepared_log(session).traces[i];
-    body += "{\"index\":" + std::to_string(i) + ",\"case_id\":" + quote(trace.case_id) +
-        ",\"event_count\":" + std::to_string(trace.events.size()) + '}';
+      ",\"result\":" + result_json;
+  const auto& traces = require_prepared_log(session).traces;
+  if (packed) {
+    // Round PP: 600,000 cases were 40 MB as records; their ids are one text, a line each.
+    std::string ids, counts;
+    for (std::size_t i = 0; i < traces.size(); ++i) {
+      if (i) {
+        ids += '\n';
+        counts += ',';
+      }
+      ids += traces[i].case_id;
+      counts += std::to_string(traces[i].events.size());
+    }
+    body += ",\"case_ids\":" + quote(ids) + ",\"event_counts\":[" + counts;
+  } else {
+    body += ",\"cases\":[";
+    for (std::size_t i = 0; i < traces.size(); ++i) {
+      if (i) body += ',';
+      body += "{\"index\":" + std::to_string(i) + ",\"case_id\":" + quote(traces[i].case_id) +
+          ",\"event_count\":" + std::to_string(traces[i].events.size()) + '}';
+    }
   }
   body += "],\"groups\":[";
   for (std::size_t i = 0; i < analysis->groups.size(); ++i) {
@@ -13712,7 +13679,7 @@ void handle_profile_clustering(const httplib::Request& request,
         "profile_trace_string_attributes", "profile_event_string_attributes",
         "profile_trace_numeric_attributes", "profile_event_numeric_attributes",
         "profile_feature_names", "profile_scale_numeric", "profile_skip_identifiers",
-        "profile_common_features", "profile_engine", "source_id", "include_cases"};
+        "profile_common_features", "profile_engine", "source_id", "include_cases", "packed"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -13743,11 +13710,15 @@ void handle_profile_clustering(const httplib::Request& request,
     // cases at a time, which fits for nearly every log that is open.
     profile_request.options.memory_budget = mine_memory_budget();
     const auto result = minera::run_profile_clustering(prepared, profile_request, session->profile_features.get());
-    auto body = minera::profile_clustering_json(result);
+    // One letter a group and one line a case id, where that is possible.
+    const bool packed = include_cases && ocel_query_bool(request, "packed", false) &&
+        result.clusters.size() <= minera::kGroupLetters.size() &&
+        std::ranges::none_of(prepared.traces, [](const auto& trace) { return trace.case_id.find('\n') != std::string::npos; });
+    auto body = packed ? minera::packed_profile_clustering_json(result) : minera::profile_clustering_json(result);
     if (include_cases) {
       auto analysis = std::make_shared<ClusteringAnalysis>();
       analysis->profiles = result;
-      body = clustering_analysis_json(*session, std::move(analysis), std::move(body));
+      body = clustering_analysis_json(*session, std::move(analysis), std::move(body), packed);
     }
     response.set_content(body, "application/json");
   } catch (const std::exception& error) {
@@ -16946,6 +16917,7 @@ bool transformation_source_requested(const httplib::Request& request,
 }
 
 #include "transformation_rows.hpp"
+#include "link_analysis_route.hpp"
 
 // `split` with `options`: a label split whose first cases (all of them, unless
 // `previewed`) are `split_log`. `shown`: the answer has the first cases alone.
@@ -17146,6 +17118,7 @@ void handle_log_to_features(const httplib::Request& request,
     options.numbers_only = !options.add_case_identifier_column;
     const bool csv = asked_csv(request, include_source);
     const auto most = asked_rows(request, include_source);
+    options.packed = csv || most;
     auto result = minera::log_to_features(require_prepared_log(*session), options);
     if (csv) {
       respond_csv_lines(response, [session, whole = std::make_shared<const minera::LogToFeaturesResult>(std::move(result))](CsvLines& lines) {

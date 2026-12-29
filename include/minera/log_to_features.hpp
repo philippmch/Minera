@@ -65,6 +65,10 @@ struct LogToFeaturesOptions {
   // cases of Road Traffic Fines took 2.7 GB there, 80 MB as numbers (round
   // LT, case profiles).
   bool numbers_only = false;
+  // Round PP, with numbers_only: the rows may come in `packed` in place of
+  // trace_numbers, where the log can be read that way (a profile of 600,000
+  // cases by 100 features took 500 MB as rows of doubles, 60 MB so).
+  bool packed = false;
   // Round NF: takes what is left of the log's frame view once the features
   // are read, to free it when nobody waits for it (0.3 s on 864,295 events).
   // Without one it is freed before the call returns.
@@ -157,6 +161,22 @@ struct TemporalFeatureRow {
 
 using LogToFeaturesCell = std::variant<double, EventAttribute>;
 
+// Round PP: a case profile whose features are nearly all marks, 1 where the
+// case has the activity, value or succession and 0 where it has not.
+struct PackedCaseProfiles {
+  std::size_t rows = 0, features = 0;
+  std::vector<std::uint8_t> marks;     // row by row; 0 for a feature of `numbers`
+  std::vector<std::size_t> numbers;    // the features holding numbers, ascending
+  std::vector<double> number_values;   // theirs, row by row
+
+  [[nodiscard]] std::vector<double> row(std::size_t at) const {
+    const auto* own = marks.data() + at * features;
+    std::vector<double> out(own, own + features);
+    for (std::size_t i = 0; i < numbers.size(); ++i) out[numbers[i]] = number_values[at * numbers.size() + i];
+    return out;
+  }
+};
+
 struct LogToFeaturesResult {
   LogToFeaturesVariant variant = LogToFeaturesVariant::TRACE_BASED;
   std::vector<std::string> feature_names;
@@ -166,6 +186,7 @@ struct LogToFeaturesResult {
   std::vector<std::vector<std::vector<double>>> event_rows;
   std::vector<std::vector<LogToFeaturesCell>> trace_rows;
   std::vector<std::vector<double>> trace_numbers;  // with numbers_only
+  std::optional<PackedCaseProfiles> packed;        // with packed, in place of trace_numbers
   std::size_t rarer_left_out = 0;                  // with common_features
   std::vector<TemporalFeatureRow> temporal_rows;
 };

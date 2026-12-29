@@ -15,6 +15,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <random>
 #include <set>
@@ -965,7 +966,9 @@ ProfileClusteringResult discover_profile_clustering(
   return result;
 }
 
-std::string profile_clustering_json(const ProfileClusteringResult& result) {
+namespace {
+
+std::string profile_clustering_text(const ProfileClusteringResult& result, bool packed) {
   if (result.variant != ProfileClusteringVariant::kSklearnProfiles)
     throw std::invalid_argument("profile clustering: unsupported result variant");
   const auto rows = result.labels.size();
@@ -993,22 +996,31 @@ std::string profile_clustering_json(const ProfileClusteringResult& result) {
   std::ostringstream out;
   const std::string variant = "sklearn_profiles";
   out << "{\"family\":\"PROFILE_CLUSTERING\",\"variant\":";
-  out << json_quote(variant) << ",\"labels\":[";
-  for (std::size_t i = 0; i < result.labels.size(); ++i) {
-    if (i != 0) out << ',';
-    out << result.labels[i];
-  }
-  out << "],\"clusters\":[";
-  for (std::size_t cluster = 0; cluster < result.clusters.size(); ++cluster) {
-    if (cluster != 0) out << ',';
-    out << '[';
-    for (std::size_t i = 0; i < result.clusters[cluster].size(); ++i) {
+  if (packed) {
+    if (result.clusters.size() > kGroupLetters.size())
+      throw std::invalid_argument("profile clustering: too many groups for one letter each");
+    std::string letters(rows, ' ');
+    std::ranges::transform(result.labels, letters.begin(), [](int label) { return kGroupLetters[static_cast<std::size_t>(label)]; });
+    out << json_quote(variant) << ",\"group_letters\":\"" << letters;
+    out << "\",\"feature_names\":[";
+  } else {
+    out << json_quote(variant) << ",\"labels\":[";
+    for (std::size_t i = 0; i < result.labels.size(); ++i) {
       if (i != 0) out << ',';
-      out << result.clusters[cluster][i];
+      out << result.labels[i];
     }
-    out << ']';
+    out << "],\"clusters\":[";
+    for (std::size_t cluster = 0; cluster < result.clusters.size(); ++cluster) {
+      if (cluster != 0) out << ',';
+      out << '[';
+      for (std::size_t i = 0; i < result.clusters[cluster].size(); ++i) {
+        if (i != 0) out << ',';
+        out << result.clusters[cluster][i];
+      }
+      out << ']';
+    }
+    out << "],\"feature_names\":[";
   }
-  out << "],\"feature_names\":[";
   for (std::size_t i = 0; i < result.feature_names.size(); ++i) {
     if (i != 0) out << ',';
     out << json_quote(result.feature_names[i]);
@@ -1023,6 +1035,16 @@ std::string profile_clustering_json(const ProfileClusteringResult& result) {
       << ",\"iterations\":" << result.diagnostics.iterations
       << ",\"message\":" << json_quote(result.diagnostics.message) << "}}";
   return out.str();
+}
+
+}  // namespace
+
+std::string profile_clustering_json(const ProfileClusteringResult& result) {
+  return profile_clustering_text(result, false);
+}
+
+std::string packed_profile_clustering_json(const ProfileClusteringResult& result) {
+  return profile_clustering_text(result, true);
 }
 
 namespace {
@@ -1517,6 +1539,115 @@ void drop_gapped_features(LogToFeaturesResult& features, std::vector<std::string
   features.feature_names = std::move(kept_names);
 }
 
+// What read_profile_clustering_features does to rows of numbers, done to marks
+// (round PP): only the few features that hold numbers may number the cases,
+// have gaps or need another scale, and the table is packed already.
+void pack_case_profiles(LogToFeaturesResult& features, const ProfileClusteringOptions& options,
+                        ProfileClusteringFeatures& result) {
+  auto& table = *features.packed;
+  auto& names = features.feature_names;
+  const auto n = table.rows, width = table.features, count = table.numbers.size();
+  const auto number_at = [&](std::size_t row, std::size_t i) -> double& { return table.number_values[row * count + i]; };
+  std::vector<char> drop(width, 0);
+  // As drop_identifier_features and then drop_gapped_features.
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto feature = table.numbers[i];
+    const auto& name = names[feature];
+    const auto key = name.substr(name.find(':') + 1);
+    bool identifier = key == "@@index" || key == "@@case_index", gapped = false;
+    if (!identifier && key.find('@') == std::string::npos && n >= 20) {
+      std::unordered_set<double> seen;
+      identifier = true;
+      for (std::size_t row = 0; row < n && identifier; ++row) {
+        const auto value = number_at(row, i);
+        identifier = std::isfinite(value) && value == std::floor(value) && seen.insert(value).second;
+      }
+    }
+    for (std::size_t row = 0; row < n && !gapped; ++row) gapped = !std::isfinite(number_at(row, i));
+    if (options.skip_identifiers && (identifier || gapped)) {
+      drop[feature] = 1;
+      (identifier ? result.identifiers : result.gapped).push_back(key);
+    } else if (gapped) {
+      throw std::invalid_argument("profile clustering: features contain NaN or infinity");
+    }
+  }
+  if (options.scale_numeric)
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto feature = table.numbers[i];
+      if (drop[feature] || names[feature].find('@') != std::string::npos || n == 0) continue;
+      double low = std::numeric_limits<double>::infinity(), high = -low;
+      for (std::size_t row = 0; row < n; ++row) {
+        low = std::min(low, number_at(row, i));
+        high = std::max(high, number_at(row, i));
+      }
+      const double span = high - low;
+      for (std::size_t row = 0; row < n; ++row)
+        number_at(row, i) = span > 0.0 && std::isfinite(span) ? (number_at(row, i) - low) / span : 0.0;
+    }
+  // pack_feature_rows: a feature's first value is the first row's.
+  auto& packed = result.rows;
+  std::vector<std::size_t> kept;
+  std::vector<std::size_t> number_of(width, count);
+  for (std::size_t i = 0; i < count; ++i) number_of[table.numbers[i]] = i;
+  for (std::size_t j = 0; j < width; ++j)
+    if (!drop[j]) kept.push_back(j);
+  const auto d = kept.size();
+  packed.rows = n;
+  packed.features = d;
+  packed.values.resize(2 * d);
+  auto codes = std::make_shared<std::vector<std::uint8_t>>(n * d);
+  if (n) {
+    std::vector<char> varies(d, 0);
+    std::mutex merging;
+    const auto* const marks = table.marks.data();
+    detail::in_parallel_parts(n, kRowsPerThread, [&](std::size_t first, std::size_t last) {
+      std::vector<std::uint8_t> other(d, 0);
+      for (std::size_t row = first; row < last; ++row) {
+        const auto* const from = marks + row * width;
+        auto* const to = codes->data() + row * d;
+        for (std::size_t j = 0; j < d; ++j) {
+          to[j] = from[kept[j]] ^ marks[kept[j]];
+          other[j] |= to[j];
+        }
+      }
+      const std::lock_guard<std::mutex> lock(merging);
+      for (std::size_t j = 0; j < d; ++j) varies[j] = varies[j] || other[j];
+    });
+    for (std::size_t j = 0; j < d; ++j) {
+      const auto i = number_of[kept[j]];
+      if (i == count) {
+        packed.values[2 * j] = marks[kept[j]];
+        packed.values[2 * j + 1] = varies[j] ? 1 - marks[kept[j]] : marks[kept[j]];
+        continue;
+      }
+      const double value = number_at(0, i);
+      double second = value;
+      bool two = false, many = false;
+      for (std::size_t row = 0; row < n && !many; ++row) {
+        const auto own = number_at(row, i);
+        if (own == value) continue;
+        if (!two) {
+          two = true;
+          second = own;
+        }
+        many = own != second;
+      }
+      packed.values[2 * j] = value;
+      packed.values[2 * j + 1] = second;
+      if (many) packed.wide.push_back(j);
+      else if (two)
+        for (std::size_t row = 0; row < n; ++row) (*codes)[row * d + j] = number_at(row, i) != value;
+    }
+    const auto wide = packed.wide.size();
+    packed.wide_values.resize(n * wide);
+    for (std::size_t w = 0; w < wide; ++w)
+      for (std::size_t row = 0; row < n; ++row)
+        packed.wide_values[row * wide + w] = number_at(row, number_of[kept[packed.wide[w]]]);
+  }
+  packed.codes = std::move(codes);
+  for (const auto j : kept) result.feature_names.push_back(std::move(names[j]));
+}
+
 std::string join_names(const std::vector<std::string>& names) {
   std::string out;
   for (const auto& name : names) out += (out.empty() ? "" : ", ") + name;
@@ -1546,6 +1677,7 @@ ProfileClusteringFeatures read_profile_clustering_features(
     const std::function<void(std::shared_ptr<void>)>& let_go = {}) {
   auto feature_options = reference_profile_features(options);
   feature_options.numbers_only = true;
+  feature_options.packed = true;
   feature_options.let_go = let_go;
   feature_options.memory_budget = options.memory_budget;
   feature_options.over_budget = "profile clustering: memory bound exceeded (" + std::to_string(log.traces.size()) +
@@ -1557,6 +1689,10 @@ ProfileClusteringFeatures read_profile_clustering_features(
   ProfileClusteringFeatures result;
   result.extracted = features.feature_names.size();
   result.rarer = features.rarer_left_out;
+  if (features.packed) {
+    pack_case_profiles(features, options, result);
+    return result;
+  }
   if (options.skip_identifiers) {
     drop_identifier_features(features, result.identifiers);
     drop_gapped_features(features, result.gapped);

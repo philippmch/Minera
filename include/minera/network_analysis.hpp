@@ -32,6 +32,9 @@ struct NetworkAnalysisOptions {
   std::vector<BusinessHourSlot> business_hour_slots;
   std::size_t max_rows = 10000;
   std::size_t max_values = 100000;
+  // Of more than `max_rows` links those with the most events are kept, instead
+  // of the first by name (round PP).
+  bool keep_busiest = false;
 };
 
 struct NetworkAnalysisEdge {

@@ -1,6 +1,7 @@
 import { fileSha256 } from "./file-digest";
 import { type LinkAnalysisResult,isCaseRelationsResult,isLinkAnalysisResult,isTimestampInterleavingsResult } from './types';
 import { backendFetch } from "./backend-fetch";
+import { serverCsvBlob } from "./download";
 import { parseNativeJson,nativeJson,nativeCell } from './native-json';
 import { nativeRecordTables } from './ocel-execution';
 import { type OcelPreparedTable } from './ocel-preparation';
@@ -37,10 +38,12 @@ export function nativeTableViews(input:NativeRelationTable|RelatedRawTable,prefi
 interface BoundFile {name:string;size:number;sha256:string;}
 async function bind(file:Blob,name:string,signal?:AbortSignal):Promise<BoundFile> {signal?.throwIfAborted();const sha256=await fileSha256(file);signal?.throwIfAborted();return {name,size:file.size,sha256};}
 export interface RelatedSources {left?:File;right?:File;relations?:File;format?:File;original?:File|null;schema?:LogQuerySchema|null;dataset?:string;}
-export interface RelatedRun {method:RelatedMethod;query:string;sources:Record<string,BoundFile>;schema?:LogQuerySchema;raw:string;report_json:string;result:Record<string,unknown>;tables:Record<string,OcelPreparedTable>;ok:boolean;error?:string;}
+export interface RelatedRun {method:RelatedMethod;query:string;sources:Record<string,BoundFile>;schema?:LogQuerySchema;raw:string;report_json:string;result:Record<string,unknown>;tables:Record<string,OcelPreparedTable>;ok:boolean;error?:string;request_url?:string;}
+/** The links listed in the page; of more of them the backend sends the first, and counts all (round PP). */
+export const LISTED_LINKS=5000;
 export async function requestRelated(form:RelatedForm,files:RelatedSources,signal?:AbortSignal):Promise<RelatedRun> {
  signal?.throwIfAborted();const sources:Record<string,BoundFile>={};let query=relatedQuery(form),route='',body:BodyInit|undefined,headers:Record<string,string>|undefined,payloadBinding:BoundFile|undefined;
- if(form.method==='links'){if(!files.schema?.source_id)throw new Error('Refresh the active mined source first.');route='link-analysis';const q=new URLSearchParams(query);q.set('source_id',files.schema.source_id);q.set('include_source','true');query=q.toString();if(files.original)sources.original=await bind(files.original,files.original.name,signal);}
+ if(form.method==='links'){if(!files.schema?.source_id)throw new Error('Refresh the active mined source first.');route='link-analysis';const q=new URLSearchParams(query);q.set('source_id',files.schema.source_id);q.set('include_source','true');q.set('rows',String(LISTED_LINKS));query=q.toString();if(files.original)sources.original=await bind(files.original,files.original.name,signal);}
  else if(form.method==='format'){
   if(!files.format)throw new Error('Choose a native table or formatting request JSON.');sources.format=await bind(files.format,files.format.name,signal);const value=parseNativeJson(await files.format.text());signal?.throwIfAborted();if(!record(value))throw new Error('The formatting source must be a JSON object.');
   if(form.uploadedOptions){if(!isNativeRelationTable(value.table))throw new Error('Uploaded options require a complete native request with a table.');body=files.format;}
@@ -54,7 +57,8 @@ export async function requestRelated(form:RelatedForm,files:RelatedSources,signa
  const partial=form.method==='format'&&record(value)&&value.family==='FORMAT_DATAFRAME'&&typeof value.error==='string'&&isNativeRelationTable(value.input_after);
  if(!response.ok&&!partial)throw new Error(record(value)&&isOriginalEmbeddingFilterNativeString(value.error)?relatedNativeText(value.error):`Relation workflow returned ${response.status}.`);
  const tables:Record<string,OcelPreparedTable>={};
- if(form.method==='links'){if(!isLinkAnalysisResult(value)||value.source_id!==files.schema!.source_id)throw new Error('The active link-analysis source changed or returned invalid data.');Object.assign(tables,nativeRecordTables(value as unknown as Record<string,unknown>));}
+ if(form.method==='links'){if(!isLinkAnalysisResult(value)||value.source_id!==files.schema!.source_id)throw new Error('The active link-analysis source changed or returned invalid data.');Object.assign(tables,nativeRecordTables(value as unknown as Record<string,unknown>));
+  if(value.counted){const {pairs}=value.counted;delete tables.counted;tables.activity_pairs=table(['source_activity','target_activity','links'],pairs.map(pair=>[pair.source,pair.target,pair.count]));}}
  else if(form.method==='interleavings'){if(!isTimestampInterleavingsResult(value))throw new Error('The backend returned invalid timestamp interleavings.');Object.assign(tables,nativeRecordTables(value as unknown as Record<string,unknown>));}
  else if(form.method==='merge'){
   if(form.mergeInputFormat==='event_table_json'){if(!isRelatedTypedMerge(value))throw Error('The backend returned incomplete typed merge storage.');Object.assign(tables,nativeTableViews(value.table,'merged/'));for(const state of ['before','after'] as const)for(const role of ['base','incoming','relations'] as const)Object.assign(tables,nativeTableViews((state==='before'?value.input_before:value.input_after)[role],role+'_'+state+'/'));if(value.format_table)Object.assign(tables,nativeTableViews(value.format_table,'formatting/'));Object.assign(tables,nativeRecordTables({options:value.options,projected_log:value.projected_log,log_projection_error:value.log_projection_error,format_table_error:value.format_table_error,open_log_error:value.open_log_error},'native/'));}
@@ -63,7 +67,17 @@ export async function requestRelated(form:RelatedForm,files:RelatedSources,signa
   Object.assign(tables,nativeTableViews(value.table,'merged/'),nativeTableViews(value.format_table,'formatting/'));if(value.log)Object.assign(tables,nativeRecordTables(value.log,'projection/'));}
  }else {if(!record(value)||value.family!=='FORMAT_DATAFRAME'||!isNativeRelationTable(value.input_after)||!partial&&!isNativeRelationTable(value.table))throw new Error('The backend returned invalid formatted event data.');if(isNativeRelationTable(value.table))Object.assign(tables,nativeTableViews(value.table,'formatted/'));Object.assign(tables,nativeTableViews(value.input_after,'input_after/'));}
  const result=value as unknown as Record<string,unknown>;const ok=!partial;const request={method:form.method,...(form.method==='merge'?{input_format:form.mergeInputFormat,...(form.mergeInputFormat==='event_table_json'?{exact_values:relatedMergeExactValues(form)}:{})}:{}),query,parameters:Object.fromEntries(new URLSearchParams(query)),sources,...(form.method==='links'?{active_source:files.schema,dataset:files.dataset}:{}),...(payloadBinding?{payload:payloadBinding,uploaded_options:form.uploadedOptions}: {})};
- return {method:form.method,query,sources,...(form.method==='links'?{schema:files.schema!}:{}),raw,report_json:`{"family":"RELATED_LOGS_REPORT","request":${JSON.stringify(request)},"response":${raw}}`,result,tables,ok,...(!ok?{error:String(result.error)}:{})};
+ return {method:form.method,query,sources,...(form.method==='links'?{schema:files.schema!}:{}),raw,report_json:`{"family":"RELATED_LOGS_REPORT","request":${JSON.stringify(request)},"response":${raw}}`,result,tables,ok,...(!ok?{error:String(result.error)}:{}),...(form.method==='links'?{request_url:'/api/'+route+'?'+query}:{})};
+}
+/** How many links there are where the run lists only the first of them. */
+export function linksNotListed(run:RelatedRun):number{const result=run.result as unknown as LinkAnalysisResult;return run.method==='links'&&result.counted?result.counted.links-result.links.length:0;}
+/** The most links written to one file: about a gigabyte. */
+export const FILED_LINKS=5_000_000;
+/** All links as a CSV file, written by the backend. */
+export async function allLinksCsv(run:RelatedRun,signal?:AbortSignal):Promise<Blob>{
+ const response=await backendFetch(run.request_url+'&output=csv',{method:'POST',...(signal?{signal}:{})});
+ if(!response.ok){const text=await response.text();let said='';try{said=String((JSON.parse(text) as {error?:unknown}).error??'');}catch{/* not JSON */}throw new Error(said||`The links could not be written (HTTP ${response.status}).`);}
+ return serverCsvBlob(await response.blob());
 }
 export function relatedGraph(run:RelatedRun):ModelGraph|null {
  if(run.method!=='links')return null;const result=run.result as unknown as LinkAnalysisResult;const nodes=new Map<string,ModelGraph['nodes'][number]>();const edges=result.links.map((link,i)=>{for(const e of [link.source,link.target]){const id='event/'+String(nativeCell(e,'index'));if(!nodes.has(id))nodes.set(id,{id,label:e.activity,detail:`${e.case_id} · trace ${e.trace_index} / event ${e.event_index} · ${e.timestamp}`});}return {id:'link/'+i,source:'event/'+String(nativeCell(link.source,'index')),target:'event/'+String(nativeCell(link.target,'index')),label:'link '+i,value:1,directed:true};});return {nodes:[...nodes.values()],edges};

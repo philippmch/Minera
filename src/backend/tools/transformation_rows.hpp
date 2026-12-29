@@ -161,12 +161,15 @@ bool write_features_csv(const minera::EventLog& log, const minera::LogToFeatures
   const bool named = !result.case_ids.empty();
   if (!(named ? head({"source_case_position", "source_case_id", "result_case_id"}) : head({"source_case_position", "source_case_id"})))
     return false;
-  const auto rows = result.trace_rows.empty() ? result.trace_numbers.size() : result.trace_rows.size();
+  const auto rows = result.packed ? result.packed->rows
+                    : result.trace_rows.empty() ? result.trace_numbers.size() : result.trace_rows.size();
   for (std::size_t t = 0; t < rows; ++t) {
     lines.number(static_cast<double>(t));
     lines.text(log.traces[t].case_id);
     if (named) lines.text(result.case_ids[t]);
-    if (result.trace_rows.empty()) {
+    if (result.packed) {
+      for (const auto value : result.packed->row(t)) lines.number(value);
+    } else if (result.trace_rows.empty()) {
       for (const auto value : result.trace_numbers[t]) lines.number(value);
     } else {
       for (const auto& cell : result.trace_rows[t]) {
@@ -188,6 +191,13 @@ std::optional<ShownPart> cut_features(minera::LogToFeaturesResult& result, std::
   if (result.variant == Variant::EVENT_BASED) {
     const auto part = shown_part(result.event_rows.size(), most, [&](std::size_t t) { return result.event_rows[t].size(); });
     if (part) result.event_rows.resize(part->cases);
+    return part;
+  }
+  if (result.packed) {
+    const auto part = shown_part(result.packed->rows, most, [](std::size_t) { return std::size_t{1}; });
+    const auto rows = part ? part->cases : result.packed->rows;
+    for (std::size_t t = 0; t < rows; ++t) result.trace_numbers.push_back(result.packed->row(t));
+    result.packed.reset();
     return part;
   }
   const auto part = shown_part(result.trace_rows.empty() ? result.trace_numbers.size() : result.trace_rows.size(), most,

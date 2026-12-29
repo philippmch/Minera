@@ -29,6 +29,30 @@
 namespace minera {
 namespace {
 
+// Which of the links in their order are kept under the bound: the first ones,
+// or those with the most events, the first of equals first.
+std::vector<char> kept_links(const std::vector<std::uint64_t>& counts, const NetworkAnalysisOptions& o) {
+  std::vector<char> kept(counts.size(), 0);
+  if (!o.keep_busiest || counts.size() <= o.max_rows) {
+    std::fill_n(kept.begin(), std::min(counts.size(), o.max_rows), char{1});
+    return kept;
+  }
+  std::vector<std::size_t> order(counts.size());
+  std::iota(order.begin(), order.end(), std::size_t{0});
+  std::ranges::nth_element(order, order.begin() + static_cast<std::ptrdiff_t>(o.max_rows), [&](std::size_t a, std::size_t b) {
+    return std::tie(counts[b], a) < std::tie(counts[a], b);
+  });
+  for (std::size_t i = 0; i < o.max_rows; ++i) kept[order[i]] = 1;
+  return kept;
+}
+
+// What an answer without every link says.
+std::string cut_message(std::size_t links, const NetworkAnalysisOptions& o) {
+  if (!o.keep_busiest || links <= o.max_rows) return "output safety bound applied";
+  return "the " + std::to_string(o.max_rows) + " busiest of " + std::to_string(links) + " links are listed";
+}
+
+
 constexpr double kWeekSeconds = 7.0 * 86400.0;
 
 std::vector<BusinessHourSlot> normalized_slots(const NetworkAnalysisOptions& o) {
@@ -638,11 +662,13 @@ std::optional<NetworkAnalysisResult> coded_network_analysis(const EventLog& log,
       order.push_back(static_cast<std::uint32_t>(group.rows.front()));
     }
   }
-  for (const auto i : order) {
-    if (result.edges.size() >= o.max_rows) {
-      result.diagnostics.output_truncated = true;
-      break;
-    }
+  std::vector<std::uint64_t> counts;
+  for (const auto i : order) counts.push_back(edges[i].count);
+  const auto kept = kept_links(counts, o);
+  if (order.size() > o.max_rows) result.diagnostics.output_truncated = true;
+  for (std::size_t at = 0; at < order.size(); ++at) {
+    if (!kept[at]) continue;
+    const auto i = order[at];
     auto& edge = edges[i];
     result.edges.push_back({python::str(group_columns[0]->values[edge.source]),
                             python::str(group_columns[1]->values[edge.target]),
@@ -650,7 +676,7 @@ std::optional<NetworkAnalysisResult> coded_network_analysis(const EventLog& log,
   }
   result.diagnostics.row_count = result.edges.size();
   result.diagnostics.computed = true;
-  result.diagnostics.message = result.diagnostics.output_truncated ? "output safety bound applied"
+  result.diagnostics.message = result.diagnostics.output_truncated ? cut_message(edges.size(), o)
                                : result.edges.empty()              ? "no links"
                                                                    : "ok";
   return result;
@@ -828,8 +854,13 @@ NetworkAnalysisResult discover_network_analysis(const EventLog& input, const Net
         if (frame_column_type(log, *key) == DataFrameColumnType::kObject) type = DataFrameColumnType::kObject;
     throw std::invalid_argument("network analysis: TypeError: " + column_type_error(error.what(), type));
   }
-  for (const auto& group : groups) {
-    if (result.edges.size() >= o.max_rows) { result.diagnostics.output_truncated = true; break; }
+  std::vector<std::uint64_t> counts;
+  for (const auto& group : groups) counts.push_back(group.rows.size());
+  const auto kept = kept_links(counts, o);
+  if (groups.size() > o.max_rows) result.diagnostics.output_truncated = true;
+  for (std::size_t at = 0; at < groups.size(); ++at) {
+    if (!kept[at]) continue;
+    const auto& group = groups[at];
     NetworkAnalysisEdge edge{python::str(group.labels[0]), python::str(group.labels[1]), python::str(group.labels[2]), 0, {}};
     for (const auto row : group.rows) {
       ++edge.count;
@@ -839,7 +870,7 @@ NetworkAnalysisResult discover_network_analysis(const EventLog& input, const Net
   }
   result.diagnostics.row_count = result.edges.size();
   result.diagnostics.computed = true;
-  result.diagnostics.message = result.diagnostics.output_truncated ? "output safety bound applied" : (result.edges.empty() ? "no links" : "ok");
+  result.diagnostics.message = result.diagnostics.output_truncated ? cut_message(groups.size(), o) : (result.edges.empty() ? "no links" : "ok");
   return result;
 }
 

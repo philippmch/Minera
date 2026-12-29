@@ -17502,6 +17502,42 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PP, the hundred-fortieth usability round: "Find links" answers on big logs instead of refusing, Clustering and case features take less than half the time
+(big logs/speed/memory line, on LM-C277). C++ and frontend.
+
+| 6.8 million events (600,000 cases), 16 GB, 4 cores | before | now |
+|---|---|---|
+| "Find links" with its first settings | refused, too many links | 6.8 s, all counted, the first 5,000 listed |
+| Clustering, the answer | 9.0 s, 42 MB | 3.4 s, 12 MB |
+| Case features, the answer | 8.2 s | 3.1 s |
+| Case features as CSV | 8.5 s | 3.4 s |
+
+| 1.4 million events (125,000 cases) | before | now |
+|---|---|---|
+| "Find links": the next event of the case (1.3 million links) | refused | 1.1 s; all of them as CSV 2.6 s, 181 MB |
+| "Find links": every later event | refused | 1.1 s |
+| Clustering, the answer | 2.0 s, 8.5 MB | 0.8 s, 2.5 MB |
+
+What changed:
+- **Links are counted without being listed** (`CountedLinks` in link_analysis.cpp): per value the events that carry it, from the columns' codes. The app asks for `rows=5000`; where there are more links the answer has `counted` (links, linked events, cases, across cases, the pairs of activities) and the first links, by their earlier and then their later event. Up to 5,000 links the answer is the old one. All of them come as CSV (`output=csv`), offered up to 5 million. A maximum somebody sets still holds; the default million no longer refuses the app. Links that are propagated, or whose columns hold dates, are listed as before, with the million.
+- **Case profiles are read from codes** (`infer_codes`, `from_codes` in log_to_features.cpp): the first block settles what it can, the text columns still open are read as numbers instead of framing 6.8 million events twice, and only the last event of each case is framed, for its numbers. Marks are a byte each (`PackedCaseProfiles`), packed for k-means directly. It holds for tables whose attributes the log itself suggests; with attributes named by hand, XES logs and mixed columns the blocks are read as before.
+- **Clustering sends a letter a case** (`packed=true`: `group_letters`, `case_ids` as lines, `event_counts`), up to 64 groups; the page makes the same analysis of it, and the report with every case when it is downloaded.
+- **The attribute network keeps the busiest links** when there are more than its row cap (`busiest=true`, sent by the app), in the order of the whole answer, and says how many there are.
+
+Checked: about 1,000 random logs on the server before and after (`pp1.py`), 20,000 answers: features, their first rows and CSV, groups, packed groups, counted links against the links listed one by one, the network's busiest against its whole answer. The only differences are links the old server refused for lack of memory. Several thousand random tables in the new C++ test, by blocks, by codes and at once. The fixture replay is 2,673 unchanged. The 292 of 959 backend tests the change can reach pass, the others were not built; two were run again after a fix (below), with the 40 others that read case profiles. vitest 15,782 of 15,782 and tsc on LM-C277. The changed core files also compile with clang.
+
+Lessons:
+- The order of one event's links in the old answer is pandas' unstable one; compare the links sorted.
+- A random test of a fast way has to count how often it was taken: with attributes named by hand it was 19 of 250 tables.
+- The number "event:@@index" has an "@" and can be left out of a wide table as a rare value is. The new code crashed there; round ON's test found it, its own did not ask for wide tables. It does now.
+
+Ideas for PQ, biggest first:
+- "Find links" and the attribute network on 6.8 million events take 7 s, spread over reading the times, sorting and the rows' codes; both read the same columns.
+- Find batches sends 167 MB; the query behind a cube 11 s; "How cases end" 7 s.
+- Downloading the XES of a split log of 6.8 million events needs 4 GB more for the text; it could be sent as it is written.
+- Links over date columns are still listed, up to a million.
+- Label splitting on logs with thousands of different surroundings per step was only tried on small logs; the grouping grows with their square.
+
 Round PO, the hundred-thirty-ninth usability round: logs made in the Transform view open again, and label splitting, tables and simulation work on 6.8 million events
 (big logs/speed/memory line, on LM-C276). C++ and frontend.
 
