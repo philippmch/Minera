@@ -55,7 +55,7 @@ export function StepRenameFields({ base, renames, onChange, kind = "step" }: {
     return [...(base.includes(name) && !taken.has(name) ? [name] : []), ...mates];
   };
   const set = (index: number, pair: [string, string]) => onChange(renames.map((current, at) => at === index ? pair : current));
-  return <div className={`filters-activities step-renames ${kind}-renames`}>
+  return <div className={`filters-activities step-renames ${kind}-renames`} data-place={`${kind}-names`}>
     <span className="filters-field-label">{words.label} <small>({words.hint})</small></span>
     {!long && <NameOptions id={listId} names={shown} typed="" />}
     {renames.map(([from, to], index) => <div className="step-rename-row" key={index}>
@@ -255,7 +255,7 @@ export function ValueRenameList({ renames, onChange }: {
   onChange: (renames: [string, string, string][]) => void;
 }) {
   if (!renames.length) return null;
-  return <div className="filters-activities step-renames value-renames">
+  return <div className="filters-activities step-renames value-renames" data-place="value-names">
     <span className="filters-field-label">Values renamed or merged <small>(every filter, view and download uses the new values)</small></span>
     {renames.map(([key, from, to], index) => <div className="step-rename-row" key={`${key}\u0000${from}`}>
       <span className="value-rename-column">{key}:</span> <span>“{from}”</span>
@@ -283,7 +283,7 @@ export function HandoverFilterList({ kept, left, onChange }: {
     <button type="button" className="btn-ghost" aria-label={`Drop the handover filter ${from} to ${to}`} title="Drop this handover filter"
       onClick={() => keep ? onChange(kept.filter((_, at) => at !== index), left) : onChange(kept, left.filter((_, at) => at !== index))}>×</button>
   </div>;
-  return <div className="filters-activities step-renames handover-filters">
+  return <div className="filters-activities step-renames handover-filters" data-place="handovers">
     <span className="filters-field-label">Handovers of work <small>(from the Resources view: the cases where one resource's step is directly followed by the other's)</small></span>
     {kept.map((pair, index) => row(pair, index, true))}
     {kept.length > 1 && <small className="filters-chip-note">Cases with any of these handovers stay.</small>}
@@ -300,7 +300,7 @@ export function ConditionFilterList({ conditions, onChange }: {
   onChange: (conditions: AttributeCondition[]) => void;
 }) {
   if (!conditions.length) return null;
-  return <div className="filters-activities step-renames condition-filters">
+  return <div className="filters-activities step-renames condition-filters" data-place="values-picked">
     <span className="filters-field-label">Picked <small>(every one must hold)</small></span>
     {conditions.map((condition, index) => {
       const text = conditionPhrases(condition).join(", ");

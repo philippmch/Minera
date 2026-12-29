@@ -224,6 +224,8 @@ interface FiltersProps {
   variantRequest?: { serial: number; paths: string[][]; keep: boolean };
   /** An activity or path clicked on the Process map to keep or remove its cases; each new serial applies it. */
   mapFilterRequest?: { serial: number; request: MapFilterRequest };
+  /** Round LM-C294: a filter to be changed, whose fields are to be shown, anew with each serial. */
+  partRequest?: { part: FilterPart; serial: number } | null;
   /** Round LM-C15: shown at the end of the bar (the saved filter sets). */
   barExtra?: ReactNode;
   /** Round LM-C43: the column the log's step starts come from ("Beginn"): the case duration and a path's wait count from it. */
@@ -809,6 +811,20 @@ function BusinessHoursNote({value, enabled}: {value: string; enabled: boolean}) 
 // A compact, collapsible bar for the log filters and the miner settings.
 // Every apply re-mines the original upload with the full spec, so nothing
 // compounds and every setting can always be widened again.
+/** Round LM-C294: brings a filter's fields into view, unfolding what they are folded in, marks them for a moment and puts the cursor into them. */
+function showPlace(panel: HTMLElement, place: string): void {
+  const found = panel.querySelector<HTMLElement>(`[data-place="${place}"]`);
+  if (!found) return;
+  for (let fold = found.closest("details"); fold; fold = fold.parentElement?.closest("details") ?? null) fold.open = true;
+  const fields = [...found.querySelectorAll<HTMLElement>("input, select, button")].filter((field) => !(field as HTMLInputElement).disabled);
+  const filled = fields.find((field) => field.getAttribute("aria-pressed") === "true") ?? fields.find((field) => (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) && field.value !== "" && field.type !== "checkbox");
+  found.scrollIntoView?.({ block: "center" });
+  (filled ?? fields[0])?.focus({ preventScroll: true });
+  panel.querySelectorAll(".place-shown").forEach((other) => other.classList.remove("place-shown"));
+  found.classList.add("place-shown");
+  window.setTimeout(() => found.classList.remove("place-shown"), 2500);
+}
+
 export function Filters({
   activities: baseActivities,
   resources: baseResources,
@@ -833,6 +849,7 @@ export function Filters({
   onStep,
   variantRequest,
   mapFilterRequest,
+  partRequest,
   barExtra,
   startColumn = null,
   clock = UTC_CLOCK,
@@ -850,6 +867,17 @@ export function Filters({
     const element = root.current;
     if (element && element.getBoundingClientRect().top < 0) element.scrollIntoView?.({ block: "start" });
   });
+  // Round LM-C294: the filter whose words were clicked, shown among the panel's fields once they are there.
+  const [wantedPlace, setWantedPlace] = useState<string | null>(null), [look, setLook] = useState<{ key: string; serial: number } | null>(null);
+  const lookAt = ({ at, key }: Pick<FilterPart, "at" | "key">) => { if (!at) return; if (key !== undefined) setLook((last) => ({ key, serial: (last?.serial ?? 0) + 1 })); setWantedPlace(at); };
+  useEffect(() => { if (partRequest) lookAt(partRequest.part); }, [partRequest?.serial]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!wantedPlace) return;
+    if (!open) { setOpen(true); return; }
+    setWantedPlace(null);
+    // Once the picker has turned to the filter's column.
+    requestAnimationFrame(() => { if (body.current) showPlace(body.current, wantedPlace); });
+  }, [wantedPlace, open]);
   // The tooltip follows the placeholder as it changes (for example the heuristic start-timestamp default); a title set
   // by the input itself is left alone.
   useEffect(() => { body.current?.querySelectorAll<HTMLInputElement>("input[placeholder], input[data-placeholder-title]").forEach(syncPlaceholderTitle); });
@@ -2671,7 +2699,7 @@ export function Filters({
   const endFields = (
     <>
       <div className="filters-subhead">Start and end</div>
-      <div className="filters-row">
+      <div className="filters-row" data-place="ends">
         <label className="filters-field">
           <span>Start activity</span>
           <select value={startActivities} onChange={(e) => setStartActivities(e.target.value)}>
@@ -2708,7 +2736,7 @@ export function Filters({
   const numberFields = (
     <>
       {numericListed.length > 0 && (
-        <div className="filters-row">
+        <div className="filters-row" data-place="numbers">
           <label className="filters-field">
             <span>Column of numbers</span>
             <select
@@ -2777,7 +2805,7 @@ export function Filters({
     <>
       <div className="filters-subhead">Time from one step to another</div>
       <small className="filters-hint">From the first time a case reached the first step to the first time it reached the second after it, as the Timing view and the Event log's search measure it.</small>
-      <div className="filters-row step-span-filter">
+      <div className="filters-row step-span-filter" data-place="span">
         <label className="filters-field">
           <span>From step</span>
           <select aria-label="Time between steps: from" value={spanFrom} onChange={(e) => setSpanFrom(e.target.value)}>
@@ -2842,18 +2870,23 @@ export function Filters({
           <div className="filters-summary" role="status">
             <span className="filters-summary-count">{shownCasesText(summary.shown, summary.total)}</span>
             {summary.parts && onPut ? summary.parts.length > 0 && <ul className="filters-parts" aria-label="Filters applied">
-              {summary.parts.map((part, at) => <li key={at}><span>{withUnits(part.text)}</span>
+              {summary.parts.map((part, at) => <li key={at}>{part.at
+                ? <button type="button" className="filters-part-text" title="Change this filter" onClick={() => lookAt(part)}>{withUnits(part.text)}</button> : <span>{withUnits(part.text)}</span>}
                 <button type="button" disabled={mining} aria-label={`Take off: ${part.text}`} title={part.column ? `Take this column off${part.also ? `, with ${part.also}` : ""}` : part.also ? `Take this off. With it goes what is set on the new name: ${part.also}` : "Take this filter off, the others stay"} onClick={() => onPut(part.without)}>×</button></li>)}
             </ul> : summary.phrases.length > 0 && <span className="filters-summary-what">{summary.phrases.map(withUnits).join(" · ")}</span>}
+          </div>
+        )}
+        <span className="filters-steps">
+          {active && summary && (summary.phrases.length > 0 || summary.shown < summary.total) && <>
             {onCompare && summary.shown < summary.total && <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={onCompare}
               title="These cases beside those the filters leave out: how long they take, where the difference comes from, what each does">Compare with the rest</button>}
             {!(summary.parts?.length && summary.parts.every(({column}) => column)) && <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={clearLogFilters}>Clear filters</button>}
-          </div>
-        )}
-        {onStep && (undoTo || redoTo) && <span className="filters-steps">
+          </>}
+          {onStep && (undoTo || redoTo) && <>
           <button type="button" className="btn-ghost" disabled={mining || !undoTo} title={undoTo ? `Back to: ${filtersTold(undoTo)} (Ctrl+Z)` : "Nothing to undo"} onClick={() => onStep("undo")}>Undo</button>
           {redoTo && <button type="button" className="btn-ghost" disabled={mining} title={`Again: ${filtersTold(redoTo)} (Ctrl+Shift+Z)`} onClick={() => onStep("redo")}>Redo</button>}
-        </span>}
+          </>}
+        </span>
         {barExtra}
       </div>
 
@@ -2869,7 +2902,7 @@ export function Filters({
           )}
           <div className="filters-subhead">Time frame{clock.utc ? "" : ` (${clockCaption(clock)})`}</div>
           {logStart && logEnd && <TimeFrameSpan start={logStart} end={logEnd} utc={clock.utc && !clock.unnamed} onFrom={setTimeFrom} onTo={setTimeTo} />}
-          <div className="filters-row">
+          <div className="filters-row" data-place="time">
             <WholePeriodField start={logStart} end={logEnd} from={timeFrom} to={timeTo} onPick={(first, last) => { setTimeFrom(first); setTimeTo(last); }} />
             <label className="filters-field">
               <span>From</span>
@@ -2912,7 +2945,7 @@ export function Filters({
           {timeMode === "events" && (timeFrom || timeTo) && <small className="filters-hint">A case that runs over the ends of the window loses its events outside it, and reads shorter than it was. To see cases whole, keep the <button type="button" className="link-button" onClick={() => setTimeMode("traces_starting")}>cases started in it</button>.</small>}
 
           {(columns.length > 0 || numberFieldsUsed || conditions.length > 0) && <div className="filters-subhead">Cases with certain values</div>}
-          <ColumnValueFilter columns={columns} conditions={conditions} onChange={(next) => { setConditions(next); setUnapplied(true); }} />
+          <ColumnValueFilter look={look} columns={columns} conditions={conditions} onChange={(next) => { setConditions(next); setUnapplied(true); }} />
           <ConditionFilterList conditions={conditions} onChange={setConditions} />
           {numberFieldsUsed && numberFields}
 
@@ -2927,7 +2960,7 @@ export function Filters({
 
           <div className="filters-subhead">Variants</div>
           {variantLists.length > 0 && (
-            <div className="filters-variant-pick">
+            <div className="filters-variant-pick" data-place="variants-picked">
               <span>
                 {variantListsKeep ? "Only the cases of " : "Without the cases of "}
                 {variantLists.length === 1 ? `the variant ${variantLists[0].join(" → ") || "(no events)"}` : `${variantLists.length} variants`}
@@ -2935,7 +2968,7 @@ export function Filters({
               <button type="button" className="btn-ghost" onClick={() => {setVariantLists([]); setVariantListsKeep(true);}}>Forget</button>
             </div>
           )}
-          <div className="filters-row">
+          <div className="filters-row" data-place="variants">
             <label className="filters-field">
               <span>Most common variants</span>
               <input
@@ -2973,7 +3006,7 @@ export function Filters({
 
           <div className="filters-subhead">Case length</div>
           {startColumn && <small className="filters-hint start-column-hint">The duration counts from each case's first step start (“{startColumn}”) to its last end, as Timing measures it.</small>}
-          <div className="filters-row">
+          <div className="filters-row" data-place="length">
             <label className="filters-field">
               <span>Duration at least</span>
               <input
@@ -3040,7 +3073,7 @@ export function Filters({
           {endFieldsUsed && endFields}
 
           <div className="filters-subhead">Activities and people</div>
-          <div className="filters-activities">
+          <div className="filters-activities" data-place="activities">
             <div className="filters-chip-head">
               <span className="filters-field-label">Activities</span>
               <select className="filters-chip-mode" aria-label="What a click on an activity does" value={activityMode}
@@ -3063,7 +3096,7 @@ export function Filters({
           <StepRenameFields base={baseActivities} renames={renames} onChange={setRenames} />
 
           {resources.length > 0 && (
-            <div className="filters-activities">
+            <div className="filters-activities" data-place="resources">
               <span className="filters-field-label">
                 Resources <small>(click to drop)</small>
               </span>
@@ -3078,7 +3111,7 @@ export function Filters({
           <HandoverFilterList kept={keptHandovers} left={leftHandovers} onChange={(kept, left) => { setKeptHandovers(kept); setLeftHandovers(left); }} />
 
           {lifecycles.length > 0 && (
-            <div className="filters-activities">
+            <div className="filters-activities" data-place="lifecycles">
               <span className="filters-field-label">
                 Lifecycle transitions{" "}
                 <small>(click to drop; keep only “complete” to make a
@@ -3299,7 +3332,7 @@ export function Filters({
           </div>
 
           <div className="filters-subhead">Activity frequency</div>
-          <div className="filters-row">
+          <div className="filters-row" data-place="frequency">
             <label className="filters-field">
               <span>Top activities</span>
               <input
@@ -3377,7 +3410,7 @@ export function Filters({
           )}
 
           <div className="filters-subhead">Case sample</div>
-          <div className="filters-row">
+          <div className="filters-row" data-place="sample">
             <label className="filters-field">
               <span>Maximum cases</span>
               <input
@@ -3391,7 +3424,7 @@ export function Filters({
             </label>
           </div>
           <div className="filters-subhead">Trace-pattern filter</div>
-          <div className="filters-row">
+          <div className="filters-row" data-place="pattern">
             <label className="filters-field filters-field-wide">
               <span>Admitted pattern <small>(comma-separated; ... is a wildcard)</small></span>
               <input
@@ -3437,7 +3470,7 @@ export function Filters({
             </label>
           </div>
 
-          <div className="filters-row">
+          <div className="filters-row" data-place="rework">
             <label className="filters-field">
               <span>Rework: activity repeats</span>
               <select
@@ -3780,7 +3813,7 @@ export function Filters({
 
           <div className="filters-subhead">Adjacent path filter</div>
           {startColumn && <small className="filters-hint start-column-hint">The wait runs from the end of the predecessor to the start of the successor (“{startColumn}”), as the Process map and Timing show waits.</small>}
-          <div className="filters-row">
+          <div className="filters-row" data-place="path">
             <label className="filters-field">
               <span>Predecessor</span>
               <select value={pathPredecessor} onChange={(e) => setPathPredecessor(e.target.value)}>
@@ -3835,7 +3868,7 @@ export function Filters({
             </label>
           </div>
 
-          <div className="filters-row">
+          <div className="filters-row" data-place="succession">
             <label className="filters-field">
               <span>Succession</span>
               <select

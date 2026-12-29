@@ -3,7 +3,7 @@
 // the panel (some have none). Each filter is now a part of its own that can be taken off, and a change can be undone.
 import type { FilterOptions, MinerOptions } from "./api";
 import { hasActiveFilters, hasActiveMinerOptions } from "./app-logic";
-import { carriedWithoutFilters } from "./filter-form-seed";
+import { carriedWithoutFilters, filterFormSeed } from "./filter-form-seed";
 import { describeFilters } from "./filter-summary";
 import { filtersWithRenames, type RenameFamily } from "./rename-carry";
 import { withColumnChanged } from "./added-columns";
@@ -40,6 +40,39 @@ export interface FilterPart {
   also?: string;
   /** Round LM-C235: a column of the reader's own, not a filter. */
   column?: boolean;
+  /** Round LM-C294: where the Filters panel holds it, as PANEL_PLACES names its places; none where it has no field for it. */
+  at?: string;
+  /** The column whose values it keeps or leaves out, as the panel's picker names it. */
+  key?: string;
+}
+
+/**
+ * Round LM-C294: where in the panel a filter is changed. The panel is several screens long and names its fields otherwise
+ * than the chips do, so changing "duration at least 10 days" to 14 meant looking for it. Each place is a `data-place` there.
+ */
+const PANEL_PLACES: Partial<Record<Key, string>> = {
+  topVariants: "variants", minVariantFrequency: "variants", variantCoverage: "variants", admittedVariantLists: "variants-picked", timeFrom: "time",
+  caseDurationMin: "length", minLength: "length", maxLength: "length", startActivities: "ends", endActivities: "ends", stepSpan: "span",
+  attributeConditions: "values", caseAttributeKey: "values", caseConditions: "conditions", stepConditions: "steps", numericAttributeKey: "numbers",
+  maxActivities: "frequency", removeActivities: "activities", removeResources: "resources", removeLifecycles: "lifecycles", activityWithLifecycle: "lifecycles",
+  renameActivities: "step-names", renameResources: "resource-names", renameValues: "value-names", keepHandovers: "handovers", removeHandovers: "handovers",
+  pathPredecessor: "path", keepDirectlyFollows: "succession", removeDirectlyFollows: "succession", keepEventuallyFollows: "succession", removeEventuallyFollows: "succession",
+  tracePatterns: "pattern", reworkActivity: "rework", betweenStart: "rework", maxCases: "sample",
+};
+
+/** The place of the filter that begins with `first`, null where the panel only carries it along; a line of conditions has one of its own. */
+function placeOf(applied: AppliedOptions, first: Key, index: number | undefined, carried: Readonly<Record<string, unknown>>): string | null {
+  if (first === "attributeKey") return "attributeKey" in carried ? null : applied.attributeKey === "concept:name" ? "activities" : "values";
+  if (FAMILIES.find(([key]) => key === first)!.some((key) => key in carried)) return null;
+  const place = PANEL_PLACES[first] ?? null;
+  return place && (first === "caseConditions" || first === "stepConditions") ? `${place}-${index ?? 0}` : place;
+}
+
+/** The column to open in the panel's picker, for a filter on whole cases; one on a single step stands in the list below it alone. */
+function pickedColumn(applied: AppliedOptions, first: Key, index = 0): { at?: string; key?: string } {
+  const condition = first === "attributeConditions" ? applied.attributeConditions?.[index] : undefined;
+  const key = condition ? condition.activity ? undefined : condition.key : first === "caseAttributeKey" ? `case:${applied.caseAttributeKey}` : first === "attributeKey" && applied.attributeKey !== "concept:name" ? applied.attributeKey : undefined;
+  return key !== undefined ? { key } : condition ? { at: "values-picked" } : {};
 }
 
 const without = (options: AppliedOptions, keys: readonly string[]): AppliedOptions =>
@@ -52,7 +85,8 @@ const RENAMES: ReadonlySet<Key> = new Set<Key>(["renameActivities", "renameResou
  * the log's own steps and resources, which the others name again once a rename is taken off.
  */
 export function filterParts(applied: AppliedOptions, names: { activities?: readonly string[]; resources?: readonly string[] } = {}): FilterPart[] {
-  const parts: FilterPart[] = [], known = new Set<string>();
+  const parts: FilterPart[] = [], known = new Set<string>(), { carried } = filterFormSeed(applied);
+  const at = (first: Key, index?: number) => { const place = placeOf(applied, first, index, carried as Record<string, unknown>); return place ? { at: place, ...pickedColumn(applied, first, index) } : {}; };
   for (const keys of FAMILIES) {
     for (const key of keys) known.add(key);
     const [first] = keys, list = applied[first];
@@ -68,7 +102,7 @@ export function filterParts(applied: AppliedOptions, names: { activities?: reado
       list.forEach((entry, index) => {
         const text = describeFilters({ [first]: [entry] } as FilterOptions).join("; ");
         const rest = (list as unknown[]).filter((_, at) => at !== index);
-        if (text) parts.push({ text, without: rest.length ? { ...applied, [first]: rest } as AppliedOptions : without(applied, keys) });
+        if (text) parts.push({ text, ...at(first, index), without: rest.length ? { ...applied, [first]: rest } as AppliedOptions : without(applied, keys) });
       });
       continue;
     }
@@ -77,8 +111,8 @@ export function filterParts(applied: AppliedOptions, names: { activities?: reado
     if (text && RENAMES.has(first)) {
       const { filters, lost } = filtersWithRenames(applied, { [first as RenameFamily]: undefined }, names);
       const gone = describeFilters(Object.fromEntries(FAMILIES.filter((family) => family.some((key) => lost.includes(key))).flat().map((key) => [key, applied[key]])) as FilterOptions);
-      parts.push({ text, without: filters, ...(lost.length ? { also: gone.join("; ") || "a filter set on it" } : {}) });
-    } else if (text) parts.push({ text, without: without(applied, keys) });
+      parts.push({ text, ...at(first), without: filters, ...(lost.length ? { also: gone.join("; ") || "a filter set on it" } : {}) });
+    } else if (text) parts.push({ text, ...at(first), without: without(applied, keys) });
   }
   // The panel's rarer filters, said by their number only, go together.
   const settings = new Set(Object.keys(carriedWithoutFilters(applied)));

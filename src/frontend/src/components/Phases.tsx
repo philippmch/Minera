@@ -9,6 +9,7 @@ import { phaseCondition, phaseSteps } from "../phase-conditions";
 import type { LogCases } from "../over-time";
 import { shareText } from "../share-words";
 import type { Trace } from "../types";
+import { CardRows } from "./CardRows";
 import { TableExport } from "./TableExport";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -138,13 +139,13 @@ export function PhaseTimes({ phases, stays, cases, duration, working, busy, file
     <div className="timing-table-head"><h3>How long cases are in each phase</h3>{button}{fileBase !== undefined && <TableExport excel={false} file={`${fileBase} - phases`} label="the phases" tables={() => phaseSheets(stays, ids, phases, working).slice(0, 1)} />}</div>
     <p className="query-intro">A case is in a phase from its first step there until it comes to a step of another one, waiting included.{none > 0 && ` ${counted(none, "case")} ${none === 1 ? "has" : "have"} no step of any phase.`}{before > 0.005 * (all + before) && ` ${shareText(before, all + before)} of the time lies before the first of them.`}</p>
     {all > 0 && <div className="phase-bar" role="img" aria-label={`Share of the time: ${rows.map((row) => `${row.name} ${shareText(row.share, 1)}`).join(", ")}`}>{rows.map((row, at) => row.share > 0 && <span key={row.name} style={{ flexGrow: row.share, background: phaseColor(at) }} title={`${row.name}: ${shareText(row.share, 1)} of the time`}>{row.share >= 0.12 ? `${row.name} ${shareText(row.share, 1)}` : ""}</span>)}</div>}
-    <div className="query-table-wrap"><table className="activity-table phase-table"><thead><tr><th>Phase</th><th>Cases</th><th title="Half of the cases that were in it and went on">Typical</th><th>Average</th><th>Longest</th><th>Share of the time</th>
+    <CardRows><table className="activity-table phase-table"><thead><tr><th>Phase</th><th>Cases</th><th title="Half of the cases that were in it and went on">Typical</th><th>Average</th><th>Longest</th><th>Share of the time</th>
       {back && <th title="Cases that left the phase for another one and came back to it">Came back</th>}{standing && <><th title="Unfinished cases in it when the log ends">In it now</th><th title="Half of the unfinished cases have been in it longer">There for</th></>}{onTable && <th><span className="visually-hidden">Its time by month</span></th>}</tr></thead>
       <tbody>{rows.map((row, at) => <tr key={row.name}><td title={phases[at].steps.join(", ")}><i className="phase-dot" style={{ background: phaseColor(at) }} />{row.name}</td><td>{count(row.cases)}</td>
         <td>{row.over ? duration(row.median) : "–"}</td><td>{row.over ? duration(row.mean) : "–"}</td><td>{row.over ? duration(row.max) : "–"}</td><td>{shareText(row.share, 1)}</td>
         {back && <td>{row.again.length ? <>{keep(row.again, `cases that came back to the phase “${row.name}”`, `cases that came back to “${row.name}”`, phaseCondition(phaseSteps(phases, row.name)!, "visits", { min: 2 }))} <span className="phase-from">{shareText(row.again.length, row.cases)}{row.from && `, mostly from ${row.from}`}</span></> : "–"}</td>}
         {standing && <><td>{row.standing.length ? keep(row.standing, `unfinished cases in the phase “${row.name}”`, `unfinished cases in “${row.name}”`) : "–"}</td><td>{row.standing.length ? row.since < 1 ? "just arrived" : duration(row.since) : "–"}</td></>}
-        {onTable && <td><button type="button" className="btn-ghost" title={`The typical time in “${row.name}” by month, on Tables: there it can be told apart by any column too`} aria-label={`The time in “${row.name}” by month`} onClick={() => onTable(row.name)}>By month</button></td>}</tr>)}</tbody></table></div>
+        {onTable && <td><button type="button" className="btn-ghost" title={`The typical time in “${row.name}” by month, on Tables: there it can be told apart by any column too`} aria-label={`The time in “${row.name}” by month`} onClick={() => onTable(row.name)}>By month</button></td>}</tr>)}</tbody></table></CardRows>
     {outside.length > 0 && <p className="filters-hint">In no phase: {outside.slice(0, 6).map((step) => `“${step}”`).join(", ")}{outside.length > 6 && ` and ${count(outside.length - 6)} more steps`}. A case stays in the phase it is in when it comes to one of them.</p>}
   </section>;
 }

@@ -1,6 +1,6 @@
 // Round LM-C85: keep (or leave out) the cases with a column's values, picked in the Filters panel. The panel could
 // only drop values one by one: "Plant Cologne" meant a click on each of the other plants, and one column at a time.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AttributeCondition } from "../api";
 import { withCondition } from "../attribute-breakdown";
 import { CHIP_LIMIT, visibleChips } from "./FilterChips";
@@ -36,16 +36,17 @@ export function togglePicked(conditions: AttributeCondition[], key: string, valu
 /** As many columns stand side by side to be clicked; more are a list. */
 const SIDE_BY_SIDE = 16;
 
-export function ColumnValueFilter({ columns, conditions, onChange }: { columns: readonly FilterColumn[]; conditions: AttributeCondition[]; onChange: (conditions: AttributeCondition[]) => void }) {
+export function ColumnValueFilter({ columns, conditions, onChange, look }: { columns: readonly FilterColumn[]; conditions: AttributeCondition[]; onChange: (conditions: AttributeCondition[]) => void; /** Round LM-C294: a column to open, anew with each serial. */ look?: { key: string; serial: number } | null }) {
   const held = conditions.find((condition) => !condition.activity && columns.some((column) => column.key === condition.key));
   const [picked, setPicked] = useState<string | null>(null), key = picked ?? held?.key ?? "";
   const [asked, setAsked] = useState<"keep" | "remove" | null>(null);
   const [query, setQuery] = useState(""), [showAll, setShowAll] = useState(false);
+  const pick = (next: string) => { setPicked(next); setAsked(null); setQuery(""); setShowAll(false); };
+  useEffect(() => { if (look && columns.some((candidate) => candidate.key === look.key)) pick(look.key); }, [look?.serial]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!columns.length) return null;
   const column = columns.find((candidate) => candidate.key === key), condition = conditions.find((candidate) => candidate.key === key && !candidate.activity);
   // The side its values are on; with values on both, the one looked at.
   const side = asked ?? (condition?.remove?.length && !condition.keep?.length ? "remove" : "keep"), chosen = new Set(condition?.[side] ?? []);
-  const pick = (next: string) => { setPicked(next); setAsked(null); setQuery(""); setShowAll(false); };
   const turn = (next: "keep" | "remove") => {
     setAsked(next);
     // What was picked moves along: "keep Cologne" becomes "leave out Cologne".
@@ -56,7 +57,7 @@ export function ColumnValueFilter({ columns, conditions, onChange }: { columns: 
   const shown = visibleChips(names, (name) => chosen.has(name), query, showAll), typed = query.trim();
   const matching = typed ? names.filter((name) => name.toLowerCase().includes(typed.toLowerCase())).length : names.length;
   const has = (candidate: FilterColumn) => conditions.some((other) => other.key === candidate.key && !other.activity), few = columns.length <= SIDE_BY_SIDE;
-  return <>
+  return <div className="filters-values" data-place="values">
     {/* Round LM-C173: behind a list that read "choose a column…" nobody could tell that "Priority High" is picked here. */}
     {few && <div className="filters-columns" role="group" aria-label="Columns to pick values of">
       {columns.map((candidate) => <button type="button" key={candidate.key} className={candidate.key === key ? "filters-column open" : "filters-column"} aria-expanded={candidate.key === key} onClick={() => pick(candidate.key === key ? "" : candidate.key)}>{candidate.label}{has(candidate) ? " ✓" : ""}</button>)}
@@ -86,5 +87,5 @@ export function ColumnValueFilter({ columns, conditions, onChange }: { columns: 
       </div>
       {column.distinct > column.values.length && <small className="filters-hint">The {column.values.length.toLocaleString("en-US")} most frequent of {column.distinct.toLocaleString("en-US")} values are listed; type another one in full to pick it.</small>}
     </div>}
-  </>;
+  </div>;
 }

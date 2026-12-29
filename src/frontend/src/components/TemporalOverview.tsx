@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { csvBlob } from "../download";
 import { requestLogQuerySchema, downloadQueryBlob } from "../log-query";
 import { requestStepTimes, sortPairs, unusualPairs, unusualTimesCsv, type PairOrder, type StepMeasure, type StepTimes } from "../temporal-overview";
+import { CardRows } from "./CardRows";
 import { CaseLink } from "./CaseLink";
 import { DurationValue } from "./DurationValue";
 import { percent } from "./Conformance";
@@ -93,12 +94,12 @@ export function StepTimesFound({ found, pending = false, listing = false, measur
         : <p><strong>{found.flagged === 0 ? `No case of ${count(found.cases)} has unusual timing.` : `${count(found.flagged)} of ${count(found.cases)} cases (${percent(found.cases ? found.flagged / found.cases : 0)}) have at least one pair of steps with unusual timing.`}</strong></p>}
     </div>
     {unusual.length > 0 && <>
-      <div className="activity-table-scroll"><table className="temporal-unusual"><thead><tr><th>From</th><th>To</th><th>Cases</th><th>Average time</th><th>Furthest off</th></tr></thead><tbody>
+      <CardRows className="activity-table-scroll" lead={2}><table className="temporal-unusual"><thead><tr><th>From</th><th>To</th><th>Cases</th><th>Average time</th><th>Furthest off</th></tr></thead><tbody>
         {unusualRows.shown.map(({ source, target, mean, unusual: { longer, shorter, example } }) => <tr key={source + "\u0000" + target}><td>{source}</td><td>{target}</td>
           <td>{count(longer + shorter)}<small className="muted"> ({longer > 0 && shorter > 0 ? `${count(longer)} longer, ${count(shorter)} shorter` : longer > 0 ? "longer" : "shorter"})</small></td>
           <td><DurationValue seconds={mean} /></td>
           <td>{/^case/i.test(example.caseId) ? "" : "Case "}<CaseLink id={example.caseId} from="the time between steps" />: <DurationValue seconds={example.elapsed} /> <small className="muted">({example.distance.toFixed(1)} standard deviations)</small></td></tr>)}
-      </tbody></table></div>
+      </tbody></table></CardRows>
       <div className="query-actions">
         {unusualRows.more}
         <button type="button" className="btn-ghost" disabled={pending || listing} onClick={onDownload}>{listing ? "Listing the unusual timings…" : "Download unusual timings (CSV)"}</button>

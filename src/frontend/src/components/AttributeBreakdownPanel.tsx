@@ -1,3 +1,4 @@
+import { CardRows } from "./CardRows";
 import { AddColumnButton } from "./AddedColumns";
 import { weekSentence, windowWords } from "../week-times";
 import { bandWords } from "../number-bands";
@@ -646,7 +647,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       {whole.lookalikes && <LookalikeStepsNote kind="value" column={whole.key} activities={whole.lookalikes} busy={busy}
         onMerge={onMergeValues ? (groups) => onMergeValues(whole.key, groups) : undefined} />}
       {entry.values.length > 0 && (
-        <div className="activity-table-scroll">
+        <CardRows className="activity-table-scroll">
           <table className="activity-table attribute-breakdown-table">
             <thead>
               <tr><th>{entry.key}</th><th className="num">Cases</th><th className="num">Share</th>{all && <th className="num" title={`Share of all ${count(all.cases)} cases of the log`}>Of all cases</th>}<th className="num">Events</th>{reach && <th className="num" title={`Of each row's cases that are over, those that get to “${reach.end}”; the others leave off on the way`}>Get to “{cutName(reach.end)}”</th>}
@@ -706,7 +707,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
               )}
             </tbody>
           </table>
-        </div>
+        </CardRows>
       )}
       {due && stepName === null && (
         <div className="attribute-breakdown-due">
@@ -742,7 +743,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
               {" "}The last time each case reached “{activities[dueStep]}”, on the log's clock, against the date as written (a date alone counts until the end of its day).
             </>}
           </p>
-          <div className="activity-table-scroll">
+          <CardRows className="activity-table-scroll">
             <table className="activity-table attribute-breakdown-table">
               <thead>
                 <tr><th>Against {entry.key}</th><th className="num">Cases</th><th className="num">Share</th>{all && <th className="num" title={`Share of all ${count(all.cases)} cases of the log`}>Of all cases</th>}<th className="num">Median duration</th><th className="num">Mean duration</th><th className="num">{started ? `First event typically` : "Typically late by"}</th>{filterable && <th aria-label="Filter" />}</tr>
@@ -772,7 +773,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                 ))}
               </tbody>
             </table>
-          </div>
+          </CardRows>
         </div>
       )}
     </section>

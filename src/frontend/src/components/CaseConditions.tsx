@@ -113,7 +113,7 @@ export function CaseConditions({ lines, onChange, activities, columns, numeric, 
       : "Take steps out of the cases: those a robot did, those done a second time, those of another team, bookings under an amount."}</small>}
     {hint && !each && <small className="filters-hint">{lines.length ? "A case is kept when every line is true of it. In a line with “or”, one of its conditions is enough."
       : "Ask for several things at once, with “and” and “or”: a step done twice, an amount over a limit, more than three days from one step to another, delivered after the promised date."}</small>}
-    {lines.map((line, at) => <div key={at} className="case-condition-line" role="group" aria-label={`Line ${at + 1} of the conditions`}>
+    {lines.map((line, at) => <div key={at} className="case-condition-line" data-place={`${each ? "steps" : "conditions"}-${at}`} role="group" aria-label={`Line ${at + 1} of the conditions`}>
       {at > 0 && <span className="case-condition-and">and</span>}
       {line.map((draft, place) => {
         const set = (change: Partial<ConditionDraft>) => put(at, place, { ...draft, ...change }), key = columnOf(draft.about);

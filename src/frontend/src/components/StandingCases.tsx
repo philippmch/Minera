@@ -8,6 +8,7 @@ import type { SheetTable } from "../sheet-export";
 import type { Slices } from "../slices";
 import { shareText } from "../share-words";
 import { namedWithUnit } from "../unit-words";
+import { CardRows } from "./CardRows";
 import { AmountSelect } from "./AmountSelect";
 import { CaseLink } from "./CaseLink";
 import { nextInSheet, nextWords, onlyThese, turnsOf, turnsTable, type ComesNext, type TurnOf } from "../work-list";
@@ -59,7 +60,7 @@ export function StandingCases({ rows, cases, amounts, amount, inProgress, durati
       <button type="button" className={people ? "btn-ghost" : "btn-ghost work-period-on"} aria-pressed={!people} onClick={() => { setByWho(false); setOpen(null); }}>By the step they are at</button>
       <button type="button" className={people ? "btn-ghost work-period-on" : "btn-ghost"} aria-pressed={people} title="By the people who usually do what comes next for such cases, judged by who did it lately" onClick={() => { setByWho(true); setOpen(null); }}>By whose turn it usually is</button>
     </div>}
-    <div className="query-table-wrap"><table className="activity-table timing-standing"><thead><tr><th>{people ? "Usually goes on with them" : "Step they are at"}</th><th>Cases</th><th title="There longer than 95% of the cases that went on from the step needed">Longer than usual</th><th>There for</th><th>Longest</th>{amount && <th>{amount.label}</th>}{next && next.size > 0 && <th title="What came next for most cases like them that went on from the step">Usually comes next</th>}<th><span className="visually-hidden">Its cases</span></th></tr></thead>
+    <CardRows><table className="activity-table timing-standing"><thead><tr><th>{people ? "Usually goes on with them" : "Step they are at"}</th><th>Cases</th><th title="There longer than 95% of the cases that went on from the step needed">Longer than usual</th><th>There for</th><th>Longest</th>{amount && <th>{amount.label}</th>}{next && next.size > 0 && <th title="What came next for most cases like them that went on from the step">Usually comes next</th>}<th><span className="visually-hidden">Its cases</span></th></tr></thead>
       <tbody>{(all ? listed : listed.slice(0, SHOWN)).map((row) => <Fragment key={row.activity}>
         <tr><td>{row.activity}</td><td>{count(row.cases.length)}</td><td>{row.long ? count(row.long) : "–"}</td><td title="Half of them have been there longer">{stoodFor(row.median, duration)}</td><td>{stoodFor(row.max, duration)}</td>
           {amount && <td>{row.worth?.cases ? amountText(row.worth.total) : "–"}</td>}
@@ -68,7 +69,7 @@ export function StandingCases({ rows, cases, amounts, amount, inProgress, durati
             {onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Keep only the ${count(row.cases.length)} ${wordsOf(row)}`} aria-label={`Keep the ${wordsOf(row)}`}
               onClick={() => onFilterCases(idsAt(row), true, wordsOf(row))}>Keep</button>}</td></tr>
         {open === row.activity && <tr className="timing-why-row"><td colSpan={columns}><StandingList row={row} words={wordsOf(row)} cases={cases} amount={amount} duration={duration} />{fileBase !== undefined && list && row.cases.length > 1 && <WorkListButton file={`${fileBase} - cases ${people ? "for" : "at"} ${fileSafe(row.activity)}`} label={`the ${count(row.cases.length)} ${wordsOf(row)}`} tables={() => list(people ? onlyThese(rows, row.cases) : [row])} />}</td></tr>}
-      </Fragment>)}</tbody></table></div>
+      </Fragment>)}</tbody></table></CardRows>
     {listed.length > SHOWN && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? `Show the first ${SHOWN}` : `Show all ${count(listed.length)} ${people ? "rows" : "steps"}`}</button>}
   </>;
 }

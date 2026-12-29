@@ -108,6 +108,7 @@ import { TooManySteps } from "./components/TooManySteps";
 import { tooManySteps } from "./finding-help";
 import { Sidebar, type SidebarDataset } from "./components/Sidebar";
 import { CommandPalette, paletteCommands } from "./components/CommandPalette";
+import { NoCasesLeft } from "./components/NoCasesLeft";
 import { PageSections } from "./components/PageSections";
 import { Advanced, PageHeader } from "./components/ui";
 import { toolById, toolGroup, viewById, VIEWS, VIEW_GROUPS, type ToolId } from "./tools";
@@ -121,7 +122,8 @@ import { useMapWorking } from "./components/MapWorkingHours";
 import { droppedEntries, droppedLogFile, pickedFolderLogFile } from "./folder-drop";
 import { archiveLogFiles, archiveNote, archiveNoteText, archivePickFile, isZipName, LogChoiceError } from "./zip-archive";
 import { filtersWithRenames, followedName, formFiltersFollowing } from "./rename-carry";
-import { filterParts, filtersApplied, NO_HISTORY, type FilterHistory } from "./filter-parts";
+import { carriedWithoutFilters } from "./filter-form-seed";
+import { filterParts, filtersApplied, NO_HISTORY, type FilterHistory, type FilterPart } from "./filter-parts";
 import { fileWithPlainNames, withNumberedColumns } from "./csv-headerless";
 import { fileWithStepClocks, stepClocksText } from "./csv-step-clocks";
 import { fileOfTablesApart } from "./csv-tables-apart";
@@ -2009,11 +2011,16 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Round LM-C294: filters that leave no case are no empty file, and the views stay where they were.
+  const emptied = Boolean(data && source && appliedFilters && data.event_count === 0 && (source.totalCases ?? 0) > 0);
+  const [partRequest, setPartRequest] = useState<{ part: FilterPart; serial: number } | null>(null);
+  const filteredShown = data && source && appliedFilters && filtersActive && !emptied ? { short: source.totalCases !== undefined && data.trace_count < source.totalCases ? `${data.trace_count.toLocaleString("en-US")} of ${source.totalCases.toLocaleString("en-US")} cases` : "Filtered",
+    words: describeFilters(appliedFilters).join(" · ") || "Miner settings", busy: mining, onUndo: undoTo ? () => { stepFilters.current("undo"); } : undefined } : undefined;
   const views = data
     ? VIEWS.filter((view) => {
-        if (view.id === "log" || view.id === "report" || view.id === "compare" || view.id === "tables" || view.id === "rules") return traceFacts(data).hasCases;
-        if (view.id === "dotted") return hasDottedChart;
-        if (view.id === "conformance") return Boolean(data.conformance || data.models_pending);
+        if (view.id === "log" || view.id === "report" || view.id === "compare" || view.id === "tables" || view.id === "rules") return emptied || traceFacts(data).hasCases;
+        if (view.id === "dotted") return emptied || hasDottedChart;
+        if (view.id === "conformance") return emptied || Boolean(data.conformance || data.models_pending);
         if (view.id === "resources") return Boolean(source || (data.resources && data.resources.resources.length > 0));
         return true;
       })
@@ -2421,17 +2428,17 @@ export default function App() {
         actions={<>
           {source?.kept && <button className="btn-ghost" disabled={mining || savingAnalysis} onClick={() => void saveAnalysis()}
             title="One file with the log, its columns, filters, renames, targets, rules and your report's notes. Opened in Minera, here or by a colleague, it shows the log as you left it. It holds the whole log, also the cases the filters leave out">{savingAnalysis ? "Saving…" : "Save analysis"}</button>}
-          {exportable && exportToggle}
+          {exportable && !emptied && exportToggle}
         </>}
       />
-      <PageSections key={shownTab} />
+      <PageSections key={shownTab} filtered={filteredShown} />
       {/* Round PG: stays in view as what is under way does: a filter clicked further down the page failed without a word. */}
       {error && <div className="error-banner page-error" role="alert"><div>{error}{sampleButton}</div><button type="button" className="btn-ghost" onClick={() => setError(null)}>Close</button></div>}
       {columnPicker}
       {(mining || stoppingMine) && <MiningStatusBar label={mining ? miningLabel : null} progress={mining ? miningProgress : null} onCancel={mining ? cancelSourceLoad : undefined} />}
-      {data.event_count === 0 && <div className="empty-state" role="status"><strong>No events were read from {shownLogName(data.dataset)}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}
-      {exportable && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} wholeLog onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
-      {(shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source?.baseline} filtered={Boolean(source && appliedFilters)} logSpan={source?.nearSpan ?? source?.span} wholeId={wholeId} />}
+      {data.event_count === 0 && !emptied && <div className="empty-state" role="status"><strong>No events were read from {shownLogName(data.dataset)}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}
+      {exportable && !emptied && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} wholeLog onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
+      {!emptied && (shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source?.baseline} filtered={Boolean(source && appliedFilters)} logSpan={source?.nearSpan ?? source?.span} wholeId={wholeId} />}
       {source && !mining && carriedFilters && !filtersActive && (hasSomethingCarried(carriedFilters) || comparesCarried(carriedFilters) && !comparingLogs) && (
         <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span} clock={source.clock} caseIds={wholeFlatCases(wholeId)?.ids}
           onCompare={comparesCarried(carriedFilters) && !comparingLogs ? () => { setCompareChoice({ ...NO_CHOICE, by: LOGS }); selectView("compare"); } : undefined}
@@ -2749,6 +2756,7 @@ export default function App() {
           summary={source.totalCases !== undefined && data && appliedFilters
             ? {shown: data.trace_count, total: source.totalCases, phrases: describeFilters(appliedFilters), parts: filterParts(appliedFilters, ownNames())} : undefined}
           onPut={putFilters}
+          partRequest={partRequest}
           undoTo={undoTo} redoTo={redoTo} onStep={(step) => stepFilters.current(step)}
           onCompare={traceFacts(data).hasCases ? compareFiltered : undefined}
           variantRequest={variantRequest}
@@ -2761,6 +2769,9 @@ export default function App() {
         />
       )}
     </>,
+    emptied && source ? <NoCasesLeft parts={filterParts(appliedFilters ?? {}, ownNames())} total={source.totalCases ?? 0} busy={mining} onPut={putFilters} onChange={(part) => setPartRequest((last) => ({ part, serial: (last?.serial ?? 0) + 1 }))}
+      onCount={(filters, signal) => countFilters(filters, signal).then((counted) => counted?.whole?.cases ?? null)}
+      onUndo={undoTo ? () => { stepFilters.current("undo"); } : undefined} onClear={() => putFilters(carriedWithoutFilters(appliedFilters ?? {}))} /> :
     <LogShownContext.Provider value={{ data, filters: filterWords, allCases: partShown ? source?.totalCases ?? data.trace_count : null }}>
       {shownTab === "log" && (
         <main className="layout-log">

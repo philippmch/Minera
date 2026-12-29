@@ -2357,10 +2357,18 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .filters-summary-what { color: var(--ink-45); }
 .filters-parts { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; padding: 0; list-style: none; }
 .filters-parts li { display: inline-flex; align-items: center; gap: 2px; padding-left: 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper-raised); max-width: 100%; }
-.filters-parts li span { overflow-wrap: anywhere; }
+.filters-parts li span { overflow-wrap: anywhere; padding: 2px 0; }
 .filters-parts button { width: 24px; height: 24px; border: 0; border-radius: 999px; background: none; color: var(--ink-70); font-size: 15px; line-height: 1; cursor: pointer; flex: none; }
 .filters-parts button:hover:not(:disabled) { color: var(--copper-deep); background: var(--line-soft); }
-.filters-steps { display: inline-flex; gap: 6px; }
+/* Round LM-C294: a filter's words lead to its fields in the panel, which are marked for a moment. */
+.filters-parts .filters-part-text { width: auto; height: auto; min-height: 24px; padding: 2px 4px; margin-left: -4px; font: inherit; line-height: 1.4; color: inherit; text-align: left; overflow-wrap: anywhere; flex: 0 1 auto; }
+.filters-parts .filters-part-text:hover:not(:disabled) { background: none; text-decoration: underline; text-underline-offset: 3px; }
+.place-shown { outline: 2px solid var(--copper); outline-offset: 6px; border-radius: 4px; }
+.filters-steps { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.filters-steps:empty { display: none; }
+/* Round LM-C294: on a line of its own, so that the buttons stand together below it however many filters there are. */
+.filters-summary { flex: 1 0 100%; }
+.filters-values { display: flex; flex-direction: column; gap: 16px; }
 .filters-steps .btn-ghost, .filters-summary .btn-ghost { font-size: 11px; padding: 4px 9px; }
 .saved-filters { display: contents; }
 .saved-filters-toggle { font-size: 11px; margin-left: auto; }
@@ -3729,3 +3737,43 @@ a.btn-ghost { text-decoration: none; }
 .case-event-phase .phases-again { opacity: 0.45; }
 .phases-back { margin-left: 10px; }
 @media (max-width: 600px) { .case-phases { padding: 0 0 8px; } .case-events-table td.case-event-phase { grid-column: 2 / -1; } }
+/* Round LM-C294: filters that leave no case: which of them to give up. */
+.no-cases-left { max-width: 820px; }
+.no-cases-left h2 { margin: 0 0 6px; }
+.no-cases-left ul { list-style: none; margin: 12px 0 16px; padding: 0; }
+.no-cases-left li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; padding: 9px 0; border-top: 1px solid var(--line-soft); }
+.no-cases-left .no-cases-filter { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.no-cases-left .no-cases-filter small { display: block; font-size: 13px; color: var(--ink-70); }
+.no-cases-actions { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; }
+/* Round LM-C294: a table wider than its box fades out where it goes on, so that a cut column is seen to be one. */
+@property --goes-on { syntax: "<number>"; inherits: false; initial-value: 1; }
+@keyframes table-goes-on { 0%, 99% { --goes-on: 0; } 100% { --goes-on: 1; } }
+@supports (animation-timeline: scroll(self inline)) {
+  .query-table-wrap, .activity-table-scroll, .model-table-wrap, .efg-scroll { mask-image: linear-gradient(to right, #000 calc(100% - 36px), rgb(0 0 0 / var(--goes-on))); animation: table-goes-on linear both; animation-timeline: scroll(self inline); }
+}
+/* Its buttons take a second line sooner than the table grows past its box. */
+.resource-table .attribute-breakdown-actions { white-space: normal; min-width: 11rem; }
+/* In half a window headings take a second line, and columns stand closer, before one of them is cut off. */
+@media (min-width: 601px) and (max-width: 1000px) {
+  .card-rows > table > thead th { white-space: normal; vertical-align: bottom; }
+  .card-rows > table > thead th, .card-rows > table > tbody > tr > td { padding-right: 10px; }
+  .card-rows > table { width: 100%; }
+  .card-rows:not(.card-pairs) > table > tbody > tr > td:nth-child(n+2):not([colspan], .timing-standing-next) { white-space: nowrap; }
+  .card-rows > table > tbody > tr > td:is(:first-child, .timing-standing-next) { min-width: 7rem; }
+  .resource-table .resource-steps { min-width: 80px; }
+  .timing-waits > tbody > tr > td:nth-child(-n+2):not([colspan]) { min-width: 7rem; }
+}
+@media (max-width: 600px) {
+  .card-rows > table, .card-rows > table > tbody { display: block; width: 100%; min-width: 0; }
+  .card-rows > table > thead { display: none; }
+  .card-rows > table > tbody > tr { display: flex; flex-wrap: wrap; gap: 3px 16px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+  .card-rows > table > tbody > tr > td, .card-rows > table > tbody > tr > td:nth-child(-n+2):not([colspan]) { display: block; min-width: 0; max-width: 100%; padding: 0; border: 0; text-align: left; white-space: normal; font-size: 13px; }
+  .card-rows > table > tbody > tr > td:first-child, .card-rows > table > tbody > tr > td[colspan], .card-rows > table > tbody > tr > td:last-child:not([data-label]) { flex: 1 0 100%; }
+  .card-rows td[data-label]::before { content: attr(data-label) " "; font-family: var(--font-ui); color: var(--ink-70); }
+  .card-rows .bar-col { display: none; }
+  /* Two steps name the row on one line, "Assigned → Attended", and the figures begin below them. */
+  .card-pairs > table > tbody > tr:not(:has(> td[colspan]))::before { content: ""; flex: 0 0 100%; order: 1; height: 0; margin-bottom: -3px; }
+  .card-pairs > table > tbody > tr > td { order: 2; }
+  .card-pairs > table > tbody > tr > td:nth-child(-n+2):not([colspan]) { flex: 0 1 auto; order: 0; margin-right: -10px; font-weight: 600; }
+  .card-pairs > table > tbody > tr > td:nth-child(2):not([colspan])::before { content: "→ "; }
+}

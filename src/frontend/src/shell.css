@@ -336,8 +336,9 @@ input[type="file"]::file-selector-button:hover { background: var(--ink); color: 
 .page-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
 /* The parts of a long view, in sight as it is scrolled. */
 .page-sections { position: sticky; top: 0; z-index: 30; background: var(--paper); border-bottom: 1px solid var(--line); }
+.page-sections { display: flex; align-items: center; gap: 14px; }
 .page-sections[hidden] { display: none; }
-.page-sections > div { --before: 0px; --after: 0px; display: flex; gap: 2px 18px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent); }
+.page-sections > div { flex: 1 1 0; min-width: 0; --before: 0px; --after: 0px; display: flex; gap: 2px 18px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent); }
 .page-sections > div::-webkit-scrollbar { display: none; }
 .page-sections > .more-before { --before: 32px; }
 .page-sections > .more-after { --after: 32px; }
@@ -633,6 +634,10 @@ input[type="file"]::file-selector-button:hover { background: var(--ink); color: 
   .landing-bar .brand-tagline { display: none; }
 }
 
+/* Round LM-C294: that only some of the cases are shown, and the way back, once the filters are out of sight. */
+.page-filtered { flex: none; display: flex; gap: 12px; padding-left: 12px; border-left: 1px solid var(--line); }
+.page-sections .page-filtered button { color: var(--copper-deep); }
+.page-sections .page-filtered button:disabled { opacity: .5; cursor: default; }
 @media print { .page-sections { display: none; } }
 
 @media (prefers-reduced-motion: reduce) {

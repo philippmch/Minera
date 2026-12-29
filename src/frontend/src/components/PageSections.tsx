@@ -15,12 +15,15 @@ export function sectionsOf(page: ParentNode, visible: (heading: HTMLElement) => 
   return all.length <= MOST ? all : read("h2").slice(0, MOST);
 }
 
+/** Round LM-C294: what is shown of a filtered log: "132 of 4,200 cases". */
+export interface FilteredShown { short: string; words: string; busy: boolean; onUndo?: () => void; }
+
 const same = (a: readonly Section[], b: readonly Section[]) => a.length === b.length && a.every((one, at) => one.heading === b[at].heading && one.name === b[at].name);
 
 function scrollToHeading(heading: HTMLElement, row: HTMLElement | null) {
   const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches, above = row ? row.offsetHeight + (parseFloat(getComputedStyle(row).top) || 0) : 0;
   window.scrollTo({ top: window.scrollY + heading.getBoundingClientRect().top - above - 16, behavior: calm ? "auto" : "smooth" });
-  heading.tabIndex = -1;
+  if (heading.tagName !== "BUTTON") heading.tabIndex = -1;
   heading.focus({ preventScroll: true });
 }
 
@@ -49,8 +52,19 @@ export function openAtPart(name: string): void {
  * Round LM-C116: the parts of a long view in a row that stays at the top, each a click away: the cases of a log lay below
  * all that was found about them, and "Where cases wait longest" two screens down with nothing that said it was there.
  */
-export function PageSections() {
+export function PageSections({ filtered }: { filtered?: FilteredShown }) {
   const bar = useRef<HTMLElement>(null), line = useRef<HTMLDivElement>(null), [sections, setSections] = useState<readonly Section[]>([]), [current, setCurrent] = useState(-1);
+  const [away, setAway] = useState(false);
+  // Round LM-C294: further down a page nothing said that it is not the whole log, or let one undo what was just clicked there.
+  useEffect(() => {
+    if (!filtered) { setAway(false); return; }
+    let frame = 0;
+    const read = () => { frame = 0; const bars = bar.current?.closest(".shell-main")?.querySelector(".filters-bar"); setAway(Boolean(bars && bars.getBoundingClientRect().bottom < (bar.current?.getBoundingClientRect().bottom || 0) + 4)); };
+    const soon = () => { frame ||= requestAnimationFrame(read); };
+    read();
+    window.addEventListener("scroll", soon, { passive: true }); window.addEventListener("resize", soon);
+    return () => { cancelAnimationFrame(frame); window.removeEventListener("scroll", soon); window.removeEventListener("resize", soon); };
+  }, [Boolean(filtered)]);
   useEffect(() => {
     const page = bar.current?.closest<HTMLElement>(".shell-main");
     if (!page) return;
@@ -90,7 +104,11 @@ export function PageSections() {
     return () => { row.removeEventListener("scroll", read); window.removeEventListener("resize", read); };
   }, [sections]);
   const go = ({ heading }: Section) => scrollToHeading(heading, bar.current);
-  return <nav ref={bar} className="page-sections" aria-label="On this page" hidden={!sections.length}><div ref={line}>
+  const toFilters = () => { const filters = bar.current?.closest(".shell-main")?.querySelector<HTMLElement>(".filters-toggle"); if (filters) scrollToHeading(filters, bar.current); };
+  return <nav ref={bar} className="page-sections" aria-label="On this page" hidden={!sections.length && !away}><div ref={line}>
     {sections.map((section, at) => <button key={at} type="button" aria-current={at === current ? "location" : undefined} onClick={() => go(section)}>{section.name}</button>)}
-  </div></nav>;
+  </div>{filtered && away && <span className="page-filtered">
+    <button type="button" onClick={toFilters} title={`${filtered.words}. Go to the filters`}>{filtered.short}</button>
+    {filtered.onUndo && <button type="button" disabled={filtered.busy} onClick={filtered.onUndo} title="Undo the last change of the filters (Ctrl+Z)">Undo</button>}
+  </span>}</nav>;
 }
