@@ -33,6 +33,26 @@ struct OcelValueHistoryOptions {
 // with, those objects' attributes) how long each part usually stays; and the differences that are beyond chance.
 [[nodiscard]] std::string ocel_value_reasons_json(const Ocel& log, const OcelValueHistoryOptions& options);
 
+// Round QA: the objects one of these differences speaks of: those that had `value` in the group, as it was when the value
+// began, and gave it up again, or with `next` went on to that value from there.
+struct OcelValueGroup {
+  std::string object_type;
+  std::string attribute;
+  std::string value;
+  std::optional<std::string> next;
+  bool still = false;         // those that still have it when the log ends, for longer than hardly any ever had it
+  std::string by_type;        // the way to part them: an object type and an attribute of it; "" for the objects themselves
+  std::string by_attribute;
+  std::optional<std::string> name;    // the group: its name, or for a number its limits
+  std::optional<double> from, below;
+};
+
+// By row of the log's objects, 1 for those. Throws std::invalid_argument where the log has no such value or group.
+[[nodiscard]] std::vector<char> ocel_objects_of_value_group(const Ocel& log, const OcelValueGroup& group);
+
+// These objects (by row, 1 to keep), all of one type, their events, and the objects of the other types in these events.
+[[nodiscard]] Ocel ocel_log_of_objects(const Ocel& log, const std::string& object_type, const std::vector<char>& kept);
+
 enum class OcelValueMoment { kEver, kFirst, kLast };
 
 struct OcelObjectValueFilter {

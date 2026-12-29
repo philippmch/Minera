@@ -4,6 +4,8 @@
 // - /api/ocel/object-values lists the attributes by type, and answers with one of them over time.
 // - /api/ocel/filter?variant=object_values keeps the objects by a value they have, had or end with.
 //
+// - Round QA: variant=object_value_group keeps those a difference between values speaks of.
+//
 // Usage: minera_server_review_py_tests <minera_server>
 #include <netinet/in.h>
 #include <signal.h>
@@ -59,6 +61,18 @@ const std::string kLog = R"({"objectTypes":[{"name":"parcel","attributes":[{"nam
 {"name":"status","time":"2024-01-02T09:00:00Z","value":"sent"}],"relationships":[]}],
 "events":[{"id":"e1","type":"sort","time":"2024-01-01T10:00:00Z","attributes":[],"relationships":[{"objectId":"p1","qualifier":"o"}]},
 {"id":"e2","type":"send","time":"2024-01-02T10:00:00Z","attributes":[],"relationships":[{"objectId":"p1","qualifier":"o"}]}]})";
+
+// Round QA: two parcels of two depots.
+const std::string kDepots = R"({"objectTypes":[{"name":"parcel","attributes":[{"name":"status","type":"string"},{"name":"depot","type":"string"}]}],
+"eventTypes":[{"name":"sort","attributes":[]},{"name":"send","attributes":[]}],
+"objects":[{"id":"p1","type":"parcel","attributes":[{"name":"status","time":"1970-01-01T00:00:00Z","value":"new"},
+{"name":"depot","time":"1970-01-01T00:00:00Z","value":"Ulm"},{"name":"status","time":"2024-01-02T10:00:00Z","value":"sent"}],"relationships":[]},
+{"id":"p2","type":"parcel","attributes":[{"name":"status","time":"1970-01-01T00:00:00Z","value":"new"},
+{"name":"depot","time":"1970-01-01T00:00:00Z","value":"Kiel"},{"name":"status","time":"2024-01-02T11:00:00Z","value":"sent"}],"relationships":[]}],
+"events":[{"id":"e1","type":"sort","time":"2024-01-01T10:00:00Z","attributes":[],"relationships":[{"objectId":"p1","qualifier":"o"}]},
+{"id":"e2","type":"send","time":"2024-01-02T10:00:00Z","attributes":[],"relationships":[{"objectId":"p1","qualifier":"o"}]},
+{"id":"e3","type":"sort","time":"2024-01-01T11:00:00Z","attributes":[],"relationships":[{"objectId":"p2","qualifier":"o"}]},
+{"id":"e4","type":"send","time":"2024-01-02T11:00:00Z","attributes":[],"relationships":[{"objectId":"p2","qualifier":"o"}]}]})";
 
 struct Server {
   pid_t pid = 0;
@@ -134,6 +148,19 @@ int main(int argc, char** argv) {
     says("a moment it does not know", filter + "&values_json=%5B%22new%22%5D&moment=once", 400, "moment expects");
     says("a limit that is no number", filter + "&at_least=many", 400, "at_least expects a number");
     says("nothing to keep", filter, 400, "needs either values to keep");
+    const auto grouped = [&](const std::string& label, const std::string& fields, int status, const std::string& with, const std::string& without) {
+      const auto result = ask(client, "/api/ocel/filter?variant=object_value_group&object_type=parcel&attribute_key=status" + fields, {{"log", kDepots}});
+      expect(label, result && result->status == status && result->body.find(with) != std::string::npos &&
+                        (without.empty() || result->body.find(without) == std::string::npos), describe(result));
+    };
+    grouped("those of one depot", "&value=new&by_attribute=depot&by_name=Kiel", 200, R"("e3")", R"("e1")");
+    grouped("that went on to a value", "&value=new&by_attribute=depot&by_name=Ulm&next=sent", 200, R"("e2")", R"("e4")");
+    grouped("none that wait still", "&value=new&by_attribute=depot&by_name=Ulm&still=true", 200, R"("ocel:events":{})", R"("e1")");
+    grouped("no such depot", "&value=new&by_attribute=depot&by_name=Bonn", 400, "no such group", "");
+    grouped("no way to part them", "&value=new&by_name=Kiel", 400, "by_type or by_attribute", "");
+    grouped("no group", "&value=new&by_attribute=depot", 400, "either by_name or", "");
+    grouped("a name and a limit", "&value=new&by_attribute=depot&by_name=Kiel&by_from=3", 400, "either by_name or", "");
+    grouped("still and next", "&value=new&by_attribute=depot&by_name=Kiel&next=sent&still=true", 400, "do not go together", "");
   }
   stop(server);
   if (g_failures == 0) std::cout << "server review PY: all checks passed\n";

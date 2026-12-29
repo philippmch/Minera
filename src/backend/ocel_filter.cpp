@@ -6,7 +6,6 @@
 #include "parallel_parts.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <ctime>
@@ -1449,24 +1448,26 @@ Ocel filter_ocel_object_values(const Ocel& log, const OcelObjectValueFilter& fil
     if (last == nullptr) return !ranged && wanted.contains(std::string());
     return filter.moment == OcelValueMoment::kLast && meets(*last);
   };
-  Flags out(log.objects.size());  // of the type, and not to be kept
-  std::atomic<bool> of_type{false};
+  Flags kept(log.objects.size());
   detail::in_parallel_parts(log.objects.size(), 5'000, [&](std::size_t begin, std::size_t end) {
-    for (auto row = begin; row < end; ++row) {
-      if (log.objects[row].type != filter.object_type) continue;
-      of_type.store(true, std::memory_order_relaxed);
-      out[row] = matches(row) != filter.positive;
-    }
+    for (auto row = begin; row < end; ++row)
+      if (log.objects[row].type == filter.object_type) kept[row] = matches(row) == filter.positive;
   });
-  if (!of_type) throw std::invalid_argument("The log has no objects of type " + filter.object_type + ".");
+  return ocel_log_of_objects(log, filter.object_type, kept);
+}
+
+Ocel ocel_log_of_objects(const Ocel& log, const std::string& object_type, const std::vector<char>& kept) {
+  if (kept.size() != log.objects.size()) throw std::invalid_argument("One flag is needed for each object of the log.");
+  if (std::none_of(log.objects.begin(), log.objects.end(), [&](const auto& object) { return object.type == object_type; }))
+    throw std::invalid_argument("The log has no objects of type " + object_type + ".");
   const auto numbered = ocel_ids::relations_of(log);
   const auto& ids = *numbered;
   Flags events(ids.events.size()), relations(log.relations.size());
   const auto place_of = [&](std::size_t i) { return ids.object_row[ids.object_of[i]]; };
   for (std::size_t i = 0; i < relations.size(); ++i)
-    if (ids.listed(i) && log.objects[place_of(i)].type == filter.object_type && !out[place_of(i)]) events[ids.event_of[i]] = 1;
+    if (ids.listed(i) && kept[place_of(i)] && log.objects[place_of(i)].type == object_type) events[ids.event_of[i]] = 1;
   for (std::size_t i = 0; i < relations.size(); ++i)
-    relations[i] = ids.listed(i) && events[ids.event_of[i]] && !out[place_of(i)];
+    relations[i] = ids.listed(i) && events[ids.event_of[i]] && (kept[place_of(i)] || log.objects[place_of(i)].type != object_type);
   return propagate_relation_filter(log, std::move(relations), ids);
 }
 

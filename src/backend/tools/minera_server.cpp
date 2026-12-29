@@ -8701,6 +8701,17 @@ std::shared_ptr<const minera::Ocel> with_ocel_relation_qualifier(std::shared_ptr
   return restored;
 }
 
+std::optional<double> ocel_filter_limit(const httplib::Request& request, const char* key) {
+  if (!request.has_param(key)) return std::nullopt;
+  const auto text = request.get_param_value(key);
+  char* end = nullptr;
+  const auto number = std::strtod(text.c_str(), &end);
+  if (text.empty() || std::isspace(static_cast<unsigned char>(text.front())) || end != text.c_str() + text.size() ||
+      !std::isfinite(number))
+    throw std::invalid_argument(std::string(key) + " expects a number");
+  return number;
+}
+
 // Round PY: the objects of a type by a value they have, had or end with, as the app shows it.
 minera::OcelObjectValueFilter ocel_object_value_filter(const httplib::Request& request, const std::string& object_type,
                                                        bool positive) {
@@ -8712,18 +8723,8 @@ minera::OcelObjectValueFilter ocel_object_value_filter(const httplib::Request& r
     throw std::invalid_argument("object_values requires object_type and attribute_key");
   if (request.has_param("values_json"))
     filter.values = minera::parse_literal_string_vector_json(request.get_param_value("values_json"));
-  const auto limit = [&](const char* key) -> std::optional<double> {
-    if (!request.has_param(key)) return std::nullopt;
-    const auto text = request.get_param_value(key);
-    char* end = nullptr;
-    const auto number = std::strtod(text.c_str(), &end);
-    if (text.empty() || std::isspace(static_cast<unsigned char>(text.front())) || end != text.c_str() + text.size() ||
-        !std::isfinite(number))
-      throw std::invalid_argument(std::string(key) + " expects a number");
-    return number;
-  };
-  filter.at_least = limit("at_least");
-  filter.at_most = limit("at_most");
+  filter.at_least = ocel_filter_limit(request, "at_least");
+  filter.at_most = ocel_filter_limit(request, "at_most");
   const auto moment = request.has_param("moment") ? request.get_param_value("moment") : std::string("last");
   if (moment != "ever" && moment != "first" && moment != "last")
     throw std::invalid_argument("moment expects ever, first, or last");
@@ -8731,6 +8732,26 @@ minera::OcelObjectValueFilter ocel_object_value_filter(const httplib::Request& r
                   : moment == "first" ? minera::OcelValueMoment::kFirst
                                       : minera::OcelValueMoment::kLast;
   return filter;
+}
+
+// Round QA: the objects a difference between values speaks of ("What makes a difference" in the app), as a log.
+minera::Ocel ocel_log_of_value_group(const minera::Ocel& log, const httplib::Request& request) {
+  minera::OcelValueGroup group;
+  const auto text = [&](const char* key) { return request.get_param_value(key); };
+  group.object_type = text("object_type"), group.attribute = text("attribute_key"), group.value = text("value");
+  group.by_type = text("by_type"), group.by_attribute = text("by_attribute");
+  if (group.object_type.empty() || group.attribute.empty() || !request.has_param("value"))
+    throw std::invalid_argument("object_value_group requires object_type, attribute_key and value");
+  if (group.by_type.empty() && group.by_attribute.empty())
+    throw std::invalid_argument("object_value_group requires by_type or by_attribute");
+  if (request.has_param("next")) group.next = text("next");
+  if (request.has_param("by_name")) group.name = text("by_name");
+  group.from = ocel_filter_limit(request, "by_from"), group.below = ocel_filter_limit(request, "by_below");
+  if (group.name.has_value() == (group.from || group.below))
+    throw std::invalid_argument("object_value_group requires either by_name or by_from and by_below");
+  group.still = ocel_query_bool(request, "still", false);
+  if (group.still && group.next) throw std::invalid_argument("still and next do not go together");
+  return minera::ocel_log_of_objects(log, group.object_type, minera::ocel_objects_of_value_group(log, group));
 }
 
 // Round PY: without a type, the object types with their attributes; with a type and an attribute, how many objects have
@@ -8772,7 +8793,8 @@ void handle_ocel_filter(const httplib::Request& request,
         "allowed", "include_open_source", "attribute_values_json", "column_kind",
         "timestamp_key", "from_json", "to_json", "minimum_counts_json",
         "allowed_json", "activity_key", "object_type_key", "temporary_column", "temporary_separator",
-        "values_json", "at_least", "at_most", "moment", "preview_rows", "output", "open_output"};
+        "values_json", "at_least", "at_most", "moment", "value", "next", "still", "by_type", "by_attribute", "by_name", "by_from", "by_below",
+        "preview_rows", "output", "open_output"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key)) {
@@ -8823,6 +8845,9 @@ void handle_ocel_filter(const httplib::Request& request,
     } else if (variant == "object_values") {
       filtered = minera::filter_ocel_object_values(source, ocel_object_value_filter(request, object_type, positive));
       canonical = "OBJECT_VALUES";
+    } else if (variant == "object_value_group") {
+      filtered = ocel_log_of_value_group(source, request);
+      canonical = "OBJECT_VALUE_GROUP";
     } else if (variant == "object_types") {
       filtered = minera::filter_ocel_object_types(
           source, ocel_query_list(request, "types"), positive, level);

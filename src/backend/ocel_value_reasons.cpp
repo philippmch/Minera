@@ -29,6 +29,9 @@ using namespace ocel_spans;
 constexpr std::size_t kMostGroups = 1000, kMostDimensions = 40, kLeastSpans = 20, kLeastTimes = 15;
 constexpr double kSure = 4.5;  // standard deviations: thousands of groups are looked at
 constexpr std::size_t kBands = 10;
+// Longer than this share of the times a value ever lasted is long. Of a workshop that opened last month the slowest are all
+// still there: no more than two in a hundred of them may be told of as if they never went on.
+constexpr double kLong = 0.98;
 
 // One way to part the objects: by an attribute, by the depot they are at, by an attribute of their customer.
 struct Dimension {
@@ -197,8 +200,13 @@ Surroundings surroundings_of(const Ocel& log, const std::string& own_type, const
   return found;
 }
 
-std::vector<Dimension> dimensions_of(const Ocel& log, const OcelValueHistoryOptions& options, const Told& told, const Surroundings& around) {
+// `only`: the one way to part them that is asked for.
+std::vector<Dimension> dimensions_of(const Ocel& log, const OcelValueHistoryOptions& options, const Told& told, const Surroundings& around,
+                                     const OcelValueGroup* only = nullptr) {
   std::vector<Dimension> found;
+  const auto asked = [&](std::string_view type, std::string_view attribute) {
+    return only == nullptr || (only->by_type == type && only->by_attribute == attribute);
+  };
   const auto& spans = told.spans;
   const auto own = rows_of_type(log, options.object_type);
   const ocel_values::Changes changes(log);
@@ -213,7 +221,7 @@ std::vector<Dimension> dimensions_of(const Ocel& log, const OcelValueHistoryOpti
       names.push_back(field);
   std::vector<const OcelValue*> values(spans.size());
   for (const auto& name : names) {
-    if (name == options.attribute || found.size() == kMostDimensions) continue;
+    if (name == options.attribute || found.size() == kMostDimensions || !asked({}, name)) continue;
     const auto field = static_cast<std::uint32_t>(std::find(changes.fields().begin(), changes.fields().end(), name) - changes.fields().begin());
     const ocel_values::Step *step = nullptr, *end = nullptr;
     for (std::size_t i = 0; i < spans.size(); ++i) {
@@ -255,21 +263,21 @@ std::vector<Dimension> dimensions_of(const Ocel& log, const OcelValueHistoryOpti
   };
   for (std::uint32_t type = 0; type < types; ++type) {
     const auto& rows = around.rows[type];
-    if (rows.size() < 2 || rows.size() > kMostGroups || found.size() >= kMostDimensions) continue;
+    if (rows.size() < 2 || rows.size() > kMostGroups || found.size() >= kMostDimensions || !asked(around.types[type], {})) continue;
     std::vector<std::string> group_names;
     for (std::uint32_t i = 0; i < rows.size(); ++i) group_of[rows[i]] = i, group_names.push_back(log.objects[rows[i]].id);
     add(type, {}, std::move(group_names), {});
   }
   for (std::uint32_t type = 0; type < types; ++type) {
     const auto& rows = around.rows[type];
-    if (rows.size() < 2) continue;
+    if (rows.size() < 2 || (only != nullptr && (only->by_type != around.types[type] || only->by_attribute.empty()))) continue;
     // What changes is another thing by the time of each event: a mileage, a stock.
     std::vector<char> changed(changes.fields().size());
     for (const auto row : rows)
       for (auto [step, end] = changes.of(row); step != end; ++step) changed[step->field] = 1;
     for (const auto& name : attributes_of(log, rows)) {
       const auto field = std::find(changes.fields().begin(), changes.fields().end(), name);
-      if (found.size() >= kMostDimensions || (field != changes.fields().end() && changed[static_cast<std::size_t>(field - changes.fields().begin())])) continue;
+      if (found.size() >= kMostDimensions || !asked(around.types[type], name) || (field != changes.fields().end() && changed[static_cast<std::size_t>(field - changes.fields().begin())])) continue;
       std::vector<const OcelValue*> given;
       for (const auto row : rows) given.push_back(first_value(log.objects[row], name));
       auto groups = grouped(given);
@@ -315,6 +323,7 @@ struct Finding {
   std::size_t count = 0, others = 0;
   double typical = 0, others_typical = 0;  // seconds, or shares
   double weight = 0;
+  double still = 0;  // seconds: told is how many still have the value after longer than that
 };
 
 bool belongs(const Dimension& dimension, std::uint32_t group, std::size_t span) {
@@ -402,12 +411,13 @@ double middle(std::vector<double>& values) {
 double seconds(const Span& span) { return static_cast<double>(span.to - span.from) / static_cast<double>(kSecond); }
 
 // `rows`: the spans of one value that gave way to another, by their beginning.
+// `settled`: those that began early enough to have lasted `still` seconds by the end of the log, with the ones that go on.
 void findings_of(const std::vector<Dimension>& dimensions, const std::vector<Span>& spans, const std::vector<std::uint32_t>& rows,
-                 std::uint32_t value, std::vector<Finding>& found) {
+                 const std::vector<std::uint32_t>& settled, double still, std::uint32_t value, std::vector<Finding>& found) {
   if (rows.size() < 2 * kLeastSpans) return;
   std::vector<double> outcome, in, out;
   // A second cause is looked for among the spans the first one does not explain.
-  const auto tell = [&](std::uint32_t next, const auto& outcomes, const auto& compare) {
+  const auto tell = [&](const std::vector<std::uint32_t>& rows, std::uint32_t next, const auto& outcomes, const auto& compare) {
     auto left = rows;
     for (int turn = 0; turn < 3; ++turn) {
       if (left.size() < 2 * kLeastSpans) return;
@@ -429,7 +439,7 @@ void findings_of(const std::vector<Dimension>& dimensions, const std::vector<Spa
       if (!told) return;
     }
   };
-  tell(kNoValue, [&](const std::vector<std::uint32_t>& of) {
+  tell(rows, kNoValue, [&](const std::vector<std::uint32_t>& of) {
     std::vector<std::uint32_t> order(of.size());
     std::iota(order.begin(), order.end(), 0u);
     const auto lasts = [&](std::uint32_t i) { return spans[of[i]].to - spans[of[i]].from; };
@@ -450,6 +460,26 @@ void findings_of(const std::vector<Dimension>& dimensions, const std::vector<Spa
     const auto [less, more] = std::minmax(finding.typical, finding.others_typical);
     return more >= 1.5 * less && more > 0;
   });
+  // How many of each side `hits`, as shares; told where it is clearly more of the group.
+  const auto share_of = [](const std::vector<std::uint32_t>& of, const Dimension& dimension, Finding& finding, const auto& hits) {
+    std::array<double, 2> all{}, hit{};
+    for (const auto span : of) {
+      const auto side = belongs(dimension, finding.group, span) ? 0u : 1u;
+      ++all[side], hit[side] += hits(span);
+    }
+    finding.count = static_cast<std::size_t>(all[0]), finding.others = static_cast<std::size_t>(all[1]);
+    finding.typical = hit[0] / std::max(1.0, all[0]), finding.others_typical = hit[1] / std::max(1.0, all[1]);
+    finding.weight = all[0] * (finding.typical - finding.others_typical);
+    return finding.typical >= 0.05 && finding.typical >= 1.5 * finding.others_typical && finding.typical - finding.others_typical >= 0.04;
+  };
+  // What never came: those are in none of the times above.
+  if (static_cast<std::size_t>(std::count_if(settled.begin(), settled.end(), [&](auto span) { return spans[span].last; })) >= kLeastSpans / 2)
+    tell(settled, kNoValue, [&](const std::vector<std::uint32_t>& of) {
+      for (const auto span : of) outcome.push_back(spans[span].last);
+    }, [&](const std::vector<std::uint32_t>& of, const Dimension& dimension, Finding& finding) {
+      finding.still = still;
+      return share_of(of, dimension, finding, [&](std::uint32_t span) { return spans[span].last; });
+    });
   // What comes then: all but the usual value, whose share the others make up.
   std::map<std::uint32_t, std::size_t> comes;
   for (const auto span : rows) ++comes[spans[span + 1].value];
@@ -459,18 +489,10 @@ void findings_of(const std::vector<Dimension>& dimensions, const std::vector<Spa
   for (std::size_t i = 1; i < std::min<std::size_t>(6, next.size()); ++i) {
     const auto to = next[i].second;
     if (to == kNoValue || next[i].first < kLeastSpans) continue;
-    tell(to, [&](const std::vector<std::uint32_t>& of) {
+    tell(rows, to, [&](const std::vector<std::uint32_t>& of) {
       for (const auto span : of) outcome.push_back(spans[span + 1].value == to);
     }, [&](const std::vector<std::uint32_t>& of, const Dimension& dimension, Finding& finding) {
-      std::array<double, 2> all{}, hit{};
-      for (const auto span : of) {
-        const auto side = belongs(dimension, finding.group, span) ? 0u : 1u;
-        ++all[side], hit[side] += spans[span + 1].value == to;
-      }
-      finding.count = static_cast<std::size_t>(all[0]), finding.others = static_cast<std::size_t>(all[1]);
-      finding.typical = hit[0] / std::max(1.0, all[0]), finding.others_typical = hit[1] / std::max(1.0, all[1]);
-      finding.weight = all[0] * (finding.typical - finding.others_typical);
-      return finding.typical >= 0.05 && finding.typical >= 1.5 * finding.others_typical && finding.typical - finding.others_typical >= 0.04;
+      return share_of(of, dimension, finding, [&](std::uint32_t span) { return spans[span + 1].value == to; });
     });
   }
 }
@@ -486,7 +508,69 @@ void write_number(std::ostringstream& out, double value) {
   else out << "null";
 }
 
+// How long a value lasts at most but for the longest two in a hundred, in seconds; nothing where it hardly ever ended.
+std::optional<double> long_stay(const std::vector<Span>& spans, const std::vector<std::uint32_t>& rows) {
+  if (rows.size() < kLeastSpans) return std::nullopt;
+  std::vector<double> times;
+  for (const auto span : rows) times.push_back(seconds(spans[span]));
+  const auto at = times.begin() + static_cast<std::ptrdiff_t>(kLong * static_cast<double>(times.size()));
+  std::nth_element(times.begin(), at, times.end());
+  return *at;
+}
+
+// Whether a span had the time to last that long before the log ended, and either gave way or goes on.
+bool settled(const Span& span, const Told& told, double still) {
+  return static_cast<double>(told.end - span.from) / static_cast<double>(kSecond) > still && (!span.last || span.to == kNever);
+}
+
 }  // namespace
+
+std::vector<char> ocel_objects_of_value_group(const Ocel& log, const OcelValueGroup& group) {
+  OcelValueHistoryOptions options;
+  options.object_type = group.object_type, options.attribute = group.attribute;
+  const auto told = told_of(log, group.object_type, group.attribute);
+  const auto& spans = told.spans;
+  const auto around = group.by_type.empty() ? Surroundings{} : surroundings_of(log, group.object_type, told);
+  const auto dimensions = dimensions_of(log, options, told, around, &group);
+  if (dimensions.empty())
+    throw std::invalid_argument("The " + group.object_type + " objects cannot be parted by " + (group.by_type.empty() ? "" : group.by_type + " ") + group.by_attribute + ".");
+  const auto& dimension = dimensions.front();
+  const auto named = [&](const std::string& name) {
+    for (std::uint32_t i = 0; i < told.names.size(); ++i)
+      if (told.names.name(i) == name) return i;
+    throw std::invalid_argument("No " + group.object_type + " has the " + group.attribute + " " + name + ".");
+  };
+  const auto value = named(group.value), next = group.next ? named(*group.next) : kNoValue;
+  // The groups asked for: one by its name, or the bands of a number between the limits, which were rounded as they were written.
+  std::vector<char> asked(dimension.groups());
+  const auto close = [](double a, double b) { return std::abs(a - b) <= 0.00051 + 1e-9 * std::abs(b); };
+  for (std::uint32_t i = 0; i < asked.size(); ++i) {
+    if (!dimension.names.empty()) {
+      asked[i] = group.name && dimension.names[i] == *group.name;
+      continue;
+    }
+    const auto from = i == 0 ? -std::numeric_limits<double>::infinity() : dimension.cuts[i - 1];
+    asked[i] = !group.name && (!group.from || from > *group.from || close(from, *group.from)) &&
+               (!group.below || (from < *group.below && !close(from, *group.below)));
+  }
+  const auto known = [&](const std::optional<double>& limit) {
+    return !limit || std::any_of(dimension.cuts.begin(), dimension.cuts.end(), [&](double cut) { return close(cut, *limit); });
+  };
+  if (std::find(asked.begin(), asked.end(), 1) == asked.end() || !known(group.from) || !known(group.below))
+    throw std::invalid_argument("The log has no such group.");
+  std::vector<std::uint32_t> rows;
+  for (std::uint32_t i = 0; i < spans.size(); ++i)
+    if (spans[i].value == value && !spans[i].last) rows.push_back(i);
+  const auto still = group.still ? long_stay(spans, rows) : std::nullopt;
+  std::vector<char> kept(log.objects.size());
+  for (std::uint32_t i = 0; i < spans.size(); ++i) {
+    const auto& span = spans[i];
+    if (span.value != value) continue;
+    if (group.still ? !still || !span.last || !settled(span, told, *still) : span.last || (group.next && spans[i + 1].value != next)) continue;
+    dimension.each(i, [&](std::uint32_t of) { if (asked[of]) kept[span.row] = 1; });
+  }
+  return kept;
+}
 
 std::string ocel_value_reasons_json(const Ocel& log, const OcelValueHistoryOptions& options) {
   const auto told = told_of(log, options.object_type, options.attribute);
@@ -512,18 +596,30 @@ std::string ocel_value_reasons_json(const Ocel& log, const OcelValueHistoryOptio
     if (spans[i].value != kNoValue && series[spans[i].value] != kNoValue && !spans[i].last) rows[series[spans[i].value]].push_back(i);
   std::vector<std::vector<Finding>> parts(shown);
   detail::in_parallel_tasks(shown, spans.size(), 20'000, [&](std::size_t value) {
-    std::stable_sort(rows[value].begin(), rows[value].end(), [&](auto a, auto b) { return spans[a].from < spans[b].from; });
-    findings_of(dimensions, spans, rows[value], static_cast<std::uint32_t>(value), parts[value]);
+    const auto by_beginning = [&](auto a, auto b) { return spans[a].from < spans[b].from; };
+    std::stable_sort(rows[value].begin(), rows[value].end(), by_beginning);
+    std::vector<std::uint32_t> all;
+    const auto still = long_stay(spans, rows[value]);
+    if (still) {
+      for (std::uint32_t i = 0; i < spans.size(); ++i)
+        if (spans[i].value == by_use[value] && settled(spans[i], told, *still)) all.push_back(i);
+      std::stable_sort(all.begin(), all.end(), by_beginning);
+    }
+    findings_of(dimensions, spans, rows[value], all, still.value_or(0), static_cast<std::uint32_t>(value), parts[value]);
   });
-  std::vector<Finding> stays, turns;
+  std::vector<Finding> stays, turns, never;
   for (const auto& part : parts)
-    for (const auto& finding : part) (finding.next == kNoValue ? stays : turns).push_back(finding);
+    for (const auto& finding : part) (finding.still > 0 ? never : finding.next == kNoValue ? stays : turns).push_back(finding);
   const auto heavier = [](const Finding& a, const Finding& b) { return a.weight > b.weight; };
   std::stable_sort(stays.begin(), stays.end(), heavier);
   std::stable_sort(turns.begin(), turns.end(), heavier);
   stays.resize(std::min<std::size_t>(stays.size(), 6));
   turns.resize(std::min<std::size_t>(turns.size(), 4));
   stays.insert(stays.end(), turns.begin(), turns.end());
+  // What waits until today comes first: something can still be done about it.
+  std::stable_sort(never.begin(), never.end(), heavier);
+  never.resize(std::min<std::size_t>(never.size(), 3));
+  stays.insert(stays.begin(), never.begin(), never.end());
 
   out << ",\"values\":[";
   for (std::uint32_t value = 0; value < shown; ++value) {
@@ -670,6 +766,10 @@ std::string ocel_value_reasons_json(const Ocel& log, const OcelValueHistoryOptio
     if (finding.next != kNoValue) {
       out << ",\"next\":";
       write_text(out, told.names.name(finding.next));
+    }
+    if (finding.still > 0) {
+      out << ",\"still_s\":";
+      write_number(out, finding.still);
     }
     out << ",\"dimension\":" << finding.dimension;
     if (dimension.names.empty()) {

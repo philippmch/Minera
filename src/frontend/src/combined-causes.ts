@@ -111,6 +111,8 @@ const BY_WHOM = 0.95;
 const BY_NUMBER = 0.95;
 /** Round LM-C183: of how many cases a column must say whether another has a value. */
 const FOLLOWS = 0.98;
+/** Round QA: the part of the errors asked for that must be left once few cases are taken for few (`surelyLonger`). */
+const SURE_OF_FEW = 0.9;
 const longerOf = ({ from, to }: Way) => to === null ? LONGER_CASE : from === null ? LONGER_STEP : LONGER;
 /** Round LM-C177: columns with cases that lack a value looked at together with the others. */
 const MOST_GAPS = 4;
@@ -955,6 +957,22 @@ export function countedThrough(labels: readonly string[]): { order: number[]; co
   return { order: labels.map((_, at) => at).sort((a, b) => number[a] === number[b] ? a - b : number[a] - number[b]), counted };
 }
 
+/**
+ * Round QA: by how many standard errors these cases wait longer than the others. Of 60 made-up logs in which nothing goes with anything four said that the 30 to 40 cases of one shop on one
+ * weekday do: so few that happen to lie close together look surer than they are. They are taken to lie as far apart as the others do, and to be as few as they are (from Student's t to the normal).
+ */
+function surelyLonger(those: ArrayLike<number>, others: ArrayLike<number>, scale: (wait: number) => number): number {
+  const figures = (waits: ArrayLike<number>) => {
+    let sum = 0, squares = 0;
+    for (let at = 0; at < waits.length; at++) { const own = scale(waits[at]); sum += own; squares += own * own; }
+    const mean = sum / waits.length;
+    return { mean, spread: Math.max(0, squares / waits.length - mean * mean) };
+  };
+  const mine = figures(those), theirs = figures(others), free = Math.min(those.length, others.length) - 1;
+  const t = (mine.mean - theirs.mean) / Math.sqrt(Math.max(1e-9, Math.max(mine.spread, theirs.spread) * (1 / those.length + 1 / others.length)));
+  return Math.sign(t) * Math.sqrt(free * Math.log1p(t * t / free)) * (1 - 2 / (8 * free + 3));
+}
+
 /** The two things that together, and neither of them alone, go with a step or a long wait. */
 function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["table"], clock?: LogClock): Slices<CombinedCause[]> {
   const { size, steps, again, start, did, last, over, ways, periods } = read, every = Math.max(1, Math.ceil(size / SEARCHED));
@@ -1184,7 +1202,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
         // Only the cases of that kind are held against each other, everywhere below.
         const beside = kind + 1, { from, to, waits } = ways[way!], all = side, own = Int8Array.from(all, (place) => place === 0 ? 0 : place === beside ? 1 : -1), part = (which: (index: number) => boolean) => sortedBy(placesOf(way!), waits, which);
         const both = part((index) => own[index] === 0), rest = part((index) => own[index] === 1), usual = middle(rest), asked = own.map((place, index) => place < 0 || Number.isNaN(waits[index]) ? -1 : Number(place === 0));
-        if (both.length < FEWEST || !compareMedians(merged(both, rest), both, read.least) || !far(middle(both), usual, WITHIN_KIND, read.least)) continue;
+        if (both.length < FEWEST || surelyLonger(both, rest, logOf) < SURE_OF_FEW * errors || !compareMedians(merged(both, rest), both, read.least) || !far(middle(both), usual, WITHIN_KIND, read.least)) continue;
         const worst = worstWeeks(read, own, (index) => waits[index] > WITHIN_KIND * usual, (index) => !Number.isNaN(waits[index]), 0.25), calm = part((index) => own[index] === 0 && !worst.has(read.weeks[index]));
         if (calm.length < FEWEST / 2 || !far(middle(calm), usual, WITHIN_KIND, read.least)) continue;
         if (told.length) { const left = part((index) => own[index] === 0 && !out[index]); if (left.length < FEWEST || !far(middle(left), usual, WITHIN_KIND, read.least)) continue; }
@@ -1201,6 +1219,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       const { from, to, waits } = ways[way!], longer = longerOf(ways[way!]), part = (which: (index: number) => boolean) => sortedBy(placesOf(way!), waits, which), both = part((index) => side[index] === 0), alone = [1, 2].map((place) => part((index) => side[index] === place));
       const apart = alone.map((rest) => compareMedians(merged(both, rest), both, read.least) && { cases: rest.length, median: middle(rest) });
       if (!apart[0] || !apart[1] || apart.some((rest) => !far(middle(both), rest!.median, longer, read.least) || middle(both) < rest!.median)) continue;
+      if (alone.some((rest) => surelyLonger(both, rest, logOf) < SURE_OF_FEW * errors)) continue;
       const level = Math.max(...apart.map((rest) => rest!.median)), worst = worstWeeks(read, side, (index) => waits[index] > longer * level, (index) => !Number.isNaN(waits[index]), 0.25), rest = part((index) => side[index] === 0 && !worst.has(read.weeks[index]));
       if (rest.length < FEWEST / 2 || !far(middle(rest), level, longer, read.least) || middle(rest) < level) continue;
       if (told.length) { const left = part((index) => side[index] === 0 && !out[index]); if (left.length < FEWEST || !alone.every((rest) => far(middle(left), middle(rest), longer, read.least))) continue; }

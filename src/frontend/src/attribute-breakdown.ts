@@ -3064,9 +3064,9 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     && namesBoth(other, item));
   const perCase = new Set(breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list).map((entry) => `${entry.level}:${entry.key}`));
   const kept = found.filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(sameCases(item))) && !complement(item));
-  const told = withoutEchoes(leastGap(traces), sameCasesOnce(kept), (item) => `${item.level}:${item.key}\u0000${item.step ?? ""}`, parts, (item) => bases.get(item) ?? all,
+  const told = (yield* withoutNarrower(traces, withoutEchoes(leastGap(traces), sameCasesOnce(kept), (item) => `${item.level}:${item.key}\u0000${item.step ?? ""}`, parts, (item) => bases.get(item) ?? all,
     // A column read on one step (its first value there) or one value per case: no case has two of its values.
-    (item) => item.step !== null || perCase.has(`${item.level}:${item.key}`)).filter(numberEnds(kept)).sort(byGap).slice(0, STANDING_MOST);
+    (item) => item.step !== null || perCase.has(`${item.level}:${item.key}`)).filter(numberEnds(kept)), breakdowns, (item) => item.step === null ? "" : null, parts, (item) => bases.get(item) ?? all)).sort(byGap).slice(0, STANDING_MOST);
   // A value read on a step is beside those of the whole case: both are about how long the case took.
   const own = yield* withoutStandIns(traces, told.filter((item) => item.step === null), breakdowns, () => ({ id: "", onStep: false }), () => timedCases(durationsOf));
   // Round LM-C169: and those on one side of a number that parts the cases by how long they take.
@@ -3918,6 +3918,74 @@ function* withoutStandIns<T extends { key: string; level: "case" | "event"; step
   return found.filter((item) => !out.has(item));
 }
 
+/** Round QA: a value holds (nearly) all the cases of another one, and so many times as many. */
+const HOLDS_ALL = 0.95, WIDER = 2;
+/**
+ * Round QA: columns lie within each other: a supplier is in one group, a shop in one region. "Vendor “Vendor 0765”: typically 32.8 days, the other cases 19.2" and three more vendors
+ * stood above the "Vendor Group “Logistics”" they all are of, 27 days, though each was only the luckiest of its 370; and "country “Poland”" stood beside the one region of it that waits
+ * long. Of two values that go the same way, one within the other, the narrow one is told where its cases still lie apart from the rest of the wide one, and the wide one where it does
+ * without those. `place`: what the times are of; `parts`: each finding's times in order.
+ */
+function* withoutNarrower<T extends Compared & { cases: number }>(traces: readonly Trace[], found: readonly T[], breakdowns: readonly AttributeBreakdown[], place: (item: T) => string | null, parts: ReadonlyMap<T, Float64Array>, allOf: (item: T) => Float64Array): Slices<T[]> {
+  interface Known { item: T; entry: AttributeBreakdown; rows: ReturnType<typeof rowsOfCases>; row: number; part: Float64Array }
+  const together = new Map<string, Known[]>(), out = new Set<T>(), least = leastGap(traces);
+  for (const item of found) {
+    const at = place(item), row = item.row, part = parts.get(item);
+    if (at === null || !part || !row || row.item || row.period || row.picked) continue;
+    const entry = breakdowns.find((other) => other.key === item.key && other.level === item.level), own = entry ? entry.values.indexOf(row) : -1;
+    if (!entry || own < 0 || entry.list || entry.level === "event" && !entry.perCase) continue;
+    const id = `${at}\u0000${item.median > item.othersMedian}`, list = together.get(id), known = { item, entry, rows: rowsOfCases(traces, entry), row: own, part };
+    if (list) list.push(known); else together.set(id, [known]);
+  }
+  // Where the first cases of each value stand, by column: enough to see which value of another column could hold them.
+  const lying = new Map<AttributeBreakdown, Int32Array[]>();
+  const casesOf = ({ entry, rows }: Known): Int32Array[] => {
+    let lists = lying.get(entry);
+    if (!lists) {
+      const filled = new Int32Array(entry.values.length), size = Int32Array.from(entry.values, ({ cases }) => cases);
+      lying.set(entry, lists = Array.from(size, (cases) => new Int32Array(cases)));
+      for (let index = 0; index < rows.length; index++) { const row = rows[index]; if (row >= 0 && filled[row] < size[row]) lists[row][filled[row]++] = index; }
+      lists = lists.map((list, row) => list.subarray(0, filled[row]));
+      lying.set(entry, lists);
+    }
+    return lists;
+  };
+  const within = (narrow: Known, wide: Known): boolean => {
+    if (narrow.entry === wide.entry || wide.item.cases < WIDER * narrow.item.cases) return false;
+    const cases = casesOf(narrow)[narrow.row];
+    let held = 0, missed = 0;
+    for (const index of cases) if (wide.rows[index] === wide.row) held++; else if (++missed > (1 - HOLDS_ALL) * cases.length) return false;
+    return held > 0;
+  };
+  const longer = ({ item }: Known) => item.median > item.othersMedian;
+  for (const items of together.values()) {
+    if (items.length < 2) continue;
+    // The widest first: a shop is held against its region, unless that is told only of its country.
+    const wideFirst = [...items].sort((a, b) => b.item.cases - a.item.cases);
+    for (const wide of wideFirst) {
+      if (out.has(wide.item)) continue;
+      yield;
+      const inside = wideFirst.filter((other) => !out.has(other.item) && within(other, wide));
+      if (!inside.length) continue;
+      const stays = inside.filter((narrow) => {
+        const values = Math.max(1, Math.round(narrow.entry.distinct * wide.item.cases / traces.length));
+        const compared = apartInOrder(wide.part, narrow.part, values) ? compareMedians(wide.part, narrow.part, least) : null;
+        return compared !== null && compared.median > compared.othersMedian === longer(wide);
+      });
+      for (const narrow of inside) if (!stays.includes(narrow)) out.add(narrow.item);
+      if (!stays.length) continue;
+      // Of values within each other (a city, its shop) the times are taken out once.
+      const apiece = stays.filter((narrow) => !stays.some((other) => other !== narrow && within(narrow, other))), taken = ascending(apiece.flatMap(({ part }) => Array.from(part)));
+      const all = allOf(wide.item);
+      if (!allWithin(wide.part, taken) || !allWithin(all, taken)) continue;
+      const rest = without(wide.part, taken), others = without(all, taken);
+      const left = rest.length >= DURATION_CASES && apartInOrder(others, rest) ? compareMedians(others, rest, least) : null;
+      if (!left || left.median > left.othersMedian !== longer(wide)) out.add(wide.item);
+    }
+  }
+  return out.size ? found.filter((item) => !out.has(item)) : [...found];
+}
+
 /**
  * Round LM-C20: whether a value's waits sit on another side of the typical
  * wait than the others' (Mood's median test: the shares of each above the
@@ -4207,8 +4275,8 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const allOfItem = (item: WaitStandOut) => item.onStep ? allOnStep(item.key, item.step, item.direction) : amongValued.get(valuedId(item, item.step, item.neighbour)) ?? wayOf(item)?.all ?? allOf(item.direction === "before" ? allBefore : allAfter, item.step);
   const at = ({ step, direction, neighbour }: WaitStandOut) => `${step}:${direction}${neighbour === null ? "" : `:${neighbour}`}`;
   // Each case has one value of a column there (its value, or the step's value the first time): none share.
-  const told = withoutEchoes(least, sameCasesOnce(withoutPrices(traces, found.filter((item) => !complement(item)), perCase, at), at), (item) => `${item.level}:${item.key}\u0000${at(item)}${item.row.item ? `\u0000${item.value}` : ""}`, parts,
-    allOfItem, () => true)
+  const told = (yield* withoutNarrower(traces, withoutEchoes(least, sameCasesOnce(withoutPrices(traces, found.filter((item) => !complement(item)), perCase, at), at), (item) => `${item.level}:${item.key}\u0000${at(item)}${item.row.item ? `\u0000${item.value}` : ""}`, parts,
+    allOfItem, () => true), perCase, (item) => item.onStep ? null : at(item), parts, allOfItem))
     .sort(byGap).slice(0, STANDING_MOST);
   const timesOf = (item: WaitStandOut): TimesOfCases => wayOf(item)?.noted ?? (item.direction === "after" ? allAfter : allBefore).get(item.step)!;
   const apartFrom = yield* withoutStandIns(traces, told, perCase, (item) => ({ id: at(item), onStep: item.onStep }), timesOf);

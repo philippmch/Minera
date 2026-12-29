@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { OBJECT_TYPE_COLORS } from "../object-type-colors";
 import { OTHER_TIMES_COLOR } from "../period-chart";
 import { durationCell } from "../timing-overview";
-import { amount, countedFrom, linePath, lineRange, namedPeriods, ocelLogOfValue, periodLength, periodName, periodPlaces, requestOcelValueHistory, stackedSteps, valueName, dimensionName, findingText, groupName, mostly, percent, requestOcelValueReasons, type OcelValueReasons as Reasons, type ChartBox, type OcelValueHistory as History, type OcelValueSeries } from "../ocel-values";
+import { amount, countedFrom, linePath, lineRange, namedPeriods, ocelLogOfFinding, ocelLogOfValue, periodLength, periodName, periodPlaces, requestOcelValueHistory, stackedSteps, valueName, dimensionName, findingText, groupName, mostly, percent, requestOcelValueReasons, type OcelValueFinding as Finding, type OcelValueReasons as Reasons, type ChartBox, type OcelValueHistory as History, type OcelValueSeries } from "../ocel-values";
 
 const BOX: ChartBox = { left: 84, right: 990, top: 12, floor: 210 }, LABELS = 10;
 const count = (value: number) => value.toLocaleString("en-US");
@@ -31,8 +31,11 @@ function Strip({ history, places, high, low = "0", label, hover, onHover, childr
   </svg>;
 }
 
+/** What is being opened as a log of its own: the objects that end with a value, or those a finding speaks of. */
+type Opening = string | Finding;
+
 /** Round PZ: whose objects stay longer at a value or go another way, and a table of how long each part of them stays. */
-function Differences({ reasons, history }: { reasons: Reasons; history: History }) {
+function Differences({ reasons, history, busy, onOpen }: { reasons: Reasons; history: History; busy: Opening | null; onOpen?: (which: Opening) => void }) {
   const { dimensions, findings, turns } = reasons;
   const [picked, setPicked] = useState<number | null>(null);
   // The reasons of another attribute have other ways to compare.
@@ -40,13 +43,14 @@ function Differences({ reasons, history }: { reasons: Reasons; history: History 
   if (of !== reasons) { setOf(reasons); setPicked(null); }
   const at = (of === reasons ? picked : null) ?? findings[0]?.dimension ?? -1, by = dimensions[at];
   const columns = reasons.values.map((value, index) => ({ value: value.value, index, left: value.left })).filter(({ left }) => left > 0);
-  const told = (group: Reasons["dimensions"][number]["groups"][number], value: string, next?: string) => findings.some((finding) => finding.dimension === at && finding.next === next && finding.value === value
+  const told = (group: Reasons["dimensions"][number]["groups"][number], value: string, next?: string) => findings.some((finding) => finding.dimension === at && finding.next === next && finding.still_s === undefined && finding.value === value
     && (finding.name !== undefined ? finding.name === group.name : typeof group.from === "number" && group.from >= finding.from!));
   if (!dimensions.length || !columns.length) return null;
   return <div className="ocel-value-differences">
     {findings.length > 0 && <>
       <h4 className="work-title">What makes a difference</h4>
-      <ul>{findings.map((finding, index) => <li key={index}>{findingText(finding, dimensions, (seconds) => String(durationCell(seconds)))} <button type="button" className="ocel-value-pick" onClick={() => setPicked(finding.dimension)}>Compare by {dimensionName(dimensions[finding.dimension])}</button></li>)}</ul>
+      <ul>{findings.map((finding, index) => <li key={index}>{findingText(finding, dimensions, (seconds) => String(durationCell(seconds)))} <button type="button" className="ocel-value-pick" onClick={() => setPicked(finding.dimension)}>Compare by {dimensionName(dimensions[finding.dimension])}</button>
+        {onOpen && <>{" · "}<button type="button" className="ocel-value-pick" disabled={busy !== null} title={`Open the ${history.object_type} objects this speaks of, their events and the other objects in them, as a log of their own`} onClick={() => onOpen(finding)}>{busy === finding ? "Opening…" : "Open these"}</button></>}</li>)}</ul>
     </>}
     <label className="ocel-value-by">How long each {history.attribute} usually lasts, by <select value={by ? at : ""} onChange={(event) => setPicked(event.target.value === "" ? -1 : Number(event.target.value))}>
       <option value="">…</option>{dimensions.map((dimension, index) => <option key={index} value={index}>{dimensionName(dimension)}</option>)}</select></label>
@@ -58,7 +62,7 @@ function Differences({ reasons, history }: { reasons: Reasons; history: History 
   </div>;
 }
 
-function Values({ history, reasons, busy, onOpen }: { history: History; reasons?: Reasons; busy: string | null; onOpen?: (value: string) => void }) {
+function Values({ history, reasons, busy, onOpen }: { history: History; reasons?: Reasons; busy: Opening | null; onOpen?: (which: Opening) => void }) {
   const [hover, setHover] = useState<number | null>(null);
   const series = history.values ?? [];
   const places = useMemo(() => periodPlaces(history, BOX), [history]);
@@ -85,7 +89,7 @@ function Values({ history, reasons, busy, onOpen }: { history: History; reasons?
         {ends && <td>{[value.now && `${count(value.now)}, for ${durationCell(value.waiting_s)}`, value.ended && `${count(value.ended)} finished`].filter(Boolean).join("; ") || "—"}</td>}
         {onOpen && <td>{value.value !== null && value.now + value.ended > 0 && <button className="btn-ghost" disabled={busy !== null} title={`Open the ${count(value.now + value.ended)} ${history.object_type} objects whose last ${history.attribute} is “${value.value}”, their events and the other objects in them, as a log of their own`} onClick={() => onOpen(value.value!)}>{busy === value.value ? "Opening…" : "Open these"}</button>}</td>}
       </tr>)}</tbody></table></div>
-    {reasons && <Differences reasons={reasons} history={history} />}
+    {reasons && <Differences reasons={reasons} history={history} busy={busy} onOpen={onOpen} />}
   </>;
 }
 type About = Reasons["values"][number] | undefined;
@@ -125,7 +129,7 @@ function Numbers({ history }: { history: History }) {
 export function OcelValueHistory({ file, type, attribute, onOpen }: { file: File; type: string; attribute: string; onOpen?: (log: File) => void }) {
   const [loaded, setLoaded] = useState<{ file: File; key: string; history?: History; error?: string } | null>(null);
   const [reasons, setReasons] = useState<{ file: File; key: string; reasons: Reasons } | null>(null);
-  const [opening, setOpening] = useState<string | null>(null), [failed, setFailed] = useState<string | null>(null);
+  const [opening, setOpening] = useState<Opening | null>(null), [failed, setFailed] = useState<string | null>(null);
   const key = JSON.stringify([type, attribute]);
   useEffect(() => {
     const controller = new AbortController();
@@ -143,10 +147,10 @@ export function OcelValueHistory({ file, type, attribute, onOpen }: { file: File
   }, [file, key, type, attribute]);
   // What was shown stays until the next one is there: the page below it does not jump.
   const history = loaded?.file === file ? loaded.history : undefined, current = loaded?.file === file && loaded.key === key;
-  const open = async (value: string) => {
+  const open = async (which: Opening) => {
     if (!history || !onOpen) return;
-    setOpening(value); setFailed(null);
-    try { onOpen(await ocelLogOfValue(file, history.object_type, history.attribute, value)); }
+    setOpening(which); setFailed(null);
+    try { onOpen(await (typeof which === "string" ? ocelLogOfValue(file, history.object_type, history.attribute, which) : ocelLogOfFinding(file, history.object_type, history.attribute, which, reasons!.reasons.dimensions))); }
     catch (cause) { setFailed(cause instanceof Error ? cause.message : String(cause)); }
     finally { setOpening(null); }
   };
@@ -154,7 +158,7 @@ export function OcelValueHistory({ file, type, attribute, onOpen }: { file: File
     {current && loaded.error !== undefined && <div className="error-banner" role="alert">Could not read the {attribute} over time: {loaded.error}</div>}
     {!history && !current && <p role="status">Reading the {attribute} over time…</p>}
     {failed && <div className="error-banner" role="alert">Could not open these objects: {failed}</div>}
-    {history && (history.kind === "values" ? <Values history={history} reasons={current && reasons?.file === file && reasons.key === key ? reasons.reasons : undefined} busy={opening} onOpen={onOpen && ((value) => void open(value))} />
+    {history && (history.kind === "values" ? <Values history={history} reasons={current && reasons?.file === file && reasons.key === key ? reasons.reasons : undefined} busy={opening} onOpen={onOpen && ((which) => void open(which))} />
       : history.kind === "numbers" ? <Numbers history={history} />
       : <p>Nearly every {history.object_type} has a {history.attribute} of its own ({count(history.different)} different ones), so there is nothing to count over time.</p>)}
   </div>;

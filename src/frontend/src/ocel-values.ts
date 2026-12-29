@@ -74,6 +74,8 @@ export interface OcelValueFinding {
   value: string;
   /** With it the figures are the shares that go on to this value, without it seconds. */
   next?: string;
+  /** Round QA: with it they are the shares that still have the value when the log ends, for longer than these seconds (as hardly any had it before). */
+  still_s?: number;
   dimension: number;
   name?: string; from?: number;
   count: number; others: number; typical: number; others_typical: number;
@@ -106,6 +108,7 @@ export const percent = (share: number) => share > 0 && share < 0.01 ? "under 1%"
 /** What a difference is, in words; `lasts` writes a number of seconds. */
 export function findingText(finding: OcelValueFinding, dimensions: readonly OcelValueDimension[], lasts: (seconds: number) => string): string {
   const where = whereGroup(dimensions[finding.dimension], finding);
+  if (finding.still_s !== undefined) return `${percent(finding.typical)} of those that come to “${finding.value}” ${where} are still there after more than ${lasts(finding.still_s)}, otherwise ${percent(finding.others_typical)}.`;
   return finding.next === undefined
     ? `“${finding.value}” usually lasts ${lasts(finding.typical)} ${where}, otherwise ${lasts(finding.others_typical)}.`
     : `After “${finding.value}” comes “${finding.next}” in ${percent(finding.typical)} ${where}, otherwise in ${percent(finding.others_typical)}.`;
@@ -116,11 +119,11 @@ export function mostly(counts: readonly (readonly [string | null, number])[], of
   return told.map(([name, times]) => `${name ?? none}${times >= of * 0.95 ? "" : ` ${percent(times / of)}`}`).join(", ");
 }
 
-/** The objects of a type that end with a value, their events and the other objects in these, as a log to open. */
-export async function ocelLogOfValue(file: File, type: string, attribute: string, value: string, signal?: AbortSignal): Promise<File> {
+/** What a filter leaves of the log, as a log to open; `called` ends its name. */
+async function openedLog(file: File, asked: Record<string, string>, called: string, signal?: AbortSignal): Promise<File> {
   const form = new FormData();
   appendOcelLog(form, file, file.name);
-  const query = new URLSearchParams({ variant: "object_values", object_type: type, attribute_key: attribute, values_json: JSON.stringify([value]), moment: "last", output: "0", open_output: "true" });
+  const query = new URLSearchParams({ ...asked, output: "0", open_output: "true" });
   const response = await backendFetch(`/api/ocel/filter?${query}`, { method: "POST", body: form, ...(signal ? { signal } : {}) });
   if (!response.ok) {
     const answer: unknown = await response.json().catch(() => null);
@@ -129,12 +132,29 @@ export async function ocelLogOfValue(file: File, type: string, attribute: string
   const log = await ocelFileOf(response);
   signal?.throwIfAborted();
   if (!log) throw new Error("The server's log of these objects cannot be read.");
-  const base = file.name.replace(/\.gz$/i, "").replace(/\.[^.]+$/, ""), called = (value || `no ${attribute}`).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").slice(0, 60);
-  const named = new File([log], `${base} (${type}, ${called}).json${log.type === "application/gzip" ? ".gz" : ""}`, { type: log.type });
+  const base = file.name.replace(/\.gz$/i, "").replace(/\.[^.]+$/, "");
+  const named = new File([log], `${base} (${asked.object_type}, ${called.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").slice(0, 60)}).json${log.type === "application/gzip" ? ".gz" : ""}`, { type: log.type });
   markObjectCentricFile(named);
   nameAnsweredOcelLog(named, response);
   return named;
 }
+
+/** The objects of a type that end with a value, their events and the other objects in these. */
+export const ocelLogOfValue = (file: File, type: string, attribute: string, value: string, signal?: AbortSignal): Promise<File> =>
+  openedLog(file, { variant: "object_values", object_type: type, attribute_key: attribute, values_json: JSON.stringify([value]), moment: "last" }, value || `no ${attribute}`, signal);
+
+/** Round QA: the filter for the objects a finding speaks of. */
+export function findingFilter(type: string, attribute: string, finding: OcelValueFinding, dimensions: readonly OcelValueDimension[]): Record<string, string> {
+  const by = dimensions[finding.dimension];
+  return {
+    variant: "object_value_group", object_type: type, attribute_key: attribute, value: finding.value,
+    ...(finding.next === undefined ? {} : { next: finding.next }), ...(finding.still_s === undefined ? {} : { still: "true" }),
+    ...(by.type === null ? {} : { by_type: by.type }), ...(by.attribute === null ? {} : { by_attribute: by.attribute }),
+    ...(finding.name === undefined ? { by_from: String(finding.from) } : { by_name: finding.name }),
+  };
+}
+export const ocelLogOfFinding = (file: File, type: string, attribute: string, finding: OcelValueFinding, dimensions: readonly OcelValueDimension[], signal?: AbortSignal): Promise<File> =>
+  openedLog(file, findingFilter(type, attribute, finding, dimensions), `${finding.value}${finding.next === undefined ? "" : ` to ${finding.next}`}, ${groupName(finding)}`, signal);
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const month = (date: Date) => date.toLocaleString("en-GB", { month: "short", timeZone: "UTC" });

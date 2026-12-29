@@ -17502,6 +17502,42 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QA, the hundred-fifty-first usability round: "In short" no longer names causes that are only luck, and object-centric logs say where objects get stuck and open those a sentence speaks of
+(big logs/speed/memory line, on LM-C293). C++ and frontend. "QA" is the round's letter, not quality assurance.
+
+A walk through every view of a purchasing log of 1,382,135 events in Chrome found the speed in order: "In short" is complete after 19.9 s, every other view after 0 to 2.4 s, the page never stops for longer than 0.23 s. What was not in order is what the sentences said. "In short" listed four single vendors as slow, above the vendor group they all belong to, and named a shop "on a Saturday" in a log where nothing of the kind was planted. A reader who acts on such a line and finds nothing trusts none of the others.
+
+| | before | now |
+|---|---|---|
+| False causes made of two things, 60 made logs without any cause (40,000 cases) | 4 | 0 |
+| the same, 162 small logs (8,000 cases) | 3 | 0 |
+| Planted causes of 2.5 times the wait that are told, 12 logs of 40,000 cases | 12, and 1 false | 12, none false |
+| "In short" of the purchasing log | 4 vendors above their group | the group, the company, large orders |
+| Repairs that never get their part (8% of one of 6 workshops, 300,000 events) | not told | the first sentence, opens as a log |
+
+What changed:
+- **Two things together** (`surelyLonger` in combined-causes.ts): of 30 to 50 cases that wait longer, the few that happen to lie close together looked surer than they are. They are now taken to lie as far apart as the others, and to be as few as they are (Student's t brought to the normal scale), and must keep 0.9 of the errors asked for.
+- **Values within each other** (`withoutNarrower` in attribute-breakdown.ts), for how long cases take and for waits: of a supplier and its group, or a region and its country, that go the same way, the narrow one is told only where it still lies apart from the rest of the wide one, and the wide one only where it does without the narrow ones. Both are told where the group takes longer and one in it longer still.
+- **"What makes a difference" tells what never goes on**: "8% of those that come to “waiting for part” with workshop ws:Kiel are still there after more than 18.1 days, otherwise 0%". It stands first, as something can still be done about it. Long is longer than 98 of 100 ever took: with 90 of 100 a workshop that opened last month would look stuck, as its slowest repairs are all still there.
+- **"Open these" beside each sentence** opens its objects, their events and the other objects in these, as a log named after them (`variant=object_value_group` of `/api/ocel/filter`, `ocel_objects_of_value_group`).
+
+Checked: what is said of 15 logs before and now. Twelve say the same (containers, permits, complaints, Olist, warehouse, delivery, manufacturing, dunning, retail, policies, claims and one of many columns); purchasing and shops lose the lines above; the building violations lose two flats named together by chance. "In short" takes as long as before. The objects of 2,652 groups of random object-centric logs agree with a model written apart in Python (`vrfuzz.py`), and 540 filters by value with PY's. Of the last 453 groups asked for what is still there only 7 held anything, so that part rests on the C++ test and on the repair log (457 of 40,000). The new C++ test is clean under the address, undefined-behaviour and thread sanitizers, and the changed files compile with clang. The fixture replay is 2,673 unchanged. The 384 of 975 backend tests the change can reach pass, the others were not built. vitest on LM-C293: 16,086 of 16,086; tsc is clean.
+
+Lessons:
+- The stricter bar costs something in very small groups: of causes planted in about 33 cases, 5 times the wait, 4 instead of 6 are told (of 48), at 3 times 2 instead of 3.
+- A build that begins while a file is still being edited can finish newer than the edit: ninja then has "no work to do", and the server lacks the change. `strings` on the binary shows it. `start.sh` ends servers by the name `minera_server`: a copy with another name keeps its port.
+- `console.log` in a vitest test is not shown here: write to a file.
+
+Ideas for QB, biggest first:
+- The chart over a log opened with "Open these" for stuck objects shows none as waiting: all of them end with the same step, and that is taken for the step that ends an object. The opened log could take the ending steps over from the log it came from.
+- Look at more sentences the way this round did, in logs where nothing is planted: what is said of changes over time, of who works on it, and of what comes next.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; what an XML request does beside the reading takes 1 s.
+- Splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round PZ, the hundred-fiftieth usability round: why some objects stay longer at a status than others, and big object-centric XML files are read in less time
 (big logs/speed/memory line, on LM-C292). C++ and frontend.
 
