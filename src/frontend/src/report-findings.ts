@@ -17,7 +17,9 @@ import { caseTargets, countTarget, MISSED, targetByValue, targetColumns, targetL
 import { answersLast, askedAfterOf, asksCustomer, ownWaits } from "./asked-after";
 import { askAhead, helped, nextFinding, type FindingJob } from "./finding-help";
 import { onlyLate, onPlanSlices, onPlanTable } from "./on-plan";
+import { heldUpSlices, withoutHeldUp } from "./held-up";
 import { overdueSlices, ownDateSlices } from "./overdue";
+import { setDaySlices, withoutSetDays } from "./set-days";
 import { comparisonTables } from "./compare";
 import { sinceTables } from "./since-export";
 import { overviewTables } from "./group-overview";
@@ -26,7 +28,7 @@ import { ACROSS_GAP, computeLayout, edgeKey, type Fold, type GraphLayout, SLIDE_
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, longWaitSlices, numberSlices, outcomeSlices, saidSlices, weekToldSlices, type FindingsAsked } from "./log-findings";
-import { caseEndingSlices, caseEndWordSlices, howFarTable, reachedEnd, type CaseEndings } from "./open-cases";
+import { caseEndingSlices, caseEndWordSlices, howFarTable, mostStop, reachedEnd, type CaseEndings } from "./open-cases";
 import { lateOutcomeTable } from "./late-outcomes";
 import { extraStepTable, skippedStepSlices, skippedStepTable } from "./skipped-steps";
 import { ownApprovalSlices } from "./rule-suggestions";
@@ -325,6 +327,9 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const told = new Set([ownDate?.target.due?.label, ...results.map(({ target }) => target.due?.label)]), onPlan = (yield* onPlanSlices(cases.table, yield* casePeriodSlices(cases.table, clock, measure, cases.later))).filter((item) => !told.has(item.label) && !(request.allCases && onlyLate(item)));
   const overdue = yield* overdueSlices(inWhole, [...ownDate ? [ownDate.result] : [], ...results], onPlan);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
+  // Round LM-C274: where cases just leave off on the way nothing holds them up.
+  const heldUp = endings.stopped?.along || mostStop(endings.stopped) ? [] : yield* heldUpSlices(inWhole, measure);
+  const setDays = noProcess(traces) ? [] : yield* setDaySlices(cases.table, clock, measure);
   const { named, outsiders, nobodyIs } = whoIs(request);
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
   const alone = yield* aloneChangeSlices(systemWork, cases, clock, measure);
@@ -345,9 +350,9 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const ownApprovals = own && !(request.rules ?? []).some(({ kind, a, b }) => kind === "people" && [a, b].sort().join("\u0000") === [own.rule.a, own.rule.b].sort().join("\u0000")) ? { result: own, often: brokenMostOften(own, traces, cases.table) } : null;
   const found = {
     rules, ownApprovals, ownDate, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
-      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods, standing, comesNext,
+      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, standing, comesNext,
   };
-  return { found, changes: () => logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }) };
+  return { found, changes: function* () { return withoutHeldUp(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, heldUp); } };
 }
 
 /** Round LM-C236: how long the cases are in each phase set on Timing, apart from the rest, which is not worked out anew when the phases change. */

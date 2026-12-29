@@ -207,7 +207,7 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     const order = names.map((_, place) => place).sort((a, b) => plain.compare(names[a], names[b]));
     const moved = new Uint8Array(names.length);
     order.forEach((place, at) => { moved[place] = at; });
-    columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))), ...(column.late >= FROM_START * column.cases ? { late: true as const } : {}) });
+    columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))), ...(column.late >= FROM_START * column.cases && !givenOnTheWay(traces, column.label) ? { late: true as const } : {}) });
   }
   // Round LM-C227: a number whose word stands in another column says nothing by itself, nor does the variant a process mining tool wrote down.
   for (const [id, column] of columns) {
@@ -242,6 +242,23 @@ function keysBetween(traces: readonly Trace[]): Set<string> {
 }
 /** Cases asked for the names of their columns. */
 const SAMPLED = 2_000;
+
+/**
+ * Round LM-C274: whether most cases have a value of the column in the first half of their rows already, with two rows or more after it. The
+ * "Queue" of a call stands on all of its rows but the first two, so "When “Abandoned” comes more than 10 minutes after “Queued”, “Queue” is
+ * “Billing” in 3% of the cases" was told as what came of the wait.
+ */
+function givenOnTheWay(traces: readonly Trace[], key: string): boolean {
+  const every = Math.max(1, Math.floor(traces.length / SAMPLED));
+  let cases = 0, early = 0;
+  for (let index = 0; index < traces.length; index += every) {
+    const { events } = traces[index], first = events.findIndex((event) => Boolean(columnsOf(event)?.[key]));
+    if (first < 0) continue;
+    cases++;
+    if (2 * first < events.length && events.length - 1 - first >= 2) early++;
+  }
+  return 2 * early > cases;
+}
 
 /** Tells the last value of a column in the rows of each case asked for, and before it one that differs, where there is one. */
 function* valuesBetween(traces: readonly Trace[], key: string, asked: (index: number) => boolean, tell: (index: number, value: string) => void): Slices<void> {

@@ -3,9 +3,11 @@ import { clockDay, clockText, type LogClock } from "../log-clock";
 import type { LogCases } from "../over-time";
 import { growingCasesWords, growingSentence, growingWorkWords, type GrowingWait } from "../growing-waits";
 import { onPlanCases, onPlanSentence, toldPlans, type OnPlan } from "../on-plan";
+import { heldUpCases, heldUpSentence, type HeldUp } from "../held-up";
 import { overdueCases, overdueSentence, type Overdue } from "../overdue";
 import { queueCasesWords, queueCourseSlices, queueMostWords, queueSentence, queueWhose, type QueueCourse, type QueueFinding } from "../queue-waits";
 import { newStepCases, newStepSentence, type NewStep } from "../new-steps";
+import { setDaysSentence, type SetDays } from "../set-days";
 import { standstillCases, standstillSentence, type Standstill } from "../standstills";
 import { fileSafe } from "../download";
 import type { SheetTable } from "../sheet-export";
@@ -72,6 +74,34 @@ export function OverdueCases({ items, cases, busy, onFilterCases, fileBase, list
         {onFilterCases && item.ids.length < cases.table.ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${overdueCases(item)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, overdueCases(item))}>Keep only those {count(item.ids.length)}</button>}
         {fileBase !== undefined && list && <>{" "}<WorkListButton file={`${fileBase} - overdue for ${fileSafe(item.step ?? item.label)}`} label={`the ${count(item.ids.length)} ${overdueCases(item)}`} tables={() => list(item.ids)} /></>}</p>
     </div></li>)}</ul>
+  </div>;
+}
+
+/** Round LM-C274: the cases of one kind that are still at a step others of their time have gone on from. */
+export function HeldUpCases({ items, cases, names, duration, busy, onFilterCases, fileBase, list }: {
+  items: readonly HeldUp[]; cases: LogCases; names: readonly string[]; duration: (seconds: number) => string; busy?: boolean;
+  onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
+  fileBase?: string;
+  list?: (places: Int32Array) => Slices<SheetTable[]>;
+}) {
+  if (!items.length) return null;
+  return <div className="what-changed queue-waits">
+    <h3>Held up as the log ends</h3>
+    <ul>{items.map((item) => <li key={`${item.step}:${item.label}:${item.value}`}><div className="queue-wait">
+      <p>{heldUpSentence(item, names, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}
+        {onFilterCases && item.ids.length < cases.table.ids.length && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${heldUpCases(item, names)}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => cases.table.ids[index]), true, heldUpCases(item, names))}>Keep only those {count(item.ids.length)}</button>}
+        {fileBase !== undefined && list && <>{" "}<WorkListButton file={`${fileBase} - still at ${fileSafe(names[item.step])}`} label={`the ${count(item.ids.length)} ${heldUpCases(item, names)}`} tables={() => list(item.ids)} /></>}</p>
+    </div></li>)}</ul>
+  </div>;
+}
+
+/** Round LM-C274: the steps all cases take on a few set days. */
+export function SetDaySteps({ items, names, duration }: { items: readonly SetDays[]; names: readonly string[]; duration: (seconds: number) => string }) {
+  if (!items.length) return null;
+  return <div className="what-changed queue-waits">
+    <h3>Steps on a few set days</h3>
+    <ul>{items.map((item) => <li key={item.step}><p>{setDaysSentence(item, names, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}</p></li>)}</ul>
+    <p className="query-intro">That cases which come later wait less for the same day is no change, and is not told as one.</p>
   </div>;
 }
 
