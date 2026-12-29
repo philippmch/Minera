@@ -407,6 +407,8 @@ std::optional<CodedLinks> coded_links(const EventLog& log, const LinkAnalysisOpt
     column = frame_column(frame, frame_keys(frame, FrameKeyScope::kDataFrame), name);
     const auto type = column.type.value_or(T::kString);
     if (type != T::kString && type != T::kInt64 && type != T::kFloat64) return std::nullopt;
+    // 0.0 and -0.0 are one value with two texts.
+    if (codes.negative_zero) return std::nullopt;
     auto values = codes.values;
     if (codes.cases) {
       for (const auto& trace : frame.traces) {
@@ -418,8 +420,8 @@ std::optional<CodedLinks> coded_links(const EventLog& log, const LinkAnalysisOpt
     }
     for (const auto& value : values) {
       const bool text = value.kind == python::Scalar::Kind::kText;
-      // 0.0 and -0.0 are one value with two texts.
-      if (text != (type == T::kString) || (type == T::kFloat64 && python::equal(value, python::integer(0)))) return std::nullopt;
+      if (text != (type == T::kString)) return std::nullopt;
+      if (codes.cases && type == T::kFloat64 && python::equal(value, python::integer(0))) return std::nullopt;
     }
     return values;
   };

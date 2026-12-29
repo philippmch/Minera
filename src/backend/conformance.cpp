@@ -8945,59 +8945,89 @@ std::vector<TokenReplayTraceDiagnostics> replay_token_trace_rows(
       }
     }
   }
-  std::vector<TokenReplayTraceDiagnostics> result;
-  result.reserve(event_log.traces.size());
-  CancellationCheck cancelled(options.cancelled, "token replay was cancelled", 16);
-  for (const auto& trace : event_log.traces) {
-    cancelled();
-    TokenReplayTraceDiagnostics row;
-    row.trace_index = result.size();
-    row.case_id = trace.case_id;
-    std::vector<std::optional<std::size_t>> ids;
-    std::vector<std::optional<std::string>> names;
-    for (const auto& event : trace.events) {
-      const auto activity = selected_replay_activity(event, activity_attribute);
-      names.push_back(activity.display_name);
-      ids.push_back(activity.model_label
-                        ? replayer.activity_id(*activity.model_label)
-                        : full_result && !activity.display_name ? replayer.null_activity_id()
-                                                              : std::nullopt);
-    }
-    Replayer::Counts counts;
-    if (options.variant == TokenReplayVariant::kBackwards) {
-      auto outcome = replayer.replay_backwards(
-          ids, nullptr, options.stop_immediately_unfit,
-          options.walk_through_hidden_transitions, &row);
-      row.trace_is_fit = outcome.fitting;
-      counts = std::move(outcome.counts);
-    } else {
-      counts = replayer.replay(ids, nullptr, options, &row);
-      row.trace_is_fit = counts.forward_fitting(options);
-    }
-    if (calculate_fitness) {
-      try {
-        row.trace_fitness = counts.fitness();
-      } catch (const std::overflow_error& error) {
-        if (std::string_view(error.what()) ==
-            "token integer does not fit floating-point range")
-          throw std::overflow_error("int too large to convert to float");
-        throw;
-      }
-    }
-    row.produced = counts.produced;
-    row.consumed = counts.consumed;
-    row.missing = counts.missing;
-    row.remaining = counts.remaining;
-    row.places = std::move(counts.places);
-    if (enabled_transitions)
-      row.enabled_transitions = replayer.enabled_transition_ids(
-          row.reached_marking, options);
-    for (const auto index : row.unknown_event_indices) {
-      row.unknown_activities.push_back(names[index].value_or(""));
-      row.unknown_activity_is_null.push_back(!names[index]);
-    }
-    result.push_back(std::move(row));
-  }
+  std::vector<TokenReplayTraceDiagnostics> result(event_log.traces.size());
+  // Side by side, each thread with a replayer of its own; the first case that
+  // fails, in the log's order, says why (round PT: 54,000 paths took 12 s on
+  // one thread, and a new plan of the net for each).
+  constexpr std::size_t kCasesPerThread = 256;
+  detail::in_parallel_parts_polled(
+      result.size(), kCasesPerThread, options.cancelled,
+      [&, budget = detail::enabled_search_budget()](std::size_t from, std::size_t to,
+                                                    const std::function<bool()>& stopped) {
+        const detail::ScopedEnabledSearchBudget scoped(budget);
+        std::optional<Replayer> own;
+        if (from != 0) own.emplace(net, options.initial_marking, options.final_marking, &options, full_result);
+        const Replayer& mine = own ? *own : replayer;
+        CancellationCheck cancelled(stopped, "token replay was cancelled", 16);
+        const auto id_of = [&](const ReplayActivity& activity) {
+          return activity.model_label ? mine.activity_id(*activity.model_label)
+                 : full_result && !activity.display_name ? mine.null_activity_id() : std::nullopt;
+        };
+        std::unordered_map<std::string_view, std::optional<std::size_t>> known;
+        std::vector<std::optional<std::size_t>> ids;
+        std::optional<Replayer::ForwardEnabledPlan> plan;
+        // Many cases end in the same marking.
+        constexpr std::size_t kMostMarkings = 20000;
+        std::unordered_map<TokenMarking, std::vector<std::size_t>, TokenMarkingHash> enabled_at;
+        for (std::size_t t = from; t < to; ++t) {
+          cancelled();
+          const auto& trace = event_log.traces[t];
+          auto& row = result[t];
+          row.trace_index = t;
+          row.case_id = trace.case_id;
+          ids.clear();
+          for (const auto& event : trace.events) {
+            const auto* plain = plain_replay_activity(event, activity_attribute);
+            if (!plain) {
+              ids.push_back(id_of(selected_replay_activity(event, activity_attribute)));
+              continue;
+            }
+            const auto found = known.find(*plain);
+            ids.push_back(found != known.end()
+                              ? found->second
+                              : known.emplace(*plain, id_of(selected_replay_activity(event, activity_attribute))).first->second);
+          }
+          Replayer::Counts counts;
+          if (options.variant == TokenReplayVariant::kBackwards) {
+            auto outcome = mine.replay_backwards(
+                ids, nullptr, options.stop_immediately_unfit,
+                options.walk_through_hidden_transitions, &row);
+            row.trace_is_fit = outcome.fitting;
+            counts = std::move(outcome.counts);
+          } else {
+            counts = mine.replay(ids, nullptr, options, &row);
+            row.trace_is_fit = counts.forward_fitting(options);
+          }
+          if (calculate_fitness) {
+            try {
+              row.trace_fitness = counts.fitness();
+            } catch (const std::overflow_error& error) {
+              if (std::string_view(error.what()) ==
+                  "token integer does not fit floating-point range")
+                throw std::overflow_error("int too large to convert to float");
+              throw;
+            }
+          }
+          row.produced = counts.produced;
+          row.consumed = counts.consumed;
+          row.missing = counts.missing;
+          row.remaining = counts.remaining;
+          row.places = std::move(counts.places);
+          if (enabled_transitions) {
+            if (const auto met = enabled_at.find(row.reached_marking); met != enabled_at.end()) {
+              row.enabled_transitions = met->second;
+            } else {
+              row.enabled_transitions = mine.enabled_transition_ids(row.reached_marking, options, std::nullopt, &plan);
+              if (enabled_at.size() < kMostMarkings) enabled_at.emplace(row.reached_marking, row.enabled_transitions);
+            }
+          }
+          for (const auto index : row.unknown_event_indices) {
+            const auto activity = selected_replay_activity(trace.events[index], activity_attribute);
+            row.unknown_activities.push_back(activity.display_name.value_or(""));
+            row.unknown_activity_is_null.push_back(!activity.display_name);
+          }
+        }
+      });
   return result;
 }
 
@@ -9198,7 +9228,7 @@ TokenReplayResult replay_token_result(
       frequencies.push_back(1);
     }
   }
-  const auto rows = replay_token_trace_rows(replay_log, net, options, true, true);
+  auto rows = replay_token_trace_rows(replay_log, net, options, true, true);
   const auto markings = resolve_replay_markings(net, options.initial_marking, options.final_marking, &options);
   TokenReplayResult result;
   result.marking_domain = markings.domain;
@@ -9215,8 +9245,12 @@ TokenReplayResult replay_token_result(
   for (const auto& transition : net.transitions())
     result.transition_labels.push_back(transition.activity
         ? std::optional<std::string>(net.activities().at(*transition.activity)) : std::nullopt);
+  result.traces.reserve(log.traces.size());
+  auto cases_left = frequencies;
   for (std::size_t source = 0; source < log.traces.size(); ++source) {
-    auto row = rows[group_for_source[source]];
+    const auto group = group_for_source[source];
+    // The last case of a path takes the path's row itself, where nobody reads it after that.
+    auto row = --cases_left[group] == 0 && !options.enable_pltr_fitness ? std::move(rows[group]) : rows[group];
     row.trace_index = source;
     row.case_id = log.traces[source].case_id;
     result.traces.push_back(std::move(row));

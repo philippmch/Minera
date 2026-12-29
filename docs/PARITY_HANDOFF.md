@@ -17502,6 +17502,40 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PT, the hundred-forty-fourth usability round: "Find links" starts with columns that name other events and works on amounts, "Evaluate model" and token replay in a fraction of the time
+(big logs/speed/memory line, on LM-C282). C++ and frontend.
+
+A made loan log in the shape of BPIC 2017 (1,030,274 events, 32,000 cases, XES with typed attributes) was walked through in Chrome. Everything answered within about 2.4 s, except "Find links": it started with "on hold (hours)" = "FirstWithdrawalAmount", which links nothing sensible, ran 6 s and failed for want of memory. Then PS's leads on its hospital-like log (958,978 events, 60,000 cases, 54,186 different paths).
+
+| 16 GB, 4 cores | before | now |
+|---|---|---|
+| "Find links" over two amounts that are mostly 0 (loan log) | refused after 4.9 s, server at 6.9 GB | 0.6 s, no extra memory |
+| Token replay fitness of the Heuristics Miner's model | 13.2 s, 1.36 GB more | 2.7 s, 0.82 GB more |
+| "Evaluate model" (the request) | 6.6 s, 1.10 GB more | 2.5 s, 0.80 GB more |
+| Alignment-based fitness | 14.3 s, 308 MB | 12.2 s, 9.3 MB |
+| "Inspect and save evaluation", longest stop of the page | 0.96 s | 0.08 s |
+
+What changed:
+- **The columns "Find links" starts with** (related-link-guess.ts): 0 counts as empty, columns of durations and of fractions are left out, and the earlier column's numbers must stand in one case mostly, as document numbers do and amounts do not. Whole document numbers of one length are now taken where each stands once. Without such a pair the page starts with the case ID.
+- **Links over number columns with zeros are read as codes** (`coded_columns`), as other columns are; only a column that holds "-0.0" still goes the old way, for its text differs. The answer then lists the first rows and counts all, as it does for other columns.
+- **Token replay runs on up to four threads**, each with one plan of the net and a memory of the transitions enabled in markings it has met (`replay_token_trace_rows`). It was one plan per case.
+- **"Evaluate model" replays once**: the generalization counts what the fitness replay fired (`count_fired`).
+- **Alignment-based fitness and precision list the 1,000 costliest paths** when asked for the entries to look at, like the lists of round PS. The whole is a file from the server.
+- A result in a table cell is written up to the part shown; a row's JSON is cut at 1,000,000 characters and says so.
+
+Checked: about 1,850 answers on random logs from the server before and after (evaluations, replays, alignments): no differences. Links and attribute networks on random logs with zeros, "-0.0" and gaps: whole answers the same; the shortened ones equal those of a column with another number in the zeros' place. The fixture replay is 2,673 unchanged. The 344 of 965 backend tests the change can reach pass, the others were not built. vitest 15,877 of 15,877 and tsc on LM-C282 (one test ran out of its five seconds beside the build and passes by itself); after the rebase onto LM-C283 the tests near the change again. "Find links" on the loan log was tried in Chrome. The changed core files also compile with clang.
+
+Lessons:
+- Walk a log with typed number attributes too: the hospital-like and all CSV logs before had no column that is mostly 0, and the first settings of a tool were wrong there.
+- A comparison of old and new needs the parameters the page sends (`rows=`) and the plain ones: they take different ways.
+
+Ideas for PU, biggest first:
+- Precision by alignments (`align_etconformance`) takes 15 s on the hospital-like log.
+- Case features of the loan log take 4.1 s. XES columns in `coded_columns` still come from the frame (`sources_of` returns early where the log is no CSV).
+- The linear programs of alignment-based fitness are most of its 12 s, on four threads already.
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round PS, the hundred-forty-third usability round: Conformance on logs where nearly every case takes its own path
 (big logs/speed/memory line, on LM-C282). C++ and frontend.
 

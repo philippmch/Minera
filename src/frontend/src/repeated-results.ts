@@ -46,7 +46,8 @@ export const listedOf = (shown: ShownEntries | undefined) => shown ? { listed: {
 /** The longest list of an answer that was cut, wherever it stands; undefined when the answer is whole. */
 export function shownResult(value: unknown): ShownEntries | undefined {
   if (!record(value)) return undefined;
-  const lists = [value.traces, value.alignments, ...replaysOf(value).flatMap((replay) => [replay.trace_diagnostics, replay.variants])];
+  const lists = [value.traces, value.alignments, ...replaysOf(value).flatMap((replay) => [replay.trace_diagnostics, replay.variants]),
+    ...alignmentsOf(value).flatMap((aligned) => [aligned.variants, aligned.alignments])];
   return lists.map((list) => typeof list === "object" ? shownEntries(list) : undefined).find((shown) => shown !== undefined);
 }
 /** What a cut answer was about: the page's log and, where it was asked about one, the imported model. */
@@ -88,6 +89,11 @@ function entries(value: unknown): unknown[] | undefined {
   return list;
 }
 
+/** The alignments an evaluation holds, in the place of its token replay (round PT). */
+function alignmentsOf(value: Item): Item[] {
+  return [value.replay_fitness, value.precision].map((family) => record(family) ? family.alignments : undefined).filter(record);
+}
+
 /** The token replays an evaluation holds. */
 function replaysOf(value: Item): Item[] {
   const fitness = record(value.composite) ? value.composite.fitness : undefined;
@@ -124,6 +130,10 @@ export function expandRepeatedResults(value: unknown): void {
   for (const replay of replaysOf(value)) {
     put(replay, "variants", entries(replay.variants));
     put(replay, "trace_diagnostics", traceDiagnostics(replay.trace_diagnostics));
+  }
+  for (const aligned of alignmentsOf(value)) {
+    put(aligned, "variants", entries(aligned.variants));
+    put(aligned, "alignments", entries(aligned.alignments));
   }
   if (changed) completedNativeResponse(value);
   const path = changed && shownResult(value) ? nativeResponseRequest(value)?.path : undefined;

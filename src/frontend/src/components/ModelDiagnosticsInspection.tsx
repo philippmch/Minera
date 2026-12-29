@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import { diagnosticCell, diagnosticComparison, diagnosticComparisonReportBlob, diagnosticCsv,
   diagnosticPage, diagnosticReportBlob, diagnosticRowCount, diagnosticTables, type DiagnosticEntry, type DiagnosticTable } from "../model-diagnostics";
-import { nativeJson } from "../native-json";
+import { nativeJson, nativeJsonPreview } from "../native-json";
 import { nativeResponseBlob, nativeResponseRequest } from "../native-response";
-import { NativeResultDetails } from "./RawJsonDetails";
+import { NativeResultDetails, RAW_JSON_INLINE_LIMIT } from "./RawJsonDetails";
 import { WholeResultButton } from "./WholeResultButton";
 import { shownResult } from "../repeated-results";
 import { downloadQueryBlob } from "../log-query";
@@ -51,11 +51,21 @@ function DiagnosticResult({ entry }: { entry: DiagnosticEntry }) {
     <NativeResultDetails summary="Complete diagnostics native result JSON" value={entry.result} />
   </>;
 }
+/** A row's JSON; a large one is cut, as the row of a comparison is a whole result, and the downloads have it in full. */
+function RowJson({ value }: { value: unknown }) {
+  const {text, truncated} = useMemo(() => nativeJsonPreview(value, 2, RAW_JSON_INLINE_LIMIT), [value]);
+  return <>{truncated && <p className="conf-inline-note">This row is longer than shown here; the downloads contain it in full.</p>}<pre>{truncated ? text + "…" : text}</pre></>;
+}
 export function DiagnosticTableView({ table, noun = "diagnostic" }: { table: DiagnosticTable; noun?: string }) {
   const [page, setPage] = useState(0); const [columnPage, setColumnPage] = useState(0); const [rowIndex, setRowIndex] = useState(0);
   const pages = Math.max(1, Math.ceil(table.rows.length/25)), columnPages = Math.max(1, Math.ceil(table.columns.length/8));
   const columns = diagnosticPage(table.columns, columnPage, 8);
   const display = (value: unknown) => {
+    // A cell may hold a whole result: only the part shown is written (round PT).
+    if (value !== null && typeof value === "object") {
+      const preview = nativeJsonPreview(value, 0, 240);
+      return preview.truncated ? preview.text + "… (full value in selected row JSON)" : preview.text;
+    }
     const text = value === undefined ? "(absent)" : value === "" ? '""' : diagnosticCell(value);
     return text.length > 240 ? text.slice(0,240) + "… (full value in selected row JSON)" : text;
   };
@@ -70,7 +80,7 @@ export function DiagnosticTableView({ table, noun = "diagnostic" }: { table: Dia
     </div>
     {table.records && table.records.length>0 && <details><summary>Complete selected {noun} row JSON</summary>
       <label className="filters-field"><span>{noun[0].toUpperCase()+noun.slice(1)} row index (0–{table.records.length-1})</span><input type="number" min={0} max={table.records.length-1} value={rowIndex} onChange={event => { const value=Number(event.target.value);if(Number.isInteger(value)&&value>=0&&value<table.records!.length)setRowIndex(value); }} /></label>
-      <pre>{nativeJson(table.records[rowIndex],2)}</pre>
+      <RowJson value={table.records[rowIndex]} />
     </details>}
   </>;
 }

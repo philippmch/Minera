@@ -2319,7 +2319,7 @@ void write_alignments(std::ostream& out,
     }
     return "dijkstra_less_memory";
   };
-  const auto write_move = [&](const AlignmentMove& move) {
+  const auto write_move = [&](std::ostream& out, const AlignmentMove& move) {
     const auto id = graph.activity_id(move.activity);
     out << "{\"type\": \"" << move_type_name(move.type) << "\"";
     // A log or synchronous move reads the event's label, a blank text
@@ -2340,7 +2340,7 @@ void write_alignments(std::ostream& out,
   };
   std::vector<const AlignmentMove*> move_list;
   std::unordered_map<std::string_view, std::size_t> move_numbers[3];  // by type, then activity
-  const auto write_moves = [&](const std::vector<AlignmentMove>& moves) {
+  const auto write_moves = [&](std::ostream& out, const std::vector<AlignmentMove>& moves) {
     out << '[';
     for (std::size_t j = 0; j < moves.size(); ++j) {
       if (by_reference) {
@@ -2349,7 +2349,7 @@ void write_alignments(std::ostream& out,
         if (added) move_list.push_back(&moves[j]);
         out << known->second;
       } else {
-        write_move(moves[j]);
+        write_move(out, moves[j]);
       }
       out << (j + 1 < moves.size() ? ", " : "");
     }
@@ -2357,7 +2357,7 @@ void write_alignments(std::ostream& out,
   };
   std::vector<std::string_view> step_list;
   std::unordered_map<std::string_view, std::size_t> step_numbers;
-  const auto write_path = [&](const std::vector<std::string>& activities) {
+  const auto write_path = [&](std::ostream& out, const std::vector<std::string>& activities) {
     out << "\"path\": [";
     for (std::size_t j = 0; j < activities.size(); ++j) {
       const auto [known, added] = step_numbers.emplace(activities[j], step_list.size());
@@ -2408,7 +2408,7 @@ void write_alignments(std::ostream& out,
       unaligned_traces += item.count;
       out << (i ? ", {" : "{");
       if (by_reference) {
-        write_path(item.activities);
+        write_path(out, item.activities);
       } else {
         out << "\"activity_names\": [";
         for (std::size_t j = 0; j < item.activities.size(); ++j) {
@@ -2432,13 +2432,13 @@ void write_alignments(std::ostream& out,
       << ", \"lp_solved\": " << alignments.diagnostics.lp_solved
       << ", \"closed_set_length\": " << alignments.diagnostics.closed_set_length
       << ", \"num_visited_markings\": " << alignments.diagnostics.num_visited_markings
-      << "}, \"variants\": [";
+      << "}, \"variants\": ";
   const auto& variants = alignments.variants;
-  for (std::size_t i = 0; i < variants.size(); ++i) {
+  const auto write_variant = [&](std::ostream& out, std::size_t i) {
     const auto& variant = variants[i];
     out << '{';
     if (by_reference) {
-      write_path(variant.activities);
+      write_path(out, variant.activities);
     } else {
       out << "\"activities\": [";
       for (std::size_t j = 0; j < variant.activities.size(); ++j) {
@@ -2465,7 +2465,7 @@ void write_alignments(std::ostream& out,
         << ", \"closed_set_length\": " << variant.diagnostics.closed_set_length
         << ", \"num_visited_markings\": " << variant.diagnostics.num_visited_markings
         << "}, \"moves\": ";
-    write_moves(variant.moves);
+    write_moves(out, variant.moves);
     const auto same_moves = [](const std::vector<AlignmentMove>& left, const std::vector<AlignmentMove>& right) {
       return std::equal(left.begin(), left.end(), right.begin(), right.end(),
                         [](const AlignmentMove& a, const AlignmentMove& b) {
@@ -2476,14 +2476,26 @@ void write_alignments(std::ostream& out,
         !same_moves(variant.optimal_alignments.front(), variant.moves)) {
       out << ", \"optimal_alignments\": [";
       for (std::size_t k = 0; k < variant.optimal_alignments.size(); ++k) {
-        write_moves(variant.optimal_alignments[k]);
+        write_moves(out, variant.optimal_alignments[k]);
         if (k + 1 < variant.optimal_alignments.size()) out << ", ";
       }
       out << ']';
     }
-    out << '}' << (i + 1 < variants.size() ? ", " : "");
+    out << '}';
+  };
+  if (by_reference) {
+    out << '[';
+    for (std::size_t i = 0; i < variants.size(); ++i) {
+      if (i) out << ", ";
+      write_variant(out, i);
+    }
+    out << ']';
+  } else {
+    // Asked for the entries to look at alone, those of the greatest cost
+    // (round PT): 54,000 paths written out were 308 MB.
+    write_repeated(out, variants.size(), ", ", write_variant, [&](std::size_t i) { return variants[i].cost; });
   }
-  out << "], \"activity_deviations\": [";
+  out << ", \"activity_deviations\": [";
   // The log-level aggregate of the moves above: which activities the model
   // gets wrong, and how, weighted by trace counts.
   const auto deviations = summarize_alignment_moves(alignments);
@@ -2505,7 +2517,7 @@ void write_alignments(std::ostream& out,
     out << ", \"move_list\": [";
     for (std::size_t i = 0; i < move_list.size(); ++i) {
       if (i) out << ", ";
-      write_move(*move_list[i]);
+      write_move(out, *move_list[i]);
     }
     out << "], \"step_list\": [";
     for (std::size_t i = 0; i < step_list.size(); ++i) {

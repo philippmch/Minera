@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <mutex>
 #include <numeric>
 #include <string_view>
@@ -32,7 +33,7 @@ std::optional<std::int64_t> nanoseconds_in_reach(const ParsedExactTimestamp& dat
 struct Part {
   // By column: the codes given here, and the value of each.
   std::vector<std::vector<python::Scalar>> values;
-  std::vector<char> missing;
+  std::vector<char> missing, negative_zero;
   std::size_t first_row = 0, last_row = 0;
 };
 
@@ -110,12 +111,16 @@ std::vector<Source> sources_of(const EventLog& log, const std::vector<std::strin
   return sources;
 }
 
+bool is_negative_zero(const python::Scalar& value) {
+  return value.kind == python::Scalar::Kind::kFloat && value.real == 0.0 && std::signbit(value.real);
+}
+
 // The codes one thread gives a column's texts. A text is looked up by where it
 // stands first: a table's repeated values share one cell (SharedCell).
 class TextCodes {
  public:
-  explicit TextCodes(const Source& source, std::vector<python::Scalar>& values)
-      : source_(source), values_(values), recent_(kSlots) {}
+  TextCodes(const Source& source, std::vector<python::Scalar>& values, char& negative_zero)
+      : source_(source), values_(values), negative_zero_(negative_zero), recent_(kSlots) {}
 
   std::uint32_t of(const std::string& text) {
     auto& slot = recent_[(reinterpret_cast<std::uintptr_t>(&text) >> 4) * 0x9E3779B97F4A7C15ULL >> (64 - kSlotBits)];
@@ -130,6 +135,7 @@ class TextCodes {
     // The activity is a text whatever it reads like.
     auto value = source_.kind == Source::Kind::kLabel ? std::optional(python::text(text)) : csv_cell_scalar(source_.column, text);
     if (!value) return CodedColumn::kMissing;
+    if (is_negative_zero(*value)) negative_zero_ = 1;
     const auto next = static_cast<std::uint32_t>(values_.size());
     // Texts that differ may say one number: 1 and 1.0.
     const auto code = value->kind == python::Scalar::Kind::kText
@@ -141,6 +147,7 @@ class TextCodes {
   static constexpr std::size_t kSlotBits = 12, kSlots = std::size_t{1} << kSlotBits;
   const Source& source_;
   std::vector<python::Scalar>& values_;
+  char& negative_zero_;
   std::vector<std::pair<const std::string*, std::uint32_t>> recent_;
   std::unordered_map<std::string_view, std::uint32_t> codes_;
   std::unordered_map<std::string, std::uint32_t> numbers_;
@@ -257,13 +264,14 @@ std::optional<CodedColumns> coded_columns(const EventLog& log, const std::set<st
     Part own;
     own.values.resize(names.size());
     own.missing.assign(names.size(), 0);
+    own.negative_zero.assign(names.size(), 0);
     own.first_row = result.case_rows[begin];
     own.last_row = result.case_rows[end];
     // The columns read from the events.
     using Kind = Source::Kind;
     std::vector<TextCodes> texts;
     texts.reserve(names.size());
-    for (std::size_t c = 0; c < names.size(); ++c) texts.emplace_back(sources[c], own.values[c]);
+    for (std::size_t c = 0; c < names.size(); ++c) texts.emplace_back(sources[c], own.values[c], own.negative_zero[c]);
     constexpr std::size_t kElsewhere = static_cast<std::size_t>(-1);
     KeyPlaces<std::size_t> places;
     const auto column_of = [&](const std::string& key) {
@@ -356,6 +364,7 @@ std::optional<CodedColumns> coded_columns(const EventLog& log, const std::set<st
               column.instants[row] = *instant;
               continue;
             }
+            if (is_negative_zero(*cell)) own.negative_zero[c] = 1;
             const auto [at, added] =
                 seen[c].try_emplace(python::identity(*cell), static_cast<std::uint32_t>(own.values[c].size()));
             if (added) own.values[c].push_back(*cell);
@@ -385,7 +394,10 @@ std::optional<CodedColumns> coded_columns(const EventLog& log, const std::set<st
   // order of their first rows.
   in_parallel_tasks(names.size(), result.rows, 100000, [&](std::size_t c) {
     auto& column = *columns[c];
-    for (const auto& part : parts) column.missing = column.missing || part.missing[c];
+    for (const auto& part : parts) {
+      column.missing = column.missing || part.missing[c];
+      column.negative_zero = column.negative_zero || part.negative_zero[c];
+    }
     if (column.times || column.cases) return;
     std::unordered_map<std::string, std::uint32_t> codes;
     for (auto& part : parts) {

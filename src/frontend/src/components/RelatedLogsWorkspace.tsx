@@ -62,7 +62,7 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
     const controller = new AbortController();
     sourceRequest.current = controller;
     try {
-      const next = await requestLogQuerySchema(controller.signal);
+      const next = await requestLogQuerySchema(controller.signal, true);
       if (sourceRequest.current === controller && !controller.signal.aborted) { cancel(); setSchema(next); setRun(null); setFailure(null); setError(null); }
     } catch (cause) {
       if (!controller.signal.aborted) { setSchema(null); setError(cause instanceof Error ? cause.message : String(cause)); }

@@ -40,6 +40,8 @@ struct CodedColumn {
   // Whether all values are texts, or all are numbers (Python orders them).
   bool one_kind = true;
   bool missing = false;
+  // Whether a cell is -0.0: it shares its code with 0.0, but not its text.
+  bool negative_zero = false;
 
   // The values' codes in Python's order, for a column of one kind.
   [[nodiscard]] std::vector<std::uint32_t> ranks() const;

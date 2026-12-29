@@ -2102,6 +2102,36 @@ PrecisionResult evaluate_precision(const EventDataView& data,
       tree, variant, options);
 }
 
+namespace {
+
+// The generalization by what each case of `rows` fired; `cases` says for how
+// many cases each stands, where it is not one.
+void count_fired(GeneralizationResult& out, const std::vector<TokenReplayTraceDiagnostics>& rows,
+                 const std::vector<std::size_t>* cases = nullptr) {
+  // The reference sums the fired transitions in the order they first fire
+  // (trace by trace), then 1 for each transition that never fires; in net
+  // order the double sum can differ in its last bits (review V2, S-1).
+  std::vector<std::size_t> first_fired;
+  for (const auto& row : rows)
+    for (const auto transition : row.activated_transitions) {
+      auto& fired = out.transition_frequencies.at(transition);
+      if (fired == 0) first_fired.push_back(transition);
+      fired += cases ? (*cases)[row.trace_index] : 1;
+    }
+  for (const auto count : out.transition_frequencies)
+    if (count) ++out.executed_transitions;
+  double rarity = 0.0;
+  for (const auto transition : first_fired)
+    rarity += 1.0 / std::sqrt(double(out.transition_frequencies[transition]));
+  for (const auto count : out.transition_frequencies)
+    if (!count) rarity += 1.0;
+  out.generalization = out.transition_frequencies.empty()
+                           ? 1.0
+                           : 1.0 - rarity / double(out.transition_frequencies.size());
+}
+
+}  // namespace
+
 GeneralizationResult evaluate_generalization(
     const EventLog& log, const PetriNet& net, GeneralizationVariant variant) {
   return evaluate_generalization(log, net, variant, {});
@@ -2156,28 +2186,7 @@ GeneralizationResult evaluate_generalization(
   }
   const bool by_list = !firsts.traces.empty();
   const auto replay = replay_token_result(by_list ? firsts : log, net, replay_options);
-  // The reference sums the fired transitions in the order they first fire
-  // (trace by trace), then 1 for each transition that never fires; in net
-  // order the double sum can differ in its last bits (review V2, S-1).
-  std::vector<std::size_t> first_fired;
-  for (const auto& row : replay.traces)
-    for (const auto transition : row.activated_transitions) {
-      auto& fired = out.transition_frequencies.at(transition);
-      if (fired == 0) first_fired.push_back(transition);
-      fired += by_list ? cases[row.trace_index] : 1;
-    }
-  if (out.transition_frequencies.size() < net.transitions().size())
-    out.transition_frequencies.resize(net.transitions().size(), 0);
-  for (const auto count : out.transition_frequencies)
-    if (count) ++out.executed_transitions;
-  double rarity = 0.0;
-  for (const auto transition : first_fired)
-    rarity += 1.0 / std::sqrt(double(out.transition_frequencies[transition]));
-  for (const auto count : out.transition_frequencies)
-    if (!count) rarity += 1.0;
-  out.generalization = out.transition_frequencies.empty()
-                           ? 1.0
-                           : 1.0 - rarity / double(out.transition_frequencies.size());
+  count_fired(out, replay.traces, by_list ? &cases : nullptr);
   return out;
 }
 GeneralizationResult evaluate_generalization(const EventLog& log, const PnmlDocument& document,
@@ -2736,9 +2745,20 @@ CompositeEvaluationResult evaluate_composite_impl(
       log, net, ReplayFitnessVariant::TOKEN_BASED, fitness_options);
   const auto precision = evaluate_precision(
       log, net, PrecisionVariant::ETCONFORMANCE_TOKEN, precision_options);
-  const auto generalization = evaluate_generalization(
-      log, net, GeneralizationVariant::GENERALIZATION_TOKEN,
-      generalization_options);
+  // The fitness replayed the cases by the same options: what they fired is
+  // counted there, not replayed again (round PT).
+  const auto& replayed = fitness.token_result.trace_diagnostics;
+  GeneralizationResult generalization;
+  if (fitness.computed && replayed && !replayed->empty() && replayed->size() == log.trace_count()) {
+    generalization.variant = GeneralizationVariant::GENERALIZATION_TOKEN;
+    generalization.transition_count = net.transitions().size();
+    generalization.transition_frequencies.assign(net.transitions().size(), 0);
+    count_fired(generalization, *replayed);
+  } else {
+    generalization = evaluate_generalization(
+        log, net, GeneralizationVariant::GENERALIZATION_TOKEN,
+        generalization_options);
+  }
   const auto simplicity = document
       ? evaluate_simplicity(*document, SimplicityVariant::ARC_DEGREE)
       : evaluate_simplicity(net, SimplicityVariant::ARC_DEGREE);
