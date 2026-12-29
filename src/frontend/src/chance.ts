@@ -21,6 +21,14 @@ function beyond(errors: number): number {
   return 2 * tail * Math.exp(-errors * errors / 2) / Math.sqrt(2 * Math.PI);
 }
 
+/**
+ * Round LM-C286: of 120 made-up logs in which nobody's cases end otherwise than the others', seven said so of somebody ("24% of the cases with Clerk
+ * “Dea” have Outcome “Bad”, 17% of the others"). Whoever is named there is asked about it, so of a hundred lists only one may name anybody for a few
+ * points. Shares that lie `CLEARLY` apart keep the bar they had: 40% of 95 cases against 20% is what a small log has to show for a real difference.
+ */
+const FEWER_BY_CHANCE = 5, CLEARLY = 0.1;
+export const outcomeErrors = (looked: number, gap: number): number => errorsAmong((Math.abs(gap) < CLEARLY ? FEWER_BY_CHANCE : 1) * Math.max(1, looked));
+
 const known = new Map<number, number>();
 
 /** The standard errors a difference must have to be told as one of `looked` looked at: 3 for up to 18, 3.5 for 100, 4.1 for 1,000. */

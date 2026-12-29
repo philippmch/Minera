@@ -20,7 +20,16 @@ export function givenAfter(traces: readonly Trace[], { level, key }: Pick<Attrib
 /** Round LM-C199: whether the values of a column came with the step the cases with one end with: "Closed Lost Reason" is no reason for how long a deal took. */
 export const givenAtTheEnd = (traces: readonly Trace[], { level, key }: Pick<AttributeBreakdown, "level" | "key">): boolean => comesWith(traces, level, key)?.last ?? false;
 
-interface ComesWith { after: GivenAfter; last: boolean; }
+/**
+ * Round LM-C286: whether the values of a column came with a step on the way that not all cases come to: a loan has a courier once it is shipped, a
+ * removal its days of notice once it is booked. "100% of the cases with no Lead days end with “Quote declined”" and "since August 78% of the
+ * cases without Courier go through “Approved”, 1% before" (of those not shipped yet) say no more than that these did not get there.
+ */
+export const cameWithAStep = (traces: readonly Trace[], column: Pick<AttributeBreakdown, "level" | "key">): boolean => stepItCameWith(traces, column) !== null;
+/** The step, null where the values came with none. */
+export const stepItCameWith = (traces: readonly Trace[], { level, key }: Pick<AttributeBreakdown, "level" | "key">): number | null => comesWith(traces, level, key)?.step ?? null;
+
+interface ComesWith { step: number; after: GivenAfter; last: boolean; }
 const along = new WeakMap<readonly Trace[], Map<string, ComesWith | null>>();
 /**
  * Round LM-C199: a table with a row a case, and one that writes a column in all rows of a case, does not show when a value came. But only the lost
@@ -52,7 +61,7 @@ function comesWith(traces: readonly Trace[], level: AttributeBreakdown["level"],
       const came = events.findIndex(({ activity }) => activity === steps[0]), met = new Set<number>();
       if (came >= 0) events.forEach(({ activity }, at) => { if (met.has(activity)) return; met.add(activity); add(all, activity); if (at < came) add(before, activity); });
     }
-    found = { last: ends >= NEARLY * own.length, after: (step) => (all.get(step) ?? 0) >= FEWEST && 2 * (before.get(step) ?? 0) > all.get(step)! };
+    found = { step: steps[0], last: ends >= NEARLY * own.length, after: (step) => (all.get(step) ?? 0) >= FEWEST && 2 * (before.get(step) ?? 0) > all.get(step)! };
   }
   columns.set(id, found);
   return found;

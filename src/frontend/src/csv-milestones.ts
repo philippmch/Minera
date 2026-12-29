@@ -99,23 +99,34 @@ const IS_SO = /^(?:1(?:\.0+)?|true|t|yes|y|x|ja|j|oui|s[iíì]|sim)$/i, IS_NOT_S
  * took the same path, and that one airline cancels four times as many as the others could not be seen. Such a row is a case of one step,
  * called as its column, at the time that was planned.
  */
-function calledOff(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[]): { calledOff?: CalledOff } {
+function calledOff(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[], dayFirst: boolean): { calledOff?: CalledOff } {
   const flag = names.find((name, at) => CALLED_OFF.test(name.trim()) && rows.every((row) => { const text = (row[at] ?? "").trim(); return IS_SO.test(text) || IS_NOT_SO.test(text); }) && rows.some((row) => (row[at] ?? "").trim()));
-  const planned = dates.find((date) => date.why === "plan" && !date.notes && date.filled >= 0.95 * rows.length), told = planned && flag === undefined ? calledOffStatus(names, rows, dates) : {};
+  const planned = dates.find((date) => date.why === "plan" && !date.notes && date.filled >= 0.95 * rows.length), told = planned && flag === undefined ? calledOffStatus(names, rows, dates, planned, dayFirst) : {};
   return planned && (flag !== undefined || told.flag !== undefined) ? { calledOff: { flag: flag ?? told.flag!, at: planned.name, ...(planned.day ? { day: planned.day } : {}), ...(told.values ? { values: told.values } : {}) } } : {};
 }
-const OFF_STATUS = /^(?:cancell?ed|called off|aborted|withdrawn|storniert|abgesagt|annul[ée]e?|cancelad[oa]|anulad[oa]|annullat[oa]|geannuleerd|odwołan[aey])(?![\p{L}\d])/iu;
+const OFF_STATUS = /^(?:cancell?ed|called off|missed|aborted|withdrawn|storniert|abgesagt|annul[ée]e?|cancelad[oa]|anulad[oa]|annullat[oa]|geannuleerd|odwołan[aey])(?![\p{L}\d])/iu;
+/**
+ * Round LM-C286: what a status says of a row nothing has been done for yet, and the part of a value's rows whose planned day must be over for it to say
+ * what came of them. A care agency's visits are "Completed", "Cancelled" or "Missed", and the 999 missed ones, which it is all about, were left out
+ * as rows without a time: "89% of the cases end with “Actual end” and 11% with “Cancelled”".
+ */
+const YET_TO_DO = /(?<![a-z])(?:not (?:yet )?(?:started|begun|done|due|assigned)|to ?do|open|new|draft|pending|planned|scheduled|booked|confirmed|reserved|assigned|allocated|accepted|approved|requested|registered|created|issued|ordered|queued|waiting|awaiting|upcoming|on hold|in (?:progress|process|bearbeitung|behandeling|corso)|running|active|ongoing|overdue|unknown|offen|neu|geplant|gebucht|bestatigt|laufend|uberfallig|ouverte?|nouveau|prevue?|planifiee?|confirmee?|en (?:cours|curso|attente)|abiert[oa]|pendiente|programad[oa]|planificad[oa]|confirmad[oa]|apert[oa]|pianificat[oa]|programmat[oa]|confermat[oa]|gepland|bevestigd|lopend|planerad|bokad|pagaende|planlagt|zaplanowan[aey]|nowe)(?![a-z])/, DAY_GONE = 0.8;
 /**
  * Round LM-C268: a theatre list says in a status what was called off, and has no other time of it than the planned ones. The 6% of a year's
  * operations that were cancelled were left out as rows without a time, and with them that one specialty's were since September.
  */
-function calledOffStatus(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[]): { flag?: string; values?: string[] } {
+function calledOffStatus(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[], due: MilestoneDate, dayFirst: boolean): { flag?: string; values?: string[] } {
   const steps = dates.filter((date) => date.step).map(({ name }) => names.indexOf(name)), empty = rows.map((row) => steps.every((at) => !(row[at] ?? "").trim()));
+  const dueColumn = names.indexOf(due.day ?? due.name), dueAt = rows.map((row) => fileTime(row[dueColumn], dayFirst)), latest = rows.reduce((most, row) => steps.reduce((last, at) => { const time = fileTime(row[at], dayFirst); return time > last ? time : last; }, most), -Infinity);
   for (const [at, flag] of names.entries()) {
     if (dates.some(({ name }) => name === flag) || !STATUS_OF_ROW.test(plain(flag.trim()))) continue;
     const said = rows.map((row) => (row[at] ?? "").trim()), all = [...new Set(said)].filter(Boolean);
     if (all.length < 2 || all.length > MOST_STATUSES) continue;
-    const values = all.filter((value) => { if (!OFF_STATUS.test(value) && !DID_NOT_COME.test(value)) return false; const own = empty.filter((_, row) => said[row] === value); return own.filter(Boolean).length >= STILL_AHEAD * own.length; });
+    const values = all.filter((value) => {
+      const own = [...empty.keys()].filter((row) => said[row] === value);
+      if (own.filter((row) => empty[row]).length < STILL_AHEAD * own.length) return false;
+      return OFF_STATUS.test(value) || DID_NOT_COME.test(value) || own.length >= CALLED_OFF_ROWS && !YET_TO_DO.test(plain(value)) && own.filter((row) => dueAt[row] <= latest).length >= DAY_GONE * own.length;
+    });
     if (values.length) return { flag, values };
   }
   return {};
@@ -665,9 +676,10 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
   const eachRow = !caseColumn && facts.length >= CLOCKS && rows.length >= 5 && !suggestCsvColumns(names).activityColumn && (lines || !names.some((name) => caseNamed(name)));
   if (!caseColumn && !eachRow) return null;
   const dates = clocks.map((clock): MilestoneDate => ({ name: clock.name, filled: clock.values.filter(Boolean).length, step: !clock.planned, ...(clock.planned ? { why: "plan" as const } : {}), day: dayOf(clock).name }));
+  const dayFirst = slashDatesDayFirst(days.flatMap((column) => column.values.filter(Boolean)));
   return {
-    caseColumn: caseColumn?.name ?? null, ...(eachRow ? { likely: true, eachRow } : own ? {} : { caseDay: main.name }), ...(again && !lines ? { again: true } : {}), dayFirst: slashDatesDayFirst(days.flatMap((column) => column.values.filter(Boolean))),
-    dates, ...calledOff(names, rows, dates),
+    caseColumn: caseColumn?.name ?? null, ...(eachRow ? { likely: true, eachRow } : own ? {} : { caseDay: main.name }), ...(again && !lines ? { again: true } : {}), dayFirst,
+    dates, ...calledOff(names, rows, dates, dayFirst),
   };
 }
 
@@ -765,7 +777,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const begins = unique.find((id) => id.name === names[0] && !/^(?:row|sys|record|line)?[ _]?(?:id|key|no|nr|uuid|guid)$/i.test(id.name.trim()) && !whoseCase(id.name));
   const caseColumn = (begins ?? unique.find((id) => id.name === named) ?? unique.find((id) => !whoseCase(id.name)) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates, dayFirst) ?? titleAgain(names, rows, dates, dayFirst) : undefined);
   if (!caseColumn) return null;
-  return { caseColumn, dates, dayFirst, ...filler, ...lastDay(names, rows, dates, dayFirst), ...calledOff(names, rows, dates), ...neverCame(names, rows, dates, dayFirst), ...toCome(names, rows, dates, dayFirst) };
+  return { caseColumn, dates, dayFirst, ...filler, ...lastDay(names, rows, dates, dayFirst), ...calledOff(names, rows, dates, dayFirst), ...neverCame(names, rows, dates, dayFirst), ...toCome(names, rows, dates, dayFirst) };
 }
 
 const STATUS_COLUMN = /(^|[^a-z])(status|state|zustand|statut|estado|stato)$/;

@@ -558,7 +558,24 @@ export function* kindChangeSlices(cases: Pick<LogCases, "table" | "running" | "l
   const deeds = yield* kindDeedSlices(cases, columns, when);
   if (!deeds) return [];
   const asked = new Set(deeds.deeds.map((deed) => deed.kind === "of" ? deed.group : null));
-  return yield* changesOf(deeds, columns.filter(({ group, by }) => asked.has(group) && !status.has(by) && !saysOutcome(by.replace(/^(?:case|event):/, ""))), when, KINDS, PART_ERRORS);
+  const found = yield* changesOf(deeds, columns.filter(({ group, by }) => asked.has(group) && !status.has(by) && !saysOutcome(by.replace(/^(?:case|event):/, ""))), when, KINDS, PART_ERRORS);
+  return found.filter((change) => stillAmongThoseWithOne(change, columns, when));
+}
+/** Of a change in who has a value, what must be left of it among the cases that have any. */
+const LEFT_OF_IT = 0.5;
+/**
+ * Round LM-C286: a sample gets its instrument at the measurement, and those rejected before never get one: "since October 19% of the cases with
+ * Client “Aqua Nord” have Instrument “ICP-1”, 33% before" was that more of them are rejected. Of a column whose values come with a step on the
+ * way it must be so of the cases with one as well.
+ */
+function stillAmongThoseWithOne({ deed, group, at, cases, held, periods }: ShareChange, columns: readonly LogPart[], when: CasePeriods): boolean {
+  const own = deed.kind === "of" ? columns.find((part) => part.group === deed.group) : undefined;
+  if (!own?.toCome) return true;
+  const among = group && new Set(columns.find((part) => part.group === group)?.cases), any = [new Set<number>(), new Set<number>()];
+  for (const { by, cases } of columns) if (by === own.by) for (const index of cases) if (periods[when.of[index]]?.usable && (!among || among.has(index))) any[when.of[index] < at ? 0 : 1].add(index);
+  if (!any[0].size || !any[1].size) return false;
+  const gap = held[1] / any[1].size - held[0] / any[0].size, all = held[1] / cases[1] - held[0] / cases[0];
+  return Math.sign(gap) === Math.sign(all) && Math.abs(gap) >= LEFT_OF_IT * Math.abs(all);
 }
 
 /** Periods from which on a slow change can be told from a sudden one. */

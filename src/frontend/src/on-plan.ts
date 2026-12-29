@@ -206,19 +206,21 @@ function* findPlans(table: FlatCases, when: CasePeriods | null): Slices<OnPlan[]
     if (!planned && !(days && (date.named || OVER_NAMED.test(plainName(date.label))))) continue;
     const near = (yield* nearestStep(table, date)) ?? (days ? yield* nearestStep(table, date, false) : null), leeway = near && (days ? 0 : LEEWAYS.find(([typical]) => near.apart <= typical)?.[1]);
     if (!near || leeway === undefined || leeway === null || found.some(({ step, begun }) => step === near.step && begun === near.begun)) continue;
-    const { step, begun } = near, met = new Int8Array(size).fill(OPEN), offs: number[] = [], late: number[] = [];
+    const { step, begun } = near, met = new Int8Array(size).fill(OPEN), offs: number[] = [], late: number[] = [], places = new Int32Array(size).fill(-1);
     let early = 0;
     yield* inChunks(size, (from, to) => {
       for (let index = from; index < to; index++) {
         const exact = (firstTime(table, index, step, begun) - date.at[index]) / 1000, off = days ? DAY * Math.ceil(exact / DAY) : exact;
         if (Number.isNaN(off)) continue;
         offs.push(off);
+        places[index] = table.steps.indexOf(step, table.offsets[index]);
         met[index] = off > leeway ? MISSED : MET;
         if (off > leeway) late.push(index); else if (off < -leeway) early++;
       }
     });
     if (offs.length < FEWEST || late.length < Math.max(FEWEST_LATE, LATE * offs.length) || days && offs.length - late.length < KEPT * offs.length) continue;
-    const often = mostOften({ met }, table);
+    // Round LM-C286: one carer comes half an hour late to nine visits in ten, and "with Area “North” that is 54%" was all that was told: who did the step was no column.
+    const columns = withPeople(table, places), often = mostOften({ met }, { ...table, columns });
     found.push({ label: date.label, step, begun, leeway, typical: middle(offs), cases: offs.length, early, late: Int32Array.from(late), often, ...sinceWhen(longDue(met, (index) => date.at[index], offs, leeway, table), often, table.columns, when), ...(days ? { days } : {}) });
   }
   for (const plan of yield* stepPlanSlices(table)) found.push(...yield* ownPlans(table, plan, when));

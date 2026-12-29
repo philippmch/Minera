@@ -12,7 +12,7 @@ import { holdsCodes, holdsWords, namesVariants } from "./column-doubles";
 import { namesCases } from "./restarted-numbers";
 import { columnsOf, leanLog, namedColumns, type LeanCases, type LeanColumn } from "./lean-cases";
 import { codedColumn } from "./event-codes";
-import { givenAtTheEnd } from "./given-late";
+import { cameWithAStep, stepItCameWith } from "./given-late";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -20,6 +20,8 @@ export interface CaseColumn {
   /** The column's name ("Priority"). */
   label: string;
   values: readonly string[];
+  /** Round LM-C286: the step its values came with, where not all cases come to it (given-late.ts): how an objection came in is known once there is one. */
+  came?: number;
   /** Each case's place in `values`, NO_VALUE without one. */
   of: Uint8Array;
   /** The cases shown differ by it, (nearly) all keep one value, and it is not how long they took: a time can be promised by it. */
@@ -201,6 +203,7 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
   const columns = new Map<string, CaseColumn>();
   for (const [id, column] of found) {
     if (!column) continue;
+    const came = column.cases < size ? stepItCameWith(traces, { level: id.startsWith("case:") ? "case" : "event", key: column.label }) : null;
     const names = [...column.values.keys()];
     // Round LM-C160: "+02:00" in place of "+01:00" is summer in Berlin, not another kind of case.
     if (onlyOffsets(names)) continue;
@@ -210,7 +213,7 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     const order = names.map((_, place) => place).sort((a, b) => plain.compare(names[a], names[b]));
     const moved = new Uint8Array(names.length);
     order.forEach((place, at) => { moved[place] = at; });
-    columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))), ...(column.late >= FROM_START * column.cases && !givenOnTheWay(traces, column.label) ? { late: true as const } : {}) });
+    columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))), ...(column.late >= FROM_START * column.cases && !givenOnTheWay(traces, column.label) ? { late: true as const } : {}), ...(came === null ? {} : { came }) });
   }
   // Round LM-C227: a number whose word stands in another column says nothing by itself, nor does the variant a process mining tool wrote down.
   for (const [id, column] of columns) {
@@ -332,7 +335,7 @@ export function* caseGapSlices(traces: readonly Trace[]): Slices<CaseGaps> {
   const gaps = new Map<string, Uint8Array | null>();
   for (const level of ["case", "event"] as const) for (const [key, { given, cases, first, changing }] of seen[level])
     // Round LM-C212: nor one written into every row of a case once it is over: "100% of them are cases with no stars", of the orders cancelled, said that nobody rates these.
-    if (first >= FROM_START * cases && changing <= CHANGING * cases && !(cases < size && givenAtTheEnd(traces, { level, key }))) gaps.set(`${level}:${key}`, cases === size ? null : given.map((one) => 1 - one));
+    if (first >= FROM_START * cases && changing <= CHANGING * cases && !(cases < size && cameWithAStep(traces, { level, key }))) gaps.set(`${level}:${key}`, cases === size ? null : given.map((one) => 1 - one));
   return gaps;
 }
 

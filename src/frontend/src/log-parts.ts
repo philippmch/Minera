@@ -82,12 +82,14 @@ function* findPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure, l
 /** Some of a log's cases, by their places in it; `by` is the grouping it is a group of ("event:Plant"). */
 export interface LogPart { group: CaseGroup; by: string; column: boolean; cases: Int32Array;
   /** Round LM-C155: of a person or team, whether its work was the same before period `at` as since then (same-work.ts). */
-  sameWork?: (at: number) => boolean; }
+  sameWork?: (at: number) => boolean;
+  /** Round LM-C286: a value of a column that comes with a step on the way (Grouping.toCome). */
+  toCome?: true; }
 
 /** The parts large enough to have changed. */
 export function* logPartSlices(groupings: readonly Grouping[], size: number): Slices<LogPart[]> {
   const found: LogPart[] = [];
-  for (const { id, label, groups, column, placesOf } of groupings) {
+  for (const { id, label, groups, column, placesOf, toCome } of groupings) {
     if (column && saysWhen(label)) continue;
     const large = [...groups].filter((item) => (item.cases ?? size) >= 2 * FEWEST).sort((a, b) => (b.cases ?? 0) - (a.cases ?? 0)).slice(0, PARTS), own = large.map((): number[] => []);
     if (!large.length) continue;
@@ -97,7 +99,7 @@ export function* logPartSlices(groupings: readonly Grouping[], size: number): Sl
       const into = (place: number) => { lists[place]?.push(at); };
       yield* inChunks(size, (from, to) => { for (at = from; at < to; at++) placesOf(at, into); });
     } else yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) large.forEach((group, place) => { if (group.holds(index)) own[place].push(index); }); });
-    large.forEach((group, place) => found.push({ group, by: id, column, cases: Int32Array.from(own[place]) }));
+    large.forEach((group, place) => found.push({ group, by: id, column, cases: Int32Array.from(own[place]), ...(toCome ? { toCome } : {}) }));
   }
   return found;
 }

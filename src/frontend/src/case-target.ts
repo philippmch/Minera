@@ -332,17 +332,30 @@ export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarg
   }
 }
 
+/** Of the cases this many steps on average, for one with a single step not to have run its course. */
+const SOME_STEPS = 1.5;
+/**
+ * Round LM-C286: the cases whose only step is told at the time something was planned for: a visit that was cancelled, or missed, has no other one
+ * (csv-milestones.ts). Each was over by its "Planned end", so 35% of an agency's visits seemed to be, where it is 23% of those that were made.
+ */
+function onlyPlannedOf({ offsets, ends, ids, dates }: FlatCases): ((index: number) => boolean) | null {
+  const all = [...dates?.values() ?? []];
+  if (!all.length || ends.length < SOME_STEPS * ids.length) return null;
+  return (index) => { const time = ends[offsets[index]]; return offsets[index + 1] - offsets[index] === 1 && all.some(({ at, days }) => days ? at[index] >= time && at[index] - time < 86_400_000 : at[index] === time); };
+}
+
 /** Round LM-C70: the same for a target by each case's date: against its last step, or the last time it reached the target's. */
 function* dueSlices(table: FlatCases, due: NonNullable<CaseTarget["due"]>, { met, took, waits: waiting, margin }: Required<Omit<TargetResult, "target" | "ended">>, measure: (start: number, end: number) => number, running: Uint8Array,
   logEnds: readonly { until: number; end: number }[], isAfter: (index: number, step: number) => boolean): Slices<void> {
   const { offsets, steps, ends } = table, dates = table.dates?.get(due.id)?.at, wanted = due.step === null ? -1 : table.names.indexOf(due.step);
   if (!dates || (due.step !== null && wanted < 0)) return;
+  const neverCame = wanted < 0 ? onlyPlannedOf(table) : null;
   let log = 0;
   yield* inChunks(met.length, (lower, upper) => {
     for (let index = lower; index < upper; index++) {
       while (index >= logEnds[log].until && log < logEnds.length - 1) log++;
       const date = dates[index];
-      if (Number.isNaN(date)) continue;
+      if (Number.isNaN(date) || neverCame?.(index)) continue;
       let reached = -Infinity;
       for (let at = offsets[index]; at < offsets[index + 1]; at++) if ((wanted < 0 ? !isAfter(index, steps[at]) : steps[at] === wanted) && ends[at] > reached) reached = ends[at];
       // Not there yet: late once the date has passed. A case that stopped long ago is done when all of it counts, and never got to a step.

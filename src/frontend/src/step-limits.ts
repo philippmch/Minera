@@ -289,6 +289,9 @@ const AS_GOOD = 4;
 /** Round LM-C182: and how much less a far rounder one right beside it (by this part of it) may be. */
 const HARDLY_LESS = 16, BESIDE = 0.02;
 
+/** Round LM-C286: how much a surer slope may climb, of what a jump does, for the jump to count beside it. */
+const HIDES = 0.5;
+
 /** A number at which something jumps, and how surely. */
 interface Jump { at: number; sure: number; /** Of a share, that of the step. */ step?: number; /** Round LM-C285: of a wait, the step it is for. */ waited?: number; }
 /** The places in order at which a jump is looked for, each where the next number begins, so that cases of one number stay together. */
@@ -394,7 +397,10 @@ function* jumpAmong(read: Read, order: Int32Array, asked: readonly number[], kno
     return Math.abs(jump) >= JUMP && (share(step, at, up) - share(step, down, at)) / jump >= THERE_TOO
       && (!read.few || onTheirSides(cuts.length, at, (low, high) => share(step, low, high), (low, high) => Math.sqrt(usual * (1 - usual) / ((high < 0 ? 0 : all[high]) - (low < 0 ? 0 : all[low])))));
   };
-  const best = known.length ? surest.find((own) => known.every(elsewhere(read.values, order, read.values[order[cuts[own.at]]])) && jumps(own)) : surest[0] && jumps(surest[0]) ? surest[0] : undefined;
+  // Round LM-C286: of the removals booked long ahead many are still to come, so ever fewer of them were "Loading started" the later they are due. As that is
+  // surer than that those booked under 7 days ahead are put off, 30% and 6%, no number was found. A slope of less than half as much hides none.
+  const gap = ({ step, at }: { step: number; at: number }) => Math.abs(share(step, at, cuts.length) - share(step, -1, at)), hidden = (own: number) => surest.slice(0, own).some((surer) => gap(surer) > HIDES * gap(surest[own]));
+  const best = known.length ? surest.find((own) => known.every(elsewhere(read.values, order, read.values[order[cuts[own.at]]])) && jumps(own)) : surest.find((own, place) => jumps(own) && !hidden(place));
   if (!best) return null;
   const { step, at } = best;
   const around = aboutAsSure(cuts, at, (other) => sureness(step, other)), [low] = around, close = closeCuts(read, order, cuts, around), heldBelow = new Float64Array(close.length), asks = asked[step];

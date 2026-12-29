@@ -15,7 +15,7 @@ import { brokenSentences, ownApprovalSentence, ruleSentence, smallShare, type Br
 import { brokenWords, ruleWords, type RuleResult } from "./case-rules";
 import { computeLayout } from "./layout";
 import { phaseFigures, phaseGraph, type Phase, type PhaseStays } from "./phases";
-import { lateSentences, type LateWhy } from "./target-late";
+import { lateSentences, lateWithText, type LateWhy } from "./target-late";
 import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { OWNER_KEY } from "./owner-key";
 import { endsInShort, onlyTheseEndSo, slightInShort, strongInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
@@ -232,7 +232,7 @@ export interface ReportFindings {
   /** Round LM-C282: the steps that wait for the day a case names, and what comes of a step done shortly before it. */
   itsDays?: readonly ItsDay[];
   shortBefore?: readonly ShortBefore[];
-  ownDate?: { target: CaseTarget; kept: TargetCount; lateness: number; set: readonly TargetSetting[] } | null;
+  ownDate?: { target: CaseTarget; kept: TargetCount; lateness: number; set: readonly TargetSetting[]; often?: LateWhy["often"] } | null;
   /** Round LM-C94: what the cases are worth (`reading`: how a case's own is read where it changes), and all of the log's when they are a part of it. */
   amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null; /** Round LM-C96: what went out beside what came in, and what is left. */ other?: ReturnType<typeof otherSide>; /** Round LM-C97: what was planned beside what it came to. */ plan?: AgainstPlan | null; /** Round LM-C202: "1.6% of the Quantity". */ share?: string | null; /** Round LM-C98: the case furthest from its plan. */ furthest?: { id: string; planned: number; actual: number } };
   /** Round LM-C95: the unfinished cases by the step they are at, and what waits where on an average day. */
@@ -601,7 +601,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C273: of the late ones those that are not there yet are the ones to see to.
   const stillDue = (line: ReportText[] | null, { due }: CaseTarget) => { const open = due && f.overdue?.find((item) => item.label === due.label && item.step === due.step), last = line?.at(-1); return open && typeof last === "string" && last.endsWith(".") ? [...line!.slice(0, -1), `${last.slice(0, -1)}, and `, { b: count(open.ids.length) }, ` of them ${open.step === null ? open.ids.length === 1 ? "is not over" : "are not over" : `${open.ids.length === 1 ? "has" : "have"} still to get there`}.`] : line; };
   for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) tell({ view: "timing", kind: "held" }, stillDue(line, target)!); }
-  if (f.ownDate) { const { target, kept, lateness, set } = f.ownDate, line = targetSentence(kept, target, kept.missed ? duration(lateness) : undefined); if (line) items.push({ at: { view: "timing", kind: "held" }, text: stillDue(line, target)!, hold: set }); }
+  if (f.ownDate) { const { target, kept, lateness, set, often } = f.ownDate, line = targetSentence(kept, target, kept.missed ? duration(lateness) : undefined); if (line) items.push({ at: { view: "timing", kind: "held" }, text: [...stillDue(line, target)!, ...(often ? lateWithText(often) : [])], hold: set }); }
   for (const item of toldPlans(f.onPlan)) { tell({ view: "timing", kind: "held", part: PLAN_PART }, onPlanSentence(item, activityNames)); of(casesAt(item.late, onPlanCases(item, activityNames), total)); }
   const dues = [f.ownDate?.target.due, ...(f.targets ?? []).map(({ target }) => target.due)];
   // Round LM-C273: of cases kept because they are overdue that all of them are is no news.

@@ -79,10 +79,13 @@ function* untilTarget(table: FlatCases, { target, met }: TargetResult): Slices<F
 /** Round LM-C74: a column that tells whether the case was late ("SLA breached", "On time") is the outcome, not what brought it about. */
 const OUTCOME = /(?:^|[^a-z])(?:sla|(?:is)?late|on[ _-]?time|in[ _-]?time|met|missed)(?:$|[^a-z])|breach|overdue|delay|versp[aä]t|verzug|p[uü]nktlich|termintreu|retard|retras|te laat/iu;
 
+/** Round LM-C286: how much further a value whose cases are seldom late must lie apart than one whose cases often are, to be told instead. */
+const SELDOM_COUNTS = 1.5;
 /** A column the import made from the texts of another ("Summary (step)"): of two that say the same the file's own is named. */
 const MADE = /\(step(?: \d+)?\)$/;
 /** The value whose cases miss the target most often, weighed by its cases; null when none does beyond chance. */
-export function mostOften({ target, met }: Pick<TargetResult, "met"> & { target?: Pick<CaseTarget, "by"> }, table: FlatCases): LateWhy["often"] {
+/** `either` (round LM-C286): or least often, where that sets one value further apart: the loans within the country, of which 9% come back late, 41% of the others. */
+export function mostOften({ target, met }: Pick<TargetResult, "met"> & { target?: Pick<CaseTarget, "by"> }, table: FlatCases, either = false): LateWhy["often"] {
   const found: { often: NonNullable<LateWhy["often"]>; weight: number }[] = [];
   let looked = 0;
   for (const [id, column] of table.columns ?? []) {
@@ -101,9 +104,9 @@ export function mostOften({ target, met }: Pick<TargetResult, "met"> & { target?
       if (saysNothing(value) || of[place] < FEWEST || others < FEWEST) return;
       looked++;
       if (!sharesApart(late[place], of[place], lateOthers, others)) return;
-      if (OUTCOME.test(column.label) && late[place] >= 0.9 * of[place] && lateOthers <= 0.1 * others) return;
+      if (OUTCOME.test(column.label) && (late[place] >= 0.9 * of[place] && lateOthers <= 0.1 * others || late[place] <= 0.1 * of[place] && lateOthers >= 0.9 * others)) return;
       const gap = late[place] / of[place] - lateOthers / others, weight = gap * gap * of[place] * others / all;
-      if (gap > 0) found.push({ weight, often: { label: column.label, value, late: late[place], of: of[place], lateOthers, others } });
+      if (gap > 0 || either) found.push({ weight: gap > 0 ? weight : weight / SELDOM_COUNTS, often: { label: column.label, value, late: late[place], of: of[place], lateOthers, others } });
     });
   }
   // Round LM-C78: beyond chance among as many values as were looked at.
@@ -113,6 +116,10 @@ export function mostOften({ target, met }: Pick<TargetResult, "met"> & { target?
 
 /** Round LM-C174: steps whose shares of the late cases and of the others are this near each other are the same cases going on: "84% go through “Contract drawn up”, 6% of those in time" and once more of “Contract signed”. */
 const SAME = 0.02;
+
+/** Round LM-C286: " With Country “UK” 9% are late, with the others 41%." */
+export const lateWithText = ({ label, value, late, of, lateOthers, others }: NonNullable<LateWhy["often"]>): ComparisonText[] =>
+  [" With ", { b: `${label} “${value}”` }, ` ${shareText(late, of)} are late, with the others ${shareText(lateOthers, others)}.`];
 
 /** What the cases late for a target have in common, or null while too few are late (or in time) to tell. */
 export function* lateWhySlices(table: FlatCases, result: TargetResult, measure: SpanMeasure): Slices<LateWhy | null> {

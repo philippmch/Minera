@@ -8,7 +8,7 @@ import { withArticle, type SpanMeasure } from "./attribute-breakdown";
 import { saysOutcome } from "./case-columns";
 import { everyGroup, type CaseGroup, type Grouping } from "./case-groups";
 import { RUNNING } from "./case-target";
-import { errorsAmong } from "./chance";
+import { errorsAmong, outcomeErrors } from "./chance";
 import { withoutClosingSlices } from "./closing-step";
 import { sharesApart, type ComparisonText } from "./compare";
 import { decidedSlices } from "./decided-cases";
@@ -204,7 +204,7 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
       if (cases < FEWEST || others < FEWEST) continue;
       // More of its cases still run than of the others: the quick ends came first.
       const unsure = Math.abs(left / (left + cases) - (open - left) / (open - left + others)) > STILL;
-      const apart = ways.map((count, end) => !unsure && groups[end].given !== undefined && wide(count / cases, rest[end] / others) && sharesApart(count, cases, rest[end], others, errors) ? Math.sign(count / cases - rest[end] / others) : 0);
+      const apart = ways.map((count, end) => !unsure && groups[end].given !== undefined && wide(count / cases, rest[end] / others) && sharesApart(count, cases, rest[end], others, outcomeErrors(looked, count / cases - rest[end] / others)) ? Math.sign(count / cases - rest[end] / others) : 0);
       if (!apart.some(Boolean)) continue;
       found.push({ by: item.id, column: item.label, id: group.id, name: group.name.short, words: group.name.words, over: cases, cases: ways, others: { over: others, cases: rest }, apart, side,
         weights: weightsOf(ways, cases, rest, others, apart), months: monthsOf(side) });

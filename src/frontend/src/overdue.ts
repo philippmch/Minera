@@ -31,7 +31,7 @@ const DATED = 20, OF_ALL = 0.3, ANY_KEPT = 0.05;
 /** So many are told of; and where more of those whose day has come never got there, the step is not always recorded. */
 const FEWEST = 5, AT_MOST = 0.25;
 
-export interface OwnDate { target: CaseTarget; kept: TargetCount; lateness: number; set: readonly TargetSetting[]; result: TargetResult }
+export interface OwnDate { target: CaseTarget; kept: TargetCount; lateness: number; set: readonly TargetSetting[]; result: TargetResult; /** Round LM-C286: the value whose cases are late most often, or least. */ often: LateWhy["often"] }
 /** Round LM-C136: the log names a deadline of each case ("Decide by") and no target is set by it: how many keep it, and the targets with it. */
 export function* ownDateSlices(cases: LogCases, settings: readonly TargetSetting[], measure: SpanMeasure): Slices<OwnDate | null> {
   const [first] = [...cases.table.dates ?? []].filter(([, { named }]) => named);
@@ -39,7 +39,7 @@ export function* ownDateSlices(cases: LogCases, settings: readonly TargetSetting
   const set = withDueTarget(settings.length ? settings : [NO_TARGET], first[0], stepOfDate(first[1], cases.table)), [result] = yield* targetsOfLogSlices(cases, caseTargets(set.slice(-1), null), measure);
   if (!result) return null;
   const kept = countTarget(result), of = kept.met + kept.missed;
-  return of >= DATED && of >= OF_ALL * cases.table.ids.length && kept.met >= ANY_KEPT * of ? { target: result.target, kept, lateness: targetLateness(result), set, result } : null;
+  return of >= DATED && of >= OF_ALL * cases.table.ids.length && kept.met >= ANY_KEPT * of ? { target: result.target, kept, lateness: targetLateness(result), set, result, often: kept.missed ? mostOften(result, cases.table, true) : null } : null;
 }
 
 /** The cases whose day has passed without what is due, for the targets by a date (`results`) and the steps held against a planned one (`plans`). */

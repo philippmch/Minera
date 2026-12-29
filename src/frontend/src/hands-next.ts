@@ -111,7 +111,7 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
   const all = new Float64Array(width), ways = new Float64Array(width * width), byStaff = (doer: number) => staff[Math.floor(doer / width)];
   for (const [doer, count] of of) if (byStaff(doer)) all[doer % width] += count;
   for (const [key, count] of next) if (byStaff(key % size)) ways[(key % size % width) * width + Math.floor(key / size)] += count;
-  const parallel = new Map<number, boolean>(), beside = (step: number, then: number) => {
+  const cameLater = new Map<number, boolean>(), parallel = new Map<number, boolean>(), beside = (step: number, then: number) => {
     const there = after[step * width + then], back = after[then * width + step], key = step * width + then;
     if (then === step || Math.min(there, back) < EITHER_WAY * (there + back)) return false;
     if (!parallel.has(key)) parallel.set(key, !comesBack(step, then));
@@ -507,13 +507,32 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     });
   }
 
+  /**
+   * Round LM-C286: whether cases mostly come to `came` after `step`. One warden's parking fines are objected to in 27%, the others' in 9%, and it was
+   * not said: the way an objection came in by is a column, and among the fines with one all are objected to, whoever wrote them.
+   */
+  function later(step: number, came: number): boolean {
+    const key = step * width + came, known = cameLater.get(key);
+    if (known !== undefined) return known;
+    let sooner = 0, both = 0;
+    for (let index = 0; index < ids.length; index++) {
+      const own = steps.subarray(offsets[index], offsets[index + 1]), at = own.indexOf(step), other = own.indexOf(came);
+      if (at < 0 || other < 0) continue;
+      both++;
+      if (at < other) sooner++;
+    }
+    const is = 2 * sooner > both;
+    cameLater.set(key, is);
+    return is;
+  }
+
   /** Those whose difference stands on the same kind of cases, by whatever column these are told apart, and (where `walk` says it) after the same step before. */
   function* onSameCases(found: readonly Found[], walk: Walk, every: (step: number, then: number) => number, went: Float64Array): Slices<Found[]> {
     let left = [...found];
-    const kindsOf: { count: number; at: (index: number, before: number) => number }[] = kindColumns(columns, people!.names).filter(({ values }) => values.length <= MOST_KINDS)
-      .map((column) => ({ count: column.values.length + 1, at: (index) => column.of[index] === NO_VALUE ? 0 : column.of[index] + 1 }));
+    const kindsOf: { count: number; came?: number; at: (index: number, before: number) => number }[] = kindColumns(columns, people!.names).filter(({ values }) => values.length <= MOST_KINDS)
+      .map((column) => ({ count: column.values.length + 1, came: column.came, at: (index) => column.of[index] === NO_VALUE ? 0 : column.of[index] + 1 }));
     if (walk !== rightAfter) kindsOf.push({ count: width + 1, at: (_, before) => before });
-    for (const { count: strata, at } of kindsOf) {
+    for (const { count: strata, came, at } of kindsOf) {
       if (!left.length) break;
       const doers = new Map<number, number>(), wanted = new Map<number, number>(), stepsAsked = new Set<number>();
       for (const { doer, then } of left) { if (!doers.has(doer)) doers.set(doer, doers.size); const key = doer % width * width + then; if (!wanted.has(key)) wanted.set(key, wanted.size); stepsAsked.add(doer % width); }
@@ -532,6 +551,7 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
       });
       left = left.filter(({ doer, then, times, of: count }) => {
         const step = doer % width, one = byStaff(doer) ? 1 : 0, place = doers.get(doer)!, way = wanted.get(step * width + then)!;
+        if (came !== undefined && later(step, came)) return true;
         let compared = 0, did = 0, expected = 0, beyond = 0, spread = 0;
         for (let kind = 0; kind < strata; kind++) {
           const mine = ownOf[place * strata + kind] - ownOpen[(place * wanted.size + way) * strata + kind], rest = stepOf[step * strata + kind] - wayOpen[way * strata + kind] - one * mine;

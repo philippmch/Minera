@@ -12,6 +12,7 @@ import { lastingSlices } from "./lasting";
 import { countTarget, MET, MISSED, RUNNING, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
 import { AN_END, type CaseSides, type GroupName, type Pair } from "./compare";
 import { beforeClosing, closingStep } from "./closing-step";
+import { cameWithAStep } from "./given-late";
 import { clockDay, clockOffset, clockText, UTC_CLOCK, type LogClock } from "./log-clock";
 import { joinedGroup } from "./joined-parts";
 import { cellAt, leanLog } from "./lean-cases";
@@ -57,6 +58,8 @@ export interface Grouping {
   lacking?: true;
   /** Round OS: a column a case has several values of, most of them not among the groups: whoever looks at one of 9,000 products mostly looks at more of them. */
   fewOfMany?: true;
+  /** Round LM-C286: a column whose values come with a step on the way: a case without one is not there yet, or never got there. */
+  toCome?: true;
   /** Round LM-C199: of how they end, the step that then closes them (closing-step.ts). */
   closing?: number;
   /** Round LM-C278: of how they end, that the cases last until something ends them (lasting.ts): those that still go on are a group like the others. */
@@ -651,11 +654,14 @@ function saidParts(grouping: Grouping | null, { level, perCase }: AttributeBreak
 
 /** Round OY: of a number that says which one a case is, as many as may be asked each since when it is not as before. */
 const MOST_NUMBERED = 100;
+/** Round LM-C286: without the cases that have no value yet, where one comes with a step on the way: of the loans "without Courier" ever more are only not shipped yet. */
+const withoutToCome = (traces: readonly Trace[], grouping: Grouping | null, entry: AttributeBreakdown): Grouping | null =>
+  grouping?.groups.some(({ id }) => id === NO_VALUE_GROUP) && cameWithAStep(traces, entry) ? { ...grouping, toCome: true, groups: grouping.groups.filter(({ id }) => id !== NO_VALUE_GROUP) } : grouping;
 /** Round LM-C102: the parts of a log a change may be in: the cases with a column's value, through a step, or a person's. */
 export function* partGroupingSlices(traces: readonly Trace[], cases: FlatCases, breakdowns: readonly AttributeBreakdown[]): Slices<Grouping[]> {
   const found: (Grouping | null)[] = [];
   // A date's values are periods themselves, and so are those of an intake or a fiscal year.
-  for (const entry of comparedColumns(breakdowns)) if (!namesPeriods(entry) && entry.key !== OWNER_KEY && !(entry.numeric && entry.distinct > MOST_NUMBERED && numberOfOne(entry.key))) { found.push(saidParts(columnGrouping(traces, entry), entry)); yield; }
+  for (const entry of comparedColumns(breakdowns)) if (!namesPeriods(entry) && entry.key !== OWNER_KEY && !(entry.numeric && entry.distinct > MOST_NUMBERED && numberOfOne(entry.key))) { found.push(withoutToCome(traces, saidParts(columnGrouping(traces, entry), entry), entry)); yield; }
   const steps = stepGrouping(cases);
   // The groups by a step repeated come after these: placesOf goes on naming the right ones.
   if (steps) found.push({ ...steps, groups: steps.groups.filter((group) => group.id.startsWith("through:")) });

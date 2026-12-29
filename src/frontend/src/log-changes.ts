@@ -204,6 +204,8 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   // Round LM-C281: a longer wait of all is no news where one part of the log takes longer for it and the others do not (those that go through a step of their own: `notOfPartsSlices`).
   found.times = found.times.filter(({ value, group, median }) => group || value.kind !== "time" || !held.some(({ group: part, mean, others, reasons }) => !part.id.startsWith("through:") && reasons?.some(({ from, to, gap }) => from === value.from && to === value.to && gap * (median[1] - median[0]) > 0) && Math.abs(others[1] - others[0]) <= STILL * Math.abs(mean[1] - mean[0])));
   if (found.times.length && held.length) found.times = yield* notOfPartsSlices(found.times, held, cases.table);
+  const twice = held.filter((part) => onlyThatWait(part, found.times));
+  if (twice.length > 1) found.parts = held.filter((part) => !twice.includes(part));
   // A step comes to be taken by a case, a person to work on it: what it is of is a column's to say.
   // Round LM-C131: a log of four years is shown by its quarters; what a bad March was is only seen by month.
   const months = /^cases started in (?:Q\d )?\d{4}$/.test(when.periods[0].name.words) ? yield* casePeriodSlices(cases.table, clock, measure, cases.later, true) : null;
@@ -280,6 +282,19 @@ function* waitTurnsThem({ group, at, held, cases }: ShareChange, step: number, o
 }
 const endsWithOrder = ({ deed: end, group, at, held, cases }: ShareChange, { deed, group: of, at: since }: ShareChange): boolean => end.kind === "ends" && deed.kind === "order" && group?.id === of?.id && Math.abs(at - since) <= 1
   && end.step === (held[1] / cases[1] > held[0] / cases[0] ? deed.then : deed.step);
+
+/** How much of what the cases through a step take longer a wait must account for, for them to be told by the wait alone. */
+const ITS_WAIT = 0.6;
+/**
+ * Round LM-C286: a town decides on objections in 43 days since August, 21 before. That stood there three times: "cases going through “Objection
+ * refused” take 16.5 days longer, 17.7 days of it the wait for it", the same of “Objection upheld”, and the wait itself. Who goes through a step
+ * is no part of the log of its own where the wait for that step is longer for all of them.
+ */
+const onlyThatWait = ({ group, at, mean, reasons }: PartChange, times: readonly ValueChange[]): boolean => {
+  const [most] = reasons ?? [], longer = mean[1] - mean[0];
+  return group.id.startsWith("through:") && most !== undefined && most.gap * longer > 0 && Math.abs(most.gap) >= ITS_WAIT * Math.abs(longer) && times.some(({ value, also, group: of, at: since, median }) =>
+    !of && value.kind === "time" && Math.abs(since - at) <= 1 && (median[1] - median[0]) * longer > 0 && [value, ...also].some(({ from, to }) => from === most.from && to === most.to));
+};
 
 /** So much of the cases that take a time must be the same for a change of it to be the same one. */
 const SAME_ONES = 0.9;
