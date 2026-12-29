@@ -37,7 +37,7 @@ export const MOST_VALUES = 20;
 /** A column that changes within more of the cases than this describes their steps. */
 export const CHANGING = 0.1;
 
-const OUTCOME = /(^|[^a-z])(outcome|result|resultat|ergebnis|esito|resultado|wynik|status|state|stato|statut|estado|conclusion|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)|(^|[^a-z])(defects?|errors?|failure|fault|scrap|reject(ion)?|stop|termination|hang ?up|fehler|ausschuss)[ _]?(codes?|reasons?|types?|causes?|grund|art)([^a-z]|$)/i;
+const OUTCOME = /(^|[^a-z])(outcome|result|resultat|résultat|uitkomst|utfall|udfald|ergebnis|esito|risultato|resultado|wynik|status|state|stato|statut|estado|conclusion|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)|(^|[^a-z])(defects?|errors?|failure|fault|scrap|reject(ion)?|stop|termination|hang ?up|fehler|ausschuss)[ _]?(codes?|reasons?|types?|causes?|grund|art)([^a-z]|$)/i;
 /** Round LM-C162: "Accepted: true" by itself is one, "Approved by" and "Approved amount" are not. */
 const CAME_OF_IT = /^(case:)?(is[ _]?)?(accepted|approved|rejected|refused|declined|cancell?ed|selected|withdrawn|granted|denied|won|lost|passed|failed|successful|bestanden)\??$/i;
 /** Round LM-C201: what the customer thought of it, given once all was done: a rating only of theirs, as a borrower's, a hotel's or an employee's is there before. Round OY: a shop's "review_score" too. */
@@ -53,6 +53,9 @@ const BILLED = /(^|[^\p{L}])(bill|billed|charged|facturé|facturado|gefactureerd
  */
 const IN_TIME = /(^|[^\p{L}])(sla (met|missed|breach(ed)?|made|kept|violat(ed|ion)|status)|(made|met|missed|breached|within|in|out of) (the )?sla|on ?time|in time|timely|(is |was )?(late|overdue|delayed)|p[üu]nktlich|termintreu|fristgerecht|versp[äa]tet|en retard|a tiempo|te laat|in ritardo)([^\p{L}]|$)/iu;
 const ABOUT_IT = /(^|[^\p{L}])(reasons?|causes?|codes?|days?|hours?|minutes?|by|fees?|dates?|at|since|grund|gr[üu]nde|tage|raison|motivo)([^\p{L}]|$)/iu;
+/** Round LM-C285: "Outcome", "Test result", "Ergebnis": what came of a case, not how far it has come by now, as a status may say. */
+const HOW_IT_ENDED = /(^|[^\p{L}])(outcome|result|resultat|résultat|uitkomst|utfall|udfald|ergebnis|esito|risultato|resultado|wynik|conclusion|verdict|disposition)([^\p{L}]|$)/iu;
+export const saysHowItEnded = (label: string): boolean => HOW_IT_ENDED.test(spaced(label)) && !ABOUT_IT.test(spaced(label));
 /** Whether a column says whether a case was in time. */
 export const saysInTime = (label: string): boolean => IN_TIME.test(spaced(label)) && !ABOUT_IT.test(spaced(label));
 /** Round OY: "ARR_DELAY", "NAS_DELAY", "Delay (min)", "Days overdue", "Verspätung in Minuten": how late it was. */

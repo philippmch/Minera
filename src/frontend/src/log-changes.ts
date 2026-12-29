@@ -22,7 +22,7 @@ import { RUNNING, type TargetResult } from "./case-target";
 import { inBrief, inFull, texts, type ComparisonText, type Told } from "./compare";
 import { changeTold, sinceName, timeOf, type GroupOverview } from "./group-overview";
 import { joinedParts, joinedShares } from "./joined-parts";
-import { sparedTimeText, withSparedTimesSlices } from "./times-spared";
+import { sparedOfWholeSlices, sparedTimeText, withSparedTimesSlices } from "./times-spared";
 import { limitChangeSlices, ofLimit, withSpared } from "./limit-changes";
 import { lastDoneSlices } from "./last-done";
 import type { LogClock } from "./log-clock";
@@ -33,7 +33,7 @@ import { countedOfSlices, type LogCases } from "./over-time";
 import { onwardChangeSlices } from "./onward-changes";
 import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
 import { withSameWorkSlices } from "./same-work";
-import { bitByBit, deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, originTimes, replacedSteps, shareChangeCases, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
+import { bitByBit, deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, mainlyFrom, originTimes, replacedSteps, shareChangeCases, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { amongCases } from "./share-words";
@@ -211,7 +211,10 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   if (only) found.only = only;
   else if (periods?.change && !found.whole[0]?.gone) {
     const besides = yield* changeBesidesSlices(periods, held, columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), ended);
-    if (besides.beyond || besides.spared) found.besides = besides;
+    // Round LM-C285: or the values whose one wait, that most of it is, is as short as before.
+    const waitsAsBefore = besides.beyond || besides.spared ? null : yield* sparedOfWholeSlices(periods, columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), cases, when, clock, measure);
+    if (waitsAsBefore) besides.waitsAsBefore = waitsAsBefore;
+    if (besides.beyond || besides.spared || waitsAsBefore) found.besides = besides;
   }
   // Which system does the step now is said of all cases already.
   return withSpared(found.alone?.systems && found.alone.systems.step === found.wholeHands?.step ? { ...found, alone: { ...found.alone, systems: undefined } } : found);
@@ -496,12 +499,13 @@ export function wholeChangeTold(periods: GroupOverview | null | undefined, chang
   if (without) return { head: [`Since ${sinceName(periods!.rows[change.row])} `, { b: `${without[0]} cases` }, ` ${without[1]}, so cases take ${duration(change.mean[0] - change.mean[1])} less: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before.`], rest: texts(hands), why: texts(hands) };
   const wait = line && !from && changes ? mainWait(periods, changes) : undefined;
   if (wait) return { ...line!, rest: [...line!.rest, " Most of that comes from ", { b: wait.group!.name.words }, ".", ...texts(hands)] };
-  const spared = line && changes?.besides?.spared ? sparedWords(changes.besides.spared, duration) : [];
+  const spared = line && changes?.besides?.spared ? sparedWords(changes.besides.spared, duration) : texts(sparedTimeText({ spared: changes?.besides?.waitsAsBefore }, duration));
   const dated = line && !from && changes ? datedWait(periods, changes) : undefined, step = dated?.value.kind === "time" ? dated.value.from : null;
   if (dated) return { ...line!, rest: [...line!.rest, ` ${step === null ? "It" : `From “${names[step]}” it`} typically takes ${duration(dated.median[1])} `, { b: `since ${dated.since.since ?? dated.since.short}` }, `, ${duration(dated.median[0])} before.`, ...texts(hands), ...spared] };
   const beyond = line && changes && !from && !mainPart(periods, changes) ? changes.besides?.beyond : undefined;
   if (beyond) return { ...line!, rest: [...line!.rest, " Without the ", { b: beyond.group.name.words }, ", what is left of that is no more than chance.", ...texts(hands)] };
-  return line && { ...line, rest: [...line.rest, ...texts(from, hands), ...spared], why: [...from ? [from] : line.why.length ? line.why : texts(hands), ...spared] };
+  const why = line && mainlyFrom(from || "", plainText(line.why), changes?.whole, change?.reasons, change ? change.mean[1] - change.mean[0] : 0);
+  return line && { ...line, rest: [...line.rest, ...texts(from, hands), ...spared], why: [...why ? [why] : texts(hands), ...spared] };
 }
 
 /** How much more or less often cases do something from which on that is news beside two steps that changed places. */

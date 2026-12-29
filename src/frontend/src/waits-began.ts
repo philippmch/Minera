@@ -32,6 +32,8 @@ const ERRORS = 4.5;
 const CLEARER = 1;
 /** Waits looked at that nothing is told of yet, those most time goes to; numbers held for them at most; and those told. */
 const LOOKED_AT = 12, HELD = 6_000_000, TOLD = 2;
+/** Cases that wait at a step when the log ends for the wait to be asked by itself. */
+const MANY_STAND = 3 * FEWEST;
 /** The part of the cases whose times are of steps side by side at most. */
 const APART = 0.05;
 /** The part of a period's waits that may go on for those that are over to speak for a longer wait. */
@@ -55,7 +57,7 @@ export function* sinceTheyBeganSlices(times: readonly ValueChange[], cases: Pick
   if (long < 2 * FEWEST) return times;
   const known = times.flatMap(({ value }) => value.kind === "time" ? [value] : []), near = (a: CaseTime, b: CaseTime) => a.to === b.to || a.from === b.from;
   const late = (yield* lateWaits(cases, when, measure, period)).filter((value) => !moved(value)), others = late.filter((value) => !known.some((told) => near(told, value)));
-  const forks = late.filter((value) => known.some((told) => told.from === value.from && told.to !== value.to) && !known.some((told) => told.to === value.to));
+  const forks = late.filter((value) => known.some((told) => (told.from === value.from) !== (told.to === value.to)) && !known.some((told) => told.from === value.from && told.to === value.to));
   const waits = yield* waitsOf([...known, ...others, ...forks], cases, when, measure), ways = waits.splice(known.length + others.length);
   const out: ValueChange[] = [];
   let place = 0;
@@ -86,24 +88,30 @@ function ofAllToo({ value, group, from, median, hands }: ValueChange, all: Value
 /**
  * Round LM-C280: a pupil waits as long for a driving test that is passed as for one that is failed. The longer wait was told of those who fail,
  * the smaller part, as only theirs shows by when the cases began: it is told of the way most take from there, the other named beside it.
+ * Round LM-C285: and the other way round. Bills are written five weeks after a reading is checked since October, 9 days before; told was that of the
+ * one in ten where the tenant is asked something in between, "between “Rückfrage” and “Abgerechnet”": the way most take to the same step.
  */
 function* byTheUsualWay(change: ValueChange, own: Waits, ways: readonly Waits[], cases: Pick<LogCases, "table">, when: CasePeriods, clock: LogClock, ended: number, measure: SpanMeasure): Slices<ValueChange> {
   const value = change.value as CaseTime, longer = Math.sign(change.median[1] - change.median[0]);
   if (change.group || change.hands) return change;
-  for (const way of ways.filter((way) => way.value.from === value.from && way.holders.length - way.stands.reduce((sum, waits) => sum + waits, 0) > own.holders.length - own.stands.reduce((sum, waits) => sum + waits, 0))) {
+  for (const way of ways.filter((way) => (way.value.from === value.from) !== (way.value.to === value.to) && way.holders.length - way.stands.reduce((sum, waits) => sum + waits, 0) > own.holders.length - own.stands.reduce((sum, waits) => sum + waits, 0))) {
     const found = (yield* sinceItBegan(way, null, cases, when, clock, ERRORS, ended, measure))?.change;
     if (found && Math.abs(Date.parse(found.from) - Date.parse(change.from)) <= 31 * DAY && Math.sign(found.median[1] - found.median[0]) === longer) return { ...found, started: change.started, also: [value, ...change.also] };
   }
   return change;
 }
 
-/** The times most is spent on that typically begin a period or more after the case did. */
-function* lateWaits({ table }: Pick<LogCases, "table">, when: CasePeriods, measure: SpanMeasure, period: number): Slices<CaseTime[]> {
+/**
+ * The times most is spent on that typically begin a period or more after the case did. Round LM-C285: and those that many cases still wait in when the
+ * log ends. A wait that got far longer two months ago is over for few of the cases that began since then, so by their start nothing shows.
+ */
+function* lateWaits({ table, running }: Pick<LogCases, "table" | "running">, when: CasePeriods, measure: SpanMeasure, period: number): Slices<CaseTime[]> {
   const { offsets, steps, ends, names, ids } = table, width = names.length, walk = yield* caseTimesWalk(table, measure);
-  const places = new Map<number, { sum: number; cases: number; last: number; late: number }>(), at = new Float64Array(width), of = new Int32Array(width).fill(-1);
+  const places = new Map<number, { sum: number; cases: number; last: number; late: number }>(), at = new Float64Array(width), of = new Int32Array(width).fill(-1), stand = new Int32Array(width);
   yield* inChunks(ids.length, (lower, upper) => { for (let index = lower; index < upper; index++) {
     if (when.of[index] < 0) continue;
     const begin = offsets[index], start = ends[begin];
+    if (running[index] === RUNNING && offsets[index + 1] > begin) stand[steps[offsets[index + 1] - 1]]++;
     for (let event = begin; event < offsets[index + 1]; event++) if (of[steps[event]] !== index) { of[steps[event]] = index; at[steps[event]] = ends[event]; }
     walk(index, (from, to, seconds) => {
       if (from === null || from === to) return;
@@ -114,7 +122,7 @@ function* lateWaits({ table }: Pick<LogCases, "table">, when: CasePeriods, measu
       if (place.last !== index) { place.last = index; place.cases++; if (at[from] - start > period) place.late++; }
     });
   } });
-  return [...places].filter(([, { cases, late }]) => cases >= 4 * FEWEST && 2 * late >= cases).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, Math.min(LOOKED_AT, Math.max(3, Math.floor(HELD / ids.length))))
+  return [...places].filter(([key, { cases, late }]) => cases >= 4 * FEWEST && (2 * late >= cases || stand[Math.floor(key / width)] >= MANY_STAND)).sort((a, b) => b[1].sum - a[1].sum || a[0] - b[0]).slice(0, Math.min(LOOKED_AT, Math.max(3, Math.floor(HELD / ids.length))))
     .map(([key]) => ({ kind: "time", from: Math.floor(key / width), to: key % width }));
 }
 
@@ -206,12 +214,13 @@ function* sinceItBegan(waits: Waits, change: ValueChange | null, { table }: Pick
   const total = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0), spread = total(own.squares) / total(own.cases) - (total(own.sums) / total(own.cases)) ** 2;
   if (Math.abs(point.mean[1] - point.mean[0]) < errorsOfFew(errors, Math.min(...point.cases)) * Math.sqrt(spread * (1 / point.cases[0] + 1 / point.cases[1]))) return null;
   const counted = new Set(usable), sideOf = (place: number) => counted.has(of[place]) ? Number(of[place] >= since) : -1;
-  // The usual wait is that of the periods that are over, where they have enough of them.
-  const settled = new Set(counts), whole = usable.some((at) => !settled.has(at)) && usable.reduce((sum, at) => sum + (at >= since && settled.has(at) ? own.cases[at] : 0), 0) >= FEWEST;
+  // Where the later periods are not over yet, those that still wait count for as long as they have so far. Round LM-C285: of bills that take five weeks since
+  // the middle of October only October's were over, half of them written as before: "typically 13 days" instead of 30.
+  if (!weights && usable.some((at) => at >= since && !counts.includes(at))) weights = yield* openWaitSlices();
   const middles = (places: readonly number[]): [number, number] => {
     const sides: [number[], number[]] = [[], []];
     if (weights) return [0, 1].map((side) => middleWait(places.filter((place) => sideOf(place) === side))) as [number, number];
-    for (const place of places) { const side = sideOf(place); if (side >= 0 && !stands[place] && (!whole || settled.has(of[place]))) sides[side].push(spent[place]); }
+    for (const place of places) { const side = sideOf(place); if (side >= 0 && !stands[place]) sides[side].push(spent[place]); }
     return sides.map((list) => list.length ? middleOf(ascending(list)) : NaN) as [number, number];
   };
   const median = middles(weights ? mine : timed);

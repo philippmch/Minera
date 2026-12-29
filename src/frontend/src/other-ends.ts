@@ -3,7 +3,7 @@
 // A repaired machine is handed back and then paid. One not worth repairing is handed back, and that is that: 302 of the 303
 // cases that "stop early" at "Handed back" had been through "Not worth repairing", and leaving them out left out every one
 // of a kind. Where (nearly) all cases that took some step before end at a place the others go on from, they are over there.
-import { MOST_VALUES, NO_VALUE, saysOutcome, type CaseColumns } from "./case-columns";
+import { MOST_VALUES, NO_VALUE, NOT_DONE, saysHowItEnded, saysOutcome, type CaseColumns } from "./case-columns";
 import type { CaseSteps } from "./late-entries";
 import { inChunks, type Slices } from "./slices";
 
@@ -62,11 +62,11 @@ const ALL = 1, MANY = 2;
 /**
  * Round LM-C278: the columns whose values say which cases are over at a place: (nearly) all with some values end there and
  * few of the others, or many, and none goes on to the step (nearly) all of the others do: visits without an insurer never go on from "Paid" to "Claim sent",
- * though some come back for a "Recheck". Not a column that says how far a case has come, nor (the last of
+ * though some come back for a "Recheck". Round LM-C285: nor those whose Outcome is “Taken home untouched”: they stopped early only as nothing was done. Not a column that says how far a case has come, nor (the last of
  * `ends`) cases without a value where it may be filled in later: "Insurer" stands with those that never came to be paid as well, "Payment method" does not.
  */
 function* kindsOver(columns: CaseColumns | undefined, places: readonly number[], cases: number, { length, step }: Pick<CaseSteps, "length" | "step">, last: ArrayLike<number>, long: (index: number) => boolean): Slices<{ place: number; of: ArrayLike<number>; ends: number[] }[]> {
-  const asked = [...columns?.values() ?? []].filter(({ tells, label, values }) => tells && values.length > 0 && values.length <= MOST_VALUES && !saysOutcome(label));
+  const asked = [...columns?.values() ?? []].filter(({ tells, label, values }) => tells && values.length > 0 && values.length <= MOST_VALUES && (!saysOutcome(label) || saysHowItEnded(label)));
   if (!asked.length) return [];
   // The cases that come to each place, but those that have only just come to it, and the step each goes on to from there (-1: none).
   const came = places.map((): number[] => []), next = places.map((): number[] => []), elsewhere = places.map((): number[] => []);
@@ -92,7 +92,7 @@ function* kindsOver(columns: CaseColumns | undefined, places: readonly number[],
       to[value]++;
     });
     // Whether cases that have not come so far, or only just, have a value too.
-    const known = all[without] >= FEWEST ? elsewhere[at].reduce((sum, index) => sum + Number(of[index] !== NO_VALUE), 0) : 0, telling = all.map((_, value) => value < without || known >= FEWEST && known >= KNOWN * elsewhere[at].length);
+    const known = all[without] >= FEWEST ? elsewhere[at].reduce((sum, index) => sum + Number(of[index] !== NO_VALUE), 0) : 0, telling = all.map((_, value) => value < without ? !NOT_DONE.test(values[value].trim()) : known >= FEWEST && known >= KNOWN * elsewhere[at].length);
     const sum = (counts: readonly number[], ends: readonly number[]) => counts.reduce((total, count, value) => ends[value] ? total : total + count, 0);
     const holds = (ends: readonly number[]) => ends.some(Boolean) && sum(all, ends) >= FEWEST && sum(stay, ends) <= OTHERS * sum(all, ends);
     let ends: number[] = all.map((_, value) => telling[value] && all[value] >= FEWEST && stay[value] >= ENDS * all[value] ? ALL : 0);

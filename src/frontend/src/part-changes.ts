@@ -14,7 +14,7 @@ import type { LogClock } from "./log-clock";
 import { casePeriodSlices, enoughFor, errorsOfFew, FEWEST, logPartSlices, sinceWords, UNFINISHED, type CasePeriods, type LogPart } from "./log-parts";
 import type { LogCases } from "./over-time";
 import { withSameWorkSlices } from "./same-work";
-import { goneWithout, originTimes, type CaseDeed, type ChangeOrigin } from "./share-changes";
+import { goneWithout, mainlyFrom, originTimes, type CaseDeed, type ChangeOrigin } from "./share-changes";
 import { inChunks, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import { caseTimesWalk } from "./step-spans";
@@ -220,5 +220,5 @@ export function partChangeTold({ group, since, mean, half, others, reasons, orig
   if (without) return { head: [`${sinceWords(since)} `, { b: `${without[0]} ${group.name.words}` }, ` ${without[1]}, so they take ${duration(-gap)} less: ${duration(mean[1])} on average, ${duration(mean[0])} before.`],
     rest: texts(who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(who) };
   return { head: [`${sinceWords(since)} `, { b: group.name.words }, ended ? " that get to the end take " : " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before.${half === undefined ? "" : halfWords(half, duration)}`],
-    rest: texts(where, causes, who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(causes || where || who) };
+    rest: texts(where, causes, who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(mainlyFrom(causes, where, origins, reasons, gap) || who) };
 }

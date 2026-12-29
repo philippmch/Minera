@@ -7,6 +7,7 @@
 import type { SpanMeasure } from "./attribute-breakdown";
 import type { CaseGroup } from "./case-groups";
 import type { ComparisonText } from "./compare";
+import { timeOf, type GroupOverview } from "./group-overview";
 import { clockDay, type LogClock } from "./log-clock";
 import type { CasePeriods, LogPart } from "./log-parts";
 import { numberList } from "./number-list";
@@ -39,8 +40,23 @@ export function* withSparedTimesSlices(times: readonly ValueChange[], columns: r
   return out;
 }
 
-function* sparedOf({ value, median, started, from: since, at, periods }: ValueChange, columns: readonly LogPart[], { ids, offsets, steps, starts, ends }: LogCases["table"], when: CasePeriods, clock: LogClock, measure: SpanMeasure): Slices<SparedTime | null> {
-  if (value.kind !== "time" || value.from === null || !(median[1] > median[0]) || started && since.length !== 10) return null;
+/** The part of a change of all cases that one wait must make up for whose wait is as before to be asked. */
+const MOST_OF_IT = 0.6;
+/**
+ * Round LM-C285: a school calls the parents two days later since October, but not those of its last year. "Cases take 1.1 days longer" said nothing of that: how long a case
+ * takes as a whole depends on much else, and of 230 pupils it is not sure enough. Of the wait that most of the change is, it is.
+ */
+export function* sparedOfWholeSlices(whole: GroupOverview | null, columns: readonly LogPart[], { table }: Pick<LogCases, "table">, when: CasePeriods, clock: LogClock, measure: SpanMeasure): Slices<SparedTime | null> {
+  const change = whole?.change, at = change ? when.periods.findIndex(({ from }) => from === change.from) : -1, gap = change ? change.mean[1] - change.mean[0] : 0, [first] = change?.reasons ?? [];
+  if (!first || at < 1 || first.gap < MOST_OF_IT * gap || !(gap > 0)) return null;
+  const { from, to } = timeOf(whole!, first.time);
+  if (from === null || to === null || from === to) return null;
+  return yield* sparedOf({ value: { kind: "time", from, to }, from: change!.from, at, periods: when.periods.map((_, place) => ({ usable: !when.recent?.[place] })) }, columns, table, when, clock, measure);
+}
+
+/** Without a `median` it is that of all these cases. */
+function* sparedOf({ value, median, started, from: since, at, periods }: Pick<ValueChange, "value" | "started" | "from" | "at"> & { median?: ValueChange["median"]; periods: readonly { usable: boolean }[] }, columns: readonly LogPart[], { ids, offsets, steps, starts, ends }: LogCases["table"], when: CasePeriods, clock: LogClock, measure: SpanMeasure): Slices<SparedTime | null> {
+  if (value.kind !== "time" || value.from === null || median && !(median[1] > median[0]) || started && since.length !== 10) return null;
   // Each case's first such wait: which side of the change it is on, and how long it is.
   const side = new Int8Array(ids.length).fill(-1), waits = new Float64Array(ids.length);
   yield* inChunks(ids.length, (lower, upper) => { for (let index = lower; index < upper; index++) for (let one = offsets[index] + 1; one < offsets[index + 1]; one++) {
@@ -49,7 +65,8 @@ function* sparedOf({ value, median, started, from: since, at, periods }: ValueCh
     if (until >= ends[one - 1] && own >= 0 && (started || periods[own]?.usable)) { side[index] = Number(started ? clockDay(clock, ends[one - 1]) >= since : own >= at); waits[index] = measure(ends[one - 1], until); }
     break;
   } });
-  const gap = median[1] - median[0];
+  const [before, now] = median ?? [0, 1].map((one) => { const own = waits.filter((_, index) => side[index] === one); return own.length ? typical(own) : NaN; }), gap = now - before;
+  if (!(gap > 0)) return null;
   let found: SparedTime | null = null, most = 0;
   for (const by of new Set(columns.map((part) => part.by))) {
     const own = columns.filter((part) => part.by === by);

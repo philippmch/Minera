@@ -290,7 +290,7 @@ const AS_GOOD = 4;
 const HARDLY_LESS = 16, BESIDE = 0.02;
 
 /** A number at which something jumps, and how surely. */
-interface Jump { at: number; sure: number; /** Of a share, that of the step. */ step?: number; }
+interface Jump { at: number; sure: number; /** Of a share, that of the step. */ step?: number; /** Round LM-C285: of a wait, the step it is for. */ waited?: number; }
 /** The places in order at which a jump is looked for, each where the next number begins, so that cases of one number stay together. */
 function cutsOf({ values }: Read, order: Int32Array): number[] {
   const cases = order.length, cuts: number[] = [];
@@ -415,17 +415,26 @@ const AS_ELSEWHERE = 1 / 3;
  * Round LM-C284: 46% of the books put aside for readers of 13 to 17 are never picked up, 11% of all others'. The number at which that jumps most surely
  * is 18, and "Patron age under 18: 24%" laid it at the door of the children as well. Where the cases on one side of the number part
  * again, and those beyond that do as the ones on its other side, this is the other end of the range.
+ *
+ * Round LM-C285: the same of how long a step is waited for. Parents who live 8 to 15 km from the school are called three days after the others: the ranges
+ * went from 8 to 12 and from 12 on, and "8 – 12: 3.9 days, the others 1 day" was followed by "12 or more: 2.1 days", which few of them wait.
  */
-function* otherEnd(read: Read, order: Int32Array, { at, step }: Jump): Slices<number | null> {
-  if (read.few || step === undefined) return null;
-  const { values, from, did } = read, does = (index: number) => { for (let one = from[index]; one < from[index + 1]; one++) if (did[one] === step) return 1; return 0; };
-  const shareOf = (places: Int32Array) => { let held = 0; for (const index of places) held += does(index); return held / places.length; };
+function* otherEnd(log: EventNumbers, read: Read, order: Int32Array, { at, step, waited }: Jump): Slices<number | null> {
+  if (read.few || step === undefined && waited === undefined) return null;
+  const { values, from, did } = read, waits = waited === undefined ? null : yield* waitedSlices(log);
+  /** Whether a case does the step, or its place among the waits for it (NaN without one). */
+  const does = (index: number) => {
+    if (waits) { const own = read.cases[index]; for (let one = waits.from[own]; one < waits.from[own + 1]; one++) if (waits.steps[one] === waited) return waits.places[one]; return NaN; }
+    for (let one = from[index]; one < from[index + 1]; one++) if (did[one] === step) return 1;
+    return 0;
+  };
+  const shareOf = (places: Int32Array) => { let held = 0, counted = 0; for (const index of places) { const own = does(index); if (!Number.isNaN(own)) { held += own; counted++; } } return held / counted; };
   const cut = order.findIndex((index) => values[index] >= at);
   let best: Jump | null = null;
   for (const above of [false, true]) {
     const own = above ? order.subarray(cut) : order.subarray(0, cut), others = above ? order.subarray(0, cut) : order.subarray(cut);
     yield;
-    const jump = own.length < 2 * LIMIT_CASES ? null : yield* jumpAmong(read, own, [step]);
+    const jump = own.length < 2 * LIMIT_CASES ? null : waited === undefined ? yield* jumpAmong(read, own, [step!]) : yield* waitJump(log, read, own, waited);
     if (!jump || jump.sure <= (best?.sure ?? 0)) continue;
     const inside = own.filter((index) => values[index] >= jump.at !== above), beyond = own.filter((index) => values[index] >= jump.at === above);
     if (Math.min(inside.length, beyond.length) < LIMIT_CASES) continue;
@@ -493,8 +502,8 @@ const waitedSlices = ({ starts, steps: stepOf, times, width }: EventNumbers): Sl
   return { from, steps, places, most };
 });
 
-/** The number at which the time a step is waited for jumps most surely, or null. */
-function* waitJump(log: EventNumbers, read: Read, order: Int32Array): Slices<Jump | null> {
+/** The number at which the time a step (`only` this one) is waited for jumps most surely, or null. */
+function* waitJump(log: EventNumbers, read: Read, order: Int32Array, only?: number): Slices<Jump | null> {
   const { from, steps, places, most: width } = yield* waitedSlices(log), cuts = cutsOf(read, order), rows = cuts.length + 1;
   // Of each step, how many waits there are below each of the numbers, and the sum of their places.
   const count = new Float64Array(rows * width), sum = new Float64Array(rows * width), counted = new Float64Array(width), summed = new Float64Array(width);
@@ -509,7 +518,7 @@ function* waitJump(log: EventNumbers, read: Read, order: Int32Array): Slices<Jum
   const mean = (step: number, low: number, high: number) => between(sum, step, low, high) / between(count, step, low, high), gap = (step: number, at: number) => mean(step, at, cuts.length) - mean(step, -1, at);
   const sureness = (step: number, at: number) => { const under = between(count, step, -1, at), over = counted[step] - under; return under < LIMIT_CASES || over < LIMIT_CASES ? 0 : Math.abs(gap(step, at)) * Math.sqrt(under * over / counted[step]); };
   let best: { step: number; at: number; sure: number } | null = null;
-  for (let step = 0; step < width; step++) for (let at = 0; at < cuts.length; at++) { const sure = sureness(step, at); if (sure > (best?.sure ?? SURE)) best = { step, at, sure }; }
+  for (let step = only ?? 0, end = only === undefined ? width : only + 1; step < end; step++) for (let at = 0; at < cuts.length; at++) { const sure = sureness(step, at); if (sure > (best?.sure ?? SURE)) best = { step, at, sure }; }
   if (!best) return null;
   const { step, at } = best, [down, up] = besideCut(cuts, at, order.length), jump = gap(step, at);
   if (Math.abs(jump) < WAITS_APART || !((mean(step, at, up) - mean(step, down, at)) / jump >= THERE_TOO)) return null;
@@ -523,7 +532,7 @@ function* waitJump(log: EventNumbers, read: Read, order: Int32Array): Slices<Jum
     for (let one = from[index]; one < from[index + 1]; one++) if (steps[one] === step) { own++; total += places[one]; }
   }
   const closely = (one: number) => { const under = counts[one], over = counted[step] - under; return under < LIMIT_CASES || over < LIMIT_CASES ? 0 : Math.abs((summed[step] - sums[one]) / over - sums[one] / under) * Math.sqrt(under * over / counted[step]); };
-  return jumpAt(read, order, close, surestOf(close, closely), closely);
+  return { ...jumpAt(read, order, close, surestOf(close, closely), closely), waited: step };
 }
 
 /** What the cases of the asked places in the log, from the lowest number up, went through. */
@@ -572,7 +581,7 @@ export function* numberLimitSlices(log: EventNumbers, textOf: (index: number) =>
   if (limits.length) return { limits, jump: null, after: yield* another(limits.flatMap(({ from, was = from, first }) => [from, was, first?.was ?? from])) };
   const share = asked.length ? yield* jumpAmong(read, order, asked) : null, wait = yield* waitJump(log, read, order);
   const jump = wait && wait.sure > (share?.sure ?? 0) ? wait : share;
-  if (jump) { const until = yield* otherEnd(read, order, jump), after = yield* another(until === null ? [jump.at] : [jump.at, until]); return { limits, jump: jump.at, after, ...(until === null ? {} : { until }) }; }
+  if (jump) { const until = yield* otherEnd(log, read, order, jump), after = yield* another(until === null ? [jump.at] : [jump.at, until]); return { limits, jump: jump.at, after, ...(until === null ? {} : { until }) }; }
   return { limits, jump: (asked.length ? yield* jumpAfter(read, order, asked) : null)?.at ?? null, after: null };
 
   /**

@@ -5,7 +5,7 @@
 // applications refused, was nowhere: what comes of whom was told of the steps cases go through. Here each such value is
 // asked for as if it were the step its cases end with (outcomes.ts), but for the most common one, which is only the rest.
 import { saysNothing, tellingColumns, type AttributeBreakdown } from "./attribute-breakdown";
-import { cameOfCases, givesOpinion, isVerdict, NOT_DONE, saysBilled, saysInTime, saysOutcome, verdicts, WENT_WRONG } from "./case-columns";
+import { cameOfCases, givesOpinion, isVerdict, NOT_DONE, saysBilled, saysHowItEnded, saysInTime, saysOutcome, verdicts, WENT_WRONG } from "./case-columns";
 import { saysOver } from "./said-over";
 import { givenNoSooner } from "./given-late";
 import { RUNNING } from "./case-target";
@@ -32,6 +32,8 @@ const HOLDERS = 20;
 const SAYS_IT = 0.9, MOST_OF_THEM = 0.5;
 /** Of the cases with an outcome that go through a step, and of the others at most, for the step to say it already. */
 const GO_THERE = 0.95, HARDLY = 0.05;
+/** Round LM-C285: the part of a value's cases that end with the same step as those with the most common value, for both to be what came of the cases. */
+const STAND_THERE = 0.8;
 /** "State" is where somebody lives more often than how a case stands. */
 const A_PLACE = /(^|[^a-z])(state|stato|estado)([^a-z]|$)/i;
 
@@ -61,7 +63,7 @@ export interface CameOut { column: string; cases: number; values: { label: strin
  */
 export function cameOut(breakdowns: readonly AttributeBreakdown[], size: number): CameOut | null {
   // Where a status says how far a case has come, too, all but the most common value must be a last word.
-  const entry = breakdowns.filter((entry) => holdsOutcome(entry, size) && (!entry.howFar || [...entry.values].sort((a, b) => b.cases - a.cases).every(({ value }, at) => (at ? lastWord(value) : !NOT_DONE.test(value.trim()))))).sort((a, b) => b.cases - a.cases)[0];
+  const entry = breakdowns.filter((entry) => holdsOutcome(entry, size) && (!entry.howFar || saysHowItEnded(entry.key) && entry.values.every(({ value }) => !NOT_DONE.test(value.trim())) || [...entry.values].sort((a, b) => b.cases - a.cases).every(({ value }, at) => (at ? lastWord(value) : !NOT_DONE.test(value.trim()))))).sort((a, b) => b.cases - a.cases)[0];
   return entry ? { column: entry.key, cases: entry.cases, values: entry.values.filter(({ value }) => !saysNothing(value)).map(({ label, cases }) => ({ label, cases })).sort((a, b) => b.cases - a.cases) } : null;
 }
 
@@ -78,8 +80,15 @@ export function* saidOutcomeSlices(traces: readonly Trace[], cases: Pick<LogCase
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (running[index] !== RUNNING && offsets[index] < offsets[index + 1]) placesOf(index, (row) => { if (has[index] < 0 && row < rows.length) { has[index] = row; held[row]++; over++; } }); });
     const usual = held.indexOf(Math.max(...held)), through = rows.map(() => new Int32Array(width)), all = new Int32Array(width), seen = new Int32Array(width).fill(-1);
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (has[index] >= 0) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index) { seen[steps[at]] = index; all[steps[at]]++; through[has[index]][steps[at]]++; } });
+    // Round LM-C285: things brought to a repair café and taken home again stand at “Arrived”, where the others went on, so the whole column was taken to say how far a case has
+    // come, and that 47% of one volunteer's repairs have Outcome “Not repaired”, 17% of the others', was nowhere. What is called an outcome is one,
+    // and of a status that has the values whose cases stand where the most common one's do.
+    const lasts = rows.map(() => new Map<number, number>());
+    if (entry.howFar) yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (has[index] >= 0) { const last = steps[offsets[index + 1] - 1]; lasts[has[index]].set(last, (lasts[has[index]].get(last) ?? 0) + 1); } });
+    const end = [...lasts[usual]].sort((a, b) => b[1] - a[1])[0]?.[0], standsThere = (row: number) => end !== undefined && (lasts[row].get(end) ?? 0) >= STAND_THERE * held[row];
+    const final = (row: number) => !entry.howFar || lastWord(rows[row].value) || !NOT_DONE.test(rows[row].value.trim()) && (saysHowItEnded(entry.key) || standsThere(usual) && standsThere(row));
     const saidByStep = (row: number) => through[row].some((own, step) => own >= GO_THERE * held[row] && all[step] - own <= HARDLY * (over - held[row]));
-    const asked = rows.map((_, row) => row).filter((row) => row !== usual && held[row] >= HOLDERS && !saysNothing(rows[row].value) && !saidByStep(row) && (!entry.howFar || lastWord(rows[row].value)));
+    const asked = rows.map((_, row) => row).filter((row) => row !== usual && held[row] >= HOLDERS && !saysNothing(rows[row].value) && !saidByStep(row) && final(row));
     if (!asked.length) continue;
     // Each case as its first step and what came of it, a step the log does not have.
     const place = new Int32Array(rows.length).fill(-1), until = new Int32Array(size + 1), own = new Int32Array(2 * size), when = new Float64Array(2 * size);

@@ -12,12 +12,15 @@ import type { GroupOverview } from "./group-overview";
 import type { CasePeriods, LogPart } from "./log-parts";
 import { inChunks, type Slices } from "./slices";
 import type { PartChange } from "./part-changes";
+import type { SparedTime } from "./times-spared";
 
 export interface ChangeBesides {
   /** The part of the log without whose cases the others' change is no more than chance. */
   beyond?: PartChange;
   /** The values of one column whose cases take as long as before, and how long that is. */
   spared?: { groups: readonly CaseGroup[]; mean: number };
+  /** Round LM-C285: the value whose cases wait as before where most of the change is one wait (times-spared.ts). */
+  waitsAsBefore?: SparedTime;
 }
 
 /** Without the part no more than this of the change is left, and it is within the standard errors a change of all cases must have (findChange, group-overview.ts: every split was tried). */

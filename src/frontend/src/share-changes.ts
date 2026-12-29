@@ -869,6 +869,16 @@ export function originTimes(origins: readonly ChangeOrigin[] | undefined, gap: n
 }
 
 /**
+ * Round LM-C285: what a change comes from in short: what cases do more often (`causes`) or where their time goes (`where`). Of a language whose callers are rung
+ * back a day later, "8.5 hours of that come from more cases doing “no_answer” more than once" was said, of 1.2 days, and not the wait for the call.
+ */
+export function mainlyFrom(causes: string, where: string, origins: readonly ChangeOrigin[] | undefined, reasons: readonly { gap: number }[] | undefined, gap: number): string {
+  const of = (origins ?? []).reduce((sum, origin) => sum + origin.of, 0), waits = reasons?.length ? reasons[0].gap / gap : 0;
+  return where && (!causes || of < HALF_OF_IT && waits > of) ? where : causes;
+}
+const HALF_OF_IT = 0.5;
+
+/**
  * Round LM-C139: cases that take less time because fewer of them come to a step, or more are lost on the way, did not become
  * quicker: of the leads from a webinar half as many book a demo, and "they take 6.1 days less" stood first, as if that were
  * good. How many go through the step is told first then ("fewer of the", "go through “Demo booked”"), and the time as what
