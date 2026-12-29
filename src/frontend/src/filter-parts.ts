@@ -12,7 +12,7 @@ export type AppliedOptions = FilterOptions & MinerOptions;
 type Key = keyof FilterOptions;
 
 /** The options that make up one filter each, in the order describeFilters says them. */
-const FAMILIES: readonly (readonly Key[])[] = [
+export const FAMILIES: readonly (readonly Key[])[] = [
   ["topVariants"], ["minVariantFrequency"], ["variantCoverage"], ["timeFrom", "timeTo", "timeMode"],
   ["caseDurationMin", "caseDurationMax", "caseDurationWorkingSlots", "caseDurationWorkingDayHours", "caseDurationWorkingText", "caseDurationStartColumn", "caseDurationStartDayFirst"],
   ["minLength"], ["maxLength"], ["startActivities", "startActivitiesPositive"], ["endActivities", "endActivitiesPositive"],

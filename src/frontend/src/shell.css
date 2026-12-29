@@ -501,6 +501,7 @@ input[type="file"]::file-selector-button:hover { background: var(--ink); color: 
 .landing-paste { font-size: 13px; color: var(--ink-70); }
 .landing-paste .link-button { margin: 0; font-size: inherit; color: var(--copper-deep); }
 .landing-folder-hint { color: var(--ink-45); }
+@media (max-width: 600px) { .landing-other-ways { flex-direction: column; } .landing-folder { align-self: flex-start; } }
 .landing-error { grid-area: error; margin: 0; }
 /* Round LM-C172: a file's columns take the page, with the drop zone as one line below them. */
 .landing.picking .landing-hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: "error" "drop"; gap: 20px; padding-top: 20px; }
@@ -624,7 +625,7 @@ input[type="file"]::file-selector-button:hover { background: var(--ink); color: 
   .mobile-menu { background: none; border: 1px solid var(--line); border-radius: 5px; padding: 4px 10px; font-size: 16px; color: var(--ink); cursor: pointer; }
   .page-header { flex-direction: column; align-items: flex-start; padding-top: 20px; }
   .page-sections { top: 52px; }
-  .landing-hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: "copy" "drop" "error" "reopen" "samples"; padding-top: 32px; }
+  .landing-hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: "copy" "error" "drop" "reopen" "samples"; padding-top: 32px; }
   .landing-sample-grid { grid-template-columns: minmax(0, 1fr); }
   .landing-tools-head { flex-direction: column; align-items: stretch; }
   .landing-tools-filter { width: 100%; }

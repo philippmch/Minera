@@ -102,10 +102,13 @@ export function boundsInUnit(seconds: Array<number | undefined>, dayHours?: numb
   return { unit, shown: (value) => value === undefined ? "" : formNumber(value / size) };
 }
 
-/** The largest unit that shows both durations as numbers with at most two decimals. */
-export function durationFormUnit(seconds: Array<number | undefined>): Exclude<DurationUnit, "working hours" | "working days"> {
+/**
+ * The largest unit that shows both durations as numbers with at most two decimals. Round LM-C295: no weeks, as in the
+ * filter's own words: 14 days came back as 2 weeks.
+ */
+export function durationFormUnit(seconds: Array<number | undefined>): Exclude<DurationUnit, "weeks" | "working hours" | "working days"> {
   const given = seconds.filter((value): value is number => value !== undefined && Number.isFinite(value));
-  for (const unit of ["weeks", "days", "hours", "minutes"] as const) {
+  for (const unit of ["days", "hours", "minutes"] as const) {
     const factor = UNIT_SECONDS[unit];
     if (given.every((value) => Math.abs(value / factor * 100 - Math.round(value / factor * 100)) < 1e-6)) return unit;
   }

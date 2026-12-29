@@ -123,6 +123,7 @@ import { droppedEntries, droppedLogFile, pickedFolderLogFile } from "./folder-dr
 import { archiveLogFiles, archiveNote, archiveNoteText, archivePickFile, isZipName, LogChoiceError } from "./zip-archive";
 import { filtersWithRenames, followedName, formFiltersFollowing } from "./rename-carry";
 import { carriedWithoutFilters } from "./filter-form-seed";
+import { withDraft, type FormDraft } from "./form-draft";
 import { filterParts, filtersApplied, NO_HISTORY, type FilterHistory, type FilterPart } from "./filter-parts";
 import { fileWithPlainNames, withNumberedColumns } from "./csv-headerless";
 import { fileWithStepClocks, stepClocksText } from "./csv-step-clocks";
@@ -536,7 +537,10 @@ export default function App() {
   const [carriedFilters, setCarriedFilters] = useState<CarriedFilters | null>(null);
   // Round LM-C72: the filters applied before (and after) those shown, to undo a change.
   const [filterHistory, setFilterHistory] = useState<FilterHistory>(NO_HISTORY);
-  const [filterSeed, setFilterSeed] = useState<{serial: number; removedLifecycles: string[]; activityWithLifecycle?: boolean; filters?: FilterOptions & MinerOptions}>({serial: 0, removedLifecycles: []});
+  const [filterSeed, setFilterSeed] = useState<{serial: number; removedLifecycles: string[]; activityWithLifecycle?: boolean; filters?: FilterOptions & MinerOptions; pending?: FilterOptions & MinerOptions}>({serial: 0, removedLifecycles: []});
+  // Round LM-C295: the Filters form starts from the filters now applied, with what was set in it and not applied yet on top.
+  const formDraft = useRef<FormDraft | null>(null);
+  const seedForm = (filters: FilterOptions & MinerOptions) => { const {form, applied: pending} = withDraft(formDraft.current, filters); setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: form.removeLifecycles ?? [], filters: form, pending})); };
   // Counts completed fresh loads (not filter re-mines), so the filter panel starts over only for a new source.
   const [sourceLoadSerial, setSourceLoadSerial] = useState(0);
   // The last log opened in this browser (last-log.ts): a reload opens it again
@@ -1359,7 +1363,7 @@ export default function App() {
       restoring.current = {...pending, filters: null};
       // The Filters form starts from them, so Apply there keeps them.
       const filters = pending.filters;
-      setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+      seedForm(filters);
       applyFilters(filters);
       return;
     }
@@ -1413,7 +1417,7 @@ export default function App() {
     const moments = source.lifecycles.map(stepMoment);
     if (merge && (canReadTogether || canReadXesTogether) && moments.includes("start") && !moments.includes(null)) { void readStepsTogether(); return; }
     const filters: FilterOptions & MinerOptions = {...(merge ? oneEventPerStepFilters(source.lifecycles) ?? {} : {}), ...(appliedFilters?.addedColumns?.length ? {addedColumns: appliedFilters.addedColumns} : {})};
-    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    seedForm(filters);
     applyFilters(filters);
   };
   // Round LM-C5: periods picked on the Work over time chart become the
@@ -1421,7 +1425,7 @@ export default function App() {
   const keepPeriod = (timeFrom: string, timeTo: string, timeMode: TimeFilterMode) => {
     if (!source) return;
     const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), timeFrom, timeTo, timeMode};
-    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    seedForm(filters);
     applyFilters(filters);
   };
   // Round LM-C235: columns of the reader's own (added-columns.ts), added to the log beside the filters. `form`: the one being changed, or none for a new one.
@@ -1445,28 +1449,28 @@ export default function App() {
   const mergeSteps = (groups: LookalikeSteps[]) => {
     if (!source) return;
     const filters: FilterOptions & MinerOptions = withRenames({renameActivities: mergeLookalikes(appliedFilters?.renameActivities, filterActivities, groups)});
-    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    seedForm(filters);
     applyFilters(filters);
   };
   // Round LM-C43: a step named anew on the Process map or Timing, or merged into another.
   const renameStep = (name: string, to: string) => {
     if (!source) return;
     const filters = withRenames({renameActivities: renameShownStep(appliedFilters?.renameActivities, filterActivities, name, to)});
-    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    seedForm(filters);
     applyFilters(filters);
   };
   // Round LM-C44: resources written in more than one way ("Huber", "huber", "Huber, Anna" beside "Anna Huber"), the same way.
   const mergeResources = (groups: LookalikeSteps[]) => {
     if (!source) return;
     const filters: FilterOptions & MinerOptions = withRenames({renameResources: mergeLookalikes(appliedFilters?.renameResources, source.resources, groups)});
-    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    seedForm(filters);
     applyFilters(filters);
   };
   // Round LM-C44: one resource named anew from the Resources view, or merged into another ("Schulz" into "Anna Schulz").
   const renameResource = (name: string, to: string) => {
     if (!source) return;
     const filters: FilterOptions & MinerOptions = withRenames({renameResources: renameShownStep(appliedFilters?.renameResources, source.resources, name, to)});
-    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    seedForm(filters);
     applyFilters(filters);
   };
   // Round LM-C235: the words of an added column are its own to change; what it took from another column is named anew there.
@@ -1483,7 +1487,7 @@ export default function App() {
     if (key === OWNER_KEY) { mergeResources(groups); return; }
     if (!source) return;
     const filters: FilterOptions & MinerOptions = withRenames({renameValues: mergeLookalikeValues(appliedFilters?.renameValues, key, groups)});
-    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    seedForm(filters);
     applyFilters(filters);
   };
   // Round LM-C45: one value named anew from Cases by attribute, or merged into another ("N" into "Nord").
@@ -1492,7 +1496,7 @@ export default function App() {
     if (key === OWNER_KEY) { renameResource(value, to); return; }
     if (!source) return;
     const filters: FilterOptions & MinerOptions = withRenames({renameValues: renameShownValue(appliedFilters?.renameValues, key, value, to)});
-    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    seedForm(filters);
     applyFilters(filters);
   };
   // A log whose transitions are statuses (BPIC 2013) offers steps named by
@@ -1648,7 +1652,7 @@ export default function App() {
     return () => { onPageLogGone(null); document.removeEventListener("visibilitychange", look); };
   }, []);
   // Round LM-C72: one filter taken off, or the last change undone or done again.
-  const putFilters = (filters: FilterOptions & MinerOptions, step?: "undo" | "redo") => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters, step); };
+  const putFilters = (filters: FilterOptions & MinerOptions, step?: "undo" | "redo") => { seedForm(filters); applyFilters(filters, step); };
   const ownHistory = filterHistory.log === historyLog ? filterHistory : NO_HISTORY;
   const undoTo = ownHistory.past.at(-1), redoTo = ownHistory.future.at(-1);
   const stepFilters = useRef<(step: "undo" | "redo") => boolean>(() => false);
@@ -1663,9 +1667,9 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   // Round LM-C15: keep or leave out the cases of a value in "Cases by attribute"; LM-C24: also cases by id from Timing.
-  const filterAttribute = (request: BreakdownFilterRequest) => { const {filters} = breakdownFilters(appliedFilters, request); setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); };
+  const filterAttribute = (request: BreakdownFilterRequest) => { const {filters} = breakdownFilters(appliedFilters, request); seedForm(filters); applyFilters(filters); };
   // Round LM-C55: the Event log's search kept or left out as the filters it reads as ("Category: VPN", "Duration > 10d").
-  const applySearchFilters = (filters: FilterOptions & MinerOptions) => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); };
+  const applySearchFilters = (filters: FilterOptions & MinerOptions) => { seedForm(filters); applyFilters(filters); };
   // Round LM-C24/C25: keep or leave out cases by id (the cases that stop early, those with a value on a path), the filter saying it in words.
   const filterCases = (ids: string[], keep: boolean, text: string) => filterAttribute({ key: "", level: "case", keep, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } });
   // Round LM-C237: the phases of the open log; the filters and own columns that ask about one follow it when it is changed.
@@ -1692,7 +1696,7 @@ export default function App() {
     const direct = resourceCaseFilters(appliedFilters, name, keep);
     if (direct) {
       const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), ...direct};
-      setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+      seedForm(filters);
       applyFilters(filters);
       return;
     }
@@ -1719,7 +1723,7 @@ export default function App() {
   const keepHandover = (from: string, to: string, keep: boolean) => {
     if (!source) return;
     const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), ...handoverCaseFilters(appliedFilters, from, to, keep)};
-    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    seedForm(filters);
     applyFilters(filters);
   };
 
@@ -2452,7 +2456,7 @@ export default function App() {
             carrySystemMarks(carriedFilters.from, shownLogName(data.dataset)); carryEndMarks(carriedFilters.from, shownLogName(data.dataset));
             if (setup?.compare) setCompareChoice(setup.compare);
             if (!hasActiveFilters(filters) && !hasActiveMinerOptions(filters)) { setCarriedFilters(null); return; }
-            setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); }}
+            seedForm(filters); applyFilters(filters); }}
           onDismiss={() => setCarriedFilters(null)} />
       )}
       {source && !mining && stepsState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStepsNotice state={stepsState} timing={shownTab === "timing"} lifecycles={source.lifecycles} onApply={applyStepFilters} />}
@@ -2741,6 +2745,8 @@ export default function App() {
           initialRemovedLifecycles={filterSeed.removedLifecycles}
           initialActivityWithLifecycle={filterSeed.activityWithLifecycle}
           initialFilters={filterSeed.filters}
+          initialPending={filterSeed.pending}
+          draft={formDraft}
           activities={filterActivities}
           resources={source.resources}
           lifecycles={source.lifecycles}
@@ -2765,7 +2771,7 @@ export default function App() {
           span={source.span ?? logSpan(data)}
           startColumn={likelyStartColumn(source.attributes)}
           barExtra={<SavedFilters dataset={shownLogName(source.file.name)} applied={appliedFilters ?? null} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span} caseIds={wholeFlatCases(wholeId)?.ids}
-            mining={mining} onApply={(filters) => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); }} />}
+            mining={mining} onApply={(filters) => { seedForm(filters); applyFilters(filters); }} />}
         />
       )}
     </>,

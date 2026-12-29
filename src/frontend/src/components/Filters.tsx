@@ -14,6 +14,7 @@ import { FilterChips } from "./FilterChips";
 import { describeFilters, shownCasesText } from "../filter-summary";
 import { filtersTold, type FilterPart } from "../filter-parts";
 import { withUnits } from "../unit-words";
+import { draftBefore, type FormDraft } from "../form-draft";
 import { boundsInUnit, carriedWithoutFilters, durationFormUnit, filterFormSeed, withCarriedOptions } from "../filter-form-seed";
 import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filterEditorControl,exactFilterFields,type ExactFilterControls} from "../exact-filter-controls";
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
@@ -210,6 +211,10 @@ interface FiltersProps {
   initialActivityWithLifecycle?: boolean;
   /** Filters applied before the bar mounted (a log reopened after a reload): the form starts with them. */
   initialFilters?: FilterOptions & MinerOptions;
+  /** Round LM-C295: what is applied, where the form starts with changes that are not applied yet. */
+  initialPending?: FilterOptions & MinerOptions;
+  /** Holds what is set in the form and not applied yet, for whoever changes the filters from elsewhere. */
+  draft?: { current: FormDraft | null };
   /** The applied filters in words and the cases they left, shown under the bar while filters apply. */
   summary?: { shown: number; total: number; phrases: string[]; parts?: FilterPart[] };
   /** Round LM-C72: puts these filters in place of the applied ones (one of them taken off). */
@@ -840,6 +845,8 @@ export function Filters({
   initialRemovedLifecycles,
   initialActivityWithLifecycle,
   initialFilters,
+  initialPending,
+  draft,
   phases,
   summary,
   onCompare,
@@ -856,7 +863,7 @@ export function Filters({
   span = null,
   view,
 }: FiltersProps) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initialPending !== undefined);
   const shownTraces = useLoadedTraces(data), perCase = useSliced(() => perCaseKeySlices(open ? shownTraces : []), [open, shownTraces], false, true) ?? undefined;
   // Long defaults ("Automatic (imported activity field)", business-hour slots) stay readable as a tooltip.
   const body = useRef<HTMLDivElement>(null);
@@ -2101,7 +2108,7 @@ export function Filters({
       overlapStrict: overlap && overlapStrict ? true : undefined,
     });
   };
-  const apply = () => gather((options) => { onApply(options); setOpen(false); revealSummary(); });
+  const apply = () => gather((options) => { setUnapplied(false); onApply(options); setOpen(false); revealSummary(); });
 
   // Every log filter back to its default; the miner and analysis settings stay.
   const resetLogFilterFields = () => {
@@ -2216,8 +2223,16 @@ export function Filters({
   const [clearPending, setClearPending] = useState(false);
   // Round LM-C81: something was set in the panel since it was last applied. The panel is longer than a screen and nothing
   // said that a choice at its top waits for a button at its end.
-  const [unapplied, setUnapplied] = useState(false);
-  useEffect(() => { if (mining) setUnapplied(false); }, [mining]);
+  const [unapplied, setUnapplied] = useState(initialPending !== undefined);
+  // Round LM-C295: what the form asked for before the first change that is not applied. Handlers still see the form as it was then.
+  const asked = useRef<(FilterOptions & MinerOptions) | null>(null);
+  const changed = () => { if (!unapplied) { asked.current = null; gather((options) => { asked.current = options; }); setUnapplied(true); } };
+  useEffect(() => {
+    if (!draft || initialFilters && !seeded) return;
+    if (!unapplied) { draft.current = null; return; }
+    gather((now) => { draft.current = { before: asked.current ??= initialPending && initialFilters ? draftBefore(initialFilters, initialPending, now) : now, now }; });
+  });
+  useEffect(() => () => { if (draft) draft.current = null; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // Round LM-C85: left open, it pushed every view opened next a whole screen down.
   const lastView = useRef(view);
   useEffect(() => {
@@ -2227,7 +2242,7 @@ export function Filters({
   }, [view, unapplied]);
   // A reopened log's filters fill the form, so Apply starts from them; those
   // the form cannot show are carried along unchanged (and listed in the form).
-  const [carried, setCarried] = useState<FilterOptions & MinerOptions>({});
+  const [carried, setCarried] = useState<FilterOptions & MinerOptions>({}), [seeded, setSeeded] = useState(false);
   useEffect(() => {
     if (!initialFilters) return;
     const { seed, carried: rest } = filterFormSeed(initialFilters);
@@ -2294,6 +2309,7 @@ export function Filters({
       setBatchTimeOrder(seed.batchTimeOrder ?? false);
     }
     setCarried(rest);
+    setSeeded(true);
     // Once, as the bar mounts (it is keyed per seed).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2516,6 +2532,7 @@ export function Filters({
     setOverlapStrict(false);
     setLtlValuesExact(literalFilterEditor("[]")); setLtlOptionsExact(literalFilterEditor(LTL_COMPLETE_EXAMPLE)); setPathsExact(literalFilterEditor("[]"));setHeuristicOptionsExact(literalFilterEditor(HEURISTIC_COMPLETE_EXAMPLE));setHeuristicExactKind("pairs"); setLtlExactKind("values");
     setCarried({});
+    setUnapplied(false);
     onApply({});
   };
 
@@ -2891,8 +2908,8 @@ export function Filters({
       </div>
 
       {open && (
-        <div className="filters-body" ref={body} onChange={() => setUnapplied(true)}
-          onClick={(e) => { const button = (e.target as Element).closest("button"); if (button && !button.closest(".filters-actions") && !button.hasAttribute("aria-expanded")) setUnapplied(true); }}
+        <div className="filters-body" ref={body} onChange={changed}
+          onClick={(e) => { const button = (e.target as Element).closest("button"); if (button && !button.closest(".filters-actions") && !button.hasAttribute("aria-expanded")) changed(); }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.target instanceof HTMLInputElement && /^(number|datetime-local)$/.test(e.target.type)) { e.preventDefault(); body.current?.querySelector<HTMLButtonElement>(".filters-apply")?.click(); } }}>
           {carriedPhrases.length > 0 && (
             <div className="filters-carried" role="note">

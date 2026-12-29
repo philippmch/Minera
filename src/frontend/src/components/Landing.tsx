@@ -113,10 +113,12 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
           />
           <BrandMark className="landing-drop-mark" />
           <span className="landing-drop-title">
-            {picking ? "Another file? Drop it here, or click to browse" : "Drop an event log here"}
+            {/* Round LM-C295: nothing can be dropped with a finger. */}
+            <span className="with-mouse">{picking ? "Another file? Drop it here, or click to browse" : "Drop an event log here"}</span>
+            <span className="with-finger">{picking ? "Choose another file" : "Choose an event log"}</span>
           </span>
           {!picking && <span className="landing-drop-sub">
-            or click to browse · CSV, Excel, .ods, Parquet, XES, MXML, JSON, databases (SQLite, .sql dumps), program and web server logs, mailboxes (.mbox) and calendars (.ics), OCEL, or a .zip of them · several exports of one log (a file a month, say) open as one
+            <span className="with-mouse">or click to browse · </span>CSV, Excel, .ods, Parquet, XES, MXML, JSON, databases (SQLite, .sql dumps), program and web server logs, mailboxes (.mbox) and calendars (.ics), OCEL, or a .zip of them · several exports of one log (a file a month, say) open as one
           </span>}
         </label>
         {!picking && (onOpenFolder || onPasteText) && <div className="landing-other-ways">

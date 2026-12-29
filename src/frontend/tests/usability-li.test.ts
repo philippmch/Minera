@@ -70,7 +70,7 @@ describe("a reopened log's filters fill the Filters form (round LI)", () => {
   it("shows durations in the largest unit that reads cleanly", () => {
     expect(durationFormUnit([3600 * 5])).toBe("hours");
     expect(durationFormUnit([3600 * 36])).toBe("days");
-    expect(durationFormUnit([86400 * 14, 86400 * 21])).toBe("weeks");
+    expect(durationFormUnit([86400 * 14, 86400 * 21])).toBe("days");
     expect(durationFormUnit([86400 * 1.5])).toBe("days");
     expect(durationFormUnit([90])).toBe("minutes");
     expect(durationFormUnit([7])).toBe("seconds");

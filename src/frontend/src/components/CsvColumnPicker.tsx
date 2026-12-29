@@ -1,3 +1,4 @@
+import {columnsToCheck} from "../picker-columns";
 import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import {MINE_AHEAD_FROM, type MineOptions} from "../api";
@@ -315,7 +316,7 @@ const AHEAD_AFTER_MS = 600;
 
 /** Round LM-C222: the columns that tell a case together with the one picked: a menu more once one is chosen. */
 function CaseBeside({names, chosen, label, onChange}: {names: readonly string[]; chosen: readonly string[]; label: (name: string) => string; onChange: (columns: readonly string[]) => void}) {
-  return <div className="filters-field csv-case-join"><span>Case joined with</span>
+  return <div className={chosen.length ? "filters-field csv-case-join" : "filters-field csv-case-join csv-seldom"}><span>Case joined with</span>
     {[...chosen, ...(chosen.length < MOST_BESIDE ? [""] : [])].map((picked, at) => (at === 0 || picked || chosen.length === at) && <select key={at} aria-label={at ? "and with" : "Case joined with"} value={picked} onChange={event => onChange([...chosen.slice(0, at), ...(event.target.value ? [event.target.value] : []), ...chosen.slice(at + 1)])}>
       <option value="">{at ? "and no other" : "None"}</option>
       {names.filter(name => name === picked || !chosen.includes(name)).map(name => <option key={name} value={name}>{label(name)}</option>)}
@@ -362,6 +363,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   /** Round LM-C60: the names the header gave several columns, read as one. */
   repeated?: readonly RepeatedColumn[]}) {
   const [preview, setPreview] = useState<CsvPreview | null>(null), [picked, setPicked] = useState<Partial<Record<CsvPickerRole, string>>>({});
+  // Round LM-C295: the file whose columns have been guessed; until then the choices are empty and nothing of them is said.
+  const [guessedFor, setGuessedFor] = useState<File | null>(null), ready = guessedFor === file, [moreRoles, setMoreRoles] = useState(false);
   const [split, setSplit] = useState<DateTimeColumns | null>(null), [joining, setJoining] = useState<string | null>(null);
   // Round LM-C39: the sampled rows, to say which column Timing reads as each step's start.
   // Round LM-C133: whether the rows of one step are read together; undefined: where they are the items of an order.
@@ -494,6 +497,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
         }
       }
       setPicked(roles);
+      setGuessedFor(file);
     })().catch(() => {if (live) setPreview(null);});
     return () => {live = false;};
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the starting columns are read once per file
@@ -501,9 +505,9 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   // Round LM-C76: read as the log before was, without asking; the columns are shown once something is in the way of it.
   const openNow = useRef<(() => Promise<void>) | null>(null), [asked, setAsked] = useState(!auto);
   useEffect(() => {
-    if (asked || !preview) return;
+    if (asked || !preview || !ready) return;
     if (openNow.current) void openNow.current(); else setAsked(true);
-  }, [preview, asked]);
+  }, [preview, ready, asked]);
   // Round MW: a big table is read while its columns are still on screen, once the choices have stood for a moment.
   const ahead = useRef<{key: string; table: Promise<PreparedTable>} | null>(null);
   const aheadNow = useRef<{choices: string; start: () => void} | null>(null), aheadStarted = useRef<string | null>(null);
@@ -514,7 +518,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     return () => clearTimeout(timer);
   });
   // Round LM-C172: Enter opens the log once its columns are shown; it opened the file dialog again, where the focus was.
-  const openButton = useRef<HTMLButtonElement>(null), shown = asked && !!preview;
+  const openButton = useRef<HTMLButtonElement>(null), shown = asked && !!preview && ready;
   useEffect(() => {
     const at = document.activeElement;
     if (shown && (!at || at === document.body || at.matches('.landing-drop input[type="file"]'))) openButton.current?.focus({preventScroll: true});
@@ -706,6 +710,11 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     }
     catch (cause) {ahead.current = null; setAsked(true); setJoining(cause instanceof Error ? cause.message : String(cause));}
   };
+  // Round LM-C295: the columns chosen first; numbered ones keep their places, as they are named there.
+  const shownColumns = numbered ? preview.names.map((_, at) => at) : columnsToCheck(preview.names, name => {
+    const role = roleOf(name);
+    return role ? CSV_PICKER_ROLES.indexOf(role) * 2 : caseWith.includes(name) ? 1 : join && name === join.second || stepsFromDates && stepColumns.includes(name) || stepsFromStatuses && statusColumns.includes(name) ? 3 : startOf(name) || took?.column === name ? 5 : null;
+  });
   // Round LM-C127: an export whose filter found nothing.
   const bare = preview.rows.length === 0 && file.size <= 1 << 16;
   openNow.current = !bare && "options" in outcome && !namesProblem && (!initialSteps || stepColumns.every(name => preview.names.includes(name))) ? open : null;
@@ -713,7 +722,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   if (!asked) return <section className="panel csv-column-picker" role="status"><p>Opening {shownLogName(file.name)} {before ? <>with the columns chosen for {before}</> : "again"}…</p></section>;
   return <section className="panel csv-column-picker" aria-label="Choose the log columns">
     <div className="panel-head"><h2>Choose the columns</h2><span className="panel-meta">{shownLogName(file.name)} · {preview.names.length} columns</span></div>
-    {bare ? <p role="alert">This file holds the names of its columns ({preview.names.slice(0, 6).join(", ")}{preview.names.length > 6 ? ", …" : ""}) and no rows, so there is nothing to open. Export it again with its rows.</p> : <p>{before && !again ? `The columns are picked as they were chosen for ${before}. Check them and open the log.` : asBefore ? "The file has the columns of the log it is compared with, so they are picked as they were there. Check them and open the log." : initial ? again ? "These are the columns the log was read with. Choose others and open it again; the other columns are kept as event attributes." : "Minera filled in the columns it knows. Check them and open the log; the other columns are kept as event attributes." : <>{split && !stepsFromDates && (split.start ? `Each step's start and end are written as a date and a time of day; Minera joins them into two timestamps. ` : `The date and the time of day are in two columns (${split.date} and ${split.time}); Minera joins them into one timestamp. `)}{milestones?.caseColumn && stepsFromDates && (milestones.lines ? `This looks like a table of cases and their lines, with a date for each milestone of the case: the dates are read as the steps. ` : `This looks like a table of one row per case with a ${milestones.dates.some(date => date.day) ? "time" : "date"} for each milestone: the ${milestones.dates.some(date => date.day) ? "times" : "dates"} are read as the steps. `)}{statuses && stepsFromStatuses && `This looks like a time-in-status report, one row per case with the time spent in each status: the statuses are read as the steps. `}{changeLog && history && `This looks like a change history, one row for each field changed (${changeLog.field}, ${changeLog.value}${changeLog.old ? `, ${changeLog.old}` : ""}): the steps are read from the new values, not the old ones. `}{(milestones?.caseColumn && stepsFromDates) || stepsFromStatuses ? "Check the steps ticked below and open the log; the other columns are kept on every step." : numbered ? "The file starts with its first event, without a row of column names, so the columns are numbered. Check what Minera guessed from the values, name the columns above their values where it helps, and open the log." : guessed && unresolvedCsvRoles(preview.names).length > 0 ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : split ? "Check the columns and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</>}</p>}
+    {!ready && !bare ? <p role="status">Looking through the first rows to see which column is which…</p> : bare ? <p role="alert">This file holds the names of its columns ({preview.names.slice(0, 6).join(", ")}{preview.names.length > 6 ? ", …" : ""}) and no rows, so there is nothing to open. Export it again with its rows.</p> : <p>{before && !again ? `The columns are picked as they were chosen for ${before}. Check them and open the log.` : asBefore ? "The file has the columns of the log it is compared with, so they are picked as they were there. Check them and open the log." : initial ? again ? "These are the columns the log was read with. Choose others and open it again; the other columns are kept as event attributes." : "Minera filled in the columns it knows. Check them and open the log; the other columns are kept as event attributes." : <>{split && !stepsFromDates && (split.start ? `Each step's start and end are written as a date and a time of day; Minera joins them into two timestamps. ` : `The date and the time of day are in two columns (${split.date} and ${split.time}); Minera joins them into one timestamp. `)}{milestones?.caseColumn && stepsFromDates && (milestones.lines ? `This looks like a table of cases and their lines, with a date for each milestone of the case: the dates are read as the steps. ` : `This looks like a table of one row per case with a ${milestones.dates.some(date => date.day) ? "time" : "date"} for each milestone: the ${milestones.dates.some(date => date.day) ? "times" : "dates"} are read as the steps. `)}{statuses && stepsFromStatuses && `This looks like a time-in-status report, one row per case with the time spent in each status: the statuses are read as the steps. `}{changeLog && history && `This looks like a change history, one row for each field changed (${changeLog.field}, ${changeLog.value}${changeLog.old ? `, ${changeLog.old}` : ""}): the steps are read from the new values, not the old ones. `}{(milestones?.caseColumn && stepsFromDates) || stepsFromStatuses ? "Check the steps ticked below and open the log; the other columns are kept on every step." : numbered ? "The file starts with its first event, without a row of column names, so the columns are numbered. Check what Minera guessed from the values, name the columns above their values where it helps, and open the log." : guessed && unresolvedCsvRoles(preview.names).length > 0 ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : split ? "Check the columns and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</>}</p>}
     {onReadAs && <TextEncodingNotice picker file={file} onOpen={onReadAs} />}
     {groupTitles && groupTitles.groups.length > 0 && <p className="filters-hint">{groupHeaderText(groupTitles.groups, groupTitles.renamed)}</p>}
     {fileCaseColumn(file) !== undefined && <p className="filters-hint">{fileCasesText(file)}</p>}
@@ -751,8 +760,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {repeated.length > 0 && <p className="filters-hint">{repeatedColumnsText(repeated)}</p>}
     {skippedLines.length > 0 && <p className="filters-hint">{skippedLines.length === 1 ? "The line" : `The ${skippedLines.length} lines`} above the header {skippedLines.length === 1 ? "was" : "were"} left out: {skippedLines.map(line => `“${skippedText(line)}”`).join(", ")}.</p>}
     {closing.length > 0 && <p className="filters-hint">{closingText(closing)}</p>}
-    <div className="query-options csv-picker-roles">
-      {CSV_PICKER_ROLES.map(role => <Fragment key={role.key}><label className="filters-field"><span>{role.label}</span>
+    <fieldset className={moreRoles ? "query-options csv-picker-roles" : "query-options csv-picker-roles few"} disabled={!ready}>
+      {CSV_PICKER_ROLES.map(role => <Fragment key={role.key}><label className={role.key === "lifecycleColumn" && !picked[role.key] ? "filters-field csv-seldom" : "filters-field"}><span>{role.label}</span>
         <select value={picked[role.key] ?? ""} onChange={event => picks(role.key, event.target.value || undefined)}>
           <option value="">{role.required ? "Choose a column" : "None"}</option>
           {role.key === "caseColumn" && (canPart || whole) && <option value={WHOLE_TABLE}>none: a new case starts after a pause</option>}
@@ -808,7 +817,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
               {stepPeople.filter(name => name !== picked.resourceColumn).map(name => <option key={name} value={name}>{name}</option>)}
             </select></label>)}</div></details></div>}
       {picked.caseColumn && !whole && !eachRow && <CaseBeside names={preview.names.filter(name => name !== picked.caseColumn && name !== picked.activityColumn && name !== picked.timestampColumn)} chosen={caseWith} label={columnLabel} onChange={setCaseBeside} />}
-      {activity && !stepsFromDates && !stepsFromStatuses && <label className="filters-field csv-activity-join"><span>Activity joined with</span>
+      {activity && !stepsFromDates && !stepsFromStatuses && <label className={joinWith ? "filters-field csv-activity-join" : "filters-field csv-activity-join csv-seldom"}><span>Activity joined with</span>
         <select aria-label="Activity joined with" value={joinWith ?? ""} onChange={event => setSecond(event.target.value || undefined)}>
           <option value="">None</option>
           {preview.names.filter(name => name !== activity).map(name => <option key={name} value={name}>{name || "(unnamed column)"}</option>)}
@@ -825,9 +834,10 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       {otherFields.length > 0 && <div className="filters-field csv-activity-carry"><span>Other fields</span>
         <label className="csv-carry-toggle"><input type="checkbox" checked={carry} onChange={event => setCarry(event.target.checked)} />Keep them at each step</label>
         <small>as they stood then (who it was assigned to when its {only} changed)</small></div>}
-    </div>
-    {preview.rows.length > 0 && <div className="table-scroll"><table className="csv-picker-preview"><thead><tr>{preview.names.map((name, index) => {const role = roleOf(name); return <th key={index}>{numbered ? <input className="csv-column-name" aria-label={`Name of ${name}`} placeholder={name} value={columnNames[name] ?? ""} onChange={event => setColumnNames(current => ({...current, [name]: event.target.value}))} /> : name}{role ? <em> · {role.label}</em> : caseWith.includes(name) ? <em> · Case</em> : stepsFromDates && stepColumns.includes(name) ? <em> · {unitOf(name)?.start ? `${unitOf(name)!.start === name ? "Start" : "End"} of ${unitOf(name)!.name}` : "Step"}</em> : Object.values(usedBy).includes(name) ? <em> · Resource of {units.filter(unit => usedBy[unit.column] === name).map(unit => unit.name).join(", ")}</em> : join && name === join.second ? <em> · {join.only !== undefined ? "Activity (new value)" : "Activity (joined)"}</em> : stepsFromStatuses && statusColumns.includes(name) ? <em> · Step</em> : took?.column === name ? <em> · Step duration</em> : startOf(name) && <em> · Step start</em>}</th>;})}</tr></thead>
-      <tbody>{preview.rows.map((row, index) => <tr key={index}>{preview.names.map((_, column) => <td key={column} title={(row[column] ?? "").length > 30 ? row[column] : undefined}>{row[column] ?? ""}</td>)}</tr>)}</tbody></table></div>}
+      {!moreRoles && <button type="button" className="link-button csv-more-roles" onClick={() => setMoreRoles(true)}>More columns to choose (lifecycle, columns joined)</button>}
+    </fieldset>
+    {preview.rows.length > 0 && <div className="table-scroll"><table className="csv-picker-preview"><thead><tr>{shownColumns.map(index => {const name = preview.names[index], role = roleOf(name); return <th key={index}>{numbered ? <input className="csv-column-name" aria-label={`Name of ${name}`} placeholder={name} value={columnNames[name] ?? ""} onChange={event => setColumnNames(current => ({...current, [name]: event.target.value}))} /> : name}{role ? <em> · {role.label}</em> : caseWith.includes(name) ? <em> · Case</em> : stepsFromDates && stepColumns.includes(name) ? <em> · {unitOf(name)?.start ? `${unitOf(name)!.start === name ? "Start" : "End"} of ${unitOf(name)!.name}` : "Step"}</em> : Object.values(usedBy).includes(name) ? <em> · Resource of {units.filter(unit => usedBy[unit.column] === name).map(unit => unit.name).join(", ")}</em> : join && name === join.second ? <em> · {join.only !== undefined ? "Activity (new value)" : "Activity (joined)"}</em> : stepsFromStatuses && statusColumns.includes(name) ? <em> · Step</em> : took?.column === name ? <em> · Step duration</em> : startOf(name) && <em> · Step start</em>}</th>;})}</tr></thead>
+      <tbody>{preview.rows.map((row, index) => <tr key={index}>{shownColumns.map(column => <td key={column} title={(row[column] ?? "").length > 30 ? row[column] : undefined}>{row[column] ?? ""}</td>)}</tr>)}</tbody></table></div>}
     <div className="query-actions">
       <button ref={openButton} className="btn-open" disabled={disabled || bare || "missing" in outcome || !!namesProblem} onClick={() => void open()}>Open log with these columns</button>
       {onCancel && <button className="btn-ghost" onClick={onCancel}>Cancel</button>}
