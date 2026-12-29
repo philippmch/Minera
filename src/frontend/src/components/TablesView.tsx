@@ -162,7 +162,7 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
             : <button type="button" className="btn-ghost" disabled={!answer?.cross || kept.length >= MOST_TABLES} title={kept.length >= MOST_TABLES ? `The report holds ${MOST_TABLES} tables at most` : "Adds this table, and its chart, to the report on this log. It is worked out anew each time, also for next month's export"} onClick={() => { keepLastTable(name, spec); setPicked(spec); setKept([...kept, spec]); }}>Keep it in the report</button>}
           <AddColumnButton />
           {kept.length > 0 && onShowReport && <button type="button" className="btn-ghost" onClick={onShowReport}>Show the report</button>}
-          {answer?.cross && <TableExport label="this table" file={`${exportBaseName(data.dataset, false)} - table`} tables={() => crossSheets(answer.cross!, state.schedule !== null)} />}
+          {answer?.cross && <TableExport label="this table" shows={`${tableTitle(answer.cross)}.`} file={`${exportBaseName(data.dataset, false)} - table`} tables={() => crossSheets(answer.cross!, state.schedule !== null)} />}
         </div>}
         {kept.length > 0 && <p className="filters-hint cross-kept">In the report: {kept.map((table) => { const own = spec !== null && sameTable(table, spec); return <button key={tableKey(table)} type="button" className="link-button" aria-current={own || undefined} onClick={() => show(table)}>{keptName(table, (table.count ? stepSides?.dimensions : state.dimensions) ?? [], facts ? table.count ? stepFigureChoices(facts) : figureChoices(facts) : [])}</button>; })}</p>}
       </section>

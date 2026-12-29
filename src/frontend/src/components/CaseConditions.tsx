@@ -76,6 +76,8 @@ export interface CaseConditionsProps {
   numeric: ReadonlySet<string>;
   /** Round LM-C234: and those that hold dates. */
   dated?: ReadonlySet<string>;
+  /** Round LM-C293: the columns of the rows that say the same on every row of a case: asking on which step means nothing there. */
+  perCase?: ReadonlySet<string>;
   /** Round LM-C237: the phases of the process, where some are set. */
   phases?: readonly Phase[];
   schedule: DraftSchedule;
@@ -89,7 +91,7 @@ export interface CaseConditionsProps {
   each?: boolean;
 }
 
-export function CaseConditions({ lines, onChange, activities, columns, numeric, dated = NONE, phases = [], schedule, counts, hours, hint = true, each = false }: CaseConditionsProps) {
+export function CaseConditions({ lines, onChange, activities, columns, numeric, dated = NONE, perCase = NONE, phases = [], schedule, counts, hours, hint = true, each = false }: CaseConditionsProps) {
   const kindOf = (key: string | null): ColumnKind => key === null ? { each } : { each, numeric: numeric.has(key), dated: dated.has(key), others: against(key).length > 0 };
   /** The columns another can be held against: numbers against numbers, texts against texts. */
   const against = (key: string) => columns.filter((other) => other.key !== key && other.key !== PEOPLE && !dated.has(other.key) && numeric.has(other.key) === numeric.has(key));
@@ -173,7 +175,7 @@ export function CaseConditions({ lines, onChange, activities, columns, numeric, 
           {(draft.about === "first" || draft.about === "last" || isBeside(draft.about) && (draft.relation === "is" || draft.relation === "not")) && <Picks names={activities} complete picked={draft.values} label="Step" onChange={(values) => set({ values })} />}
           {key !== null && (draft.relation === "is" || draft.relation === "not") && <Picks key={key} names={column?.values ?? []} complete={Boolean(column && column.distinct <= column.values.length)} picked={draft.values} label={`Value of ${column?.label ?? key}`} onChange={(values) => set({ values })} />}
           {key !== null && (draft.relation === "contains" || draft.relation === "not contains") && <input type="text" aria-label="Text" value={draft.text} onChange={(event) => set({ text: event.target.value })} />}
-          {key !== null && !each && !key.startsWith("case:") && !timed && !compared && stepPick("On which step", draft.step, (step) => set({ step }), "on any step")}
+          {key !== null && !each && !key.startsWith("case:") && (!perCase.has(key) || draft.step !== "") && !timed && !compared && stepPick("On which step", draft.step, (step) => set({ step }), "on any step")}
           <span className="case-condition-met" role="status">{"lacks" in read ? draft.about ? `Left out until complete: ${read.lacks}` : "" : met === undefined ? "" : `${met.toLocaleString("en-US")} ${each ? "event" : "case"}${met === 1 ? "" : "s"}`}</span>
           <button type="button" className="case-condition-off" aria-label="Remove this condition" title="Remove this condition" onClick={() => put(at, place, null)}>×</button>
         </div>;

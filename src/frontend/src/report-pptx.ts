@@ -20,7 +20,8 @@ export const PPTX_TYPE = "application/vnd.openxmlformats-officedocument.presenta
 
 /** Points: a wide slide, what lies between its margins, and sizes of type. */
 const SLIDE = { width: 960, height: 540 }, OWN_LEFT = 44, OWN_WIDTH = SLIDE.width - 2 * OWN_LEFT, OWN_TOP = 92, OWN_BOTTOM = 494;
-const BODY = 16, SMALL = 12, CELL = 12, EMU = 12_700, SOFT = "tx2", GAP = 10;
+const BODY = 16, SMALL = 12, CELL = 12, EMU = 12_700, SOFT = "tx2", GAP = 10, /** Between the lines of a list. */ BETWEEN = 7, /** The width of the slide's number, bottom right. */ ASIDE = 70;
+const sumOf = (heights: readonly number[]) => heights.reduce((sum, height) => sum + height, 0);
 /** A picture's pixels as points, and how much larger than that it is drawn at most. */
 const POINT = 0.75, LARGEST = 1.3;
 
@@ -69,28 +70,51 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
   const id = () => slide.shapes.length + 3;
   const box = (content: string, height: number, x = LEFT, width = WIDTH, y = slide.y) => slide.shapes.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id()}" name="Text ${id()}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${frame(x, y, width, height)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${content}</p:txBody></p:sp>`);
   /** What a block needs of a slide at least, for the words that lead on to it. */
-  const least = (block: ReportBlock | undefined): number => !block ? 0 : block.kind === "picture" ? Math.min(220, block.charts ? charted(block) : block.height * POINT) : block.kind === "table" ? ((tall) => tall > BOTTOM - TOP - 30 ? 100 : tall)(measured(block).all) : block.kind === "figures" ? 66 : block.kind === "subheading" ? 60 : 40;
+  const least = (block: ReportBlock | undefined, note = 0): number => !block ? 0 : block.kind === "picture" ? drawnFrom(block) : block.kind === "list" ? listedFrom(block.items, note) : block.kind === "table" ? ((tall) => tall > BOTTOM - TOP - 30 ? 100 : tall)(measured(block).all) : block.kind === "figures" ? 66 : block.kind === "subheading" ? 60 : 40;
+  /** Round LM-C293: what `picture` asks for before it goes on a slide of its own: a heading above goes there with it. */
+  const drawnFrom = (own: ReportPicture): number => own.charts ? 0.8 * charted(own.charts.length > 1 && own.charts.every(({ place }) => place?.width === 1) && chartsHeight(own.charts, CHART_LETTER, WIDTH) > BOTTOM - TOP ? { ...own, height: own.height * own.charts[0].place!.height, charts: [{ ...own.charts[0], place: undefined }] } : own)
+    : own.height * POINT * Math.min(0.72 * Math.min(LARGEST, WIDTH / (own.width * POINT), (BOTTOM - TOP) / (own.height * POINT)), 1);
+  /** A short list stays together with the words before it; two lines of a longer one at least stand below them. */
+  const listedFrom = (items: readonly ReportText[][], note: number) => { const tall = items.map(listed); return tall.length <= 3 ? sumOf(tall) - BETWEEN + Math.max(0, note - LOWER) : sumOf(tall.slice(0, 2)); };
+  const listed = (item: ReportText[]) => high(plain(item), BODY, WIDTH - 18) + BETWEEN;
+  /** The room of a small note right below a block. */
+  const noted = (next: ReportBlock | undefined) => next?.kind === "text" && next.small ? high(plain(next.text), SMALL, WIDTH - ASIDE) + GAP : 0;
+  /** How far below the rest a small note may stand, beside the slide's number: a template may have something there. */
+  const LOWER = design ? 0 : 24;
   const full = () => slide.y > TOP + (under ? 8 + high(under, 18, WIDTH) : 0) + 1;
   const heading = (words: string, again = false) => { box(paragraph(run(words, { size: 18, bold: true, soft: again })), high(words, 18, WIDTH)); slide.y += high(words, 18, WIDTH) + 8; };
 
   const text = (content: ReportText[], small: boolean, ahead: number) => {
     const size = small ? SMALL : BODY, height = high(plain(content), size, WIDTH);
-    if (full() && height + ahead > room()) further();
+    if (full() && height + (ahead && GAP + ahead) > room()) {
+      // Round LM-C293: a note is no slide of its own where it can stand a little lower.
+      const less = high(plain(content), size, WIDTH - ASIDE), y = Math.min(slide.y, BOTTOM + LOWER - less);
+      if (small && !ahead && LOWER && slide.y - y <= GAP) {
+        box(paragraph(runs(content, { size, soft: small })), less, LEFT, WIDTH - ASIDE, y);
+        slide.y = y + less + 8;
+        return;
+      }
+      further();
+    }
     box(paragraph(runs(content, { size, soft: small })), height);
     slide.y += height + (small ? 8 : GAP);
   };
-  const list = (items: readonly ReportText[][]) => {
-    const between = 7, tall = items.map((item) => high(plain(item), BODY, WIDTH - 18) + between);
+  /** `note`: the room of a small note below it, which takes the last lines along where it has to go on. */
+  const list = (items: readonly ReportText[][], note: number) => {
+    const tall = items.map(listed);
     for (let from = 0; from < items.length;) {
-      if (full() && tall[from] > room()) further();
-      let to = from, height = 0;
+      if (full() && tall[from] - BETWEEN > room()) further();
+      let to = from, height = 0, back = 0;
       while (to < items.length && (to === from || height + tall[to] <= room())) height += tall[to++];
       // Round LM-C231: a last line may come a little lower; where it cannot, two more go with it, as one alone on a slide looks lost.
-      if (to === items.length - 1 && height + tall[to] - between <= room() + 8) height += tall[to++];
-      else if (to === items.length - 1 && to - from > 5) for (let more = 0; more < 2; more++) height -= tall[--to];
-      box(items.slice(from, to).map((item) => paragraph(runs(item, { size: BODY }), `<a:pPr marL="${emu(18)}" indent="${-emu(18)}"><a:spcAft><a:spcPts val="${space(between)}"/></a:spcAft><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>`)).join(""), height);
+      if (to === items.length - 1 && height + tall[to] - BETWEEN <= room() + 8) height += tall[to++];
+      else if (to === items.length - 1 && to - from > 2) back = to - from > 5 ? 2 : 1;
+      if (to === items.length && to - from > 3 && note && height + note > room() + LOWER + (LOWER && GAP)) back = 2;
+      for (let more = 0; more < back; more++) height -= tall[--to];
+      box(items.slice(from, to).map((item) => paragraph(runs(item, { size: BODY }), `<a:pPr marL="${emu(18)}" indent="${-emu(18)}"><a:spcAft><a:spcPts val="${space(BETWEEN)}"/></a:spcAft><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr>`)).join(""), height);
       slide.y += height + GAP;
       from = to;
+      if (back) further();
     }
   };
   const figures = (items: readonly { value: string; label: string }[]) => {
@@ -103,8 +127,8 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
   };
   /** `after`: the room for what is noted below it. */
   const table = ({ columns, rows }: Extract<ReportBlock, { kind: "table" }>, after: number) => {
-    const { widths, head, top, each, all } = measured({ columns, rows });
-    const { rule: pale, dark } = own, cell = (words: string, i: number, own: "head" | "row") => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${paragraph(words ? run(words, { size: CELL, bold: own === "head", soft: own === "head" }) : `<a:endParaRPr lang="en-GB" sz="${space(CELL)}"/>`, columns[i].right ? `<a:pPr algn="r"/>` : "")}</a:txBody><a:tcPr marL="0" marR="${emu(10)}" marT="${emu(4)}" marB="${emu(4)}" anchor="${own === "head" ? "b" : "t"}">${["L", "R", "T"].map((side) => `<a:ln${side} w="0"><a:noFill/></a:ln${side}>`).join("")}<a:lnB w="${own === "head" ? 12_700 : 6_350}"><a:solidFill>${own === "head" ? dark : pale}</a:solidFill></a:lnB><a:noFill/></a:tcPr></a:tc>`;
+    const { widths, head, top, each, all } = measured({ columns, rows }), beside = besideText(columns);
+    const { rule: pale, dark } = own, cell = (words: string, i: number, own: "head" | "row") => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${paragraph(words ? run(words, { size: CELL, bold: own === "head", soft: own === "head" }) : `<a:endParaRPr lang="en-GB" sz="${space(CELL)}"/>`, columns[i].right ? `<a:pPr algn="r"/>` : "")}</a:txBody><a:tcPr marL="0" marR="${emu(10 + beside[i])}" marT="${emu(4)}" marB="${emu(4)}" anchor="${own === "head" ? "b" : "t"}">${["L", "R", "T"].map((side) => `<a:ln${side} w="0"><a:noFill/></a:ln${side}>`).join("")}<a:lnB w="${own === "head" ? 12_700 : 6_350}"><a:solidFill>${own === "head" ? dark : pale}</a:solidFill></a:lnB><a:noFill/></a:tcPr></a:tc>`;
     const line = (row: readonly string[], height: number, own: "head" | "row") => `<a:tr h="${emu(height)}">${row.map((words, i) => cell(withUnits(words), i, own)).join("")}</a:tr>`;
     for (let from = 0; from < rows.length;) {
       // A table that fits a slide is not parted; of a longer one three rows at least stand below what is on the slide already.
@@ -170,15 +194,15 @@ export function reportSlides(report: Report, design: SlideDesign | null = null):
     start(section.title);
     section.blocks.forEach((block, index, blocks) => {
       switch (block.kind) {
-        case "text": return text(block.text, block.small === true, leadsOn(blocks, index) && blocks[index + 1].kind !== "subheading" ? least(blocks[index + 1]) : 0);
+        case "text": return text(block.text, block.small === true, leadsOn(blocks, index) && blocks[index + 1].kind !== "subheading" ? least(blocks[index + 1], noted(blocks[index + 2])) : 0);
         case "subheading": {
-          const next = blocks[index + 1], after = next?.kind === "text" ? 30 + least(blocks[index + 2]) : least(next);
+          const next = blocks[index + 1], after = next?.kind === "text" ? 30 + least(blocks[index + 2]) : least(next, noted(blocks[index + 2]));
           under = "";
           if (slide.y > TOP && 30 + after > room()) start(slide.title);
           under = block.text;
           return heading(under);
         }
-        case "list": return list(block.items);
+        case "list": return list(block.items, noted(blocks[index + 1]));
         case "figures": return figures(block.items);
         case "table": { const next = blocks[index + 1]; return table(block, next?.kind === "text" && next.small ? high(plain(next.text), SMALL, WIDTH) + GAP + 4 : 0); }
         case "picture": return picture(block);
@@ -236,20 +260,23 @@ const paragraphs = (content: readonly string[], id: number, y: number, height: n
 const footer = ({ holder, words }: { holder: string; words: string }) => `<p:sp><p:nvSpPr><p:cNvPr id="901" name="Footer"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${holder}/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-GB"/><a:t>${xmlEscape(words)}</a:t></a:r></a:p></p:txBody></p:sp>`;
 const number = (at: number, holder = `type="sldNum" sz="quarter" idx="12"`) => `<p:sp><p:nvSpPr><p:cNvPr id="900" name="Slide Number"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph ${holder}/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="en-GB"/><a:t>${at}</a:t></a:fld><a:endParaRPr lang="en-GB"/></a:p></p:txBody></p:sp>`;
 
+/** Round LM-C293: the room a column of figures leaves in addition where words begin right behind it. */
+const besideText = (columns: readonly { header: string; right?: boolean }[]) => columns.map(({ header, right }, i) => header && right && columns[i + 1] && !columns[i + 1].right ? 12 : 0);
+
 /** A table's columns, and how high its head and each of its rows are. */
 function measuredIn({ high, letter }: Pen, room: number, { columns, rows }: Pick<Extract<ReportBlock, { kind: "table" }>, "columns" | "rows">) {
-  const head = columns.map((column) => column.header), widths = columnWidths([head, ...rows], columns.map((column) => Boolean(column.right)), room, CELL * letter);
-  const tall = (row: readonly string[], size = CELL) => Math.max(...row.map((cell, i) => high(cell, size, widths[i] - 10))) + 9;
+  const head = columns.map((column) => column.header), widths = columnWidths([head, ...rows], columns.map((column) => Boolean(column.right)), room, CELL * letter, besideText(columns)), beside = besideText(columns);
+  const tall = (row: readonly string[], size = CELL) => Math.max(...row.map((cell, i) => high(cell, size, widths[i] - 10 - beside[i]))) + 9;
   const top = head.some(Boolean) ? tall(head, CELL * 1.06) : 0, each = rows.map((row) => tall(row));
   return { widths, head, top, each, all: top + each.reduce((sum, height) => sum + height, 0) };
 }
 
 /** Columns of figures as wide as their longest cell or heading word; the texts share the rest by their lengths. */
-function columnWidths(rows: readonly (readonly string[])[], right: readonly boolean[], WIDTH: number, CELL: number): number[] {
+function columnWidths(rows: readonly (readonly string[])[], right: readonly boolean[], WIDTH: number, CELL: number, beside: readonly number[]): number[] {
   const longest = (i: number) => Math.max(...rows.map((row) => (row[i] ?? "").length)), word = (text: string) => Math.max(...text.split(" ").map((part) => part.length));
   // A figure is never parted; its heading may be, where the columns are many.
-  const figure = right.map((figures, i) => figures ? Math.max(3, ...rows.slice(1).map((row) => row[i].length)) * CELL * 0.57 + 16 : 0);
-  const fixed = right.map((figures, i) => figures ? Math.max(figure[i], Math.max(word(rows[0][i]), Math.min(14, Math.ceil(rows[0][i].length / 2) + 1)) * CELL * 0.6 + 16) : 0);
+  const figure = right.map((figures, i) => figures ? Math.max(3, ...rows.slice(1).map((row) => row[i].length)) * CELL * 0.57 + 16 + beside[i] : 0);
+  const fixed = right.map((figures, i) => figures ? Math.max(figure[i], Math.max(word(rows[0][i]), Math.min(14, Math.ceil(rows[0][i].length / 2) + 1)) * CELL * 0.6 + 16 + beside[i]) : 0);
   const texts = right.map((figures, i) => figures ? 0 : Math.min(80, Math.max(8, longest(i)))), taken = fixed.reduce((a, b) => a + b, 0), sum = texts.reduce((a, b) => a + b, 0);
   // Short names leave the slide's right side free rather than standing far from their figures.
   const left = Math.min(Math.max(WIDTH / 3, WIDTH - taken), sum * CELL * 0.6 + 24 * texts.filter(Boolean).length), words = right.map((_, i) => Math.min(16, Math.max(...rows.map((row) => word(row[i] ?? "")))) * CELL * 0.57 + 16);

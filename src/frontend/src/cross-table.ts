@@ -646,20 +646,21 @@ export function crossSheets(cross: CrossTable, working: boolean): SheetTable[] {
   const columns = showsAll(cross, 1) ? cross.columns : cross.columns.slice(0, -1), listed = rows.map((_, row) => row).slice(0, showsAll(cross, 0) ? undefined : -1);
   const kindOf = ({ kind }: Figure) => kind === "count" ? "count" as const : kind === "share" ? "percent" as const : kind === "time" || kind === "hours" ? "hours" as const : "number" as const;
   const unitOf = ({ kind }: Figure) => kind === "time" || kind === "hours" ? working ? " (working hours)" : " (hours)" : "";
+  const workedIn = ({ kind }: Figure) => kind === "hours" ? { worked: true as const } : {};
   const cellOf = ({ kind }: Figure, cell: Cell): SheetCell => Number.isNaN(cell.value) ? null : kind === "time" || kind === "hours" ? hours(cell.value) : kind === "amount" ? amountCell(cell.value) : cell.value;
   // Rows within rows have a column of their own, so that they can be filtered by.
   const heads = nest ? [{ header: upper(names[0]) }, { header: upper(nest.name) }] : [{ header: rowsHead(cross) }], namesOf = (row: number): string[] => { const { inside, name } = rows[row]; return !nest ? [name] : inside === undefined ? [name, "All"] : [rows[inside].name, name]; };
   const changed = (own: Figure) => `Change against ${change!.words}${own.kind === "share" ? " (points)" : ""}`, changeOf = (row: number, column: number): SheetCell => { const own = change!.cells[row][column]; return Number.isNaN(own) ? null : own; };
   if (figures) {
     const bare = !figures.some(({ how }) => how === "cases");
-    return [{ name: "Figures", columns: [...heads, ...figures.flatMap((own) => [{ header: `${own.label}${unitOf(own)}`, kind: kindOf(own) }, ...(change ? [{ header: `${own.label}: ${lowerFirst(changed(own))}`, kind: "percent" as const }] : [])]), ...(bare ? [{ header: counted, kind: "count" as const }] : [])],
+    return [{ name: "Figures", columns: [...heads, ...figures.flatMap((own) => [{ header: `${own.label}${unitOf(own)}`, kind: kindOf(own), ...workedIn(own) }, ...(change ? [{ header: `${own.label}: ${lowerFirst(changed(own))}`, kind: "percent" as const }] : [])]), ...(bare ? [{ header: counted, kind: "count" as const }] : [])],
       rows: listed.map((row) => [...namesOf(row), ...figures.flatMap((own, column) => [cellOf(own, cells[row][column]), ...(change ? [changeOf(row, column)] : [])]), ...(bare ? [cells[row][0].cases] : [])]) }];
   }
   const table = (name: string, own: "count" | "percent" | "hours" | "number", of: (cell: Cell, row: number, column: number) => SheetCell, head: string): SheetTable => ({
-    name, columns: [...heads, ...columns.map((line) => ({ header: single ? head : line.name, kind: own }))],
+    name, columns: [...heads, ...columns.map((line) => ({ header: single ? head : line.name, kind: own, ...workedIn(figure) }))],
     rows: listed.map((row) => [...namesOf(row), ...columns.map((_, column) => of(cells[row][column], row, column))]),
   });
-  return [table(`${figure.label}${unitOf(figure)}`, kindOf(figure), (cell) => cellOf(figure, cell), `${figure.title}${unitOf(figure)}`), ...(change ? [table(changed(figure), "percent", (_, row, column) => changeOf(row, column), changed(figure))] : []), ...(figure.how === "cases" ? [] : [table(counted, "count", (cell) => cell.cases, counted)])];
+  return [{ ...table(`${figure.label}${unitOf(figure)}`, kindOf(figure), (cell) => cellOf(figure, cell), `${figure.title}${unitOf(figure)}`), about: tableTitle(cross) }, ...(change ? [table(changed(figure), "percent", (_, row, column) => changeOf(row, column), changed(figure))] : []), ...(figure.how === "cases" ? [] : [table(counted, "count", (cell) => cell.cases, counted)])];
 }
 
 /** So many empty periods in a row take one line of a table. */

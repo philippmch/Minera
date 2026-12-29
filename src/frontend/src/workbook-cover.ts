@@ -1,17 +1,23 @@
+// Round LM-C293: and the last page of every other workbook the app writes (tableCoverSlices).
 // Round LM-C292: the first page of the workbook behind the report. Who writes it knows which log it is of and what was
 // filtered; whoever it is sent to saw a sheet "Activities" and up to forty others, named in a word or two, and nothing else.
 
-import type { Report, ReportBlock, ReportText } from "./report";
+import { shownLogName } from "./opened-log-file";
+import { reportAbout, type Report, type ReportBlock, type ReportText } from "./report";
+import { logSaidSlices, workingHoursWords } from "./report-findings";
 import { noteParagraphs } from "./report-html";
 import type { SheetTable, WorkbookCover } from "./sheet-export";
+import type { Slices } from "./slices";
+import type { MineraExport, Trace } from "./types";
 import { withUnits } from "./unit-words";
+import type { WorkingNow } from "./working-hours";
 
 /** What each sheet of the report's workbook holds, by its name (those of one's own tables say it in theirs). */
 export const SHEET_WORDS: Readonly<Record<string, string>> = {
   Activities: "Every step: how often it is done, in how many cases it comes first or last, and in how many it is done again",
   Paths: "Every arrow of the process map: which step directly follows which, how often, and how long the wait between them is",
   Variants: "Every way through the process, the most common first, with its cases and how long they take",
-  Cases: "Every case, the longest first: when it began and ended, how long it took, how it ends and what the log's columns say of it",
+  Cases: "Every case: when it began and ended, how long it took, how it ends and what the log's columns say of it",
   "Unfinished cases": "At which step the cases stand that are not over, and for how long",
   "Unfinished by whose turn": "Who usually goes on with the cases that are not over, and with what",
   "Unfinished one by one": "Every case that is not over: where it stands, since when, and what usually comes next",
@@ -85,11 +91,33 @@ const plain = (text: readonly ReportText[]): string => withUnits(text.map((part)
 export function figuresCover(report: Report, tables: readonly SheetTable[], workingHours: string | null): WorkbookCover {
   const [log, ...shown] = report.about.map(plain), blocks: readonly ReportBlock[] = report.sections.find(({ id }) => id === "summary")?.blocks ?? [];
   const short = blocks.flatMap((block) => block.kind === "list" ? block.items.map(plain) : []);
-  const headed = (words: RegExp) => tables.some(({ columns }) => columns.some(({ header }) => words.test(header)));
-  const read = [
-    ...(headed(/hours/) ? [workingHours && headed(/working hours/) ? `Durations are in hours. Where a heading says “working hours” only those count (${workingHours}); otherwise 24 hours are a day.` : "Durations are in hours: 24 are a day, 168 a week."] : []),
+  return { title: report.title, rows: [{ head: "Log", lines: [log, ...shown] }, { head: "Notes", lines: noteParagraphs(report.notes) }, { head: "In short", lines: short }, { head: "How to read it", lines: readLines(tables, workingHours) }] };
+}
+
+/** How the figures of these tables are to be read; `workingHours`: the hours that count, in words. */
+function readLines(tables: readonly SheetTable[], workingHours: string | null): string[] {
+  const headed = (words: RegExp) => tables.some(({ name, columns, lines, rows }) => words.test(name) || columns.some(({ header }) => words.test(header)) || (lines && [...rows].some(([head]) => typeof head === "string" && words.test(head))));
+  const days = headed(/\(days|^Days /), only = workingHours && headed(/working hours/i) ? ` Where a heading says “working hours” only those count (${workingHours}); otherwise 24 hours are a day.` : "";
+  return [
+    ...(days ? [`Durations are in days of 24 hours${headed(/\(hours|^Hours /) ? ", and in hours where a heading says so" : ""}.${only}`] : headed(/hours/) ? [only ? `Durations are in hours.${only}` : "Durations are in hours: 24 are a day, 168 a week."] : []),
     ...(headed(/^(?:Median|Typical)/) ? ["Median and typical both mean the one in the middle: half are below it, half above."] : []),
     ...(headed(/^Beyond chance$/) ? ["“Beyond chance” is yes where a difference is larger than luck alone would make it."] : []),
   ];
-  return { title: report.title, rows: [{ head: "Log", lines: [log, ...shown] }, { head: "Notes", lines: noteParagraphs(report.notes) }, { head: "In short", lines: short }, { head: "How to read it", lines: read }] };
 }
+
+/** The log a table is of, and the filters it is seen through, as the app shows them. */
+export interface LogShown { data: MineraExport; filters: readonly string[]; /** Its cases without the filters, where those leave some out. */ allCases: number | null; }
+
+/**
+ * Round LM-C293: what a workbook of the variants, of Timing or of a comparison says of itself. They were a table alone:
+ * who got "approvals (filtered) - variants.xlsx" could not know what was filtered, nor that 168 hours are a week.
+ * It comes last, so that the file opens on its table, for a person as for a program that reads the first sheet;
+ * a comparison's sheets make sense with it alone, there it comes first.
+ */
+export function* tableCoverSlices(tables: readonly SheetTable[], title: string, { data, filters, allCases }: LogShown, traces: readonly Trace[], working: WorkingNow, shows: string | null = null): Slices<WorkbookCover> {
+  const said = yield* logSaidSlices({ data, traces, filters, allCases });
+  const lines = reportAbout(said, shownLogName(data.dataset), new Date()).map(plain);
+  return { title, last: tables.length <= FEW_SHEETS, rows: [{ head: "Log", lines }, { head: "Shows", lines: shows ? [shows] : [] }, { head: "How to read it", lines: readLines(tables, workingHoursWords(working)) }] };
+}
+/** Sheets a workbook has before what it is comes first. */
+const FEW_SHEETS = 3;

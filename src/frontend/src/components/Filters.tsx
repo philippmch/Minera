@@ -19,6 +19,10 @@ import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filt
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { perCaseKeySlices } from "../case-table";
+import { useLoadedTraces } from "../mine-traces";
+import { useSliced } from "./useSliced";
+import type { MineraExport } from "../types";
 import { cleanRenames, lookalikeValueChoices, mergeLookalikeValues, renamedSteps, valuesAfterRenames } from "../step-names";
 import { ColumnValueFilter, filterColumns } from "./ColumnValueFilter";
 import { ConditionFilterList, HandoverFilterList, LookalikeStepsNote, StepRenameFields, ValueRenameList } from "./StepRenameFields";
@@ -191,6 +195,8 @@ interface FiltersProps {
   attributes: EventAttributeStat[];
   /** Case attributes of the original log; empty when it has none. */
   caseAttributes: CaseAttributeStat[];
+  /** Round LM-C293: the log shown, whose cases say which columns are the same on every step. */
+  data?: MineraExport | null;
   /** Whether any filter or miner setting is applied (drives the badge). */
   active: boolean;
   mining: boolean;
@@ -809,6 +815,7 @@ export function Filters({
   lifecycles,
   attributes,
   caseAttributes,
+  data = null,
   active,
   mining,
   onApply,
@@ -833,6 +840,7 @@ export function Filters({
   view,
 }: FiltersProps) {
   const [open, setOpen] = useState(false);
+  const shownTraces = useLoadedTraces(data), perCase = useSliced(() => perCaseKeySlices(open ? shownTraces : []), [open, shownTraces], false, true) ?? undefined;
   // Long defaults ("Automatic (imported activity field)", business-hour slots) stay readable as a tooltip.
   const body = useRef<HTMLDivElement>(null);
   // After Apply the panel folds; a reader who applied from its bottom (or deep
@@ -2909,7 +2917,7 @@ export function Filters({
           {numberFieldsUsed && numberFields}
 
           <div className="filters-subhead">Conditions combined</div>
-          <CaseConditions lines={conditionLines} onChange={(next) => { setConditionLines(next); setUnapplied(true); }} activities={activities} columns={columns} numeric={numericColumns} dated={datedColumns} phases={phases}
+          <CaseConditions lines={conditionLines} onChange={(next) => { setConditionLines(next); setUnapplied(true); }} activities={activities} columns={columns} numeric={numericColumns} dated={datedColumns} perCase={perCase} phases={phases}
             schedule={linesSchedule} counts={counted?.conditions ? Object.fromEntries(linePlaces.map((place, at) => [place, counted.conditions[at]])) : {}}
             hours={<input type="text" aria-label="Working hours for the conditions" value={workingSetting.text} placeholder="Mon-Fri 09:00-17:00" onChange={(e) => setWorkingSetting({ ...workingSetting, text: e.target.value })} />} />
 

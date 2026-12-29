@@ -29,7 +29,7 @@ import { keepsRange } from "./number-bands";
 import { numberList, type Numbers } from "./number-list";
 import { numberBesideSentence, numberInSheet, numbersBesideSlices, numbersBesideWords, type NumberBeside } from "./numbers-by-value";
 import { stepTimesSlices } from "./rounds";
-import type { SheetTable } from "./sheet-export";
+import type { SheetColumnKind, SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
 import { farApart, farGaps, howFarSlices, type FarApart, type HowFar } from "./how-far";
 import { phasesOfGap, type PhaseBeside } from "./phase-beside";
@@ -917,18 +917,22 @@ export const amountLines = ({ label, groups }: NonNullable<Comparison["amount"]>
 export function comparisonTables(compared: Comparison, group: Pair<GroupName>, working = false): SheetTable[] {
   const [a, b] = compared.groups, { names } = compared, unit = working ? "working hours" : "hours";
   // Two groups of one name (a value of two columns) still head columns of their own.
-  const [one, two] = group[0].short === group[1].short ? [group[0].short, `${group[1].short} (2)`] : [group[0].short, group[1].short];
-  const row = (label: string, of: (figures: GroupFigures) => number | null) => [label, of(a), of(b)];
+  const [first, second] = group[0].short === group[1].short ? [group[0].short, `${group[1].short} (2)`] : [group[0].short, group[1].short];
+  // Round LM-C293: "Share, the others", not "Share, The others"; a town "The Hague" keeps its name.
+  const [one, two] = [first, second].map((name, at) => group[at].words.startsWith("the ") ? name.replace(/^(?:The|Left) /, (word) => word.toLowerCase()) : name);
   const open = mostlyOpen(compared), soFar = open ? " so far" : "";
+  const lines: (SheetColumnKind | undefined)[] = [], as = <Row,>(kind: SheetColumnKind | undefined, row: Row): Row => { lines.push(kind); return row; };
+  const row = (label: string, of: (figures: GroupFigures) => number | null) => as(label.endsWith(`(${unit})`) ? "hours" : label === "Steps per case" ? undefined : "count", [label, of(a), of(b)]);
+  const written = <Row,>(rows: Row[], kind: SheetColumnKind | undefined): Row[] => rows.map((own) => as(kind, own));
   return [
-    { name: "Comparison", columns: [{ header: "" }, { header: one, kind: "number" }, { header: two, kind: "number" }], rows: [
+    { name: "Comparison", lines, columns: [{ header: "" }, { header: first, kind: "number" }, { header: second, kind: "number" }], rows: [
       row("Cases", (f) => f.cases), row("Steps per case", (f) => f.steps),
       row(`Typical duration${soFar} (${unit})`, (f) => hours(f.median)), row(`Average duration${soFar} (${unit})`, (f) => hours(f.mean)),
-      ...(open ? [["Probably still running", ...compared.ends.running]] : [row(`Nine in ten finish within (${unit})`, (f) => hours(f.p90))]), row(`Longest case${soFar} (${unit})`, (f) => hours(f.max)),
-      ...(compared.far ? [[`Cases that get to “${names[compared.far.steps[compared.far.steps.length - 1]]}”`, ...compared.far.groups.map(({ came }) => came[came.length - 1])], [`Typical duration of those that get to the end (${unit})`, ...compared.far.typical.map(hours)]] : []),
+      ...(open ? [as("count", ["Probably still running", ...compared.ends.running])] : [row(`Nine in ten finish within (${unit})`, (f) => hours(f.p90))]), row(`Longest case${soFar} (${unit})`, (f) => hours(f.max)),
+      ...(compared.far ? [as("count", [`Cases that get to “${names[compared.far.steps[compared.far.steps.length - 1]]}”`, ...compared.far.groups.map(({ came }) => came[came.length - 1])]), as("hours", [`Typical duration of those that get to the end (${unit})`, ...compared.far.typical.map(hours)])] : []),
       row("Cases doing a step more than once", (f) => f.repeating), row("Different paths", (f) => f.paths),
-      ...compared.targets.flatMap(({ target, kept }) => [[targetHead(target), kept[0].met, kept[1].met], [targetLateHead(target), kept[0].missed, kept[1].missed]]),
-      ...(compared.amount ? amountRows(compared.amount.label).map(([label, of]) => [label, ...compared.amount!.groups.map((figures) => amountCell(of(figures)))]) : []),
+      ...compared.targets.flatMap(({ target, kept }) => written([[targetHead(target), kept[0].met, kept[1].met], [targetLateHead(target), kept[0].missed, kept[1].missed]], "count")),
+      ...(compared.amount ? written(amountRows(compared.amount.label).map(([label, of]) => [label, ...compared.amount!.groups.map((figures) => amountCell(of(figures)))]), undefined) : []),
     ] },
     ...(compared.far ? [{ name: "How far they get", columns: [{ header: "Step" }, ...[one, two].flatMap((name) => [{ header: `Get there, ${name}`, kind: "count" as const }, { header: `Share of all, ${name}`, kind: "percent" as const }, { header: `Leave off there, ${name}`, kind: "count" as const }, { header: `Of those that come to it, ${name}`, kind: "percent" as const }]), { header: "Leave off beyond chance" }],
       rows: compared.far.steps.map((step, at) => [names[step], ...compared.far!.groups.flatMap(({ of, came, past, left }) => [came[at], came[at] / Math.max(1, of[at]), left[at], left[at] / Math.max(1, past[at])]), compared.far!.apart.left[at] ? "yes" : "no"]) }] : []),

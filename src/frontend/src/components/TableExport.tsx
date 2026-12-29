@@ -1,11 +1,22 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { downloadBlob } from "../download";
 import { copiesLater, copyText, copyTextLater, tableTsv, tableTsvSlices, xlsxBlob, type SheetTable, type WorkbookCover } from "../sheet-export";
 import { inSlices, wholly, type Slices } from "../slices";
+import { useLoadedTraces } from "../mine-traces";
+import { countsInDays, sheetInDays } from "../sheet-days";
+import type { Trace } from "../types";
+import { sheetWords, tableCoverSlices } from "../workbook-cover";
+import { workingHours } from "../working-hours";
+import { LogShownContext } from "./LogShown";
 
 /** Rows copied before the button could say that it is at it. */
 const COPIED_AT_ONCE = 5_000;
 const copiedText = (rows: number) => `Copied ${rows.toLocaleString("en-US")} row${rows === 1 ? "" : "s"} and the header: paste them into a sheet.`;
+/** The tables as they leave the app: of a log whose cases take weeks with their durations in days (round LM-C293). */
+function* leaving(made: SheetTable[] | Slices<SheetTable[]>, traces: readonly Trace[]): Slices<SheetTable[]> {
+  const all = Array.isArray(made) ? made : yield* made;
+  return (yield* countsInDays(traces)) ? all.map(sheetInDays) : all;
+}
 /** The first of the tables as text to paste. */
 function* copied(made: SheetTable[] | Slices<SheetTable[]>): Slices<{ text: string; rows: number }> {
   const [first] = Array.isArray(made) ? made : yield* made;
@@ -19,7 +30,7 @@ function* copied(made: SheetTable[] | Slices<SheetTable[]>): Slices<{ text: stri
  * workbook. Round MM: `tables` may answer sliced work (slices.ts), so the page
  * goes on answering while a big log's tables are counted for the workbook.
  */
-export function TableExport({ tables, file, label, disabled = false, copy = true, excel = true, names, cover }: {
+export function TableExport({ tables, file, label, disabled = false, copy = true, excel = true, names, cover, shows }: {
   /** `only`: the first alone is wanted, to be copied, and at once. */
   tables: (only?: "first") => SheetTable[] | Slices<SheetTable[]>;
   /** The workbook's file name, without ".xlsx". */
@@ -31,10 +42,13 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
   excel?: boolean;
   /** Round LM-C53: the buttons' own words where "Copy" and "Excel" would be read as another export's. */
   names?: { copy?: string; excel?: string };
-  /** Round LM-C292: a first page for the workbook, of the tables in it. */
+  /** Round LM-C293: what the workbook shows, where its file name and sheets do not say it in full: the two groups compared. */
+  shows?: string;
+  /** Round LM-C292: a first page for the workbook, of the tables in it; without one it says of itself which log it is of, on a page behind them. */
   cover?: (tables: readonly SheetTable[]) => WorkbookCover;
 }) {
   const [state, setState] = useState<{ kind: "copied" | "error" | "busy"; text?: string; copying?: boolean } | null>(null);
+  const log = useContext(LogShownContext), traces = useLoadedTraces(log?.data ?? null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const settle = (next: typeof state, ms = 2500) => {
@@ -44,7 +58,7 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
   };
   const doCopy = async () => {
     try {
-      const made = tables("first");
+      const asked = tables("first"), made = Array.isArray(asked) && (asked[0]?.size ?? 0) < COPIED_AT_ONCE && traces.length < COPIED_AT_ONCE ? wholly(leaving(asked, traces)) : leaving(asked, traces);
       // Round NY: a big log's table is written in slices, the button saying so.
       if (copiesLater() && !(Array.isArray(made) && (made[0]?.size ?? 0) < COPIED_AT_ONCE)) {
         settle({ kind: "busy", copying: true });
@@ -67,8 +81,12 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
   const doExcel = async () => {
     settle({ kind: "busy" });
     try {
-      const made = tables();
-      const all = Array.isArray(made) ? made : await inSlices(made), blob = await xlsxBlob(all, { ...(cover && all.length ? { cover: cover(all) } : {}), onProgress: ({ rows, total }) => setState({ kind: "busy", text: total ? `${Math.floor(Math.min(1, rows / total) * 100)} %` : undefined }) });
+      let all = await inSlices(leaving(tables(), traces)), page = cover && all.length ? cover(all) : undefined;
+      if (!page && log && all.length) {
+        page = await inSlices(tableCoverSlices(all, file, log, traces, workingHours(), shows));
+        all = all.map((table) => ({ ...table, about: table.about ?? sheetWords(table) }));
+      }
+      const blob = await xlsxBlob(all, { ...(page ? { cover: page } : {}), onProgress: ({ rows, total }) => setState({ kind: "busy", text: total ? `${Math.floor(Math.min(1, rows / total) * 100)} %` : undefined }) });
       downloadBlob(blob, `${file}.xlsx`);
       settle(null);
     } catch (cause) {

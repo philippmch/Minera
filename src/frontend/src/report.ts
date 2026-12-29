@@ -1585,7 +1585,7 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
 const order = (id: ReportSectionId) => REPORT_SECTIONS.findIndex((section) => section.id === id);
 
 /** The lines under the title: the log's name, its time frame, and the filters it is seen through. */
-export function reportAbout(f: ReportFindings, dataset: string, written: Date): ReportText[][] {
+export function reportAbout(f: Pick<ReportFindings, "data" | "clock" | "dateOnly" | "span" | "filters" | "allCases">, dataset: string, written: Date): ReportText[][] {
   const about: ReportText[][] = [[
     { b: dataset }, f.span && !madeUp(f.span) ? ` · ${spanWords(f.clock, f.span, f.dateOnly).replace(/^(?:from|on) /, "")}` : "",
     ` · written on ${written.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}`,

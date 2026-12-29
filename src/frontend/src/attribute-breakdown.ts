@@ -2284,6 +2284,7 @@ export function breakdownTable(entry: AttributeBreakdown, totalCases: number, st
   const header = step !== null ? `${entry.key} on ${step}` : entry.datePeriod ? `${entry.key} (${entry.datePeriod})` : entry.key;
   return {
     name: step !== null ? `${entry.key} on ${step}` : entry.key,
+    about: `The cases by “${entry.key}”${step !== null ? ` on the step “${step}”` : ""}: how many there are of each value and how long they take`,
     columns: [
       { header }, { header: "Cases", kind: "count" }, { header: "Share of cases", kind: "percent" },
       // Round LM-C18: beside a filtered view, the value's share of all cases.

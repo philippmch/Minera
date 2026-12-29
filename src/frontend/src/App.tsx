@@ -179,6 +179,7 @@ import { WorkOverTimeView, type WorkSplitRequest } from "./components/WorkOverTi
 import { MapWorkNote, useWorkOnMap } from "./components/MapWorkFocus";
 import type { MapFocusRequest, MapWho } from "./work-on-map";
 import { CaseLead, OpenCaseContext, ShowCaseOnChartContext, type CaseRequest, type ChartCaseRequest, type OpenCase, type ShowCaseOnChart } from "./components/CaseLink";
+import { LogShownContext } from "./components/LogShown";
 import { PerformanceSpectrumView } from "./components/PerformanceSpectrum";
 import { Batches } from "./components/Batches";
 import { TimingDiscovery } from "./components/TimingDiscovery";
@@ -2738,6 +2739,7 @@ export default function App() {
           lifecycles={source.lifecycles}
           attributes={stepColumns}
           caseAttributes={caseColumns}
+          data={data}
           phases={logPhases}
           active={filtersActive}
           mining={mining}
@@ -2759,7 +2761,7 @@ export default function App() {
         />
       )}
     </>,
-    <>
+    <LogShownContext.Provider value={{ data, filters: filterWords, allCases: partShown ? source?.totalCases ?? data.trace_count : null }}>
       {shownTab === "log" && (
         <main className="layout-log">
           <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} part={partShown} filterWords={filterWords} busy={mining} fileBase={tableFileBase} logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
@@ -2908,6 +2910,6 @@ export default function App() {
           <Advanced className="dfg-dataframe-section" title="Dataframe DFG" hint="Table-backed graph, partial order and concurrency views with every option"><DfgDataframe key={cacheGeneration.current} available={sourceAvailable} mining={mining} /></Advanced>
         </main>
       )}
-    </>,
+    </LogShownContext.Provider>,
   );
 }

@@ -79,7 +79,7 @@ export function CasesBehind({ cases: { data, hidden }, source = null, target = E
     })}</ol>
     <p className="map-details-note">
       {order.length > shown && <>and {numberFormat.format(order.length - shown)} more <button type="button" className="link-button" onClick={() => setShown(shown + MORE)}>Show more</button>{" "}</>}
-      <TableExport label={`all the cases of ${name}`} file={`${data.dataset.replace(/\.[^.]+(\.gz)?$/iu, "")} - cases ${name.replace(/[“”]/gu, "").replace(/→/gu, "to").replace(/[\\/:*?"<>|]/gu, "_")}`} tables={() => [mapCasesTable(list, traces, order, carried || null, "Cases", working)]} />
+      <TableExport label={`all the cases of ${name}`} shows={`The cases of ${name}${where && ` ${where}`}.`} file={`${data.dataset.replace(/\.[^.]+(\.gz)?$/iu, "")} - cases ${name.replace(/[“”]/gu, "").replace(/→/gu, "to").replace(/[\\/:*?"<>|]/gu, "_")}`} tables={() => [mapCasesTable(list, traces, order, carried || null, "Cases", working)]} />
     </p>
   </>;
 }

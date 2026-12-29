@@ -383,8 +383,8 @@ export function systemSentences(work: SystemWork, systems: readonly string[], na
 /** The steps by who does them, as a sheet. */
 export function systemWorkTable(work: SystemWork, names: readonly string[]): SheetTable {
   const said = handWords(work);
-  return { name: "People and systems", columns: [{ header: "Step" }, { header: `Done by ${said.people}`, kind: "count" }, { header: "Done by systems", kind: "count" }, ...(work.outside ? [{ header: "Done by people outside", kind: "count" as const }] : []), { header: "Names nobody", kind: "count" }, { header: "Share done by systems (%)", kind: "number" }, { header: `Cases where ${said.people} do only this step`, kind: "count" }],
-    rows: work.steps.map(({ step, people, system, outside, nobody, only }) => [names[step], people, system, ...(work.outside ? [outside] : []), nobody, Math.round(1000 * system / (people + system + outside + nobody)) / 10, only]) };
+  return { name: "People and systems", columns: [{ header: "Step" }, { header: `Done by ${said.people}`, kind: "count" }, { header: "Done by systems", kind: "count" }, ...(work.outside ? [{ header: "Done by people outside", kind: "count" as const }] : []), { header: "Names nobody", kind: "count" }, { header: "Share done by systems", kind: "percent" }, { header: `Cases where ${said.people} do only this step`, kind: "count" }],
+    rows: work.steps.map(({ step, people, system, outside, nobody, only }) => [names[step], people, system, ...(work.outside ? [outside] : []), nobody, system / (people + system + outside + nobody), only]) };
 }
 
 /** On Compare: the cases no person worked on, those that needed one for a single step, and the others. */

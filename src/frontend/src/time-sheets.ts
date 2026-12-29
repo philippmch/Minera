@@ -308,7 +308,7 @@ export function timeSheetTables({ gaps, budgets }: { gaps?: readonly EntryGap[] 
   return [
     ...(gaps?.length ? [{ name: "Weeks without entries", columns: [{ header: "Person" }, { header: "Weeks without an entry", kind: "count" as const }, { header: "Which" }, { header: "Working days without an entry", kind: "count" as const }], rows: gaps.map(({ name, weeks, days }) => [name, weeks.length, weeks.length ? gapWords(weeks, Infinity) : null, days]) }] : []),
     ...(budgets ? [{
-      name: `Against ${budgets.label}`, columns: [{ header: budgets.of ?? "Case" }, { header: budgets.hours ? "Booked (hours)" : "Booked", kind: budgets.hours ? "hours" as const : "number" as const }, { header: budgets.label, kind: budgets.hours ? "hours" as const : "number" as const }, { header: "Used", kind: "percent" as const }, { header: "Over since", kind: "date" as const }, { header: "Last entry", kind: "date" as const }],
+      name: `Against ${budgets.label}`, columns: [{ header: budgets.of ?? "Case" }, { header: budgets.hours ? "Booked (hours)" : "Booked", kind: budgets.hours ? "hours" as const : "number" as const, worked: true as const }, { header: budgets.label, kind: budgets.hours ? "hours" as const : "number" as const, worked: true as const }, { header: "Used", kind: "percent" as const }, { header: "Over since", kind: "date" as const }, { header: "Last entry", kind: "date" as const }],
       rows: budgets.lines.map(({ name, spent, budget, since, last }) => { const own = (value: number) => budgets.hours ? value / 3600 : value; return [name, own(spent), own(budget), spent / budget, since === null ? null : since * DAY, last * DAY]; }),
     }] : []),
   ];

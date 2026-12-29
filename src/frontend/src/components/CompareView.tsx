@@ -1,3 +1,4 @@
+import { capital } from "../json-values";
 import { hardlyAny } from "../least-gap";
 import { handsTogether, handSteps } from "../who-did";
 import { useMemo, useState } from "react";
@@ -124,6 +125,7 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
             onClick={() => onFilterCases(result.ids(), true, result.names[0].words.replace(/^the (?=(?:slowest|fastest))/, ""))}>Keep only {result.names[0].words.startsWith("the ") ? result.names[0].short.toLowerCase() : `“${result.names[0].short}”`}</button>}
           {(result || overview) && onShowReport && <button type="button" className="btn-ghost" title="The report holds this comparison as a section, to print or open in Word" onClick={() => { setCompareChoice(now); onShowReport(); }}>Show in the report</button>}
           {(result || overview) && <TableExport copy={false} label="the comparison" file={`${exportBaseName(data.dataset, false)} - comparison`}
+            shows={result ? `${capital(result.names[0].words)} beside ${result.names[1].words}.` : `Every group side by side, told apart by “${overview!.label}”.`}
             tables={() => [...(result ? comparisonTables(result.compared, result.names, state.schedule !== null) : overviewTables(overview!.value, overview!.label, state.schedule !== null)), ...(state.since ? sinceTables(state.since.rows, state.since.table) : [])]} />}
           {openTogether && <button type="button" className="btn-ghost" disabled={busy} title="Put these logs together in one, to see the process over all of their time. A case that is in several is read once, as the latest one has it" onClick={openTogether}>Open them as one log</button>}
           {onOpenOther && <label className={busy ? "btn-ghost compare-other disabled" : "btn-ghost compare-other"} title="Pick another log, such as last year's export of the same process. It opens in place of this one, and the two are compared here">

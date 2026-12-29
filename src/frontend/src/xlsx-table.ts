@@ -324,7 +324,12 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
   if (program) return program;
   if (process !== undefined) sheet = undefined;
   // Round LM-C292: a report's own figures, opened again: its cases, and not joined with sheets that say something of many of them ("Kinds of cases", "Resources").
-  if (sheet === undefined && all.some(({ name, rows }) => name === COVER_NAME && rows.some((row) => COVER_LIST.every((head, at) => row[at] === head))) && all.some(({ name }) => name === CASES_SHEET)) sheet = CASES_SHEET;
+  // Round LM-C293: the page that says what the app's workbook is of holds no log.
+  const page = all.find(({ name, rows }) => name === COVER_NAME && rows.some((row) => COVER_LIST.every((head, at) => row[at] === head)));
+  if (page && sheet !== page.name && all.length > 1) {
+    all = all.filter((own) => own !== page);
+    if (sheet === undefined && all.some(({ name }) => name === CASES_SHEET)) sheet = CASES_SHEET;
+  }
   // Round LM-C119: a table that starts further in, with remarks beside it, or a block for each case.
   const layouts = new Map<string, SheetLayoutNote>();
   // Round LM-C120: a sheet a week of one plan; and two tables on one sheet, read as two sheets.

@@ -118,8 +118,17 @@ function* reportDurationSlices(request: ReportRequest) {
   return { clock, dateOnly, schedule, measure, duration, source, fromStarts, durations, summary, buckets, bucketsPicture: summary && summary.max > 0 ? bucketsPicture(buckets) : null };
 }
 
+/** Round LM-C293: what the lines under a report's title need, for the workbooks of single tables: found without the findings. */
+export function* logSaidSlices({ data, traces, filters, allCases }: Pick<ReportRequest, "data" | "traces"> & { filters: readonly string[]; allCases: number | null }): Slices<LogSaid> {
+  const clock = dataClock(data, traces), dateOnly = logDateOnly(traces, clock);
+  yield;
+  const far = yield* farDateSlices(traces);
+  return { data, clock, dateOnly, span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), filters: [...filters], allCases };
+}
+export type LogSaid = Pick<ReportFindings, "data" | "clock" | "dateOnly" | "span" | "filters" | "allCases">;
+
 /** The working hours durations count, in words. */
-const workingHoursWords = ({ text, daysOff }: WorkingNow): string => `${text.trim()}${daysOff?.length ? `, without the ${daysOff.length === 1 ? "day" : `${daysOff.length} days`} nobody worked` : ""}`;
+export const workingHoursWords = ({ text, daysOff }: WorkingNow): string => `${text.trim()}${daysOff?.length ? `, without the ${daysOff.length === 1 ? "day" : `${daysOff.length} days`} nobody worked` : ""}`;
 
 /**
  * Round ND: what a report can say within a second or two. On 860,000 events the rest takes 12 s, during which the page

@@ -37,6 +37,9 @@ const SOFT = "6B655B";
 
 const border = (side: string, color: string) => `<w:${side} w:val="single" w:sz="4" w:space="0" w:color="${color}"/>`;
 
+/** Round LM-C293: words right behind a column of figures ("€20,470 Kaution erstattet") keep their distance; not those behind the numbers of the lines, which have no heading. */
+const BEHIND = 140, behindFigures = (right: readonly boolean[], head: readonly string[], i: number) => i > 0 && !right[i] && right[i - 1] && Boolean(head[i - 1]);
+
 /**
  * Columns of figures as wide as their longest cell or heading word, so no number breaks; the texts share the rest of
  * the page by their lengths (a very long one does not squeeze the others). Round LM-C243: no word of a text breaks
@@ -47,12 +50,12 @@ function columnWidths(rows: readonly (readonly string[])[], right: readonly bool
   const word = (text: string) => Math.max(...text.split(" ").map((part) => part.length));
   // 9 pt Calibri: a figure is 92 twentieths of a point wide, a bold heading's letter a little more.
   const wide = (letters: number) => letters * 104 * letter + 160;
-  const cells = right.map((figures, i) => wide(figures ? Math.max(3, longest(i, word), ...rows.slice(1).map((row) => row[i].length)) : Math.min(16, Math.max(3, longest(i, word)))));
+  const cells = right.map((figures, i) => wide(figures ? Math.max(3, longest(i, word), ...rows.slice(1).map((row) => row[i].length)) : Math.min(16, Math.max(3, longest(i, word)))) + (behindFigures(right, rows[0], i) ? BEHIND : 0));
   const least = right.map((figures, i) => figures ? Math.max(cells[i], wide(Math.min(12, Math.ceil(rows[0][i].length / 2) + 1))) : cells[i]), of = (widths: readonly number[], figures: boolean) => widths.reduce((sum, width, i) => sum + (right[i] === figures ? width : 0), 0);
   // The texts have a third of the page: long headings of figures take more lines for it.
   const room = PAGE - Math.max(of(cells, false), right.includes(false) ? PAGE / 3 : 0), over = of(least, true) - room, give = of(least, true) - of(cells, true);
   if (over > 0 && give > 0) right.forEach((figures, i) => { if (figures) least[i] -= (least[i] - cells[i]) * Math.min(1, over / give); });
-  const more = right.map((figures, i) => figures ? 0 : Math.max(1, wide(Math.min(60, Math.max(8, longest(i, (text) => text.length)))) - least[i])), sum = more.reduce((a, b) => a + b, 0);
+  const more = right.map((figures, i) => figures ? 0 : Math.max(1, wide(Math.min(60, Math.max(8, longest(i, (text) => text.length)))) + (behindFigures(right, rows[0], i) ? BEHIND : 0) - least[i])), sum = more.reduce((a, b) => a + b, 0);
   const left = Math.max(0, PAGE - least.reduce((a, b) => a + b, 0)), widths = least.map((width, i) => width + (sum ? more[i] / sum * left : 0)), all = widths.reduce((a, b) => a + b, 0);
   return widths.map((width) => Math.floor((width / all) * PAGE));
 }
@@ -60,7 +63,7 @@ function columnWidths(rows: readonly (readonly string[])[], right: readonly bool
 function table(rows: readonly (readonly { text: ReportText[]; right?: boolean; head?: boolean }[])[], widths: readonly number[], page: Page): string {
   const PAGE = page.width;
   return `<w:tbl><w:tblPr><w:tblW w:w="${PAGE}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="140" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((width) => `<w:gridCol w:w="${width}"/>`).join("")}</w:tblGrid>${
-    rows.map((row) => `<w:tr><w:trPr><w:cantSplit/>${row[0]?.head ? "<w:tblHeader/>" : ""}</w:trPr>${row.map((cell, i) => `<w:tc><w:tcPr><w:tcW w:w="${widths[i]}" w:type="dxa"/><w:tcBorders>${border("bottom", cell.head ? "201D18" : "E4DFD3")}</w:tcBorders></w:tcPr>${
+    rows.map((row) => `<w:tr><w:trPr><w:cantSplit/>${row[0]?.head ? "<w:tblHeader/>" : ""}</w:trPr>${row.map((cell, i) => `<w:tc><w:tcPr><w:tcW w:w="${widths[i]}" w:type="dxa"/><w:tcBorders>${border("bottom", cell.head ? "201D18" : "E4DFD3")}</w:tcBorders>${behindFigures(rows[0].map((own) => Boolean(own.right)), rows[0].map((own) => own.text.some(Boolean) ? "said" : ""), i) ? `<w:tcMar><w:left w:w="${BEHIND}" w:type="dxa"/></w:tcMar>` : ""}</w:tcPr>${
       paragraph(runs(cell.text, { size: 18, ...(cell.head ? { bold: true, color: SOFT } : {}) }), reset(page, 40, 40, cell.right))}</w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>${paragraph("", `<w:spacing w:after="80"/>`)}`;
 }
 

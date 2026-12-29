@@ -88,6 +88,11 @@ export function perCaseEventKeys(traces: readonly Trace[], skip: ReadonlySet<str
   return wholly(findColumns(traces)).eventKeys.filter((key) => !skip.has(key));
 }
 
+/** Round LM-C293: the same, looked up beside the page. */
+export function* perCaseKeySlices(traces: readonly Trace[]): Slices<ReadonlySet<string>> {
+  return new Set((yield* caseColumnSlices(traces)).eventKeys);
+}
+
 /** What the table's columns depend on. */
 interface CaseColumns {
   /** The case attributes, in first-seen order. */

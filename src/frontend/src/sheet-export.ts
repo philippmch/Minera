@@ -21,6 +21,8 @@ export type SheetColumnKind = "text" | "count" | "number" | "hours" | "percent" 
 export interface SheetColumn {
   header: string;
   kind?: SheetColumnKind;
+  /** Round LM-C293: hours that were worked: they stay hours where the cases' own durations are in days (sheet-days.ts). */
+  worked?: true;
 }
 
 /**
@@ -39,6 +41,8 @@ export interface SheetTable {
   size?: number;
   /** Round LM-C292: what the sheet holds, in a line, for the workbook's first page. */
   about?: string;
+  /** Round LM-C293: what each row's numbers are, where that differs by row and not by column: "Cases" above "Typical duration" read 986.00. */
+  lines?: readonly (SheetColumnKind | undefined)[];
 }
 
 /**
@@ -46,7 +50,12 @@ export interface SheetTable {
  * more, and nowhere which log they are of, which of its cases were left out, or what a sheet holds. The rows are a word and
  * the lines beside it; the list of the sheets, each a link, comes below them.
  */
-export interface WorkbookCover { title: string; rows: readonly { head: string; lines: readonly string[] }[]; }
+export interface WorkbookCover {
+  title: string;
+  rows: readonly { head: string; lines: readonly string[] }[];
+  /** Round LM-C293: behind the tables: a file with one table opens on it. */
+  last?: boolean;
+}
 
 /** Round LM-C14: how far a workbook is written: rows written, of `total` (null when a table does not say). */
 export interface XlsxProgress { rows: number; total: number | null; }
@@ -68,9 +77,17 @@ const STYLE: Record<SheetColumnKind, number> = { text: 0, count: 2, number: 3, h
 const HEADER_STYLE = 1;
 /** The first page's title, words in front, texts and links. */
 const TITLE_STYLE = 6, FRONT_STYLE = 7, TEXT_STYLE = 8, LINK_STYLE = 9;
+/** Round LM-C293: a date in a column that has no times of day: a log of dates alone read "2025-09-01 00:00:00" in every row. */
+const DAY_STYLE = 10, DAY = 86_400_000;
+const timeOf = (value: SheetCell, kind: SheetColumnKind): number | null => typeof value === "object" && value ? value.date : kind === "date" && typeof value === "number" ? value : null;
+/** Whether the dates of column `i` name no time of day, as far as its first rows show; a later one with a time is written with it all the same. */
+const daysAlone = (rows: readonly (readonly SheetCell[])[], i: number, kind: SheetColumnKind): boolean => {
+  const times = rows.flatMap((row) => { const time = timeOf(row[i], kind); return time !== null && Number.isFinite(time) ? [time] : []; });
+  return times.length > 0 && times.every((time) => time % DAY === 0);
+};
 
 const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="0.0%"/><numFmt numFmtId="165" formatCode="yyyy-mm-dd hh:mm:ss"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="16"/><name val="Calibri"/></font><font><u/><sz val="11"/><color rgb="FF1F5FA8"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="10"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="3"><numFmt numFmtId="164" formatCode="0.0%"/><numFmt numFmtId="165" formatCode="yyyy-mm-dd hh:mm:ss"/><numFmt numFmtId="166" formatCode="yyyy-mm-dd"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="16"/><name val="Calibri"/></font><font><u/><sz val="11"/><color rgb="FF1F5FA8"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="11"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf><xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
 /** Text as XML character data: markup escaped, characters XML cannot hold dropped, cut to what a cell holds. */
 export function xmlEscape(text: string): string {
@@ -139,20 +156,23 @@ class SharedTexts {
 }
 
 /** A column as its cells are written: how many texts of its own it shares, and its last cell, which often comes again (a case's values on each of its events). */
-interface ColumnCells { kind: SheetColumnKind; shared: number; value: SheetCell; cell: string; }
+interface ColumnCells { kind: SheetColumnKind; days: boolean; shared: number; value: SheetCell; cell: string; }
 
 /** A cell from its reference on (`<c r="B7` and this), or "" for an empty one. */
 function cellRest(value: SheetCell, column: ColumnCells, texts: SharedTexts): string {
   if (value === null || value === undefined || value === "") return "";
   if (value === column.value) return column.cell;
   let cell = "";
-  if (typeof value === "object") { if (Number.isFinite(value.date)) cell = `" s="${STYLE.date}"><v>${excelSerial(value.date)}</v></c>`; }
-  else if (typeof value === "number") { if (Number.isFinite(value)) cell = `" s="${STYLE[column.kind]}"><v>${column.kind === "date" ? excelSerial(value) : value}</v></c>`; }
-  else cell = texts.cell(value, column) ?? `" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>`;
+  const time = timeOf(value, column.kind);
+  if (time !== null) { if (Number.isFinite(time)) cell = `" s="${column.days && time % DAY === 0 ? DAY_STYLE : STYLE.date}"><v>${excelSerial(time)}</v></c>`; }
+  else if (typeof value === "number") { if (Number.isFinite(value)) cell = `" s="${STYLE[column.kind]}"><v>${value}</v></c>`; }
+  else cell = texts.cell(value as string, column) ?? `" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(value as string)}</t></is></c>`;
   column.value = value;
   return column.cell = cell;
 }
 
+/** The first rows, by which a column's width and its dates are set. */
+const SAMPLED = 200;
 const WIDTH: Record<SheetColumnKind, number> = { text: 12, count: 10, number: 12, hours: 12, percent: 10, date: 20 };
 
 /** Round LM-C292: printed, a table is as wide as the page, with its headings and the sheet's name on each; it ran over as many pages side by side as it had columns to spare. */
@@ -190,7 +210,7 @@ function* sheetXml(table: SheetTable, written: { rows: number }, texts: SharedTe
   const iterator = table.rows[Symbol.iterator]();
   for (let next = iterator.next(); !next.done; next = iterator.next()) {
     sample.push(next.value);
-    if (sample.length >= 200) break;
+    if (sample.length >= SAMPLED) break;
   }
   widths = widths.map((width, i) => kinds[i] !== "text" ? width
     : Math.max(width, Math.min(60, ...sample.map((row) => typeof row[i] === "string" ? (row[i] as string).length + 2 : 0))));
@@ -200,13 +220,14 @@ function* sheetXml(table: SheetTable, written: { rows: number }, texts: SharedTe
     + `<sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("")}</cols><sheetData>`;
   const letters = table.columns.map((_, i) => columnLetters(i));
   yield `<row r="1">${table.columns.map((column, i) => `<c r="${letters[i]}1" t="inlineStr" s="${HEADER_STYLE}"><is><t xml:space="preserve">${xmlEscape(column.header)}</t></is></c>`).join("")}</row>`;
-  const columns = kinds.map((kind): ColumnCells => ({ kind, shared: 0, value: null, cell: "" })), opens = letters.map((letter) => `<c r="${letter}`);
+  const columns = kinds.map((kind, i): ColumnCells => ({ kind, days: daysAlone(sample, i, kind), shared: 0, value: null, cell: "" })), opens = letters.map((letter) => `<c r="${letter}`);
   let r = 1, chunk = "";
   const write = (row: readonly SheetCell[]) => {
     r++;
     if (r - 1 > EXCEL_MAX_ROWS) throw new Error(`“${table.name}” has more than ${EXCEL_MAX_ROWS.toLocaleString("en-US")} rows, more than an Excel sheet holds. Download it as CSV instead.`);
     chunk += `<row r="${r}">`;
-    for (let i = 0; i < columns.length; i++) { const rest = cellRest(row[i], columns[i], texts); if (rest) chunk += opens[i] + r + rest; }
+    const kind = table.lines?.[r - 2];
+    for (let i = 0; i < columns.length; i++) { const rest = cellRest(row[i], kind && i ? { ...columns[i], kind, value: null } : columns[i], texts); if (rest) chunk += opens[i] + r + rest; }
     chunk += "</row>";
     written.rows++;
   };
@@ -289,7 +310,7 @@ export async function xlsxBlob(tables: readonly SheetTable[], options: XlsxOptio
   if (!tables.length) throw new Error("there is no table to write.");
   const { onProgress, signal, cover } = options;
   const taken = new Set<string>(cover ? [COVER_NAME] : []);
-  const own = tables.map((table) => { const name = sheetName(table.name, taken); taken.add(name); return name; }), names = cover ? [COVER_NAME, ...own] : own;
+  const own = tables.map((table) => { const name = sheetName(table.name, taken); taken.add(name); return name; }), names = !cover ? own : cover.last ? [...own, COVER_NAME] : [COVER_NAME, ...own];
   const text = (xml: string) => [xml];
   // Round LM-C14: the sheets are written a piece at a time, letting the page
   // breathe (and say how far it got) between pieces: 900,000 events froze the
@@ -311,9 +332,9 @@ export async function xlsxBlob(tables: readonly SheetTable[], options: XlsxOptio
     if (table === tables[tables.length - 1]) onProgress?.({ rows: written.rows, total });
     signal?.throwIfAborted();
   }
-  const first = cover ? 2 : 1, sheets = tables.map((table, i): ZipPart => ({ name: `xl/worksheets/sheet${i + first}.xml`, data: sheet(table) }));
+  const first = cover && !cover.last ? 2 : 1, sheets = tables.map((table, i): ZipPart => ({ name: `xl/worksheets/sheet${i + first}.xml`, data: sheet(table) }));
   function* coverPage() { yield coverXml(cover!, tables.map(({ about }, i) => ({ name: own[i], about, rows: held[i] }))); }
-  if (cover) sheets.push({ name: "xl/worksheets/sheet1.xml", data: coverPage() });
+  if (cover) sheets.push({ name: `xl/worksheets/sheet${cover.last ? names.length : 1}.xml`, data: coverPage() });
   const printed = `<definedNames>${own.map((name, i) => `<definedName name="_xlnm.Print_Titles" localSheetId="${i + first - 1}">${xmlEscape(referred(name))}!$1:$1</definedName>`).join("")}</definedNames>`;
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>${names.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`;
   const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>`;
@@ -353,36 +374,43 @@ export function wallText(wallMs: number): string {
   return `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())} ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}:${two(date.getUTCSeconds())}`;
 }
 
-function pasteCell(value: SheetCell, kind: SheetColumnKind, mark: string): string {
+function pasteCell(value: SheetCell, kind: SheetColumnKind, mark: string, days = false): string {
   if (value === null || value === undefined) return "";
-  if (typeof value === "object") return Number.isFinite(value.date) ? wallText(value.date) : "";
+  const time = timeOf(value, kind);
+  if (time !== null) return Number.isFinite(time) ? days && time % DAY === 0 ? wallText(time).slice(0, 10) : wallText(time) : "";
   if (typeof value === "number") {
     if (!Number.isFinite(value)) return "";
-    if (kind === "date") return wallText(value);
     const shown = kind === "percent" ? `${roundTo(value * 100, 2)}%` : kind === "count" ? String(Math.round(value)) : String(roundTo(value, 4));
     return mark === "." ? shown : shown.replace(".", mark);
   }
   // A cell with a tab, line break or quote is quoted, as Excel itself copies it.
-  return /[\t\r\n"]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  const text = value as string;
+  return /[\t\r\n"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 const roundTo = (value: number, digits: number) => Math.round(value * 10 ** digits) / 10 ** digits;
 
 /** The table as tab-separated text for the clipboard, numbers written with the reader's decimal mark. */
-export function tableTsv(table: Pick<SheetTable, "columns" | "rows">, locale?: string): string {
+export function tableTsv(table: Pick<SheetTable, "columns" | "rows" | "lines">, locale?: string): string {
   return wholly(tableTsvSlices(table, locale)).text;
 }
 /** Rows written before the page has its turn. */
 const TSV_ROWS = 256;
 /** Round NY: the same in slices, with the number of rows: a row for each of 400,000 cases held the page for eight seconds. */
-export function* tableTsvSlices(table: Pick<SheetTable, "columns" | "rows">, locale?: string): Slices<{ text: string; rows: number }> {
+export function* tableTsvSlices(table: Pick<SheetTable, "columns" | "rows" | "lines">, locale?: string): Slices<{ text: string; rows: number }> {
   const mark = decimalMark(locale);
   const kinds = table.columns.map((column) => column.kind ?? "text");
   const lines = [table.columns.map((column) => pasteCell(column.header, "text", mark)).join("\t")];
+  const sample: (readonly SheetCell[])[] = [];
+  let days: boolean[] | null = null;
+  const write = (row: readonly SheetCell[]) => { const own = table.lines?.[lines.length - 1]; lines.push(kinds.map((kind, i) => pasteCell(row[i], own && i ? own : kind, mark, days![i])).join("\t")); };
+  const begin = () => { days = kinds.map((kind, i) => daysAlone(sample, i, kind)); sample.forEach(write); };
   for (const row of table.rows) {
-    lines.push(kinds.map((kind, i) => pasteCell(row[i], kind, mark)).join("\t"));
+    if (days) write(row);
+    else if (sample.push(row) >= SAMPLED) begin();
     if (lines.length % TSV_ROWS === 0) yield;
   }
+  if (!days) begin();
   return { text: lines.join("\r\n") + "\r\n", rows: lines.length - 1 };
 }
 

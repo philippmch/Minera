@@ -261,7 +261,7 @@ export function bookedSheets(item: Booked): SheetTable[] {
     const line = (who: number | null) => [...periods.map((_, period) => own(who, period)), own(who, null)];
     return {
       name: measure === item.measures[0] ? bookedTitle(item) : `${measure.label} by person`,
-      columns: [{ header: "Person" }, { header: "Entries", kind: "count" as const }, ...periods.map((header) => ({ header, kind })), { header: hours ? "All (hours)" : "All", kind }],
+      columns: [{ header: "Person" }, { header: "Entries", kind: "count" as const }, ...periods.map((header) => ({ header, kind })), { header: hours ? "All (hours)" : "All", kind, ...(hours ? { worked: true as const } : {}) }],
       rows: [...people.map((name, who) => [name, entries[who], ...line(who)]), ["All", entries.reduce((sum, count) => sum + count, 0), ...line(null)]],
     };
   }), ...timeSheetTables(item)];

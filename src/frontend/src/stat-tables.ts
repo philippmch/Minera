@@ -32,7 +32,7 @@ export function activityTable(data: MineraExport): SheetTable {
       { header: "Activity" }, { header: "Events", kind: "count" }, { header: "Share of events", kind: "percent" },
       { header: "Cases starting with it", kind: "count" }, { header: "Cases ending with it", kind: "count" },
       ...(rework ? [{ header: "Cases repeating it", kind: "count" as const }] : []),
-      ...(service.size ? [{ header: "Median service time (hours)", kind: "hours" as const }, { header: "Mean service time (hours)", kind: "hours" as const }] : []),
+      ...(service.size ? [{ header: "Median service time (hours)", kind: "hours" as const, worked: true as const }, { header: "Mean service time (hours)", kind: "hours" as const, worked: true as const }] : []),
     ],
     rows: sorted.map((activity) => [
       activity.name, activity.count, data.event_count > 0 ? activity.count / data.event_count : null,
@@ -130,7 +130,7 @@ export function resourceTable(data: MineraExport, work?: ReadonlyMap<string, Res
         // Round LM-C114: whom the cases wait for.
         ...(waits ? [{ header: "Share of the cases' time waiting for them", kind: "percent" as const }, { header: "Typical wait for them (hours)", kind: "hours" as const }] : []),
         // Round LM-C174: and how long they work on them, where the log knows when steps start.
-        ...(waits?.worked ? [{ header: "Share of the cases' time they work on them", kind: "percent" as const }, { header: "Typical work each time (hours)", kind: "hours" as const }] : []),
+        ...(waits?.worked ? [{ header: "Share of the cases' time they work on them", kind: "percent" as const }, { header: "Typical work each time (hours)", kind: "hours" as const, worked: true as const }] : []),
         // Round LM-C169: how each one's cases end, where one person has each case.
         ...(ends ? [{ header: "How their cases end" }] : []), { header: "Main steps" }],
       rows: sorted.map((resource) => {
@@ -246,7 +246,7 @@ export function stepDurationTable(steps: readonly StepDuration[], working: boole
   const unit = working ? "working hours" : "hours", held = steps.some((step) => step.held);
   return {
     name: "Steps",
-    columns: [{ header: "Step" }, { header: "Times", kind: "count" }, { header: `Median (${unit})`, kind: "hours" }, { header: `Mean (${unit})`, kind: "hours" }, { header: stepShareHeader(steps), kind: "percent" },
+    columns: [{ header: "Step" }, { header: "Times", kind: "count" }, { header: `Median (${unit})`, kind: "hours", worked: true }, { header: `Mean (${unit})`, kind: "hours", worked: true }, { header: stepShareHeader(steps), kind: "percent" },
       ...(held ? [{ header: "On hold", kind: "percent" as const }] : []), ...(why ? [{ header: why.rows >= steps.length ? "What it depends on" : `What it depends on (the first ${why.rows} steps)` }] : [])],
     rows: steps.map((step, index) => [step.activity, step.count, hours(step.median), hours(step.mean), step.share, ...(held ? [(step.held ?? 0) / step.total] : []), ...(why ? [index < why.rows ? why.text(index) : null] : [])]),
   };

@@ -192,7 +192,7 @@ function BrokenCases({ onCompare, result, traces, table, clock, dateOnly, durati
       {onFilterCases && broken.length < traces.length && <button type="button" className="btn-ghost" disabled={busy} title={`Leave out the ${brokenWords(rule)}, on every view`} onClick={() => onFilterCases(ids(), false, brokenWords(rule))}>Leave {broken.length === 1 ? "it" : "them"} out</button>}
       {onCompare && <button type="button" className="btn-ghost" title="These cases beside those that keep the rule: what kind of cases they are, how long they take, what each does" onClick={() => onCompare(rule)}>Compare with those that keep it</button>}
       {carried && broken.length > 1 && <button type="button" className="btn-ghost" aria-pressed={largest} onClick={() => setLargest(!largest)}>{largest ? "Latest first" : `Largest ${amount.label} first`}</button>}
-      <TableExport file={`${fileBase} - ${brokenWords(rule).replace(/[“”]/gu, "").replace(/[\\/:*?"<>|]/gu, "_").slice(0, 100)}`} label={`the ${brokenWords(rule)}`} tables={() => ruleTables([result], traces, table, clock, duration, amount).slice(1)} />
+      <TableExport file={`${fileBase} - ${brokenWords(rule).replace(/[“”]/gu, "").replace(/[\\/:*?"<>|]/gu, "_").slice(0, 100)}`} label={`the ${brokenWords(rule)}`} shows={`The ${brokenWords(rule)}.`} tables={() => ruleTables([result], traces, table, clock, duration, amount).slice(1)} />
     </div>
     <div className="query-table-wrap"><table className="activity-table" aria-label={`The cases that break the rule ${words}`}>
       <thead><tr><th>Case</th><th>What happened</th>{timed && <th>When</th>}{people && <th>Who</th>}{carried && <th className="rule-number">{amount.label}</th>}</tr></thead>

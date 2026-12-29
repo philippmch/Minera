@@ -50,6 +50,7 @@ export const REPORT_CSS = `
 .report td{border-bottom:1px solid #ebe7dd;padding:5px 12px 5px 0;vertical-align:top;overflow-wrap:break-word}
 .report .right{text-align:right;white-space:nowrap}
 .report th.right{white-space:normal}
+.report .right+:not(.right){padding-left:12px}
 .report th:last-child,.report td:last-child{padding-right:0}
 .report .picture{margin:0 0 14px;text-align:center}
 .report .picture svg{width:100%;height:auto;display:block;margin:0 auto}

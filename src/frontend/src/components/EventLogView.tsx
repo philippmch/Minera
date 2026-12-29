@@ -45,7 +45,9 @@ import { stepWordSlices } from "../step-words";
 import { dayDuration, longDuration, workingDuration } from "../timing-overview";
 import { businessHoursText, parseBusinessHours } from "../business-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
-import { useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
+import { useWorkingHours, workingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
+import { tableCoverSlices } from "../workbook-cover";
+import { LogShownContext } from "./LogShown";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { downloadColumns, EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheetSlices, type LogColumnNames } from "../log-csv";
 import { keepDownload, type Download } from "../log-setups";
@@ -434,6 +436,7 @@ function ExcelButton({ dataset, traces, activities, ready, filtered, events, nam
   // Round LM-C14: how far the workbook is (a share from 0 to 1), null when idle.
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const log = useContext(LogShownContext);
   const stop = useRef<AbortController | null>(null);
   useEffect(() => () => stop.current?.abort(), []);
   const busy = progress !== null;
@@ -444,13 +447,18 @@ function ExcelButton({ dataset, traces, activities, ready, filtered, events, nam
     setProgress(0);
     setError(null);
     // Round LM-C105: a workbook is sent on: it says itself which of its columns are which, in whatever browser it is opened.
-    const own = downloadOf(dataset, traces, names);
-    inSlices(logSheetSlices(traces, activities, names), controller.signal).then((sheet) => xlsxBlob([sheet], {
-      ...(own ? { about: JSON.stringify(own) } : {}),
+    const own = downloadOf(dataset, traces, names), title = exportBaseName(dataset, filtered);
+    // Round LM-C293: and what the filters leave out of it, on a page behind it; the whole log needs no such word.
+    const written = function* () {
+      const sheet = yield* logSheetSlices(traces, activities, names);
+      return { sheet: { ...sheet, about: "Every event: its case, step and time, and the log's other columns" }, cover: filtered && log ? yield* tableCoverSlices([sheet], title, log, traces, workingHours()) : undefined };
+    };
+    inSlices(written(), controller.signal).then(({ sheet, cover }) => xlsxBlob([sheet], {
+      ...(own ? { about: JSON.stringify(own) } : {}), ...(cover ? { cover } : {}),
       signal: controller.signal,
       onProgress: ({ rows, total }) => setProgress(total ? Math.min(1, rows / total) : 0),
     }))
-      .then((blob) => { downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xlsx`); rememberDownload(dataset, traces, names); })
+      .then((blob) => { downloadBlob(blob, `${title}.xlsx`); rememberDownload(dataset, traces, names); })
       .catch((cause: Error) => { if (!controller.signal.aborted) setError(`Could not write the workbook: ${cause.message}`); })
       .finally(() => { if (stop.current === controller) { stop.current = null; setProgress(null); } });
   };
@@ -637,7 +645,7 @@ function CaseTableLine({ shown, total, query, order, orders, worth, busy, tables
   return (
     <div className="case-table-line">
       <span title="One row per case: start, end, duration, events, first and last step, path, resources and the columns with one value per case">{what}{ordered}{!all && worth ? `, ${worth}` : ""}{count === 1 ? " as a row" : ", a row per case"}:</span>
-      <TableExport tables={tables} file={file} label={`${all ? "the cases" : `the ${numberFormat.format(count)} cases found`}, one row per case`}
+      <TableExport tables={tables} file={file} label={`${all ? "the cases" : `the ${numberFormat.format(count)} cases found`}, one row per case`} shows={all ? undefined : `${what} by a search for “${query}”.`}
         names={{ copy: "Copy cases", excel: "Cases as Excel" }} />
       {picker}
       {!all && onFilter && (
