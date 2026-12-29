@@ -7,8 +7,9 @@ import { CREATED, NOT_CREATED } from "./csv-first-stages";
 import { keepStepsTogether } from "./csv-step-marks";
 import { parseInstant } from "./log-clock";
 import { textPieces } from "./log-sample";
-import { element, EVENT, rewrittenXes, valueOf, withValue } from "./xes-text";
+import { element, EVENT, valueOf, withValue } from "./xes-text";
 import { xmlEscape, xmlUnescape } from "./xes-starts";
+import { traceJob, tracesRewritten } from "./xes-traces";
 
 const NAME = element("concept:name"), TIME = element("time:timestamp");
 const SAMPLE = 2 << 20;
@@ -89,9 +90,24 @@ export async function xesWithStatusSteps(file: File, apart: File): Promise<File 
   // The last trace of a sample may be cut off.
   const found = statusSteps(head.match(/<trace\b[^>]*>[\s\S]*?<\/trace>/g) ?? []);
   if (!found) return null;
-  const to = element(found.to), from = found.from === null ? null : element(found.from), stages = new Map<string, number>();
-  let others = false, begun = 0, dated = 0;
-  const log = await rewrittenXes(file, (trace) => {
+  const { log, told } = await tracesRewritten(file, statusStepsJob, found), stages = new Map<string, number>();
+  for (const part of told) for (const [stage, times] of part.stages) stages.set(stage, (stages.get(stage) ?? 0) + times);
+  const sum = (of: "begun" | "dated") => told.reduce((all, part) => all + part[of], 0), others = told.some((part) => part.others), begun = sum("begun"), dated = sum("dated");
+  const stage = [...stages].sort((a, b) => b[1] - a[1])[0]?.[0];
+  keepStepsTogether(log, {
+    apart,
+    text: `${others ? `Events called “${found.name}” are read as the state they went to` : `Every event is called “${found.name}”, so each is read as the state it went to`} (“${found.to}”).${stage === undefined ? "" : ` ${begun === 1 ? "One case begins" : `${begun.toLocaleString("en-US")} cases begin`} with the state the first change left (“${found.from}”), such as “${stage}”${2 * dated >= begun ? "." : "; the file does not say since when."}`}`,
+    back: `Read them as “${found.name}”`,
+  });
+  return log;
+}
+/** Every change of a state as a step of the state's name, and the state a case began in before its first one. */
+const statusStepsJob = traceJob("status steps", (found: StatusSteps) => {
+  const to = element(found.to), from = found.from === null ? null : element(found.from);
+  return () => {
+    const stages = new Map<string, number>();
+    let others = false, begun = 0, dated = 0;
+    return { told: () => ({ stages, others, begun, dated }), rewrite: (trace) => {
     const events = [...trace.matchAll(EVENT)].map((match) => ({ from: match.index, text: match[0], at: parseInstant(valueOf(match[0], TIME)) ?? NaN }));
     const earliest = events.reduce((least, { at }) => at < least ? at : least, Infinity), tied = events.filter((event) => event.at === earliest);
     // Of changes at one moment, the one that begins where no other of them went.
@@ -113,12 +129,6 @@ export async function xesWithStatusSteps(file: File, apart: File): Promise<File 
       out += state ? withValue(event.text, NAME, state) : event.text;
     }
     return out + trace.slice(at);
-  });
-  const stage = [...stages].sort((a, b) => b[1] - a[1])[0]?.[0];
-  keepStepsTogether(log, {
-    apart,
-    text: `${others ? `Events called “${found.name}” are read as the state they went to` : `Every event is called “${found.name}”, so each is read as the state it went to`} (“${found.to}”).${stage === undefined ? "" : ` ${begun === 1 ? "One case begins" : `${begun.toLocaleString("en-US")} cases begin`} with the state the first change left (“${found.from}”), such as “${stage}”${2 * dated >= begun ? "." : "; the file does not say since when."}`}`,
-    back: `Read them as “${found.name}”`,
-  });
-  return log;
-}
+    } };
+  };
+});

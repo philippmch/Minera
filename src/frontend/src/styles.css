@@ -3389,6 +3389,18 @@ a.btn-ghost { text-decoration: none; }
 .period-change { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 5 4; }
 .period-kept { fill: none; stroke: var(--accent); stroke-width: 2; }
 .period-kept-dot { fill: var(--accent); }
+/* Round PY: the values of an object-centric log's objects over time. */
+.ocel-value-history { margin: 4px 24px 18px; }
+.ocel-value-history .query-table-wrap { margin-inline: 0; }
+.ocel-value-history[aria-busy="true"] .period-chart, .ocel-value-history[aria-busy="true"] .query-table-wrap { opacity: .55; }
+.ocel-value-line { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.ocel-value-hover { fill: var(--ink); opacity: .14; pointer-events: none; }
+.ocel-value-swatch { display: inline-block; width: 11px; height: 11px; margin-right: 8px; border: 1px solid var(--line); vertical-align: -1px; }
+.ocel-value-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; font-size: 13px; }
+.ocel-value-pick { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.ocel-value-pick.on { font-weight: 600; text-decoration-thickness: 2px; }
+.ocel-value-table .btn-ghost { padding: 3px 9px; font-size: 12px; }
+@media (max-width: 600px) { .ocel-value-history { margin-inline: 12px; } }
 .compare-part { margin: 0 0 12px; }
 .compare-controls .compare-part, .compare-short .compare-part { font-size: 12px; padding: 6px 12px; }
 .timing-working-hours input.target-amount { min-width: 0; width: 6.5rem; padding: .25rem .45rem; }

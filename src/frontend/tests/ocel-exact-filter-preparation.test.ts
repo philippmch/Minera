@@ -21,10 +21,10 @@ afterEach(() => vi.unstubAllGlobals());
 describe("explicit exact OCEL filter protocol", () => {
   it("retains all old selectors and adds the five implemented exact variants", () => {
     const selectors = OCEL_FILTERS.map(([id]) => id);
-    for (const old of ["event_attribute", "object_attribute", "object_types", "objects", "events", "timestamp", "activity_type_matching", "object_count", "start_events", "end_events", "activities_object_type", "cc_object", "cc_length", "cc_object_type", "cc_activity"])
+    for (const old of ["event_attribute", "object_attribute", "object_types", "objects", "events", "timestamp", "activity_type_matching", "object_count", "start_events", "end_events", "activities_object_type", "cc_object", "cc_length", "cc_object_type", "cc_activity", "object_values"])
       expect(selectors).toContain(old);
     for (const exact of exactVariants) expect(selectors).toContain(exact);
-    expect(selectors).toHaveLength(20);
+    expect(selectors).toHaveLength(21);
   });
   it("passes exact typed membership JSON and literal empty keys unchanged", () => {
     const raw = '\r\n[{"type":"integer","value":9007199254740993},{"type":"decimal","value":"NaN"},{"type":"timestamp","value":"2026-01-01T00:00:00.000000001+00:00"},{"type":"string","value":" A,B:C;D|E "},{"type":"null"}]\r\n';

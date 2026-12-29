@@ -12,7 +12,8 @@ import { keepStepsTogether } from "./csv-step-marks";
 import { eventsOf } from "./lean-cases";
 import { sharedSlices, spreadBy, spreadCases, type Slices } from "./slices";
 import type { Trace } from "./types";
-import { element, EVENT, rewrittenXes, valueOf, withValue } from "./xes-text";
+import { element, EVENT, valueOf, withValue } from "./xes-text";
+import { traceJob, tracesRewritten } from "./xes-traces";
 
 export interface CaseParts { /** The column that names the part. */ column: string; /** Of the cases looked at, the share with several parts, and how many parts a case has on average. */ several: number; average: number; example: { id: string; parts: readonly string[] }; }
 
@@ -123,9 +124,13 @@ export async function fileWithPartsApart(file: File, delimiter: string, id: stri
 const NAME = element("concept:name");
 /** The XES log with a trace for each part, the trace's own attributes on each of them. */
 export async function xesWithPartsApart(file: File, column: string, apart: File): Promise<File> {
-  const key = element(column);
+  const { log, told } = await tracesRewritten(file, casePartsJob, column);
+  keptWhole(log, apart, column, told.reduce((sum, { cases }) => sum + cases, 0), told.reduce((sum, { parts }) => sum + parts, 0));
+  return log;
+}
+const casePartsJob = traceJob("case parts", (column: string) => { const key = element(column); return () => {
   let cases = 0, parts = 0;
-  const log = await rewrittenXes(file, (trace) => {
+  return { told: () => ({ cases, parts }), rewrite: (trace) => {
     const found = [...trace.matchAll(EVENT)];
     if (found.length < 2) return trace;
     const events = found.map(([text]) => ({ text, part: valueOf(text, key).trim() })), own = [...new Set(events.map(({ part }) => part).filter(Boolean))], end = found[found.length - 1];
@@ -134,7 +139,5 @@ export async function xesWithPartsApart(file: File, column: string, apart: File)
     cases++; parts += own.length;
     const of = valueOf(head, NAME);
     return own.map((name) => withValue(head, NAME, partName(of, name)) + events.filter(({ part }) => !part || part === name).map(({ text }) => text).join("\n") + tail).join("\n");
-  });
-  keptWhole(log, apart, column, cases, parts);
-  return log;
-}
+  } };
+}; });

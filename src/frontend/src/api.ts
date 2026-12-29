@@ -7145,7 +7145,7 @@ export type OcelFilterSelector =
   | "events" | "timestamp" | "activity_type_matching" | "activity_type_matching_exact" | "object_count"
   | "event_attribute_exact" | "object_attribute_exact" | "timestamp_exact" | "object_count_exact"
   | "start_events" | "end_events" | "activities_object_type" | "cc_object"
-  | "cc_length" | "cc_object_type" | "cc_activity";
+  | "cc_length" | "cc_object_type" | "cc_activity" | "object_values";
 export interface OcelFilterOptions {
   variant?: OcelFilterSelector;
   attribute_key?: string;

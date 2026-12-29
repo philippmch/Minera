@@ -1515,13 +1515,6 @@ std::string flatten_ocel_to_xes(const Ocel& log, const OcelFlattenOptions& optio
 }
 
 std::string changing_values_json(const Ocel& log) {
-  // JSON files give 3 as 3.0; both are one value here.
-  const auto text_of = [](const OcelValue& value) {
-    const auto* number = std::get_if<double>(&value);
-    if (number != nullptr && std::trunc(*number) == *number && std::abs(*number) < 1e15)
-      return std::to_string(static_cast<std::int64_t>(*number));
-    return ocel_frame::python_str(value);
-  };
   const ocel_values::Changes changes(log);
   std::ostringstream out;
   out << '[';
@@ -1551,7 +1544,7 @@ std::string changing_values_json(const Ocel& log) {
         if (now[field] == nullptr || ocel_values::missing(*now[field])) continue;
         ++about.objects;
         if (about.many) continue;
-        ++about.last[text_of(*now[field])];
+        ++about.last[ocel_values::shown(*now[field])];
         if (about.last.size() > 1'000) {
           about.many = true;
           about.last.clear();

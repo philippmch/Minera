@@ -1793,7 +1793,7 @@ export type OcelFilterVariant =
   | "EVENTS" | "TIMESTAMP" | "ACTIVITY_TYPE_MATCHING" | "ACTIVITY_TYPE_MATCHING_EXACT" | "OBJECT_COUNT"
   | "EVENT_ATTRIBUTE_EXACT" | "OBJECT_ATTRIBUTE_EXACT" | "TIMESTAMP_EXACT" | "OBJECT_COUNT_EXACT"
   | "START_EVENTS" | "END_EVENTS" | "ACTIVITIES_OBJECT_TYPE" | "CC_OBJECT"
-  | "CC_LENGTH" | "CC_OBJECT_TYPE" | "CC_ACTIVITY";
+  | "CC_LENGTH" | "CC_OBJECT_TYPE" | "CC_ACTIVITY" | "OBJECT_VALUES";
 export interface OcelFilterResult {
   family: "OCEL_FILTER";
   variant: OcelFilterVariant;
@@ -1998,7 +1998,7 @@ export function isOcelFilterResult(value: unknown): value is OcelFilterResult {
         "EVENTS", "TIMESTAMP", "ACTIVITY_TYPE_MATCHING", "ACTIVITY_TYPE_MATCHING_EXACT", "OBJECT_COUNT",
         "EVENT_ATTRIBUTE_EXACT", "OBJECT_ATTRIBUTE_EXACT", "TIMESTAMP_EXACT", "OBJECT_COUNT_EXACT",
         "START_EVENTS", "END_EVENTS", "ACTIVITIES_OBJECT_TYPE", "CC_OBJECT",
-        "CC_LENGTH", "CC_OBJECT_TYPE", "CC_ACTIVITY"].includes(String(value.variant)) ||
+        "CC_LENGTH", "CC_OBJECT_TYPE", "CC_ACTIVITY", "OBJECT_VALUES"].includes(String(value.variant)) ||
       !isOcelRecord(value.log)) return false;
   const log = value.log;
   return isOcelRecord(log["ocel:events"]) && isOcelRecord(log["ocel:objects"]);

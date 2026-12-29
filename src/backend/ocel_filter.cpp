@@ -1,9 +1,12 @@
 #include "minera/ocel_filter.hpp"
+#include "minera/ocel_value_history.hpp"
+#include "ocel_changing_values.hpp"
 #include "ocel_frame_types.hpp"
 #include "ocel_ids.hpp"
 #include "parallel_parts.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <ctime>
@@ -1401,6 +1404,71 @@ Ocel keep_components_with(const Ocel& log, const ocel_ids::Relations& ids, const
   return propagate_object_filter(log, components.rows(log, ids, chosen), ids);
 }
 }  // namespace
+
+Ocel filter_ocel_object_values(const Ocel& log, const OcelObjectValueFilter& filter) {
+  const bool ranged = filter.at_least || filter.at_most;
+  if (ranged ? !filter.values.empty() : filter.values.empty())
+    throw std::invalid_argument("The filter needs either values to keep or a lower or upper limit.");
+  const ocel_values::Changes changes(log);
+  const auto field = static_cast<std::uint32_t>(
+      std::find(changes.fields().begin(), changes.fields().end(), filter.attribute) - changes.fields().begin());
+  const auto wanted = string_set(filter.values);
+  const auto meets = [&](const OcelValue& value) {
+    if (!ranged) {
+      if (const auto* text = std::get_if<std::string>(&value)) return wanted.contains(*text);
+      return wanted.contains(ocel_values::shown(value));
+    }
+    const auto* whole = std::get_if<std::int64_t>(&value);
+    const auto* real = std::get_if<double>(&value);
+    if (whole == nullptr && real == nullptr) return false;
+    const auto number = whole ? static_cast<double>(*whole) : *real;
+    return (!filter.at_least || number >= *filter.at_least) && (!filter.at_most || number <= *filter.at_most);
+  };
+  // Over the values the object has, one after the other; an empty one says nothing.
+  const auto matches = [&](std::size_t row) {
+    const OcelValue* last = nullptr;
+    bool any = false;
+    const auto take = [&](const OcelValue& value) {  // whether that settles it
+      if (!ocel_values::present(value)) return false;
+      const bool first = last == nullptr;
+      last = &value;
+      if (filter.moment == OcelValueMoment::kLast || (filter.moment == OcelValueMoment::kFirst && !first)) return false;
+      any = any || meets(value);
+      return any;
+    };
+    for (const auto& attribute : log.objects[row].attributes)
+      if (attribute.key == filter.attribute) {
+        if (take(attribute.value)) return true;
+        break;
+      }
+    if (field < changes.fields().size()) {
+      const auto [from, to] = changes.of(row);
+      for (auto step = from; step != to; ++step)
+        if (step->field == field && take(step->change->value)) return true;
+    }
+    if (last == nullptr) return !ranged && wanted.contains(std::string());
+    return filter.moment == OcelValueMoment::kLast && meets(*last);
+  };
+  Flags out(log.objects.size());  // of the type, and not to be kept
+  std::atomic<bool> of_type{false};
+  detail::in_parallel_parts(log.objects.size(), 5'000, [&](std::size_t begin, std::size_t end) {
+    for (auto row = begin; row < end; ++row) {
+      if (log.objects[row].type != filter.object_type) continue;
+      of_type.store(true, std::memory_order_relaxed);
+      out[row] = matches(row) != filter.positive;
+    }
+  });
+  if (!of_type) throw std::invalid_argument("The log has no objects of type " + filter.object_type + ".");
+  const auto numbered = ocel_ids::relations_of(log);
+  const auto& ids = *numbered;
+  Flags events(ids.events.size()), relations(log.relations.size());
+  const auto place_of = [&](std::size_t i) { return ids.object_row[ids.object_of[i]]; };
+  for (std::size_t i = 0; i < relations.size(); ++i)
+    if (ids.listed(i) && log.objects[place_of(i)].type == filter.object_type && !out[place_of(i)]) events[ids.event_of[i]] = 1;
+  for (std::size_t i = 0; i < relations.size(); ++i)
+    relations[i] = ids.listed(i) && events[ids.event_of[i]] && !out[place_of(i)];
+  return propagate_relation_filter(log, std::move(relations), ids);
+}
 
 Ocel filter_ocel_cc_object(const Ocel& log, std::string_view object_id) {
   require_ocel_relation_column(log, "ocel:eid");

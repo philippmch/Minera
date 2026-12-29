@@ -28,6 +28,9 @@ function repeating<S>(events: readonly Placed<S>[]): Set<string | number> {
   return again;
 }
 
+/** Round PY: what UsualOrder.learn found, to be sent to another thread and added up. */
+export type LearnedOrder<S> = ReadonlyMap<S, ReadonlyMap<S, number>>;
+
 /** How often each step was first reached before each other one, on days of their own. */
 export class UsualOrder<S> {
   private before = new Map<S, Map<S, number>>();
@@ -49,6 +52,14 @@ export class UsualOrder<S> {
       let row = this.before.get(one);
       if (!row) this.before.set(one, row = new Map());
       row.set(other, (row.get(other) ?? 0) + 1);
+    }
+  }
+  learned(): LearnedOrder<S> { return this.before; }
+  add(learned: LearnedOrder<S>): void {
+    for (const [one, others] of learned) {
+      let row = this.before.get(one);
+      if (!row) this.before.set(one, row = new Map());
+      for (const [other, times] of others) row.set(other, (row.get(other) ?? 0) + times);
     }
   }
   /** Below 0 where `a` usually comes before `b`, above where after; 0 where the cases do not say. */

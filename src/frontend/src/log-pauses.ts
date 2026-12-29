@@ -14,7 +14,8 @@ import { eventStarts, sourceKey, type StartSource } from "./step-durations";
 import { withoutBeginning } from "./restarted-numbers";
 import { readStored, writeStored } from "./storage";
 import type { Trace } from "./types";
-import { element, EVENT, rewrittenXes, valueOf, withValue } from "./xes-text";
+import { element, EVENT, valueOf, withValue } from "./xes-text";
+import { traceJob, tracesRewritten } from "./xes-traces";
 import { xmlEscape } from "./xes-starts";
 
 const MINUTE = 60_000, DAY = 86_400_000;
@@ -130,9 +131,13 @@ const plural = (count: number) => `${count.toLocaleString("en-US")} case${count 
 
 /** The XES log with a new trace after each pause, named as a table's cases are ("u1007 2025-03-01 08:12"); `apart` is the file to go back to. */
 export async function xesWithPauses(file: File, pause: number, start: StartSource | null, apart: File): Promise<File> {
-  const begun = start?.kind === "column" ? element(start.key) : null;
+  const { log, told } = await tracesRewritten(file, pausesJob, { pause, column: start?.kind === "column" ? start.key : null }), whole = told.reduce((sum, part) => sum + part.whole, 0), cases = told.reduce((sum, part) => sum + part.cases, 0);
+  keepStepsTogether(log, { apart, pause, text: `A new case starts ${newCaseText(pause)}: the ${plural(whole)} of the file ${whole === 1 ? "is" : "are"} read as ${cases.toLocaleString("en-US")}.`, back: "Keep the cases of the file" });
+  return log;
+}
+const pausesJob = traceJob("pauses", ({ pause, column }: { pause: number; column: string | null }) => { const begun = column === null ? null : element(column); return () => {
   let whole = 0, cases = 0;
-  const log = await rewrittenXes(file, (trace) => {
+  return { told: () => ({ whole, cases }), rewrite: (trace, place) => {
     const events = [...trace.matchAll(EVENT)];
     whole++;
     if (!events.length) { cases++; return trace; }
@@ -148,17 +153,15 @@ export async function xesWithPauses(file: File, pause: number, start: StartSourc
     begins.forEach((first, index) => { for (let i = first; i < (begins[index + 1] ?? timed.length); i++) part[timed[i].place] = index; });
     // An event without a time stays with the one written before it.
     for (let place = 0; place < part.length; place++) if (part[place] < 0) part[place] = place ? part[place - 1] : 0;
-    const head = trace.slice(0, events[0].index), last = events[events.length - 1], tail = trace.slice(last.index + last[0].length), of = NAME.test(head) ? valueOf(head, NAME) : `trace ${whole}`;
+    const head = trace.slice(0, events[0].index), last = events[events.length - 1], tail = trace.slice(last.index + last[0].length), of = NAME.test(head) ? valueOf(head, NAME) : `trace ${place()}`;
     cases += begins.length;
     return begins.map((first, index) => {
       const name = `${of} ${startText(group.from[first] + group.zone[first], pause === EACH_DAY)}`;
       const named = NAME.test(head) ? withValue(head, NAME, name) : `${head}<string key="concept:name" value="${xmlEscape(name)}"/>`;
       return named + events.filter((_, place) => part[place] === index).map((match) => match[0]).join("\n") + tail;
     }).join("\n");
-  });
-  keepStepsTogether(log, { apart, pause, text: `A new case starts ${newCaseText(pause)}: the ${plural(whole)} of the file ${whole === 1 ? "is" : "are"} read as ${cases.toLocaleString("en-US")}.`, back: "Keep the cases of the file" });
-  return log;
-}
+  } };
+}; });
 
 const KEPT_WHOLE = "minera.cases-kept-whole";
 const keptWhole = (): string[] => { try { const list: unknown = JSON.parse(readStored(KEPT_WHOLE) ?? "[]"); return Array.isArray(list) ? list.filter((name): name is string => typeof name === "string") : []; } catch { return []; } };

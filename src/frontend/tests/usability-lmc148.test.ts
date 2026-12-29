@@ -15,7 +15,7 @@ import { forgetPageLog, onPageLogGone, PAGE_LOG_GONE_MESSAGE, showPageLog } from
 import { orderRows } from "../src/powl-order";
 import { boundLabel, durationBuckets, longDuration } from "../src/timing-overview";
 import type { MineraExport, PowlNode } from "../src/types";
-import { xesWithCaseNames } from "../src/xes-text";
+import { xesWithCaseNames } from "../src/xes-case-names";
 
 describe("steps that are the numbers of a status", () => {
   const rows = (more: (at: number) => string[]) => Array.from({ length: 160 }, (_, at) => [String(4500000 + Math.floor(at / 4)), ["100", "200", "300", "600"][at % 4], `2025-03-${String(1 + at % 27).padStart(2, "0")} 1${at % 10}:15:00`, ...more(at)]);

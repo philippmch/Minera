@@ -149,6 +149,8 @@ export interface ChangingValueRow {
   changes: number;
   /** Changes per object it changes for. */
   perObject: number;
+  /** Whether nearly every object ends with a value of its own. */
+  own: boolean;
   /** The values most objects end with, in words; how many different ones there are where no value stands out. */
   end: string;
 }
@@ -162,7 +164,7 @@ export function changingValueRows(values: OcelChangingValue[] | undefined): Chan
     const own = different === null || (top[0]?.[1] ?? 0) < Math.max(2, value.objects * .05);
     return {
       type: value.object_type, attribute: value.attribute, objects: value.objects, changed: value.changed, changes: value.changes,
-      perObject: value.changed ? value.changes / value.changed : 0,
+      perObject: value.changed ? value.changes / value.changed : 0, own,
       end: own ? `${different === null ? "over 1,000" : different.toLocaleString("en-US")} different values`
         : top.map(([text, count]) => `${text || "(empty)"} (${share(count)})`).join(", ") + (different > top.length ? ` and ${(different - top.length).toLocaleString("en-US")} more` : ""),
     };

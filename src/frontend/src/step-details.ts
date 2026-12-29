@@ -16,7 +16,8 @@ import { stepsAreCodes } from "./step-name-list";
 import { tableJob } from "./table-jobs";
 import { fileRewrittenBy } from "./table-work";
 import type { Trace } from "./types";
-import { element, EVENT, rewrittenXes, valueOf, withValue } from "./xes-text";
+import { element, EVENT, valueOf, withValue } from "./xes-text";
+import { traceJob, tracesRewritten } from "./xes-traces";
 
 export interface StepDetails {
   column: string;
@@ -138,11 +139,14 @@ export async function fileWithStepDetails(file: File, delimiter: string, activit
 const NAME = element("concept:name");
 /** Round OT: the same for an XES log. */
 export async function xesWithStepDetails(file: File, details: StepDetails, apart: File): Promise<File> {
-  const read = details.steps && new Set(details.steps), key = element(details.column);
-  const log = await rewrittenXes(file, (trace) => trace.replace(EVENT, (event) => {
-    const name = valueOf(event, NAME).trim(), told = !name || read && !read.has(name) ? "" : valueOf(event, key).trim();
-    return told ? withValue(event, NAME, detailedStep(name, told, !read)) : event;
-  }));
+  const { log } = await tracesRewritten(file, traceDetailsJob, { column: details.column, steps: details.steps });
   keepDetails(log, details, apart);
   return log;
 }
+const traceDetailsJob = traceJob("trace step details", ({ column, steps }: Pick<StepDetails, "column" | "steps">) => {
+  const read = steps && new Set(steps), key = element(column);
+  return () => ({ told: () => null, rewrite: (trace) => trace.replace(EVENT, (event) => {
+    const name = valueOf(event, NAME).trim(), told = !name || read && !read.has(name) ? "" : valueOf(event, key).trim();
+    return told ? withValue(event, NAME, detailedStep(name, told, !read)) : event;
+  }) });
+});

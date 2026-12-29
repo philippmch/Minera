@@ -13,6 +13,13 @@ import "./sales-lines";
 import "./row-marks";
 import "./step-details";
 import "./step-lifecycle";
+import "./xes-case-names";
+import "./xes-status-steps";
+import "./xes-step-marks";
+import "./case-parts";
+import "./log-rounds";
+import "./log-pauses";
+import "./ids-again";
 import "./utf8-look";
 import { helperAnswers } from "./table-jobs";
 

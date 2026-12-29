@@ -16,6 +16,7 @@ import { inChunks, inSlices, sharedSlices, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import type { ActivityStat, Trace } from "./types";
 import { element, EVENT, rewrittenXes, valueOf, withValue } from "./xes-text";
+import { traceJob, tracesRewritten } from "./xes-traces";
 
 /** What parts one use of a number from the next: a step cases end with, this long (ms) without an event, and one they begin with. */
 export interface NewUse { starts: ReadonlySet<string>; ends: ReadonlySet<string>; gap: number; }
@@ -113,9 +114,17 @@ export async function fileWithIdsApart(file: File, delimiter: string, columns: {
 const NAME = element("concept:name"), TIME = element("time:timestamp");
 /** The XES log with a trace for every use of a case's number, its attributes on each of them. */
 export async function xesWithIdsApart(file: File, rule: NewUse, taken: Iterable<string>, apart: File): Promise<File> {
+  const plan = { rule, taken: new Set(taken) }, { log, told } = await tracesRewritten(file, idsApartJob, plan), split = told.flat();
+  const said = (log: File, split: readonly SplitCase[]) => { keptApart(log, apart, split.length, split.reduce((sum, { cases }) => sum + cases, 0)); return log; };
+  if (new Set(split.map(({ of }) => of)).size === split.length) return said(log, split);
+  // A number that several traces have: their uses are counted on from one to the next, which takes one pass over all of them.
+  const { rewrite, told: all } = idsApartPass(plan)();
+  return said(await rewrittenXes(file, rewrite), all());
+}
+interface SplitCase { of: string; cases: number }
+const idsApartPass = ({ rule, taken }: { rule: NewUse; taken: ReadonlySet<string> }) => {
   const others = new Set(taken);
-  let numbers = 0, cases = 0;
-  const log = await rewrittenXes(file, (trace) => {
+  return () => { const split: SplitCase[] = []; return { told: () => split, rewrite: (trace: string) => {
     const found = [...trace.matchAll(EVENT)];
     if (found.length < 3) return trace;
     const events = found.map(([text], place) => ({ text, place, at: parseInstant(valueOf(text, TIME)) ?? NaN }));
@@ -125,10 +134,9 @@ export async function xesWithIdsApart(file: File, rule: NewUse, taken: Iterable<
     const uses = usesOf(events.map(({ text }) => valueOf(text, NAME)), events.map(({ at }) => at), rule), last = uses[uses.length - 1], end = found[found.length - 1];
     const head = trace.slice(0, found[0].index), tail = trace.slice(end.index + end[0].length);
     if (!last || !NAME.test(head)) return trace;
-    numbers++; cases += last + 1;
     const of = valueOf(head, NAME);
+    split.push({ of, cases: last + 1 });
     return Array.from({ length: last + 1 }, (_, use) => (use ? withValue(head, NAME, laterName(of, use, others)) : head) + events.filter((_, at) => uses[at] === use).map(({ text }) => text).join("\n") + tail).join("\n");
-  });
-  keptApart(log, apart, numbers, cases);
-  return log;
-}
+  } }; };
+};
+const idsApartJob = traceJob("ids apart", idsApartPass);

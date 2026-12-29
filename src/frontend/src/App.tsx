@@ -270,7 +270,7 @@ import { RowLooksNotice } from "./components/RowLooksNotice";
 import { fileWithoutLook, HIDDEN, STRUCK } from "./row-looks";
 import { fileWithRowsOnce } from "./csv-doubled-rows";
 import { fileWithStepLinesTogether } from "./csv-step-lines";
-import { xesWithCaseNames } from "./xes-text";
+import { xesWithCaseNames } from "./xes-case-names";
 import { xesWithStatusSteps } from "./xes-status-steps";
 import { xesStepWordsText, xesInUsualOrder, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
 import { CasePartsNotice } from "./components/CasePartsNotice";

@@ -321,6 +321,7 @@ add_library(minera_core
   src/backend/ocel_playout.cpp
   src/backend/ocel_playout_pace.cpp
   src/backend/ocel_transform.cpp
+  src/backend/ocel_value_history.cpp
   src/backend/performance.cpp
   src/backend/performance_spectrum.cpp
   src/backend/performance_spectrum/components.cpp
@@ -1586,6 +1587,13 @@ if(MINERA_BUILD_TESTS)
   target_compile_features(minera_review_px_tests PRIVATE cxx_std_20)
   target_compile_options(minera_review_px_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_px_tests COMMAND minera_review_px_tests)
+  add_executable(minera_review_py_tests
+    src/backend/tests/test_review_py.cpp
+  )
+  target_link_libraries(minera_review_py_tests PRIVATE minera::core)
+  target_compile_features(minera_review_py_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_py_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_py_tests COMMAND minera_review_py_tests)
 
   add_executable(minera_review_ls_tests
     src/backend/tests/test_review_ls.cpp
@@ -5049,6 +5057,14 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_pw_tests minera_server)
     add_test(NAME minera_server_review_pw_tests
              COMMAND minera_server_review_pw_tests $<TARGET_FILE:minera_server>)
+    add_executable(minera_server_review_py_tests
+      src/backend/tests/test_server_review_py.cpp)
+    target_include_directories(minera_server_review_py_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_py_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_py_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_py_tests minera_server)
+    add_test(NAME minera_server_review_py_tests
+             COMMAND minera_server_review_py_tests $<TARGET_FILE:minera_server>)
     add_executable(minera_server_review_ok_tests
       src/backend/tests/test_server_review_ok.cpp)
     target_include_directories(minera_server_review_ok_tests PRIVATE third_party)

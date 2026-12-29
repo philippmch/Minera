@@ -14,7 +14,8 @@ import { eventInstants, parseInstant, timestampOffset } from "./log-clock";
 import { inChunks, inSlices, sharedSlices, type Slices } from "./slices";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
 import type { Trace } from "./types";
-import { element, EVENT, rewrittenXes, valueOf, withValue } from "./xes-text";
+import { element, EVENT, valueOf, withValue } from "./xes-text";
+import { traceJob, tracesRewritten } from "./xes-traces";
 import { xmlEscape } from "./xes-starts";
 import { eventsOf } from "./lean-cases";
 
@@ -198,8 +199,13 @@ export const roundsBy = (columns: Pick<RoundColumns, "id" | "made">): string | u
 const NAME = element("concept:name"), TIME = element("time:timestamp");
 /** The XES log with a trace for each round, its attributes on every one of them. */
 export async function xesWithRounds(file: File, step: string, apart: File): Promise<File> {
+  const { log, told } = await tracesRewritten(file, roundsJob, step), sum = (of: "whole" | "cases") => told.reduce((all, part) => all + part[of], 0);
+  keepStepsTogether(log, { apart, text: roundsText(step, sum("whole"), sum("cases")), back: "Keep the cases of the file" });
+  return log;
+}
+const roundsJob = traceJob("rounds", (step: string) => () => {
   let whole = 0, cases = 0;
-  const log = await rewrittenXes(file, (trace) => {
+  return { told: () => ({ whole, cases }), rewrite: (trace, place) => {
     const found = [...trace.matchAll(EVENT)];
     whole++;
     if (!found.length) { cases++; return trace; }
@@ -208,10 +214,8 @@ export async function xesWithRounds(file: File, step: string, apart: File): Prom
     events.sort((a, b) => a.at === b.at ? a.place - b.place : a.at - b.at);
     const rounds = placed(events.map(({ starts }) => starts)), parts: string[][] = [], begins: number[] = [];
     rounds.forEach((round, i) => { if (parts.length === round) { parts.push([]); begins.push(events[i].at + events[i].zone); } parts[round].push(events[i].text); });
-    const head = trace.slice(0, found[0].index), last = found[found.length - 1], tail = trace.slice(last.index + last[0].length), of = NAME.test(head) ? valueOf(head, NAME) : `trace ${whole}`;
+    const head = trace.slice(0, found[0].index), last = found[found.length - 1], tail = trace.slice(last.index + last[0].length), of = NAME.test(head) ? valueOf(head, NAME) : `trace ${place()}`;
     cases += parts.length;
     return roundNames(of, begins).map((name, i) => (NAME.test(head) ? withValue(head, NAME, name) : `${head}<string key="concept:name" value="${xmlEscape(name)}"/>`) + parts[i].join("\n") + tail).join("\n");
-  });
-  keepStepsTogether(log, { apart, text: roundsText(step, whole, cases), back: "Keep the cases of the file" });
-  return log;
-}
+  } };
+});

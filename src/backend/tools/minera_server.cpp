@@ -274,6 +274,7 @@
 #include "minera/ocel_playout.hpp"
 #include "minera/ocel_query.hpp"
 #include "minera/ocel_transform.hpp"
+#include "minera/ocel_value_history.hpp"
 #include "minera/ocel_xml.hpp"
 #include "minera/saw_nets.hpp"
 #include "minera/performance.hpp"
@@ -8700,6 +8701,64 @@ std::shared_ptr<const minera::Ocel> with_ocel_relation_qualifier(std::shared_ptr
   return restored;
 }
 
+// Round PY: the objects of a type by a value they have, had or end with, as the app shows it.
+minera::OcelObjectValueFilter ocel_object_value_filter(const httplib::Request& request, const std::string& object_type,
+                                                       bool positive) {
+  minera::OcelObjectValueFilter filter;
+  filter.object_type = object_type;
+  filter.attribute = request.get_param_value("attribute_key");
+  filter.positive = positive;
+  if (object_type.empty() || filter.attribute.empty())
+    throw std::invalid_argument("object_values requires object_type and attribute_key");
+  if (request.has_param("values_json"))
+    filter.values = minera::parse_literal_string_vector_json(request.get_param_value("values_json"));
+  const auto limit = [&](const char* key) -> std::optional<double> {
+    if (!request.has_param(key)) return std::nullopt;
+    const auto text = request.get_param_value(key);
+    char* end = nullptr;
+    const auto number = std::strtod(text.c_str(), &end);
+    if (text.empty() || std::isspace(static_cast<unsigned char>(text.front())) || end != text.c_str() + text.size() ||
+        !std::isfinite(number))
+      throw std::invalid_argument(std::string(key) + " expects a number");
+    return number;
+  };
+  filter.at_least = limit("at_least");
+  filter.at_most = limit("at_most");
+  const auto moment = request.has_param("moment") ? request.get_param_value("moment") : std::string("last");
+  if (moment != "ever" && moment != "first" && moment != "last")
+    throw std::invalid_argument("moment expects ever, first, or last");
+  filter.moment = moment == "ever"    ? minera::OcelValueMoment::kEver
+                  : moment == "first" ? minera::OcelValueMoment::kFirst
+                                      : minera::OcelValueMoment::kLast;
+  return filter;
+}
+
+// Round PY: without a type, the object types with their attributes; with a type and an attribute, how many objects have
+// which value over time.
+void handle_ocel_object_values(const httplib::Request& request, httplib::Response& response) {
+  try {
+    for (const auto& [key, value] : request.params) {
+      (void)value;
+      if (key != "object_type" && key != "attribute_key")
+        throw std::invalid_argument("unknown OCEL object values parameter: " + key);
+    }
+    minera::OcelValueHistoryOptions options;
+    options.object_type = request.get_param_value("object_type");
+    options.attribute = request.get_param_value("attribute_key");
+    if (options.object_type.empty() != options.attribute.empty())
+      throw std::invalid_argument("object_type and attribute_key go together");
+    const auto& body = ocel_request_body(request, "log");
+    if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
+    const auto kept_log = read_ocel_json(body);
+    response.set_content(options.attribute.empty() ? minera::ocel_object_attributes_json(*kept_log)
+                                                   : minera::ocel_value_history_json(*kept_log, options),
+                         "application/json");
+  } catch (const std::exception& error) {
+    response.status = 400;
+    response.set_content(error_json(error.what()), "application/json");
+  }
+}
+
 void handle_ocel_filter(const httplib::Request& request,
                         httplib::Response& response) {
   try {
@@ -8710,7 +8769,7 @@ void handle_ocel_filter(const httplib::Request& request,
         "allowed", "include_open_source", "attribute_values_json", "column_kind",
         "timestamp_key", "from_json", "to_json", "minimum_counts_json",
         "allowed_json", "activity_key", "object_type_key", "temporary_column", "temporary_separator",
-        "preview_rows", "output", "open_output"};
+        "values_json", "at_least", "at_most", "moment", "preview_rows", "output", "open_output"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key)) {
@@ -8758,6 +8817,9 @@ void handle_ocel_filter(const httplib::Request& request,
           source, request.get_param_value("attribute_key"),
           parse_ocel_filter_values(request), positive);
       canonical = "OBJECT_ATTRIBUTE";
+    } else if (variant == "object_values") {
+      filtered = minera::filter_ocel_object_values(source, ocel_object_value_filter(request, object_type, positive));
+      canonical = "OBJECT_VALUES";
     } else if (variant == "object_types") {
       filtered = minera::filter_ocel_object_types(
           source, ocel_query_list(request, "types"), positive, level);
@@ -22956,6 +23018,7 @@ int main(int argc, char** argv) {
   server.Options("/api/ocel/playout", preflight);
   server.Options("/api/ocel/features", preflight);
   server.Options("/api/ocel/statistics", preflight);
+  server.Options("/api/ocel/object-values", preflight);
   server.Options("/api/ocel/description", preflight);
   server.Options("/api/ocel/filter", preflight);
   server.Options("/api/ocel/sqlite", preflight);
@@ -23104,6 +23167,7 @@ int main(int argc, char** argv) {
   api_post(server, "/api/ocel/playout", ocel_log_route(handle_ocel_playout));
   api_post(server, "/api/ocel/features", ocel_log_route(handle_ocel_features));
   api_post(server, "/api/ocel/statistics", ocel_log_route(handle_ocel_statistics));
+  api_post(server, "/api/ocel/object-values", ocel_log_route(handle_ocel_object_values));
   api_post(server, "/api/ocel/description", ocel_log_route(handle_ocel_description));
   api_post(server, "/api/ocel/filter", ocel_log_route(handle_ocel_filter));
   api_post(server, "/api/ocel/sqlite", ocel_log_route(handle_ocel_sqlite));

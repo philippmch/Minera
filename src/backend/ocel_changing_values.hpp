@@ -5,6 +5,7 @@
 
 #include "minera/ocel.hpp"
 #include "minera/timestamp.hpp"
+#include "ocel_frame_types.hpp"
 #include "ocel_ids.hpp"
 #include "parallel_parts.hpp"
 
@@ -27,6 +28,20 @@ inline bool missing(const OcelValue& value) {
   if (std::holds_alternative<std::nullptr_t>(value)) return true;
   const auto* number = std::get_if<double>(&value);
   return number != nullptr && std::isnan(*number);
+}
+
+// A value that says something: an empty text stands for none.
+inline bool present(const OcelValue& value) {
+  const auto* text = std::get_if<std::string>(&value);
+  return text != nullptr ? !text->empty() : !missing(value);
+}
+
+// The text a value is shown as. JSON files give 3 as 3.0; both are one value here.
+inline std::string shown(const OcelValue& value) {
+  const auto* number = std::get_if<double>(&value);
+  if (number != nullptr && std::trunc(*number) == *number && std::abs(*number) < 1e15)
+    return std::to_string(static_cast<std::int64_t>(*number));
+  return ocel_frame::python_str(value);
 }
 
 // 5 and 5.0 are one value: a column of numbers mixes them by its missing cells.

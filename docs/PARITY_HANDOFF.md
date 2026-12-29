@@ -17502,6 +17502,45 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PY, the hundred-forty-ninth usability round: how many objects have which status over time, a filter by such a value, and big XES logs no longer hold the page
+(big logs/speed/memory line, on LM-C290). C++ and frontend.
+
+PX's log of 80,000 parcels (340,815 events, 105 MB SQLite, 167 MB JSON) told which values change, but not when: nobody could see how many parcels waited at which status, what a depot had in stock, or open those that got stuck. Two made XES logs were opened in Chrome beside it: tickets whose every event is "Status changed" (100,000 cases, 900,523 events, 290 MB), and claims with "started" and "completed" (80,000 cases, 1,360,260 events, 321 MB).
+
+| 16 GB, 4 cores, in Chrome | before | now |
+|---|---|---|
+| The ticket log: what the page does before it sends it | 4.1 s | 2.2 s |
+| until its overview is there | 7.9 s | 6.2 s |
+| longest stop of the page, its highest memory | 0.7 s, 1.5 GB | under 0.2 s, 1.0 GB |
+| The claims log: before it is sent | 5.6 s | 3.8 s |
+| until its overview is there | 8.9 s | 7.3 s |
+| longest stop, highest memory | 0.6 s, 1.6 GB | under 0.2 s, 1.1 GB |
+| A value of 80,000 parcels over time (request) | not there | 0.3 s |
+| "Open these" of 48,489 objects, until the log is open | not there | 1.4 s |
+
+What changed:
+- **"Values that change" in the overview has a chart** (`OcelValueHistory.tsx`, `POST /api/ocel/object-values`, ocel_value_history.cpp). A click on an attribute's name shows how many objects have each value in each period, as an average over the time of the period, and below it how long objects usually stay at a value, 9 of 10 at most, how many are at it when the log ends and for how long by then. Numbers are lines: one for each of up to 12 objects, else the average and the sum. An attribute of which nearly every object has its own value says so.
+- **When an object counts:** from its first event or change until its last step, if that step ends objects: at least half of the objects that come to it have no step after it, judged by the first half of the log where it has five of them. The line under the chart names the step ("until its last “Deliver parcel”"). Without this, delivered parcels pile up and cover everything.
+- **"Open these"** opens the objects that end with a value, their events and the other objects in these, as a log of its own.
+- **"Prepare" filters by such a value** (`variant=object_values` of `/api/ocel/filter`, `filter_ocel_object_values`): object type, attribute, the last, any or the first of its values, picked from a list with counts, or limits for a number. It stands second in the list, after the object types. The older filters by attribute want typed JSON and know first values alone, as pm4py does.
+- **Every way an XES log is written anew before it is sent now runs on the helper threads** (`traceJob`, `tracesRewritten` in xes-traces.ts): own words for start and end, steps named as two, steps that only name a status, the usual order of steps of one day, details of steps, cases split at parts, rounds and pauses, ids used again, cases without a name. A job gets whole traces and tells what it found of each part. A trace that needs its number in the log asks for it, and only then are the traces counted.
+
+Checked: 455 value histories and 1,365 filters of random object-centric logs agree with a model written apart in Python (`vhfuzz.py`). 280 random XES logs through the ten ways are the same to the byte before and now, with helpers and without (`xpf.ts`). The new C++ test runs clean under the address, undefined-behaviour and thread sanitizers, and the changed files compile with clang. The answers about changing values are the same as before on the parcel log, and the fixture replay is 2,673 unchanged. The 326 of 973 backend tests the change can reach pass, the others were not built. vitest on LM-C290: 16,025 of 16,029 in one run beside the backend build; one counted the filters and was brought up to date, three went over their time limit of 5 s on the busy machine, and all four pass by themselves. tsc is clean.
+
+Lessons:
+- The object-centric readers take an attribute's first value as the object's own whatever its date is, and leave out objects that are in no event, as the reference does. A model written from the file alone differs there.
+- A random test must show that it reaches the case: the first 80 logs never had a status log or a wrong order. `xpf.ts` prints how often each way changed something.
+
+Ideas for PZ, biggest first:
+- The chart beside a process: which value an object has at each step, and how the time at a value differs by another attribute (depot, service).
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- Opening object-centric XML takes 4.4 s for 179 MB. "Compare" reads the other file as well, 4 to 7 s.
+- An object-centric SQLite export is larger than the file it came from (174 of 105 MB).
+- Splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB (the app asks for the summary, 1 s).
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round PX, the hundred-forty-eighth usability round: logs whose steps have a start and an end open in two thirds of the time, and clerks are no longer held against experts
 (big logs/speed/memory line, on LM-C289). C++ and frontend. The round's changes are in commit 7648b95, whose message is "x" by mistake.
 

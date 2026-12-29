@@ -4,6 +4,7 @@ import { requestOcelDiscovery } from "../api";
 import { changingValueRows, ocelOverview } from "../ocel-overview";
 import { objectTypeColors } from "../object-type-colors";
 import { longDuration } from "../timing-overview";
+import { OcelValueHistory } from "./OcelValueHistory";
 
 const count = (n: number) => n.toLocaleString("en-US");
 const average = (n: number) => n >= 10 ? Math.round(n).toLocaleString("en-US") : (Math.round(n * 10) / 10).toLocaleString("en-US");
@@ -19,7 +20,7 @@ function TypeName({ type, colors }: { type: string; colors: Map<string, string> 
  * where objects wait. Read from the object-centric DFG the app discovers on
  * open; when another model is shown, the DFG is fetched for the overview.
  */
-export function OcelOverview({ result, file }: { result: OcelDiscoveryResult; file: File | null }) {
+export function OcelOverview({ result, file, onOpen }: { result: OcelDiscoveryResult; file: File | null; onOpen?: (log: File) => void }) {
   const [own, setOwn] = useState<{ file: File; result: OcelDiscoveryResult } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const needsOwn = result.variant !== "ocdfg";
@@ -36,11 +37,14 @@ export function OcelOverview({ result, file }: { result: OcelDiscoveryResult; fi
   const overview = useMemo(() => ocelOverview(source), [source]);
   const colors = useMemo(() => objectTypeColors(overview?.types.map(t => t.type) ?? []), [overview]);
   const [allActivities, setAllActivities] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null);
   if (!overview) return <section className="panel ocel-overview"><div className="panel-head"><h2>What this log holds</h2></div>
     {error ? <div className="error-banner" role="alert">Could not read the overview: {error}</div> : <p className="query-intro" role="status">{file ? "Reading the objects and events…" : "Open an object-centric log to see its overview."}</p>}</section>;
   const activities = allActivities ? overview.activities : overview.activities.slice(0, 12);
   const waits = overview.waits.slice(0, 10);
   const changing = changingValueRows(source?.changing_values);
+  const idOf = (row: { type: string; attribute: string }) => JSON.stringify([row.type, row.attribute]);
+  const charted = changing.find(row => idOf(row) === picked) ?? changing.find(row => !row.own) ?? changing[0];
   return <section className="panel ocel-overview" aria-label="What this log holds">
     <div className="panel-head"><h2>What this log holds</h2><span className="panel-meta">{plural(overview.events, "event")} · {plural(overview.objects, "object")} · {plural(overview.types.length, "object type")} · {plural(overview.activities.length, "activity", "activities")}</span></div>
     <p className="query-intro">Each event involves one or more objects, such as an order and its items. Here is what each kind of object goes through.</p>
@@ -55,9 +59,10 @@ export function OcelOverview({ result, file }: { result: OcelDiscoveryResult; fi
       </tr>)}</tbody></table></div>
     {changing.length > 0 && <>
       <h3>Values that change</h3>
-      <p className="query-intro">What is recorded anew while an object lives. Open its type as a regular event log, above, and each step shows the value the object has by then.</p>
+      <p className="query-intro">What is recorded anew while an object lives. Pick one to see it over time. Open its type as a regular event log, above, and each step shows the value the object has by then.</p>
       <div className="query-table-wrap"><table className="activity-table ocel-changing"><thead><tr><th>Object type</th><th>Attribute</th><th>Objects it changes for</th><th>Changes</th><th>Changes per object</th><th>At the end</th></tr></thead>
-        <tbody>{changing.map(c => <tr key={`${c.type}\u0000${c.attribute}`}><td><TypeName type={c.type} colors={colors} /></td><td>{c.attribute}</td><td>{count(c.changed)} of {count(c.objects)}</td><td>{count(c.changes)}</td><td>{average(c.perObject)}</td><td>{c.end}</td></tr>)}</tbody></table></div>
+        <tbody>{changing.map(c => <tr key={`${c.type}\u0000${c.attribute}`}><td><TypeName type={c.type} colors={colors} /></td><td><button type="button" className={c === charted ? "ocel-value-pick on" : "ocel-value-pick"} aria-pressed={c === charted} title={`Show ${c.attribute} over time`} onClick={() => setPicked(idOf(c))}>{c.attribute}</button></td><td>{count(c.changed)} of {count(c.objects)}</td><td>{count(c.changes)}</td><td>{average(c.perObject)}</td><td>{c.end}</td></tr>)}</tbody></table></div>
+      {file && charted && <OcelValueHistory file={file} type={charted.type} attribute={charted.attribute} onOpen={onOpen} />}
     </>}
     <h3>Activities and the objects they involve</h3>
     <div className="query-table-wrap"><table className="activity-table ocel-activities"><thead><tr><th>Activity</th><th>Events</th><th>Objects per event</th></tr></thead>
