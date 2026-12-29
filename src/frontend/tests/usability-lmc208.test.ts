@@ -154,7 +154,7 @@ describe("a date that only says when a case started", () => {
     return days.map((day, index) => {
       const year = 2012 + Math.floor(12 * roll()), took = () => (slow(day, year) ? 60 : 20) * (0.7 + 0.6 * roll()), begin = START + day * 24 * HOUR;
       const due = (after: number) => new Date(begin + (after + 10 * roll()) * 24 * HOUR).toISOString().slice(0, 10);
-      return trace(`D${index}`, { Deadline: due(40), "To be checked by": due(15), "Customer since": `${year}-0${1 + Math.floor(9 * roll())}-15` }, [0, 1, 2], took, begin);
+      return trace(`D${index}`, { "Works begin": due(40), "Visit on": due(15), "Customer since": `${year}-0${1 + Math.floor(9 * roll())}-15` }, [0, 1, 2], took, begin);
     }) as unknown as Trace[];
   };
   const keys = (traces: Trace[]) => durationStandOuts(traces, attributeBreakdowns(traces), ["Asked", "Checked", "Granted"]).map(({ key }) => key);

@@ -52,6 +52,7 @@ import { comesTo, firstTwin, lastThere, twinWords } from "./step-twins";
 import { atUsual, mayCount, paceOf, sameWords } from "./step-pace";
 import type { Trace } from "./types";
 import { EITHER_WAY, momentSteps, momentTallySlices, stepsDoneAgain } from "./step-moments";
+import { saidByWayBefore } from "./way-before";
 import { dayOf, hourOf, overlap, ownHours, weekUnits, windowWords, type WeekWindow } from "./week-times";
 import { givenNumber } from "./zero-unset";
 
@@ -164,7 +165,48 @@ export function* combinedCauseSlices(traces: readonly Trace[], { table, running,
   // Round LM-C201: two pairs of plan and price told of an onboarding call that is for 20 seats or more, without exception: a step with a limit of its own has nothing left to explain.
   const ruled = new Set(breakdowns.flatMap(({ limits }) => limits?.filter(({ since }) => since === undefined).map(({ step }) => step) ?? []));
   const byRule = ({ causes, comes }: CombinedCause) => comes !== undefined && causes.length > 1 && !comes.again && !comes.after && [comes.step, comes.twin].some((step) => step !== undefined && ruled.has(step)) && comes.held * comes.others > comes.othersHeld * comes.cases;
-  return [...gaps, ...alone, ...pairs.filter((pair) => !byRule(pair)), ...again];
+  return [...gaps, ...alone, ...pairs.filter((pair) => !byRule(pair) && !byWay(pair, table, read.over) && !byDayWaited(pair, table, read, clock)), ...again];
+}
+
+/**
+ * Round LM-C278: whether the wait is as long for whatever comes to its first step on that day. What is asked for on a Thursday is given back on a Monday,
+ * and it is the Monday's returns that lie for days: "Cases with condition “good” that start on a Thursday typically wait 2.7 days from “returned” to “shelved”".
+ */
+function byDayWaited({ causes, waits, ids }: CombinedCause, { offsets, steps, ends }: LogCases["table"], { ways, least }: Read, clock: LogClock): boolean {
+  // Where the whole case takes longer, by the wait that most of that is.
+  const { from = null, to = null } = waits?.to === null ? waits.mostly ?? {} : waits ?? {};
+  if (from === null || to === null || !causes.some(({ kind }) => kind === "day")) return false;
+  const way = ways.find((own) => own.from === from && own.to === to);
+  if (!way) return false;
+  // By weekday: the cases told of and the others, and how long they wait (the logarithms, as few wait for weeks).
+  const told = new Uint8Array(way.waits.length), cases = new Float64Array(14), sums = new Float64Array(14);
+  for (const index of ids) told[index] = 1;
+  for (let index = 0; index < told.length; index++) {
+    if (Number.isNaN(way.waits[index])) continue;
+    let at = offsets[index] + 1;
+    while (at < offsets[index + 1] && !(steps[at - 1] === from && steps[at] === to)) at++;
+    if (at === offsets[index + 1]) continue;
+    const place = 2 * dayOf(clock, ends[at - 1]) + told[index];
+    cases[place]++; sums[place] += Math.log(least + way.waits[index]);
+  }
+  const total = (counts: Float64Array, side: number) => counts.reduce((sum, count, place) => place % 2 === side ? sum + count : sum, 0), all = total(sums, 1) / total(cases, 1) - total(sums, 0) / total(cases, 0);
+  let beside = 0, longer = 0;
+  for (let place = 0; place < 14; place += 2) if (cases[place] >= SAME_KIND && cases[place + 1]) { beside += cases[place + 1]; longer += sums[place + 1] - cases[place + 1] * sums[place] / cases[place]; }
+  return beside >= BESIDE * total(cases, 1) && longer / beside < BESIDE * all;
+}
+
+/** Round LM-C278: whether it is what the cases had been through by then that more of them go on so, and not the hour or the day a step was done (way-before.ts). */
+function byWay({ causes, comes, ids }: CombinedCause, table: LogCases["table"], over: Uint8Array): boolean {
+  const when = causes.find((cause) => cause.kind === "when" && cause.step !== null);
+  if (!comes || when?.kind !== "when") return false;
+  const { offsets, steps } = table, told = new Uint8Array(over.length), cases: number[] = [], at: number[] = [], own: number[] = [], does: number[] = [];
+  for (const index of ids) told[index] = 1;
+  for (let index = 0; index < over.length; index++) {
+    const first = over[index] ? steps.subarray(offsets[index], offsets[index + 1]).indexOf(when.step!) : -1;
+    if (first < 0) continue;
+    cases.push(index); at.push(offsets[index] + first); own.push(told[index]); does.push(Number(steps.subarray(offsets[index] + first + 1, offsets[index + 1]).includes(comes.step)));
+  }
+  return saidByWayBefore(table, cases, at, own, does);
 }
 
 function* readCases({ table, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure): Slices<Read> {

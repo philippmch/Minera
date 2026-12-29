@@ -77,6 +77,21 @@ export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false
   const percent = share < 1 ? "under 1%" : `${Math.round(share)}%`;
   const one = open.ids.length === 1;
   const text = openCasesText(open);
+  // Round LM-C278: policies in force are not "probably still running": that is what they are for.
+  if (open.end?.lasting) return (
+    <FoldingNote open={unfolded} className="open-cases-note reveal" label="Cases that still go on"
+      short={<><strong>{numberFormat.format(open.end.ids.length)} cases still go on when the log ends</strong>: cases here last until something ends them{open.othersMedian !== null && open.ids.length < open.total && open.othersMedian > 0 ? <>. Those that are over typically took <strong>{shown(open.othersMedian)}</strong>.</> : "."}</>}
+      actions={<>
+        {onFilter && open.ids.length < open.total && <button type="button" className="lifecycle-steps-action" disabled={busy} onClick={() => onFilter(open.ids, false, text)} title={`Leave out the ${count} ${text}, to see how the others went; the filter shows among the others and can be removed`}>Keep those that are over</button>}
+        <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
+      </>}
+      further={onFilter && <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(open.ids, true, text)} title={`Keep only the ${count} ${text}`}>Keep those that go on</button>}>
+        <strong>{numberFormat.format(open.end.ids.length)} cases still go on when the log ends</strong> ({timeText(open.end.at)}). Most cases go on from {open.end.lasting.slice(0, SHOWN_STEPS).map((name, index) => <span key={name} title={name}>{index > 0 ? " and " : ""}“{cutName(name)}”</span>)} again and again,
+        and those that stand there came to it so lately that they would not have gone on yet: the log ends, not they. How long they have taken says how long ago they began.
+        {open.end.usual.length > 0 && <> Cases are over with {open.end.usual.slice(0, 3).map((name) => `“${cutName(name)}”`).join(", ")}{open.end.usual.length > 3 ? ` and ${open.end.usual.length - 3} more` : ""}.</>}
+        {" "}If they are finished all the same, say so: <button type="button" className="link-button" onClick={() => markEnd(open.end!.lasting![0])}>“{cutName(open.end.lasting[0])}” is an end</button>.
+    </FoldingNote>
+  );
   return (
     <FoldingNote open={unfolded} className="open-cases-note reveal" label="Cases cut short by the log's time frame"
       short={<><strong>{[...(open.end ? [`${runningWords(open.end.ids.length)} still running when the log ends`] : []), ...(open.start ? [`${runningWords(open.start.ids.length)} already running when it begins`] : [])].join(", ")}</strong>

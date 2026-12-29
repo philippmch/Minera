@@ -131,9 +131,10 @@ function* findStanding(table: FlatCases, running: Uint8Array, end: number, measu
   return rows.sort((a, b) => total(b) - total(a) || b.cases.length - a.cases.length || a.activity.localeCompare(b.activity));
 }
 
-/** Round LM-C187: where they are: "12 cases (4%) have got no further than a step most cases go on from". */
-export function standingWords(rows: readonly StepStanding[]): string {
+/** Round LM-C187: where they are: "12 cases (4%) have got no further than a step most cases go on from". Round LM-C278: `last`: of cases that last until something ends them (lasting.ts), "still go on". */
+export function standingWords(rows: readonly StepStanding[], last = false): string {
   const { cases } = standingTotal(rows), ongoing = rows.reduce((sum, row) => sum + (row.ongoing ?? 0), 0), one = cases === 1;
+  if (last) return `still ${one ? "goes" : "go"} on`;
   if (!ongoing) return `${one ? "has" : "have"} got no further than a step most cases go on from`;
   return `${one ? "is" : "are"} at a step that has not ended${ongoing < cases ? ", or have got no further than one most cases go on from," : ""}`;
 }

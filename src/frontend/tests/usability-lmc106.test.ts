@@ -100,13 +100,13 @@ describe("round LM-C106: one line for what is one finding", () => {
     // Orders to be delivered in May, June and July take ten days longer than the others.
     const traces = Array.from({ length: 1200 }, (_, i) => {
       const at = START + Math.floor(i / 4) * DAY, due = new Date(at + 20 * DAY).toISOString().slice(0, 10), slow = due >= "2025-05-01" && due < "2025-08-01";
-      return { case_id: `P-${i}`, attributes: { "Requested delivery": due }, events: [0, (slow ? 20 : 10) + spread(i)].map((days, activity) => ({ activity, timestamp: new Date(at + days * DAY).toISOString(), attributes: {} })) };
+      return { case_id: `P-${i}`, attributes: { "Delivery day": due }, events: [0, (slow ? 20 : 10) + spread(i)].map((days, activity) => ({ activity, timestamp: new Date(at + days * DAY).toISOString(), attributes: {} })) };
     }) as unknown as Trace[];
-    const breakdowns = attributeBreakdowns(traces), found = durationStandOuts(traces, breakdowns, NAMES), months = found.filter(({ key }) => key === "Requested delivery");
-    expect(months.map(({ label }) => label)).toEqual(["Requested delivery in May 2025 to July 2025"]);
+    const breakdowns = attributeBreakdowns(traces), found = durationStandOuts(traces, breakdowns, NAMES), months = found.filter(({ key }) => key === "Delivery day");
+    expect(months.map(({ label }) => label)).toEqual(["Delivery day in May 2025 to July 2025"]);
     const held = traces.filter(requestTest({ key: months[0].key, level: months[0].level, row: months[0].row }));
     expect(held).toHaveLength(months[0].cases);
-    expect(held.every(({ attributes }) => attributes!["Requested delivery"]!.startsWith("2025-05") || /^2025-0[67]/.test(attributes!["Requested delivery"]!))).toBe(true);
+    expect(held.every(({ attributes }) => attributes!["Delivery day"]!.startsWith("2025-05") || /^2025-0[67]/.test(attributes!["Delivery day"]!))).toBe(true);
   });
 
   it("names the cases that go back to a step once, by the step that is only theirs", () => {

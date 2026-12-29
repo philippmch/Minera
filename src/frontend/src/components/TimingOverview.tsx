@@ -25,7 +25,7 @@ import { queueTable, queueWaitSlices } from "../queue-waits";
 import { weekCountTableSlices, weekTable, weekUnits } from "../week-times";
 import { longWaitSlices, weekToldSlices } from "../log-findings";
 import { aloneChangeSlices, outsideAmong, systemsAmong, systemWorkSlices, useSystemMarks } from "../system-work";
-import { caseEndingSlices, caseEndWordSlices, leaversNote, mostStop, reachedEnd } from "../open-cases";
+import { caseEndingSlices, casesLast, caseEndWordSlices, leaversNote, mostStop, reachedEnd } from "../open-cases";
 import { known, SLICED_EVENTS, wholly, type Slices } from "../slices";
 import type { SheetTable } from "../sheet-export";
 import { useAskAhead } from "./useAskAhead";
@@ -158,6 +158,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const comesNext = useSliced<ComesNext | null>(() => cases && standing?.length ? comesNextSlices(standing, cases.table, whole) : known(null), [standing, cases, whole], small && smallBeside(whole));
   // Round LM-C252: "half the cases finish within 7.3 hours" was said of 53 invoices none of which goes on.
   const unfinished = filtered && standing !== null && standingTotal(standing).cases >= ALL_STAND * data.trace_count;
+  // Round LM-C278: nor of policies that last until they are cancelled.
+  const last = casesLast(endings), soFar = unfinished || last;
   const tied = useSliced(() => cases ? tiedUpSlices(cases.table, amount) : known(null), [cases, amount?.values], small);
   const tiedHead = tied && amount && <th title={`On an average day of the log, cases worth this much (${amount.label}) wait here: each case's own for as long as it waits`}>Tied up</th>;
   const tiedColumn = tied && amount ? { label: amount.label, tied } : undefined;
@@ -291,12 +293,13 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     {!counted && <p className="empty-note" role="status">Counting the {count(traces.length)} cases…</p>}
     {summary && told && <>
       <div className="timing-figures">
-        <div><strong title={`${Math.round(told.median)} s`}>{shown(told.median)}</strong><span className="timing-caption">{reached ? `half get to “${reached.name}” within` : unfinished ? "half have taken this or less so far" : "half the cases finish within"}</span></div>
-        <div><strong title={`${Math.round(told.p90)} s`}>{shown(told.p90)}</strong><span className="timing-caption">nine in ten {reached ? "of them within" : unfinished ? "this or less" : "finish within"}</span></div>
+        <div><strong title={`${Math.round(told.median)} s`}>{shown(told.median)}</strong><span className="timing-caption">{reached ? `half get to “${reached.name}” within` : soFar ? "half have taken this or less so far" : "half the cases finish within"}</span></div>
+        <div><strong title={`${Math.round(told.p90)} s`}>{shown(told.p90)}</strong><span className="timing-caption">nine in ten {reached ? "of them within" : soFar ? "this or less" : "finish within"}</span></div>
         <div><strong title={`${Math.round(told.mean)} s`}>{shown(told.mean)}</strong><span className="timing-caption">average</span></div>
         <div><strong title={`${Math.round(told.max)} s`}>{shown(told.max)}</strong><span className="timing-caption">longest case</span></div>
       </div>
       {unfinished && <p className="query-intro">These cases are not finished: the times run up to the last step each has come to. Where they are now and for how long stands below.</p>}
+      {last && !unfinished && <p className="query-intro">Cases of this log last until something ends them, and most still go on when it stops: the times say how long ago they began, not how long cases take.{endings!.open!.othersMedian !== null && endings!.open!.ids.length < traces.length ? <> Those that are over typically took <strong>{shown(endings!.open!.othersMedian!)}</strong>.</> : null}</p>}
       {reached && <p className="query-intro">{leaversNote(reached, summary.median, shown)}</p>}
       <div className={reached ? "timing-buckets timing-buckets-left" : "timing-buckets"} role="list" aria-label="Cases by duration">{(reached?.buckets ?? buckets).map(b => <div role="listitem" key={b.label} className="timing-bucket"><span className="timing-bucket-label">{b.label}</span><span className="timing-bucket-bar" title={b.left ? `${count(b.left)} of them leave off on the way` : undefined}><i style={{ width: `${Math.max(b.count ? 1.5 : 0, (b.count / peak) * 100)}%` }}>{b.left ? <u style={{ width: `${100 * b.left / b.count}%` }} /> : null}</i></span><span className="timing-bucket-count">{count(b.count)}</span>{bandFilter && b.count > 0 && <button type="button" className="btn-ghost timing-bucket-keep" disabled={busy} title={`Filter the log to the cases lasting ${b.label}${schedule ? " (working time)" : ""}, the bounds included`} aria-label={`Keep the cases lasting ${b.label}`} onClick={() => bandFilter(b)}>Keep</button>}</div>)}</div>
       {/* Round LM-C211: what the figures count stands beside them, not below the hours of the week. */}
@@ -320,7 +323,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
     </>}
     {summary && load.status === "ready" && <StepSpanTiming traces={traces} activities={activityNames} measure={schedule?.measure} working={Boolean(schedule)} dayHours={schedule?.dayHours} dateOnly={dateOnly}
       shown={shown} onFilter={onFilter} busy={busy} onTarget={spanTarget} spans={spans} fileBase={fileBase} />}
-    {standing && cases && <StandingCases rows={standing} cases={cases} amounts={cases.table.amounts} amount={amount} inProgress={tied?.all ?? null} duration={shown} working={Boolean(schedule)}
+    {standing && cases && <StandingCases last={last} rows={standing} cases={cases} amounts={cases.table.amounts} amount={amount} inProgress={tied?.all ?? null} duration={shown} working={Boolean(schedule)}
       endText={sentenceTime(clock, cases.end, dateOnly)} onFilterCases={onFilterCases} busy={busy} fileBase={fileBase} list={workList} next={comesNext} />}
     {onMergeSteps && <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} where="The tables below" />}
     {steps && steps.durations.length > 0 && <>

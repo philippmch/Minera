@@ -21,7 +21,7 @@ const SHOWN = 8, LISTED = 15;
  * there and what they are worth, with the cases themselves a click away. "Which orders are stuck, and how much is in
  * them" took a filter for each step before.
  */
-export function StandingCases({ rows, cases, amounts, amount, inProgress, duration, working, endText, onFilterCases, busy, fileBase, list, next }: {
+export function StandingCases({ rows, cases, amounts, amount, inProgress, duration, working, endText, onFilterCases, busy, fileBase, list, next, last }: {
   rows: readonly StepStanding[]; cases: LogCases;
   amounts: CaseAmounts | undefined; amount: ChosenAmount | null;
   /** What the cases in progress on an average day are worth. */
@@ -34,6 +34,8 @@ export function StandingCases({ rows, cases, amounts, amount, inProgress, durati
   list?: (rows: readonly StepStanding[]) => Slices<SheetTable[]>;
   /** Round LM-C254: what usually comes next for each of them and who does it, once that is known. */
   next?: ComesNext | null;
+  /** Round LM-C278: they last until something ends them (lasting.ts). */
+  last?: boolean;
 }) {
   const [all, setAll] = useState(false), [open, setOpen] = useState<string | null>(null), [byWho, setByWho] = useState(false);
   const turns = useMemo(() => next ? turnsOf(rows, next, amount) : [], [rows, next, amount]);
@@ -47,7 +49,7 @@ export function StandingCases({ rows, cases, amounts, amount, inProgress, durati
     <div className="timing-table-head"><h3>Where the unfinished cases are</h3>{fileBase !== undefined && <TableExport excel={false} file={`${fileBase} - unfinished`} label="the unfinished cases by the step they are at" tables={() => [standingTable(rows, amount?.label ?? null, working, nextInSheet(next)), ...(turns.length ? [turnsTable(turns, next!, amount?.label ?? null, working)] : [])]} />}
       {fileBase !== undefined && list && <WorkListButton file={`${fileBase} - unfinished cases`} label={`the ${count(total.cases)} unfinished cases`} tables={() => list(rows)} />}</div>
     <p className="query-intro">
-      <strong>{count(total.cases)} {total.cases === 1 ? "case" : "cases"}</strong> ({shareText(total.cases, table.ids.length)}) {standingWords(rows)} when the log ends ({endText}).{money && total.carrying > 0 && <> They add up to <strong>{money.say(amountText(total.worth))}</strong> ({money.name}).</>}
+      <strong>{count(total.cases)} {total.cases === 1 ? "case" : "cases"}</strong> ({shareText(total.cases, table.ids.length)}) {standingWords(rows, last)} when the log ends ({endText}).{money && total.carrying > 0 && <> They add up to <strong>{money.say(amountText(total.worth))}</strong> ({money.name}).</>}
       {total.long > 0 && <> {total.long === total.cases ? "All of them have" : `${count(total.long)} of them ${total.long === 1 ? "has" : "have"}`} been there longer than nearly all others needed to go on: stuck, given up or closed elsewhere.</>}
       {money && inProgress !== null && inProgress > 0 && <> On an average day of the log, the cases in progress add up to {money.say(amountText(roughly(inProgress)))}.</>}
     </p>

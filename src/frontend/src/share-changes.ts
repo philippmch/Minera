@@ -653,6 +653,8 @@ export function orderIn({ offsets, steps, ends }: LogCases["table"], index: numb
 const ORDERED = 30, TURNED = 0.4;
 /** Round LM-C272: a third of a museum's loans are looked at only once they are shipped, since September: a change of so much is one too where the other order was hardly ever taken before, or is hardly any more, and no part of the cases explains it. */
 const TURNED_SOME = 0.15, HARDLY_EVER = 0.1;
+/** Round LM-C278: the pairs looked at for one that is so of what comes soon after the start as well, the part of the change that must be left among cases that had as long; the earlier cases a later one needs beside it for that, and how many times as many must do both where few did. */
+const MOST_TURNS = 5, IN_TIME = 0.5, AS_SOON = 10, SOONER = 2;
 const turns = (from: number, to: number) => Math.abs(to - from) >= TURNED || Math.abs(to - from) >= TURNED_SOME && [from, 1 - from, to, 1 - to].some((share) => share <= HARDLY_EVER);
 
 /**
@@ -664,15 +666,18 @@ const turns = (from: number, to: number) => Math.abs(to - from) >= TURNED || Mat
 export function* orderChangeSlices(cases: Pick<LogCases, "table" | "running" | "later" | "goOn">, when: CasePeriods, /** Round LM-C250: the parts of the log to look at where the order of all cases stayed. */ parts: readonly LogPart[] = []): Slices<ShareChange[]> {
   const { table } = cases, { periods, of } = when, count = periods.length, size = table.ids.length, tally = yield* orderTallySlices(cases, when), { looked, both, before } = tally, width = looked.length;
   const errors = Math.max(ERRORS, errorsAmong(3 * width * width));
-  let best: { a: number; b: number; usable: number[]; at: number; weight: number; flip: boolean; some: boolean } | null = null;
+  type Turned = { a: number; b: number; usable: number[]; at: number; weight: number; flip: boolean; some: boolean };
+  const found: Turned[] = [];
   for (let a = 0; a < width; a++) for (let b = a + 1; b < width; b++) {
     const row = (a * width + b) * count, usable = periods.map((_, at) => at).filter((at) => both[row + at] > 0 && orderKnown(tally, row, at));
     if (usable.length < 4) continue;
-    const cases = usable.map((at) => both[row + at]), does = usable.map((at) => before[row + at]), found = changePoint(cases, does, does, errors, turns);
-    if (!found || Math.min(...found.cases) < FEWEST) continue;
-    const gap = found.mean[1] - found.mean[0], weight = Math.abs(gap) * Math.sqrt(sum(found.cases, [0, 1]));
-    if (!best || weight > best.weight) best = { a, b, usable, at: found.at, weight, flip: gap < 0, some: Math.abs(gap) < TURNED };
+    const cases = usable.map((at) => both[row + at]), does = usable.map((at) => before[row + at]), change = changePoint(cases, does, does, errors, turns);
+    if (!change || Math.min(...change.cases) < FEWEST) continue;
+    const gap = change.mean[1] - change.mean[0];
+    found.push({ a, b, usable, at: change.at, weight: Math.abs(gap) * Math.sqrt(sum(change.cases, [0, 1])), flip: gap < 0, some: Math.abs(gap) < TURNED });
   }
+  let best: Turned | undefined;
+  for (const item of found.sort((one, other) => other.weight - one.weight).slice(0, MOST_TURNS)) { if (yield* turnedInTime(item)) { best = item; break; } }
   const ofPart = !best || best.some ? yield* partOrderSlices(cases, parts, when, tally) : [];
   if (!best || ofPart.length) return ofPart;
   const { a, b, usable, at, flip } = best, row = (a * width + b) * count, deed = { kind: "order", step: looked[flip ? b : a], then: looked[flip ? a : b] } as const, start = usable[at];
@@ -687,6 +692,44 @@ export function* orderChangeSlices(cases: Pick<LogCases, "table" | "running" | "
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (of[index] >= start && orderIn(table, index, deed.step, deed.then) === 1) behind.push(index); });
   return [{ deed, moved, group: null, since: periods[start].name, from: periods[start].from ?? "", cases: sides((period) => both[row + period]), held: sides(heldIn), others: null, instead: null, at: start, behind: Int32Array.from(behind),
     periods: periods.map((period, place) => ({ name: period.name.short, cases: both[row + place], held: heldIn(place), usable: usable.includes(place) })) }];
+
+  /**
+   * Round LM-C278: whether it is so of cases that had as long, too. "Since June “Returned unpaid” comes before “Paid” in 93% of the policies with both, 30% before":
+   * of those that began in June the ones paid first and returned a year later are not there yet. Each later case is held against the earlier ones that did both
+   * within the time it has had by the log's end.
+   */
+  function* turnedInTime({ a, b, usable, at }: Turned): Slices<boolean> {
+    const { offsets, ends } = table, since = usable[at], seen = new Set(usable), early: { took: number; first: number }[] = [], later: { left: number; first: number }[] = [];
+    let end = -Infinity, begun = 0;
+    yield* inChunks(ends.length, (from, to) => { for (let place = from; place < to; place++) if (ends[place] > end) end = ends[place]; });
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+      if (!seen.has(of[index])) continue;
+      let one = NaN, other = NaN, began = NaN;
+      for (let place = offsets[index]; place < offsets[index + 1]; place++) {
+        const time = ends[place], step = table.steps[place];
+        if (!(began <= time) && !Number.isNaN(time)) began = time;
+        if (step === looked[a] && Number.isNaN(one)) one = time; else if (step === looked[b] && Number.isNaN(other)) other = time;
+      }
+      const both = !Number.isNaN(one) && !Number.isNaN(other) && one !== other, first = Number(one < other);
+      if (of[index] >= since) later.push({ left: end - began, first: both ? first : NaN });
+      else { begun++; if (both) early.push({ took: Math.max(one, other) - began, first }); }
+    } });
+    early.sort((one, other) => one.took - other.took);
+    const firsts = new Float64Array(early.length + 1);
+    early.forEach(({ first }, place) => { firsts[place + 1] = firsts[place] + first; });
+    let cases = 0, came = 0, known = 0, now = 0, then = 0;
+    for (const { left, first } of later) {
+      let low = 0, high = early.length;
+      while (low < high) { const middle = low + high >> 1; if (early[middle].took <= left) low = middle + 1; else high = middle; }
+      came += low / begun;
+      if (Number.isNaN(first)) continue;
+      cases++;
+      if (low >= AS_SOON) { known++; now += first; then += firsts[low] / low; }
+    }
+    const gap = later.reduce((total, { first }) => total + (first || 0), 0) / cases - firsts[early.length] / early.length;
+    // Where hardly any did both in that time before, that far more do now is the change; else nothing is known of them yet.
+    return 2 * known >= cases ? (now - then) / known * Math.sign(gap) >= IN_TIME * Math.abs(gap) : cases >= SOONER * came;
+  }
 }
 
 /** How many of the cases of each period do both steps of a pair, and how many the first of the two before the other: `(a * width + b) * periods + period`, a before b in `looked`. */

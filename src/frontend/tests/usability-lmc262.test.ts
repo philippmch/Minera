@@ -67,9 +67,10 @@ describe("round LM-C262: subscriptions", () => {
   })); })();
   const { told, lines } = findingsOf(STEPS, traces);
   it("says whose failed payments, and whose new prices, end with a cancellation", () => {
-    expect(has(told, /payment “card”: \d+% of the \d+ cases that come to “Payment failed” go on to “Cancelled”, \d+% of the [\d,]+ others/)).toHaveLength(1);
+    // Round LM-C278: made with 40% and 90% that recover; subscriptions that still go on are counted since, so it is told by those (it was 69% and 42% cancelled).
+    expect(has(told, /payment “card”: 4\d% of the \d+ cases that come to “Payment failed” go on to “Payment recovered”, 8\d% of the [\d,]+ others/)).toHaveLength(1);
     expect(has(told, /plan “Student”: \d+% of the \d+ cases that come to “New price” go on to “Cancelled”, \d+% of the [\d,]+ others/)).toHaveLength(1);
-    expect(has(lines, /“card” that come to “Payment failed” go on to “Cancelled”/)).toHaveLength(1);
+    expect(has(lines, /“card” that come to “Payment failed” go on to “Payment recovered”/)).toHaveLength(1);
   });
   it("says of a step that came in on one day that it is new, not that it changed places", () => {
     expect(has(lines, /^“New price” is new since \d+ (Jul|Aug) 2025: [\d,]+ of the [\d,]+ cases/)).toHaveLength(1);

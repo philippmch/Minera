@@ -8,6 +8,7 @@ import { bandWords, type NumberBand } from "./number-bands";
 import { caseValues, comparedColumns, OWNER_KEY, saysNothing, rowsOfCases, rowTest, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
 import { brokenWords, ruleKey, ruleWords, type CaseRule, type RuleResult } from "./case-rules";
+import { lastingSlices } from "./lasting";
 import { countTarget, MET, MISSED, RUNNING, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
 import { AN_END, type CaseSides, type GroupName, type Pair } from "./compare";
 import { beforeClosing, closingStep } from "./closing-step";
@@ -58,6 +59,8 @@ export interface Grouping {
   fewOfMany?: true;
   /** Round LM-C199: of how they end, the step that then closes them (closing-step.ts). */
   closing?: number;
+  /** Round LM-C278: of how they end, that the cases last until something ends them (lasting.ts): those that still go on are a group like the others. */
+  lasting?: true;
   /** Round LM-C105: the group to begin with, where that is not the first. */
   first?: string;
   /** Round MV: calls `into` with the place in `groups` of each group the case is in, once each: every group's cases in one look at a case. */
@@ -384,8 +387,8 @@ function stepGrouping(cases: FlatCases): Grouping | null {
  * Round LM-C122: cases by the step they end with, the most common end first, and those that probably still run. "What do
  * the declined ones have in common" was only to be had of the cases that go through a step, not of those that end there.
  */
-export function endGrouping({ names, offsets, steps, ids }: FlatCases, running: Uint8Array): Grouping | null {
-  const size = ids.length, end = new Int32Array(size).fill(-1), counts = new Int32Array(names.length);
+export function endGrouping(cases: FlatCases, running: Uint8Array): Grouping | null {
+  const { names, offsets, steps, ids } = cases, size = ids.length, end = new Int32Array(size).fill(-1), counts = new Int32Array(names.length);
   // Round LM-C199: where nearly all are closed, by what they did before that.
   const closing = closingStep({ names, offsets, steps, ids }, (index) => running[index] !== RUNNING);
   // Round LM-C208: those declined by that, not by the call that is closed a minute later.
@@ -419,8 +422,9 @@ export function endGrouping({ names, offsets, steps, ids }: FlatCases, running: 
   }
   listed.forEach((step, place) => { placed[step] = place; });
   const still = groups.length;
-  if (open) groups.push({ id: "\u0000running", cases: open, holds: (index) => running[index] === RUNNING, name: { short: "Probably still running", words: "cases that probably still run" } });
-  return { id: "end", label: "How they end", column: false, groups, ...(closing === null ? {} : { closing }), placesOf: (index, into) => { const place = running[index] === RUNNING ? open ? still : -1 : end[index] < 0 ? -1 : placed[end[index]]; if (place >= 0) into(place); } };
+  const lasting = open > 0 && wholly(lastingSlices(cases, running, RUNNING));
+  if (open) groups.push({ id: "\u0000running", cases: open, holds: (index) => running[index] === RUNNING, name: lasting ? { short: "Still going on", words: "cases that still go on" } : { short: "Probably still running", words: "cases that probably still run" } });
+  return { id: "end", label: "How they end", column: false, groups, ...(lasting && { lasting }), ...(closing === null ? {} : { closing }), placesOf: (index, into) => { const place = running[index] === RUNNING ? open ? still : -1 : end[index] < 0 ? -1 : placed[end[index]]; if (place >= 0) into(place); } };
 }
 
 const resourceGroupings = new WeakMap<readonly Trace[], { grouping: Grouping | null }>();

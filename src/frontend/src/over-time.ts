@@ -4,7 +4,8 @@
 
 import type { SpanMeasure } from "./attribute-breakdown";
 import { caseSpanSlices, everyGroup, startGroupingSlices } from "./case-groups";
-import { laterPartSlices, runningCaseSlices, targetResultSlices, type CaseTarget, type TargetResult } from "./case-target";
+import { lastingSlices } from "./lasting";
+import { laterPartSlices, RUNNING, runningCaseSlices, targetResultSlices, type CaseTarget, type TargetResult } from "./case-target";
 import { shownEndMarks } from "./end-marks";
 import { casesOfLogSlices, flatSpan, type FlatCases } from "./flat-cases";
 import { groupOverviewSlices, type GroupOverview } from "./group-overview";
@@ -30,6 +31,23 @@ function* readLogCases(traces: readonly Trace[], names: readonly string[], logEn
   const end = logEnd !== null && logEnd > own && logEnd - own < FAR_END ? logEnd : own;
   return { table, running: yield* runningCaseSlices(table, end), end, ...yield* laterPartSlices(table, end) };
 }
+
+/**
+ * Round LM-C278: the cases as they are asked which steps they take and what comes of them. Of policies that last until they
+ * are cancelled four in five still go on when the log ends: left out as all that may take the step yet are elsewhere, only
+ * the cancelled ones were counted.
+ */
+export function* countedCasesSlices(traces: readonly Trace[], names: readonly string[], logEnd: number | null = null): Slices<LogCases> {
+  return yield* countedOfSlices(yield* logCasesSlices(traces, names, logEnd));
+}
+export function* countedOfSlices(cases: LogCases): Slices<LogCases> {
+  const known = countedOf.get(cases);
+  if (known) return known;
+  const lasting = yield* lastingSlices(cases.table, cases.running, RUNNING), counted = lasting ? { ...cases, running: cases.running.map((state) => state === RUNNING ? 0 : state) } : cases;
+  countedOf.set(cases, counted);
+  return counted;
+}
+const countedOf = new WeakMap<LogCases, LogCases>();
 
 export const targetsOfLogSlices = ({ table, running, end }: LogCases, targets: readonly CaseTarget[], measure: SpanMeasure): Slices<TargetResult[]> =>
   targetResultSlices(table, targets, measure, running, [{ until: table.ids.length, end }]);

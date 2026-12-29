@@ -59,6 +59,7 @@ import { stepColumnSlices, type StepColumn } from "./step-columns";
 import { comesTo, firstTwin, lastThere } from "./step-twins";
 import { calendarSeconds } from "./calendar-seconds";
 import { quantile, workingDuration } from "./timing-overview";
+import { saidByWayBefore } from "./way-before";
 import { workCalendarSlices } from "./work-calendar";
 import { scheduleDayHours } from "./working-hours";
 
@@ -534,7 +535,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     if (byStep(item) && told.filter(byStep).length === TOLD_BY_STEP) continue;
     // Round LM-C276: nor by when the step before was done what comes instead of the next one at an hour of its own.
     if (item.what.kind === "step" && item.what.next && found.some(({ what, weight }) => what.kind === "step" && what.instead !== undefined && what.instead === (item.what as { at?: number }).at && what.step === (item.what as { step: number }).step && weight >= 0.5 * item.weight)) continue;
-    if (told.some((other) => saysTheSame(other, item)) || onlyAgain(item) || !everyMonth(item) || !comesAgain(item) || !kinds.every(({ count, of }) => stands(item, count, of))) continue;
+    if (told.some((other) => saysTheSame(other, item)) || onlyAgain(item) || !everyMonth(item) || !comesAgain(item) || !kinds.every(({ count, of }) => stands(item, count, of)) || byWay(item)) continue;
     told.push(item);
     yield;
   }
@@ -576,6 +577,13 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
 
   /** Whether it is told by when another step was done. */
   function byStep({ what }: Candidate): boolean { return what.kind === "step" && what.at !== undefined; }
+
+  /** Round LM-C278: whether it is what the cases had been through by then, and not the hour (way-before.ts). */
+  function byWay({ what, best: { window }, asked: { places, does, cases } }: Candidate): boolean {
+    if (what.kind !== "step" || what.at === undefined || what.next || what.instead !== undefined) return false;
+    const { at } = what;
+    return saidByWayBefore(table, cases, Array.from(cases, (index) => offsets[index] + steps.subarray(offsets[index], offsets[index + 1]).indexOf(at)), Array.from(places, (place) => Number(inside(window, place))), does);
+  }
 
   /** Round LM-C171: the steps cases come to later on, by when they first came to each of the others: what is put in at a weekend and rolled back. */
   function* byStepTimes(cases: Int32Array): Slices<void> {

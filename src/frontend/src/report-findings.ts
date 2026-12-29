@@ -56,7 +56,7 @@ import { resourceWorkSlices } from "./resource-work";
 import { resourceWaitSlices } from "./resource-waits";
 import type { SheetTable } from "./sheet-export";
 import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
-import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "./over-time";
+import { countedCasesSlices, logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "./over-time";
 import { changeTables, logChangeSlices, type LogChanges } from "./log-changes";
 import { sharedSlices, wholly, type Slices } from "./slices";
 import { startPathWaitSlices, startVariantDurationSlices } from "./start-durations";
@@ -261,7 +261,7 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
   const find = {
     longer: () => longerCaseSlices(asked), through: () => longerThroughSlices(asked), waits: () => longerWaitSlices(asked), steps: () => longerStepSlices(asked), outcomes: () => outcomeSlices(asked), said: () => saidSlices(asked), combined: () => combinedSlices(asked), numbers: () => numberSlices(asked),
     late: () => longWaitSlices(asked, cases, clock, schedule?.dayHours ?? null),
-    skipped: () => helped("skipped", asked, function* () { return yield* skippedStepSlices(cases, yield* casePeriodSlices(cases.table, clock, measure, cases.later)); }, clock),
+    skipped: () => helped("skipped", asked, function* () { return yield* skippedStepSlices(yield* countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), yield* casePeriodSlices(cases.table, clock, measure, cases.later)); }, clock),
     week: () => weekToldSlices(asked, cases, clock, schedule?.dayHours ?? null),
     queues: function* () { return filtered ? [] : yield* queueWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },
     growing: function* () { return filtered ? [] : yield* growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },

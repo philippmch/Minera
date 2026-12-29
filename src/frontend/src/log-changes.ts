@@ -28,7 +28,7 @@ import type { LogClock } from "./log-clock";
 import { casePeriodSlices, logPartSlices, plainText, type CasePeriods, type LogPart } from "./log-parts";
 import { bandWords } from "./number-bands";
 import { numbersOf } from "./number-list";
-import type { LogCases } from "./over-time";
+import { countedOfSlices, type LogCases } from "./over-time";
 import { onwardChangeSlices } from "./onward-changes";
 import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
 import { withSameWorkSlices } from "./same-work";
@@ -139,14 +139,14 @@ function* changeParts(traces: readonly Trace[], { table, running }: LogCases, br
 
 /** Round OB: what was found, and since when more or fewer cases keep the targets, with what that comes from. */
 function* withTargets(found: LogChanges, traces: readonly Trace[], given: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, results: readonly TargetResult[], amount: ChosenAmount | null): Slices<LogChanges> {
-  const cases = yield* underNewNames(given), when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
+  const cases = yield* underNewNames(yield* countedOfSlices(given)), when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
   if (!when) return found;
   const { columns, ofAmount } = yield* changeParts(traces, cases, breakdowns, when, amount), targets = yield* targetChangeSlices(results, columns, when);
   return targets.length ? { ...found, targets: yield* targetOriginsSlices(targets, found.causes ?? [], cases, when, results, new Set(columns.filter(ofAmount).map(({ group }) => group))) } : found;
 }
 
 function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure, cutAtStart: readonly string[], amount: ChosenAmount | null, periods: GroupOverview | null, alone: ShareChange | null): Slices<LogChanges> {
-  const cases = yield* underNewNames(given), when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
+  const cases = yield* underNewNames(yield* countedOfSlices(given)), when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
   if (!when) return NONE;
   // Round LM-C166: `ended` holds the durations of the cases that did not leave off on the way, where cases do so all along it, and `timed` those cases only.
   const leavers = yield* leaverSlices(cases.table, cases.running), some = <T extends Int16Array | Float64Array>(values: T, none: number): T => leavers ? values.map((value: number, index: number) => leavers.left[index] ? none : value) as T : values;

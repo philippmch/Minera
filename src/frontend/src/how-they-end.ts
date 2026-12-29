@@ -18,6 +18,7 @@ import { endStepSlices, type EndStep } from "./end-steps";
 import { endsTogetherSlices, endTogetherSentence, saysAlone, type EndTogether, type Factor } from "./ends-together";
 import type { FlatCases } from "./flat-cases";
 import type { GroupOverview } from "./group-overview";
+import { leavingSlices, type Leaving } from "./lasting";
 import type { LogClock } from "./log-clock";
 import { joinedGroup, joinedShares } from "./joined-parts";
 import { casePeriodSlices, FEWEST, logPartSlices, TO_COME, UNFINISHED } from "./log-parts";
@@ -58,6 +59,8 @@ export interface EndBoard {
   goal?: number;
   /** Round LM-C199: the step that closes the cases after what they end with here. */
   closing?: string;
+  /** Round LM-C278: how many are over by when, in a log whose cases last until something ends them (lasting.ts); those that still go on are one of the `ends` there. */
+  lasting?: readonly Leaving[];
 }
 
 /** Round LM-C138: the one case that stopped somewhere is no way to end worth a word, but for the first two. */
@@ -78,6 +81,8 @@ const SEVERAL = 0.02;
 const STILL = 0.1;
 /** Round LM-C125: how much of a step's difference must be left beside the cases that were still open when it came. */
 const LEFT = 0.6;
+/** Round LM-C278: the part of the cases with a step that go through another one, for it to belong to that. */
+const BELONGS = 0.95;
 /** And how much of it among cases of the same kind, column by column: only a "Normal" change goes to the board, and only those are rejected. So many of a kind without the step are needed to say, and so many of its cases must have such beside them. */
 const SAME_KIND = 5, BESIDE = 0.5;
 /** Five points or more, and a quarter more or fewer of those that end so, or do not. */
@@ -128,11 +133,11 @@ function* settledSlices(table: FlatCases, of: Int16Array, width: number, given: 
 /** The board of a log whose cases end as `grouping` (endGrouping) says; `groupings`: everything they can be told apart by. */
 export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: Grouping, groupings: readonly Grouping[], clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null = null, dayHours: number | null = null): Slices<EndBoard> {
   // Round LM-C199: a step that only closes the cases is none on the way to how they end.
-  const { closing } = grouping, table = closing === undefined ? log : yield* withoutClosingSlices(log, closing);
-  const size = table.ids.length, groups = grouping.groups.filter(({ id }) => id !== "\u0000running"), width = groups.length, of = new Int16Array(size).fill(-1), all = new Array<number>(width).fill(0);
+  const { closing, lasting = false } = grouping, table = closing === undefined ? log : yield* withoutClosingSlices(log, closing);
+  const size = table.ids.length, groups = lasting ? grouping.groups : grouping.groups.filter(({ id }) => id !== "\u0000running"), width = groups.length, of = new Int16Array(size).fill(-1), all = new Array<number>(width).fill(0);
   let still = 0, over = 0;
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
-    if (running[index] === RUNNING) { still++; continue; }
+    if (running[index] === RUNNING && !lasting) { still++; continue; }
     grouping.placesOf!(index, (place) => { of[index] = place; });
     if (of[index] >= 0) { all[of[index]]++; over++; }
   } });
@@ -179,7 +184,7 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
     looked += crossing.over.filter((cases) => cases >= FEWEST && over - cases >= FEWEST).length * width;
   }
   // The refusals that doubled were householders': as elsewhere, a part that changed by itself is what is told.
-  const parts = when ? yield* logPartSlices(read.map(({ item }) => item), size) : [], changes = when ? joinedShares(yield* endShiftSlices({ table, running }, parts, when), parts) : [];
+  const parts = when ? yield* logPartSlices(read.map(({ item }) => item), size) : [], changes = when && !lasting ? joinedShares(yield* endShiftSlices({ table, running }, parts, when), parts) : [];
   const errors = errorsAmong(Math.max(1, looked)), found: Found[] = [];
   for (const { item, crossing } of read) {
     yield;
@@ -226,11 +231,34 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
     // An end (nearly) all or none of one side come to lies behind the step, or is reached around it only: that is the way there.
     const apart = ways.map((count, end) => groups[end].given !== undefined && Math.min(count / cases, rest[end] / others) > NEVER && Math.max(count / cases, rest[end] / others) < ALWAYS && wide(count / cases, rest[end] / others) && wide(count / elsewhere[0], rest[end] / elsewhere[1]) && sharesApart(count, cases, rest[end], others, stepErrors) && (!matched || (count / cases - matched[end]) / (count / cases - rest[end] / others) >= LEFT) && !byWaiting(count, end) ? Math.sign(count / cases - rest[end] / others) : 0);
     for (let end = 0; end < width; end++) if (apart[end] && !(yield* onSameKinds(side, end, ways[end] / cases - rest[end] / others))) apart[end] = 0;
+    if (!again && apart.some(Boolean)) yield* withoutBelonging(step, side, apart, (end) => ways[end] / cases - rest[end] / others);
     // Round LM-C276: whoever breaks off a course of treatments had fewer of them to miss.
     if (apart.some(Boolean)) { const lasted = yield* lastedSlices(table, step, again, (index) => of[index] < 0 ? -1 : side(index)); if (lasted) apart.forEach((own, end) => { if (own && lasted(of, end, ways[end] / cases - rest[end] / others) < LEFT) apart[end] = 0; }); }
     if (!apart.some(Boolean)) continue;
     found.push({ by: "step", column: again ? "Done more than once" : "Step on the way", id: `${again ? "again" : "through"}:${name}`, name, words: again ? `cases doing “${name}” more than once` : `cases going through “${name}”`, way: again ? "again" : "step", ...(waited === null || soon ? {} : { waited: true as const }),
       over: cases, cases: ways, others: { over: others, cases: rest }, apart, side, weights: weightsOf(ways, cases, rest, others, apart), months: monthsOf(side) });
+  }
+  /**
+   * Round LM-C278: "44% of the cases going through “Pre-op blood test” end with “Recheck done”, 4% of those that go on without it": the test is made before
+   * operations alone, and with or without one it is after these that a recheck is due. Where (nearly) all cases with a step go through another one, the others
+   * that do so must end otherwise too (`apart`, set to 0 where they do not).
+   */
+  function* withoutBelonging(step: number, side: (index: number) => number, apart: number[], gap: (end: number) => number): Slices<void> {
+    const { offsets, steps, names } = table, through = new Int32Array(names.length), seen = new Int32Array(names.length).fill(-1);
+    let own = 0;
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (of[index] >= 0 && side(index) === 1) { own++; for (let at = offsets[index]; at < offsets[index + 1]; at++) if (seen[steps[at]] !== index) { seen[steps[at]] = index; through[steps[at]]++; } } });
+    for (const [other, count] of through.entries()) {
+      if (other === step || count < BELONGS * own) continue;
+      const among = [0, 0], held = [new Float64Array(width), new Float64Array(width)];
+      let without = 0;
+      yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+        const one = of[index] >= 0 ? side(index) : -1;
+        if (one < 0) continue;
+        if (steps.subarray(offsets[index], offsets[index + 1]).includes(other)) { among[one]++; held[one][of[index]]++; } else without++;
+      } });
+      if (among[0] < FEWEST || without < FEWEST) continue;
+      apart.forEach((is, end) => { if (is && (held[1][end] / among[1] - held[0][end] / among[0]) / gap(end) < LEFT) apart[end] = 0; });
+    }
   }
   /** Whether the cases with a step end so more or less often than those without it of the same kind, whatever tells these apart. */
   function* onSameKinds(side: (index: number) => number, end: number, gap: number): Slices<boolean> {
@@ -307,8 +335,10 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
     return kept;
   }
   const way = yield* leaverSlices(table, running), after = yield* endsAfterSlices(table, of, groups.map(({ given }) => given));
+  // Round LM-C278: of cases that last it is asked how many are over by when.
+  const leaving = lasting ? yield* leavingSlices(table, (index) => of[index] >= 0 && !stops[of[index]], (index) => running[index] === RUNNING) : null;
   return {
-    together, tooLong, ...(closing === undefined ? {} : { closing: table.names[closing] }), ...(way && { goal: way.steps[way.steps.length - 1] }),
+    ...(leaving && { lasting: leaving }), together, tooLong, ...(closing === undefined ? {} : { closing: table.names[closing] }), ...(way && { goal: way.steps[way.steps.length - 1] }),
     ends: groups.map(({ id, name, given, alike }, at) => ({ id, name: name.short, step: given ?? null, ...(alike && { alike }), ...(after[at] === undefined ? {} : { after: after[at] }) })), all: { name: "All cases", over, cases: all }, running: still, periods, changes,
     values: kept.map(({ weights: _, months: __, side: ___, ...value }) => value),
     told: told.filter(([value, end]) => { const { by, id, way, words, cases, over: own, others } = kept[value]; return !together.some((item) => saysAlone(item, way ? id : by, cases[end] / own - others.cases[end] / others.over)
@@ -331,13 +361,14 @@ const endName = ({ name, alike }: { name: string; alike?: readonly number[] }, n
  * What the board says: how large each end is, which have changed since when, and with which values cases end so more or less often.
  * Round LM-C167: `goal` is the step at the end of the way in a log that cases leave off in all along it; to end anywhere before it is to leave off.
  */
-export function endBoardSentences({ ends, all, running, changes, values, told, together, tooLong, goal: last, closing }: EndBoard, names: readonly string[], goal: number | undefined = last): ComparisonText[][] {
+export function endBoardSentences({ ends, all, running, changes, values, told, together, tooLong, goal: last, closing, lasting }: EndBoard, names: readonly string[], goal: number | undefined = last): ComparisonText[][] {
   const named = ends.map((end, at) => ({ ...end, cases: all.cases[at] })).filter(({ step }) => step !== null).filter(({ cases }, at) => at < 2 || cases >= FEW_ENDS * all.over).slice(0, 4), out: ComparisonText[][] = [];
   // Round LM-C150: 87.5% and 12.5% are "88% and 12%", not "88% and 13%".
   if (named.length === 2 && named[0].cases + named[1].cases === all.over) named[1].cases -= 1e-6;
   const verb = (step: number | null) => goal === undefined || step === null || step === goal ? "end with" : "leave off after";
   // Round LM-C211: with those that still run beside it, one end of all the others is nothing to tell.
-  if (named.some(({ cases }) => cases < all.over)) out.push([`${running ? "Of the cases that are over, " : ""}`, ...named.flatMap(({ name, alike, cases, step, after }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && !named.some((end) => end.alike) && all.over - named.reduce((sum, own) => sum + own.cases, 0) < 2 * FEW_ENDS * all.over ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}${verb(step)} ${endNamed({ name, alike }, names)}` : ` ${verb(step) === verb(named[at - 1].step) ? verb(step).split(" ").at(-1) : verb(step)} ${endNamed({ name, alike }, names)}`, after === undefined ? "" : ` after ${quoted(names[after])}`]), closing === undefined ? "." : `, before “${closing}”.`]);
+  if (lasting) out.push(lastingSentence({ ends, all, lasting }, named, names));
+  else if (named.some(({ cases }) => cases < all.over)) out.push([`${running ? "Of the cases that are over, " : ""}`, ...named.flatMap(({ name, alike, cases, step, after }, at): ComparisonText[] => [at === 0 ? "" : at === named.length - 1 && !named.some((end) => end.alike) && all.over - named.reduce((sum, own) => sum + own.cases, 0) < 2 * FEW_ENDS * all.over ? " and " : ", ", { b: share(cases, all.over) }, at === 0 ? ` ${running ? "" : "of the cases "}${verb(step)} ${endNamed({ name, alike }, names)}` : ` ${verb(step) === verb(named[at - 1].step) ? verb(step).split(" ").at(-1) : verb(step)} ${endNamed({ name, alike }, names)}`, after === undefined ? "" : ` after ${quoted(names[after])}`]), closing === undefined ? "." : `, before “${closing}”.`]);
   for (const change of changes) out.push(shareChangeSentence(change, names));
   for (const [value, end, also = []] of told) {
     const { words, over, cases, way } = values[value], others = withoutAlso(values, value, end, also);
@@ -347,6 +378,13 @@ export function endBoardSentences({ ends, all, running, changes, values, told, t
   if (tooLong) out.push(openTooLongSentence(tooLong, endName(ends[tooLong.end], names), names));
   // "Over 99% of the cases".
   return out.map((line) => line.filter((run) => run !== "").map((run, at) => at ? run : typeof run === "string" ? upper(run) : { ...run, b: upper(run.b) }));
+}
+
+/** Round LM-C278: "79% of the cases still go on when the log ends, and 21% have ended with “Anulada”: 8% within 3 months of their start, 15% within 6 months and 27% within a year." */
+function lastingSentence({ ends, all, lasting }: Pick<EndBoard, "ends" | "all"> & { lasting: readonly Leaving[] }, named: readonly { name: string; alike?: readonly number[]; cases: number }[], names: readonly string[]): ComparisonText[] {
+  const going = ends.findIndex(({ id }) => id === "\u0000running"), over = named.filter(({ cases }) => cases >= FEW_ENDS * all.over);
+  return [{ b: `${shareOfCases(all.cases[going], all.over, true)} of the cases still go on` }, " when the log ends", ...over.map(({ name, alike, cases }, at) => `${at < over.length - 1 ? "," : at ? " and" : ", and"} ${share(cases, all.over)}${at ? "" : " have ended"} with ${endNamed({ name, alike }, names)}`),
+    lasting.length ? `. Of cases as long in it ${lasting.map(({ within, share: part }, at) => `${at === 0 ? "" : at === lasting.length - 1 ? " and " : ", "}${shareText(part, 1)}${at ? "" : " are over"} within ${within}`).join("")} of their start.` : "."];
 }
 
 /** The cases a told value is held against: with another value, but those named beside it. */

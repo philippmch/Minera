@@ -24,7 +24,7 @@ import { burstSlices } from "./log-pauses";
 import { roundSlices } from "./log-rounds";
 import { endingsToSend, takeEndings, takeTable } from "./sent-table";
 import { requestTraces } from "./mine-traces";
-import { logCasesSlices, periodOverviewSlices } from "./over-time";
+import { countedCasesSlices, logCasesSlices, periodOverviewSlices } from "./over-time";
 import { showPageLog } from "./page-log";
 import { resourceWaitSlices } from "./resource-waits";
 import { resourceWorkSlices } from "./resource-work";
@@ -69,8 +69,8 @@ const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
     return yield* lateOutcomeSlices(cases, yield* casePeriodSlices(cases.table, prepared.clock, measure, cases.later), measure, prepared.schedule?.dayHours ?? null);
   },
   * skipped(prepared) {
-    const cases = yield* casesOf(prepared);
-    return yield* skippedStepSlices(cases, yield* casePeriodSlices(cases.table, prepared.clock, prepared.asked.measure ?? calendarSeconds, cases.later));
+    const cases = yield* casesOf(prepared), { traces, activities, logSpan } = prepared.asked;
+    return yield* skippedStepSlices(yield* countedCasesSlices(traces, activities, logSpan?.[1] ?? null), yield* casePeriodSlices(cases.table, prepared.clock, prepared.asked.measure ?? calendarSeconds, cases.later));
   },
   * queues(prepared) { return yield* queueWaitSlices(yield* casesOf(prepared), prepared.clock, prepared.asked.measure ?? calendarSeconds, prepared.schedule?.dayHours ?? null); },
   * growing(prepared) { return yield* growingWaitSlices(yield* casesOf(prepared), prepared.clock, prepared.asked.measure ?? calendarSeconds, prepared.schedule?.dayHours ?? null); },

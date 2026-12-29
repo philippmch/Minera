@@ -60,7 +60,7 @@ import { isMadeUp } from "./made-up-day";
 import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
 import type { FarCounts } from "./how-far";
-import { leaversNote, likelyEnd, measuresAnswers, mostStop, worstDropOff, type CaseEndings, type DropOff, type ReachedEnd, type StoppedCases } from "./open-cases";
+import { casesLast, leaversNote, likelyEnd, measuresAnswers, mostStop, worstDropOff, type CaseEndings, type DropOff, type ReachedEnd, type StoppedCases } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
 import { isWaitingStep, stepShareHeader } from "./waiting-steps";
 import { largerJobsSentence, longestWaitedSentence, slowHandsSentences, workedSentence, type ResourceWaits } from "./resource-waits";
@@ -500,6 +500,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (stand && f.summary && f.summary.max > 0) tell(null, [
     "Up to the last step so far half the cases took ", { b: duration(f.summary.median) }, ` or less, nine in ten ${duration(f.summary.p90)} or less; the longest ${duration(f.summary.max)}.`,
   ]);
+  // Round LM-C278: "half the cases finish within 275 days" of policies was how long ago they had been taken out.
+  else if (casesLast(f.endings)) { const { othersMedian, ids } = f.endings!.open!; if (othersMedian !== null && ids.length < total) tell(null, ["The cases that are over typically took ", { b: duration(othersMedian) }, "."]); }
   else if (f.summary && f.summary.max > 0 && !f.reached && !f.booked?.noProcess) tell(null, [
     "Half the cases finish within ", { b: duration(f.summary.median) }, `, nine in ten within ${duration(f.summary.p90)}; the longest took ${duration(f.summary.max)}.`,
   ]);
@@ -895,7 +897,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
     ` take ${longerWord(step.median, step.othersMedian)}: typically ${duration(step.median)}, the others ${duration(step.othersMedian)}.`,
   ]);
   const running = f.endings?.open?.end?.ids.length ?? 0, stopped = f.endings?.stopped?.ids.length ?? 0;
-  if (running && !mostStop(f.endings?.stopped)) tell(null, [{ b: counted(running, "case") }, ` ${running === 1 ? "was" : "were"} probably still running when the log ends, so ${running === 1 ? "its duration reads" : "their durations read"} short.`]);
+  if (running && !mostStop(f.endings?.stopped) && !casesLast(f.endings)) tell(null, [{ b: counted(running, "case") }, ` ${running === 1 ? "was" : "were"} probably still running when the log ends, so ${running === 1 ? "its duration reads" : "their durations read"} short.`]);
   if (!along && mostStop(f.endings?.stopped)) {
     // Round LM-C87: where most cases leave off, how many get to the end is the finding.
     const { finished, total, usual, steps } = f.endings!.stopped!;
@@ -1042,7 +1044,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     { kind: "figures", items: [
       { value: count(data.trace_count), label: "cases" }, { value: count(data.event_count), label: "events" },
       { value: count(data.activities.length), label: "different steps" }, { value: count(data.variants.length), label: "different paths" },
-      ...(f.summary && f.summary.max > 0 ? [f.reached ? { value: duration(f.reached.summary.median), label: `typically to “${f.reached.name}”` } : { value: duration(f.summary.median), label: allStand(f) ? "typical duration so far" : "typical case duration" }] : []),
+      ...(f.summary && f.summary.max > 0 ? [f.reached ? { value: duration(f.reached.summary.median), label: `typically to “${f.reached.name}”` } : { value: duration(f.summary.median), label: soFar(f) ? "typical duration so far" : "typical case duration" }] : []),
       ...(f.amount ? [{ value: amountText(f.amount.figures.total), label: `${f.amount.label}, total` }] : []),
     ] },
     { kind: "list", items: summaryItems(f).map(({ text }) => text) },
@@ -1071,7 +1073,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (f.summary && f.summary.max > 0) add("durations", [
     { kind: "text", text: [`From each case's ${f.fromStarts ? "first step's start to its last step's end" : "first to its last event"}.${measured}`], small: true },
     { kind: "figures", items: [
-      { value: duration(took.median), label: f.reached ? "half are there within" : allStand(f) ? "half have taken this or less so far" : "half the cases finish within" }, { value: duration(took.p90), label: f.reached ? "nine in ten are there within" : allStand(f) ? "nine in ten this or less" : "nine in ten finish within" },
+      { value: duration(took.median), label: f.reached ? "half are there within" : soFar(f) ? "half have taken this or less so far" : "half the cases finish within" }, { value: duration(took.p90), label: f.reached ? "nine in ten are there within" : soFar(f) ? "nine in ten this or less" : "nine in ten finish within" },
       { value: duration(took.mean), label: "average" }, { value: duration(took.max), label: "longest case" },
     ] },
     ...(f.reached ? [{ kind: "text" as const, small: true, text: [leaversNote(f.reached, f.summary.median, duration)] }] : []),
@@ -1125,13 +1127,13 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     const [share, others] = outcomeShares(item);
     return [{ b: item.label }, `: ${movedLimit(item)[0]}${share} of the ${counted(item.cases, "case")} ${outcomeDeed(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${movedLimit(item)[1]}.`];
   }) });
-  if (outcomes.length) differences.push({ kind: "text", text: [`Cases go notably more or less often through some steps${outcomes.some(({ before }) => before !== undefined) ? ", or take them in another order," : ""} with (those still running are not counted):`] }, { kind: "list", items: outcomes.map((item) => {
+  if (outcomes.length) differences.push({ kind: "text", text: [`Cases go notably more or less often through some steps${outcomes.some(({ before }) => before !== undefined) ? ", or take them in another order," : ""} with (${stillCounted(f)}):`] }, { kind: "list", items: outcomes.map((item) => {
     const [share, others] = outcomeShares(item);
     const { cases, others: rest } = outcomeCounts(item), names = data.activities.map((activity) => activity.name);
     return [{ b: item.label }, `: ${share} of the ${counted(cases, "case")}${outcomeAmong(item, names)} ${outcomeDeed(item, names)}, ${others} of the ${count(rest)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
   }) });
   const ofCases = f.said?.filter(({ on }) => on === undefined) ?? [], ofSteps = withoutNextOfCases(f.said ?? [], f.combined ?? [], data.activities.map((activity) => activity.name)).filter(({ on }) => on !== undefined);
-  if (ofCases.length) differences.push({ kind: "text", text: ["What came of the cases (those still running are not counted):"] }, { kind: "list", items: ofCases.map(saidOutcomeSentence) });
+  if (ofCases.length) differences.push({ kind: "text", text: [`What came of the cases (${stillCounted(f)}):`] }, { kind: "list", items: ofCases.map(saidOutcomeSentence) });
   if (ofSteps.length) differences.push({ kind: "text", text: ["What came of single steps:"] }, { kind: "list", items: ofSteps.map(saidOutcomeSentence) });
   if (f.combined?.length) differences.push({ kind: "text", text: [`${combinedHead(f.combined)}:`] }, { kind: "list", items: f.combined.map((item) => causeSentence(item, data.activities.map((activity) => activity.name), duration)) });
   for (const [head, items] of [["Cases that leave a step out go on otherwise than those of the same kind that do it:", f.skippedSteps?.filter(({ extra }) => !extra)], ["Cases that take a step only some do go on otherwise than those of the same kind without it:", f.skippedSteps?.filter(({ extra }) => extra)]] as const)
@@ -1407,6 +1409,10 @@ function phaseBlocks({ phases: found, duration }: ReportFindings): ReportBlock[]
     ...(graph.edges.length ? [{ kind: "text" as const, small: true, text: ["How cases go from one phase to the next. In each box: the cases that come to it, and how long they typically are in it."] }, { kind: "picture" as const, ...mapPicture(computeLayout(graph, unused, CLOSE), figures, "phases") }] : []),
   ];
 }
+/** Round LM-C278: whether the cases that still go on are among those counted: where they last until something ends them, they are most of all. */
+const stillCounted = (f: ReportFindings): string => casesLast(f.endings) ? "those that still go on are counted as well" : "those still running are not counted";
+/** Whether how long cases take is how long they took so far: the filters keep unfinished ones alone, or they last until something ends them. */
+const soFar = (f: ReportFindings): boolean => allStand(f) || casesLast(f.endings);
 /** Round LM-C252: whether the filters keep (nearly) nothing but unfinished cases. */
 const allStand = ({ allCases, standing, data }: ReportFindings): boolean => Boolean(allCases) && standingTotal(standing ?? []).cases >= ALL_STAND * data.trace_count;
 /** "They stand at “Invoice registered” (50 cases, typically for 18.2 days so far) and “Block removed” (3, for 12 days)." */
@@ -1415,14 +1421,14 @@ function standSentence(standing: readonly StepStanding[], cases: number, duratio
   const every = rows.length === 1 && rows[0].cases.length === cases, last = named.length - 1 + Number(others > 0);
   return ["They stand at ", ...named.flatMap(({ activity, cases: own, median }, at): ReportText[] => [at === 0 ? "" : at === last ? " and " : ", ", { b: `“${activity}”` }, ` (${every ? "all" : at ? count(own.length) : counted(own.length, "case")}, ${at ? "" : "typically "}${median < 1 ? "just arrived" : `for ${duration(median)}${at ? "" : " so far"}`})`]), ...(others ? [` and ${count(others)} at other steps`] : []), "."];
 }
-function standingBlocks({ standing, amount, duration, data, comesNext }: ReportFindings): ReportBlock[] {
+function standingBlocks({ standing, amount, duration, data, comesNext, endings }: ReportFindings): ReportBlock[] {
   if (!standing?.length) return [];
   const total = standingTotal(standing), rows = standing.slice(0, ROWS), one = total.cases === 1, turns = comesNext ? turnsOf(standing, comesNext, null) : [];
   // Round LM-C197: what is tied up in them is money; that the parcels on their way weigh 5,323 in all says nothing.
   const named = amount && namedWithUnit(amount.label), money = amount && amountKind(amount.label) === 2;
   return [
     { kind: "subheading", text: "Where the unfinished cases are" },
-    { kind: "text", text: [{ b: counted(total.cases, "case") }, ` (${shareText(total.cases, data.trace_count)}) ${standingWords(standing)} when the log ends.`,
+    { kind: "text", text: [{ b: counted(total.cases, "case") }, ` (${shareText(total.cases, data.trace_count)}) ${standingWords(standing, casesLast(endings))} when the log ends.`,
       ...(money && total.carrying ? [` Their ${named!.name} comes to `, { b: named!.say(amountText(total.worth)) }, "."] : []),
       ...(total.long ? [` ${total.long === total.cases ? one ? "It has" : "All of them have" : `${count(total.long)} of them ${total.long === 1 ? "has" : "have"}`} been there longer than nearly all others needed to go on.`] : [])] },
     { kind: "table", columns: [{ header: "Step they are at" }, { header: "Cases", right: true }, { header: "Longer than usual", right: true }, { header: "There for", right: true }, ...(amount ? [{ header: amount.label, right: true }] : []), ...(comesNext?.size ? [{ header: "Usually comes next" }] : [])],

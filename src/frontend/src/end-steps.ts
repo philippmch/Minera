@@ -29,6 +29,9 @@ export interface EndStep {
 /** Steps looked at: those most cases take. */
 const LOOKED = 60;
 
+/** Round LM-C278: how many steps back the cases that go on without a step are looked for, and how few of them, beside those with it, are none. */
+const STEPS_BACK = 3, NOBODY = 0.02;
+
 /** Of the waits for a step, the share that is shorter than what the others must have been open for. */
 const SOONEST = 0.1;
 /** The others settled before that, for it to be said. */
@@ -56,6 +59,20 @@ export function* endStepSlices({ names, offsets, steps, ends, ids }: FlatCases, 
   // Where most of its cases end with it, it is the end and not on the way to one.
   const looked = names.map((_, step) => step).filter((step) => through[step] >= fewest && last[step] < 0.5 * through[step]).sort((a, b) => through[b] - through[a]).slice(0, LOOKED);
   const items = looked.flatMap((step) => [...follows[step] >= 0 ? [{ step, again: false }] : [], ...again[step] >= fewest ? [{ step, again: true }] : []]);
+  // Round LM-C278: blood is taken before most operations and before nothing else: nobody goes on from there without one. Held against an operation are the cases that came to the step before that.
+  for (let tries = 0; tries < STEPS_BACK; tries++) {
+    const asked = looked.filter((step) => follows[step] >= 0 && follows[follows[step]] >= 0 && follows[follows[step]] !== step && most[step] < 0.95 * through[step]), without = new Int32Array(count);
+    if (!asked.length) break;
+    seen.fill(-1);
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) seen[steps[at]] = index;
+      for (const step of asked) if (seen[step] !== index && seen[follows[step]] === index) without[step]++;
+    } });
+    const back = asked.filter((step) => without[step] < Math.min(fewest, NOBODY * through[step]));
+    if (!back.length) break;
+    const from = follows.slice();
+    for (const step of back) follows[step] = from[from[step]];
+  }
   // From the step before to the step, and to where it was settled how a case without it ends: only what was open as long is held against it.
   const first = (index: number, step: number) => { for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step) return ends[at]; return NaN; };
   const least = new Float64Array(items.length).fill(-Infinity), matched: (number[] | null)[] = items.map(() => null), waited: (number | null)[] = items.map(() => null);

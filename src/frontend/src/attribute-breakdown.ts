@@ -1860,7 +1860,7 @@ function dateStartWall(text: string, dayFirst: boolean): number | null {
 }
 
 /** Words of a column's name that say it is a deadline ("Due date", "Requested delivery", "SLA"). */
-const DEADLINE_NAME = /(?:^|[^a-z])(due|deadline|need[ _-]?by|streefdatum|sla|planned|plan|target|promised|requested|expected|agreed|latest|until|committed|needed|required|breach|breaches|overdue|vencimiento|vence|prazo|scadenza|uiterlijk|vervaldatum|termin|wymagany|forfall|forfallsdato|forfaldsdato|forfallodatum|eindt|vdatu|edatu)(?:[^a-z]|$)|(?:^|[^a-z])(?:soll|wunsch|frist|fallig|faellig|echeance|zieldatum|gewunscht)|(?:frist|termin|faellig|fallig|falligkeit)(?:sdatum|datum)?(?:[^a-z]|$)|(?:^|[^a-z])(?:date|fecha|data|termen|termin)[ _-](?:limite?|tope|butoir|maximale?|maxima)(?:[^a-z]|$)|(?:^|[^a-z])(?:delai|plazo|deadlines?|cut[ _-]?off)(?:[^a-z]|$)|(?:resolve|complete|finish|deliver|ship|respond|reply|close|decide|answer|approve|review|submit|return|pay|fix|send|act|arrive|use|sell)[ _-]?(?:by|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:must|to)[ _-]be[ _-][a-z]+[ _-](?:by|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:(?:zu )?(?:erledigen|liefern|entscheiden|beantworten|bearbeiten|spatestens)[ _-]bis|bis[ _-]spatestens|avant[ _-]le|antes[ _-]del?|entro[ _-]il)(?:[^a-z]|$)/;
+const DEADLINE_NAME = /[a-z][ _-](?:senast|senest)$|maaraaika|maarapaiva|viimeistaan|(?:^|[^a-z])(due|deadline|need[ _-]?by|streefdatum|sla|planned|plan|target|promised|requested|expected|agreed|latest|until|committed|needed|required|breach|breaches|overdue|vencimiento|vence|prazo|scadenza|uiterlijk|vervaldatum|termin|wymagany|forfall|forfallsdato|forfaldsdato|forfallodatum|eindt|vdatu|edatu)(?:[^a-z]|$)|(?:^|[^a-z])(?:soll|wunsch|frist|fallig|faellig|echeance|zieldatum|gewunscht)|(?:frist|termin|faellig|fallig|falligkeit)(?:sdatum|datum)?(?:[^a-z]|$)|(?:^|[^a-z])(?:date|fecha|data|termen|termin)[ _-](?:limite?|tope|butoir|maximale?|maxima)(?:[^a-z]|$)|(?:^|[^a-z])(?:delai|plazo|deadlines?|cut[ _-]?off)(?:[^a-z]|$)|(?:resolve|complete|finish|deliver|ship|respond|reply|close|decide|answer|approve|review|submit|return|pay|fix|send|act|arrive|use|sell)[ _-]?(?:by|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:must|to)[ _-]be[ _-][a-z]+[ _-](?:by|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:(?:zu )?(?:erledigen|liefern|entscheiden|beantworten|bearbeiten|spatestens)[ _-]bis|bis[ _-]spatestens|avant[ _-]le|antes[ _-]del?|entro[ _-]il)(?:[^a-z]|$)/;
 /** Words of the end of a case, which a start word beside them does not make a start ("Order delivery date"). */
 const END_NAME = /deliver|ship|dispatch|clos|(?:^|[^a-z])end|complet|finish|resolv|(?:^|[^a-z])pa(?:y|id)|liefer|versand/;
 /** Words that say it is when the case began ("order_date", "Created", "Received on", "Posting date"). */
@@ -1964,6 +1964,13 @@ const SAME_STEP: readonly string[][] = [["deliver", "ship", "dispatch", "send", 
 /** "Goods receipt", "Record Goods Receipt", "Receive goods", "Material received": the ordered things arrive. */
 const GOODS_COME_IN = /\b(goods|materials?|items?|parts?|delivery|shipment)\s+(receipts?|received|receiving|arrived?)\b|\breceived?\s+(the\s+)?(goods|materials?|items?|parts?|delivery|shipment)\b/i;
 
+/**
+ * Round LM-C278: a day by which something is to be ready ("Promised for", "Klart senast"), and the steps that say it is ("Ready on", "Åtgärdad"):
+ * held against the end of the case, glasses ready in time and fetched a week later were late, and so was a repair not invoiced yet.
+ */
+const READY_BY = /(?:^|[^a-z])(?:promised?|ready|zugesagt|versprochen|fertig|toegezegd|beloofd|gereed|klaar|prometid[oa]|listo|klart?|fardigt?|ferdig)(?:[^a-z]|$)/;
+const READY = /^(?:(?:is|be|made|job|repair|work|order|goods) )?(?:ready|fixed|repaired|done|finished|fertig(?:gestellt)?|erledigt|repariert|gereed|klaar|gerepareerd|pret|repare|listo|lista|reparad[oa]|pronto|riparat[oa]|klart?|fardig(?:t|stalld)?|atgardad?|utbedrad|reparerad|lagad|ferdig|utbedret)(?:[^a-z]|$)/;
+
 function stepWords(text: string): Set<string> {
   const words = new Set<string>();
   for (const word of text.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").split(/[^\p{L}]+/u)) {
@@ -1982,7 +1989,9 @@ export function stepsNamedLike(key: string, activities: readonly string[]): bool
     const arrives = activities.map((name) => GOODS_COME_IN.test(name) || /deliver/i.test(name));
     if (activities.some((name) => GOODS_COME_IN.test(name))) return arrives;
   }
-  return matching.some(Boolean) ? matching : null;
+  if (matching.some(Boolean)) return matching;
+  const ready = READY_BY.test(plainWords(key)) ? activities.map((name) => READY.test(plainWords(name).trim())) : [];
+  return ready.some(Boolean) ? ready : null;
 }
 
 /**
@@ -2949,6 +2958,8 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     yield;
     // Round OQ: nor a date written anew on each step (a payment's "Value date" beside its "Booking date"): the longer an account is open, the more months it has one in.
     if (entry.dates && entry.level === "event" && !entry.perCase) continue;
+    // Round LM-C278: nor what is due in October and November: when the cases came is told by the months, and how many are late by the deadline itself.
+    if (entry.dates && deadlineName(entry.key)) continue;
     // Round LM-C21: a column only some cases carry (one value per case, every value listed) is read
     // against the other cases that carry it.
     let base = all;

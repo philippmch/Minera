@@ -21,6 +21,7 @@ import { inSlices, known, SLICED_EVENTS, SlicesStopped, type Slices } from "../s
 import { otherNumbersWords } from "../numbers-in-order";
 import { endedOtherwiseWords } from "../ended-otherwise";
 import { whereLongerWords } from "../where-longer";
+import { caseEndingSlices, casesLast } from "../open-cases";
 import { saidOutcomeSentence, withoutNextOfCases } from "../said-outcomes";
 import { furtherStep, furtherValues, moreOften, movedLimit, newsFirst, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
 import { useAskAhead } from "./useAskAhead";
@@ -215,6 +216,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const outcomes = slower?.outcomes ?? null, combined = slower?.combined ? pairsWithNewsFirst(withoutSaidAfter(slower.combined, outcomes ?? [])) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
+  // Round LM-C278: cases that last until something ends them are counted with what they came to so far.
+  const last = useSliced(function* () { return asked && slower ? casesLast(yield* caseEndingSlices(traces, activities, logSpan)) : false; }, [asked, slower !== null, traces, activities, logSpan], small) === true;
   const allWaits = useSliced(() => asked && slower ? longerWaitSlices(asked) : known(null), [asked, slower !== null], false);
   const waits = useMemo(() => allWaits && withoutWaitParts(withoutSentOn(allWaits, slower?.combined ?? [], activities), slower?.combined ?? []), [allWaits, slower, activities]);
   // Round LM-C29: on a log with step starts, the values with which a step itself takes notably longer or shorter
@@ -509,7 +512,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       )}
       {outcomesTold && outcomesTold.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-outcomesTold">
-          <p className="filters-hint">Cases go notably more or less often through some steps{outcomesTold.some(({ before }) => before !== undefined) ? ", or take them in another order," : ""} with{part ? " (among these cases, those still running not counted)" : " (those still running are not counted)"}:</p>
+          <p className="filters-hint">Cases go notably more or less often through some steps{outcomesTold.some(({ before }) => before !== undefined) ? ", or take them in another order," : ""} with{part ? last ? " (among these cases)" : " (among these cases, those still running not counted)" : last ? " (those that still go on are counted as well)" : " (those still running are not counted)"}:</p>
           <ul>
             {outcomesTold.map((item) => {
               const [share, others] = outcomeShares(item);
@@ -530,7 +533,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       )}
       {slower && [false, true].map((single) => { const told = withoutNextOfCases(slower.said, slower.combined ?? [], activities).filter(({ on }) => (on !== undefined) === single); return told.length > 0 && (
         <div key={String(single)} className="attribute-breakdown-standout attribute-breakdown-said">
-          <p className="filters-hint">{single ? `What came of single steps${part ? " (among these cases)" : ""}` : `What came of the cases${part ? " (among these cases, those still running not counted)" : " (those still running are not counted)"}`}:</p>
+          <p className="filters-hint">{single ? `What came of single steps${part ? " (among these cases)" : ""}` : `What came of the cases${part ? last ? " (among these cases)" : " (among these cases, those still running not counted)" : last ? " (those that still go on are counted as well)" : " (those still running are not counted)"}`}:</p>
           <ul>{told.map((item) => <li key={`${item.on ?? ""}:${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}</li>)}</ul>
         </div>
       ); })}

@@ -20,6 +20,7 @@ import { askedAfterOf } from "./asked-after";
 import { lateEntrySlices } from "./late-entries";
 import { otherEndSlices } from "./other-ends";
 import { endSteps, shownEndMarks } from "./end-marks";
+import { withoutLasting } from "./lasting";
 import { useSyncExternalStore } from "react";
 import { NO_VALUE, type CaseColumns } from "./case-columns";
 import { flatSpan, type FlatCases } from "./flat-cases";
@@ -218,7 +219,7 @@ export const caseTargets = (settings: readonly TargetSetting[], schedule: DayHou
   settings.map((setting, index) => caseTarget(setting, schedule, String(index))).filter((target): target is CaseTarget => target !== null);
 
 /** Round LM-C175: a date called "Decide before" or "Reply by" in quotes: "by their “Decide before”". */
-const dueName = (label: string) => /(?:^|\W)(?:by|before|until|till|bis|le|del?)$/i.test(label) ? `“${label}”` : label;
+const dueName = (label: string) => /(?:^|\W)(?:by|for|before|until|till|bis|le|del?|senast|senest)$/i.test(label) ? `“${label}”` : label;
 /** What a case does ("finish", "get from “Open” to “Reply”", "get to “Ship”"), and in what time ("within the target of 5 days", "by their Due date"). */
 export const targetDoes = ({ span, due }: CaseTarget) => span ? `get from “${span[0]}” to “${span[1]}”` : due?.step ? `get to “${due.step}”` : "finish";
 export const targetGoal = ({ by, due, words }: CaseTarget) => due ? `by their ${dueName(due.label)}` : by ? `within the target for their ${by.label} (${words})` : `within the target of ${words}`;
@@ -427,7 +428,7 @@ function* markRunning(table: FlatCases, end: number | null = null): Slices<{ run
     running[index] = waited <= within[step] ? RUNNING : STOPPED;
   }
   // Round LM-C207: a machine not worth repairing is over once it is handed back, though the others are paid after that.
-  const { offsets, steps, names } = table, over = yield* otherEndSlices({ cases: size, names, length: (index) => offsets[index + 1] - offsets[index], step: (index, at) => steps[offsets[index] + at] }, lastStep, ending, withStep, usual, (index) => running[index] === STOPPED);
+  const { offsets, steps, names } = table, over = yield* otherEndSlices({ cases: size, names, length: (index) => offsets[index + 1] - offsets[index], step: (index, at) => steps[offsets[index] + at] }, lastStep, ending, withStep, usual, (index) => running[index] === STOPPED, function* () { return table.columns; });
   for (let index = 0; index < size; index++) if (over?.[index]) running[index] = 0; else if (running[index] === STOPPED) stopped.push({ index, step: lastStep[index], waited: logEnd - lastTime[index] });
   for (const index of yield* stillUsualSlices(table, stopped, stalled)) running[index] = RUNNING;
   // Round LM-C187: and those whose last step has started and not ended, whether cases usually end there or not.
@@ -544,7 +545,9 @@ function* lastStepsOf(table: FlatCases, end: number | null) {
   });
   // Round LM-C107: a case with a late entry after its end is over.
   yield* lateEntrySlices({ cases: size, names, length: (index) => offsets[index + 1] - offsets[index], step: (index, at) => steps[offsets[index] + at] }, lastStep, ending, withStep);
-  return { lastStep, lastTime, ending, withStep, usual: endSteps(names, ending, withStep), waits, logEnd };
+  // Round LM-C278: a policy whose last premium was collected a month ago is not over.
+  const usual = withoutLasting(names, endSteps(names, ending, withStep), ending, waits, (tell) => lastStep.forEach((step, index) => { if (step >= 0) tell(step, lastTime[index]); }), [flatSpan(table)?.[0] ?? NaN, logEnd]);
+  return { lastStep, lastTime, ending, withStep, usual, waits, logEnd };
 }
 
 /** Round LM-C69: for a workbook's list of cases, how each did against the targets. */

@@ -37,6 +37,7 @@ import { eventsIn, stepsIn } from "./lean-cases";
 import { casesOfLogSlices } from "./flat-cases";
 import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attribute-breakdown";
 import { fewLeave, leftAlong, LONGEST_WAY } from "./how-far";
+import { withoutLasting } from "./lasting";
 import { lateEntrySlices } from "./late-entries";
 import { otherEndSlices } from "./other-ends";
 import { numbersOf } from "./number-list";
@@ -74,6 +75,8 @@ export interface CutSide {
   unended?: { activity: number; name: string; cases: number }[];
   /** The steps cases usually end (start) with: at least half of the cases with them end (start) there, most cases first. */
   usual: string[];
+  /** Round LM-C278: the steps such cases stand at that last until something ends them (lasting.ts), most cases first: they have no usual end to come to. */
+  lasting?: string[];
 }
 
 /** Round LM-C24: the words that name the cases that stop early, as the filters say them. */
@@ -256,6 +259,9 @@ export const measuresAnswers = ({ median, doneMedian }: AskedNote): boolean => m
 
 export type CaseEndings = { open: OpenCases | null; stopped: StoppedCases | null; asked?: AskedNote };
 
+/** Round LM-C278: whether the cases last until something ends them, so that how long they take says how long ago they began. */
+export const casesLast = (endings: CaseEndings | null | undefined): boolean => Boolean(endings?.open?.end?.lasting);
+
 /** Round LM-C85: the cases cut short by the log's time frame and those that stop early, as one set of ids. */
 /** Those still running when the log ends. */
 export const runningIds = (endings: CaseEndings): ReadonlySet<string> => new Set(endings.open?.end?.ids);
@@ -351,7 +357,8 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   const lastSteps = Int32Array.from(lasts, ([step]) => step), known = codedEvents(traces, []), stepAt = known ? (c: number, at: number) => known.steps[known.starts[c] + at] : (c: number, at: number) => traces[c].events[at].activity;
   const askedOf = yield* lateEntrySlices({ cases: traces.length, names: activities, length: (c) => eventsIn(traces[c]), step: stepAt }, lastSteps, ending, withStep);
   for (let c = 0; c < lasts.length; c++) if (lastSteps[c] !== lasts[c][0]) lasts[c] = [lastSteps[c], lasts[c][1]];
-  const lastOnes = endSteps(activities, ending, withStep);
+  // Round LM-C278: nor is one an end that the cases go on from until the log stops (lasting.ts).
+  const ordinary = endSteps(activities, ending, withStep), lastOnes = withoutLasting(activities, ordinary, ending, after, (tell) => { for (const [step, time] of lasts) if (step >= 0 && step < steps) tell(step, time); }, [start, end]);
   // The cases stopping early (at the end side only), gathered beside those cut short.
   const early: number[] = [], earlyCount = new Uint32Array(steps);
   let over: Uint8Array | null = null;
@@ -374,11 +381,13 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   yield;
   const earlyWithin = usualWaits(ending, lastOnes, after), long: { index: number; step: number; waited: number }[] = [];
   // Round LM-C207: cases of one kind may be over at a step the others go on from.
-  over = yield* otherEndSlices({ cases: traces.length, names: activities, length: (c) => eventsIn(traces[c]), step: stepAt }, lastSteps, ending, withStep, lastOnes, (c) => !unended?.[c] && end - lasts[c][1] > earlyWithin[lasts[c][0]]);
+  over = yield* otherEndSlices({ cases: traces.length, names: activities, length: (c) => eventsIn(traces[c]), step: stepAt }, lastSteps, ending, withStep, lastOnes, (c) => !unended?.[c] && end - lasts[c][1] > earlyWithin[lasts[c][0]], function* () { return (yield* casesOfLogSlices(traces, activities)).columns; });
   yield;
   lasts.forEach(([step, time], index) => { if (step >= 0 && step < steps && !unended?.[index] && !over?.[index] && end - time > earlyWithin[step]) long.push({ index, step, waited: end - time }); });
   const still = long.length ? yield* stillUsualSlices(yield* casesOfLogSlices(traces, activities), long) : undefined;
   const atEnd = side(lasts, ending, lastOnes, after, earlyWithin, (time) => end - time, end, true, still);
+  const go = activities.map((_, step) => step).filter((step) => ordinary[step] && !lastOnes[step]).sort((a, b) => ending[b] - ending[a]);
+  if (atEnd && go.length) atEnd.lasting = go.map((step) => activities[step]);
   yield;
   const atStart = side(firsts, starting, beginSteps, before, usualWaits(starting, beginSteps, before), (time) => time - start, start, false);
   yield;
