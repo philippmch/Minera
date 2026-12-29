@@ -3,58 +3,46 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expandAlignmentReferences } from "../src/alignment-references";
-import { batchError, batchesOf, expandBatches, findBatches } from "../src/batches-on-demand";
+import { batchError, findBatches, foundBatchesOf } from "../src/batches-on-demand";
 import { Batches } from "../src/components/Batches";
 import type { MineraExport } from "../src/types";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
 const data = () => ({ dataset: "x", trace_count: 3, event_count: 9, activities: [{ name: "Send" }, { name: "Check" }], edges: [], variants: [] }) as unknown as MineraExport;
-const short = {
-  groups: [{ activity_label: "Check", resource: "Ann", event_count: 2, batch_count: 1, batches: [{ type: "concurrent" as const, start: 100, complete: 160, events: [100, 100, 0, 4, 1, 160, 160, 1, 7, 0] }] }],
-  cases: ["k4", "k7"], variant: "log" as const,
-};
+// Round PQ: the backend's answer names the batches of each pair of a step and a person, the first ones with it.
+const batch = { start: 100, complete: 160, event_count: 2, case_count: 2, events: ["k4", 100, "k7", 160] };
+const short = { family: "BATCH_OUTLINE", source_id: "4", batch_count: 1, event_count: 2, nobodys: 0, untimed: 0, outside: 0, first: 100, last: 160, names: ["Check", "Ann"], pairs: [0, 1, 1, 2], batches: [[batch]] };
 
 describe("Find batches", () => {
-  it("reads the short answer as the analysis' own batches", () => {
-    expect(expandBatches(short, data())).toEqual({
-      variant: "log",
-      groups: [{ activity: 1, activity_label: "Check", resource: "Ann", event_count: 2, batch_count: 1, batches: [{ type: "concurrent", start: 100, complete: 160, events: [
-        { start: 100, complete: 100, case_id: "k4", trace_index: 4, event_index: 1 },
-        { start: 160, complete: 160, case_id: "k7", trace_index: 7, event_index: 0 },
-      ] }] }],
-    });
-  });
   it("asks for the batches of the open log and keeps them with its analysis", async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify({ family: "TIMING_DISCOVERY", method: "batches", source_id: "4", batch_discovery: short })));
+    const fetch = vi.fn(async () => new Response(JSON.stringify(short)));
     vi.stubGlobal("fetch", fetch);
     const shown = data();
     expect(renderToStaticMarkup(createElement(Batches, { data: shown, sourceId: "4" }))).toContain("Find batches");
     await findBatches(shown, "4");
     const [url] = fetch.mock.calls[0] as unknown as [string];
-    for (const part of ["/api/discover-timing?", "family=batches", "source_id=4", "batches_only=true", "batch_time_order=true"]) expect(url).toContain(part);
-    expect(batchesOf(shown)?.groups).toHaveLength(1);
-    expect(batchesOf(data())).toBeUndefined();
+    expect(url).toContain("/api/batch-outline?source_id=4");
+    expect(foundBatchesOf(shown)?.pairs).toEqual([{ activity: "Check", resource: "Ann", batches: 1, events: 2 }]);
+    expect(foundBatchesOf(data())).toBeUndefined();
     const html = renderToStaticMarkup(createElement(Batches, { data: shown, sourceId: "4" }));
     expect(html).toContain("1 batch of 2 events in 1 step-and-person pair");
     expect(html).not.toContain("Find batches");
   });
   it("counts only batches whose events name a person", async () => {
-    const [group] = short.groups;
-    const shown = async (resources: string[]) => {
-      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ batch_discovery: { ...short, groups: resources.map((resource) => ({ ...group, resource })) } }))));
+    const shown = async (more: Record<string, unknown>) => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...short, ...more }))));
       const log = data();
       await findBatches(log, "4");
       return renderToStaticMarkup(createElement(Batches, { data: log, sourceId: "4" }));
     };
-    const mixed = await shown(["", "Ann"]);
+    const mixed = await shown({ nobodys: 1 });
     expect(mixed).toContain("1 batch of 2 events in 1 step-and-person pair");
     expect(mixed).toContain("1 more is left out");
-    expect(await shown([""])).toContain("does not say who did what");
+    expect(await shown({ nobodys: 3, batch_count: 0, event_count: 0, names: [], pairs: [], batches: [] })).toContain("does not say who did what");
   });
-  it("says in words why there are none", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "batches: event is missing resource attribute 'org:resource'" }), { status: 400 })));
-    await expect(findBatches(data(), "4")).rejects.toThrow("does not say who did what");
+  it("says in words why there are none", () => {
+    expect(batchError("batches: event is missing resource attribute 'org:resource'")).toContain("does not say who did what");
     expect(batchError("KeyError: 'org:resource'")).toContain("does not say who did what");
     expect(batchError("KeyError: 'team'")).toBe("KeyError: 'team'");
   });

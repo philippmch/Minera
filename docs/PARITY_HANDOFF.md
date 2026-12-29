@@ -17502,6 +17502,39 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PQ, the hundred-forty-first usability round: "Find batches" answers at once on big logs, and big logs a tool made are downloaded compressed
+(big logs/speed/memory line, on LM-C278). C++ and frontend.
+
+**Found on the way:** "Find batches" failed on tables where some rows name nobody, with "batches: '<' not supported between instances of 'str' and 'float'" (the reference's own error, where such a row ties with another one). It answers now, and says how many batches were left out because their events name nobody.
+
+| 6.8 million events (600,000 cases), 16 GB, 4 cores | before | now |
+|---|---|---|
+| "Find batches", the answer | 9.9 s, 167 MB | 0.6 s, 0.1 MB |
+| "Find batches", the server's memory at most | 8.2 GB | 5.8 GB (5.6 before it) |
+| All batches as a file | not offered | 1.2 s, 132 MB of CSV |
+| Download of a relabelled log (XES) | 11.8 s, 2.3 GB, server 9.9 GB at most | 8.9 s, 116 MB, server 6.0 GB (as before it) |
+| Download of a training part (80% of the cases) | | 6.0 s, 93 MB, no extra memory |
+
+What changed:
+- **The batches of the open log are an outline the server keeps** (`outline_batches` in batch_outline.cpp, `GET /api/batch-outline`): an event is one moment, 16 bytes. The answer has every pair of a step and a person with its counts, and the first 20 batches of the first ten pairs. More batches of a pair, a long batch whole and all of them as CSV are asked for when somebody wants them. The page asks again with `from`/`to` where the log has filler dates (9999-12-31). `/api/discover-timing?family=batches` and the batches a log is mined with are unchanged.
+- Three deliberate differences from the reference's batches, in the app's view only: one case's step done twice in a row is no batch, events that name nobody are counted apart, and people are written as in the log ("561", not "561.0").
+- **A big log a tool made is downloaded as .xes.gz**, compressed as it is written (`gzip=true` with `output=` of the log tools and label splitting, and on the exports of a query's and a group's cases). The app asks for it where the log has more than 100,000 events; smaller ones stay .xes. The document inside is the same, byte for byte.
+
+Checked: 1,175 random logs on the server, tables and XES, the new batches against the old answer, every page of them and the CSV: no differences but the ones above. The compressed documents are the plain ones, on 6.8 million relabelled events and on a query's cases of 1.4 million. The fixture replay is 2,673 unchanged. The 251 of 961 backend tests the change can reach pass, the others were not built. vitest 15,804 of 15,804 and tsc on LM-C278. Batches and a compressed download were tried in Chrome on 1.4 million events. The changed core files also compile with clang.
+
+Tried and left out: a shorter query for "How cases end" (the event with the highest index of each case, 2.8 s instead of 5.9 on 6.8 million events). A table's rows stand in the file's order, so on a file that is not sorted by time it counted the wrong last step.
+
+Lessons:
+- The rows of the Query view's table are in the order of the file, for XES in the order of the document; only the time says which event of a case is its last.
+- Before a query's text is simplified, compare it on a shuffled file.
+
+Ideas for PR, biggest first:
+- The query behind a process cube takes 5.4 s on 6.8 million events, after 3.2 s for loading the table and before 2 s in the page. An index on the case column takes a third off, but changes the row order of queries without ORDER BY.
+- "Find links" and the attribute network on 6.8 million events take 7 s, spread over reading the times, sorting and the rows' codes.
+- "How cases end" 6 s: the server could say whether each case's rows are in the order of time, then the short query is right.
+- Links over date columns are still listed, up to a million.
+- Label splitting on logs with thousands of different surroundings per step was only tried on small logs.
+
 Round PP, the hundred-fortieth usability round: "Find links" answers on big logs instead of refusing, Clustering and case features take less than half the time
 (big logs/speed/memory line, on LM-C277). C++ and frontend.
 

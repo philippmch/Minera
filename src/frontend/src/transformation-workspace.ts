@@ -151,11 +151,12 @@ export function transformationCsv(run:TransformationRun):Blob {
 }
 export function transformedXes(run:TransformationRun):Blob {if(run.transformed_xes===null)throw new Error(typeof run.transformed_xes_error==="string"?`XES export is unavailable: ${run.transformed_xes_error}`:"This transformation does not produce an XES log.");return new Blob([run.transformed_xes],{type:"application/xml"});}
 /** A deferred XES: the server's error in words, or the log. With `toOpen` the backend keeps it for the open that follows (kept-uploads),
- * and may answer with rows of the open table instead (text/csv; round PO). */
+ * and may answer with rows of the open table instead (text/csv; round PO). Without, it is a download: compressed (.xes.gz),
+ * as the text of millions of events is gigabytes (round PQ). */
 export async function deferredXes(url:string,signal?:AbortSignal,toOpen=false):Promise<Blob> {
-  const response=await backendFetch(toOpen?`${url}&keep=true&table=true`:url,{method:"POST",...(signal?{signal}:{})});
+  const response=await backendFetch(`${url}&${toOpen?"keep=true&table=true":"gzip=true"}`,{method:"POST",...(signal?{signal}:{})});
   if(!response.ok)throw new Error(await refusal(response,"The log could not be written"));
-  const body=await response.blob(),blob=body.type==="application/xml"||/^text\/csv\b/i.test(body.type)?body:new Blob([body],{type:"application/xml"});
+  const body=await response.blob(),blob=body.type==="application/xml"||body.type==="application/gzip"||/^text\/csv\b/i.test(body.type)?body:new Blob([body],{type:"application/xml"});
   if(toOpen)rememberKeptUpload(blob,response.headers.get("X-Minera-Kept-Upload"));
   return blob;
 }

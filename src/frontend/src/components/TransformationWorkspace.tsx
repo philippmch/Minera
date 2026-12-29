@@ -8,6 +8,7 @@ import { useEffect,useMemo,useRef,useState } from "react";
 import { type MineraExport } from "../types";
 import { cubeFeatureFile } from "../process-cube-workspace";
 import { requestLogQuerySchema,downloadQueryBlob,type LogQuerySchema } from "../log-query";
+import { madeLogFile } from "../download";
 import { FEATURE_LISTS,EXTRA_FEATURES,TEMPORAL_DESTINATIONS,defaultFeatureForm,DEFAULT_TARGET,DEFAULT_LABEL,featureOptions,targetOptions,labelOptions,requestTransformation,transformationMatrix,transformationTotals,transformationCsvBlob,wholeTransformation,transformedXesBlob,cellText,type ExactList,type NativeSwitch,type TransformationMethod,type TransformationRun } from "../transformation-workspace";
 import { shownLogName } from "../opened-log-file";
 
@@ -33,7 +34,7 @@ export function TransformationWorkspace({data,available,mining,onOpenTransformed
   // Files hold the whole table: a big one is written by the backend, or fetched, when it is asked for (round PO).
   const [fetching,setFetching]=useState(false);
   const withAll=async(use:(run:TransformationRun)=>void|Promise<void>)=>{if(!run)return;setFetching(true);setError(null);try{await use(run);}catch(cause){setError(cause instanceof Error?cause.message:String(cause));}finally{setFetching(false);}};
-  const download=(operation:"report"|"data"|"csv"|"xes")=>{if(operation==="xes"){void withXes(blob=>downloadQueryBlob(blob,"minera-transformation-xes.xes"));return;}void withAll(async shown=>{let blob:Blob;if(operation==="csv")blob=await transformationCsvBlob(shown);else{const whole=await wholeTransformation(shown);blob=new Blob([operation==="report"?whole.report_json:whole.data_json],{type:"application/json"});}downloadQueryBlob(blob,`minera-transformation-${operation}.${operation==="csv"?"csv":"json"}`);});};
+  const download=(operation:"report"|"data"|"csv"|"xes")=>{if(operation==="xes"){void withXes(blob=>downloadQueryBlob(blob,madeLogFile("minera-transformation-xes",blob)));return;}void withAll(async shown=>{let blob:Blob;if(operation==="csv")blob=await transformationCsvBlob(shown);else{const whole=await wholeTransformation(shown);blob=new Blob([operation==="report"?whole.report_json:whole.data_json],{type:"application/json"});}downloadQueryBlob(blob,`minera-transformation-${operation}.${operation==="csv"?"csv":"json"}`);});};
   const open=()=>{if(!run||(run.transformed_xes===null&&!run.transformed_xes_deferred)||!run.complete_activity_field||!run.activity_attribute||!eventCount||disabled||writing)return;const attribute=run.activity_attribute;void withXes(blob=>onOpenTransformed(keptXesFile(blob,`${shownLogName(data.dataset).replace(/\.(xes|csv|json)(\.gz)?$/i,"").trim()||"log"} - split steps.xes`),attribute),true);};
   const literalFields=(selected:string[]):Array<[string,string]>=>{
     if(method==="features"){const lists={...features.lists};for(const [key]of FEATURE_LISTS)if(selected.includes(`features_${key}_json`))lists[key]={mode:"native",text:lists[key].text};return [...new URLSearchParams(logToFeaturesQuery(featureOptions({...features,lists})))];}

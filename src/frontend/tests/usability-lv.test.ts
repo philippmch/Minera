@@ -33,7 +33,7 @@ describe("big prepared logs come as previews",()=>{
     vi.stubGlobal("fetch",fetch);
     const blob=await preparedXesBlob(run,run.outputs[1]);
     expect(await blob.text()).toBe("<log/>");expect(blob.type).toBe("application/xml");
-    expect(fetch.mock.calls[0][0]).toBe("/api/log-util?variant=split_train_test&source_id=7&include_source=true&output=testing");
+    expect(fetch.mock.calls[0][0]).toBe("/api/log-util?variant=split_train_test&source_id=7&include_source=true&output=testing&gzip=true");
     expect(fetch.mock.calls[0][1].method).toBe("POST");
     // The server's refusal reads in its own words.
     vi.stubGlobal("fetch",vi.fn(async()=>({ok:false,status:400,text:async()=>'{"error":"the source log changed during preparation; run again"}'})));
@@ -69,6 +69,6 @@ describe("big relabelled logs come as previews",()=>{
     const run=await requestTransformation("labels","7",{label_splitting_variant:"contextual"}) as TransformationRun;
     const blob=await transformedXesBlob(run);
     expect(await blob.text()).toBe("<log/>");expect(blob.type).toBe("application/xml");
-    expect(fetch.mock.calls[1][0]).toBe(`${run.request_url}&output=log`);
+    expect(fetch.mock.calls[1][0]).toBe(`${run.request_url}&output=log&gzip=true`);
   });
 });

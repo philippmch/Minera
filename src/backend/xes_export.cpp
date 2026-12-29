@@ -1204,12 +1204,13 @@ void write_xes_as_asked(std::ostream& out, const EventLog& log, const XesExportO
 }
 }  // namespace
 
-std::string detail::serialize_xes_gzip(const EventLog& log, const XesExportOptions& options, int level) {
+std::string detail::serialize_xes_gzip(const EventLog& log, const XesExportOptions& options, int level,
+                                       const std::function<Trace(std::size_t)>& made) {
   GzipParallelBuffer buffer(level);
   std::ostream out(&buffer);
   // An error of the buffer is thrown as it is, not kept as a state of `out`.
   out.exceptions(std::ios::badbit);
-  write_xes_as_asked(out, log, options);
+  write_xes_as_asked(out, log, options, made);
   return buffer.finish();
 }
 

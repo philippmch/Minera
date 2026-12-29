@@ -79,6 +79,6 @@ describe("logs made from a table (round PO)", () => {
     const asked = serve(() => ({ body: "<log></log>", type: "application/xml" }));
     expect(await (await preparedXesBlob(run, output)).text()).toBe("<log/>");
     expect(await (await preparedXesBlob(run, { ...output, xes: null, xes_deferred: true })).text()).toBe("<log></log>");
-    expect(asked).toEqual([`${run.request_url}&output=training`]);
+    expect(asked).toEqual([`${run.request_url}&output=training&gzip=true`]);
   });
 });

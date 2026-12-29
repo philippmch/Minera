@@ -59,6 +59,7 @@ std::shared_ptr<MinedSession> as_mined(const MinedSession& session) {
   kept->csv_frame = std::make_shared<CsvFrameCache>();
   kept->query_database = std::make_shared<MinedSession::QueryDatabaseCache>();
   kept->waiting_work = std::make_shared<MinedSession::WaitingWorkCache>();
+  kept->batch_outline = std::make_shared<MinedSession::BatchOutlineCache>();
   kept->profile_features = new_profile_features();
   if (kept->inductive_log_lazy) kept->inductive_log_lazy = std::make_shared<LazyPreparedLog>(kept->inductive_log_lazy->again());
   kept->earlier_logs.clear();

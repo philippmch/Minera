@@ -32,7 +32,7 @@ describe("prepared logs open by the name the backend keeps them under", () => {
   it("keeps nothing for a download", async () => {
     const asked = backend();
     expect(keptUpload(await preparedXesBlob(prepared, output))).toBeUndefined();
-    expect(asked()).toEqual([`${prepared.request_url}&output=training`]);
+    expect(asked()).toEqual([`${prepared.request_url}&output=training&gzip=true`]);
   });
 });
 

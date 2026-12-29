@@ -1,6 +1,7 @@
 import { keptXesFile, rememberKeptUpload } from "./kept-uploads";
 import { clusteringQuery,profileClusteringQuery } from "./api";
 import { backendFetch } from "./backend-fetch";
+import { ZIPPED_ABOVE } from "./download";
 import { isClusteringResult,isProfileClusteringResult,type ClusteringNode,type ClusteringResult,type ProfileClusteringResult,type ClusteringOptions,type ProfileClusteringOptions } from "./types";
 
 export type ClusteringMethod="hierarchical"|"profiles";
@@ -52,7 +53,7 @@ export async function requestClusterAnalysis(method:ClusteringMethod,sourceId:st
   // The report has every case as a record; it is written when somebody downloads it.
   return packed?{...analysis,get report_json(){return report(JSON.stringify(analysis));}}:{...analysis,report_json:report(raw)};
 }
-async function clusterExportResponse(analysis:ClusterAnalysis,selection:string,format:"xes"|"json",keep:boolean,signal?:AbortSignal):Promise<Response> {const params=new URLSearchParams({analysis_id:analysis.analysis_id,source_id:analysis.source_id,selection,format,...(keep?{keep:"true",rows:"true"}:{})});const response=await backendFetch(`/api/clustering/export?${params}`,{method:"POST",...(signal?{signal}:{})});if(!response.ok){const value=await response.json().catch(()=>null);throw new Error(value?.error||`Clustering export returned ${response.status}.`);}return response;}
+async function clusterExportResponse(analysis:ClusterAnalysis,selection:string,format:"xes"|"json",keep:boolean,signal?:AbortSignal):Promise<Response> {const params=new URLSearchParams({analysis_id:analysis.analysis_id,source_id:analysis.source_id,selection,format,...(keep?{keep:"true",rows:"true"}:format==="xes"&&selectedClusterCases(analysis,selection).reduce((sum,at)=>sum+(analysis.cases[at]?.event_count??0),0)>ZIPPED_ABOVE?{gzip:"true"}:{})});const response=await backendFetch(`/api/clustering/export?${params}`,{method:"POST",...(signal?{signal}:{})});if(!response.ok){const value=await response.json().catch(()=>null);throw new Error(value?.error||`Clustering export returned ${response.status}.`);}return response;}
 export async function requestClusterExport(analysis:ClusterAnalysis,selection:string,format:"xes"|"json",signal?:AbortSignal):Promise<Blob> {return (await clusterExportResponse(analysis,selection,format,false,signal)).blob();}
 /** The selected cases as a log to open next: the backend keeps the file it wrote, so the open names it instead of sending it back (round MN). A table's cases come as its rows (round OD). */
 export async function requestClusterLog(analysis:ClusterAnalysis,selection:string,name:string,signal?:AbortSignal):Promise<File> {const response=await clusterExportResponse(analysis,selection,"xes",true,signal);const blob=await response.blob();rememberKeptUpload(blob,response.headers.get("X-Minera-Kept-Upload"));return keptXesFile(blob,name);}

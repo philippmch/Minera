@@ -64,3 +64,8 @@ export function fileSafe(text: string): string {
   // Round LM-C54: "Category: VPN" names the file "Category VPN".
   return text.replace(/\s*:\s*/g, " ").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").slice(0, 40).trim();
 }
+
+/** Round PQ: the XES of a log with more events than this is downloaded compressed: 6.8 million events are 2.3 GB of text, and 116 MB so. */
+export const ZIPPED_ABOVE = 100_000;
+/** The name a log is saved under: ".xes", or ".xes.gz" where it came compressed. */
+export const madeLogFile = (name: string, blob: Blob) => blob.type === "application/gzip" ? `${name}.xes.gz` : `${name}.xes`;

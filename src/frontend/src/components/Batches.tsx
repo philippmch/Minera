@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { batchesOf, findBatches, NO_PEOPLE } from "../batches-on-demand";
+import { findBatches, foundBatchesOf, NO_PEOPLE } from "../batches-on-demand";
 import { farDates } from "../far-dates";
 import { loadedTraces, useTraces } from "../mine-traces";
+import { BATCH_EVENTS_SHOWN, BATCH_GROUPS_SHOWN, BATCHES_SHOWN, batchSpan, toDate } from "./batch-words";
 import { CaseLink } from "./CaseLink";
+import { FoundBatchesView } from "./FoundBatches";
 import { useRowsShown } from "./useRowsShown";
 import { type BatchDiscoveryExport, type BatchGroup, type BatchInstance, type MineraExport, numberFormat } from "../types";
-import { clockText, clockZone, dataClock, UTC_CLOCK, type LogClock } from "../log-clock";
+import { dataClock, type LogClock } from "../log-clock";
+
+export { BATCH_GROUPS_SHOWN, BATCHES_SHOWN, batchSpan } from "./batch-words";
 
 const LABELS: Record<BatchInstance["type"], string> = {
   simultaneous: "Simultaneous",
@@ -37,32 +41,6 @@ export function batchKind(batch: BatchInstance): { label: string; hint: string }
   return { label: LABELS[batch.type] ?? batch.type, hint: TYPE_HINTS[batch.type] ?? "" };
 }
 
-function toDate(value: number): Date | null {
-  if (!Number.isFinite(value)) return null;
-  const date = new Date(Math.abs(value) < 1e12 ? value * 1000 : value);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-/** An instant on the log's clock: "2011-04-21 12:49:47" (round LM-C3: it was always UTC). */
-function instant(value: number, clock: LogClock): string {
-  const date = toDate(value);
-  return date ? clockText(clock, date.getTime()) : Number.isFinite(value) ? String(value) : "unknown time";
-}
-
-/**
- * A span, with the date written once when both ends fall on the same day
- * (round LM-C2), in the log's own time with its offset (" UTC" for UTC logs).
- */
-export function batchSpan(start: number, complete: number, clock: LogClock = UTC_CLOCK): string {
-  const from = instant(start, clock), to = instant(complete, clock);
-  const end = toDate(complete), zone = end ? clockZone(clock, end.getTime()) : clock.utc && !clock.unnamed ? " UTC" : "";
-  const startDate = toDate(start), startZone = startDate ? clockZone(clock, startDate.getTime()) : zone;
-  if (from === to) return `${from}${zone}`;
-  if (startZone !== zone) return `${from}${startZone} – ${to}${zone}`;
-  if (from.length === 19 && to.length === 19 && from.slice(0, 10) === to.slice(0, 10)) return `${from} – ${to.slice(11)}${zone}`;
-  return `${from} – ${to}${zone}`;
-}
-
 const groupEvents = (group: BatchGroup) => Number.isFinite(group.event_count) ? group.event_count : (group.batches ?? []).reduce((sum, batch) => sum + (batch.events ?? []).length, 0);
 const activityName = (group: BatchGroup, data: MineraExport) => group.activity_label ??
   (group.activity === null ? "(custom activity)" : data.activities[group.activity]?.name ?? `Activity ${group.activity}`);
@@ -83,10 +61,8 @@ export function nearBatches(analysis: BatchDiscoveryExport, within: readonly [nu
   return { analysis: left ? { ...analysis, groups } : analysis, left };
 }
 
-/** Batches listed per pair before "Show all". */
-export const BATCHES_SHOWN = 20;
-/** Events listed of a batch before "Show all"; and those of a pair up to which each batch's are drawn before it is opened. */
-const BATCH_EVENTS_SHOWN = 50, DRAWN_AT_ONCE = 1_000;
+/** The events of a pair up to which each batch's are drawn before it is opened. */
+const DRAWN_AT_ONCE = 1_000;
 
 /** The events of a batch, where many on opening it: thousands of batches hold every event of a busy log. */
 function BatchEvents({ events, clock }: { events: NonNullable<BatchGroup["batches"]>[number]["events"]; clock: LogClock }) {
@@ -145,9 +121,6 @@ function Group({ group, data, clock }: { group: BatchGroup; data: MineraExport; 
   );
 }
 
-/** Categories shown before "Show all". */
-export const BATCH_GROUPS_SHOWN = 10;
-
 /**
  * The categories with the most batched events first, ten at a time, under a
  * line that says how much work runs in batches (round LM-C2: every category
@@ -183,59 +156,62 @@ function BatchGroups({ analysis, data, clock }: { analysis: BatchDiscoveryExport
 export function Batches({ data, sourceId, wanted, onFind, busy }: { data: MineraExport; sourceId?: string; wanted?: boolean; onFind?: () => void; busy?: boolean }) {
   const [run, setRun] = useState<{ data: MineraExport; error?: string } | null>(null);
   const request = useRef<AbortController | null>(null);
-  const found = batchesOf(data), looking = run?.data === data && !run.error && !found;
-  const error = run?.data === data ? run.error : undefined;
+  const mined = data.batch_discovery, found = mined ? undefined : foundBatchesOf(data);
+  const looking = run?.data === data && !run.error, error = run?.data === data ? run.error : undefined;
   // Round ON: a log whose events name nobody is told so at once (600,000 cases: after 4 s and 63 MB of "batches" of nobody).
-  const nobody = !found && data.resources?.resources.length === 0;
-  const find = () => {
+  const nobody = !mined && !found && data.resources?.resources.length === 0;
+  // Not loaded for this (the Timeline's other charts have them); without the cases every batch is listed.
+  const traces = loadedTraces(useTraces(data, false)), asked = mined !== undefined || found !== undefined || looking;
+  const far = useMemo(() => asked && traces.length ? farDates(traces) : null, [asked, traces]);
+  const find = (within?: readonly [number, number]) => {
     if (!sourceId) return;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setRun({ data });
-    findBatches(data, sourceId, controller.signal).then(
+    findBatches(data, sourceId, controller.signal, within).then(
       () => { if (request.current === controller) setRun(null); },
       (cause: unknown) => { if (request.current === controller) setRun({ data, error: cause instanceof Error ? cause.message : String(cause) }); },
     );
   };
   useEffect(() => {
-    if (wanted && !found && !busy && !nobody) find();
+    if (wanted && !mined && !found && !busy && !nobody) find();
     return () => { request.current?.abort(); request.current = null; };
     // Once per view of the log.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, busy]);
-  // Not loaded for this (the Timeline's other charts have them); without the cases every batch is listed.
-  const traces = loadedTraces(useTraces(data, false));
-  const kept = useMemo(() => { const far = found && traces.length ? farDates(traces) : null; return found && far ? nearBatches(found, far.within) : null; }, [found, traces]);
-  const all = kept?.analysis ?? found, left = kept?.left ?? 0;
-  // Round MJ: events that name no person are not one person's work (BPIC 2012 without its resources: 17,095 "batches").
-  // A batch analysis set up in Filters & miner settings still lists them.
-  const unnamed = data.batch_discovery || !all ? 0 : all.groups.filter((group) => !group.resource?.trim()).reduce((sum, group) => sum + group.batch_count, 0);
-  const analysis = all && unnamed ? { ...all, groups: all.groups.filter((group) => group.resource?.trim()) } : all;
+  // Round PQ: batches at a filler date (9999-12-31) are left out by the backend, once such dates are known.
+  // The end is a millisecond later, as the page's times have no more digits.
+  const from = far ? far.within[0] / 1000 : 0, to = far ? (far.within[1] + 1) / 1000 : 0;
+  const again = !!far && !!found && !found.within && !looking && !error && (found.first < from || found.last > to);
+  useEffect(() => {
+    if (again && !busy) find([from, to]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [again, busy]);
+  const near = useMemo(() => mined && far ? nearBatches(mined, far.within) : null, [mined, far]);
+  const analysis = near?.analysis ?? mined, left = near?.left ?? found?.outside ?? 0;
+  const pairs = analysis?.groups.length ?? found?.pairs.length ?? 0;
   // The log's own clock, from its times' offsets (round LM-C3).
   const clock = useMemo(() => dataClock(data), [data]);
   return (
     <section className="panel reveal batches-panel">
       <div className="panel-head">
         <h2>Batches</h2>
-        {analysis && analysis.groups.length > 0 && <span className="panel-meta">{analysis.groups.length} step-and-person pair{analysis.groups.length === 1 ? "" : "s"}</span>}
+        {pairs > 0 && <span className="panel-meta">{numberFormat.format(pairs)} step-and-person pair{pairs === 1 ? "" : "s"}</span>}
       </div>
       {left > 0 && <p className="work-readout far-dates-line">{numberFormat.format(left)} batch{left === 1 ? " is" : "es are"} left out: {left === 1 ? "it is" : "they are"} dated far from all the other events, a date that usually stands for “no date yet”.</p>}
-      {unnamed > 0 && analysis && analysis.groups.length > 0 && <p className="work-readout">{numberFormat.format(unnamed)} more {unnamed === 1 ? "is" : "are"} left out: the events do not say who did them.</p>}
-      {!analysis ? (
-        sourceId && nobody ? <p className="empty-note">{NO_PEOPLE}</p> : sourceId ? (
-          <div className="batches-find">
-            <p className="empty-note">Batches are steps one person does for several cases in one go (several invoices sent at once, say). Looking for them takes a few seconds on a large log, so it runs on request.</p>
-            <button className="btn-ghost" onClick={() => { onFind?.(); find(); }} disabled={busy || looking}>{looking ? "Looking for batches…" : "Find batches"}</button>
-            {error && <div className="error-banner" role="alert">{error}</div>}
-          </div>
-        ) : (
-          <p className="empty-note">No batch analysis was returned. Enable batch discovery in Filters &amp; miner settings.</p>
-        )
-      ) : analysis.groups.length === 0 ? (
-        <p className="empty-note">{unnamed > 0 ? NO_PEOPLE : "No batches found in this analysis."}</p>
+      {analysis ? (
+        analysis.groups.length === 0 ? <p className="empty-note">No batches found in this analysis.</p> : <BatchGroups analysis={analysis} data={data} clock={clock} />
+      ) : found ? (
+        <FoundBatchesView key={found.within ? "near" : "all"} found={found} clock={clock} />
+      ) : sourceId && nobody ? <p className="empty-note">{NO_PEOPLE}</p> : sourceId ? (
+        <div className="batches-find">
+          <p className="empty-note">Batches are steps one person does for several cases in one go (several invoices sent at once, say).</p>
+          <button className="btn-ghost" onClick={() => { onFind?.(); find(); }} disabled={busy || looking}>{looking ? "Looking for batches…" : "Find batches"}</button>
+          {error && <div className="error-banner" role="alert">{error}</div>}
+        </div>
       ) : (
-        <BatchGroups analysis={analysis} data={data} clock={clock} />
+        <p className="empty-note">No batch analysis was returned. Enable batch discovery in Filters &amp; miner settings.</p>
       )}
     </section>
   );

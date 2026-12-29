@@ -284,6 +284,7 @@
 #include "../xes_stream_cases.hpp"
 #include "minera/performance_spectrum.hpp"
 #include "minera/batches.hpp"
+#include "minera/batch_outline.hpp"
 #include "../csv_frame_batches.hpp"
 #include "../xes_frame_batches.hpp"
 #include "minera/petri_net.hpp"
@@ -1966,6 +1967,12 @@ struct MinedSession {
     std::shared_ptr<const minera::WaitingWork> work;
   };
   std::shared_ptr<WaitingWorkCache> waiting_work = std::make_shared<WaitingWorkCache>();
+  // Round PQ: the log's batches, for the next ones of them the page lists.
+  struct BatchOutlineCache {
+    std::mutex mutex;
+    std::shared_ptr<const minera::BatchOutline> outline;
+  };
+  std::shared_ptr<BatchOutlineCache> batch_outline = std::make_shared<BatchOutlineCache>();
   // Round MM: the Clustering view's feature table, kept for the next number
   // of groups. Shared by copies of the session, which keep its log.
   std::shared_ptr<minera::ProfileFeatureCache> profile_features = new_profile_features();
@@ -6222,6 +6229,7 @@ bool msd_key_is_text_copy(const httplib::Request& request) {
 #include "traces_route.hpp"
 #include "step_times_route.hpp"
 #include "waiting_work_route.hpp"
+#include "batch_outline_route.hpp"
 #include "filter_count_route.hpp"
 #include "own_columns_route.hpp"
 
@@ -12794,6 +12802,22 @@ bool respond_output_rows(httplib::Response& response, const MinedSession& sessio
   return respond_kept_rows(response, session, selected);
 }
 
+// A log a tool made, as its XES. `gzip=true` (the app's download of a big one,
+// round PQ) compresses it as it is written: 6.8 million events are 4 GB of
+// text, which neither the server nor the browser needs to hold.
+void respond_made_xes(const httplib::Request& request, httplib::Response& response, const minera::EventLog& log,
+                      const minera::XesExportOptions& options,
+                      const std::function<minera::Trace(std::size_t)>& made = {}) {
+  if (ocel_query_bool(request, "gzip", false)) {
+    if (ocel_query_bool(request, "keep", false)) throw std::invalid_argument("gzip and keep cannot be asked for together");
+    response.set_content(minera::detail::serialize_xes_gzip(log, options, 6, made), "application/gzip");
+    return;
+  }
+  auto xes = minera::serialize_xes(log, options, made);
+  if (ocel_query_bool(request, "keep", false)) respond_kept_xes(response, std::move(xes));
+  else response.set_content(std::move(xes), "application/xml");
+}
+
 // `output=<id>`: that output's XES as the whole response; with `keep=true` it
 // is also kept for the /api/mine that opens it (KeptUpload), and with
 // `table=true` as rows of the open table where it can be. False when the
@@ -12807,9 +12831,7 @@ bool respond_output_xes(const httplib::Request& request, httplib::Response& resp
     if (output.whole && !output.whole->refused.empty()) throw std::invalid_argument(output.whole->refused);
     if (ocel_query_bool(request, "keep", false) && ocel_query_bool(request, "table", false) &&
         respond_output_rows(response, source, *output.log)) return true;
-    auto xes = minera::serialize_xes(*output.log, made_log_options(source));
-    if (ocel_query_bool(request, "keep", false)) respond_kept_xes(response, std::move(xes));
-    else response.set_content(std::move(xes), "application/xml");
+    respond_made_xes(request, response, *output.log, made_log_options(source));
     return true;
   }
   throw std::invalid_argument("this result has no output log named " + id);
@@ -12902,7 +12924,7 @@ void handle_log_conversion(const httplib::Request& request,
         "log_conversion_return_variants",
         "log_conversion_max_variants_to_return",
         "log_conversion_max_graph_nodes",
-        "log_conversion_max_graph_edges", "source_id", "include_source", "output", "keep", "table", "table_rows"};
+        "log_conversion_max_graph_edges", "source_id", "include_source", "output", "keep", "table", "table_rows", "gzip"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -13284,7 +13306,7 @@ std::shared_ptr<const MinedSession> query_session(const httplib::Request& reques
   return session;
 }
 void validate_query_fields(const httplib::Request& request){
-  static const std::set<std::string> allowed={"engine","limit","source_id","mode","format","preserve_nulls","keep","rows","large"};
+  static const std::set<std::string> allowed={"engine","limit","source_id","mode","format","preserve_nulls","keep","rows","large","gzip"};
   for(const auto& [key,value]:request.params){(void)value;if(!allowed.contains(key))throw std::invalid_argument("unknown query parameter: "+key);}
   if(request.body.empty()||request.body.size()>1024u*1024u)throw std::invalid_argument("SQL must be nonempty and within 1 MiB");
 }
@@ -13391,9 +13413,8 @@ void handle_log_query_export(const httplib::Request& request,httplib::Response& 
     const auto filtered=select_active_source_rows(*session,indices,mode=="cases");
     response.set_header("X-Minera-Event-Count",std::to_string(filtered.event_count()));response.set_header("X-Minera-Case-Count",std::to_string(filtered.trace_count()));
     minera::XesExportOptions options;options.preserve_nulls=ocel_query_bool(request,"preserve_nulls",false);options.standard_keys=standard_keys_for_session(*session);options.utc_timestamps=options.standard_keys;/* pandas-normalized UTC clock (W1-2) */
-    auto xes=minera::serialize_xes(filtered,options);
     // Round NX: kept for the app to open next, as a group's cases are (round MN).
-    if(ocel_query_bool(request,"keep",false))respond_kept_xes(response,std::move(xes));else response.set_content(std::move(xes),"application/xml");
+    respond_made_xes(request,response,filtered,options);
   }else throw std::invalid_argument("filter export format must be xes or json");
  }catch(const std::exception& error){response.status=400;response.set_content(error_json(error.what()),"application/json");}
 }
@@ -13543,7 +13564,7 @@ std::size_t clustering_index(std::string_view text) {
 void handle_clustering_export(const httplib::Request& request,
                               httplib::Response& response) {
   try {
-    static const std::set<std::string> allowed = {"source_id", "analysis_id", "selection", "format", "preserve_nulls", "keep", "rows"};
+    static const std::set<std::string> allowed = {"source_id", "analysis_id", "selection", "format", "preserve_nulls", "keep", "rows", "gzip"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key)) throw std::invalid_argument("unknown clustering export parameter: " + key);
@@ -13616,11 +13637,7 @@ void handle_clustering_export(const httplib::Request& request,
       // A download read by pm4py and reopened with default selectors.
       options.standard_keys = standard_keys_for_session(*source);
       options.utc_timestamps = options.standard_keys;  // pandas-normalized UTC clock
-      if (ocel_query_bool(request, "keep", false)) {
-        respond_kept_xes(response, minera::serialize_xes(selected, options));
-      } else {
-        response.set_content(minera::serialize_xes(selected, options), "application/xml");
-      }
+      respond_made_xes(request, response, selected, options);
     } else if (format == "json") {
       std::vector<std::size_t> event_indices;
       std::size_t ordinal = 0;
@@ -17148,7 +17165,7 @@ void handle_log_util(const httplib::Request& request,
         "variant", "train_percentage", "seed", "split_input", "prefix_length",
         "activity", "activity_key", "timestamp_key", "activities",
         "feature_min_different_values", "feature_max_different_values",
-        "feature_consider_all_attributes", "feature_mandatory_attributes", "source_id", "include_source", "output", "keep", "table"};
+        "feature_consider_all_attributes", "feature_mandatory_attributes", "source_id", "include_source", "output", "keep", "table", "gzip"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -17449,7 +17466,7 @@ void handle_label_splitting(const httplib::Request& request,
         "label_splitting_variant", "label_splitting_activity_key",
         "label_splitting_target_key", "label_splitting_prefix_length",
         "label_splitting_suffix_length", "label_splitting_min_edge_weight",
-        "label_splitting_activities_suffix", "label_splitting_target_activities", "source_id", "include_source", "output", "keep", "rows", "table"};
+        "label_splitting_activities_suffix", "label_splitting_target_activities", "source_id", "include_source", "output", "keep", "rows", "table", "gzip"};
     for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown label_splitting parameter: " + key); }
     const auto lookup = [&](std::string_view name) { const auto key = std::string(name); return request.has_param(key) ? request.get_param_value(key) : std::string{}; };
     const auto present = [&](std::string_view name) { return request.has_param(std::string(name)); };
@@ -17469,9 +17486,7 @@ void handle_label_splitting(const httplib::Request& request,
         if (respond_kept_rows(response, *session, all, [&](std::size_t t, std::size_t e) { return split.label(t, e); })) return;
       }
       // Each case is made as it is written (round PO).
-      auto xes = minera::serialize_xes(log, made_log_options(*session), [&](std::size_t t) { return split.relabelled(t); });
-      if (ocel_query_bool(request, "keep", false)) respond_kept_xes(response, std::move(xes));
-      else response.set_content(std::move(xes), "application/xml");
+      respond_made_xes(request, response, log, made_log_options(*session), [&](std::size_t t) { return split.relabelled(t); });
       return;
     }
     // A big relabelled log goes as its preview (round LV).
@@ -23009,6 +23024,7 @@ int main(int argc, char** argv) {
   api_get(server, "/api/traces", handle_traces);
   api_get(server, "/api/step-times", handle_step_times);
   api_get(server, "/api/waiting-work", handle_waiting_work);
+  api_get(server, "/api/batch-outline", handle_batch_outline);
   api_post(server, "/api/filter-count", handle_filter_count);
   api_post(server, "/api/own-columns", handle_own_columns);
   api_post(server, "/api/ocel/discover", ocel_log_route(handle_ocel_discovery));
