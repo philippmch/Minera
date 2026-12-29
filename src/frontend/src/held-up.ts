@@ -11,6 +11,7 @@ import type { ComparisonText } from "./compare";
 import type { LogChanges } from "./log-changes";
 import type { OutcomeStandOut } from "./outcomes";
 import type { LogCases } from "./over-time";
+import type { PartChange } from "./part-changes";
 import type { ShareChange } from "./share-changes";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
@@ -154,5 +155,8 @@ export const withoutHeldOutcomes = (outcomes: readonly OutcomeStandOut[], found:
 export function withoutHeldUp<C extends LogChanges | null>(changes: C, found: readonly HeldUp[]): C {
   if (!changes || !found.length) return changes;
   const theirs = ({ deed, group, held, cases }: ShareChange) => held[1] * cases[0] < held[0] * cases[1] && found.some(({ step, value }) => deed.kind === "next" && deed.after === step || deed.kind === "through" && group?.name.words.includes(`“${value}”`));
-  return { ...changes, steps: changes.steps.filter((item) => !theirs(item)), ...(changes.onward ? { onward: changes.onward.filter((item) => !theirs(item)) } : {}) };
+  // Round LM-C297: nor are the cases quicker that have come no further: "cases with Site “B” take 36 days less" was said of those held up there.
+  const cutShort = ({ group, mean, origins }: PartChange) => mean[1] < mean[0] && found.some(({ step, label, value }) => group.name.words.includes(`${label} “${value}”`) && origins?.some(({ deed, more }) => more && deed.kind === "ends" && deed.step === step));
+  const stays = ({ deed, group, held, cases }: ShareChange) => deed.kind === "ends" && held[1] * cases[0] > held[0] * cases[1] && found.some(({ step, value }) => deed.step === step && (!group || group.name.words.includes(`“${value}”`)));
+  return { ...changes, parts: changes.parts.filter((item) => !cutShort(item)), ...(changes.ends ? { ends: changes.ends.filter((item) => !stays(item)) } : {}), steps: changes.steps.filter((item) => !theirs(item)), ...(changes.onward ? { onward: changes.onward.filter((item) => !theirs(item)) } : {}) };
 }

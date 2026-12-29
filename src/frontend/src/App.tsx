@@ -1,6 +1,9 @@
 import { holdsTableRows, keptUpload } from "./kept-uploads";
 import { onPageLogGone, showPageLog } from "./page-log";
 import { focusTitle, usePageFocus } from "./page-focus";
+import { usePageTitle } from "./page-title";
+import { useScrollBack } from "./scroll-back";
+import { usePrintPage } from "./print-page";
 import { readiedTable, readyTableAhead } from "./readied-table";
 import {amountsText, fileWithPlainAmounts, readAmounts} from "./csv-amounts";
 import {fileWithFilledDown, dittosText, filledDownColumns, filledDownText} from "./csv-filled-down";
@@ -50,7 +53,8 @@ import { csvNeedsColumnChoice, guessLifecycleColumn, resourceBeside } from "./cs
 import {dateOrderOf, dateOrderText, fileWithDatesTurned} from "./csv-date-order";
 import { withoutPreamble } from "./csv-preamble";
 import { closingOf, closingText, withoutClosing } from "./csv-closing";
-import { incompleteRowsText, untimedRowsText } from "./untimed-rows";
+import { incompleteRowsText } from "./untimed-rows";
+import { UntimedRowsNotice } from "./components/UntimedRowsNotice";
 import { SampleFrameChooser } from "./components/SampleFrameChooser";
 import { OwnColumnsChooser } from "./components/OwnColumnsChooser";
 import { isXesName, narrowedLogFile, narrowedLogOf, narrowedNotice, type NarrowedLog } from "./own-columns";
@@ -2159,6 +2163,7 @@ export default function App() {
       />
       {sidebarOpen && <div className="sidebar-veil" onClick={() => setSidebarOpen(false)} />}
       <div className="shell-main" data-view={kind}>
+        {datasetCard && <div className="print-head"><strong>{datasetCard.name}</strong>{datasetCard.detail ? ` · ${datasetCard.detail}` : ""}{filteredShown && <p>{filteredShown.short}: {filteredShown.words}</p>}</div>}
         <div className="mobile-bar">
           <button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open navigation">☰</button>
           <span className="brand-name">Minera</span>
@@ -2195,6 +2200,9 @@ export default function App() {
   }, [columnChoice, mining]);
   // Round LM-C256: whoever goes by the keyboard is left where the page says what came of the last press.
   const openName = data || ocelResult ? shownLogName(data?.dataset ?? ocelDataset ?? source?.file.name ?? "The log") : "";
+  useScrollBack();
+  usePrintPage();
+  usePageTitle({ log: datasetCard?.name ?? null, view: tool ? toolById(tool).title : data ? viewById(shownTab).title : null, busy: mining ? miningLabel : null });
   usePageFocus({ log: data ? historyLog || data.dataset : ocelResult ? `ocel\u0000${ocelDataset}` : null, view: tool ? `tool:${tool}` : data ? `view:${shownTab}` : ocelResult || source ? "view" : "",
     cases: data?.trace_count ?? 0, events: data?.event_count ?? 0, total: source?.totalCases ?? null, name: openName, busy: mining, asking: Boolean(data && columnChoice) });
   const ocelWorkspace = !data && ocelResult ? { title: "Object-centric workspace", active: tool === null, onSelect: closeTool } : undefined;
@@ -2675,8 +2683,8 @@ export default function App() {
       {source && !mining && shownTab === "log" && incompleteRowsText(source.incompleteRows) && (
         <div className="lifecycle-steps-notice" role="status"><p>{incompleteRowsText(source.incompleteRows, source.options?.caseColumn, source.options?.activityColumn)}</p></div>
       )}
-      {source && !mining && shownTab === "log" && untimedRowsText(source.untimedRows) && (
-        <div className="lifecycle-steps-notice" role="status"><p>{untimedRowsText(source.untimedRows)} The other events opened; correct those times in the file to include them.</p></div>
+      {source && !mining && shownTab === "log" && source.untimedRows && (
+        <UntimedRowsNotice untimed={source.untimedRows} file={source.file} delimiter={source.delimiter ?? ","} roles={source.options ?? {}} clock={source.clock} end={(source.nearSpan ?? source.span)?.[1]} onFilterCases={filterCases} />
       )}
       {source && !mining && !columnChoice && shownTab === "log" && source.picked && !source.sample && <LogColumnsLine file={source.file} before={source.columnsAs} options={source.options} onChange={(roles) => chooseColumnsAgain(roles)} filtered={filtersActive} onPause={(pause) => chooseColumnsAgain({}, {pause})} onRounds={(step) => { void splitAtRounds(step); }} data={data} steps={joinedFileChoice(source.picked)?.steps} stepBy={joinedFileChoice(source.picked)?.stepBy} stepResource={joinedFileChoice(source.picked)?.roles.resourceColumn} stepsApart={joinedFileChoice(source.picked)?.stepsApart} choice={joinedFileChoice(source.picked)}
         onChooseKept={!source.narrowed && !source.combined?.lookups?.added.length ? () => setOwnColumnsChoice({whole: source.file, delimiter: source.delimiter ?? ",", xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, options: sourceImportOptions(source.options ?? {})}) : undefined} />}

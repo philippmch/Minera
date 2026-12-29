@@ -1178,7 +1178,11 @@ export function kindBeside(names: readonly string[], rows: readonly string[][], 
     // Round LM-C219: what a service sends whenever something happens names it ("invoice.finalized", "invoice.payment_failed"); the status
     // within what it is about ("data.object.status") stays "open" through both. Unless the status says more: a dispute is closed "won" or "lost".
     const event = STATUS_NAME.test(folded(names[status] ?? "").replace(/^.*\./, "")) ? names.findIndex((name, index) => index !== status && index !== caseIndex && /^(?:(?:event|webhook)[ _.]?)?(?:type|name|topic|event)$/.test(folded(name).trim()) && namesEvents(rows, index)) : -1;
-    return event >= 0 && movesOf(rows, event, caseIndex) > movesOf(rows, status, caseIndex) && saysAll(rows, event, status) ? names[event] : undefined;
+    if (event >= 0) return movesOf(rows, event, caseIndex) > movesOf(rows, status, caseIndex) && saysAll(rows, event, status) ? names[event] : undefined;
+    // Round LM-C297: "Violations were cited" is the "ACTION" of 95 inspections in 100; which kind each was stands beside its date ("INSPECTION TYPE", "INSPECTION DATE").
+    if (!mostlyOne(rows, status)) return undefined;
+    const kinds = names.map((name) => /^(\S.*?)[ _-]?type$/.exec(folded(name).trim())?.[1]), kind = kinds.findIndex((own, index) => own !== undefined && index !== status && index !== caseIndex && names.some((name) => /^(?:date|time)[ _-]?(?:time)?$/.test(folded(name).trim().startsWith(own) ? folded(name).trim().slice(own.length).replace(/^[ _-]/, "") : "")));
+    return kind >= 0 && new Set(rows.map((row) => row[kind] ?? "")).size <= 40 && movesOf(rows, kind, caseIndex) > 2 * movesOf(rows, status, caseIndex) ? names[kind] : undefined;
   }
   // Round PA: "success", "failed" and "upstream_failed" are how a pipeline's tasks went, and "task_id" ("extract", "load") which they were.
   if (tellsRuns(rows, status)) {

@@ -6,7 +6,7 @@
 // something is refused is only on the cases that were, and is sent again.
 import { cameOfCases, kindColumns, MOST_VALUES, NO_VALUE } from "./case-columns";
 import type { FlatCases } from "./flat-cases";
-import { firstOf, leanLog, namedColumns } from "./lean-cases";
+import { cellAt, firstOf, leanLog, namedColumns } from "./lean-cases";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -39,10 +39,25 @@ export function* repeatsBySlices({ names, offsets, steps, columns, people }: Fla
       if (cases >= enough && cases > (found?.cases ?? 0) && others > 0 && cases * others >= TIMES_AS_OFTEN * (repeating - cases) * all[value]) found = { label: `${label} “${values[value]}”`, cases };
     }
   };
+  /**
+   * Round LM-C297: whether these cases had the value by then. A case has the last one of a column that changes from step to step: 99% of the bills
+   * with two committee reports were "with Chamber “Governor”", where those that pass both chambers end up.
+   */
+  const hadThen = function* (label: string, value: string, column: ArrayLike<number>, place: number): Slices<boolean> {
+    if (!traces || traces.length !== size) return true;
+    let had = 0, other = 0;
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (again[index] && column[index] === place) {
+      const own = cellAt(traces[index].events[firstOf(traces[index], asked)], label);
+      if (own === value) had++; else if (own) other++;
+    } });
+    return other <= had;
+  };
   for (const { label, values, of } of kindColumns(columns, people?.names ?? [])) {
     const all = new Float64Array(values.length), own = new Float64Array(values.length);
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (of[index] !== NO_VALUE && of[index] < values.length) { all[of[index]]++; own[of[index]] += again[index]; } });
+    const before = found as RepeatsOf | null;
     look(label, values, all, own, size);
+    if (found && found !== before) { const { label: words } = found as RepeatsOf, place = values.findIndex((value) => words === `${label} “${value}”`); if (!(yield* hadThen(label, values[place], of, place))) found = before; }
   }
   if (!traces || traces.length !== size) return found;
   // Round LM-C254: the instrument a sample is measured on is only in the rows of that step, and no column of the case.

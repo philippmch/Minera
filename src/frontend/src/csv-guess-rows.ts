@@ -6,7 +6,7 @@
 //
 // Round LM-C196: and a table sorted by case starts with a handful of cases where these are long (`longCases`).
 import { csvRecords, csvHeaderNames } from "./app-logic";
-import { caseNamed, looksLikeDate, partOfTimeNamed, personNamed, subjectNamed, surelyStep } from "./csv-column-guess";
+import { amountNamed, caseNamed, looksLikeDate, partOfTimeNamed, personNamed, subjectNamed, surelyStep } from "./csv-column-guess";
 import { looksLikeTimeOfDay } from "./csv-date-time";
 
 /** Rows looked at at first, and how much of the file is read where they are not enough. */
@@ -23,12 +23,15 @@ const ACCOUNT = /(^|[^a-z])(account|konto|kontonummer|iban|card|meter|compte|cue
 /** Columns named like a case, or what a case is about, whose values hardly come back in these rows. */
 export function lonelyCases(names: readonly string[], rows: readonly (readonly string[])[]): number[] {
   if (rows.length < FIRST_ROWS) return [];
-  return names.flatMap((name, at) => {
-    if (!caseNamed(name) && !subjectNamed(name) && !ACCOUNT.test(name) || personNamed(name)) return [];
-    const filled = values(rows, at).filter(Boolean);
-    return filled.length >= rows.length * 0.9 && new Set(filled).size > filled.length * ALONE ? [at] : [];
-  });
+  const hardlyBack = (at: number) => { const filled = values(rows, at).filter(Boolean); return filled.length >= rows.length * 0.9 && new Set(filled).size > filled.length * ALONE ? filled : null; };
+  const named = names.flatMap((name, at) => (caseNamed(name) || subjectNamed(name) || ACCOUNT.test(name)) && !personNamed(name) ? [at] : []);
+  // Round LM-C297: nothing called for a case, but numbers that all look alike and hardly come back: New York's inspections go by "CAMIS",
+  // in no order, and the five kinds of violation were the cases.
+  if (!named.length) return names.flatMap((name, at) => personNamed(name) || amountNamed(name) || partOfTimeNamed(name) || !(filled => filled && ofOneKind(filled))(hardlyBack(at)) ? [] : [at]);
+  return named.filter((at) => hardlyBack(at));
 }
+/** Whether these are codes of one form, six letters and digits or more, as only numbers given to something are. */
+const ofOneKind = (filled: readonly string[]) => new Set(filled.map((value) => value.length)).size <= 2 && filled.every((value) => /^(?=(?:.*\d){4})[A-Z\d-]{6,}$/i.test(value) && !looksLikeDate(value));
 
 /** The rows of the cases that come back, in the file's order: as many cases as fill ROWS rows; null where none of the columns does. */
 export function rowsOfCases(rows: readonly string[][], columns: readonly number[]): string[][] | null {

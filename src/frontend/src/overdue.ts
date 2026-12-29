@@ -10,6 +10,7 @@ import type { SpanMeasure } from "./attribute-breakdown";
 import type { ComparisonText } from "./compare";
 import type { OnPlan } from "./on-plan";
 import { targetsOfLogSlices, type LogCases } from "./over-time";
+import { overdueTaskSlices, overdueTasksWords, type OverdueTasks } from "./overdue-tasks";
 import { inChunks, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import { mostOftenSlices, oftenWords, type LateWhy } from "./target-late";
@@ -24,6 +25,8 @@ export interface Overdue {
   typical: number;
   /** The value whose cases are overdue most often, of all whose day has come. */
   often: LateWhy["often"];
+  /** Round LM-C297: steps with a planned time of their own that nobody has done yet, in these cases. */
+  own?: OverdueTasks;
 }
 
 /** Cases that have the date and are over for it to be told, the part of all they must be, and of them that must keep it: a date hardly any case keeps is no deadline of theirs. */
@@ -50,8 +53,8 @@ export function* ownDateSlices(cases: LogCases, settings: readonly TargetSetting
 }
 
 /** The cases whose day has passed without what is due, for the targets by a date (`results`) and the steps held against a planned one (`plans`). */
-export function* overdueSlices({ table, running, end }: LogCases, results: readonly TargetResult[], plans: readonly OnPlan[]): Slices<Overdue[]> {
-  const found: Overdue[] = [], size = table.ids.length;
+export function* overdueSlices(cases: LogCases, results: readonly TargetResult[], plans: readonly OnPlan[]): Slices<Overdue[]> {
+  const { table, running, end } = cases, found: Overdue[] = [], size = table.ids.length;
   const add = function* (label: string, step: string | null, state: (index: number) => number, at: Float64Array): Slices<void> {
     const met = Int8Array.from(running, (_, index) => state(index)), late: number[] = [];
     let due = 0;
@@ -74,12 +77,13 @@ export function* overdueSlices({ table, running, end }: LogCases, results: reado
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let event = table.offsets[index]; event < table.offsets[index + 1]; event++) if (table.steps[event] === step) { came[index] = 1; break; } });
     yield* add(label, table.names[step], (index) => !(at[index] + 1000 * leeway < end) ? OPEN : came[index] ? MET : running[index] ? MISSED : OPEN, at);
   }
+  for (const own of yield* overdueTaskSlices(cases)) found.push({ label: own.label, step: null, ids: own.ids, typical: own.typical, often: own.often, own });
   return found;
 }
 
 /** "41 cases are overdue as the log ends: “Loan end” has passed without “Returned”, typically 12 days ago. 18 of them are cases with Borrower “Tate”." */
-export function overdueSentence({ label, step, ids, typical, often }: Overdue): ComparisonText[] {
-  return [{ b: `${ids.length.toLocaleString("en-US")} cases` }, " are ", { b: "overdue" }, ` as the log ends: “${label}” has passed ${step === null ? "and they are not over" : `without “${step}”`}, typically ${longDuration(typical)} ago.`,
-    ...(often ? [` ${often.late === ids.length ? "All" : often.late.toLocaleString("en-US")} of them ${often.late === 1 ? "is a case" : "are cases"} with `, { b: oftenWords(often) }, "."] : [])];
+export function overdueSentence({ label, step, ids, typical, often, own }: Overdue): ComparisonText[] {
+  return [...own ? overdueTasksWords(own, longDuration) : [{ b: `${ids.length.toLocaleString("en-US")} cases` }, " are ", { b: "overdue" }, ` as the log ends: “${label}” has passed ${step === null ? "and they are not over" : `without “${step}”`}, typically ${longDuration(typical)} ago.`],
+    ...(often ? [` ${often.late === ids.length ? "All" : often.late.toLocaleString("en-US")} of ${own ? "these cases" : "them"} ${often.late === 1 ? "is a case" : "are cases"} with `, { b: oftenWords(often) }, "."] : [])];
 }
-export const overdueCases = ({ label, step }: Overdue): string => `cases whose “${label}” has passed ${step === null ? "and that are not over" : `without “${step}”`}`;
+export const overdueCases = ({ label, step, own }: Overdue): string => own ? `cases with a step that is not done though its “${label}” has passed` : `cases whose “${label}” has passed ${step === null ? "and that are not over" : `without “${step}”`}`;

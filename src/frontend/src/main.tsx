@@ -11,6 +11,7 @@ import { useWorkbookHelper } from "./workbook-work";
 import { showPageLog } from "./page-log";
 import "./styles.css";
 import "./shell.css";
+import "./print.css";
 
 installScrollableFocus();
 showPageLog(null);

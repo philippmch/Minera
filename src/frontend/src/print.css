@@ -1,0 +1,40 @@
+/* Round LM-C297: any view printed with the browser's own Print (Ctrl+P). It printed every button of every row, a map cut in two behind an
+   empty box, charts without their bars, and neither the log's name nor what it was filtered by. What is there to press is left out,
+   what is there to read stays (print-page.ts has the line at the top and shows maps whole). */
+.print-head { display: none; }
+
+@media print {
+  @page { margin: 13mm; }
+  @page wide { size: landscape; margin: 13mm; }
+  *, *::before, *::after { print-color-adjust: exact; -webkit-print-color-adjust: exact; box-shadow: none !important; }
+  html, body { background: #fff !important; }
+  .shell { display: block; }
+  .shell-main, .layout, .layout-log, .layout-resources { display: block; margin: 0; padding: 0; max-width: none; }
+  .shell-main .reveal { animation: none; opacity: 1; transform: none; }
+
+  .print-head { display: block; margin: 0 0 12px; padding: 0 0 8px; border-bottom: 1px solid var(--line); font-size: 12px; }
+  .print-head strong { font-size: 14px; }
+  .print-head p { margin: 2px 0 0; color: var(--ink-70); }
+
+  .skip-link, .sidebar, .mobile-bar, .dropveil, .page-actions, .page-eyebrow, .page-summary, .filters, .page-sections,
+  .shell-main :is(.btn-ghost, .btn-open, .button, .filters-toggle, .lifecycle-steps-action, .case-toggle, .in-short-keep, .target-add, .attribute-breakdown-over-time, .cross-swap):not(.social-network-name, .resource-sort, .active),
+  .in-short li a, .in-short-more, .shell-main input, .view-settings, .report-controls, .folding-note-toggle, .map-hint, .model-graph-note, .log-columns-line, .log-downloads, .step-span-timing,
+  .shell-main .mode-btn:not(.active), .shell-main .map-turn,
+  .shell-main details.advanced:not([open]), .shell-main fieldset { display: none !important; }
+  /* What is chosen in a list says what the figures are of; the list itself is not there to open. */
+  .shell-main select { appearance: none; border: 0; padding: 0; background: none; color: inherit; }
+  .shell-main button { border-color: transparent; background: none; color: inherit; padding-inline: 0; }
+
+  .shell-main .panel { margin-top: 14px; }
+  .shell-main :is(h1, h2, h3, h4, .panel-head) { break-after: avoid; }
+  .shell-main :is(tr, li, .kpis, .kpi, .map-wrap, .timing-buckets, .timing-figures, figure, .variant-select, .week-times, .dotted-wrap, .spectrum-wrap) { break-inside: avoid; }
+  .shell-main thead { display: table-header-group; }
+  .shell-main :is(.query-table-wrap, .activity-table-scroll, .efg-scroll, .variants-panel, .variants-side) { overflow: visible !important; max-height: none !important; mask: none !important; animation: none !important; }
+  .shell-main .kpis { display: grid; grid-template-columns: repeat(6, 1fr); padding: 6px 0; gap: 8px; }
+  .shell-main .kpi { padding: 0; border: 0; }
+  .shell-main .kpi-value { font-size: 18px; }
+  .map-wrap { height: 165mm; border: 0; background: none; }
+  /* A map that is read from left to right is printed on its side, with what stands above it. */
+  .print-wide :is(.print-head, .page-header, .kpis, .map-panel) { page: wide; }
+  .print-wide .map-panel .map-wrap { height: 100mm; }
+}

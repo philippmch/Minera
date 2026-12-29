@@ -9,7 +9,7 @@ import { plannedColumnName } from "./csv-column-guess";
 import type { FlatCases } from "./flat-cases";
 import { cellAt, eventsIn } from "./lean-cases";
 import { logClock } from "./log-clock";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 import { casesOfTable } from "./step-columns";
 import { caseSteps, findStartSource, SEEN_UNTIL } from "./step-durations";
 
@@ -25,7 +25,10 @@ export interface StepPlan {
 const SAMPLED = 400, MOST = 3, MANY_DATES = 20_000;
 
 /** The planned dates that change from step to step; none of a table whose rows are gone. */
-export function* stepPlanSlices(table: Pick<FlatCases, "steps" | "offsets" | "dates">): Slices<StepPlan[]> {
+export const stepPlanSlices = (table: Pick<FlatCases, "steps" | "offsets" | "dates">): Slices<StepPlan[]> => plansOf(table, [], () => findStepPlans(table));
+const plansOf = sharedSlices<StepPlan[]>();
+
+function* findStepPlans(table: Pick<FlatCases, "steps" | "offsets" | "dates">): Slices<StepPlan[]> {
   const { steps, offsets, dates } = table, traces = casesOfTable(table), size = offsets.length - 1;
   if (!traces || traces.length !== size) return [];
   const seen = new Map<string, { filled: number; dates: number }>();

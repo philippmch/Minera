@@ -104,7 +104,7 @@ export const cameOfCases = ({ key, cases, values }: { key: string; cases: number
 
 /** What was not done came to nothing: the jobs after a failed one are "skipped", whatever they run on. Nor is known what comes of what still runs. */
 export const NOT_DONE = /^(skipped|upstream[ _-]?failed|not[ _-]built|not (run|started|done|executed|applicable)|in[ _-]?progress|running|pending|queued|waiting|open|scheduled|planned|übersprungen|nicht (ausgeführt|gestartet)|laufend|offen|geplant|in bearbeitung)$/iu;
-const STILL_OPEN = /^(open|still open|pending|outstanding|to[ -]?do|not (started|done)( yet)?|in[ _-]?progress|ongoing|awaiting|offen|ausstehend|in bearbeitung|nicht begonnen|en cours|[àa] faire|pendiente|en curso|in corso|openstaand|in behandeling)$/iu, DONE_WITH = /^(done|completed?|closed|finished|erledigt|abgeschlossen|fertig|termin[ée]e?|fait|hecho|completad[oa]|terminado|completato|chiuso|afgerond|gereed|voltooid)$/iu;
+export const STILL_OPEN = /^(open|still open|pending|outstanding|to[ -]?do|not (started|done)( yet)?|in[ _-]?progress|ongoing|awaiting|offen|ausstehend|in bearbeitung|nicht begonnen|en cours|[àa] faire|pendiente|en curso|in corso|openstaand|in behandeling)$/iu, DONE_WITH = /^(done|completed?|closed|finished|erledigt|abgeschlossen|fertig|termin[ée]e?|fait|hecho|completad[oa]|terminado|completato|chiuso|afgerond|gereed|voltooid)$/iu;
 /**
  * Round LM-C296: whether a column says of each step whether it is done yet ("Status": Done, Waived or Open, of the tasks new starters have). "Since October cases
  * with Status “Open” make up 93% of all, none before" was the first line of such a list, and that a laptop comes late in "94% with Status “Done”, 0% without" stood in another.
