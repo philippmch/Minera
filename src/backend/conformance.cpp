@@ -5152,7 +5152,7 @@ class Aligner {
       const PetriNet& net, const AlignmentOptions& options = AlignmentOptions{},
       std::chrono::steady_clock::time_point deadline =
           std::chrono::steady_clock::time_point::max(),
-      bool reachability_only = false)
+      bool reachability_only = false, bool limited_programs = false)
       : net_(net),
         initial_(resolve_workflow_marking(net, options.initial_marking, true)),
         final_(resolve_workflow_marking(net, options.final_marking, false)) {
@@ -5248,7 +5248,7 @@ class Aligner {
       preflight_exhausted = false;
       auto pruned = marking_equation_
                         ? pruned_model_run(options, deadline, preflight_exhausted,
-                                           reachability_only)
+                                           reachability_only || limited_programs)
                         : breadth_first_model_run(options, deadline, preflight_exhausted);
       // The pruned search is an A* under an admissible bound at the same unit
       // costs, so the run it finds is the cheapest one too. Marking it exact
@@ -7174,7 +7174,7 @@ class Aligner {
       const AlignmentOptions& options,
       std::chrono::steady_clock::time_point deadline,
       bool& exhausted,
-      bool reachability_only) const {
+      bool limited_programs) const {
     const std::size_t tcount = net_.transitions().size();
     const std::size_t places = initial_.size();
     // The marking equation describes firing only when every firing adds its
@@ -7199,9 +7199,9 @@ class Aligner {
     // this many entries (some three seconds). Smaller nets are not limited,
     // except where only the verdict is asked for (round MO: a log of 80 steps
     // in random order opened after 73 s, 69 of them for a verdict that stayed
-    // open).
+    // open), or whether alignments are worth a try (alignments_in_reach).
     const bool limited =
-        reachability_only || (places != 0 && tcount > kLimitedCells / places);
+        limited_programs || (places != 0 && tcount > kLimitedCells / places);
     std::uint64_t work_left = kProgramWork;
     std::vector<double> c(tcount, 0.0);
     for (std::size_t t = 0; t < tcount; ++t) c[t] = net_.transitions()[t].silent() ? 0.0 : 1.0;
@@ -11166,6 +11166,31 @@ FinalMarkingReachability final_marking_reachability(
   options.final_marking = final_marking;
   return search_final_marking_reachability(net, options);
 }
+
+namespace detail {
+
+FinalMarkingReachability final_marking_verdict(
+    const PetriNet& net, const std::vector<int>& initial_marking,
+    const std::vector<int>& final_marking, const std::function<bool()>& cancelled) {
+  AlignmentOptions options;
+  options.initial_marking = initial_marking;
+  options.final_marking = final_marking;
+  options.cancelled = cancelled;
+  const auto verdict = search_final_marking_reachability(net, options);
+  if (verdict != FinalMarkingReachability::kReachable)
+    throw_if_cancelled(cancelled, "reachability search was cancelled");
+  return verdict;
+}
+
+bool alignments_in_reach(const PetriNet& net, const std::vector<int>& initial_marking,
+                         const std::vector<int>& final_marking) {
+  AlignmentOptions options;
+  options.initial_marking = initial_marking;
+  options.final_marking = final_marking;
+  return Aligner(net, options, std::chrono::steady_clock::time_point::max(), false, /*limited_programs=*/true).reachable();
+}
+
+}  // namespace detail
 
 bool final_marking_reachable(const PetriNet& net,
                              const std::vector<int>& initial_marking,

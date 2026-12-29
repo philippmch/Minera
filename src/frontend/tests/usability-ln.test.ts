@@ -30,7 +30,7 @@ describe("the object-centric Prepare result says what it did", () => {
     const around = run("split", { variant: "ANCESTORS_DESCENDANTS", query: "variant=ancestors_descendants&object_type=orders&max_objects=1",
       outputs: [output(0, 12, 5, 0, "o1")],
       result: { family: "OCEL_SPLIT", variant: "ANCESTORS_DESCENDANTS", candidate_count: 2000, returned_count: 1, truncated: true, logs: [] } });
-    expect(ocelPreparationSummary(around).headline).toBe("1 part, one around each orders object with the objects before and after it. Showing the first 1 of 2,000. Pick one to open.");
+    expect(ocelPreparationSummary(around).headline).toBe("2,000 parts, one around each orders object with the objects before and after it. Showing the first 1. Pick one to open.");
     expect(preparedOcelFile(around).name).toBe("order (around o1).json");
     expect(preparedOcelFile(parts, 1).name).toBe("order (part 2).json");
   });

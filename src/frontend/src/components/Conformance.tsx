@@ -1118,7 +1118,18 @@ function ModelEvaluationPanel({ data, importedAvailable, onRequestEvaluation, on
   </section>;
 }
 
-function ModelEvaluationResultView({ result }: { result: ModelEvaluation }) {
+// Why an evaluation has no result, in words, and what gives one instead.
+export function evaluationStoppedWords(error: string, of: "fitness" | "precision" | null): string {
+  const instead = of === "fitness" ? " The variant “Token based” gives a figure for it."
+    : of === "precision" ? " The variant “Token escaping edges” gives a figure for it." : "";
+  if (/exhausted|cap exceeded|timed out/.test(error))
+    return `The check stopped without a result: this model leaves too many ways open to go through them all.${instead}`;
+  if (/easy sound|final marking is unreachable/.test(error))
+    return `There is no result: no run of this model gets to its end, so no case can be aligned to it.${instead}`;
+  return error;
+}
+
+export function ModelEvaluationResultView({ result }: { result: ModelEvaluation }) {
   const family = result.replay_fitness ?? result.precision ?? result.generalization ?? result.simplicity ?? result.composite;
   const error = family?.error;
   if (!family) return null;
@@ -1158,15 +1169,19 @@ function ModelEvaluationResultView({ result }: { result: ModelEvaluation }) {
     : result.generalization ? [["Generalization", result.generalization.score]]
       : result.simplicity ? [["Simplicity", result.simplicity.simplicity]]
         : [["Composite average", compositeAverage], ["F-score", result.composite?.fscore ?? null]];
+  // A check that stopped has no figure: its precision of 1 read as 100 %.
+  if (!family.computed) for (const metric of metrics) metric[1] = null;
+  const stopped = !family.computed && error
+    ? evaluationStoppedWords(error, result.replay_fitness ? "fitness" : result.precision ? "precision" : null) : null;
   return <div className="other-result">
-    <div className="conf-metrics">{metrics.map(([label, value]) => <div className={`conf-gauge ${value === null ? "poor" : grade(value)}`} key={label}><div className="conf-gauge-value">{value === null ? "—" : percent(value)}</div><div className="conf-gauge-label">{label}</div></div>)}</div>
-    <p><strong>{result.miner}</strong> · {familyLabel} · {family.computed ? "computed" : "not computed"}{"exhausted" in family && family.exhausted ? " · search exhausted" : ""}</p>
+    <div className="conf-metrics">{metrics.map(([label, value]) => <div className={`conf-gauge ${value === null ? "" : grade(value)}`} key={label}><div className="conf-gauge-value">{value === null ? "—" : percent(value)}</div><div className="conf-gauge-label">{label}</div></div>)}</div>
+    <p><strong>{result.miner}</strong> · {familyLabel} · {family.computed ? "computed" : "not computed"}</p>
     {result.input_context && <p>{result.input_context.adapter === "model_only" ? "Model-only evaluation" : `Input ${result.input_context.adapter} · ${result.input_context.case_count} model-input cases · ${result.input_context.event_count} events`} · source {result.input_context.source_id} · {result.input_context.dataset}</p>}
-    {result.replay_fitness && <small>{numberFormat.format(result.replay_fitness.fitting_traces)} / {numberFormat.format(result.replay_fitness.trace_count)} fitting traces · total cost {result.replay_fitness.total_cost ?? "—"}</small>}
+    {result.replay_fitness?.computed && <small>{numberFormat.format(result.replay_fitness.fitting_traces)} / {numberFormat.format(result.replay_fitness.trace_count)} fitting traces · total cost {result.replay_fitness.total_cost ?? "—"}</small>}
     {result.generalization && <small>{numberFormat.format(result.generalization.executed_transitions)} / {numberFormat.format(result.generalization.transition_count)} transitions executed · frequencies {result.generalization.transition_frequencies.join(", ") || "none"}</small>}
     {result.simplicity && <small>Complexity {result.simplicity.complexity ?? "—"} · raw value {result.simplicity.value ?? "—"} · {numberFormat.format(result.simplicity.vertices)} vertices · {numberFormat.format(result.simplicity.edges)} edges · {numberFormat.format(result.simplicity.strongly_connected_components)} strongly connected components</small>}
     {result.composite && <small>Fitness {compositeFitnessScore === null ? "—" : percent(compositeFitnessScore)} · precision {result.composite.precision === null ? "—" : percent(result.composite.precision)} · generalization {result.composite.generalization === null ? "—" : percent(result.composite.generalization)} · simplicity {result.composite.simplicity === null ? "—" : percent(result.composite.simplicity)}</small>}
-    {error && <p className="conf-inline-note">{error}</p>}
+    {error && <p className="conf-inline-note">{stopped ?? error}</p>}
     {(result.replay_fitness?.token_replay || result.replay_fitness?.alignments || result.precision?.token_replay || result.precision?.alignments) && <NativeResultDetails summary="Replay details" value={(result.replay_fitness?.token_replay ?? result.replay_fitness?.alignments ?? result.precision?.token_replay ?? result.precision?.alignments)!} />}
   </div>;
 }

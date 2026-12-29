@@ -8621,16 +8621,18 @@ OcelPreparationAnswer ocel_preparation_answer(const httplib::Request& request) {
   return answer;
 }
 
-// A log as the standard OCEL JSON file to open or save, compressed when the
-// browser could not post it back otherwise.
+// A log as the standard OCEL JSON file to open or save. Up to 512 MiB it goes
+// as it is: packing and unpacking it takes longer than sending it (round PU).
+// A larger one is compressed, for the browser to hold and to post back.
 void answer_ocel_file(httplib::Response& response, std::string json) {
   constexpr std::size_t kFramingBytes = 1u << 20;
-  if (json.size() <= kMaxRequestPayloadBytes - kFramingBytes) {
+  constexpr std::size_t kPlainBytes = std::size_t{512} << 20;
+  if (json.size() <= kPlainBytes) {
     response.set_content(std::move(json), "application/json");
     return;
   }
   auto packed = minera::detail::gzip_compress_parallel(json, 4);
-  if (packed.size() > kMaxRequestPayloadBytes - kFramingBytes || json.size() > kMaxOcelBytes)
+  if (packed.size() > kMaxOcelBytes - kFramingBytes || json.size() > kMaxOcelBytes)
     throw std::invalid_argument("the log is " + std::to_string((json.size() + (1u << 20) - 1) >> 20) +
                                 " MiB as OCEL JSON, larger than what Minera can open again");
   response.set_content(std::move(packed), "application/gzip");

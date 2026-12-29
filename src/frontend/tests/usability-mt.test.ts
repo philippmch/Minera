@@ -101,7 +101,7 @@ describe("the first rows of a large prepared log", () => {
       logs: [{ central_object: "o1", log: row("e1", "o1") }, { central_object: "o2", log: row("e2", "o2") }], preview: { rows: 500, outputs: [sizes(900, 40), sizes(20, 4)] } })));
     const run = await requestOcelPreparation("split", log, "variant=ancestors_descendants&object_type=order", undefined, 500);
     expect(run.outputs.map(output => [output.central_object, preparedRowCount(output, "events")])).toEqual([["o1", 900], ["o2", 20]]);
-    expect(ocelPreparationSummary(run).headline).toContain("Showing the first 2 of 10,000.");
+    expect(ocelPreparationSummary(run).headline).toMatch(/^10,000 parts, .*Showing the first 2\./);
     const whole = answering("{}");
     vi.stubGlobal("fetch", whole);
     expect((await preparedOcelResultFile(run, 1, log)).name).toBe("orders (around o2).json");

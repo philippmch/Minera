@@ -7,16 +7,22 @@
 #include "cyclomatic_unicode.hpp"
 #include "root_cause_unicode.hpp"
 #include "evaluation_internal.hpp"
+#include "parallel_parts.hpp"
 #include "petri_replay_internal.hpp"
+#include "prefix_alignment_walk.hpp"
 #include "reference_activity_selector.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <queue>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
@@ -589,6 +595,9 @@ std::string validate_decomposed_evaluation_options(
 bool has_reachable_final_marking(const PetriNet& net,
                                  const Marking& initial_marking = {},
                                  const Marking& final_marking = {}) {
+  // Round PU: a model whose cheapest run is out of reach was searched for 25 s
+  // before "Automatic" took the token replay.
+  if (!detail::alignments_in_reach(net, initial_marking, final_marking)) return false;
   EventLog probe;
   probe.traces.push_back(Trace{});
   AlignmentOptions options{
@@ -1239,35 +1248,6 @@ ReplayFitnessResult evaluate_replay_fitness(
 
 namespace {
 
-struct PrefixInfo {
-  std::uint64_t frequency = 0;
-  std::set<std::string> observed;
-  Trace sample;
-};
-
-std::map<std::vector<std::string>, PrefixInfo> collect_prefixes(
-    const EventLog& log, std::string_view activity_attribute) {
-  std::map<std::vector<std::string>, PrefixInfo> prefixes;
-  for (const auto& trace : log.traces) {
-    std::vector<std::string> activities;
-    for (const auto& event : trace.events) {
-      activities.push_back(
-          selected_evaluation_activity(event, activity_attribute));
-    }
-    auto& root = prefixes[{}];
-    root.frequency += 1;
-    if (!activities.empty()) root.observed.insert(activities.front());
-    std::vector<std::string> prefix;
-    for (std::size_t i = 0; i + 1 < activities.size(); ++i) {
-      prefix.push_back(activities[i]);
-      auto& node = prefixes[prefix];
-      node.frequency += 1;
-      node.observed.insert(activities[i + 1]);
-    }
-  }
-  return prefixes;
-}
-
 struct TokenPrefixScore {
   std::uint64_t frequency = 0;
   std::set<std::string> observed;
@@ -1442,104 +1422,249 @@ Trace token_prefix_trace(const detail::TokenPrefixTrie& trie, std::size_t node, 
   return trace;
 }
 
-struct StopAlignmentResult {
-  bool computed = true;
-  bool exhausted = false;
-  bool fit = false;
-  double cost = 0.0;
-  std::vector<Marking> markings;
+// The prefixes of a log's cases, each once and in the order a map of their
+// labels' texts would hold them: a prefix stands right before the longer ones
+// that begin with it (round PU: they were kept whole, as texts).
+struct LogPrefix {
+  std::uint32_t label = 0;       // its last step
+  std::uint32_t steps = 0;
+  std::uint64_t frequency = 0;   // cases that go on after it
 };
 
-struct ProductKey {
-  Marking marking;
-  std::size_t position = 0;
-  bool operator==(const ProductKey& other) const {
-    return position == other.position && marking == other.marking;
-  }
-};
-struct ProductHash {
-  std::size_t operator()(const ProductKey& key) const noexcept {
-    std::size_t h = MarkingHash{}(key.marking);
-    return (h ^ (key.position + 0x9e3779b9u)) * 1099511628211ull;
-  }
+struct LogPrefixes {
+  std::vector<std::string> labels;  // in order
+  std::vector<LogPrefix> prefixes;  // but the empty one
+  std::uint64_t cases = 0;
 };
 
-StopAlignmentResult align_to_stop_prefix(const PetriNet& net,
-                                          const std::vector<std::string>& prefix,
-                                          const Marking& initial_marking,
-                                          std::size_t cap) {
-  StopAlignmentResult result;
-  if (cap == 0) {
-    result.computed = false;
-    result.exhausted = true;
+LogPrefixes collect_prefixes(const EventLog& log, std::string_view activity_attribute) {
+  LogPrefixes result;
+  std::unordered_map<std::string, std::uint32_t> codes;
+  std::vector<std::uint32_t> steps;
+  std::vector<std::size_t> begins{0};
+  for (const auto& trace : log.traces) {
+    for (const auto& event : trace.events)
+      steps.push_back(codes.try_emplace(selected_evaluation_activity(event, activity_attribute),
+                                        static_cast<std::uint32_t>(codes.size())).first->second);
+    begins.push_back(steps.size());
+  }
+  result.cases = log.traces.size();
+  std::vector<const std::string*> texts(codes.size());
+  for (const auto& [text, code] : codes) texts[code] = &text;
+  std::vector<std::uint32_t> order(codes.size()), rank(codes.size());
+  std::iota(order.begin(), order.end(), std::uint32_t{0});
+  std::sort(order.begin(), order.end(), [&](auto a, auto b) { return *texts[a] < *texts[b]; });
+  for (std::uint32_t place = 0; place < order.size(); ++place) {
+    rank[order[place]] = place;
+    result.labels.push_back(*texts[order[place]]);
+  }
+  for (auto& step : steps) step = rank[step];
+
+  std::vector<std::uint32_t> cases(log.traces.size());
+  std::iota(cases.begin(), cases.end(), std::uint32_t{0});
+  const auto steps_of = [&](std::uint32_t c) {
+    return std::span<const std::uint32_t>(steps.data() + begins[c], begins[c + std::size_t{1}] - begins[c]);
+  };
+  detail::sort_in_parallel(cases, [&](std::uint32_t a, std::uint32_t b) {
+    const auto x = steps_of(a), y = steps_of(b);
+    const auto [at, other] = std::mismatch(x.begin(), x.end(), y.begin(), y.end());
+    if (at == x.end() || other == y.end()) return x.size() != y.size() ? x.size() < y.size() : a < b;
+    return *at < *other;
+  });
+  std::vector<std::size_t> path;
+  std::span<const std::uint32_t> last;
+  for (const auto c : cases) {
+    const auto own = steps_of(c);
+    const auto shared = static_cast<std::size_t>(std::mismatch(own.begin(), own.end(), last.begin(), last.end()).first - own.begin());
+    path.resize(shared);
+    for (auto i = shared; i < own.size(); ++i) {
+      path.push_back(result.prefixes.size());
+      result.prefixes.push_back({own[i], static_cast<std::uint32_t>(i + 1), 0});
+    }
+    for (std::size_t i = 0; i + 1 < own.size(); ++i) ++result.prefixes[path[i]].frequency;
+    last = own;
+  }
+  return result;
+}
+
+// What the prefixes' markings let happen next, and how much of it the log
+// never does.
+struct EscapingEdges {
+  double enabled = 0.0, escaping = 0.0;
+  const char* error = nullptr;
+};
+
+EscapingEdges escaping_edges(const LogPrefixes& log, const PetriNet& net, const Marking& initial_marking,
+                             const std::vector<std::size_t>& name_order, const PrecisionOptions& options) {
+  EscapingEdges result;
+  if (log.cases == 0) return result;
+  constexpr const char* kSearchExhausted = "precision search exhausted";
+  constexpr const char* kClosureExhausted = "silent closure state cap exceeded";
+  using Walk = detail::PrefixAlignmentWalk;
+
+  throw_if_cancelled(options.cancelled, "precision evaluation was cancelled");
+  std::set<std::string> at_first;
+  if (!eventually_enabled_labels(net, initial_marking, name_order, options.max_states, false, at_first)) {
+    result.error = kClosureExhausted;
     return result;
   }
-  struct State { Marking marking; std::size_t position; };
-  struct QueueItem { double cost; std::size_t id; bool operator>(const QueueItem& o) const { return cost > o.cost; } };
-  std::vector<State> states;
-  std::vector<double> distances;
-  std::unordered_map<ProductKey, std::size_t, ProductHash> ids;
-  Marking start = initial_marking;
-  ids.emplace(ProductKey{start, 0}, 0);
-  states.push_back({start, 0});
-  distances.push_back(0.0);
-  std::priority_queue<QueueItem, std::vector<QueueItem>, std::greater<QueueItem>> queue;
-  queue.push({0.0, 0});
-  constexpr double kSync = 0.0;
-  constexpr double kTau = 1.0;
-  double best = std::numeric_limits<double>::infinity();
-  while (!queue.empty()) {
-    const auto item = queue.top();
-    queue.pop();
-    if (item.cost != distances[item.id]) continue;
-    if (item.cost > best) break;
-    // Copy before relaxing successors: inserting a new product state may
-    // reallocate `states` and invalidate references into the vector.
-    const State state = states[item.id];
-    if (state.position == prefix.size()) {
-      result.fit = true;
-      if (item.cost < best) {
-        best = item.cost;
-        result.markings.clear();
-      }
-      if (item.cost == best) result.markings.push_back(state.marking);
-      continue;
+  std::set<std::string> observed_first(options.extra_start_activities.begin(), options.extra_start_activities.end());
+  for (const auto& prefix : log.prefixes)
+    if (prefix.steps == 1) observed_first.insert(log.labels[prefix.label]);
+  std::uint64_t enabled_total = log.cases * at_first.size(), observed_total = 0;
+  for (const auto& label : at_first)
+    if (observed_first.contains(label)) observed_total += log.cases;
+
+  // The labels a net can enable, and the log's among them.
+  std::map<std::string_view, std::uint32_t> model_labels;
+  for (const auto& activity : net.activities())
+    model_labels.try_emplace(activity, static_cast<std::uint32_t>(model_labels.size()));
+  const std::size_t words = model_labels.size() / 64 + 1;
+  std::vector<std::uint32_t> model_label(log.labels.size(), Walk::kNone);
+  std::map<std::string_view, std::uint32_t> log_labels;
+  for (std::uint32_t label = 0; label < log.labels.size(); ++label) {
+    log_labels.emplace(log.labels[label], label);
+    if (const auto at = model_labels.find(log.labels[label]); at != model_labels.end()) model_label[label] = at->second;
+  }
+  std::vector<std::uint32_t> transition_label(net.transitions().size(), Walk::kNone);
+  for (std::size_t t = 0; t < transition_label.size(); ++t)
+    if (const auto& transition = net.transitions()[t]; !transition.silent())
+      if (const auto at = log_labels.find(net.activities()[*transition.activity]); at != log_labels.end())
+        transition_label[t] = at->second;
+
+  // Pieces of the prefixes, handed out one by one: how many states a prefix
+  // needs differs a lot. Each begins with the steps before its first prefix.
+  const auto count = log.prefixes.size();
+  constexpr std::size_t kPiece = 2000;
+  const std::size_t pieces = std::max<std::size_t>(1, std::min<std::size_t>(256, count / kPiece));
+  const auto piece_begin = [&](std::size_t piece) { return count / pieces * piece + std::min(piece, count % pieces); };
+  std::vector<std::vector<std::size_t>> before(pieces);
+  {
+    std::vector<std::size_t> path;
+    for (std::size_t i = 0, piece = 0; i < count && piece < pieces; ++i) {
+      path.resize(log.prefixes[i].steps - 1);
+      if (i == piece_begin(piece)) before[piece++] = path;
+      path.push_back(i);
     }
-    auto relax = [&](const Marking& marking, std::size_t position, double cost) {
-      const double next_cost = item.cost + cost;
-      ProductKey key{marking, position};
-      auto it = ids.find(key);
-      if (it == ids.end()) {
-        if (states.size() >= cap) {
-          result.computed = false;
-          result.exhausted = true;
-          return;
-        }
-        const auto id = states.size();
-        ids.emplace(std::move(key), id);
-        states.push_back({marking, position});
-        distances.push_back(next_cost);
-        queue.push({next_cost, id});
-      } else if (next_cost < distances[it->second]) {
-        distances[it->second] = next_cost;
-        queue.push({next_cost, it->second});
+  }
+
+  std::atomic<std::size_t> next_piece{0}, failed_at{count};
+  std::atomic<bool> stopped{false};
+  std::mutex mutex;
+  const char* error = nullptr;
+  detail::in_parallel_parts(pieces, 1, [&](std::size_t first_piece, std::size_t) {
+    // One thread asks whether to go on; the others hear of it.
+    const bool caller = first_piece == 0;
+    std::uint64_t enabled_here = 0, observed_here = 0;
+    std::optional<Walk> walk;
+    std::size_t numbering = 0;
+    std::vector<std::uint32_t> answer_at;  // by marking
+    std::vector<std::uint64_t> answers;
+    // By steps of the prefix held: its labels enabled next, its frequency.
+    std::vector<std::vector<std::uint64_t>> enabled_after;
+    std::vector<std::uint64_t> frequencies;
+    std::set<std::string> labels;
+    const auto fail = [&](std::size_t at, const char* what) {
+      const std::lock_guard<std::mutex> lock(mutex);
+      if (at < failed_at) {
+        failed_at = at;
+        error = what;
       }
     };
-    for (const auto& transition : net.transitions()) {
-      if (!enabled(transition, state.marking)) continue;
-      const auto next = fire(transition, state.marking);
-      if (transition.silent()) {
-        relax(next, state.position, kTau);
-      } else if (net.activities()[*transition.activity] ==
-                 prefix[state.position]) {
-        relax(next, state.position + 1, kSync);
+    // Makes the prefix `i` the one held, from the one a step shorter.
+    enum class Step { kDone, kDoesNotFit, kFailed };
+    const auto step_to = [&](std::size_t i) {
+      const auto& prefix = log.prefixes[i];
+      const auto outcome = walk->push(prefix.label);
+      if (outcome == Walk::Outcome::kDoesNotFit) return Step::kDoesNotFit;
+      if (outcome == Walk::Outcome::kExhausted) {
+        fail(i, kSearchExhausted);
+        return Step::kFailed;
+      }
+      if (numbering != walk->numbering()) {
+        numbering = walk->numbering();
+        answer_at.clear();
+        answers.clear();
+      }
+      if (enabled_after.size() <= prefix.steps) {
+        enabled_after.resize(prefix.steps + std::size_t{1});
+        frequencies.resize(prefix.steps + std::size_t{1});
+      }
+      auto& enabled = enabled_after[prefix.steps];
+      enabled.assign(words, 0);
+      frequencies[prefix.steps] = prefix.frequency;
+      for (const auto marking : walk->markings()) {
+        if (answer_at.size() <= marking) answer_at.resize(std::max<std::size_t>(marking + std::size_t{1}, answer_at.size() * 2), Walk::kNone);
+        if (answer_at[marking] == Walk::kNone) {
+          if (!eventually_enabled_labels(net, walk->marking(marking), name_order, options.max_states, false, labels)) {
+            fail(i, kClosureExhausted);
+            return Step::kFailed;
+          }
+          answer_at[marking] = static_cast<std::uint32_t>(answers.size() / words);
+          answers.resize(answers.size() + words);
+          auto* bits = answers.data() + std::size_t{answer_at[marking]} * words;
+          for (const auto& label : labels) {
+            const auto bit = model_labels.at(label);
+            bits[bit / 64] |= std::uint64_t{1} << (bit % 64);
+          }
+        }
+        for (std::size_t word = 0; word < words; ++word)
+          enabled[word] |= answers[std::size_t{answer_at[marking]} * words + word];
+      }
+      return Step::kDone;
+    };
+    for (std::size_t piece = next_piece++; piece < pieces; piece = next_piece++) {
+      const auto begin = piece_begin(piece), end = piece_begin(piece + 1);
+      if (begin > failed_at || stopped) return;
+      if (!walk) walk.emplace(net, initial_marking, transition_label, options.max_states);
+      while (walk->depth() > 0) walk->pop();
+      // Prefixes of more steps than this begin with one the net has no run for.
+      std::size_t fits = std::numeric_limits<std::size_t>::max();
+      for (const auto i : before[piece]) {
+        const auto done = step_to(i);
+        if (done == Step::kFailed) return;
+        if (done == Step::kDoesNotFit) {
+          fits = log.prefixes[i].steps;
+          break;
+        }
+      }
+      for (auto i = begin; i < end; ++i) {
+        const auto& prefix = log.prefixes[i];
+        if (prefix.steps > fits) continue;
+        fits = std::numeric_limits<std::size_t>::max();
+        if (caller && i % 16 == 0) {
+          try {
+            throw_if_cancelled(options.cancelled, "precision evaluation was cancelled");
+          } catch (...) {
+            stopped = true;
+            throw;
+          }
+        }
+        if (stopped || i > failed_at) return;
+        while (walk->depth() >= prefix.steps) walk->pop();
+        // Taken after the prefix a step shorter.
+        if (const auto bit = model_label[prefix.label]; prefix.steps > 1 && bit != Walk::kNone &&
+                                                        (enabled_after[prefix.steps - 1][bit / 64] >> (bit % 64) & 1))
+          observed_here += frequencies[prefix.steps - 1];
+        if (prefix.frequency == 0) continue;
+        const auto done = step_to(i);
+        if (done == Step::kFailed) return;
+        if (done == Step::kDoesNotFit) {
+          fits = prefix.steps;
+          continue;
+        }
+        std::uint64_t enabled = 0;
+        for (const auto word : enabled_after[prefix.steps]) enabled += static_cast<std::uint64_t>(std::popcount(word));
+        enabled_here += prefix.frequency * enabled;
       }
     }
-    if (!result.computed) return result;
-  }
-  result.cost = result.fit ? best : 0.0;
-  std::sort(result.markings.begin(), result.markings.end());
-  result.markings.erase(std::unique(result.markings.begin(), result.markings.end()), result.markings.end());
+    const std::lock_guard<std::mutex> lock(mutex);
+    enabled_total += enabled_here;
+    observed_total += observed_here;
+  });
+  result.error = error;
+  result.enabled = static_cast<double>(enabled_total);
+  result.escaping = static_cast<double>(enabled_total - observed_total);
   return result;
 }
 
@@ -1686,6 +1811,16 @@ PrecisionResult evaluate_precision_impl(const EventLog& log, const PetriNet& net
       out.error = "model is not easy sound";
       return out;
     }
+  } else if (variant == PrecisionVariant::ALIGN_ETCONFORMANCE) {
+    // Only whether a run ends there counts, not the cheapest one's cost: that
+    // was out of reach for the heuristics net of a hospital's log (round PU).
+    const auto verdict = detail::final_marking_verdict(net, options.initial_marking, options.final_marking, options.cancelled);
+    if (verdict != FinalMarkingReachability::kReachable) {
+      out.computed = false;
+      out.exhausted = verdict == FinalMarkingReachability::kExhausted;
+      out.error = out.exhausted ? "alignment search exhausted" : "model is not easy sound";
+      return out;
+    }
   } else {
     EventLog probe;
     probe.traces.push_back(Trace{});
@@ -1701,48 +1836,15 @@ PrecisionResult evaluate_precision_impl(const EventLog& log, const PetriNet& net
   if (variant == PrecisionVariant::ALIGN_ETCONFORMANCE) {
     const auto prefix_net = unit_output_net(net);
     const auto name_order = transitions_in_name_order(prefix_net, options.transition_names);
-    auto prefixes = collect_prefixes(log, activity_attribute);
-    if (const auto root = prefixes.find({}); root != prefixes.end())
-      root->second.observed.insert(options.extra_start_activities.begin(), options.extra_start_activities.end());
-    double enabled_total = 0.0;
-    double escaping_total = 0.0;
-    for (const auto& [prefix, info] : prefixes) {
-      if (info.frequency == 0) continue;
-      throw_if_cancelled(options.cancelled, "precision evaluation was cancelled");
-      std::vector<Marking> markings;
-      if (prefix.empty()) {
-        markings.push_back(initial_marking);
-      } else {
-        auto stop = align_to_stop_prefix(
-            prefix_net, prefix, initial_marking, options.max_states);
-        if (!stop.computed) {
-          out.computed = false;
-          out.exhausted = stop.exhausted;
-          out.error = "precision search exhausted";
-          return out;
-        }
-        if (!stop.fit) continue;
-        markings = std::move(stop.markings);
-      }
-      std::set<std::string> available;
-      for (const auto& marking : markings) {
-        std::set<std::string> local;
-        if (!eventually_enabled_labels(prefix_net, marking, name_order, options.max_states,
-                                       false, local)) {
-          out.computed = false;
-          out.exhausted = true;
-          out.error = "silent closure state cap exceeded";
-          return out;
-        }
-        available.insert(local.begin(), local.end());
-      }
-      enabled_total += double(info.frequency) * available.size();
-      for (const auto& symbol : available)
-        if (!info.observed.count(symbol)) escaping_total += double(info.frequency);
+    const auto edges = escaping_edges(collect_prefixes(log, activity_attribute), prefix_net, initial_marking,
+                                      name_order, options);
+    if (edges.error) {
+      out.computed = false;
+      out.exhausted = true;
+      out.error = edges.error;
+      return out;
     }
-    out.precision = enabled_total == 0.0
-                       ? 1.0
-                       : std::clamp(1.0 - escaping_total / enabled_total, 0.0, 1.0);
+    out.precision = edges.enabled == 0.0 ? 1.0 : std::clamp(1.0 - edges.escaping / edges.enabled, 0.0, 1.0);
     return out;
   }
 
@@ -1987,6 +2089,11 @@ AutomatonPrecisionScore automaton_after_align_precision(
     }
   }
   const auto order = transitions_in_name_order(net, transition_names);
+  // The prefixes of a log meet few markings, again and again.
+  constexpr std::size_t kMarkingsKept = 100000;
+  std::map<std::vector<int>, std::set<std::string>> own_cache;
+  const bool shared_cache = available_cache != nullptr;
+  if (!shared_cache) available_cache = &own_cache;
   AutomatonPrecisionScore score;
   double enabled_total = 0.0;
   double escaping_total = 0.0;
@@ -1994,11 +2101,9 @@ AutomatonPrecisionScore automaton_after_align_precision(
     if (node.frequency == 0) continue;
     std::set<std::string> available;
     for (const auto& marking : node.markings) {
-      if (available_cache) {
-        if (const auto cached = available_cache->find(marking); cached != available_cache->end()) {
-          available.insert(cached->second.begin(), cached->second.end());
-          continue;
-        }
+      if (const auto cached = available_cache->find(marking); cached != available_cache->end()) {
+        available.insert(cached->second.begin(), cached->second.end());
+        continue;
       }
       std::set<std::string> local;
       if (!minera::eventually_enabled_labels(net, marking, order, max_states, use_task_ids, local)) {
@@ -2006,7 +2111,7 @@ AutomatonPrecisionScore automaton_after_align_precision(
         return score;
       }
       available.insert(local.begin(), local.end());
-      if (available_cache) available_cache->emplace(marking, std::move(local));
+      if (shared_cache || available_cache->size() < kMarkingsKept) available_cache->emplace(marking, std::move(local));
     }
     enabled_total += double(node.frequency) * available.size();
     for (const auto& symbol : available)

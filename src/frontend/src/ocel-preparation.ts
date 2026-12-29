@@ -166,15 +166,22 @@ export async function requestOcelPreparation(method:OcelPreparationMethod,file:F
 }
 // Round LN: the result panel says what the run did in words before its tables.
 export interface OcelPreparationSummary {headline:string;openLabel:string;saveLabel:string;}
+// Round PU: the kinds of object there are few of beside the others, such as
+// suppliers and users: they take part in so much that they tie a log together.
+export function sharedObjectTypes(types:readonly {type:string;objects:number}[]):string[] {
+ const most=Math.max(0,...types.map(t=>t.objects));const shared=types.filter(t=>t.objects>0&&t.objects*20<=most).map(t=>t.type);
+ return types.filter(t=>t.objects>0).length-shared.length>1?shared:[];
+}
+const listed=(names:readonly string[])=>names.length>1?`${names.slice(0,-1).join(', ')} and ${names[names.length-1]}`:names[0];
 const count=(value:number,one:string,many:string)=>`${value.toLocaleString('en-US')} ${value===1?one:many}`;
-export function ocelPreparationSummary(run:OcelPreparationRun,totals?:{events:number;objects:number}|null):OcelPreparationSummary {
+export function ocelPreparationSummary(run:OcelPreparationRun,totals?:{events:number;objects:number}|null,shared:readonly string[]=[]):OcelPreparationSummary {
  const type=new URLSearchParams(run.query??'').get('object_type');
  if(run.method==='flatten'){const cases=run.flattened?.cases.count??0,events=run.flattened?.events.count??0;return {headline:events?`${count(cases,'case','cases')}${type?`, one for each ${type} object,`:''} with ${count(events,'event','events')}.`:`No events${type?`: no ${type} object takes part in an event`:''}.`,openLabel:'Open as an event log',saveLabel:'Save as XES'};}
  const save='Save as OCEL 2.0 JSON';
- if(run.method==='split'){const result=run.result?.family==='OCEL_SPLIT'?run.result:null,parts=run.outputs.length;const more=result?.truncated?` Showing the first ${result.returned_count.toLocaleString('en-US')} of ${result.candidate_count.toLocaleString('en-US')}.`:'';
+ if(run.method==='split'){const result=run.result?.family==='OCEL_SPLIT'?run.result:null,parts=run.outputs.length,all=result?.truncated?result.candidate_count:parts;const more=result?.truncated?` Showing the first ${result.returned_count.toLocaleString('en-US')}.`:'';
   if(!parts)return {headline:'No parts: nothing to split by these settings.',openLabel:'Open this part',saveLabel:save};
-  if(parts===1&&run.variant!=='ANCESTORS_DESCENDANTS'&&!result?.truncated)return {headline:'Only one part: all objects are connected through the events they share, so there is nothing to split.',openLabel:'Open this part',saveLabel:save};
-  return {headline:(run.variant==='ANCESTORS_DESCENDANTS'?`${count(parts,'part','parts')}, one around each ${type??'chosen'} object with the objects before and after it.`:`${count(parts,'separate part','separate parts')}: groups of objects that never share an event.`)+more+' Pick one to open.',openLabel:'Open this part',saveLabel:save};}
+  if(parts===1&&run.variant!=='ANCESTORS_DESCENDANTS'&&!result?.truncated)return {headline:'Only one part: all objects are connected through the events they share.'+(shared.length?` The few ${listed(shared)} objects take part in the events of many others. Leave them out, open the filtered log and split that.`:' To get parts, leave out the kind of object that most others share, then split the filtered log.'),openLabel:'Open this part',saveLabel:save};
+  return {headline:(run.variant==='ANCESTORS_DESCENDANTS'?`${count(all,'part','parts')}, one around each ${type??'chosen'} object with the objects before and after it.`:`${count(all,'separate part','separate parts')}: groups of objects that never share an event.`)+more+' Pick one to open.',openLabel:'Open this part',saveLabel:save};}
  const out=run.outputs[0];const rows=(name:string)=>out?preparedRowCount(out,name):0;const events=rows('events'),objects=rows('objects');
  if(run.method==='enrich'){const links=rows('object_links');return {headline:`Added the relations between objects: the log now has ${count(links,'relation','relations')} between its ${count(objects,'object','objects')}.`,openLabel:'Open the enriched log',saveLabel:save};}
  if(!events&&!objects)return {headline:'Nothing matches this filter: the result is empty. Change the filter and run it again.',openLabel:'Open the filtered log',saveLabel:save};

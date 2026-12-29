@@ -3447,6 +3447,39 @@ Ocel project_ocpn_labels(const Ocel& log,
 static void sort_ocel_events(Ocel& log, OcelTimestampReader reader, bool keep_nanoseconds,
                              const std::vector<std::optional<std::int64_t>>* given_keys = nullptr);
 
+// Puts rows in the order a list of their ids tells: each entry takes the next
+// row of its id; rows no entry takes keep their order after them. The rows of
+// an id are chained by number: a list for each of 600,000 events took longer
+// than reading the document (round PU).
+template <typename Row, typename IdOf>
+static void order_rows_by_ids(std::vector<Row>& rows, const std::vector<std::string>& order, IdOf id_of) {
+  constexpr auto kNone = static_cast<std::size_t>(-1);
+  std::vector<std::size_t> next(rows.size(), kNone), places;
+  places.reserve(rows.size());
+  {
+    std::unordered_map<std::string_view, std::size_t> first;
+    for (std::size_t row = rows.size(); row-- > 0;) {
+      const auto [found, added] = first.try_emplace(id_of(rows[row]), row);
+      if (!added) next[row] = std::exchange(found->second, row);
+    }
+    auto found = first.end();
+    for (std::size_t entry = 0; entry < order.size(); ++entry) {
+      if (entry == 0 || order[entry] != order[entry - 1]) found = first.find(order[entry]);
+      if (found == first.end() || found->second == kNone) continue;
+      const auto row = found->second;
+      found->second = next[row];
+      next[row] = row;  // taken
+      places.push_back(row);
+    }
+  }
+  for (std::size_t row = 0; row < rows.size(); ++row)
+    if (next[row] != row) places.push_back(row);
+  std::vector<Row> ordered;
+  ordered.reserve(rows.size());
+  for (const auto row : places) ordered.push_back(std::move(rows[row]));
+  rows = std::move(ordered);
+}
+
 static Ocel parse_ocel_json_names(std::string_view json, const OcelJsonLimits& limits,
                                  bool literal_names) {
   // pm4py reads the document with json.load: an object id repeated in the
@@ -3537,44 +3570,14 @@ static Ocel parse_ocel_json_names(std::string_view json, const OcelJsonLimits& l
   // keep their nested order after them.
   if (const auto* marker = optional(r, "minera:relationOrder")) {
     const auto order = string_array(marker, "minera:relationOrder");
-    std::unordered_map<std::string, std::deque<std::size_t>> pending;
-    for (std::size_t index = 0; index < result.relations.size(); ++index)
-      pending[result.relations[index].event_id].push_back(index);
-    std::vector<OcelRelation> ordered;
-    std::vector<bool> taken(result.relations.size(), false);
-    for (const auto& event_id : order) {
-      const auto found = pending.find(event_id);
-      if (found == pending.end() || found->second.empty()) continue;
-      const auto index = found->second.front();
-      found->second.pop_front();
-      taken[index] = true;
-      ordered.push_back(result.relations[index]);
-    }
-    for (std::size_t index = 0; index < result.relations.size(); ++index)
-      if (!taken[index]) ordered.push_back(std::move(result.relations[index]));
-    result.relations = std::move(ordered);
+    order_rows_by_ids(result.relations, order, [](const OcelRelation& row) { return std::string_view(row.event_id); });
   }
   // O2O links nest per source object in both forms; "minera:o2oOrder" lists
   // each link's source in log order (the object_object row order of an OCEL
   // SQLite import), taken per source in turn like the relations (round BZ).
   if (const auto* marker = optional(r, "minera:o2oOrder")) {
     const auto order = string_array(marker, "minera:o2oOrder");
-    std::unordered_map<std::string, std::deque<std::size_t>> pending;
-    for (std::size_t index = 0; index < result.o2o.size(); ++index)
-      pending[result.o2o[index].source_id].push_back(index);
-    std::vector<OcelO2oRelation> ordered;
-    std::vector<bool> taken(result.o2o.size(), false);
-    for (const auto& source_id : order) {
-      const auto found = pending.find(source_id);
-      if (found == pending.end() || found->second.empty()) continue;
-      const auto index = found->second.front();
-      found->second.pop_front();
-      taken[index] = true;
-      ordered.push_back(result.o2o[index]);
-    }
-    for (std::size_t index = 0; index < result.o2o.size(); ++index)
-      if (!taken[index]) ordered.push_back(std::move(result.o2o[index]));
-    result.o2o = std::move(ordered);
+    order_rows_by_ids(result.o2o, order, [](const OcelO2oRelation& row) { return std::string_view(row.source_id); });
   }
   if (const auto* marker = optional(r, "minera:objectChangeOrder")) {
     const auto order = pair_array(marker, "minera:objectChangeOrder");

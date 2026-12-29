@@ -17502,6 +17502,40 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PU, the hundred-forty-fifth usability round: precision by alignments in a fortieth of the time, "Automatic" measures decide quickly, no "Precision 100%" where a check stopped, and object-centric splits that say what ties a log together
+(big logs/speed/memory line, on LM-C285). C++ and frontend.
+
+PT's first lead on its hospital-like log (958,978 events, 60,000 cases, 54,186 different paths), then a made purchase-to-pay log as SAP gives it, object-centric (595,794 events, 459,597 objects of 8 types, 1.7 million relations; SQLite 188 MB, JSON 266 MB), walked through in Chrome. There everything answered within 1 to 9 s: opening, all models, tables, graphs, comparing, simulating, exports and preparing.
+
+| The request, 16 GB, 4 cores | before | now |
+|---|---|---|
+| Precision by alignments, Inductive Miner's model | 18.0 s | 0.4 s |
+| Precision after aligning (automaton), the same model | 9.4 s | 5.8 s |
+| "Automatic" fitness, Heuristics Miner's model | 28.9 s | 4.3 s |
+| "Automatic" precision, Heuristics Miner's model | 25 s | 2.1 s |
+| Precision by alignments, Heuristics Miner's model | no result after 24.6 s, shown as "100%" | no result after 2.1 s, says why |
+| An object-centric JSON file Minera saved (264 MB), until its first model | 7.8 s | 6.4 s |
+
+What changed:
+- **Precision by alignments searches the prefixes of a log together** (prefix_alignment_walk.hpp). Each prefix had a search of its own from the first step; now a prefix keeps what its search found, by cost, and the longer one goes on from there. The prefixes are walked in parts on up to four threads. The markings and the number of states counted against the limit are those of the single searches.
+- **Whether a model can be aligned at all is found out first** (`alignments_in_reach`, `final_marking_verdict` in evaluation_internal.hpp): counted in work, not in time, so the answer does not depend on the machine. The "Automatic" variants go to token replay then.
+- **An evaluation that stopped has no figure**: the page showed "Precision 100%" with "search exhausted" below. It shows a dash, says why in words and names the variant that gives a figure.
+- **Splitting an object-centric log into separate parts** gave one part and "nothing to split" where suppliers or users take part in everything. It names those types (no more objects than a twentieth of the largest type's, `sharedObjectTypes`) and leaves them out with one click; the purchasing log then has 36,455 parts. A split with more parts than shown leads with the number of all.
+- **Opening a prepared object-centric log**: files up to 512 MB come as they are (they were packed from 128 MB on and unpacked again), the reader puts relations back in order with numbers instead of a list for each event (`order_rows_by_ids`), and the page says "Opening ..." while the server reads; it said nothing for 8 s.
+
+Checked: 19,500 random nets and logs through old and new precision: the same figures; 6 of them, with limits of 5 to 20,000 states, stop with another internal text. About 4,450 answers on 178 random object-centric logs (JSON, OCEL 1.0, XML, SQLite; 86 with random order lists) from the server before and after: no differences. The fixture replay is 2,673 unchanged. The 431 of 966 backend tests the change can reach pass, the others were not built. vitest 15,919 of 15,919 and tsc on LM-C285. The changed core files and the new test also compile with clang, and the new test runs clean under the address sanitizer.
+
+Tried and left out:
+- Keeping the filtered log in the server's memory for the app to open by name (13 to 6 s): the saved file does not carry everything the log in memory has. Column order and column types of exports differed in 188 of 1,100 answers.
+- A cheaper start for alignments of the Heuristics model (rounding the linear program): its solution is fractional there. Fitness by alignments of that model still ends after 25 s without a result.
+
+Ideas for PV, biggest first:
+- Reading object-centric JSON takes 5 to 6 s for 265 MB, on one thread and without a single hot spot: events and objects could be read in parts. Opening a filtered log (12 s) would gain most.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result; the cheapest run is out of reach.
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round PT, the hundred-forty-fourth usability round: "Find links" starts with columns that name other events and works on amounts, "Evaluate model" and token replay in a fraction of the time
 (big logs/speed/memory line, on LM-C282). C++ and frontend.
 

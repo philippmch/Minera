@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -130,5 +131,16 @@ AutomatonPrecisionScore automaton_after_align_precision(
     const std::vector<std::string>& transition_names, std::size_t max_states,
     bool use_task_ids,
     std::map<std::vector<int>, std::set<std::string>>* available_cache = nullptr);
+
+// final_marking_reachability of these markings, which can be cancelled.
+FinalMarkingReachability final_marking_verdict(const PetriNet& net, const std::vector<int>& initial_marking,
+                                               const std::vector<int>& final_marking,
+                                               const std::function<bool()>& cancelled);
+
+// Whether alignments against the net can be worked out: their first step, the
+// net's cheapest run, is found with a few seconds of work at most. Counted in
+// work, not time: the answer is the same on every machine (round PU).
+bool alignments_in_reach(const PetriNet& net, const std::vector<int>& initial_marking,
+                         const std::vector<int>& final_marking);
 
 }  // namespace minera::detail
