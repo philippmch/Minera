@@ -6,6 +6,7 @@
 // text pandas prints for a UTC timestamp.
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -168,6 +169,15 @@ class Columns {
       observe(attribute.key, attribute.value, reference_date_value(catalog, owner, attribute));
   }
   void add_rows(std::size_t rows) { rows_ += rows; }
+  // What `next`, not seeded, observed of the rows after this frame's.
+  void append(const Columns& next) {
+    for (std::size_t i = 0; i < next.names_.size(); ++i) {
+      const auto slot = register_name(next.names_[i]);
+      stats_[slot].merge(next.stats_[i]);
+      kept_[slot].merge(next.kept_[i]);
+    }
+    rows_ += next.rows_;
+  }
   void register_column(const std::string& key) { register_name(key); }
   void merge(const std::string& key, const ColumnStats& stats) {
     const auto slot = register_name(key);
@@ -271,6 +281,22 @@ class Columns {
   std::size_t rows_ = 0;
   std::size_t seeded_rows_ = 0;
 };
+
+// observe(columns, row) of each row, in parts on several threads: what the
+// rows one by one give (round PV).
+template <typename Rows, typename Observe>
+void observe_rows(Columns& columns, const Rows& rows, const Observe& observe) {
+  std::mutex mutex;
+  std::vector<std::pair<std::size_t, Columns>> parts;
+  detail::in_parallel_parts(rows.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+    Columns part;
+    for (auto i = begin; i < end; ++i) observe(part, rows[i]);
+    const std::lock_guard<std::mutex> lock(mutex);
+    parts.emplace_back(begin, std::move(part));
+  });
+  std::sort(parts.begin(), parts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  for (const auto& [begin, part] : parts) columns.append(part);
+}
 
 // Round EN: the changes frame's column order with its "ocel:field" and
 // "ocel:timestamp" columns placed among `names` (the frame's attribute
@@ -413,19 +439,19 @@ inline void hint_reserved_order(OcelFrameHint& hint, const std::vector<std::stri
 inline Columns event_frame(const Ocel& log, bool dated = false) {
   Columns frame;
   frame.seed(log.event_frame_hint);
-  for (const auto& event : log.events) {
-    if (dated) frame.observe_row(event.attributes, log.event_type_attributes, event.activity);
-    else frame.observe_row(event.attributes);
-  }
+  observe_rows(frame, log.events, [&](Columns& part, const OcelEvent& event) {
+    if (dated) part.observe_row(event.attributes, log.event_type_attributes, event.activity);
+    else part.observe_row(event.attributes);
+  });
   return frame;
 }
 inline Columns object_frame(const Ocel& log, bool dated = false) {
   Columns frame;
   frame.seed(log.object_frame_hint);
-  for (const auto& object : log.objects) {
-    if (dated) frame.observe_row(object.attributes, log.object_type_attributes, object.type);
-    else frame.observe_row(object.attributes);
-  }
+  observe_rows(frame, log.objects, [&](Columns& part, const OcelObject& object) {
+    if (dated) part.observe_row(object.attributes, log.object_type_attributes, object.type);
+    else part.observe_row(object.attributes);
+  });
   return frame;
 }
 
@@ -542,7 +568,16 @@ void hint_dropped_rows(Ocel& log, DropEvent&& drop_event, DropObject&& drop_obje
     }
     hint.dropped_rows = dropped.rows();
   };
-  {
+  // Whether any of them goes: most logs lose none, and the frames need no look then (round PV).
+  const auto any = [](const auto& rows, const auto& drop) {
+    std::atomic<bool> found{false};
+    detail::in_parallel_parts(rows.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+      for (auto i = begin; i < end && !found.load(std::memory_order_relaxed); ++i)
+        if (drop(rows[i])) found = true;
+    });
+    return found.load();
+  };
+  if (any(log.events, drop_event)) {
     Columns all, dropped;
     all.seed(log.event_frame_hint);
     dropped.seed(OcelFrameHint{{}, log.event_frame_hint.dropped, log.event_frame_hint.dropped_rows});
@@ -555,14 +590,12 @@ void hint_dropped_rows(Ocel& log, DropEvent&& drop_event, DropObject&& drop_obje
     }
     record(log.event_frame_hint, all, dropped, rows);
   }
-  std::unordered_map<std::string_view, std::string_view> type_of;
-  {
+  if (any(log.objects, drop_object)) {
     Columns all, dropped;
     all.seed(log.object_frame_hint);
     dropped.seed(OcelFrameHint{{}, log.object_frame_hint.dropped, log.object_frame_hint.dropped_rows});
     std::size_t rows = 0;
     for (const auto& object : log.objects) {
-      type_of.emplace(object.id, object.type);
       all.observe_row(object.attributes, log.object_type_attributes, object.type);
       if (!drop_object(object)) continue;
       ++rows;
@@ -570,7 +603,11 @@ void hint_dropped_rows(Ocel& log, DropEvent&& drop_event, DropObject&& drop_obje
     }
     record(log.object_frame_hint, all, dropped, rows);
   }
-  {
+  if (any(log.object_changes, drop_change)) {
+    std::unordered_map<std::string_view, std::string_view> type_of;
+    if (std::any_of(log.object_changes.begin(), log.object_changes.end(),
+                    [](const OcelObjectChange& change) { return change.object_type.empty(); }))
+      for (const auto& object : log.objects) type_of.emplace(object.id, object.type);
     Columns all, dropped;
     all.seed(log.change_frame_hint);
     dropped.seed(OcelFrameHint{{}, log.change_frame_hint.dropped, log.change_frame_hint.dropped_rows});
@@ -916,12 +953,34 @@ inline void reference_type_declarations(const Ocel& log, TypeDeclarations& objec
   event_columns.seed(log.event_frame_hint);
   // Per owner: the stats of its own rows (objects frame and changes frame).
   std::map<std::string, Columns> object_owner, change_owner, event_owner;
+  // Each row counts for the frame and for its owner; an owner's rows are observed once, part by part (round PV).
+  const auto observe_owned = [](const auto& rows, Columns& columns, std::map<std::string, Columns>& owners,
+                                const OcelTypeCatalog& catalog, const auto& owner_of) {
+    using Part = std::pair<Columns, std::map<std::string, Columns>>;
+    std::mutex mutex;
+    std::vector<std::pair<std::size_t, Part>> parts;
+    detail::in_parallel_parts(rows.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+      Part part;
+      for (auto i = begin; i < end; ++i) {
+        const std::string& owner = owner_of(rows[i]);
+        part.first.observe_row(rows[i].attributes, catalog, owner);
+        part.second[owner].observe_row(rows[i].attributes, catalog, owner);
+      }
+      const std::lock_guard<std::mutex> lock(mutex);
+      parts.emplace_back(begin, std::move(part));
+    });
+    std::sort(parts.begin(), parts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [begin, part] : parts) {
+      columns.append(part.first);
+      for (const auto& [owner, own] : part.second) owners[owner].append(own);
+    }
+  };
+  observe_owned(log.objects, object_columns, object_owner, log.object_type_attributes,
+                [](const OcelObject& object) -> const std::string& { return object.type; });
   std::unordered_map<std::string_view, std::string_view> object_type_of;
-  for (const auto& object : log.objects) {
-    object_type_of.emplace(object.id, object.type);
-    object_columns.observe_row(object.attributes, log.object_type_attributes, object.type);
-    object_owner[object.type].observe_row(object.attributes, log.object_type_attributes, object.type);
-  }
+  if (std::any_of(log.object_changes.begin(), log.object_changes.end(),
+                  [](const OcelObjectChange& change) { return change.object_type.empty(); }))
+    for (const auto& object : log.objects) object_type_of.emplace(object.id, object.type);
   for (const auto& change : log.object_changes) {
     std::string owner = change.object_type;
     if (owner.empty())
@@ -933,10 +992,8 @@ inline void reference_type_declarations(const Ocel& log, TypeDeclarations& objec
     own.add_rows(1);
     own.observe_change(change, log.object_type_attributes, owner);
   }
-  for (const auto& event : log.events) {
-    event_columns.observe_row(event.attributes, log.event_type_attributes, event.activity);
-    event_owner[event.activity].observe_row(event.attributes, log.event_type_attributes, event.activity);
-  }
+  observe_owned(log.events, event_columns, event_owner, log.event_type_attributes,
+                [](const OcelEvent& event) -> const std::string& { return event.activity; });
   const auto owner_stats = [](const std::map<std::string, Columns>& owners, const std::string& owner,
                               const std::string& key) -> const ColumnStats* {
     const auto found = owners.find(owner);

@@ -6,7 +6,9 @@
 // the server had made of it. Now the file goes up once, as it is:
 // - "keep_log" set to true asks to keep the log under a name, answered in X-Minera-Kept-Log;
 // - "kept_log" with that name stands for the file in the requests that follow. Once the server no longer has it, the
-//   answer is 410 and the app sends the file again.
+//   answer is 410 and the app sends the file again;
+// - a prepared log that the app is about to open ("open_output") is read right after it was written, from the file the
+//   app gets, and answered with its name in X-Minera-Kept-Output (round PV: the app sent 214 MB straight back).
 
 // Object-centric files may be as large as the tables of /api/mine; the memory budget decides what fits.
 constexpr std::size_t kMaxOcelBytes = kMaxLogUploadBytes;
@@ -15,7 +17,7 @@ constexpr std::size_t kMaxOcelBytes = kMaxLogUploadBytes;
 constexpr unsigned kOcelJsonMemory = 10, kOcelClassicJsonMemory = 15, kOcelXmlMemory = 10, kOcelSqliteMemory = 6, kOcelCsvMemory = 16;
 // Smaller files are read again, which costs less than keeping them.
 constexpr std::size_t kKeptOcelBodyBytes = std::size_t{1} << 20;
-// A log read from more JSON than this holds on to little of what the document took (settle_ocel).
+// A log read from more JSON than this holds on to little of what the document took (parse_ocel_json_to_keep).
 constexpr std::size_t kSettledOcelBytes = std::size_t{16} << 20;
 
 // An object-centric upload as the reader takes it, inflated when it came compressed.
@@ -44,6 +46,7 @@ struct OcelRequestLog {
   std::shared_ptr<const KeptOcel> named;  // kept_log
   std::string kept_id;                    // the name its log is kept under now
   bool gone = false;                      // the named log was read in another way than this request needs
+  bool open_output = false;               // the answer is a log the app opens next
 };
 thread_local OcelRequestLog* t_ocel_request = nullptr;
 
@@ -107,9 +110,8 @@ minera::Ocel read_ocel_file(const std::string& bytes, bool literal_names = false
     minera::OcelJsonLimits limits;
     limits.max_bytes = kMaxOcelBytes;
     limits.max_nodes *= 8;
-    auto log = literal_names ? minera::parse_ocel_json_literal_names(text, limits) : minera::parse_ocel_json(text, limits);
-    if (text.size() >= kSettledOcelBytes) minera::detail::settle_ocel(log);
-    return log;
+    if (text.size() >= kSettledOcelBytes) return minera::detail::parse_ocel_json_to_keep(text, limits, literal_names);
+    return literal_names ? minera::parse_ocel_json_literal_names(text, limits) : minera::parse_ocel_json(text, limits);
   };
   std::optional<minera::Ocel> log;
   if (bytes.starts_with(std::string_view("SQLite format 3\0", 16))) {
@@ -135,6 +137,31 @@ minera::Ocel read_ocel_file(const std::string& bytes, bool literal_names = false
   return !as_opened(*log) || literal_names ? json(minera::serialize_ocel_json(*log, minera::OcelJsonFormat::kStandard)) : std::move(*log);
 }
 
+// Reads a file as the log that is kept from now on: under a name, which `id` gets, or beside its bytes.
+std::shared_ptr<const minera::Ocel> read_and_keep_ocel(const std::string& body, bool literal_names, bool by_name, std::string& id) {
+  release_kept_ocel();  // not both the old and the new one while this is read
+  // Its events' and objects' numbers are kept with it (round OL).
+  const std::shared_ptr<const minera::Ocel> log(new minera::Ocel(read_ocel_file(body, literal_names)), [](const minera::Ocel* gone) {
+    minera::ocel_ids::forget_index_of(gone);
+    delete gone;
+  });
+  minera::ocel_ids::keep_index_of(*log);
+  g_trim_after_send = true;
+  try {
+    auto kept = std::make_shared<KeptOcel>();
+    if (by_name) kept->id = next_kept_upload_id();
+    else kept->body = body;
+    kept->literal_names = literal_names;
+    kept->log = log;
+    id = kept->id;
+    std::lock_guard<std::mutex> lock(g_kept_ocel_mutex);
+    g_kept_ocel = std::move(kept);
+  } catch (const std::bad_alloc&) {
+    id.clear();  // Answered without keeping it.
+  }
+  return log;
+}
+
 std::shared_ptr<const minera::Ocel> read_ocel_json(const std::string& body, bool literal_names = false) {
   auto* const request = t_ocel_request;
   if (request && request->named && body == request->named->id) {
@@ -156,26 +183,9 @@ std::shared_ptr<const minera::Ocel> read_ocel_json(const std::string& body, bool
     }
     if (kept && !kept->body.empty() && kept->literal_names == literal_names && kept->body == body) return kept->log;
   }
-  release_kept_ocel();  // not both the old and the new one while this is read
-  // Its events' and objects' numbers are kept with it (round OL).
-  const std::shared_ptr<const minera::Ocel> log(new minera::Ocel(read_ocel_file(body, literal_names)), [](const minera::Ocel* gone) {
-    minera::ocel_ids::forget_index_of(gone);
-    delete gone;
-  });
-  minera::ocel_ids::keep_index_of(*log);
-  g_trim_after_send = true;
-  try {
-    auto kept = std::make_shared<KeptOcel>();
-    if (by_name) kept->id = next_kept_upload_id();
-    else kept->body = body;
-    kept->literal_names = literal_names;
-    kept->log = log;
-    if (by_name) request->kept_id = kept->id;
-    std::lock_guard<std::mutex> lock(g_kept_ocel_mutex);
-    g_kept_ocel = std::move(kept);
-  } catch (const std::bad_alloc&) {
-    // Answered without keeping it.
-  }
+  std::string id;
+  auto log = read_and_keep_ocel(body, literal_names, by_name, id);
+  if (by_name) request->kept_id = std::move(id);
   return log;
 }
 
@@ -226,5 +236,15 @@ httplib::Server::Handler ocel_log_route(httplib::Server::Handler handler, std::s
       handler(request, response);
     }
     if (!log.kept_id.empty()) response.set_header("X-Minera-Kept-Log", log.kept_id);
+    if (log.open_output && response.body.size() >= kKeptOcelBodyBytes && (response.status == -1 || response.status == 200)) {
+      log.named.reset();  // the log it was made of goes first
+      try {
+        std::string id;
+        read_and_keep_ocel(response.body, false, true, id);
+        if (!id.empty()) response.set_header("X-Minera-Kept-Output", id);
+      } catch (const std::exception&) {
+        // The app sends the file then, and hears what is wrong with it.
+      }
+    }
   };
 }

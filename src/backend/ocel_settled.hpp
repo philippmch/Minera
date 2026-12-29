@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -61,5 +62,9 @@ inline void settle_ocel(Ocel& log) {
     old.list(change.cells);
   }
 }
+
+// parse_ocel_json, or parse_ocel_json_literal_names, for a log that stays open: settled where it was read from a tree
+// of the document. One read right from its text lies close together as it is (round PV: 469 and 450 MB).
+[[nodiscard]] Ocel parse_ocel_json_to_keep(std::string_view json, const OcelJsonLimits& limits, bool literal_names);
 
 }  // namespace minera::detail

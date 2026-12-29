@@ -17502,6 +17502,42 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PV, the hundred-forty-sixth usability round: a filtered object-centric log opens in about 4 s instead of 11, and big OCEL 2.0 JSON files are read and written two to three times as fast
+(big logs/speed/memory line, on LM-C287). C++ and frontend.
+
+PU's first lead, on its made purchase-to-pay log (595,794 events, 459,597 objects of 8 types, 1.7 million relations; JSON 265 MB).
+
+| 16 GB, 4 cores | before | now |
+|---|---|---|
+| "Open the filtered log" (214 MB) in Chrome, until its first model | 10.9 s | 3.7 to 4.6 s |
+| Opening the JSON file, the request | 4.6 to 5.3 s | 2.3 to 2.8 s |
+| Writing the filtered log, the request | 3.8 to 4.3 s | 2.0 to 2.2 s |
+| Reading the JSON alone (`parse_ocel_json`) | 3.2 s | 1.0 to 1.3 s |
+| Writing it alone (`serialize_ocel_json`) | 3.1 s | 1.2 s |
+| Memory while reading it, at most | 1,023 MB | 962 MB |
+
+What changed:
+- **A prepared log that the app opens stays with the server.** The app fetched 214 MB, sent them straight back and the server read them. With `open_output=true` (only beside `output`) the server reads the file it answers right away and names the log in `X-Minera-Kept-Output`; the app then asks by that name. PU had kept the log in memory instead of the file, which gave other answers; this one is read from the very text the app gets. The app still has the file, and sends it when the name is gone (410). One log is kept at a time, so the source makes room.
+- **Events and objects are read right from their text**, without a tree of each (`take_text` in `StandardEvents` and `StandardObjects`, ocel.cpp). An entry that is written another way (attributes before the type, an unknown key, an escape in a key, a wrong kind) goes back to the tree, which also words what is wrong. Relations are flat rows with an end for each event, not a list for each. This applies where a list has 8 MB or more.
+- **What follows the reading runs on up to four threads**: the column types, relations, event times and orders; the export finds its rows with three indexes built side by side. Steps that change nothing are found out first and skipped (dates where no type declares one, sorting of sorted events, the look at dropped rows where none is dropped).
+- A log read from its text is no longer copied once more before it is kept: 469 instead of 450 MB held, 0.5 s less.
+
+Not faster: opening the same log as SQLite (5.5 s) or XML (4.1 to 4.5 s). The time in the SQLite reader is spread over a dozen steps of 0.05 to 0.7 s.
+
+Checked: a server built to read lists of a few bytes in parts and on several threads was asked beside the old one: about 1,480 odd JSON texts (key orders, escapes, nulls, repeated ids and keys, wrong kinds, broken text), five questions each, and 180 random logs in every format (ocfuzz2.py, ocfuzz3.py) with 25 each: no differences, the refusals word for word. Of the events in a sample a quarter took the new way, the others the tree. Answers by the name of a prepared log and about its file: 950 of 950 alike. The big log's answers and files are the same to the byte. The fixture replay is 2,673 unchanged. The 321 of 968 backend tests the change can reach pass, the others were not built. vitest 15,952 of 15,952 and tsc on LM-C287. The new test runs clean under the address, undefined-behaviour and thread sanitizers, and the changed core files compile with clang.
+
+Lessons:
+- A threshold hides new code from small random logs. Compile a copy of the file with the thresholds near zero (`sed`, see README.pv) and link it before the library; count in it how often the new way is taken.
+- The server keeps one log. A comparison must ask everything by name before it sends another file.
+
+Ideas for PW, biggest first:
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- Splitting this log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB (the app asks for the summary, 1 s).
+- Opening SQLite logs: events, objects and the id tables are still read one after the other on the first thread.
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round PU, the hundred-forty-fifth usability round: precision by alignments in a fortieth of the time, "Automatic" measures decide quickly, no "Precision 100%" where a check stopped, and object-centric splits that say what ties a log together
 (big logs/speed/memory line, on LM-C285). C++ and frontend.
 

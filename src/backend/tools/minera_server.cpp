@@ -8618,6 +8618,10 @@ OcelPreparationAnswer ocel_preparation_answer(const httplib::Request& request) {
   OcelPreparationAnswer answer;
   answer.preview_rows = ocel_preview_rows(request);
   if (request.has_param("output")) answer.output = ocel_query_size(request, "output", 0);
+  if (ocel_query_bool(request, "open_output", false)) {
+    if (!answer.output) throw std::invalid_argument("open_output goes with output");
+    if (t_ocel_request) t_ocel_request->open_output = true;
+  }
   return answer;
 }
 
@@ -8684,7 +8688,7 @@ void handle_ocel_filter(const httplib::Request& request,
         "allowed", "include_open_source", "attribute_values_json", "column_kind",
         "timestamp_key", "from_json", "to_json", "minimum_counts_json",
         "allowed_json", "activity_key", "object_type_key", "temporary_column", "temporary_separator",
-        "preview_rows", "output"};
+        "preview_rows", "output", "open_output"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key)) {
@@ -9340,7 +9344,7 @@ void handle_ocel_split(const httplib::Request& request,
   try {
     static const std::set<std::string> allowed = {
         "variant", "object_type", "max_objects", "max_degree_centrality",
-        "include_open_source", "preview_rows", "output"};
+        "include_open_source", "preview_rows", "output", "open_output"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -9427,7 +9431,7 @@ void handle_ocel_enrichment(const httplib::Request& request,
                             httplib::Response& response) {
   try {
     static const std::set<std::string> allowed = {
-        "graphs", "lifecycle_qualifiers", "include_open_source", "preview_rows", "output"};
+        "graphs", "lifecycle_qualifiers", "include_open_source", "preview_rows", "output", "open_output"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -13279,7 +13283,7 @@ void forward_runtime_response(httplib::Response& response, const httplib::Result
 // process-tree playout truncation flag and the filtered-log counts.
 constexpr const char* kExposedResponseHeaders =
     "X-Minera-Truncated, X-Minera-Case-Count, X-Minera-Event-Count, X-Minera-Kept-Upload, "
-    "X-Minera-Kept-Log";
+    "X-Minera-Kept-Log, X-Minera-Kept-Output";
 
 bool llm_origin_allowed(const httplib::Request& request, httplib::Response& response) {
   if (!request.has_header("Origin")) return true;

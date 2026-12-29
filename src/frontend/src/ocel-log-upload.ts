@@ -18,6 +18,14 @@ export function appendOcelLog(form: FormData, log: Blob, name?: string, field = 
   if (log.size >= NAMED_FROM_BYTES) logs.set(form, { field, log });
 }
 
+const KEPT_OUTPUT_HEADER = "X-Minera-Kept-Output";
+
+/** Whether the backend has read the log it answers with (round PV): then the file made of the answer goes by that name. */
+export function nameAnsweredOcelLog(log: Blob, response: Response): void {
+  const kept = response.headers?.get(KEPT_OUTPUT_HEADER);
+  if (kept) names.set(log, kept);
+}
+
 /** Sends a request, by the name of its object-centric log where it has one. `send` sends the body it is given. */
 export async function sendNamingOcelLog(body: unknown, send: (body?: FormData) => Promise<Response>): Promise<Response> {
   const entry = typeof FormData !== "undefined" && body instanceof FormData ? logs.get(body) : undefined;

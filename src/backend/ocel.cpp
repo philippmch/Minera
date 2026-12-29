@@ -10,6 +10,7 @@
 #include "ocel_ids.hpp"
 #include "ocel_reader_index.hpp"
 #include "ocel_rows.hpp"
+#include "ocel_settled.hpp"
 #include "ocel_xml_times.hpp"
 #include "ocpn_projection.hpp"
 #include "parallel_parts.hpp"
@@ -453,6 +454,14 @@ class Parser {
               auto key = parser.string_value();
               parser.expect(':');
               part.elements.take(std::move(key), parser.value(2));
+            } else if constexpr (requires { part.elements.take_text(parser); }) {
+              const auto place = parser.pos_;
+              const auto nodes = parser.nodes_;
+              if (!part.elements.take_text(parser)) {
+                parser.pos_ = place;
+                parser.nodes_ = nodes;
+                part.elements.take(parser.value(2));
+              }
             } else {
               part.elements.take(parser.value(2));
             }
@@ -487,6 +496,43 @@ class Parser {
     for (std::size_t i = 0; i <= count; ++i) used(parts[i].elements);
     return true;
   }
+  // Round PV: what a reader of an element's text without its tree (`take_text`) needs. Whatever is not as it expects
+  // it, it leaves to the tree, which also names what is wrong; so these say no more than that something is not there.
+  [[nodiscard]] bool deep_enough(std::size_t depth) const { return depth <= limits_.max_depth; }
+  // Whether the next value opens with `c`; past it then, and counted.
+  bool opens(char c) {
+    skip();
+    if (pos_ >= input_.size() || input_[pos_] != c) return false;
+    ++pos_;
+    ++nodes_;
+    return true;
+  }
+  [[nodiscard]] bool passes(char c) {
+    skip();
+    if (pos_ >= input_.size() || input_[pos_] != c) return false;
+    ++pos_;
+    return true;
+  }
+  // The next key and its colon; empty where there is none, or one with an escape.
+  std::string_view plain_key() {
+    if (!passes('"')) return {};
+    const auto from = pos_;
+    while (pos_ < input_.size() && input_[pos_] != '"' && input_[pos_] != '\\' &&
+           static_cast<unsigned char>(input_[pos_]) >= 0x20)
+      ++pos_;
+    if (pos_ >= input_.size() || input_[pos_] != '"') return {};
+    const auto key = input_.substr(from, pos_ - from);
+    ++pos_;
+    return passes(':') ? key : std::string_view{};
+  }
+  bool text(std::string& into) {
+    skip();
+    if (pos_ >= input_.size() || input_[pos_] != '"') return false;
+    ++nodes_;
+    into = string_value();
+    return true;
+  }
+  Json value_at(std::size_t depth) { return value(depth); }
  private:
   bool array_in_parts(Json::Array& array) {
     if (std::thread::hardware_concurrency() < 2) return false;
@@ -2339,7 +2385,7 @@ Ocel parse_classic(const Json::Object& root, bool literal_names, bool repeated_r
 }
 
 // Leaves the last relation to each object marked, of those marked.
-void keep_last_relations(const std::vector<OcelRelation>& relations, std::vector<bool>& marked) {
+void keep_last_relations(std::span<const OcelRelation> relations, std::span<char> marked) {
   constexpr std::size_t kComparedInPlace = 16;
   if (relations.size() <= kComparedInPlace) {
     for (std::size_t i = 0; i < relations.size(); ++i)
@@ -2495,83 +2541,303 @@ StandardObject read_standard_object(const Json& raw, const StandardAttributeType
   return read;
 }
 
-// The events, or the objects, of an OCEL 2.0 JSON file, in the order it lists them.
-struct StandardEvents {
-  const StandardAttributeTypes* types = nullptr;
-  std::vector<OcelEvent> events;
-  std::vector<std::vector<OcelRelation>> relations;
-  std::vector<std::vector<Json>> qualifiers;
-  std::vector<std::string> untexted_times;
-
-  void resize(std::size_t count) {
-    events.resize(count);
-    relations.resize(count);
-    qualifiers.resize(count);
-    untexted_times.resize(count);
-  }
-  void set(std::size_t index, StandardEvent&& read) {
-    events[index] = std::move(read.event);
-    relations[index] = std::move(read.relations);
-    qualifiers[index] = std::move(read.qualifiers);
-    untexted_times[index] = std::move(read.untexted_time);
-  }
-  void take(Json&& raw) {
-    auto read = read_standard_event(raw, *types);
-    events.push_back(std::move(read.event));
-    relations.push_back(std::move(read.relations));
-    qualifiers.push_back(std::move(read.qualifiers));
-    untexted_times.push_back(std::move(read.untexted_time));
-  }
-  void append(StandardEvents& part);
-};
-struct StandardObjects {
-  const StandardAttributeTypes* types = nullptr;
-  std::vector<OcelObject> objects;
-  std::vector<std::vector<OcelO2oRelation>> o2o;
-  std::vector<std::vector<Json>> qualifiers;
-  std::vector<std::vector<OcelObjectChange>> changes;
-  bool untexted_change_time = false;
-
-  void resize(std::size_t count) {
-    objects.resize(count);
-    o2o.resize(count);
-    qualifiers.resize(count);
-    changes.resize(count);
-  }
-  void set(std::size_t index, StandardObject&& read) {
-    objects[index] = std::move(read.object);
-    o2o[index] = std::move(read.o2o);
-    qualifiers[index] = std::move(read.qualifiers);
-    changes[index] = std::move(read.changes);
-  }
-  void take(Json&& raw) {
-    auto read = read_standard_object(raw, *types, false);
-    objects.push_back(std::move(read.object));
-    o2o.push_back(std::move(read.o2o));
-    qualifiers.push_back(std::move(read.qualifiers));
-    changes.push_back(std::move(read.changes));
-    untexted_change_time = untexted_change_time || read.untexted_change_time;
-  }
-  void append(StandardObjects& part);
-};
 template <typename Row>
 void append_rows(std::vector<Row>& rows, std::vector<Row>& more) {
   rows.insert(rows.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
   more = std::vector<Row>();
 }
-void StandardEvents::append(StandardEvents& part) {
-  append_rows(events, part.events);
-  append_rows(relations, part.relations);
-  append_rows(qualifiers, part.qualifiers);
-  append_rows(untexted_times, part.untexted_times);
+
+// The relations of a list's events, or the links of its objects: one row after the other, and where each entry's end
+// (round PV: a list for each of 600,000 events, and one for its qualifiers, took longer than what they hold).
+template <typename Row>
+struct NestedRows {
+  std::vector<Row> rows;
+  std::vector<Json> qualifiers;   // as the file has them, a row each
+  std::vector<std::size_t> ends;  // by entry
+
+  [[nodiscard]] std::size_t begin_of(std::size_t entry) const { return entry == 0 ? 0 : ends[entry - 1]; }
+  void take(std::vector<Row>& own, std::vector<Json>& own_qualifiers) {
+    append_rows(rows, own);
+    append_rows(qualifiers, own_qualifiers);
+    ends.push_back(rows.size());
+  }
+  // Only the rows of these entries, in this order.
+  void keep(const std::vector<std::size_t>& entries) {
+    NestedRows kept;
+    for (const auto entry : entries) {
+      for (auto i = begin_of(entry); i < ends[entry]; ++i) {
+        kept.rows.push_back(std::move(rows[i]));
+        kept.qualifiers.push_back(std::move(qualifiers[i]));
+      }
+      kept.ends.push_back(kept.rows.size());
+    }
+    *this = std::move(kept);
+  }
+};
+
+// The rows of all parts' `column`, one part after the other.
+template <typename Part, typename Column>
+auto joined_rows(std::vector<Part>& parts, const Column& column) {
+  std::remove_reference_t<decltype(column(parts.front()))> rows;
+  std::size_t count = 0;
+  for (auto& part : parts) count += column(part).size();
+  rows.reserve(count);
+  for (auto& part : parts) append_rows(rows, column(part));
+  return rows;
 }
-void StandardObjects::append(StandardObjects& part) {
-  append_rows(objects, part.objects);
-  append_rows(o2o, part.o2o);
-  append_rows(qualifiers, part.qualifiers);
-  append_rows(changes, part.changes);
-  untexted_change_time = untexted_change_time || part.untexted_change_time;
+template <typename Part, typename Nested>
+auto joined_ends(std::vector<Part>& parts, const Nested& nested) {
+  std::vector<std::size_t> ends;
+  std::size_t before = 0;
+  for (auto& part : parts) {
+    for (const auto end : nested(part).ends) ends.push_back(before + end);
+    before = ends.empty() ? 0 : ends.back();
+  }
+  return ends;
 }
+
+// Reads {"objectId": text, "qualifier": value}, ... up to the list's end as rows of `nested` (their owner's id is
+// still to come); false where one is written otherwise.
+template <typename Row, typename Target>
+bool read_plain_relations(Parser& parser, NestedRows<Row>& nested, const Target& target) {
+  if (!parser.opens('[')) return false;
+  if (parser.passes(']')) return true;
+  do {
+    if (!parser.opens('{')) return false;
+    Row row;
+    Json qualifier;
+    bool object = false, qualified = false;
+    do {
+      const auto key = parser.plain_key();
+      if (key == "objectId" && !object) {
+        if (!parser.text(target(row))) return false;
+        object = true;
+      } else if (key == "qualifier" && !qualified) {
+        qualifier = parser.value_at(5);
+        qualified = true;
+      } else {
+        return false;
+      }
+    } while (parser.passes(','));
+    if (!object || !qualified || !parser.passes('}')) return false;
+    nested.rows.push_back(std::move(row));
+    nested.qualifiers.push_back(std::move(qualifier));
+  } while (parser.passes(','));
+  return parser.passes(']');
+}
+
+// The events, or the objects, of an OCEL 2.0 JSON file, in the order it lists them.
+struct StandardEvents {
+  const StandardAttributeTypes* types = nullptr;
+  std::vector<OcelEvent> events;
+  NestedRows<OcelRelation> relations;
+  std::vector<std::string> untexted_times;
+  std::size_t from_trees = 0;             // how many of them were read from a tree of their text
+  std::vector<OcelAttribute> attributes;  // of the event being read
+
+  void take(StandardEvent&& read) {
+    events.push_back(std::move(read.event));
+    relations.take(read.relations, read.qualifiers);
+    untexted_times.push_back(std::move(read.untexted_time));
+    ++from_trees;
+  }
+  void take(Json&& raw) { take(read_standard_event(raw, *types)); }
+  // An event written as pm4py, Minera and most others write one, read right from its text.
+  bool take_text(Parser& parser) {
+    const auto rows = relations.rows.size();
+    if (read_text(parser)) return true;
+    relations.rows.erase(relations.rows.begin() + static_cast<std::ptrdiff_t>(rows), relations.rows.end());
+    relations.qualifiers.erase(relations.qualifiers.begin() + static_cast<std::ptrdiff_t>(rows), relations.qualifiers.end());
+    return false;
+  }
+  // The events of all parts, in order: each kind of row on a thread of its own.
+  static StandardEvents joined(std::vector<StandardEvents>& parts) {
+    StandardEvents all;
+    detail::in_parallel_tasks(4, 4, 1, [&](std::size_t i) {
+      if (i == 0) all.relations.rows = joined_rows(parts, [](StandardEvents& part) -> auto& { return part.relations.rows; });
+      else if (i == 1) all.events = joined_rows(parts, [](StandardEvents& part) -> auto& { return part.events; });
+      else if (i == 2) all.relations.qualifiers = joined_rows(parts, [](StandardEvents& part) -> auto& { return part.relations.qualifiers; });
+      else all.untexted_times = joined_rows(parts, [](StandardEvents& part) -> auto& { return part.untexted_times; });
+    });
+    all.relations.ends = joined_ends(parts, [](StandardEvents& part) -> auto& { return part.relations; });
+    for (const auto& part : parts) all.from_trees += part.from_trees;
+    return all;
+  }
+
+ private:
+  bool read_text(Parser& parser) {
+    if (!parser.deep_enough(6) || !parser.opens('{')) return false;
+    OcelEvent event;
+    bool id = false, type = false, time = false, valued = false, related = false;
+    const auto first = relations.rows.size();
+    attributes.clear();
+    do {
+      const auto key = parser.plain_key();
+      if (key == "id" && !id) id = parser.text(event.id);
+      else if (key == "type" && !type) type = parser.text(event.activity);
+      else if (key == "time" && !time) time = parser.text(event.timestamp);
+      else if (key == "attributes" && type && !valued) valued = read_attributes(parser, event.activity);
+      else if (key == "relationships" && !related)
+        related = read_plain_relations(parser, relations, [](OcelRelation& row) -> std::string& { return row.object_id; });
+      else return false;
+      if (!(key == "id" ? id : key == "type" ? type : key == "time" ? time : key == "attributes" ? valued : related))
+        return false;
+    } while (parser.passes(','));
+    if (!id || !type || !time || !parser.passes('}')) return false;
+    for (auto i = first; i < relations.rows.size(); ++i) relations.rows[i].event_id = event.id;
+    relations.ends.push_back(relations.rows.size());
+    event.attributes.assign(std::make_move_iterator(attributes.begin()), std::make_move_iterator(attributes.end()));
+    events.push_back(std::move(event));
+    untexted_times.emplace_back();
+    return true;
+  }
+  bool read_attributes(Parser& parser, const std::string& activity) {
+    if (!parser.opens('[')) return false;
+    if (parser.passes(']')) return true;
+    do {
+      if (!parser.opens('{')) return false;
+      std::string name;
+      Json value;
+      bool named = false, valued = false;
+      do {
+        const auto key = parser.plain_key();
+        if (key == "name" && !named) {
+          if (!parser.text(name)) return false;
+          named = true;
+        } else if (key == "value" && !valued) {
+          value = parser.value_at(5);
+          valued = true;
+        } else {
+          return false;
+        }
+      } while (parser.passes(','));
+      if (!named || !valued || !parser.passes('}') || !value.is_scalar()) return false;
+      auto read = standard_scalar(value, "value", standard_attribute_type(*types, activity, name));
+      attributes.push_back({std::move(name), std::move(read)});
+    } while (parser.passes(','));
+    return parser.passes(']');
+  }
+};
+struct StandardObjects {
+  const StandardAttributeTypes* types = nullptr;
+  std::vector<OcelObject> objects;
+  NestedRows<OcelO2oRelation> o2o;
+  std::vector<OcelObjectChange> changes;
+  bool untexted_change_time = false;
+  std::size_t from_trees = 0;
+  struct Attribute {
+    std::string name, time;
+    OcelValue value;
+    std::size_t group = 0;  // the place of its name among the object's
+  };
+  std::vector<Attribute> attributes;  // of the object being read
+
+  void take(StandardObject&& read) {
+    objects.push_back(std::move(read.object));
+    o2o.take(read.o2o, read.qualifiers);
+    append_rows(changes, read.changes);
+    untexted_change_time = untexted_change_time || read.untexted_change_time;
+    ++from_trees;
+  }
+  void take(Json&& raw) { take(read_standard_object(raw, *types, false)); }
+  bool take_text(Parser& parser) {
+    const auto rows = o2o.rows.size();
+    if (read_text(parser)) return true;
+    o2o.rows.erase(o2o.rows.begin() + static_cast<std::ptrdiff_t>(rows), o2o.rows.end());
+    o2o.qualifiers.erase(o2o.qualifiers.begin() + static_cast<std::ptrdiff_t>(rows), o2o.qualifiers.end());
+    return false;
+  }
+  static StandardObjects joined(std::vector<StandardObjects>& parts) {
+    StandardObjects all;
+    detail::in_parallel_tasks(4, 4, 1, [&](std::size_t i) {
+      if (i == 0) all.objects = joined_rows(parts, [](StandardObjects& part) -> auto& { return part.objects; });
+      else if (i == 1) all.o2o.rows = joined_rows(parts, [](StandardObjects& part) -> auto& { return part.o2o.rows; });
+      else if (i == 2) all.changes = joined_rows(parts, [](StandardObjects& part) -> auto& { return part.changes; });
+      else all.o2o.qualifiers = joined_rows(parts, [](StandardObjects& part) -> auto& { return part.o2o.qualifiers; });
+    });
+    all.o2o.ends = joined_ends(parts, [](StandardObjects& part) -> auto& { return part.o2o; });
+    for (const auto& part : parts) {
+      all.untexted_change_time = all.untexted_change_time || part.untexted_change_time;
+      all.from_trees += part.from_trees;
+    }
+    return all;
+  }
+
+ private:
+  bool read_text(Parser& parser) {
+    if (!parser.deep_enough(6) || !parser.opens('{')) return false;
+    OcelObject object;
+    bool id = false, type = false, valued = false, related = false;
+    const auto first = o2o.rows.size();
+    attributes.clear();
+    do {
+      const auto key = parser.plain_key();
+      if (key == "id" && !id) id = parser.text(object.id);
+      else if (key == "type" && !type) type = parser.text(object.type);
+      else if (key == "attributes" && type && !valued) valued = read_attributes(parser, object.type);
+      else if (key == "relationships" && !related)
+        related = read_plain_relations(parser, o2o, [](OcelO2oRelation& row) -> std::string& { return row.target_id; });
+      else return false;
+      if (!(key == "id" ? id : key == "type" ? type : key == "attributes" ? valued : related)) return false;
+    } while (parser.passes(','));
+    if (!id || !type || !parser.passes('}')) return false;
+    for (auto i = first; i < o2o.rows.size(); ++i) o2o.rows[i].source_id = object.id;
+    o2o.ends.push_back(o2o.rows.size());
+    // The first entry of each name is the object's value, the others its changes, name by name.
+    std::size_t names = 0;
+    for (std::size_t i = 0; i < attributes.size(); ++i) {
+      auto& attribute = attributes[i];
+      std::size_t same = 0;
+      while (same < i && attributes[same].name != attribute.name) ++same;
+      attribute.group = same < i ? attributes[same].group : names++;
+    }
+    object.attributes.reserve(names);
+    if (names != attributes.size())
+      std::stable_sort(attributes.begin(), attributes.end(),
+                       [](const Attribute& a, const Attribute& b) { return a.group < b.group; });
+    for (std::size_t i = 0; i < attributes.size(); ++i) {
+      auto& attribute = attributes[i];
+      if (i != 0 && attributes[i - 1].group == attribute.group)
+        changes.push_back({object.id, object.type, std::move(attribute.time), std::move(attribute.name),
+                           std::move(attribute.value), OcelRawTime::kNone, {}, false});
+      else
+        object.attributes.push_back({std::move(attribute.name), std::move(attribute.value)});
+    }
+    objects.push_back(std::move(object));
+    return true;
+  }
+  bool read_attributes(Parser& parser, const std::string& owner) {
+    // So many that finding the first of each name by comparing them all would take long.
+    constexpr std::size_t kNamesCompared = 64;
+    if (!parser.opens('[')) return false;
+    if (parser.passes(']')) return true;
+    do {
+      if (attributes.size() == kNamesCompared || !parser.opens('{')) return false;
+      Attribute attribute;
+      Json value;
+      bool named = false, valued = false, timed = false;
+      do {
+        const auto key = parser.plain_key();
+        if (key == "name" && !named) {
+          if (!parser.text(attribute.name)) return false;
+          named = true;
+        } else if (key == "time" && !timed) {
+          if (!parser.text(attribute.time)) return false;
+          timed = true;
+        } else if (key == "value" && !valued) {
+          value = parser.value_at(5);
+          valued = true;
+        } else {
+          return false;
+        }
+      } while (parser.passes(','));
+      if (!named || !valued || !timed || !parser.passes('}') || !value.is_scalar()) return false;
+      attribute.value = standard_scalar(value, "value", standard_attribute_type(*types, owner, attribute.name));
+      attributes.push_back(std::move(attribute));
+    } while (parser.passes(','));
+    return parser.passes(']');
+  }
+};
 
 // Round OI: the events and objects of a large OCEL 2.0 JSON file, each read as soon as its text is, on several
 // threads. The tree of the whole document took eight times the file's bytes, and most of the time went into making
@@ -2598,11 +2864,11 @@ struct StandardListed {
     }
     const auto read = [&](auto rows, auto& listed) {
       using Rows = decltype(rows);
-      Rows all;
+      std::vector<Rows> parts;
       if (!parser.elements_in_parts([&] { Rows part; part.types = &types; return part; },
-                                    [&](Rows& part) { all.append(part); }))
+                                    [&](Rows& part) { parts.push_back(std::move(part)); }))
         return false;
-      listed = std::move(all);
+      listed = Rows::joined(parts);
       return true;
     };
     return of_events ? read(StandardEvents{}, events) : read(StandardObjects{}, objects);
@@ -2658,14 +2924,14 @@ Ocel parse_standard(Json::Object& root, bool typed_qualifiers, bool repeated_rel
   if (listed.events) {
     read_events = std::move(*listed.events);
   } else {
-    read_events.resize(event_array.array().size());
+    std::vector<StandardEvent> read(event_array.array().size());
     each_listed(event_array, [&](std::size_t index, const Json& raw) {
-      read_events.set(index, read_standard_event(raw, event_attribute_types));
+      read[index] = read_standard_event(raw, event_attribute_types);
     });
+    for (auto& event : read) read_events.take(std::move(event));
   }
   log.events = std::move(read_events.events);
   auto& event_relations = read_events.relations;
-  auto& event_qualifiers = read_events.qualifiers;
   auto& untexted_times = read_events.untexted_times;
   // Each id's place: that of its first listing among the first listings.
   // Moves the last listings there where an id repeats, and answers whether one did.
@@ -2688,8 +2954,7 @@ Ocel parse_standard(Json::Object& root, bool typed_qualifiers, bool repeated_rel
   ocel_ids::PlaceTable event_index(log.events.size());
   places_of(log.events, event_index, [&](const std::vector<std::size_t>& last) {
     rows_at(log.events, last);
-    rows_at(event_relations, last);
-    rows_at(event_qualifiers, last);
+    event_relations.keep(last);
     rows_at(untexted_times, last);
   });
   const auto& object_array = standard_key(root, "objects");
@@ -2705,26 +2970,19 @@ Ocel parse_standard(Json::Object& root, bool typed_qualifiers, bool repeated_rel
   if (listed.objects) {
     read_objects = std::move(*listed.objects);
   } else {
-    read_objects.resize(object_array.array().size());
-    std::atomic<bool> untexted{false};
+    std::vector<StandardObject> read(object_array.array().size());
     each_listed(object_array, [&](std::size_t index, const Json& raw) {
-      auto read = read_standard_object(raw, object_attribute_types, text_changes);
-      if (read.untexted_change_time) untexted = true;
-      read_objects.set(index, std::move(read));
+      read[index] = read_standard_object(raw, object_attribute_types, text_changes);
     });
-    read_objects.untexted_change_time = untexted;
+    for (auto& object : read) read_objects.take(std::move(object));
   }
   log.objects = std::move(read_objects.objects);
+  log.object_changes = std::move(read_objects.changes);
   auto& object_o2o = read_objects.o2o;
-  auto& object_qualifiers = read_objects.qualifiers;
-  for (auto& changes : read_objects.changes)
-    log.object_changes.insert(log.object_changes.end(), std::make_move_iterator(changes.begin()),
-                              std::make_move_iterator(changes.end()));
   ocel_ids::PlaceTable object_index(log.objects.size());
   places_of(log.objects, object_index, [&](const std::vector<std::size_t>& last) {
     rows_at(log.objects, last);
-    rows_at(object_o2o, last);
-    rows_at(object_qualifiers, last);
+    object_o2o.keep(last);
   });
   // Round EX: read_ocel2_json keeps a JSON number or bool qualifier, typed
   // by its frame (classic_json::frame_qualifier; observed black-box, probes
@@ -2735,26 +2993,27 @@ Ocel parse_standard(Json::Object& root, bool typed_qualifiers, bool repeated_rel
   // objects it then drops (empty names) count too. A list, dict, integer
   // past 64 bits or infinite float is refused. A transport's typed
   // qualifiers keep their own kinds.
-  const auto type_qualifiers = [&](auto& rows, const std::vector<Json>& values,
-                                   const std::vector<bool>& counted, const classic_json::Column& column,
-                                   const char* what) {
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-      if (!counted[i]) continue;
-      const Json* value = &values[i];
-      if (typed_qualifiers && !value->is_null()) {
-        if (const auto typed = classic_json::typed_transport_qualifier(*value)) {
-          std::tie(rows[i].qualifier, rows[i].qualifier_kind) = *typed;
+  const auto type_qualifiers = [&](auto& nested, const auto& counted, const classic_json::Column& column, const char* what) {
+    detail::in_parallel_parts(nested.rows.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+      for (auto i = begin; i < end; ++i) {
+        if (!counted(i)) continue;
+        auto& row = nested.rows[i];
+        const Json* value = &nested.qualifiers[i];
+        if (typed_qualifiers && !value->is_null()) {
+          if (const auto typed = classic_json::typed_transport_qualifier(*value)) {
+            std::tie(row.qualifier, row.qualifier_kind) = *typed;
+            continue;
+          }
+          row.qualifier = str(*value, "qualifier");
           continue;
         }
-        rows[i].qualifier = str(*value, "qualifier");
-        continue;
+        std::string refusal;
+        std::tie(row.qualifier, row.qualifier_kind) = classic_json::frame_qualifier(value, column.kind(), refusal);
+        if (!refusal.empty())
+          throw std::invalid_argument(std::string("OCEL JSON ") + what + " qualifier " + refusal +
+                                      ", which a native OCEL cannot hold");
       }
-      std::string refusal;
-      std::tie(rows[i].qualifier, rows[i].qualifier_kind) = classic_json::frame_qualifier(value, column.kind(), refusal);
-      if (!refusal.empty())
-        throw std::invalid_argument(std::string("OCEL JSON ") + what + " qualifier " + refusal +
-                                    ", which a native OCEL cannot hold");
-    }
+    });
   };
   for (auto& change : log.object_changes) change.object_type = log.objects[object_index.find(change.object_id)].type;
   for (const auto& object : log.objects) log.object_type_attributes.try_emplace(object.type);
@@ -2769,61 +3028,61 @@ Ocel parse_standard(Json::Object& root, bool typed_qualifiers, bool repeated_rel
   if (read_objects.untexted_change_time) throw std::invalid_argument("OCEL field must be string: time");
   {
     classic_json::Column column;
-    for (const auto& values : object_qualifiers)
-      for (const auto& value : values) column.observe(&value);
-    for (std::size_t o = 0; o < object_o2o.size(); ++o)
-      type_qualifiers(object_o2o[o], object_qualifiers[o], std::vector<bool>(object_o2o[o].size(), true), column,
-                      "object relationship");
+    for (const auto& value : object_o2o.qualifiers) column.observe(&value);
+    type_qualifiers(object_o2o, [](std::size_t) { return true; }, column, "object relationship");
     // Round EY: the column keeps its dtype when rows go (Ocel::o2o_qualifier_dtype).
     bool filled = false;
-    for (std::size_t o = 0; o < object_qualifiers.size(); ++o)
+    for (std::size_t o = 0; o < log.objects.size(); ++o)
       if (!log.objects[o].id.empty())
-        for (const auto& value : object_qualifiers[o]) filled = filled || classic_json::missing_value(value);
+        for (auto i = object_o2o.begin_of(o); i < object_o2o.ends[o]; ++i)
+          filled = filled || classic_json::missing_value(object_o2o.qualifiers[i]);
     if (!typed_qualifiers) log.o2o_qualifier_dtype = classic_json::filled_qualifier_dtype(column.kind(), filled);
   }
-  for (auto& relations : object_o2o)
-    for (auto& relation : relations) log.o2o.push_back(std::move(relation));
+  log.o2o = std::move(object_o2o.rows);
   // read_ocel2_json drops a relation to an unlisted object (and the event
   // when it keeps none), observed black-box.
   // Round EX: the relations frame's qualifier column (see the O2O frame
   // above); a relation the reader replaces by a later one to the same
   // object is no row of it.
   {
-    std::vector<std::vector<bool>> counted(event_relations.size());
+    auto& rows = event_relations.rows;
+    std::vector<char> counted(rows.size(), 1);
     classic_json::Column column;
     std::mutex column_mutex;
-    detail::in_parallel_parts(event_relations.size(), 5'000, [&](std::size_t begin, std::size_t end) {
+    bool every = true;
+    detail::in_parallel_parts(log.events.size(), 5'000, [&](std::size_t begin, std::size_t end) {
       classic_json::Column seen;
+      bool all = true;
       for (std::size_t e = begin; e < end; ++e) {
-        const auto& relations = event_relations[e];
-        counted[e].assign(relations.size(), true);
+        const auto first = event_relations.begin_of(e), last = event_relations.ends[e];
         std::size_t listed = 0;
-        for (std::size_t i = 0; i < relations.size(); ++i) {
-          if (!object_index.contains(relations[i].object_id)) counted[e][i] = false;
+        for (auto i = first; i < last; ++i) {
+          if (!object_index.contains(rows[i].object_id)) counted[i] = false;
           else ++listed;
         }
-        if (!repeated_relations && listed > 1) keep_last_relations(relations, counted[e]);
-        for (std::size_t i = 0; i < relations.size(); ++i)
-          if (counted[e][i]) seen.observe(&event_qualifiers[e][i]);
+        if (!repeated_relations && listed > 1)
+          keep_last_relations(std::span(rows).subspan(first, last - first), std::span(counted).subspan(first, last - first));
+        for (auto i = first; i < last; ++i) {
+          if (counted[i]) seen.observe(&event_relations.qualifiers[i]);
+          else all = false;
+        }
       }
       const std::lock_guard<std::mutex> lock(column_mutex);
       column.join(seen);
+      every = every && all;
     });
     // Each event's relations stand together, one per object unless the document says that it repeats them.
-    std::vector<std::size_t> start(event_relations.size() + 1);
-    for (std::size_t e = 0; e < event_relations.size(); ++e)
-      start[e + 1] = start[e] + static_cast<std::size_t>(std::count(counted[e].begin(), counted[e].end(), true));
-    log.relations.resize(start.back());
-    detail::in_parallel_parts(event_relations.size(), 5'000, [&](std::size_t begin, std::size_t end) {
-      for (std::size_t e = begin; e < end; ++e) {
-        type_qualifiers(event_relations[e], event_qualifiers[e], counted[e], column, "event relationship");
-        auto at = start[e];
-        for (std::size_t i = 0; i < event_relations[e].size(); ++i)
-          if (counted[e][i]) log.relations[at++] = std::move(event_relations[e][i]);
-        event_relations[e] = std::vector<OcelRelation>();
-        event_qualifiers[e] = std::vector<Json>();
+    type_qualifiers(event_relations, [&](std::size_t i) { return counted[i] != 0; }, column, "event relationship");
+    if (!every) {
+      std::size_t kept = 0;
+      for (std::size_t i = 0; i < rows.size(); ++i) {
+        if (!counted[i]) continue;
+        if (kept != i) rows[kept] = std::move(rows[i]);
+        ++kept;
       }
-    });
+      rows.resize(kept);
+    }
+    log.relations = std::move(rows);
     if (!typed_qualifiers) log.relation_qualifier_dtype = classic_json::frame_qualifier_dtype(column.kind());
   }
   for (const auto& event : log.events) log.event_type_attributes.try_emplace(event.activity);
@@ -2870,37 +3129,34 @@ Ocel parse_standard(Json::Object& root, bool typed_qualifiers, bool repeated_rel
   // declare and print as floats (observed black-box). The rows that stay may
   // all hold a value, so the ints become floats here. A change row holds
   // only its own field.
-  const auto floatify = [](std::size_t rows, const ocel_frame::Columns& columns, auto&& for_each_value) {
-    (void)rows;
-    for_each_value([&](const std::string& key, OcelValue& value) {
-      if (const auto* integer = std::get_if<std::int64_t>(&value);
-          integer != nullptr && columns.dtype(key) == ocel_frame::Dtype::kFloat64)
-        value = static_cast<double>(*integer);
+  const auto floatify = [](auto& rows, const auto& observe, const auto& each_value) {
+    ocel_frame::Columns columns;
+    ocel_frame::observe_rows(columns, rows, observe);
+    const auto floats = [&](const std::string& key) {
+      const auto* stats = columns.stats(key);
+      return stats != nullptr && stats->has_int && columns.dtype(key) == ocel_frame::Dtype::kFloat64;
+    };
+    if (std::none_of(columns.names().begin(), columns.names().end(), floats)) return;
+    detail::in_parallel_parts(rows.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+      for (auto i = begin; i < end; ++i)
+        each_value(rows[i], [&](const std::string& key, OcelValue& value) {
+          if (const auto* integer = std::get_if<std::int64_t>(&value); integer != nullptr && floats(key))
+            value = static_cast<double>(*integer);
+        });
     });
   };
-  {
-    ocel_frame::Columns columns;
-    for (const auto& event : log.events) columns.observe_row(event.attributes);
-    floatify(log.events.size(), columns, [&](auto&& visit) {
-      for (auto& event : log.events)
-        for (auto& attribute : event.attributes) visit(attribute.key, attribute.value);
-    });
-  }
-  {
-    ocel_frame::Columns columns;
-    for (const auto& object : log.objects) columns.observe_row(object.attributes);
-    floatify(log.objects.size(), columns, [&](auto&& visit) {
-      for (auto& object : log.objects)
-        for (auto& attribute : object.attributes) visit(attribute.key, attribute.value);
-    });
-  }
-  {
-    ocel_frame::Columns columns;
-    for (const auto& change : log.object_changes) columns.observe_row({{change.field, change.value}});
-    floatify(log.object_changes.size(), columns, [&](auto&& visit) {
-      for (auto& change : log.object_changes) visit(change.field, change.value);
-    });
-  }
+  const auto observe_attributes = [](ocel_frame::Columns& columns, const auto& row) { columns.observe_row(row.attributes); };
+  const auto each_attribute = [](auto& row, const auto& visit) {
+    for (auto& attribute : row.attributes) visit(attribute.key, attribute.value);
+  };
+  floatify(log.events, observe_attributes, each_attribute);
+  floatify(log.objects, observe_attributes, each_attribute);
+  floatify(log.object_changes,
+           [](ocel_frame::Columns& columns, const OcelObjectChange& change) {
+             columns.add_rows(1);
+             columns.observe(change.field, change.value);
+           },
+           [](OcelObjectChange& change, const auto& visit) { visit(change.field, change.value); });
   // Round EO: read_ocel2_json builds its changes frame from records of an
   // object id, type, "ocel:field", the field's value and "ocel:timestamp",
   // so its field column stands first and its time column after the first
@@ -2916,7 +3172,30 @@ Ocel parse_standard(Json::Object& root, bool typed_qualifiers, bool repeated_rel
   return log;
 }
 
-void write_string(std::ostringstream& out, std::string_view s) { out << '"'; for (unsigned char c : s) { switch (c) { case '"': out << "\\\""; break; case '\\': out << "\\\\"; break; case '\b': out << "\\b"; break; case '\f': out << "\\f"; break; case '\n': out << "\\n"; break; case '\r': out << "\\r"; break; case '\t': out << "\\t"; break; default: if (c < 0x20) { out << "\\u00" << "0123456789abcdef"[(c >> 4) & 15] << "0123456789abcdef"[c & 15]; } else out << static_cast<char>(c); } } out << '"'; }
+// What needs no escape goes out in one piece (round PV: a character at a time was most of writing a log).
+void write_string(std::ostringstream& out, std::string_view s) {
+  const auto plain = [](unsigned char c) { return c >= 0x20 && c != '"' && c != '\\'; };
+  out.put('"');
+  for (std::size_t at = 0; at < s.size();) {
+    auto end = at;
+    while (end < s.size() && plain(static_cast<unsigned char>(s[end]))) ++end;
+    if (end != at) out.write(s.data() + at, static_cast<std::streamsize>(end - at));
+    if (end == s.size()) break;
+    const auto c = static_cast<unsigned char>(s[end]);
+    switch (c) {
+      case '"': out << "\\\""; break;
+      case '\\': out << "\\\\"; break;
+      case '\b': out << "\\b"; break;
+      case '\f': out << "\\f"; break;
+      case '\n': out << "\\n"; break;
+      case '\r': out << "\\r"; break;
+      case '\t': out << "\\t"; break;
+      default: out << "\\u00" << "0123456789abcdef"[(c >> 4) & 15] << "0123456789abcdef"[c & 15];
+    }
+    at = end + 1;
+  }
+  out.put('"');
+}
 // An OCDFG edge's key in its object type's map: "source->target". Activity
 // names may hold "->" themselves, so two edges can share that text (a ->
 // "b->c" and "a->b" -> c); a repeat gets "#2", "#3", ... so the JSON object
@@ -3480,8 +3759,9 @@ static void order_rows_by_ids(std::vector<Row>& rows, const std::vector<std::str
   rows = std::move(ordered);
 }
 
+// `scattered` tells whether the log's texts lie among what a tree of the document took (see ocel_settled.hpp).
 static Ocel parse_ocel_json_names(std::string_view json, const OcelJsonLimits& limits,
-                                 bool literal_names) {
+                                 bool literal_names, bool* scattered = nullptr) {
   // pm4py reads the document with json.load: an object id repeated in the
   // classic "ocel:objects" (under another type, say) is the last entry, in
   // the place of the first.
@@ -3506,6 +3786,11 @@ static Ocel parse_ocel_json_names(std::string_view json, const OcelJsonLimits& l
   if (listed.overtaken(keys)) {
     listed = StandardListed();
     root = Parser(parser).parse();
+  }
+  if (scattered) {
+    const auto from_text = [](const auto& list, const auto& rows) { return list && list->from_trees * 20 <= rows(*list); };
+    *scattered = !from_text(listed.events, [](const StandardEvents& list) { return list.events.size(); }) ||
+                 !from_text(listed.objects, [](const StandardObjects& list) { return list.objects.size(); });
   }
   if (!root.is_object()) throw std::invalid_argument("OCEL root must be object");
   const auto& r = root.object();
@@ -4420,21 +4705,34 @@ void convert_ocel_date_attributes(Ocel& log, OcelTimestampReader reader) {
     const auto type = lower_ascii(found->second);
     return type.find("date") != std::string::npos || type.find("time") != std::string::npos;
   };
+  // Round PV: a log that declares no date is not walked, others in parts.
+  const auto any_declared = [&](const OcelTypeCatalog& catalog) {
+    return std::any_of(catalog.begin(), catalog.end(), [&](const auto& schema) {
+      return std::any_of(schema.second.begin(), schema.second.end(),
+                         [&](const auto& attribute) { return declared(catalog, schema.first, attribute.first); });
+    });
+  };
   const auto convert = [reader](OcelValue& value, bool change) {
     convert_ocel_date_value(value, reader, change);
   };
   // Round EZ: a value the reference keeps as a text stays (OcelAttribute::text).
-  for (auto& event : log.events)
-    for (auto& attribute : event.attributes)
-      if (!attribute.text && declared(log.event_type_attributes, event.activity, attribute.key))
-        convert(attribute.value, false);
+  const auto convert_rows = [&](auto& rows, const OcelTypeCatalog& catalog, const auto& owner_of) {
+    if (!any_declared(catalog)) return;
+    detail::in_parallel_parts(rows.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+      for (auto i = begin; i < end; ++i)
+        for (auto& attribute : rows[i].attributes)
+          if (!attribute.text && declared(catalog, owner_of(rows[i]), attribute.key)) convert(attribute.value, false);
+    });
+  };
+  convert_rows(log.events, log.event_type_attributes,
+               [](const OcelEvent& event) -> const std::string& { return event.activity; });
+  convert_rows(log.objects, log.object_type_attributes,
+               [](const OcelObject& object) -> const std::string& { return object.type; });
+  if (log.object_changes.empty() || !any_declared(log.object_type_attributes)) return;
   std::unordered_map<std::string_view, std::string_view> object_types;
-  for (auto& object : log.objects) {
-    object_types.emplace(object.id, object.type);
-    for (auto& attribute : object.attributes)
-      if (!attribute.text && declared(log.object_type_attributes, object.type, attribute.key))
-        convert(attribute.value, false);
-  }
+  if (std::any_of(log.object_changes.begin(), log.object_changes.end(),
+                  [](const OcelObjectChange& change) { return change.object_type.empty(); }))
+    for (const auto& object : log.objects) object_types.emplace(object.id, object.type);
   // read_ocel2_json stamps a field's naive change values UTC only when the
   // field's column of the changes frame holds nothing but naive datetimes
   // (and missing values): next to a text, a number or an aware value the
@@ -4600,8 +4898,9 @@ void sort_ocel2_sqlite_events(Ocel& log, const std::vector<OcelSqliteTime>& time
     // Each event keeps its text when native reads it as pandas' instant;
     // otherwise it becomes that instant's UTC text, NaT an empty text.
     std::vector<std::string> texts(times.size());
-    for (std::size_t i = 0; i < times.size(); ++i)
-      texts[i] = sqlite_time_text(log.events[i].timestamp, times[i], (*instants)[i]);
+    detail::in_parallel_parts(times.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+      for (auto i = begin; i < end; ++i) texts[i] = sqlite_time_text(log.events[i].timestamp, times[i], (*instants)[i]);
+    });
     for (std::size_t i = 0; i < times.size(); ++i) log.events[i].timestamp = std::move(texts[i]);
     sort_ocel_events(log, OcelTimestampReader::kInstantNanoseconds, false);
     return;
@@ -4823,88 +5122,109 @@ static void sort_ocel_events(Ocel& log, OcelTimestampReader reader, bool keep_na
   // the ISO wall-clock fields (an OCEL 2.0 XML dateutil fallback with an
   // offset keys on its instant).
   std::vector<std::tuple<std::int64_t, std::int64_t, std::size_t>> keys;
-  keys.reserve(log.events.size());
   bool aware = false, naive = false, unknown = false;  // kDateutil readings
   // Each stored text becomes the value the reference stores: the wall clock
   // stamped UTC for an ISO reading, the UTC instant for SQLite and for an
   // aware dateutil value, the wall clock for a naive one.
-  std::vector<std::pair<std::size_t, std::string>> rewrites;
   const bool truncates = !keep_nanoseconds;
-  const auto store = [&](std::size_t index, std::int64_t microseconds, bool aware = true) {
-    const auto& text = log.events[index].timestamp;
-    if (!natively_stored(text, microseconds, aware, truncates))
-      rewrites.emplace_back(index, stored_timestamp_text(text, microseconds, true, aware));
-  };
   // SQLite events without a time (NaT) go after every dated event, in their
   // order, as pandas places NaT last (observed black-box).
   std::vector<std::size_t> undated;
-  for (std::size_t index = 0; index < log.events.size(); ++index) {
+  // The times are read in parts, on several threads (round PV).
+  struct Part {
+    std::vector<std::tuple<std::int64_t, std::int64_t, std::size_t>> keys;
+    std::vector<std::pair<std::size_t, std::string>> rewrites;
+    std::vector<std::size_t> undated;
+    bool aware = false, naive = false, unknown = false;
+  };
+  const auto store = [&](Part& part, std::size_t index, std::int64_t microseconds, bool aware = true) {
     const auto& text = log.events[index].timestamp;
-    if (given_keys) {
-      if (const auto& key = (*given_keys)[index]) keys.emplace_back(*key, 0, index);
-      else undated.push_back(index);
-    } else if (log.events[index].raw_time != OcelRawTime::kNone) {
-      unknown = true;  // round EL: a raw time keeps the file order
-    } else if (reader == OcelTimestampReader::kInstantNanoseconds) {
-      if (text.empty()) { undated.push_back(index); continue; }
-      const auto instant = parse_timestamp_exact(text);
-      if (!instant) { unknown = true; continue; }
-      // A naive text is the UTC instant, stamped as the reference does.
-      if (instant->timezone_aware && instant->offset_minutes != 0)
-        rewrites.emplace_back(index, utc_timestamp_text(instant->seconds, instant->nanoseconds));
-      else if (!instant->timezone_aware)
-        rewrites.emplace_back(index, utc_timestamp_text(instant->seconds, instant->nanoseconds, "Z"));
-      keys.emplace_back(instant->seconds, instant->nanoseconds, index);
-    } else if (reader == OcelTimestampReader::kIsoFormatOrFileOrder) {
-      try {
-        const auto wall = iso_wall_microseconds(text);
-        store(index, wall);
-        keys.emplace_back(wall, 0, index);
-      } catch (const std::invalid_argument&) {
-        unknown = true;
-      }
-    } else if (reader == OcelTimestampReader::kDateutil) {
-      std::optional<std::int64_t> wall;
-      try {
-        wall = iso_wall_microseconds(text);
-      } catch (const std::invalid_argument&) {
-      }
-      if (wall) {
-        store(index, *wall);
-        keys.emplace_back(*wall, 0, index);
-        aware = true;
-      } else if (const auto lenient = dateutil_reading(text, true)) {
-        (lenient->aware ? aware : naive) = true;
-        store(index, lenient->microseconds, lenient->aware);
-        keys.emplace_back(lenient->microseconds, 0, index);
-      } else if (certainly_not_a_date(text)) {
-        throw std::invalid_argument("String does not contain a date: " + text);
+    if (!natively_stored(text, microseconds, aware, truncates))
+      part.rewrites.emplace_back(index, stored_timestamp_text(text, microseconds, true, aware));
+  };
+  std::mutex mutex;
+  std::map<std::size_t, Part> parts;  // by their first event
+  detail::in_parallel_parts(log.events.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+    Part part;
+    if (reader != OcelTimestampReader::kInstantNanoseconds || given_keys) part.keys.reserve(end - begin);
+    for (auto index = begin; index < end; ++index) {
+      const auto& text = log.events[index].timestamp;
+      if (given_keys) {
+        if (const auto& key = (*given_keys)[index]) part.keys.emplace_back(*key, 0, index);
+        else part.undated.push_back(index);
+      } else if (log.events[index].raw_time != OcelRawTime::kNone) {
+        part.unknown = true;  // round EL: a raw time keeps the file order
+      } else if (reader == OcelTimestampReader::kInstantNanoseconds) {
+        if (text.empty()) { part.undated.push_back(index); continue; }
+        const auto instant = parse_timestamp_exact(text);
+        if (!instant) { part.unknown = true; continue; }
+        // A naive text is the UTC instant, stamped as the reference does.
+        if (instant->timezone_aware && instant->offset_minutes != 0)
+          part.rewrites.emplace_back(index, utc_timestamp_text(instant->seconds, instant->nanoseconds));
+        else if (!instant->timezone_aware)
+          part.rewrites.emplace_back(index, utc_timestamp_text(instant->seconds, instant->nanoseconds, "Z"));
+        part.keys.emplace_back(instant->seconds, instant->nanoseconds, index);
+      } else if (reader == OcelTimestampReader::kIsoFormatOrFileOrder) {
+        try {
+          const auto wall = iso_wall_microseconds(text);
+          store(part, index, wall);
+          part.keys.emplace_back(wall, 0, index);
+        } catch (const std::invalid_argument&) {
+          part.unknown = true;
+        }
+      } else if (reader == OcelTimestampReader::kDateutil) {
+        std::optional<std::int64_t> wall;
+        try {
+          wall = iso_wall_microseconds(text);
+        } catch (const std::invalid_argument&) {
+        }
+        if (wall) {
+          store(part, index, *wall);
+          part.keys.emplace_back(*wall, 0, index);
+          part.aware = true;
+        } else if (const auto lenient = dateutil_reading(text, true)) {
+          (lenient->aware ? part.aware : part.naive) = true;
+          store(part, index, lenient->microseconds, lenient->aware);
+          part.keys.emplace_back(lenient->microseconds, 0, index);
+        } else if (certainly_not_a_date(text)) {
+          throw std::invalid_argument("String does not contain a date: " + text);
+        } else {
+          part.unknown = true;  // a shape native does not read: keep file order
+        }
       } else {
-        unknown = true;  // a shape native does not read: keep file order
+        const auto wall = iso_wall_microseconds(text);
+        store(part, index, wall);
+        part.keys.emplace_back(wall, 0, index);
       }
-    } else {
-      const auto wall = iso_wall_microseconds(text);
-      store(index, wall);
-      keys.emplace_back(wall, 0, index);
     }
+    const std::lock_guard<std::mutex> lock(mutex);
+    parts.emplace(begin, std::move(part));
+  });
+  keys.reserve(log.events.size());
+  for (auto& [begin, part] : parts) {
+    keys.insert(keys.end(), part.keys.begin(), part.keys.end());
+    undated.insert(undated.end(), part.undated.begin(), part.undated.end());
+    for (auto& [index, text] : part.rewrites) log.events[index].timestamp = std::move(text);
+    aware = aware || part.aware;
+    naive = naive || part.naive;
+    unknown = unknown || part.unknown;
   }
-  for (auto& [index, text] : rewrites) log.events[index].timestamp = std::move(text);
+  parts.clear();
   // Round EN: the reference builds the events frame in file order and sorts
   // it after, so its columns keep the file's first appearance (observed
   // black-box, read_ocel2_json): the frame hint keeps that order when the
   // sorted events would give another.
-  std::vector<std::string> file_columns;
-  {
+  const auto column_names = [&] {
     ocel_frame::Columns frame;
     frame.seed(log.event_frame_hint);
-    for (const auto& event : log.events) frame.observe_row(event.attributes);
-    file_columns = frame.names();
-  }
+    ocel_frame::observe_rows(frame, log.events, [](ocel_frame::Columns& part, const OcelEvent& event) {
+      for (const auto& attribute : event.attributes) part.register_column(attribute.key);
+    });
+    return frame.names();
+  };
+  const auto file_columns = column_names();
   const auto keep_file_columns = [&] {
-    ocel_frame::Columns frame;
-    frame.seed(log.event_frame_hint);
-    for (const auto& event : log.events) frame.observe_row(event.attributes);
-    if (frame.names() != file_columns) log.event_frame_hint.columns = file_columns;
+    if (column_names() != file_columns) log.event_frame_hint.columns = file_columns;
   };
   // Object changes take the same reading as events, so a change keeps its
   // value through every export format. A text the reader cannot take, and a
@@ -4992,13 +5312,15 @@ static void sort_ocel_events(Ocel& log, OcelTimestampReader reader, bool keep_na
                                 "order by passing in a categories argument.");
   // Relations follow their events' order even when the events already are
   // in order.
-  std::stable_sort(keys.begin(), keys.end());
-  std::vector<OcelEvent> events;
-  events.reserve(log.events.size());
-  for (const auto& key : keys) events.push_back(std::move(log.events[std::get<2>(key)]));
-  for (const auto index : undated) events.push_back(std::move(log.events[index]));
-  log.events = std::move(events);
-  keep_file_columns();
+  if (!undated.empty() || !std::is_sorted(keys.begin(), keys.end())) {
+    std::sort(keys.begin(), keys.end());  // no two alike: each has its place
+    std::vector<OcelEvent> events;
+    events.reserve(log.events.size());
+    for (const auto& key : keys) events.push_back(std::move(log.events[std::get<2>(key)]));
+    for (const auto index : undated) events.push_back(std::move(log.events[index]));
+    log.events = std::move(events);
+    keep_file_columns();
+  }
   // Relations sort by their event's time, stably: events at one instant keep
   // their relations' order, which is the event order in the JSON, XML and
   // CSV files (relations nested in events) but the event_object row order
@@ -5019,17 +5341,21 @@ static void sort_ocel_events(Ocel& log, OcelTimestampReader reader, bool keep_na
   }
   const auto undated_rank = ranks + 1;
   for (std::size_t index = keys.size(); index < log.events.size(); ++index) rank_event(index, undated_rank);
+  std::vector<std::size_t> relation_rank(log.relations.size());
+  detail::in_parallel_parts(log.relations.size(), 50'000, [&](std::size_t begin, std::size_t end) {
+    for (auto i = begin; i < end; ++i) {
+      if (i != begin && log.relations[i - 1].event_id == log.relations[i].event_id) {
+        relation_rank[i] = relation_rank[i - 1];
+        continue;
+      }
+      const auto place = places.find(log.relations[i].event_id);
+      relation_rank[i] = place == ocel_ids::kNoPlace ? undated_rank + 1 : instant_rank[place];
+    }
+  });
+  if (std::is_sorted(relation_rank.begin(), relation_rank.end())) return;
   std::vector<std::pair<std::size_t, std::size_t>> relation_order;  // rank, relation
   relation_order.reserve(log.relations.size());
-  for (std::size_t i = 0; i < log.relations.size(); ++i) {
-    if (i != 0 && log.relations[i - 1].event_id == log.relations[i].event_id) {
-      relation_order.emplace_back(relation_order.back().first, i);
-      continue;
-    }
-    const auto place = places.find(log.relations[i].event_id);
-    relation_order.emplace_back(place == ocel_ids::kNoPlace ? undated_rank + 1 : instant_rank[place], i);
-  }
-  if (std::is_sorted(relation_order.begin(), relation_order.end())) return;
+  for (std::size_t i = 0; i < log.relations.size(); ++i) relation_order.emplace_back(relation_rank[i], i);
   std::sort(relation_order.begin(), relation_order.end());
   std::vector<OcelRelation> relations;
   relations.reserve(log.relations.size());
@@ -5234,6 +5560,12 @@ void mark_ocel_relation_free_frames(Ocel& log, bool columnless_entities) {
 
 Ocel parse_ocel_json_literal_names(std::string_view json, const OcelJsonLimits& limits) {
   return parse_ocel_json_names(json,limits,true);
+}
+Ocel detail::parse_ocel_json_to_keep(std::string_view json, const OcelJsonLimits& limits, bool literal_names) {
+  bool scattered = true;
+  auto log = parse_ocel_json_names(json, limits, literal_names, &scattered);
+  if (scattered) settle_ocel(log);
+  return log;
 }
 
 std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
@@ -5512,69 +5844,87 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
 
   // Relations and O2O links indexed once by their event / source id, in log
   // order, so serialising stays linear in the log size.
-  const ocel_rows::RowsById<OcelRelation> relations_by_event(
-      log.relations, [](const OcelRelation& relation) -> std::string_view { return relation.event_id; });
-  const ocel_rows::RowsById<OcelO2oRelation> o2o_by_source(
-      log.o2o, [](const OcelO2oRelation& relation) -> std::string_view { return relation.source_id; });
   // Each object's changes in log order, so no object rescans every change.
-  const ocel_rows::RowsById<OcelObjectChange> changes_by_object(
-      log.object_changes, [](const OcelObjectChange& change) -> std::string_view { return change.object_id; });
+  std::optional<ocel_rows::RowsById<OcelRelation>> relation_index;
+  std::optional<ocel_rows::RowsById<OcelO2oRelation>> o2o_index;
+  std::optional<ocel_rows::RowsById<OcelObjectChange>> change_index;
+  detail::in_parallel_tasks(3, log.relations.size() + log.o2o.size() + log.object_changes.size(), 50'000, [&](std::size_t i) {
+    if (i == 0)
+      relation_index.emplace(log.relations, [](const OcelRelation& relation) -> std::string_view { return relation.event_id; });
+    else if (i == 1)
+      o2o_index.emplace(log.o2o, [](const OcelO2oRelation& relation) -> std::string_view { return relation.source_id; });
+    else
+      change_index.emplace(log.object_changes, [](const OcelObjectChange& change) -> std::string_view { return change.object_id; });
+  });
+  const auto& relations_by_event = *relation_index;
+  const auto& o2o_by_source = *o2o_index;
+  const auto& changes_by_object = *change_index;
   // "minera:relationOrder" and "minera:objectChangeOrder" (see
   // parse_ocel_json_names): written when the log order of the relations, or
   // of the changes a reader takes back, is not the order the document nests
   // them in.
   const auto write_order_markers = [&](bool standard) {
-    std::unordered_set<std::string_view> written_events;
-    for (const auto* event : events) written_events.insert(event->id);
-    std::vector<const OcelRelation*> nested, logged;
-    for (const auto* event : events) {
-      const auto rows = relations_by_event.of(event->id);
-      nested.insert(nested.end(), rows.begin(), rows.end());
-    }
-    for (const auto& relation : log.relations)
-      if (written_events.contains(relation.event_id)) logged.push_back(&relation);
-    if (nested != logged) {
-      out << ",\"minera:relationOrder\":[";
+    // Whether the rows nested under `owners` are all of `rows`, in their order; mostly they are (round PV).
+    const auto in_order = [](const auto& owners, const auto& rows, const auto& rows_of) {
+      std::size_t next = 0;
+      for (const auto* owner : owners)
+        for (const auto* row : rows_of.of(owner->id))
+          if (next == rows.size() || row != &rows[next++]) return false;
+      return next == rows.size();
+    };
+    const auto write_order = [&](const char* name, const auto& owners, const auto& rows, const auto& rows_of,
+                                 const auto& id_of) {
+      if (in_order(owners, rows, rows_of)) return;
+      std::unordered_set<std::string_view> written_owners;
+      std::vector<decltype(rows.data())> nested, logged;
+      for (const auto* owner : owners) {
+        written_owners.insert(owner->id);
+        const auto own = rows_of.of(owner->id);
+        nested.insert(nested.end(), own.begin(), own.end());
+      }
+      for (const auto& row : rows)
+        if (written_owners.contains(id_of(row))) logged.push_back(&row);
+      if (nested == logged) return;
+      out << ",\"" << name << "\":[";
       for (std::size_t index = 0; index < logged.size(); ++index) {
         if (index) out << ',';
-        write_string(out, logged[index]->event_id);
+        write_string(out, id_of(*logged[index]));
       }
       out << ']';
-    }
+    };
+    write_order("minera:relationOrder", events, log.relations, relations_by_event,
+                [](const OcelRelation& relation) -> const std::string& { return relation.event_id; });
     // An event related to one object more than once keeps every relation
     // (the reference readers would keep one).
-    {
-      std::set<std::pair<std::string_view, std::string_view>> pairs;
-      for (const auto* relation : logged)
-        if (!pairs.emplace(relation->event_id, relation->object_id).second) {
-          out << ",\"minera:repeatedRelations\":true";
-          break;
+    std::atomic<bool> repeated{false};
+    detail::in_parallel_parts(events.size(), 20'000, [&](std::size_t begin, std::size_t end) {
+      std::unordered_set<std::string_view> seen;
+      for (auto i = begin; i < end && !repeated; ++i) {
+        const auto rows = relations_by_event.of(events[i]->id);
+        constexpr std::size_t kComparedInPlace = 16;
+        if (rows.size() <= kComparedInPlace) {
+          for (std::size_t a = 1; a < rows.size(); ++a)
+            for (std::size_t b = 0; b < a; ++b)
+              if (rows[a]->object_id == rows[b]->object_id) repeated = true;
+          continue;
         }
-    }
-    std::vector<const OcelO2oRelation*> nested_o2o, logged_o2o;
-    std::unordered_set<std::string_view> written_objects;
-    for (const auto* object : objects) {
-      written_objects.insert(object->id);
-      const auto rows = o2o_by_source.of(object->id);
-      nested_o2o.insert(nested_o2o.end(), rows.begin(), rows.end());
-    }
-    for (const auto& relation : log.o2o)
-      if (written_objects.contains(relation.source_id)) logged_o2o.push_back(&relation);
-    if (nested_o2o != logged_o2o) {
-      out << ",\"minera:o2oOrder\":[";
-      for (std::size_t index = 0; index < logged_o2o.size(); ++index) {
-        if (index) out << ',';
-        write_string(out, logged_o2o[index]->source_id);
+        seen.clear();
+        for (const auto* relation : rows)
+          if (!seen.insert(relation->object_id).second) repeated = true;
       }
-      out << ']';
-    }
+    });
+    if (repeated) out << ",\"minera:repeatedRelations\":true";
+    write_order("minera:o2oOrder", objects, log.o2o, o2o_by_source,
+                [](const OcelO2oRelation& relation) -> const std::string& { return relation.source_id; });
     if (!standard) return;  // the classic form lists changes in log order
     // The changes the OCEL 2.0 reader takes back, in its order: per object,
     // per attribute name in first appearance (static values first), the
     // entries after the name's first one (a name without a static value
     // reads its first change as the static value).
     std::vector<const OcelObjectChange*> read_back;
+    if (log.object_changes.empty()) return;
     for (const auto* object : objects) {
+      if (changes_by_object.of(object->id).empty()) continue;
       std::vector<std::string_view> names;
       std::unordered_map<std::string_view, std::vector<const OcelObjectChange*>> groups;
       std::unordered_set<std::string_view> with_static;
@@ -5618,7 +5968,9 @@ std::string serialize_ocel_json(const Ocel& input, OcelJsonFormat format,
   // values is an object column, see write_frame_value).
   ocel_frame::Columns event_frame, object_frame, change_frame;
   std::unordered_map<std::string_view, std::string_view> object_type_of;
-  for (const auto& object : log.objects) object_type_of.emplace(object.id, object.type);
+  if (std::any_of(log.object_changes.begin(), log.object_changes.end(),
+                  [](const OcelObjectChange& change) { return change.object_type.empty(); }))
+    for (const auto& object : log.objects) object_type_of.emplace(object.id, object.type);
   const auto change_owner = [&](const OcelObjectChange& change) -> std::string {
     if (!change.object_type.empty()) return change.object_type;
     const auto found = object_type_of.find(change.object_id);

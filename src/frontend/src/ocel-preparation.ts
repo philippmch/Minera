@@ -2,7 +2,7 @@ import { csvBlob } from "./download";
 import { ocelEnrichmentQuery,ocelFlattenQuery,type OcelFilterSelector,type OcelEnrichmentOptions } from "./api";
 import { backendFetch } from "./backend-fetch";
 import { fileSha256 } from "./file-digest";
-import { appendOcelLog } from "./ocel-log-upload";
+import { appendOcelLog,nameAnsweredOcelLog } from "./ocel-log-upload";
 import { isOcelFilterResult,isOcelSplitResult,isOcelEnrichmentResult,type OcelFilterResult,type OcelSplitResult,type OcelEnrichmentResult } from "./types";
 import { parseNativeJson,nativeJson,nativeCell } from "./native-json";
 import { cellText } from "./transformation-workspace";
@@ -192,11 +192,12 @@ export function ocelPreparationSummary(run:OcelPreparationRun,totals?:{events:nu
 export function preparedOcelFile(run:OcelPreparationRun,position=0):File {const base=sourceBase(run);if(run.method==='flatten'){const type=new URLSearchParams(run.query??'').get('object_type');return new File([run.raw],type?`${base} (${type}).xes`:`flattened-${base}.xes`,{type:'application/xml'});}const output=run.outputs[position];if(!output)throw new Error('Select a returned OCEL projection.');if(!output.open_log)throw new Error('Only the first rows of this result were returned.');return new File([nativeJson(output.open_log)],preparedOcelName(run,output),{type:'application/json'});}
 const sourceBase=(run:OcelPreparationRun)=>run.source.name.replace(/\.gz$/i,'').replace(/\.[^.]+$/,'');
 function preparedOcelName(run:OcelPreparationRun,output:OcelPreparedOutput):string {const base=sourceBase(run);const what=run.method==='filter'?'filtered':run.method==='enrich'?'with object relations':output.central_object!==undefined?`around ${output.central_object}`:`part ${output.position+1}`;return `${base} (${what}).json`;}
-/** The file of a result to open or save: asked from the backend where only the first rows of the result came back. */
-export async function preparedOcelResultFile(run:OcelPreparationRun,position:number,source:File|null,signal?:AbortSignal):Promise<File> {
+/** The file of a result to open or save: asked from the backend where only the first rows of the result came back.
+ * With `toOpen` the backend reads it as it answers, and the file need not go back to it. */
+export async function preparedOcelResultFile(run:OcelPreparationRun,position:number,source:File|null,signal?:AbortSignal,toOpen=false):Promise<File> {
  const output=run.outputs[position];if(run.method==='flatten'||!output||output.open_log)return preparedOcelFile(run,position);
  if(!source)throw new Error('Open the object-centric log again to get the whole result.');
- const parameters=new URLSearchParams(run.query);parameters.delete('include_open_source');parameters.delete('preview_rows');parameters.set('output',String(output.position));const form=new FormData();appendOcelLog(form,source,source.name);
+ const parameters=new URLSearchParams(run.query);parameters.delete('include_open_source');parameters.delete('preview_rows');parameters.set('output',String(output.position));if(toOpen)parameters.set('open_output','true');const form=new FormData();appendOcelLog(form,source,source.name);
  const response=await backendFetch(`/api/ocel/${run.method}?${parameters}`,{method:'POST',body:form,...(signal?{signal}:{})});if(!response.ok)throw new Error(await preparationFailure(response));
- const log=await ocelFileOf(response);signal?.throwIfAborted();if(!log)throw new Error('The backend returned an invalid prepared OCEL 2.0 source.');const file=new File([log],preparedOcelName(run,output)+(log.type==='application/gzip'?'.gz':''),{type:log.type});markObjectCentricFile(file);return file;
+ const log=await ocelFileOf(response);signal?.throwIfAborted();if(!log)throw new Error('The backend returned an invalid prepared OCEL 2.0 source.');const file=new File([log],preparedOcelName(run,output)+(log.type==='application/gzip'?'.gz':''),{type:log.type});markObjectCentricFile(file);nameAnsweredOcelLog(file,response);return file;
 }
