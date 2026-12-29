@@ -4,6 +4,7 @@
 
 #include "minera/dataframe_validation.hpp"
 #include "minera/frame_keys.hpp"
+#include "coded_columns.hpp"
 #include "polars_case_rows.hpp"
 #include "frame_key_column.hpp"
 #include "python_scalar.hpp"
@@ -20,6 +21,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace minera {
 namespace {
@@ -251,6 +253,33 @@ WalkCell typed_cell(const std::string& label, const std::string& type) {
 
 namespace {
 
+// The variants of a CSV frame whose activity column holds a text in every row,
+// each once in the order the cases first take it. Read as numbers: a copy of
+// each case's labels took 12 GB on 6.8 million events (round PN).
+std::optional<std::vector<WalkVariant>> plain_text_variants(const EventLog& log, const std::string& key) {
+  if (!log.dataframe_columns || !log.dataframe_columns->csv_text) return std::nullopt;
+  const auto coded = detail::coded_columns(log, {key});
+  if (!coded) return std::nullopt;
+  const auto& column = coded->at(key);
+  if (column.times || column.cases || column.missing || column.values.empty()) return std::nullopt;
+  std::vector<WalkCell> cells;
+  for (const auto& value : column.values) {
+    if (value.kind != python::Scalar::Kind::kText) return std::nullopt;
+    cells.push_back(typed_cell(value.text, {}));
+  }
+  std::vector<WalkVariant> variants;
+  std::unordered_set<std::string_view> seen;
+  for (std::size_t t = 0; t + 1 < coded->case_rows.size(); ++t) {
+    const auto first = coded->case_rows[t], count = coded->case_rows[t + 1] - first;
+    const std::string_view way = count == 0 ? std::string_view() : std::string_view(reinterpret_cast<const char*>(column.codes.data() + first), count * sizeof(std::uint32_t));
+    if (!seen.insert(way).second) continue;
+    auto& variant = variants.emplace_back();
+    variant.reserve(count);
+    for (std::size_t row = first; row < first + count; ++row) variant.push_back(cells[column.codes[row]]);
+  }
+  return variants;
+}
+
 TrieModel discover_trie_impl(const EventLog& log, const TrieOptions& requested, bool dict_order) {
   // Round CR: pm4py's discover_prefix_tree checks an upload's frame column
   // (check_pandas_dataframe_columns: a column the frame lacks, then one of
@@ -267,6 +296,11 @@ TrieModel discover_trie_impl(const EventLog& log, const TrieOptions& requested, 
       if (dict_order) throw std::invalid_argument(detail::xes_batch_key_error(key));
       throw std::invalid_argument("the specified activity column is not contained in the dataframe. Available columns: " +
                                   dataframe_available_columns({columns.begin(), columns.end()}));
+    }
+    if (const auto variants = plain_text_variants(log, key)) {
+      auto model = walk_variants(*variants, !dict_order, options);
+      model.input_traces = log.traces.size();
+      return model;
     }
     keyed = frame_keyed_activities(log, key, FrameKeyScope::kDataFrame);
     if (keyed) {

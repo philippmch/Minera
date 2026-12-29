@@ -6088,7 +6088,7 @@ export async function requestLogToTarget(options: LogToTargetOptions = {}): Prom
 }
 
 export interface LogUtilityOptions {
-  variant?: "split_train_test" | "fixed_prefixes" | "all_prefixes" | "until_activity" | "to_activities" | "feature_selection";
+  variant?: "split_train_test" | "fixed_prefixes" | "all_prefixes" | "every_prefix" | "until_activity" | "to_activities" | "feature_selection";
   train_percentage?: number;
   seed?: number;
   prefix_length?: number;
@@ -6104,7 +6104,7 @@ export interface LogUtilityOptions {
 
 export function logUtilityQuery(options: LogUtilityOptions = {}): string {
   const variant = options.variant ?? "split_train_test";
-  if (!["split_train_test", "fixed_prefixes", "all_prefixes", "until_activity", "to_activities", "feature_selection"].includes(variant)) throw new Error("log utility variant is not supported");
+  if (!["split_train_test", "fixed_prefixes", "all_prefixes", "every_prefix", "until_activity", "to_activities", "feature_selection"].includes(variant)) throw new Error("log utility variant is not supported");
   if (options.train_percentage !== undefined && (!Number.isFinite(options.train_percentage) || options.train_percentage < 0 || options.train_percentage > 1)) throw new Error("train_percentage must be in [0,1]");
   if (options.seed !== undefined && (!Number.isSafeInteger(options.seed) || options.seed < 0)) throw new Error("seed must be a non-negative integer");
   if (options.prefix_length !== undefined && (!Number.isSafeInteger(options.prefix_length) || options.prefix_length < 0 || options.prefix_length > 100000)) throw new Error("prefix_length exceeds the safety limit");

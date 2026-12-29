@@ -17,21 +17,27 @@
 // stream keeps a std::bad_alloc to itself and drops what follows, so an
 // answer written through one was cut short and sent with 200.
 //
-// Not watched: opening and filtering, whose plans know better, and the other
-// threads of a request, which seldom hold much (the route's own thread finds
-// out for them).
+// Round PN: the threads that share out a request's work (parallel_parts.hpp)
+// are watched with it. Whole copies of a log are made on them: on 6.8 million
+// events two questions of the Transform view still ended the server.
+//
+// Not watched: opening and filtering, whose plans know better, and threads a
+// request starts by itself, which seldom hold much.
 
 #if defined(__APPLE__)
 #include <mach/mach.h>
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <new>
+
+#include "../parallel_parts.hpp"
 
 constexpr std::size_t kWatchedStep = std::size_t{32} << 20;
 
@@ -40,6 +46,7 @@ struct MemoryWatch {
   bool refused = false;   // an allocation of this request has failed
   bool trimmed = false;   // freed memory was given back for this request
   std::size_t since = 0;  // bytes allocated since the last look
+  std::atomic<bool>* helpers_refused = nullptr;  // the request's, for its helper threads
 };
 inline constinit thread_local MemoryWatch t_memory_watch;
 
@@ -104,18 +111,31 @@ inline bool memory_runs_out(std::uint64_t wanted) {
 // Watches the thread's allocations while it stands.
 class MemoryWatchScope {
  public:
-  explicit MemoryWatchScope(bool on) : previous_(t_memory_watch) { t_memory_watch = MemoryWatch{on, false, false, 0}; }
+  explicit MemoryWatchScope(bool on) : previous_(t_memory_watch) {
+    t_memory_watch = MemoryWatch{on, false, false, 0, &helpers_refused_};
+  }
   ~MemoryWatchScope() { t_memory_watch = previous_; }
   MemoryWatchScope(const MemoryWatchScope&) = delete;
   MemoryWatchScope& operator=(const MemoryWatchScope&) = delete;
 
-  // Whether an allocation failed while it stood: what was made since may
-  // lack a part.
-  [[nodiscard]] bool refused() const { return t_memory_watch.refused; }
+  // Whether an allocation failed while it stood, here or on a helper thread:
+  // what was made since may lack a part.
+  [[nodiscard]] bool refused() const { return t_memory_watch.refused || helpers_refused_; }
 
  private:
   MemoryWatch previous_;
+  std::atomic<bool> helpers_refused_{false};
 };
+
+// A helper thread is watched as the thread that started it is.
+inline void* watched_helpers_of_here() { return t_memory_watch.on ? t_memory_watch.helpers_refused : nullptr; }
+inline void watched_helper_begins(void* refused) {
+  t_memory_watch = MemoryWatch{true, false, false, 0, static_cast<std::atomic<bool>*>(refused)};
+}
+inline void watched_helper_ends() {
+  if (t_memory_watch.refused) *t_memory_watch.helpers_refused = true;
+  t_memory_watch = MemoryWatch{};
+}
 
 // Gives freed memory back to the machine, and throws the watched request's
 // std::bad_alloc.
@@ -132,6 +152,7 @@ inline void watch_memory_from_now_on(std::uint64_t machine, void (*trim)(), void
   g_watched_failure = failure;
   g_watched_machine_bytes = machine;
   g_watched_server_bytes = machine / 4 * 3;
+  minera::detail::g_helper_thread_hooks = {watched_helpers_of_here, watched_helper_begins, watched_helper_ends};
 }
 
 inline void* watched_allocation(std::size_t size) {

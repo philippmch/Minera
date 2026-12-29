@@ -85,7 +85,7 @@ describe("Prepare logs opens on everyday tasks", () => {
     expect(PREPARATION_TASKS.map(task => task.id)).toEqual(["split", "until", "prefixes", "variants", "table", "other"]);
     expect(taskVariant("split", "")).toEqual({ method: "utilities", variant: "split_train_test" });
     expect(taskVariant("until", "")).toEqual({ method: "utilities", variant: "until_activity" });
-    expect(taskVariant("prefixes", "")).toEqual({ method: "utilities", variant: "all_prefixes" });
+    expect(taskVariant("prefixes", "")).toEqual({ method: "utilities", variant: "every_prefix" });
     expect(taskVariant("prefixes", "3")).toEqual({ method: "utilities", variant: "fixed_prefixes" });
     expect(taskVariant("variants", "")).toEqual({ method: "conversion", variant: "df_to_event_log_1v" });
     expect(taskVariant("table", "")).toEqual({ method: "conversion", variant: "to_data_frame" });

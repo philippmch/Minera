@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { casePathTree, casePathSummary, casePathCsv, initiallyOpen, waitingAt, waitingHandOffs, waitingOverTime, waitText, momentFromInput, momentInput } from "../src/case-paths";
+import { casePathTree, casePathSummary, casePathCsv, initiallyOpen, waitText, momentFromInput, momentInput } from "../src/case-paths";
 import { streamTaskForm, slowSteps, orderBreaks, unfitCases, STREAM_TASKS } from "../src/stream-tasks";
-import { CasePathsView, WaitingWork } from "../src/components/CasePaths";
+import { CasePathsView } from "../src/components/CasePaths";
 import { StructuralWorkspace } from "../src/components/StructuralWorkspace";
 import { StreamingWorkspace } from "../src/components/StreamingWorkspace";
-import type { IntervalTreeResult, MineraExport } from "../src/types";
+import type { MineraExport } from "../src/types";
 import type { StreamingResult } from "../src/streaming-workspace";
 
 const activities = [{ name: "Register" }, { name: "Check" }, { name: "Decide" }, { name: "Reject" }];
@@ -53,34 +53,12 @@ describe("case paths (round KS)", () => {
   });
 });
 
-const interval = (case_id: string, start: number, end: number, source = "A", target = "B") => ({ case_id, start, end, source_activity: source, target_activity: target, trace_index: 0, source_event_index: 0, target_event_index: 1 });
-const intervals: IntervalTreeResult = { family: "LOG_TO_INTERVAL_TREE", interval_count: 4, intervals: [interval("c1", 0, 100), interval("c2", 50, 150), interval("c3", 60, 70, "B", "C"), interval("c4", 200, 200)] };
-
 describe("waiting work (round KS)", () => {
-  it("finds the cases waiting at a moment, longest first, grouped by hand-off", () => {
-    const waiting = waitingAt(intervals, 65);
-    expect(waiting.map((item) => [item.interval.case_id, item.waitedSoFar])).toEqual([["c1", 65], ["c2", 15], ["c3", 5]]);
-    expect(waitingHandOffs(waiting)).toEqual([{ from: "A", to: "B", cases: 2 }, { from: "B", to: "C", cases: 1 }]);
-    expect(waitingAt(intervals, 200)).toEqual([]);
-  });
-  it("draws the waiting count over time with its peak", () => {
-    const curve = waitingOverTime(intervals, 15);
-    expect(curve.peak.open).toBe(3);
-    expect(curve.peak.time).toBe(60);
-    expect(Math.max(...curve.points.map((point) => point.open))).toBe(3);
-    expect(curve.points.at(-1)!.open).toBeLessThanOrEqual(1);
-  });
   it("writes waits and moments plainly", () => {
     expect(waitText(3 * 86400 + 4 * 3600)).toBe("3 days 4 h");
     expect(waitText(7500)).toBe("2 h 5 min");
     expect(waitText(40)).toBe("40 s");
     expect(momentFromInput(momentInput(1300000000))).toBe(1300000000 - 1300000000 % 60);
-  });
-  it("renders the chart, the moment and the waiting cases", () => {
-    const html = renderToStaticMarkup(createElement(WaitingWork, { result: intervals }));
-    expect(html).toContain("Most cases waited at once: <strong>3</strong>");
-    expect(html).toContain("most of them for B after A (2)");
-    expect(html).toContain('aria-label="Cases waiting over time"');
   });
 });
 

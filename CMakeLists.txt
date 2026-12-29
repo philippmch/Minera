@@ -359,6 +359,7 @@ add_library(minera_core
   src/backend/zone_database.cpp
   src/backend/local_time.cpp
   src/backend/step_times.cpp
+  src/backend/waiting_work.cpp
   src/backend/temporal_profile.cpp
   src/backend/timestamp_interleavings.cpp
   src/backend/interleavings_merge.cpp
@@ -1503,6 +1504,14 @@ if(MINERA_BUILD_TESTS)
   target_compile_features(minera_review_pm_tests PRIVATE cxx_std_20)
   target_compile_options(minera_review_pm_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_pm_tests COMMAND minera_review_pm_tests)
+
+  add_executable(minera_review_pn_tests
+    src/backend/tests/test_review_pn.cpp
+  )
+  target_link_libraries(minera_review_pn_tests PRIVATE minera::core)
+  target_compile_features(minera_review_pn_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_pn_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_pn_tests COMMAND minera_review_pn_tests)
 
   add_executable(minera_review_ls_tests
     src/backend/tests/test_review_ls.cpp
@@ -4685,6 +4694,14 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_pm_tests minera_server)
     add_test(NAME minera_server_review_pm_tests
              COMMAND minera_server_review_pm_tests $<TARGET_FILE:minera_server>)
+    add_executable(minera_server_review_pn_tests
+      src/backend/tests/test_server_review_pn.cpp)
+    target_include_directories(minera_server_review_pn_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_pn_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_pn_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_pn_tests minera_server)
+    add_test(NAME minera_server_review_pn_tests
+             COMMAND minera_server_review_pn_tests $<TARGET_FILE:minera_server>)
     add_executable(minera_server_review_pg_tests
       src/backend/tests/test_server_review_pg.cpp)
     target_include_directories(minera_server_review_pg_tests PRIVATE third_party)

@@ -238,11 +238,11 @@ int main(int argc, char** argv) {
            converted_xes && converted_xes->status == 200 && count(converted_xes->body, "<trace>") == 25001,
            describe(converted_xes));
     const auto labels = post("/api/label-splitting?source_id=" + id + "&include_source=true");
-    expect("a big label split comes as a preview with every label row",
+    expect("a big label split comes as a preview with its cases' label rows and the number of all",
            labels && labels->status == 200 && labels->body.find("\"preview_case_count\":200") != std::string::npos &&
                labels->body.find("\"transformed_xes\":null,\"transformed_xes_error\":null,\"transformed_xes_deferred\":true") !=
                    std::string::npos &&
-               count(labels->body, "\"case_index\":") == 100004,
+               count(labels->body, "\"case_index\":") == 800 && labels->body.find("\"changed_label_count\":") != std::string::npos,
            describe(labels));
     const auto label_xes = post("/api/label-splitting?source_id=" + id + "&include_source=true&output=log");
     expect("its output=log answers the whole relabelled log",

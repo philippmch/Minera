@@ -38,6 +38,19 @@ export function csvBlob(parts: readonly string[]): Blob {
 }
 const beyondAscii = (part: string) => /[^\0-\x7f]/.test(part);
 
+/** Round PN: a CSV file the backend wrote, of any size: with the mark spreadsheets need where it is not plain ASCII. */
+export async function serverCsvBlob(body: Blob): Promise<Blob> {
+  let foreign = false;
+  const reader = body.stream().getReader();
+  while (!foreign) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    for (let at = 0; at < value.length; at++) if (value[at] > 127) { foreign = true; break; }
+  }
+  void reader.cancel();
+  return new Blob(foreign ? ["\uFEFF", body] : [body], { type: "text/csv;charset=utf-8" });
+}
+
 /** Round NM: the same for a big log's rows, a part at a time: 290 MB made bytes at once held the page for a second. */
 export async function csvBlobInTurns(parts: readonly string[], signal?: AbortSignal): Promise<Blob> {
   const turn = turnTaker(signal), blobs: Blob[] = [];

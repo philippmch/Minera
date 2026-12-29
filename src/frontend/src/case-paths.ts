@@ -1,11 +1,9 @@
 // Round KS: everyday tasks of Transform's "Case paths & waiting work" group.
 // How cases unfold from their first step (a prefix tree with case counts,
-// read from the log's variants), and which cases were waiting between two
-// steps at a moment (the native open-path intervals, matched here so the
-// moment can move without a new request).
+// read from the log's variants), and the words for which cases were waiting
+// between two steps at a moment (waiting-work.ts).
 import { csvBlob } from "./download";
 import { clockText, UTC_CLOCK, wallToInstant, type LogClock } from "./log-clock";
-import { type IntervalTreeResult, type OpenPathInterval } from "./types";
 
 export interface PathNode {
   id: string;
@@ -111,58 +109,6 @@ export function casePathCsv(tree: PathTree): Blob {
 }
 
 // ---- waiting work ----
-
-export interface WaitingCase { index: number; interval: OpenPathInterval; waitedSoFar: number; totalWait: number; }
-
-/** Intervals open at `moment` (seconds), as the native point query matches them (inclusive, bounds widened by epsilon); longest waiting first. */
-export function waitingAt(result: IntervalTreeResult, moment: number, epsilon = 0.00001): WaitingCase[] {
-  const out: WaitingCase[] = [];
-  result.intervals.forEach((interval, index) => {
-    if (interval.end > interval.start && interval.start - epsilon <= moment && moment <= interval.end + epsilon)
-      out.push({ index, interval, waitedSoFar: Math.max(0, moment - interval.start), totalWait: interval.end - interval.start });
-  });
-  return out.sort((a, b) => b.waitedSoFar - a.waitedSoFar || a.index - b.index);
-}
-
-/** Waits at a moment grouped by hand-off (finished activity → next activity), most cases first. */
-export function waitingHandOffs(waiting: readonly WaitingCase[]): { from: string; to: string; cases: number }[] {
-  const groups = new Map<string, { from: string; to: string; cases: number }>();
-  for (const item of waiting) {
-    const key = item.interval.source_activity + "\u0000" + item.interval.target_activity;
-    const group = groups.get(key) ?? { from: item.interval.source_activity, to: item.interval.target_activity, cases: 0 };
-    group.cases++; groups.set(key, group);
-  }
-  return [...groups.values()].sort((a, b) => b.cases - a.cases || a.from.localeCompare(b.from));
-}
-
-/** How many cases waited between two steps over time, sampled at `buckets` points (the most open in each bucket). */
-export function waitingOverTime(result: IntervalTreeResult, buckets = 240): { min: number; max: number; points: { time: number; open: number }[]; peak: { time: number; open: number } } {
-  const changes: [number, number][] = [];
-  let min = Infinity, max = -Infinity;
-  for (const interval of result.intervals) {
-    if (!(interval.end > interval.start)) continue;
-    changes.push([interval.start, 1], [interval.end, -1]);
-    min = Math.min(min, interval.start); max = Math.max(max, interval.end);
-  }
-  if (!changes.length) return { min: 0, max: 0, points: [], peak: { time: 0, open: 0 } };
-  // Ends before starts at the same instant: a wait that ends as another begins is not counted twice.
-  changes.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const span = Math.max(max - min, 1), size = span / buckets;
-  const points: { time: number; open: number }[] = [];
-  let open = 0, next = 0, peak = { time: min, open: 0 };
-  for (let i = 0; i < buckets; i++) {
-    const end = i === buckets - 1 ? Infinity : min + (i + 1) * size;
-    let most = open;
-    while (next < changes.length && changes[next][0] < end) {
-      open += changes[next][1];
-      if (open > most) most = open;
-      if (open > peak.open) peak = { time: changes[next][0], open };
-      next++;
-    }
-    points.push({ time: min + (i + 0.5) * size, open: most });
-  }
-  return { min, max, points, peak };
-}
 
 /** A duration in seconds as a short phrase: "3 days 4 h", "2 h 5 min", "40 s". */
 export function waitText(seconds: number): string {

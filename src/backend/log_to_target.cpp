@@ -12,6 +12,7 @@
 #include "minera/dataframe_columns.hpp"
 #include "minera/frame_keys.hpp"
 #include "minera/timestamp.hpp"
+#include "coded_columns.hpp"
 #include "frame_cells.hpp"
 #include "frame_times.hpp"
 #include "python_scalar.hpp"
@@ -84,9 +85,25 @@ bool value_less(const Value& a, const Value& b) {
 // native log through its events' fields and attributes.
 class EventReader {
  public:
-  explicit EventReader(const EventLog& log) : log_(log) {
+  EventReader(const EventLog& log, const LogToTargetOptions& options) : log_(log) {
     if (!log.dataframe_columns) return;
-    frame_ = dataframe_frame_event_log(log);
+    // The one column asked for, as numbers where it is a plain one (round PN:
+    // the whole frame of 6.8 million events ended the server).
+    const bool steps = options.variant == LogToTargetVariant::NEXT_ACTIVITY;
+    const auto key = steps ? frame_times::activity_column(options.activity_key) : frame_times::timestamp_column(options.timestamp_key);
+    if (detail::frame_keys_of_log(log, FrameKeyScope::kEventLog).contains(key)) {
+      coded_ = detail::coded_columns(log, {key});
+      if (coded_) {
+        column_ = &coded_->at(key);
+        const bool plain = steps ? !column_->times && !column_->cases && !column_->missing
+                                 : column_->times && std::find(column_->instants.begin(), column_->instants.end(),
+                                                               detail::CodedColumn::kNoTime) == column_->instants.end();
+        if (plain) return;
+        coded_.reset();
+        column_ = nullptr;
+      }
+    }
+    frame_ = dataframe_frame_event_log(log, std::set<std::string>{key});
     if (frame_->traces.size() != log.traces.size()) {
       frame_.reset();
       return;
@@ -98,6 +115,10 @@ class EventReader {
       }
     keys_ = frame_keys(*frame_, FrameKeyScope::kEventLog);
   }
+
+  // The activities as numbers, none where they are read one by one.
+  [[nodiscard]] const detail::CodedColumn* column() const { return column_; }
+  [[nodiscard]] std::size_t row(std::size_t t, std::size_t e) const { return coded_->case_rows[t] + e; }
 
   Value activity(std::size_t t, std::size_t e, const std::string& requested) {
     if (!frame_) {
@@ -126,6 +147,7 @@ class EventReader {
 
   // Timestamp.timestamp() of the event's cell; Python's error otherwise.
   double instant(std::size_t t, std::size_t e, const std::string& requested) {
+    if (column_) return frame_times::epoch_seconds(detail::coded_instant(column_->instants[row(t, e)]));
     if (!frame_) {
       const auto& event = log_.traces[t].events[e];
       const std::string* text = nullptr;
@@ -155,6 +177,8 @@ class EventReader {
   std::optional<EventLog> frame_;
   std::set<std::string> keys_;
   std::size_t nan_cells_ = 0;
+  std::optional<detail::CodedColumns> coded_;
+  const detail::CodedColumn* column_ = nullptr;
 };
 
 }  // namespace
@@ -179,16 +203,19 @@ LogToTargetResult log_to_target(const EventLog& log,
   result.padded = options.enable_padding;
   const bool explicit_classes =
       options.explicit_activities || !options.activities.empty();
-  EventReader reader(log);
+  EventReader reader(log, options);
 
   // NEXT_ACTIVITY reads every event's activity first (round CU, observed
   // black-box): a key the events lack raises KeyError even beside an explicit
   // class list, and the derived classes are sorted(set(...)) of the values.
   std::vector<std::vector<Value>> activities;
   std::vector<Value> classes;
+  std::vector<std::size_t> class_of;  // by code, where the activities are numbers
   if (options.variant == LogToTargetVariant::NEXT_ACTIVITY) {
-    activities.resize(log.traces.size());
-    for (std::size_t t = 0; t < log.traces.size(); ++t)
+    if (const auto* column = reader.column())
+      for (const auto& value : column->values) classes.push_back({value});
+    else activities.resize(log.traces.size());
+    for (std::size_t t = 0; t < activities.size(); ++t)
       for (std::size_t e = 0; e < log.traces[t].events.size(); ++e)
         activities[t].push_back(reader.activity(t, e, options.activity_key));
     // The set keeps the first of equal values. A float column's NaNs are
@@ -216,6 +243,10 @@ LogToTargetResult log_to_target(const EventLog& log,
         classes.push_back({python::text(activity)});
     }
     for (const auto& value : classes) result.classes.push_back(value_str(value));
+    if (const auto* column = reader.column())
+      for (const auto& value : column->values)
+        class_of.push_back(static_cast<std::size_t>(
+            std::find_if(classes.begin(), classes.end(), [&](const Value& c) { return same_value(c, {value}); }) - classes.begin()));
   } else if (options.variant == LogToTargetVariant::NEXT_TIME) {
     result.classes = {"@@next_time"};
   } else {
@@ -252,7 +283,9 @@ LogToTargetResult log_to_target(const EventLog& log,
     for (std::size_t i = 0; i < size; ++i) {
       if (options.variant == LogToTargetVariant::NEXT_ACTIVITY) {
         std::vector<double> row(classes.size(), 0.0);
-        if (i + 1 < size) {
+        if (i + 1 < size && reader.column()) {
+          if (const auto place = class_of[reader.column()->codes[reader.row(t, i + 1)]]; place < row.size()) row[place] = 1.0;
+        } else if (i + 1 < size) {
           const auto& next = activities[t][i + 1];
           const auto found = std::find_if(classes.begin(), classes.end(),
                                           [&](const Value& c) { return same_value(c, next); });

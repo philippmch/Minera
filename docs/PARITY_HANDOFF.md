@@ -17502,6 +17502,52 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PN, the hundred-thirty-eighth usability round: the Transform view, "Cases waiting" and cut cases work on 6.8 million events
+(big logs/speed/memory line, on LM-C274). C++ and frontend.
+
+Every tool of the Transform view was pressed on a small export with whole-minute times, on 1.4 million parcel scans and on 6.8 million (600,000 cases) on 16 GB and 4 cores.
+
+| 6.8 million events | before | now |
+|---|---|---|
+| Cases waiting, most at once and at a moment | the server was ended by the system | 0.8 s, another moment 4 ms |
+| Prediction targets | the server was ended by the system | 15.6 s, 7.0 GB at most |
+| Interval tree | the server was ended by the system | refused in words, the log stays open |
+| Event table | refused | first rows 2.7 s, the whole file (491 MB) 10.5 s |
+| Tree of the cases' beginnings (trie) | 11 s, 12 GB | 1.7 s |
+| Training and test part | 3.7 s | 0.65 s |
+| Label splitting | refused in words | still so |
+
+| 1.4 million events | before | now |
+|---|---|---|
+| Cases waiting | 15 s | 0.17 s, every wait as a file (108 MB) 0.4 s |
+| Trie, and as a Petri net | 2.0 and 2.2 s | 0.4 s |
+| Cases cut before an activity | 3.6 s, 4.0 GB | 1.1 s, 1.7 GB |
+| Prediction targets | 5.6 s, 4.4 GB | 3.0 s, 1.5 GB |
+| Training and test part | 0.74 s | 0.20 s |
+| Label splitting, its answer | 161 MB | 9.6 MB |
+
+(Memory is the server's highest, with the log in it.)
+
+What changed:
+- **Helper threads are watched with their request** (memory_watch.hpp, `g_helper_thread_hooks` in parallel_parts.hpp). A route's own thread was refused in words when memory ran short, its helpers were not: a large question ended the server and the open log with it. Now the request is refused and the log stays.
+- **Cases waiting** has its own route, `GET /api/waiting-work` (waiting_work.hpp): the curve, the busiest moment, any other moment with its hand-offs and 25 cases a page, every wait as CSV. The page read all intervals of the log before (the interval tree's answer). That tree refuses two equal intervals as the reference does (`TypeError: '<' not supported`), so the view failed wherever two cases waited over exactly the same time, as in most logs with whole-minute or whole-day times; it does not now.
+- **Prefixes of every length** in the app are a log whose cases are named "K1 (first 3)" (`every_prefix`): the reference's own repeats the case's name, and opened as a log all prefixes of a case ran together to one. `all_prefixes` stays as it is for other callers, and goes as a preview above 100,000 events. More than 2,000,000 events are refused with what to do.
+- **The event table** comes with its first 1,000 rows and their number (`table_rows=`), the file is written by the server (`output=table`). An empty cell is empty in the file, it said "null".
+- **Cut cases, splits and prefixes share their cases' events** with the log (shared_case.hpp) in place of copies. Cuts before an activity, prediction targets and the trie read `coded_columns`.
+- **Label splitting** sends the rows of the cases it shows and the number of all that changed.
+
+Checked: 421 random small logs (CSV and XES; typed, empty, mixed and date columns, columns that are not there), 15,156 requests answer the same on the server before and after, refusals included; so do the tools on 34,000 and 1.4 million events. The fixture replay is 2,673 unchanged. The waits agree with the old view's 30,872 intervals. 288 of 955 backend tests, those the change can reach, pass (one, LV, had expected every label row in a preview and now asks for the number); the others were not built. vitest 15,733 of 15,733 and tsc on LM-C274. The changed core files also compile with clang.
+
+Lessons:
+- Try each tool on a small everyday export first (times to the minute, many events at one time). The waiting view had failed there since it was made; big logs only hid it.
+- A guard on a request's thread is no guard for its helpers.
+- Open what a tool makes: the prefixes looked right in the list and were one case each when opened.
+
+Ideas for PO, biggest first:
+- Label splitting on 6.8 million events copies the whole log and makes a word for each event.
+- Log features 11 s and 97 MB, prediction targets answer 187 MB: a preview and a file from the server, as the event table has now. The raw "Event table" conversion of the API is 57 MB for 34,000 events.
+- From PM, still open: Monte Carlo 21 s, Clustering 9 to 16 s and 42 MB, Find batches 167 MB, the query behind a cube 11 s, "How cases end" 7 s, the attribute network's first 10,000 links by name in place of the busiest, "Find links" ending in too many links with its first settings.
+
 Round PM, the hundred-thirty-seventh usability round: who did the work is found on 6.8 million events, and roles for more than 256 people
 (big logs/speed/memory line, on LM-C272). C++ and frontend.
 

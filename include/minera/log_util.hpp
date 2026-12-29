@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -101,6 +102,18 @@ struct LogFeatureSelectionResult {
                                          std::size_t length);
 
 [[nodiscard]] LogPrefixResult get_log_with_prefixes(const EventLog& log);
+
+// Round PN: each case once for each length it had: its first event, its first
+// two, and so on to all of them. get_log_with_prefixes gives the same prefixes
+// as the reference does, twice each, with empty ones and without a case id;
+// such a log cannot be opened as cases again. Here a prefix keeps the case's
+// attributes and is named "<case> (first <length>)".
+struct PrefixCounts {
+  std::uint64_t cases = 0, events = 0;
+};
+[[nodiscard]] PrefixCounts count_every_prefix(const EventLog& log);
+[[nodiscard]] EventLog get_every_prefix(const EventLog& log,
+                                        std::size_t most_cases = std::numeric_limits<std::size_t>::max());
 
 [[nodiscard]] LogUntilActivityResult get_log_traces_until_activity(
     const EventLog& log, const std::string& activity,

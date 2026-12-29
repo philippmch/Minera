@@ -15,6 +15,34 @@
 
 namespace minera::detail {
 
+// What a helper thread takes over from the thread that starts it, besides
+// the dates' scope: the server watches a request's memory by thread
+// (tools/memory_watch.hpp, round PN). `here` is asked on the starting thread
+// and its answer given to `begin` on the helper; all null outside the server.
+struct HelperThreadHooks {
+  void* (*here)() = nullptr;
+  void (*begin)(void* of) = nullptr;
+  void (*end)() = nullptr;
+};
+inline constinit HelperThreadHooks g_helper_thread_hooks{};
+
+inline void* helpers_belong_to() { return g_helper_thread_hooks.here ? g_helper_thread_hooks.here() : nullptr; }
+
+class HelperThreadScope {
+ public:
+  explicit HelperThreadScope(void* of) : on_(of != nullptr) {
+    if (on_) g_helper_thread_hooks.begin(of);
+  }
+  ~HelperThreadScope() {
+    if (on_) g_helper_thread_hooks.end();
+  }
+  HelperThreadScope(const HelperThreadScope&) = delete;
+  HelperThreadScope& operator=(const HelperThreadScope&) = delete;
+
+ private:
+  bool on_;
+};
+
 // Calls part(begin, end) over [0, count) in contiguous parts, on up to four
 // threads when there are at least `per_thread` items for each; the first
 // part's error (in item order) is thrown once every part is done. Each
@@ -45,7 +73,11 @@ void in_parallel_parts(std::size_t count, std::size_t per_thread, const Part& pa
   std::vector<std::thread> workers;
   try {
     workers.reserve(threads - 1);
-    for (std::size_t t = 1; t < threads; ++t) workers.emplace_back(run, t);
+    for (std::size_t t = 1; t < threads; ++t)
+      workers.emplace_back([&run, of = helpers_belong_to(), t] {
+        const HelperThreadScope scope(of);
+        run(t);
+      });
   } catch (...) {
   }
   run(0);
@@ -149,7 +181,11 @@ void in_parallel_parts_polled(std::size_t count, std::size_t per_thread, const s
   std::vector<std::thread> workers;
   try {
     workers.reserve(threads);
-    for (std::size_t t = 0; t < threads; ++t) workers.emplace_back(run, t);
+    for (std::size_t t = 0; t < threads; ++t)
+      workers.emplace_back([&run, of = helpers_belong_to(), t] {
+        const HelperThreadScope scope(of);
+        run(t);
+      });
   } catch (...) {
   }
   for (std::size_t t = workers.size(); t < threads; ++t) {

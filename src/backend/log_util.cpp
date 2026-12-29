@@ -19,9 +19,11 @@
 #include "minera/dataframe_columns.hpp"
 #include "minera/frame_keys.hpp"
 #include "minera/timestamp.hpp"
+#include "coded_columns.hpp"
 #include "frame_cells.hpp"
 #include "full_double.hpp"
 #include "python_scalar.hpp"
+#include "shared_case.hpp"
 
 namespace minera {
 namespace {
@@ -31,6 +33,9 @@ EventLog with_log_attributes(const EventLog& source) {
   copy_event_log_context(source, result);
   return result;
 }
+
+using detail::first_events;
+using detail::shared_case;
 
 std::string event_value(const Event& event, std::string_view key) {
   if (key.empty() || activity_alias_key(key) || key == "concept:name")
@@ -78,9 +83,9 @@ struct FrameView {
   std::set<std::string> keys;
 };
 
-std::optional<FrameView> frame_view(const EventLog& log) {
+std::optional<FrameView> frame_view(const EventLog& log, const std::set<std::string>& columns) {
   if (!log.dataframe_columns) return std::nullopt;
-  FrameView view{dataframe_frame_event_log(log), {}};
+  FrameView view{dataframe_frame_event_log(log, columns), {}};
   if (view.frame.traces.size() != log.traces.size()) return std::nullopt;
   for (std::size_t t = 0; t < log.traces.size(); ++t)
     if (view.frame.traces[t].events.size() != log.traces[t].events.size()) return std::nullopt;
@@ -109,6 +114,17 @@ double python_float(const python::Scalar& value) {
   if (value.kind == python::Scalar::Kind::kBool) return value.boolean ? 1.0 : 0.0;
   const double magnitude = std::strtod(value.digits.c_str(), nullptr);
   return value.negative ? -magnitude : magnitude;
+}
+
+// total_seconds() of the Timedelta: microseconds / 1e6 when the difference is
+// whole microseconds (a microsecond column spans far more than 2**63 ns),
+// nanoseconds / 1e9 otherwise.
+std::string dates_elapsed(const ParsedExactTimestamp& start, const ParsedExactTimestamp& end) {
+  const std::int64_t whole_seconds = end.seconds - start.seconds;
+  const std::int64_t nanos = static_cast<std::int64_t>(end.nanoseconds) - static_cast<std::int64_t>(start.nanoseconds);
+  const double seconds = nanos % 1000 == 0 ? static_cast<double>(whole_seconds * 1'000'000 + nanos / 1000) / 1e6
+                                           : static_cast<double>(whole_seconds * 1'000'000'000 + nanos) / 1e9;
+  return python::float_repr(seconds);
 }
 
 // target - previous on the frame's typed cells, as a JSON literal: a
@@ -145,16 +161,7 @@ std::string frame_elapsed(const FrameView& view, std::size_t trace, std::size_t 
   if (a == 'D' || b == 'D') {
     if (a == 'T' || b == 'T') return "null";
     if (a != 'D' || b != 'D') unsupported();
-    // total_seconds() of the Timedelta: microseconds / 1e6 when the
-    // difference is whole microseconds (a microsecond column spans far
-    // more than 2**63 ns), nanoseconds / 1e9 otherwise.
-    const std::int64_t whole_seconds = end->date.seconds - start->date.seconds;
-    const std::int64_t nanos =
-        static_cast<std::int64_t>(end->date.nanoseconds) - static_cast<std::int64_t>(start->date.nanoseconds);
-    const double seconds = nanos % 1000 == 0
-                               ? static_cast<double>(whole_seconds * 1'000'000 + nanos / 1000) / 1e6
-                               : static_cast<double>(whole_seconds * 1'000'000'000 + nanos) / 1e9;
-    return python::float_repr(seconds);
+    return dates_elapsed(start->date, end->date);
   }
   if (a == 'T' || b == 'T') return "null";
   if (a == 'I' && b == 'I') {
@@ -169,6 +176,64 @@ std::string frame_elapsed(const FrameView& view, std::size_t trace, std::size_t 
   const double difference = left - right;
   return std::isnan(difference) ? "null" : python::float_repr(difference);
 }
+
+// What the cuts before an activity ask an upload's frame for: which activity
+// an event has, and the time from the event before. Read from two columns as
+// numbers where they are plain ones (coded_columns.hpp, round PN: the whole
+// frame of 6.8 million events was refused), from the frame otherwise.
+class FrameReads {
+ public:
+  // None for a log that is no upload's.
+  static std::optional<FrameReads> of(const EventLog& log, const std::string& activity_key, const std::string& timestamp_key) {
+    if (!log.dataframe_columns) return std::nullopt;
+    FrameReads reads;
+    reads.activity_key_ = activity_key;
+    reads.timestamp_key_ = timestamp_key;
+    if (activity_key != timestamp_key) {
+      auto keys = detail::frame_keys_of_log(log, FrameKeyScope::kEventLog);
+      if (keys.contains(activity_key) && keys.contains(timestamp_key)) {
+        reads.coded_ = detail::coded_columns(log, {activity_key, timestamp_key});
+        if (reads.coded_) {
+          const auto& names = reads.coded_->at(activity_key);
+          if (names.times || names.cases || !reads.coded_->at(timestamp_key).times) reads.coded_.reset();
+          else reads.view_.keys = std::move(keys);
+        }
+      }
+    }
+    if (!reads.coded_) {
+      auto view = frame_view(log, {activity_key, timestamp_key});
+      if (!view) return std::nullopt;
+      reads.view_ = std::move(*view);
+    }
+    return reads;
+  }
+  [[nodiscard]] bool has_activity_key() const { return view_.keys.contains(activity_key_); }
+
+  struct Asked {
+    std::string activity;
+    std::uint32_t code = 0;
+  };
+  [[nodiscard]] Asked asked(const std::string& activity) const {
+    return {activity, coded_ ? coded_->at(activity_key_).text_code(activity) : 0};
+  }
+  [[nodiscard]] bool is(std::size_t trace, std::size_t event, const Asked& activity) const {
+    if (!coded_) return frame_activity_is(view_, trace, event, activity_key_, activity.activity);
+    return activity.code != detail::CodedColumn::kMissing &&
+           coded_->at(activity_key_).codes[coded_->case_rows[trace] + event] == activity.code;
+  }
+  [[nodiscard]] std::string elapsed(std::size_t trace, std::size_t target) const {
+    if (!coded_) return frame_elapsed(view_, trace, target, timestamp_key_);
+    const auto& times = coded_->at(timestamp_key_).instants;
+    const auto end = times[coded_->case_rows[trace] + target], start = times[coded_->case_rows[trace] + target - 1];
+    if (end == detail::CodedColumn::kNoTime || start == detail::CodedColumn::kNoTime) return "null";
+    return dates_elapsed(detail::coded_instant(start), detail::coded_instant(end));
+  }
+
+ private:
+  std::string activity_key_, timestamp_key_;
+  std::optional<detail::CodedColumns> coded_;
+  FrameView view_;
+};
 
 double literal_value(const std::string& literal) {
   if (literal == "null") return std::numeric_limits<double>::quiet_NaN();
@@ -193,7 +258,7 @@ LogTrainTestSplit split_log_train_test(const EventLog& log,
     for (const auto& trace : log.traces) {
       if (trace.events.empty()) continue;  // no rows, no case
       (random.random() <= train_percentage ? result.training : result.testing)
-          .traces.push_back(trace);
+          .traces.push_back(shared_case(trace));
     }
     return result;
   }
@@ -208,9 +273,9 @@ LogTrainTestSplit split_log_train_test(const EventLog& log,
                                     : std::min(indexes.size(), requested + 1);
   for (std::size_t position = 0; position < indexes.size(); ++position) {
     if (position < stop)
-      result.training.traces.push_back(log.traces[indexes[position]]);
+      result.training.traces.push_back(shared_case(log.traces[indexes[position]]));
     else
-      result.testing.traces.push_back(log.traces[indexes[position]]);
+      result.testing.traces.push_back(shared_case(log.traces[indexes[position]]));
   }
   return result;
 }
@@ -219,8 +284,7 @@ EventLog get_log_prefixes(const EventLog& log, std::size_t length) {
   EventLog result = with_log_attributes(log);
   result.traces.reserve(log.traces.size());
   for (const auto& source : log.traces) {
-    Trace prefix = source;
-    if (prefix.events.size() > length) prefix.events.resize(length);
+    auto prefix = first_events(source, length);
     // On an upload's frame pm4py.get_prefixes_from_log keeps each case's
     // first `length` rows, so a case left without rows is gone (round CX).
     if (log.dataframe_columns && prefix.events.empty()) continue;
@@ -255,6 +319,32 @@ LogPrefixResult get_log_with_prefixes(const EventLog& log) {
   return result;
 }
 
+PrefixCounts count_every_prefix(const EventLog& log) {
+  PrefixCounts counts;
+  for (const auto& trace : log.traces) {
+    const std::uint64_t length = trace.events.size();
+    counts.cases += length;
+    counts.events += length * (length + 1) / 2;
+  }
+  return counts;
+}
+
+EventLog get_every_prefix(const EventLog& log, std::size_t most_cases) {
+  EventLog result = with_log_attributes(log);
+  result.traces.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(most_cases, count_every_prefix(log).cases)));
+  for (std::size_t t = 0; t < log.traces.size(); ++t) {
+    const auto& source = log.traces[t];
+    const auto name = source.case_id.empty() ? "case " + std::to_string(t + 1) : source.case_id;
+    for (std::size_t length = 1; length <= source.events.size(); ++length) {
+      if (result.traces.size() == most_cases) return result;
+      auto prefix = first_events(source, length);
+      set_trace_case_id(prefix, name + " (first " + std::to_string(length) + ")");
+      result.traces.push_back(std::move(prefix));
+    }
+  }
+  return result;
+}
+
 LogUntilActivityResult get_log_traces_until_activity(
     const EventLog& log, const std::string& activity,
     const LogUtilityOptions& options) {
@@ -265,20 +355,20 @@ LogUntilActivityResult get_log_traces_until_activity(
 
   LogUntilActivityResult result;
   result.log = with_log_attributes(log);
-  if (const auto view = frame_view(log)) {
-    const auto activity_key = role_key(options.activity_key, "activity", "concept:name");
-    const auto timestamp_key = role_key(options.timestamp_key, "timestamp", "time:timestamp");
-    if (log.event_count() > 0 && !view->keys.contains(activity_key))
+  const auto activity_key = role_key(options.activity_key, "activity", "concept:name");
+  const auto timestamp_key = role_key(options.timestamp_key, "timestamp", "time:timestamp");
+  if (const auto reads = FrameReads::of(log, activity_key, timestamp_key)) {
+    const auto asked = reads->asked(activity);
+    if (log.event_count() > 0 && !reads->has_activity_key())
       throw std::invalid_argument("KeyError: '" + activity_key + "'");
     for (std::size_t t = 0; t < log.traces.size(); ++t) {
       const auto& source = log.traces[t];
       std::size_t target = 0;
-      while (target < source.events.size() && !frame_activity_is(*view, t, target, activity_key, activity))
+      while (target < source.events.size() && !reads->is(t, target, asked))
         ++target;
       if (target == source.events.size() || target == 0) continue;
-      const auto literal = frame_elapsed(*view, t, target, timestamp_key);
-      Trace prefix = source;
-      prefix.events.assign(source.events.begin(), source.events.begin() + static_cast<std::ptrdiff_t>(target));
+      const auto literal = reads->elapsed(t, target);
+      auto prefix = first_events(source, target);
       result.log.traces.push_back(std::move(prefix));
       result.elapsed_literals.push_back(literal);
       result.elapsed_seconds.push_back(literal_value(literal));
@@ -293,10 +383,9 @@ LogUntilActivityResult get_log_traces_until_activity(
           return event_value(event, options.activity_key) == activity;
         });
     if (target == source.events.end() || target == source.events.begin()) continue;
-    Trace prefix = source;
     const auto target_index = static_cast<std::size_t>(
         std::distance(source.events.begin(), target));
-    prefix.events.assign(source.events.begin(), target);
+    auto prefix = first_events(source, target_index);
     result.elapsed_seconds.push_back(parse_elapsed(
         source.events[target_index - 1], *target, options.timestamp_key,
         trace_index));
@@ -314,32 +403,34 @@ LogActivityTargetResult get_log_traces_to_activities(
   if (unique.size() != activities.size() || unique.contains(""))
     throw std::invalid_argument("to_activities: activities must be unique and non-empty");
   LogActivityTargetResult result;
-  if (const auto view = frame_view(log)) {
-    const auto activity_key = role_key(options.activity_key, "activity", "concept:name");
-    const auto timestamp_key = role_key(options.timestamp_key, "timestamp", "time:timestamp");
+  const auto activity_key = role_key(options.activity_key, "activity", "concept:name");
+  const auto timestamp_key = role_key(options.timestamp_key, "timestamp", "time:timestamp");
+  if (const auto reads = FrameReads::of(log, activity_key, timestamp_key)) {
     // A key no event holds selects nothing (no KeyError, unlike
     // get_log_traces_until_activity).
-    if (!view->keys.contains(activity_key)) return result;
+    if (!reads->has_activity_key()) return result;
+    std::vector<FrameReads::Asked> asked;
+    for (const auto& activity : unique) asked.push_back(reads->asked(activity));
     for (const auto& target_activity : activities) {
+      const auto own = reads->asked(target_activity);
       EventLog sublog = with_log_attributes(log);
       for (std::size_t t = 0; t < log.traces.size(); ++t) {
         const auto& source = log.traces[t];
         std::size_t target = 0;
         while (target < source.events.size() &&
-               !frame_activity_is(*view, t, target, activity_key, target_activity))
+               !reads->is(t, target, own))
           ++target;
         if (target == source.events.size() || target == 0) continue;
         bool other = false;
         for (std::size_t e = 0; e < source.events.size() && !other; ++e)
-          for (const auto& activity : unique)
-            if (activity != target_activity && frame_activity_is(*view, t, e, activity_key, activity)) {
+          for (const auto& activity : asked)
+            if (activity.activity != target_activity && reads->is(t, e, activity)) {
               other = true;
               break;
             }
         if (other) continue;
-        (void)frame_elapsed(*view, t, target, timestamp_key);
-        Trace prefix = source;
-        prefix.events.assign(source.events.begin(), source.events.begin() + static_cast<std::ptrdiff_t>(target));
+        (void)reads->elapsed(t, target);
+        auto prefix = first_events(source, target);
         sublog.traces.push_back(std::move(prefix));
       }
       if (!sublog.traces.empty()) {
@@ -370,8 +461,7 @@ LogActivityTargetResult get_log_traces_to_activities(
           std::distance(source.events.begin(), target));
       (void)parse_elapsed(source.events[target_index - 1], *target,
                           options.timestamp_key, trace_index);
-      Trace prefix = source;
-      prefix.events.assign(source.events.begin(), target);
+      auto prefix = first_events(source, target_index);
       sublog.traces.push_back(std::move(prefix));
     }
     if (!sublog.traces.empty()) {

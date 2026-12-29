@@ -55,7 +55,7 @@ describe("log preparation workflows",()=>{
   });
   it("retains table nulls, duplicate names and exact native scalar values in complete CSV",async()=>{
     const result={family:"LOG_CONVERSION",variant:"TO_DATA_FRAME",table:{columns:["","dup","dup"],rows:[[attribute("","18446744073709551615","int"),attribute("dup",'A,"東京'),null],[null,attribute("dup","false","boolean"),attribute("dup","NaN","float")]],lazy:true}};
-    const r=run(result);expect(isPreparationRun(r)).toBe(true);expect(preparationTable(r).rowAt(0)).toEqual(["18446744073709551615",'A,"東京',null]);const csv=await preparationCsv(r).text();expect(csv).toBe('"","dup","dup"\r\n"18446744073709551615","A,""東京","null"\r\n"null","false","NaN"\r\n');
+    const r=run(result);expect(isPreparationRun(r)).toBe(true);expect(preparationTable(r).rowAt(0)).toEqual(["18446744073709551615",'A,"東京',null]);const csv=await preparationCsv(r).text();expect(csv).toBe('"","dup","dup"\r\n"18446744073709551615","A,""東京",\r\n,"false","NaN"\r\n');
     expect(await preparationCsv(run(fixed,[output()]),"log").text()).toContain('"2","same","0","C"');
   });
   it("retains stream field order and latest duplicate-key values without inventing missing attributes",()=>{
