@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { roughly } from "../amount-text";
 import { amountKind, amountText, type CaseAmounts, type ChosenAmount } from "../case-amounts";
-import { standingTable, standingTotal, standingWords, stoodFor, type StepStanding } from "../case-worth";
+import { aheadWords, standingTable, standingTotal, standingWords, stoodFor, type StepStanding } from "../case-worth";
 import { fileSafe } from "../download";
 import type { LogCases } from "../over-time";
 import type { SheetTable } from "../sheet-export";
@@ -50,6 +50,7 @@ export function StandingCases({ rows, cases, amounts, amount, inProgress, durati
       {fileBase !== undefined && list && <WorkListButton file={`${fileBase} - unfinished cases`} label={`the ${count(total.cases)} unfinished cases`} tables={() => list(rows)} />}</div>
     <p className="query-intro">
       <strong>{count(total.cases)} {total.cases === 1 ? "case" : "cases"}</strong> ({shareText(total.cases, table.ids.length)}) {standingWords(rows, last)} when the log ends ({endText}).{money && total.carrying > 0 && <> They add up to <strong>{money.say(amountText(total.worth))}</strong> ({money.name}).</>}
+      {aheadWords(rows)}
       {total.long > 0 && <> {total.long === total.cases ? "All of them have" : `${count(total.long)} of them ${total.long === 1 ? "has" : "have"}`} been there longer than nearly all others needed to go on: stuck, given up or closed elsewhere.</>}
       {money && inProgress !== null && inProgress > 0 && <> On an average day of the log, the cases in progress add up to {money.say(amountText(roughly(inProgress)))}.</>}
     </p>

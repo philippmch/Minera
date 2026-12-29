@@ -19,6 +19,7 @@ import { inChunks, type Slices } from "./slices";
 import { stepOutcomeSlices } from "./step-outcomes";
 import type { ComparisonText } from "./compare";
 import { DID_NOT_COME } from "./not-come";
+import type { FlatCases } from "./flat-cases";
 import type { Trace } from "./types";
 
 /** Of the cases with a value (`label`: "Company “Norda Bank”"), and of the others, how many have `value` in the column `column`. */
@@ -55,6 +56,9 @@ export const cameToNothing = (value: string): boolean => WENT_WRONG.test(value) 
 const holdsOutcome = (entry: AttributeBreakdown, size: number): boolean => (entry.level === "case" || Boolean(entry.perCase)) && !entry.restates && !entry.dates && !entry.list && !entry.numeric
   && entry.distinct > 1 && entry.distinct <= MOST_VALUES && entry.cases >= GIVEN * size && (saysOutcome(entry.key) || verdicts(entry.values)) && !givesOpinion(entry.key, entry.cases, size) && !saysBilled(entry.key) && !A_PLACE.test(entry.key);
 
+/** Round LM-C287: a result is written down once a case is over: with a fifth of them still open, too few had one of the theses for it to be asked who fails. */
+const overOf = (running: Uint8Array): number => running.reduce((sum, state) => sum + Number(state !== RUNNING), 0);
+
 /** Round OZ: how many cases have each value of the column that says what came of them, the most common first. */
 export interface CameOut { column: string; cases: number; values: { label: string; cases: number }[]; }
 /**
@@ -67,10 +71,34 @@ export function cameOut(breakdowns: readonly AttributeBreakdown[], size: number)
   return entry ? { column: entry.key, cases: entry.cases, values: entry.values.filter(({ value }) => !saysNothing(value)).map(({ label, cases }) => ({ label, cases })).sort((a, b) => b.cases - a.cases) } : null;
 }
 
+/**
+ * Round LM-C287: the cases with what a column says came of them as one more step at their end (without a time), and which step stands for which
+ * value: 29% of the theses handed in less than three days before their "Fecha límite" have Resultado "Suspenso", 6% of the others, and what comes
+ * of a step shortly before a day was asked of steps alone (before-date.ts). Null where no column says it.
+ */
+export function* withSaidSteps(traces: readonly Trace[], { names, ids, offsets, steps, ends }: Pick<FlatCases, "names" | "ids" | "offsets" | "steps" | "ends">, running: Uint8Array, breakdowns: readonly AttributeBreakdown[]): Slices<{ table: Pick<FlatCases, "names" | "offsets" | "steps" | "ends">; said: ReadonlyMap<number, { column: string; value: string }> } | null> {
+  const size = ids.length, said = new Map<number, { column: string; value: string }>(), more: { places: NonNullable<NonNullable<ReturnType<typeof columnGrouping>>["placesOf"]>; steps: number[] }[] = [];
+  for (const entry of breakdowns.filter((entry) => holdsOutcome(entry, overOf(running))).slice(0, MOST_COLUMNS)) {
+    const places = columnGrouping(traces, entry)?.placesOf, most = Math.max(...entry.values.map(({ cases }) => cases)), rest = entry.values.findIndex(({ cases }) => cases === most);
+    if (!places) continue;
+    // The most common one is only the rest, and one that says how far a case has come is none.
+    more.push({ places, steps: entry.values.map(({ value, label }, at) => { if (at === rest || saysNothing(value) || NOT_DONE.test(value.trim())) return -1; const step = names.length + said.size; said.set(step, { column: entry.key, value: label }); return step; }) });
+  }
+  if (!said.size) return null;
+  const to = new Int32Array(size + 1), all = new Int32Array(steps.length + size * more.length), at = new Float64Array(all.length).fill(NaN);
+  let next = 0;
+  yield* inChunks(size, (from, until) => { for (let index = from; index < until; index++) {
+    for (let event = offsets[index]; event < offsets[index + 1]; event++) { all[next] = steps[event]; at[next++] = ends[event]; }
+    for (const { places, steps: own } of more) { let held = -1; places(index, (row) => { if (held < 0) held = own[row] ?? -1; }); if (held >= 0) all[next++] = held; }
+    to[index + 1] = next;
+  } });
+  return { table: { names: [...names, ...Array.from(said.values(), ({ value }) => value)], offsets: to, steps: all.subarray(0, next), ends: at.subarray(0, next) }, said };
+}
+
 export function* saidOutcomeSlices(traces: readonly Trace[], cases: Pick<LogCases, "table" | "running" | "later">, breakdowns: readonly AttributeBreakdown[]): Slices<SaidOutcome[]> {
   const { table: { names, offsets, steps, ends }, running } = cases, size = traces.length, width = names.length, found: { item: SaidOutcome; weight: number }[] = [];
   // Whether a case was in time comes first: nothing else says so.
-  const said = breakdowns.filter((entry) => holdsOutcome(entry, size)).sort((a, b) => Number(saysInTime(b.key)) - Number(saysInTime(a.key))).slice(0, MOST_COLUMNS);
+  const said = breakdowns.filter((entry) => holdsOutcome(entry, overOf(running))).sort((a, b) => Number(saysInTime(b.key)) - Number(saysInTime(a.key))).slice(0, MOST_COLUMNS);
   for (const entry of said) {
     const placesOf = columnGrouping(traces, entry)?.placesOf, rows = entry.values;
     if (!placesOf) continue;

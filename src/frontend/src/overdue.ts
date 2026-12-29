@@ -4,7 +4,7 @@
 // their day, were in no figure and on no list, though they are the ones somebody can call about today; and of the grants "275 are late" did
 // not say that 48 of them have no answer yet. Told are how many, by how much, and whose they mostly are, with the cases to keep and to
 // work through.
-import { stepOfDate } from "./case-dates";
+import { stepBeforeDate, stepOfDate } from "./case-dates";
 import { caseTargets, countTarget, MET, MISSED, MOST_TARGETS, NO_TARGET, OPEN, targetLateness, withDueTarget, type CaseTarget, type TargetCount, type TargetResult, type TargetSetting } from "./case-target";
 import type { SpanMeasure } from "./attribute-breakdown";
 import type { ComparisonText } from "./compare";
@@ -12,7 +12,7 @@ import type { OnPlan } from "./on-plan";
 import { targetsOfLogSlices, type LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
 import { ascending } from "./sorted";
-import { mostOften, type LateWhy } from "./target-late";
+import { mostOftenSlices, oftenWords, type LateWhy } from "./target-late";
 import { longDuration } from "./timing-overview";
 
 export interface Overdue {
@@ -36,28 +36,35 @@ export interface OwnDate { target: CaseTarget; kept: TargetCount; lateness: numb
 export function* ownDateSlices(cases: LogCases, settings: readonly TargetSetting[], measure: SpanMeasure): Slices<OwnDate | null> {
   const [first] = [...cases.table.dates ?? []].filter(([, { named }]) => named);
   if (!first || settings.some(({ due }) => due) || settings.length >= MOST_TARGETS) return null;
-  const set = withDueTarget(settings.length ? settings : [NO_TARGET], first[0], stepOfDate(first[1], cases.table)), [result] = yield* targetsOfLogSlices(cases, caseTargets(set.slice(-1), null), measure);
-  if (!result) return null;
-  const kept = countTarget(result), of = kept.met + kept.missed;
-  return of >= DATED && of >= OF_ALL * cases.table.ids.length && kept.met >= ANY_KEPT * of ? { target: result.target, kept, lateness: targetLateness(result), set, result, often: kept.missed ? mostOften(result, cases.table, true) : null } : null;
+  const named = stepOfDate(first[1], cases.table), heldTo = function* (step: string | null) {
+    const set = withDueTarget(settings.length ? settings : [NO_TARGET], first[0], step), [result] = yield* targetsOfLogSlices(cases, caseTargets(set.slice(-1), null), measure);
+    return result && { set, result, kept: countTarget(result) };
+  };
+  let held = yield* heldTo(named);
+  // Round LM-C287: a date most cases end after may be that of a step before the end.
+  const nearer = held && named === null && held.kept.missed > held.kept.met ? stepBeforeDate(first[1], cases.table) : null;
+  if (nearer !== null) held = yield* heldTo(nearer);
+  if (!held) return null;
+  const { set, result, kept } = held, of = kept.met + kept.missed;
+  return of >= DATED && of >= OF_ALL * cases.table.ids.length && kept.met >= ANY_KEPT * of ? { target: result.target, kept, lateness: targetLateness(result), set, result, often: kept.missed ? yield* mostOftenSlices(result, cases.table, true) : null } : null;
 }
 
 /** The cases whose day has passed without what is due, for the targets by a date (`results`) and the steps held against a planned one (`plans`). */
 export function* overdueSlices({ table, running, end }: LogCases, results: readonly TargetResult[], plans: readonly OnPlan[]): Slices<Overdue[]> {
   const found: Overdue[] = [], size = table.ids.length;
-  const add = (label: string, step: string | null, state: (index: number) => number, at: Float64Array) => {
+  const add = function* (label: string, step: string | null, state: (index: number) => number, at: Float64Array): Slices<void> {
     const met = Int8Array.from(running, (_, index) => state(index)), late: number[] = [];
     let due = 0;
     met.forEach((own, index) => { if (own !== OPEN) due++; if (own === MISSED) late.push(index); });
     if (late.length < FEWEST || late.length > AT_MOST * due || found.some((item) => item.label === label && item.step === step)) return;
     late.sort((a, b) => at[a] - at[b]);
     const times = ascending(late.map((index) => (end - at[index]) / 1000));
-    found.push({ label, step, ids: Int32Array.from(late), typical: times[Math.ceil(0.5 * times.length) - 1], often: mostOften({ met }, table) });
+    found.push({ label, step, ids: Int32Array.from(late), typical: times[Math.ceil(0.5 * times.length) - 1], often: yield* mostOftenSlices({ met }, table) });
   };
   for (const { target, met, waits } of results) {
     const at = target.due && table.dates?.get(target.due.id)?.at;
     if (!at) continue;
-    add(target.due!.label, target.due!.step, (index) => !(at[index] < end) ? OPEN : waits[index] && met[index] === MISSED ? MISSED : met[index] === MET || met[index] === MISSED ? MET : OPEN, at);
+    yield* add(target.due!.label, target.due!.step, (index) => !(at[index] < end) ? OPEN : waits[index] && met[index] === MISSED ? MISSED : met[index] === MET || met[index] === MISSED ? MET : OPEN, at);
     yield;
   }
   for (const { label, step, own, leeway } of plans) {
@@ -65,7 +72,7 @@ export function* overdueSlices({ table, running, end }: LogCases, results: reado
     if (!at) continue;
     const came = new Uint8Array(size);
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let event = table.offsets[index]; event < table.offsets[index + 1]; event++) if (table.steps[event] === step) { came[index] = 1; break; } });
-    add(label, table.names[step], (index) => !(at[index] + 1000 * leeway < end) ? OPEN : came[index] ? MET : running[index] ? MISSED : OPEN, at);
+    yield* add(label, table.names[step], (index) => !(at[index] + 1000 * leeway < end) ? OPEN : came[index] ? MET : running[index] ? MISSED : OPEN, at);
   }
   return found;
 }
@@ -73,6 +80,6 @@ export function* overdueSlices({ table, running, end }: LogCases, results: reado
 /** "41 cases are overdue as the log ends: “Loan end” has passed without “Returned”, typically 12 days ago. 18 of them are cases with Borrower “Tate”." */
 export function overdueSentence({ label, step, ids, typical, often }: Overdue): ComparisonText[] {
   return [{ b: `${ids.length.toLocaleString("en-US")} cases` }, " are ", { b: "overdue" }, ` as the log ends: “${label}” has passed ${step === null ? "and they are not over" : `without “${step}”`}, typically ${longDuration(typical)} ago.`,
-    ...(often ? [` ${often.late === ids.length ? "All" : often.late.toLocaleString("en-US")} of them ${often.late === 1 ? "is a case" : "are cases"} with `, { b: `${often.label} “${often.value}”` }, "."] : [])];
+    ...(often ? [` ${often.late === ids.length ? "All" : often.late.toLocaleString("en-US")} of them ${often.late === 1 ? "is a case" : "are cases"} with `, { b: oftenWords(often) }, "."] : [])];
 }
 export const overdueCases = ({ label, step }: Overdue): string => `cases whose “${label}” has passed ${step === null ? "and that are not over" : `without “${step}”`}`;

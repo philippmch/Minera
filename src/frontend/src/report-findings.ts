@@ -43,7 +43,7 @@ import { newStepsBesides, newStepSlices, newStepTable } from "./new-steps";
 import { standstillsKeptSlices, standstillSlices, standstillTable } from "./standstills";
 import { queueTable, queueWaitSlices } from "./queue-waits";
 import { outcomeStandOutTable } from "./outcomes";
-import { cameOut, saidOutcomeTable } from "./said-outcomes";
+import { cameOut, saidOutcomeTable, withSaidSteps } from "./said-outcomes";
 import { amountPerQuantity, numberStandOutTable } from "./numbers-by-value";
 import { stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
@@ -347,7 +347,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const heldUp = endings.stopped?.along || mostStop(endings.stopped) ? [] : yield* heldUpSlices(inWhole, measure);
   const setDays = noProcess(traces) ? [] : yield* setDaySlices(cases.table, clock, measure);
   const oneWay = noProcess(traces) ? null : yield* oneWaySlices(cases, measure), farAhead = yield* farAheadSlices(inWhole, onPlan);
-  const itsDays = noProcess(traces) ? [] : yield* itsDaySlices(cases.table, clock, measure), shortBefore = yield* shortBeforeSlices(inWhole, clock, farAhead);
+  const itsDays = noProcess(traces) ? [] : yield* itsDaySlices(cases.table, clock, measure), saidSteps = inWhole.table.dates?.size ? yield* withSaidSteps(traces, inWhole.table, inWhole.running, breakdowns) : null, shortBefore = yield* shortBeforeSlices(saidSteps ? { ...inWhole, table: { ...inWhole.table, ...saidSteps.table } } : inWhole, clock, farAhead, saidSteps?.said);
   const { named, outsiders, nobodyIs } = whoIs(request);
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
   const alone = yield* aloneChangeSlices(systemWork, cases, clock, measure);

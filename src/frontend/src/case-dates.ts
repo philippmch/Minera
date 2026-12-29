@@ -136,6 +136,34 @@ export function joinDates(a: CaseDates | undefined, b: CaseDates | undefined, mo
   return joined;
 }
 
+/** Cases that keep a step before a date, and how many times as many come to it just before the date as just after it, for the date to be the step's. */
+const KEPT_BEFORE = 0.9, DROPS = 10, FEWEST_BEFORE = 20;
+/**
+ * Round LM-C287: the step a date is for by when it is done, where its name says of none: the one nearest to the date that nearly all cases come to
+ * before it and hardly any right after it. Theses are handed in in the last weeks before their "Fecha límite" and graded two weeks later: "33% of the
+ * cases finish by their Fecha límite" held the office to the students' date. Only asked where most cases end after the date.
+ */
+export function stepBeforeDate({ at }: CaseDate, { names, offsets, steps, ends }: { names: readonly string[]; offsets: ArrayLike<number>; steps: ArrayLike<number>; ends: ArrayLike<number> }): string | null {
+  const left = names.map((): number[] => []);
+  let dated = 0;
+  for (let index = 0; index < at.length; index++) {
+    if (Number.isNaN(at[index])) continue;
+    dated++;
+    // The last time a case does a step, as a target by a date counts it.
+    const last = new Map<number, number>();
+    for (let place = offsets[index]; place < offsets[index + 1]; place++) if (!Number.isNaN(ends[place])) last.set(steps[place], Math.max(last.get(steps[place]) ?? -Infinity, ends[place]));
+    for (const [step, time] of last) left[step].push(at[index] - time);
+  }
+  let best: { step: number; typical: number } | null = null;
+  for (const [step, own] of left.entries()) {
+    const before = own.filter((time) => time >= 0).sort((a, b) => a - b);
+    if (2 * own.length < dated || before.length < FEWEST_BEFORE || before.length < KEPT_BEFORE * own.length) continue;
+    const typical = before[before.length >> 1], after = own.filter((time) => time < 0 && time >= -typical).length;
+    if (before.length / 2 >= DROPS * after && (!best || typical < best.typical)) best = { step, typical };
+  }
+  return best && names[best.step];
+}
+
 /** The step a date is most likely for by its name ("Promised delivery": when the order ships), if half its cases reach one; null: the end of the case. */
 export function stepOfDate({ label, at }: CaseDate, table: { names: readonly string[]; offsets: ArrayLike<number>; steps: ArrayLike<number> }): string | null {
   const matching = stepsNamedLike(label, table.names);

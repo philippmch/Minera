@@ -77,7 +77,7 @@ import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-over
 import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
 import { nextWords, turnsOf, type ComesNext } from "./work-list";
-import { ALL_STAND, standingTotal, standingWords, stoodFor, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
+import { ALL_STAND, aheadWords, standingTotal, standingWords, stoodFor, type StepStanding, type TiedUp, type WorthOverTime } from "./case-worth";
 import { changesInBrief, furtherTimes, limitMoves, passedShares, passedSpells, shareChanges, wholeChangeSentence, type LogChanges, type PassedSpell } from "./log-changes";
 import { partChangeSentence } from "./part-changes";
 import { periodsBy, shareChangeSentence, type ShareChange } from "./share-changes";
@@ -601,7 +601,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C273: of the late ones those that are not there yet are the ones to see to.
   const stillDue = (line: ReportText[] | null, { due }: CaseTarget) => { const open = due && f.overdue?.find((item) => item.label === due.label && item.step === due.step), last = line?.at(-1); return open && typeof last === "string" && last.endsWith(".") ? [...line!.slice(0, -1), `${last.slice(0, -1)}, and `, { b: count(open.ids.length) }, ` of them ${open.step === null ? open.ids.length === 1 ? "is not over" : "are not over" : `${open.ids.length === 1 ? "has" : "have"} still to get there`}.`] : line; };
   for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) tell({ view: "timing", kind: "held" }, stillDue(line, target)!); }
-  if (f.ownDate) { const { target, kept, lateness, set, often } = f.ownDate, line = targetSentence(kept, target, kept.missed ? duration(lateness) : undefined); if (line) items.push({ at: { view: "timing", kind: "held" }, text: [...stillDue(line, target)!, ...(often ? lateWithText(often) : [])], hold: set }); }
+  if (f.ownDate) { const { target, kept, lateness, set, often } = f.ownDate, line = targetSentence(kept, target, kept.missed ? duration(lateness) : undefined); if (line) items.push({ at: { view: "timing", kind: kept.missed ? "held" : "minor" }, text: [...stillDue(line, target)!, ...(often ? lateWithText(often) : [])], hold: set }); }
   for (const item of toldPlans(f.onPlan)) { tell({ view: "timing", kind: "held", part: PLAN_PART }, onPlanSentence(item, activityNames)); of(casesAt(item.late, onPlanCases(item, activityNames), total)); }
   const dues = [f.ownDate?.target.due, ...(f.targets ?? []).map(({ target }) => target.due)];
   // Round LM-C273: of cases kept because they are overdue that all of them are is no news.
@@ -1455,6 +1455,7 @@ function standingBlocks({ standing, amount, duration, data, comesNext, endings }
     { kind: "subheading", text: "Where the unfinished cases are" },
     { kind: "text", text: [{ b: counted(total.cases, "case") }, ` (${shareText(total.cases, data.trace_count)}) ${standingWords(standing, casesLast(endings))} when the log ends.`,
       ...(money && total.carrying ? [` ${one ? "Its" : "Their"} ${named!.name} comes to `, { b: named!.say(amountText(total.worth)) }, "."] : []),
+      ...(aheadWords(standing) ? [aheadWords(standing)] : []),
       ...(total.long ? [` ${total.long === total.cases ? one ? "It has" : "All of them have" : `${count(total.long)} of them ${total.long === 1 ? "has" : "have"}`} been there longer than nearly all others needed to go on.`] : [])] },
     { kind: "table", columns: [{ header: "Step they are at" }, { header: "Cases", right: true }, { header: "Longer than usual", right: true }, { header: "There for", right: true }, ...(amount ? [{ header: amount.label, right: true }] : []), ...(comesNext?.size ? [{ header: "Usually comes next" }] : [])],
       rows: rows.map((row) => [row.activity, count(row.cases.length), row.long ? count(row.long) : "–", stoodFor(row.median, duration), ...(amount ? [row.worth?.cases ? amountText(row.worth.total) : "–"] : []), ...(comesNext?.size ? [nextWords(row.cases, comesNext) || "–"] : [])]) },

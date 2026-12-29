@@ -289,8 +289,8 @@ const AS_GOOD = 4;
 /** Round LM-C182: and how much less a far rounder one right beside it (by this part of it) may be. */
 const HARDLY_LESS = 16, BESIDE = 0.02;
 
-/** Round LM-C286: how much a surer slope may climb, of what a jump does, for the jump to count beside it. */
-const HIDES = 0.5;
+/** Round LM-C286: how much a surer slope may climb, of what a jump does, for the jump to count beside it. Round LM-C287: as much: from 40 kg on 40% are sedated, 7% of the lighter ones, and as cats weigh little "20 or more" was told, 15% and 7%. */
+const HIDES = 1;
 
 /** A number at which something jumps, and how surely. */
 interface Jump { at: number; sure: number; /** Of a share, that of the step. */ step?: number; /** Round LM-C285: of a wait, the step it is for. */ waited?: number; }
@@ -398,7 +398,7 @@ function* jumpAmong(read: Read, order: Int32Array, asked: readonly number[], kno
       && (!read.few || onTheirSides(cuts.length, at, (low, high) => share(step, low, high), (low, high) => Math.sqrt(usual * (1 - usual) / ((high < 0 ? 0 : all[high]) - (low < 0 ? 0 : all[low])))));
   };
   // Round LM-C286: of the removals booked long ahead many are still to come, so ever fewer of them were "Loading started" the later they are due. As that is
-  // surer than that those booked under 7 days ahead are put off, 30% and 6%, no number was found. A slope of less than half as much hides none.
+  // surer than that those booked under 7 days ahead are put off, 30% and 6%, no number was found. A slope that climbs less than the jump hides none.
   const gap = ({ step, at }: { step: number; at: number }) => Math.abs(share(step, at, cuts.length) - share(step, -1, at)), hidden = (own: number) => surest.slice(0, own).some((surer) => gap(surer) > HIDES * gap(surest[own]));
   const best = known.length ? surest.find((own) => known.every(elsewhere(read.values, order, read.values[order[cuts[own.at]]])) && jumps(own)) : surest.find((own, place) => jumps(own) && !hidden(place));
   if (!best) return null;
@@ -557,6 +557,16 @@ export function* stepLimitSlices(traces: readonly Trace[], { key, level }: Pick<
     for (const event of traces[index].events) { const text = cellAt(event, key); if (text) return text; }
     return null;
   }, few);
+}
+/**
+ * Round LM-C287: the number from which on cases are otherwise in anything asked of each of them (`does`: 1, 0, NaN where it is not asked), found
+ * as that of a step is, and the other end of the range if it has one. Null where nothing jumps.
+ */
+export function* jumpOfSlices(values: ArrayLike<number>, does: (index: number) => number): Slices<{ at: number; until?: number } | null> {
+  const size = values.length, starts = new Int32Array(size + 1), steps: number[] = [], asked = (index: number) => !Number.isNaN(values[index]) && !Number.isNaN(does(index));
+  for (let index = 0; index < size; index++) { if (asked(index)) { steps.push(0); if (does(index)) steps.push(1); } starts[index + 1] = steps.length; }
+  const { limits, jump, until } = yield* numberLimitSlices({ starts, steps: Int32Array.from(steps), width: 2, times: new Float64Array(steps.length) }, (index) => asked(index) ? String(values[index]) : null);
+  return limits.length ? { at: limits[0].from } : jump === null ? null : { at: jump, ...(until === undefined ? {} : { until }) };
 }
 /** What stepLimitSlices finds of a column. */
 export interface NumberLimits { limits: StepLimit[]; jump: number | null; after: number | null; /** Round LM-C284: the other end of a range within which it is otherwise, beside `jump`. */ until?: number; }

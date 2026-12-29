@@ -26,6 +26,8 @@ export interface ShortBefore {
   days: number;
   /** The step more of them go on to. */
   step: number;
+  /** Round LM-C287: or what a column says came of them, in place of a step. */
+  said?: { column: string; value: string };
   held: number;
   cases: number;
   othersHeld: number;
@@ -100,7 +102,7 @@ export const itsDaySentence = ({ step, label, typical, share }: ItsDay, names: r
   [{ b: `“${names[step]}” waits for the “${label}”` }, " of each case: typically ", { b: duration(typical) }, `, ${shareText(share, 1)} of all the time between steps.`];
 
 /** `told`: what is told of the days from a case's first step on. */
-export function* shortBeforeSlices({ table, running, later }: LogCases, clock: LogClock, told: readonly FarAhead[] = []): Slices<ShortBefore[]> {
+export function* shortBeforeSlices({ table, running, later }: LogCases, clock: LogClock, told: readonly FarAhead[] = [], /** Steps that stand for what a column says (said-outcomes.ts). */ said?: ReadonlyMap<number, NonNullable<ShortBefore["said"]>>): Slices<ShortBefore[]> {
   const { dates, names, offsets, steps, ends } = table, size = table.ids.length, width = names.length, found: (ShortBefore & { weight: number })[] = [];
   if (!dates?.size) return [];
   const come = new Int32Array(width), first = new Int32Array(width), last = new Int32Array(width).fill(-1);
@@ -186,7 +188,7 @@ export function* shortBeforeSlices({ table, running, later }: LogCases, clock: L
     if (out.length >= MOST_TOLD || out.some((other) => other.step === item.step || other.gate === item.gate && other.label === item.label) || !beyondLuck(item.held, item.cases, item.othersHeld, item.others, errors)) continue;
     // Whoever books late also asks late: that is told of the first step where it says as much.
     if (told.some((other) => other.label === item.label && other.step === item.step && !other.late && Math.abs(other.held / other.cases - other.othersHeld / other.others) >= item.held / item.cases - item.othersHeld / item.others)) continue;
-    out.push(item);
+    out.push(said?.has(item.step) ? { ...item, said: said.get(item.step)! } : item);
   }
   return out;
 }
@@ -203,7 +205,7 @@ function stepsOnIt({ names, offsets, steps, ends, ids }: FlatCases, { at }: Case
 
 const daysWords = (days: number) => days === 1 ? "on the day itself of" : `less than ${days} days before`;
 const whose = ({ gate, days, label }: ShortBefore, names: readonly string[]) => `“${names[gate]}” ${daysWords(days)} their “${label}”`;
-/** "71% of the cases with “Refund requested” less than 2 days before their “Performance date” go on to “Refund refused”, 8% of the others with that step." */
+/** "71% of the cases with “Refund requested” less than 2 days before their “Performance date” go on to “Refund refused”, 8% of the others with that step.", "... have Resultado “Suspenso”, 6% ..." */
 export const shortBeforeSentence = (item: ShortBefore, names: readonly string[]): ComparisonText[] =>
-  [{ b: `${shareText(item.held, item.cases)} of the cases with ${whose(item, names)}` }, " go on to ", { b: `“${names[item.step]}”` }, `, ${item.othersHeld ? shareText(item.othersHeld, item.others) : "none"} of those where it comes earlier.`];
+  [{ b: `${shareText(item.held, item.cases)} of the cases with ${whose(item, names)}` }, item.said ? " have " : " go on to ", { b: item.said ? `${item.said.column} “${item.said.value}”` : `“${names[item.step]}”` }, `, ${item.othersHeld ? shareText(item.othersHeld, item.others) : "none"} of those where it comes earlier.`];
 export const shortBeforeCases = (item: ShortBefore, names: readonly string[]): string => `cases with ${whose(item, names)}`;

@@ -6,6 +6,7 @@
 
 import type { SpanMeasure } from "./attribute-breakdown";
 import { amountCell, amountFigures, amountKey, type AmountFigures, type ChosenAmount } from "./case-amounts";
+import { stepOfDate } from "./case-dates";
 import { RUNNING, STOPPED, runningCaseSlices, stalledCasesOf } from "./case-target";
 import { flatSpan, type FlatCases } from "./flat-cases";
 import { edgeKey } from "./layout";
@@ -33,6 +34,8 @@ export interface StepStanding {
   worth: AmountFigures | null;
   /** Round LM-C187: those for which the step has started and not ended, where there are such (open-steps.ts). */
   ongoing?: number;
+  /** Round LM-C287: those with a date of theirs still ahead as the log ends ("Due back"), which one, and that what it is for is not done yet. */
+  ahead?: { label: string; cases: number };
 }
 
 /** Where fewer than this share of the cases get to an end, there is none to stand short of (as open-cases.ts has it). */
@@ -118,6 +121,7 @@ function* findStanding(table: FlatCases, running: Uint8Array, end: number, measu
   });
   if (!ending && timed - unfinished < FEWEST_FINISHED * timed) return [];
   // Round LM-C252: 53 invoices that wait 18 days for what takes one were none of them there "longer than usual".
+  const ahead = yield* stillAhead(table, end, [...at.values()].flat());
   const rows: StepStanding[] = [], unended = yield* unendedSlices(table, end), stalled = waiting ?? (yield* stalledCasesOf(table, end));
   for (const [step, cases] of at) {
     yield;
@@ -125,10 +129,35 @@ function* findStanding(table: FlatCases, running: Uint8Array, end: number, measu
     const worth = amount && amountFigures(cases.map((index) => amount.values[index]));
     const late = cases.map((index) => running[index] === STOPPED || stalled.has(index));
     const ongoing = unended ? cases.reduce((sum, index) => sum + unended[index], 0) : 0;
-    rows.push({ ...(ongoing ? { ongoing } : {}), activity: table.names[step], cases, since: cases.map((index) => since[index]), long: late.reduce((sum, own) => sum + Number(own), 0), late, median: middleOf(Float64Array.from(cases, (index) => since[index]).sort()), max: since[cases[0]], worth });
+    const due = ahead ? cases.reduce((sum, index) => sum + Number(ahead.holds(index)), 0) : 0;
+    rows.push({ ...(ongoing ? { ongoing } : {}), ...(due ? { ahead: { label: ahead!.label, cases: due } } : {}), activity: table.names[step], cases, since: cases.map((index) => since[index]), long: late.reduce((sum, own) => sum + Number(own), 0), late, median: middleOf(Float64Array.from(cases, (index) => since[index]).sort()), max: since[cases[0]], worth });
   }
   const total = (row: StepStanding) => row.worth?.total ?? 0;
   return rows.sort((a, b) => total(b) - total(a) || b.cases.length - a.cases.length || a.activity.localeCompare(b.activity));
+}
+
+/** The cases, and the part of the unfinished ones, whose day must be ahead for it to be said. */
+const FEWEST_AHEAD = 5, PART_AHEAD = 0.05;
+/** The date most of the unfinished cases still have ahead of them, without those that have done what it is for. */
+function* stillAhead({ dates, names, offsets, steps }: FlatCases, end: number, cases: readonly number[]): Slices<{ label: string; holds: (index: number) => boolean } | null> {
+  let best: { label: string; holds: (index: number) => boolean; cases: number } | null = null;
+  for (const date of dates?.values() ?? []) {
+    yield;
+    const { label, at } = date, step = stepOfDate(date, { names, offsets, steps }), done = step === null ? -1 : names.indexOf(step);
+    const holds = (index: number) => { if (!(at[index] > end)) return false; for (let place = offsets[index]; place < offsets[index + 1]; place++) if (steps[place] === done) return false; return true; };
+    const held = cases.reduce((sum, index) => sum + Number(holds(index)), 0);
+    if (held > (best?.cases ?? 0)) best = { label, holds, cases: held };
+  }
+  return best && best.cases >= Math.max(FEWEST_AHEAD, PART_AHEAD * cases.length) ? best : null;
+}
+/**
+ * Round LM-C287: " 141 of them have their “Due back” still ahead." Of a costume house's hires "324 cases have got no further than a step most cases go
+ * on from" sounded as if they were stuck, when nearly half are out with the customers and not due yet.
+ */
+export function aheadWords(rows: readonly StepStanding[]): string {
+  const { cases } = standingTotal(rows), ahead = rows.reduce((sum, row) => sum + (row.ahead?.cases ?? 0), 0), label = rows.find((row) => row.ahead)?.ahead!.label;
+  if (!ahead) return "";
+  return ahead === cases ? cases === 1 ? ` Its “${label}” is still ahead.` : ` All of them have their “${label}” still ahead.` : ` ${ahead.toLocaleString("en-US")} of them ${ahead === 1 ? "has its" : "have their"} “${label}” still ahead.`;
 }
 
 /** Round LM-C187: where they are: "12 cases (4%) have got no further than a step most cases go on from". Round LM-C278: `last`: of cases that last until something ends them (lasting.ts), "still go on". */
