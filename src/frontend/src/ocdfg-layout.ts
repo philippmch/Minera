@@ -484,7 +484,7 @@ function metricText(value: number | null, metric: OcdfgActivityMetric | OcdfgEdg
     return `${Number.isFinite(rounded) ? rounded : "—"} s`;
   }
   const rounded = Math.max(0, Math.round(value));
-  return String(rounded);
+  return rounded.toLocaleString("en-US");
 }
 
 function cubicPoint(p0: Point, p1: Point, p2: Point, p3: Point, t: number): Point {

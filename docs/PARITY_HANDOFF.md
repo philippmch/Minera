@@ -17502,6 +17502,39 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PW, the hundred-forty-seventh usability round: object-centric logs show the values that change over time, and large SQLite ones open in about two thirds of the time
+(big logs/speed/memory line, on LM-C288). C++ and frontend.
+
+A made parcel-service log (340,815 events, 86,000 objects of 6 types, 933,824 relations, 574,941 changed values; SQLite 105 MB, JSON 167 MB, XML 179 MB) was walked through in Chrome: every model, table, export and comparison answers within 0.1 to 8 s. PV's lead, opening SQLite, was the slowest everyday step. What was missing is that a parcel's status and place, which change with every step, were nowhere to be seen: a log of one object type gave each case the first value ("announced" for all 80,000 parcels) and the overview did not mention the changes.
+
+| Opening a SQLite file, the request, 16 GB, 4 cores | before | now |
+|---|---|---|
+| The parcel log (105 MB) | 4.9 to 5.5 s | 3.1 to 3.3 s |
+| PU's purchase-to-pay log (188 MB) | 5.1 to 5.8 s | 4.0 to 4.4 s |
+| Highest memory of the server over both | 1.63 GB | 1.62 GB |
+
+What changed:
+- **A log of one object type has the changing values on its steps.** `/api/ocel/flatten` with `values_over_time=true` (the app asks for it when it opens such a log): an attribute that changes stands on each event with the value the object has by then, a value that is set only once stands on the case, also where it was set later. An event attribute of the same name keeps its name, the object's is then called "truck mileage". pm4py keeps the first values alone; that stays the default and is what the saved XES file has.
+- **"Values that change" in the objects and events overview**: which attributes change, for how many objects, how often, and what they end with (`include_changing_values=true` beside the OC-DFG, `changing_values_json`). ocel_changing_values.hpp groups the changes by object in the order of time.
+- **Large SQLite files (8 MB or more) are read side by side**: the object list beside the event list; the object tables, the changes and the relations each on a connection of their own beside the events; the event times beside the rest (`detail::Beside`, `read_ocel2_sqlite_event_times`). A type table is read in one pass; the kinds of values in its columns took a scan or two more. Where references are validated or native tables are read, all goes one after the other as before.
+- Counts on the object-centric graph have thousands separators.
+
+Checked: a reader built to do all this from the first byte on was compared with the old one on 2,800 random odd databases (missing and extra tables, mixed kinds, NULLs, repeated ids, naive times), read in three ways each: no differences, refusals included. That comparison found a real fault on the way: sorting the events apart from their log left the relations and the change times unsorted, which the summary answers of both big logs did not show. The big logs' answers are the same to the byte. The three formats of the parcel log give the same changing values. The fixture replay is 2,673 unchanged. The 323 of 970 backend tests the change can reach pass, the others were not built. vitest 15,955 of 15,955 and tsc on LM-C287; after the rebase onto LM-C288 (frontend only) the tests near both changes again. The new test runs clean under the address, undefined-behaviour and thread sanitizers, and the changed core files compile with clang.
+
+Lessons:
+- An answer that is the same to the byte says nothing about what it leaves out: the OC-DFG summary does not show the order of relations. Compare the whole log (`fz.cpp`: classic JSON with hints, change times, relation order).
+- Make logs with changing attributes too: all object-centric logs of the rounds before had none, so nobody missed them.
+
+Ideas for PX, biggest first:
+- Changing values elsewhere: they could be compared over time (stock of a depot, mileage of a truck) in a chart; filters and "Prepare" do not know them.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- Opening object-centric XML takes 4.4 s for 179 MB. "Compare" reads the other file as well, 4 to 7 s.
+- An object-centric SQLite export is larger than the file it came from (174 of 105 MB).
+- Splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB (the app asks for the summary, 1 s).
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round PV, the hundred-forty-sixth usability round: a filtered object-centric log opens in about 4 s instead of 11, and big OCEL 2.0 JSON files are read and written two to three times as fast
 (big logs/speed/memory line, on LM-C287). C++ and frontend.
 

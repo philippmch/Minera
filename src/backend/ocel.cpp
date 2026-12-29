@@ -4861,9 +4861,12 @@ OcelRawTime raw_sqlite_time(const OcelSqliteTime& time, std::string& text) {
 // object), a numeric column stays numbers, and an object column goes
 // through pd.to_datetime(utc=True, format="mixed"), which leaves it as it is
 // when it raises (round EB, observed black-box).
-void sort_ocel2_sqlite_events(Ocel& log, const std::vector<OcelSqliteTime>& times, OcelSqliteTimeColumn column) {
+// Its first half reads the times, which takes most of the time and touches the events alone (round PW): the keys the
+// events sort by, or none where their texts are the times.
+std::optional<std::vector<std::optional<std::int64_t>>> read_ocel2_sqlite_event_times(
+    std::vector<OcelEvent>& events, const std::vector<OcelSqliteTime>& times, OcelSqliteTimeColumn column) {
   namespace ptd = pandas_to_datetime;
-  if (times.size() != log.events.size()) throw std::logic_error("sort_ocel2_sqlite_events: one time per event");
+  if (times.size() != events.size()) throw std::logic_error("read_ocel2_sqlite_event_times: one time per event");
   std::vector<std::optional<std::int64_t>> keys(times.size());
   if (column != OcelSqliteTimeColumn::kObject) {
     // Numbers sort as numbers (declared: native keeps their texts), NaN last.
@@ -4880,12 +4883,11 @@ void sort_ocel2_sqlite_events(Ocel& log, const std::vector<OcelSqliteTime>& time
         keys[i] = bits >= 0 ? bits : bits ^ std::numeric_limits<std::int64_t>::max();
       }
     }
-    sort_ocel_events(log, OcelTimestampReader::kInstantNanoseconds, false, &keys);
-    return;
+    return keys;
   }
   std::vector<const std::string*> event_texts;
   event_texts.reserve(times.size());
-  for (const auto& event : log.events) event_texts.push_back(&event.timestamp);
+  for (const auto& event : events) event_texts.push_back(&event.timestamp);
   const auto cells = sqlite_time_cells(times, event_texts);
   std::optional<std::vector<std::optional<ptd::UtcInstant>>> instants;
   bool raised = false;
@@ -4899,11 +4901,10 @@ void sort_ocel2_sqlite_events(Ocel& log, const std::vector<OcelSqliteTime>& time
     // otherwise it becomes that instant's UTC text, NaT an empty text.
     std::vector<std::string> texts(times.size());
     detail::in_parallel_parts(times.size(), 20'000, [&](std::size_t begin, std::size_t end) {
-      for (auto i = begin; i < end; ++i) texts[i] = sqlite_time_text(log.events[i].timestamp, times[i], (*instants)[i]);
+      for (auto i = begin; i < end; ++i) texts[i] = sqlite_time_text(events[i].timestamp, times[i], (*instants)[i]);
     });
-    for (std::size_t i = 0; i < times.size(); ++i) log.events[i].timestamp = std::move(texts[i]);
-    sort_ocel_events(log, OcelTimestampReader::kInstantNanoseconds, false);
-    return;
+    for (std::size_t i = 0; i < times.size(); ++i) events[i].timestamp = std::move(texts[i]);
+    return std::nullopt;
   }
   // A column pandas leaves as it is sorts its numbers first (by value), then
   // its texts as Python sorts them (code points, which is UTF-8 byte order),
@@ -4916,8 +4917,7 @@ void sort_ocel2_sqlite_events(Ocel& log, const std::vector<OcelSqliteTime>& time
   bool blobs = false;
   for (const auto& time : times) blobs = blobs || time.kind == OcelSqliteTime::Kind::kBlob;
   if (!raised || blobs) {
-    sort_ocel_events(log, OcelTimestampReader::kInstantNanoseconds, false);
-    return;
+    return std::nullopt;
   }
   const auto compare = [&](std::size_t left, std::size_t right) -> int {
     return python_number_compare(times[left], times[right]);
@@ -4930,7 +4930,7 @@ void sort_ocel2_sqlite_events(Ocel& log, const std::vector<OcelSqliteTime>& time
   std::stable_sort(numbers.begin(), numbers.end(),
                    [&](std::size_t left, std::size_t right) { return compare(left, right) < 0; });
   std::stable_sort(texts.begin(), texts.end(), [&](std::size_t left, std::size_t right) {
-    return log.events[left].timestamp < log.events[right].timestamp;
+    return events[left].timestamp < events[right].timestamp;
   });
   std::int64_t rank = 0;
   for (std::size_t k = 0; k < numbers.size(); ++k) {
@@ -4939,12 +4939,16 @@ void sort_ocel2_sqlite_events(Ocel& log, const std::vector<OcelSqliteTime>& time
   }
   ++rank;
   for (std::size_t k = 0; k < texts.size(); ++k) {
-    if (k > 0 && log.events[texts[k]].timestamp != log.events[texts[k - 1]].timestamp) ++rank;
+    if (k > 0 && events[texts[k]].timestamp != events[texts[k - 1]].timestamp) ++rank;
     keys[texts[k]] = rank;
   }
   for (std::size_t i = 0; i < times.size(); ++i)
-    log.events[i].raw_time = raw_sqlite_time(times[i], log.events[i].timestamp);
-  sort_ocel_events(log, OcelTimestampReader::kInstantNanoseconds, false, &keys);
+    events[i].raw_time = raw_sqlite_time(times[i], events[i].timestamp);
+  return keys;
+}
+
+void sort_ocel2_sqlite_events(Ocel& log, const std::vector<std::optional<std::int64_t>>* keys) {
+  sort_ocel_events(log, OcelTimestampReader::kInstantNanoseconds, false, keys);
 }
 
 // Round EL: pm4py.read_ocel2_sqlite reads the change frame's time column as

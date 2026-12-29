@@ -1744,6 +1744,20 @@ export interface OcelDiscoveryResult {
   variant: OcelDiscoveryVariant;
   result: Record<string, unknown>;
   edge_metrics?: OcdfgEdgeMetricsReport;
+  changing_values?: OcelChangingValue[];
+}
+/** An object attribute whose value changes while the object lives. */
+export interface OcelChangingValue {
+  object_type: string;
+  attribute: string;
+  /** Objects with a value, and those of them with more than one. */
+  objects: number;
+  changed: number;
+  /** How often a value gave way to another. */
+  changes: number;
+  /** The three values most objects end with, and how many different ones there are (null: over a thousand). */
+  last_values: [string, number][];
+  different_last_values: number | null;
 }
 export interface OcdfgEdgeMetricsEdge {
   source_activity: string;

@@ -137,7 +137,15 @@ struct OcelFlattenOptions {
   // selectors use the canonical columns.
   std::string event_activity_attribute;
   std::string event_timestamp_attribute;
+  // Round PW: an object attribute whose value changes (Ocel::object_changes) stands on each event, with the value it has
+  // by then, not on the case with the value it began with; one that is set once stands on the case.  pm4py's flattening
+  // keeps the first values alone, which are the default.
+  bool values_over_time = false;
 };
+
+// The object attributes that change, as JSON: for each type and attribute how many objects have a value, how many of them
+// more than one, how often a value gave way to another and which three values most of them end with.
+[[nodiscard]] std::string changing_values_json(const Ocel& log);
 
 // Projects one OCEL object type into a conventional event log.  Referenced
 // objects of the selected type become traces, and each event-object relation

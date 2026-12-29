@@ -430,7 +430,11 @@ struct OcelSqliteTime {
 };
 // pandas' dtype of the concatenated column.
 enum class OcelSqliteTimeColumn { kInteger, kReal, kObject };
-void sort_ocel2_sqlite_events(Ocel& log, const std::vector<OcelSqliteTime>& times, OcelSqliteTimeColumn column);
+// The first half touches the events alone and says the keys they sort by (none: their texts' instants), the second
+// orders the whole log by them.
+std::optional<std::vector<std::optional<std::int64_t>>> read_ocel2_sqlite_event_times(
+    std::vector<OcelEvent>& events, const std::vector<OcelSqliteTime>& times, OcelSqliteTimeColumn column);
+void sort_ocel2_sqlite_events(Ocel& log, const std::vector<std::optional<std::int64_t>>* keys);
 
 // Converts the string values of attributes the type catalogs declare as
 // dates (a type naming "date" or "time" in any case; for kDateutil, as

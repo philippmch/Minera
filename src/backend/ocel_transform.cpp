@@ -1,6 +1,7 @@
 #include "minera/ocel_transform.hpp"
 #include "minera/timestamp.hpp"
 #include "minera/xes_export.hpp"
+#include "ocel_changing_values.hpp"
 #include "ocel_frame_types.hpp"
 #include "ocel_ids.hpp"
 #include "pandas_to_datetime.hpp"
@@ -1316,7 +1317,37 @@ void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Ta
     return EventAttribute{key, ocel_frame::utc_timestamp_text(text, 'T', "+00:00"), AttributeKind::kDate};
   };
 
-  const auto make_trace = [&](const OcelObject* object) {
+  // Round PW: the object's changed values (see OcelFlattenOptions::values_over_time). A field that has one value all along
+  // is the case's, also where only a change gives it; the others stand on the events, under a name no event attribute has.
+  std::optional<ocel_values::Changes> changes;
+  std::vector<char> changing;           // by field
+  std::vector<std::string> value_names;  // by field: its name on the events
+  if (options.values_over_time) {
+    changes.emplace(log);
+    changing = changes->changing(cases);
+    const auto taken = [&](const std::string& name) {
+      return name.starts_with("ocel:") || name == "concept:name" || name == "time:timestamp" || renamed(name) != name ||
+             event_columns.names().end() != std::find(event_columns.names().begin(), event_columns.names().end(), name) ||
+             std::find(value_names.begin(), value_names.end(), name) != value_names.end();
+    };
+    for (const auto& field : changes->fields()) {
+      auto name = field;
+      while (taken(name)) name = options.object_type + " " + name;
+      value_names.push_back(std::move(name));
+    }
+  }
+  const auto changing_field = [&](const std::string& key) {
+    if (!changes) return false;
+    for (std::size_t field = 0; field < changing.size(); ++field)
+      if (changing[field] && changes->fields()[field] == key) return true;
+    return false;
+  };
+  const auto declared_change_date = [&](const OcelObject& object, const std::string& key, bool text) {
+    return !text && ocel_frame::declared_date(log.object_type_attributes, object.type, key);
+  };
+
+  const auto make_trace = [&](std::size_t row) {
+    const auto* object = &log.objects[row];
     Trace trace;
     trace.case_id = object->id;
     // Trace attributes use the source object keys. The case id itself is
@@ -1326,11 +1357,26 @@ void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Ta
       trace.attributes.push_back(
           {"ocel:type", object->type, AttributeKind::kString});
     for (const auto& attribute : object->attributes) {
-      if (renamed("case:" + attribute.key) != "case:" + attribute.key) continue;
+      if (renamed("case:" + attribute.key) != "case:" + attribute.key || changing_field(attribute.key)) continue;
       const auto converted = convert_attribute(
           attribute, !attribute.text && ocel_frame::declared_date(log.object_type_attributes, object->type, attribute.key));
       if (converted) trace.attributes.push_back(*converted);
     }
+    if (changes)
+      if (const auto [from, to] = changes->of(row); from != to) {
+        const auto first = changes->first_values(row);
+        for (std::size_t field = 0; field < first.size(); ++field) {
+          if (changing[field] || (first[field] != nullptr && !ocel_values::missing(first[field]->value))) continue;
+          const auto set = std::find_if(from, to, [&](const ocel_values::Step& step) {
+            return step.field == field && !ocel_values::missing(step.change->value);
+          });
+          if (set == to) continue;
+          const auto& key = changes->fields()[field];
+          if (auto converted = convert_attribute({key, set->change->value},
+                                                 declared_change_date(*object, key, set->change->text)))
+            trace.attributes.push_back(std::move(*converted));
+        }
+      }
     return trace;
   };
 
@@ -1338,8 +1384,19 @@ void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Ta
   take(cases.size(), events, [&](std::size_t t) {
     const auto* object = &log.objects[cases[t]];
     const auto begin = sequences.start[cases[t]], end = sequences.start[cases[t] + 1];
-    Trace trace = make_trace(object);
+    Trace trace = make_trace(cases[t]);
     trace.events.reserve(end - begin);
+    // The object's values at the event in hand, by field.
+    std::vector<std::optional<EventAttribute>> values(changing.size());
+    std::pair<const ocel_values::Step*, const ocel_values::Step*> steps{nullptr, nullptr};
+    if (changes) {
+      steps = changes->of(cases[t]);
+      const auto first = changes->first_values(cases[t]);
+      for (std::size_t field = 0; field < values.size(); ++field)
+        if (changing[field] && first[field] != nullptr)
+          values[field] = convert_attribute({value_names[field], first[field]->value},
+                                            declared_change_date(*object, changes->fields()[field], first[field]->text));
+    }
     for (auto i = begin; i < end; ++i) {
       const OcelEvent& source = log.events[event_row(sequences.relation[i])];
       const std::string& activity = source.activity;
@@ -1376,6 +1433,14 @@ void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Ta
         if (!converted) continue;
         place(event, column, attribute.value, date, object_columns.dtype(attribute.key), std::move(converted));
       }
+      if (steps.first != steps.second)
+        if (const auto now = parse_timestamp_microseconds(source.timestamp))
+          for (; steps.first != steps.second && steps.first->time <= *now; ++steps.first)
+            if (const auto field = steps.first->field; changing[field])
+              values[field] = convert_attribute({value_names[field], steps.first->change->value},
+                                                declared_change_date(*object, changes->fields()[field], steps.first->change->text));
+      for (const auto& value : values)
+        if (value) event.attributes.push_back(*value);
       trace.events.push_back(std::move(event));
     }
     return trace;
@@ -1447,6 +1512,74 @@ std::string flatten_ocel_to_xes(const Ocel& log, const OcelFlattenOptions& optio
   });
   text += kEnd;
   return text;
+}
+
+std::string changing_values_json(const Ocel& log) {
+  // JSON files give 3 as 3.0; both are one value here.
+  const auto text_of = [](const OcelValue& value) {
+    const auto* number = std::get_if<double>(&value);
+    if (number != nullptr && std::trunc(*number) == *number && std::abs(*number) < 1e15)
+      return std::to_string(static_cast<std::int64_t>(*number));
+    return ocel_frame::python_str(value);
+  };
+  const ocel_values::Changes changes(log);
+  std::ostringstream out;
+  out << '[';
+  std::map<std::string, std::vector<std::uint32_t>> types;
+  if (!changes.fields().empty())
+    for (std::uint32_t row = 0; row < log.objects.size(); ++row) types[log.objects[row].type].push_back(row);
+  bool first = true;
+  for (const auto& [type, rows] : types) {
+    struct Field {
+      std::size_t objects = 0, changed = 0, changes = 0;  // with a value, with two or more of them, times a value gave way to another
+      std::map<std::string, std::size_t> last;           // the values the objects end with
+      bool many = false;                                 // more different ones than are of interest
+    };
+    std::vector<Field> fields(changes.fields().size());
+    std::vector<std::size_t> times(fields.size());
+    std::vector<const OcelValue*> now(fields.size());
+    for (const auto row : rows) {
+      const auto [from, to] = changes.of(row);
+      const auto before = changes.first_values(row);
+      for (std::size_t field = 0; field < now.size(); ++field) now[field] = before[field] ? &before[field]->value : nullptr;
+      for (auto step = from; step != to; ++step) now[step->field] = &step->change->value;
+      changes.each_other_value(row, [&](std::uint32_t field, const ocel_values::Step&) { ++times[field]; });
+      for (std::size_t field = 0; field < fields.size(); ++field) {
+        auto& about = fields[field];
+        about.changes += times[field];
+        about.changed += std::exchange(times[field], 0) != 0;
+        if (now[field] == nullptr || ocel_values::missing(*now[field])) continue;
+        ++about.objects;
+        if (about.many) continue;
+        ++about.last[text_of(*now[field])];
+        if (about.last.size() > 1'000) {
+          about.many = true;
+          about.last.clear();
+        }
+      }
+    }
+    for (std::size_t field = 0; field < fields.size(); ++field) {
+      const auto& about = fields[field];
+      if (about.changed == 0) continue;
+      if (!std::exchange(first, false)) out << ',';
+      out << "{\"object_type\":";
+      write_json_string(out, type);
+      out << ",\"attribute\":";
+      write_json_string(out, changes.fields()[field]);
+      out << ",\"objects\":" << about.objects << ",\"changed\":" << about.changed << ",\"changes\":" << about.changes
+          << ",\"last_values\":[";
+      std::vector<std::pair<std::string, std::size_t>> last(about.last.begin(), about.last.end());
+      std::stable_sort(last.begin(), last.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+      for (std::size_t i = 0; i < std::min<std::size_t>(3, last.size()); ++i) {
+        out << (i ? ",[" : "[");
+        write_json_string(out, last[i].first);
+        out << ',' << last[i].second << ']';
+      }
+      out << "],\"different_last_values\":" << (about.many ? std::string("null") : std::to_string(about.last.size())) << '}';
+    }
+  }
+  out << ']';
+  return out.str();
 }
 
 EventLog flatten_ocel_to_event_log(const Ocel& log,

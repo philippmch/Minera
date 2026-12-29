@@ -8,7 +8,9 @@
 #include <exception>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "root_cause_dates.hpp"
@@ -41,6 +43,46 @@ class HelperThreadScope {
 
  private:
   bool on_;
+};
+
+// Work done on a thread of its own while the caller goes on; take() waits for it and gives its result or raises its
+// error. Where `beside` is false, or no thread can start, take() does the work (round PW).
+template <typename Result>
+class Beside {
+ public:
+  Beside(bool beside, std::function<Result()> work) : work_(std::move(work)) {
+    if (!beside) return;
+    try {
+      thread_ = std::thread([this, of = helpers_belong_to(), dates = root_cause_nanosecond_dates()] {
+        const HelperThreadScope scope(of);
+        const RootCauseNanosecondDates named(dates);
+        try {
+          result_.emplace(work_());
+        } catch (...) {
+          failure_ = std::current_exception();
+        }
+      });
+    } catch (...) {
+    }
+  }
+  Beside(const Beside&) = delete;
+  Beside& operator=(const Beside&) = delete;
+  ~Beside() {
+    if (thread_.joinable()) thread_.join();
+  }
+
+  Result take() {
+    if (!thread_.joinable()) return work_();
+    thread_.join();
+    if (failure_) std::rethrow_exception(failure_);
+    return std::move(*result_);
+  }
+
+ private:
+  std::function<Result()> work_;
+  std::optional<Result> result_;
+  std::exception_ptr failure_;
+  std::thread thread_;
 };
 
 // Calls part(begin, end) over [0, count) in contiguous parts, on up to four

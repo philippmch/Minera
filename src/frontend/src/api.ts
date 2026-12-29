@@ -6814,6 +6814,8 @@ export interface OcelDiscoveryOptions extends OcpnDiscoveryFlags {
   variant?: OcelDiscoveryVariant;
   /** Counts in place of the lists of event and object ids ("ocdfg" and "ocpn"). */
   summary?: boolean;
+  /** Beside the OC-DFG: which object attributes change, and how often. */
+  changing_values?: boolean;
   include_edge_metrics?: boolean;
   ocdfg_edge_metrics_event_id_key?: string;
   ocdfg_edge_metrics_object_id_key?: string;
@@ -6843,6 +6845,7 @@ export function ocelDiscoveryQuery(options: OcelDiscoveryOptions = {}): string {
   appendOcpnDiscoveryFlags(query, options);
   if (options.variant !== undefined) query.set("variant", options.variant);
   if (options.summary && ["ocdfg", "ocpn"].includes(options.variant ?? "ocdfg")) query.set("summary", "true");
+  if (options.changing_values && (options.variant ?? "ocdfg") === "ocdfg") query.set("include_changing_values", "true");
   if ((options.variant ?? "ocdfg") === "ocdfg" && options.include_edge_metrics !== undefined) {
     if (typeof options.include_edge_metrics !== "boolean") throw new Error("include_edge_metrics must be boolean");
     query.set("include_edge_metrics", String(options.include_edge_metrics));
@@ -7114,7 +7117,10 @@ export function ocelFlattenQuery(options?: OcelFlattenOptions): string {
   return query.toString();
 }
 
-/** Converts an OCEL upload into XES for the selected object type. */
+/**
+ * Converts an OCEL upload into XES for the selected object type. The log that
+ * is to be opened next has the object's changing values on its events.
+ */
 export async function requestOcelFlatten(
   log: Blob,
   options: OcelFlattenOptions,
@@ -7124,7 +7130,7 @@ export async function requestOcelFlatten(
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
   appendOcelLog(form, log, logName);
-  const response = await importedModelFetch(`/api/ocel/flatten?${ocelFlattenQuery(options)}${toOpen ? "&keep=true" : ""}`, {
+  const response = await importedModelFetch(`/api/ocel/flatten?${ocelFlattenQuery(options)}${toOpen ? "&keep=true&values_over_time=true" : ""}`, {
     method: "POST",
     body: form,
   });

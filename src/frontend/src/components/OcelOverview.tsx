@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { OcelDiscoveryResult } from "../types";
 import { requestOcelDiscovery } from "../api";
-import { ocelOverview } from "../ocel-overview";
+import { changingValueRows, ocelOverview } from "../ocel-overview";
 import { objectTypeColors } from "../object-type-colors";
 import { longDuration } from "../timing-overview";
 
@@ -27,7 +27,7 @@ export function OcelOverview({ result, file }: { result: OcelDiscoveryResult; fi
     setError(null);
     if (!needsOwn || !file || own?.file === file) return;
     const controller = new AbortController();
-    requestOcelDiscovery(file, { variant: "ocdfg", summary: true }, controller.signal)
+    requestOcelDiscovery(file, { variant: "ocdfg", summary: true, changing_values: true }, controller.signal)
       .then(next => { if (!controller.signal.aborted) setOwn({ file, result: next }); })
       .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => controller.abort();
@@ -40,6 +40,7 @@ export function OcelOverview({ result, file }: { result: OcelDiscoveryResult; fi
     {error ? <div className="error-banner" role="alert">Could not read the overview: {error}</div> : <p className="query-intro" role="status">{file ? "Reading the objects and events…" : "Open an object-centric log to see its overview."}</p>}</section>;
   const activities = allActivities ? overview.activities : overview.activities.slice(0, 12);
   const waits = overview.waits.slice(0, 10);
+  const changing = changingValueRows(source?.changing_values);
   return <section className="panel ocel-overview" aria-label="What this log holds">
     <div className="panel-head"><h2>What this log holds</h2><span className="panel-meta">{plural(overview.events, "event")} · {plural(overview.objects, "object")} · {plural(overview.types.length, "object type")} · {plural(overview.activities.length, "activity", "activities")}</span></div>
     <p className="query-intro">Each event involves one or more objects, such as an order and its items. Here is what each kind of object goes through.</p>
@@ -52,6 +53,12 @@ export function OcelOverview({ result, file }: { result: OcelDiscoveryResult; fi
         <td>{t.ends[0] ? `${t.ends[0].name} (${Math.round(t.ends[0].count / Math.max(1, t.objects) * 100)}%)` : "—"}</td>
         <td>{t.activities.slice(0, 3).map(a => a.name).join(", ")}{t.activities.length > 3 ? ` and ${t.activities.length - 3} more` : ""}</td>
       </tr>)}</tbody></table></div>
+    {changing.length > 0 && <>
+      <h3>Values that change</h3>
+      <p className="query-intro">What is recorded anew while an object lives. Open its type as a regular event log, above, and each step shows the value the object has by then.</p>
+      <div className="query-table-wrap"><table className="activity-table ocel-changing"><thead><tr><th>Object type</th><th>Attribute</th><th>Objects it changes for</th><th>Changes</th><th>Changes per object</th><th>At the end</th></tr></thead>
+        <tbody>{changing.map(c => <tr key={`${c.type}\u0000${c.attribute}`}><td><TypeName type={c.type} colors={colors} /></td><td>{c.attribute}</td><td>{count(c.changed)} of {count(c.objects)}</td><td>{count(c.changes)}</td><td>{average(c.perObject)}</td><td>{c.end}</td></tr>)}</tbody></table></div>
+    </>}
     <h3>Activities and the objects they involve</h3>
     <div className="query-table-wrap"><table className="activity-table ocel-activities"><thead><tr><th>Activity</th><th>Events</th><th>Objects per event</th></tr></thead>
       <tbody>{activities.map(a => <tr key={a.name}><td>{a.name}</td><td>{count(a.events)}</td>

@@ -2,7 +2,7 @@
 // DFG (the model Minera discovers when an OCEL opens): how many events,
 // objects and object types there are, what each object type goes through,
 // which activities involve which object types, and where objects wait.
-import type { OcelDiscoveryResult } from "./types";
+import type { OcelChangingValue, OcelDiscoveryResult } from "./types";
 
 type Pair = [string, string];
 interface ActivityEntry { events?: unknown; unique_objects?: unknown; total_objects?: unknown; }
@@ -139,4 +139,32 @@ export function ocelOverview(result: OcelDiscoveryResult | null | undefined): Oc
   }
   waits.sort((a, b) => b.total - a.total || b.count - a.count);
   return { events, objects, types, activities, waits, totalWait };
+}
+
+export interface ChangingValueRow {
+  type: string;
+  attribute: string;
+  objects: number;
+  changed: number;
+  changes: number;
+  /** Changes per object it changes for. */
+  perObject: number;
+  /** The values most objects end with, in words; how many different ones there are where no value stands out. */
+  end: string;
+}
+
+/** The object attributes that change, those that change most often first. */
+export function changingValueRows(values: OcelChangingValue[] | undefined): ChangingValueRow[] {
+  return (values ?? []).map(value => {
+    const share = (count: number) => { const part = count / Math.max(1, value.objects) * 100; return part > 99 && count < value.objects ? "over 99%" : part < 1 ? "under 1%" : `${Math.round(part)}%`; };
+    const top = value.last_values, different = value.different_last_values;
+    // Amounts and counters: every object has its own.
+    const own = different === null || (top[0]?.[1] ?? 0) < Math.max(2, value.objects * .05);
+    return {
+      type: value.object_type, attribute: value.attribute, objects: value.objects, changed: value.changed, changes: value.changes,
+      perObject: value.changed ? value.changes / value.changed : 0,
+      end: own ? `${different === null ? "over 1,000" : different.toLocaleString("en-US")} different values`
+        : top.map(([text, count]) => `${text || "(empty)"} (${share(count)})`).join(", ") + (different > top.length ? ` and ${(different - top.length).toLocaleString("en-US")} more` : ""),
+    };
+  }).sort((a, b) => b.changes - a.changes || a.type.localeCompare(b.type) || a.attribute.localeCompare(b.attribute));
 }

@@ -9187,7 +9187,7 @@ void handle_ocel_discovery(const httplib::Request& request,
         "ocdfg_object_type_attribute", "ocdfg_business_hours",
         "ocdfg_business_hour_slots_json", "ocdfg_event_id_attribute",
         "ocdfg_timestamp_attribute", "ocdfg_workcalendar_json", "saw_activity_attribute",
-        "saw_object_type_attribute", "include_edge_metrics",
+        "saw_object_type_attribute", "include_edge_metrics", "include_changing_values",
         "ocdfg_edge_metrics_event_id_key", "ocdfg_edge_metrics_object_id_key",
         "ocdfg_edge_metrics_object_type_key", "ocdfg_edge_metrics_activity_key",
         "ocdfg_edge_metrics_timestamp_key"};
@@ -9214,6 +9214,7 @@ void handle_ocel_discovery(const httplib::Request& request,
     const auto summary = ocel_query_bool(request, "summary", false);
     if (summary && variant != "ocdfg" && variant != "ocpn")
       throw std::invalid_argument("summary requires the ocdfg or ocpn variant");
+    const auto include_changing_values = ocel_query_bool(request, "include_changing_values", false);
     const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto kept_log = read_ocel_json(body, include_edge_metrics);
@@ -9317,6 +9318,10 @@ void handle_ocel_discovery(const httplib::Request& request,
                         : minera::serialize_ocdfg_json(minera::discover_ocdfg_classic_with_options(log, options));
     }
     auto envelope = ocel_discovery_response(variant, std::move(payload));
+    if (include_changing_values) {
+      envelope.pop_back();
+      envelope += ",\"changing_values\":" + minera::changing_values_json(log) + '}';
+    }
     if (include_edge_metrics) {
       envelope.pop_back();
       envelope += ",\"edge_metrics\":" + ocdfg_edge_metrics_report_from_request(log, request) + '}';
@@ -9602,7 +9607,7 @@ void handle_ocel_flatten(const httplib::Request& request,
   try {
     static const std::set<std::string> allowed = {
         "object_type", "event_activity_attribute",
-        "event_timestamp_attribute", "keep"};
+        "event_timestamp_attribute", "keep", "values_over_time"};
     const auto all_whitespace = [](std::string_view value) {
       return !value.empty() && std::all_of(
           value.begin(), value.end(), [](unsigned char character) {
@@ -9640,6 +9645,7 @@ void handle_ocel_flatten(const httplib::Request& request,
         throw std::invalid_argument(
             "event_timestamp_attribute must be a non-blank value");
     }
+    options.values_over_time = ocel_query_bool(request, "values_over_time", false);
     const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto kept_log = read_ocel_json(body);
