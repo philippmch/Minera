@@ -60,15 +60,6 @@ bool token_less(const Token& left, const Token& right) {
   return python::compare(left.value, right.value) < 0;
 }
 
-// Python's tuple < over label sequences: the first pair that is not the
-// same decides, else the shorter sequence is less.
-bool sequence_less(const std::vector<Token>& left, const std::vector<Token>& right) {
-  const auto n = std::min(left.size(), right.size());
-  for (std::size_t i = 0; i < n; ++i)
-    if (!same(left[i], right[i])) return token_less(left[i], right[i]);
-  return left.size() < right.size();
-}
-
 std::string type_name(const Token& token) {
   return token.nat ? std::string("NaTType") : python::type_name(token.value);
 }
@@ -130,29 +121,62 @@ struct Node {
 
 using EncodedContext = std::vector<std::uint32_t>;
 
-// `row` is scratch, of right.size() + 1 numbers at least.
-std::size_t edit_distance(const std::uint32_t* left, std::size_t left_size, const std::uint32_t* right, std::size_t right_size,
-                          std::vector<std::size_t>& row) {
-  if (row.size() <= right_size) row.resize(right_size + 1);
-  for (std::size_t j = 0; j <= right_size; ++j) row[j] = j;
-  for (std::size_t i = 1; i <= left_size; ++i) {
-    std::size_t before = row[0];
-    row[0] = i;
-    for (std::size_t j = 1; j <= right_size; ++j) {
-      const std::size_t substitution = before + (left[i - 1] == right[j - 1] ? 0 : 1);
-      before = row[j];
-      row[j] = std::min({before + 1, row[j - 1] + 1, substitution});
-    }
+// How alike a context is to others: 1 less the edit distance's share of the
+// longer one. Contexts of up to 64 labels are compared a bit a label (Myers'
+// bit-parallel distance; round PR: an activity between 3,000 different
+// surroundings compares 4.5 million pairs).
+class ContextSimilarity {
+ public:
+  ContextSimilarity(const EncodedContext& context, std::size_t labels) : context_(context) {
+    if (context.empty() || context.size() > 64) return;
+    at_.assign(labels, 0);
+    for (std::size_t i = 0; i < context.size(); ++i) at_[context[i]] |= std::uint64_t{1} << i;
   }
-  return row[right_size];
-}
+  double to(const EncodedContext& other) {
+    const auto width = std::max(context_.size(), other.size());
+    if (width == 0) return 1.0;
+    return 1.0 - static_cast<double>(distance(other)) / static_cast<double>(width);
+  }
 
-double context_similarity(const EncodedContext& left, const EncodedContext& right, std::vector<std::size_t>& row) {
-  const auto width = std::max(left.size(), right.size());
-  if (width == 0) return 1.0;
-  return 1.0 - static_cast<double>(edit_distance(left.data(), left.size(), right.data(), right.size(), row)) /
-                   static_cast<double>(width);
-}
+ private:
+  std::size_t distance(const EncodedContext& other) {
+    if (context_.empty()) return other.size();
+    if (at_.empty()) return by_rows(other);
+    std::uint64_t up = ~std::uint64_t{0}, down = 0;
+    const auto last = std::uint64_t{1} << (context_.size() - 1);
+    auto distance = context_.size();
+    for (const auto label : other) {
+      const auto alike = at_[label];
+      const auto still = (((alike & up) + up) ^ up) | alike | down;
+      auto more = down | ~(still | up), less = up & still;
+      distance += (more & last) != 0;
+      distance -= (less & last) != 0;
+      more = more << 1 | 1;
+      less <<= 1;
+      up = less | ~(still | more);
+      down = more & still;
+    }
+    return distance;
+  }
+  std::size_t by_rows(const EncodedContext& other) {
+    row_.resize(other.size() + 1);
+    std::iota(row_.begin(), row_.end(), std::size_t{0});
+    for (std::size_t i = 1; i <= context_.size(); ++i) {
+      std::size_t before = row_[0];
+      row_[0] = i;
+      for (std::size_t j = 1; j <= other.size(); ++j) {
+        const std::size_t substitution = before + (context_[i - 1] == other[j - 1] ? 0 : 1);
+        before = row_[j];
+        row_[j] = std::min({before + 1, row_[j - 1] + 1, substitution});
+      }
+    }
+    return row_.back();
+  }
+
+  const EncodedContext& context_;
+  std::vector<std::uint64_t> at_;  // by label, the context's places that hold it
+  std::vector<std::size_t> row_;
+};
 
 struct Community {
   std::vector<std::size_t> nodes;
@@ -163,47 +187,167 @@ struct Community {
   std::size_t output_order = 0;
 };
 
+// The greedy merging of one activity's nodes (round PR). A merge changes no
+// gain of another activity's nodes, so each activity is on its own: which of
+// all merges comes first says nothing about what they come to, and each is
+// done when its best gain is below zero.
+//
+// The nodes stand in the order in which ties are decided (Python's order of
+// (activity, context)), so the first of several equal gains is the one the
+// reference's heap gives. A pair of no edge is worth less than any number.
+class ActivityGrouping {
+ public:
+  static constexpr double kNoEdge = -std::numeric_limits<double>::infinity();
+
+  // `share` holds each node's share of all edges' ends (a_u). gain(i, j) is
+  // asked for i > j.
+  template <class Gain>
+  ActivityGrouping(std::vector<double> share, const Gain& gain)
+      : size_(share.size()), a_(std::move(share)), cells_(size_ * size_, kNoEdge), gone_(size_, 0.0), node_(size_), into_(size_), best_(size_) {
+    std::iota(node_.begin(), node_.end(), std::size_t{0});
+    std::iota(into_.begin(), into_.end(), std::size_t{0});
+    detail::in_parallel_tasks(size_, size_ * size_, 100'000, [&](std::size_t i) { gain(size_ - 1 - i, row(size_ - 1 - i)); });
+    // The other half, a block at a time.
+    constexpr std::size_t kBlock = 64;
+    detail::in_parallel_tasks((size_ + kBlock - 1) / kBlock, size_ * size_, 1'000'000, [&](std::size_t block) {
+      const auto begin = block * kBlock, end = std::min(size_, begin + kBlock);
+      for (std::size_t from = begin; from < size_; from += kBlock)
+        for (std::size_t i = from; i < std::min(size_, from + kBlock); ++i)
+          for (std::size_t j = begin; j < std::min(end, i); ++j) row(j)[i] = row(i)[j];
+    });
+    detail::in_parallel_tasks(size_, size_ * size_, 1'000'000, [&](std::size_t u) { look_up_best(u); });
+    merge_all();
+  }
+
+  // By node, the one its group is named by.
+  [[nodiscard]] std::vector<std::size_t> groups() const {
+    auto of = into_;
+    for (std::size_t i = 0; i < of.size(); ++i)
+      while (of[i] != into_[of[i]]) of[i] = into_[of[i]];
+    return of;
+  }
+
+ private:
+  // A node's best edge. Where a merge took it away, `gain` is only what the
+  // node's edges are worth at most, and its row is read again when no other
+  // node offers more.
+  struct Best {
+    double gain = kNoEdge;
+    std::size_t to = 0;
+    bool at_most = false;
+  };
+  double* row(std::size_t at) { return cells_.data() + at * size_; }
+
+  void look_up_best(std::size_t u) {
+    // Compilers compare four numbers at once here. gone_ takes the nodes that
+    // went into others out: their gains are left standing in the rows.
+    const auto *own = row(u), *gone = gone_.data();
+    double lanes[4] = {kNoEdge, kNoEdge, kNoEdge, kNoEdge};
+    std::size_t i = 0;
+    for (; i + 4 <= size_; i += 4)
+      for (std::size_t k = 0; k < 4; ++k) {
+        const double value = own[i + k] + gone[i + k];
+        lanes[k] = value > lanes[k] ? value : lanes[k];
+      }
+    for (; i < size_; ++i) lanes[0] = std::max(lanes[0], own[i] + gone[i]);
+    const auto gain = std::max({lanes[0], lanes[1], lanes[2], lanes[3]});
+    best_[u] = {gain, 0, false};
+    if (gain == kNoEdge) return;
+    while (own[best_[u].to] + gone[best_[u].to] != gain) ++best_[u].to;
+  }
+
+  void merge_all() {
+    std::size_t left = size_;
+    while (left > 1) {
+      std::size_t u = 0;
+      while (true) {
+        u = 0;
+        for (std::size_t i = 1; i < size_; ++i)
+          if (best_[i].gain > best_[u].gain) u = i;
+        if (!best_[u].at_most) break;
+        look_up_best(u);
+      }
+      // Zero-gain merges are accepted; a negative best gain stops.
+      if (!(best_[u].gain >= 0.0)) return;
+      const auto v = best_[u].to;
+      auto *of_u = row(u), *of_v = row(v);
+      gone_[u] = kNoEdge;
+      const auto twice_u = 2 * a_[u], twice_v = 2 * a_[v];
+      for (std::size_t w = 0; w < size_; ++w) {
+        if (w == v || gone_[w] != 0.0) continue;
+        auto& best = best_[w];
+        const bool lost = best.to == u || best.to == v;
+        const bool from_u = of_u[w] != kNoEdge, from_v = of_v[w] != kNoEdge;
+        if (!from_u && !from_v) continue;
+        const double updated = from_u && from_v ? of_v[w] + of_u[w] : from_u ? of_u[w] - twice_v * a_[w] : of_v[w] - twice_u * a_[w];
+        of_v[w] = updated;
+        row(w)[v] = updated;
+        if (updated > best.gain) best = {updated, v, false};
+        else if (lost) best.at_most = true;
+        else if (updated == best.gain && !best.at_most && v < best.to) best.to = v;
+      }
+      a_[v] = a_[v] + a_[u];
+      into_[node_[u]] = node_[v];
+      best_[u] = {};
+      look_up_best(v);
+      --left;
+      if (size_ > 64 && left * 4 < size_ * 3) close_ranks();
+    }
+  }
+
+  // Leaves out the nodes that went into others.
+  void close_ranks() {
+    std::vector<std::size_t> kept;
+    std::vector<std::size_t> now(size_, 0);
+    for (std::size_t i = 0; i < size_; ++i)
+      if (into_[node_[i]] == node_[i]) {
+        now[i] = kept.size();
+        kept.push_back(i);
+      }
+    for (std::size_t i = 0; i < kept.size(); ++i) {
+      const auto* from = row(kept[i]);
+      auto* to = cells_.data() + i * kept.size();
+      for (std::size_t j = 0; j < kept.size(); ++j) to[j] = from[kept[j]];
+      a_[i] = a_[kept[i]];
+      node_[i] = node_[kept[i]];
+      gone_[i] = 0.0;
+      best_[i] = best_[kept[i]];
+      best_[i].to = now[best_[i].to];
+    }
+    size_ = kept.size();
+  }
+
+  std::size_t size_;                // the nodes that stand, and a row's length
+  std::vector<double> a_, cells_;
+  std::vector<double> gone_;        // by place, kNoEdge for a node that went into another, else 0
+  std::vector<std::size_t> node_;   // by place, the node
+  std::vector<std::size_t> into_;   // by node, the one it went into
+  std::vector<Best> best_;
+};
+
 // The nodes of one activity stand together, [first, end) of each group; there
 // are edges within a group only.
 std::vector<Community> cluster_nodes(const std::vector<Node>& nodes, const std::vector<std::pair<std::size_t, std::size_t>>& groups,
                                      const Labels& labels, double min_edge_weight) {
   const std::size_t n = nodes.size();
-  constexpr double kNoEdge = std::numeric_limits<double>::quiet_NaN();
-  // A group's weights, and later its gains, as a square of numbers.
-  struct Square {
-    std::size_t first = 0, size = 0;
-    std::vector<double> cells;
-    double* row(std::size_t node) { return cells.data() + (node - first) * size; }
-  };
-  std::vector<Square> squares;
-  std::vector<std::size_t> square_of(n);
   std::vector<EncodedContext> contexts(n);
   for (std::size_t i = 0; i < n; ++i)
     for (const auto label : nodes[i].context) contexts[i].push_back(labels.labels[label].same);
+  // Degrees and the total weight are summed in graph adjacency order, as the
+  // reference graph library does; the greedy merge order depends on the
+  // exact floating-point values.
   std::vector<double> degree(n, 0.0);
-  for (const auto& [first, end] : groups) {
-    auto& square = squares.emplace_back();
-    square.first = first;
-    square.size = end - first;
-    square.cells.assign(square.size * square.size, kNoEdge);
-    std::fill(square_of.begin() + static_cast<std::ptrdiff_t>(first), square_of.begin() + static_cast<std::ptrdiff_t>(end),
-              squares.size() - 1);
-    detail::in_parallel_tasks(square.size, square.size * square.size, 100'000, [&, first = first](std::size_t i) {
-      std::vector<std::size_t> scratch;
-      auto* cells = square.row(first + i);
-      for (std::size_t j = 0; j < i; ++j) {
-        const double weight = context_similarity(contexts[first + j], contexts[first + i], scratch);
-        if (weight > min_edge_weight) cells[j] = weight;
-      }
+  for (const auto& group : groups) {
+    const auto first = group.first, end = group.second;
+    detail::in_parallel_tasks(end - first, (end - first) * (end - first), 100'000, [&](std::size_t at) {
+      const auto i = first + at;
+      ContextSimilarity similarity(contexts[i], labels.labels.size());
+      double sum = 0.0;
+      for (auto j = first; j < end; ++j)
+        if (j != i)
+          if (const double weight = similarity.to(contexts[j]); weight > min_edge_weight) sum += weight;
+      degree[i] = sum;
     });
-    for (std::size_t i = 0; i < square.size; ++i)
-      for (std::size_t j = 0; j < i; ++j) square.cells[j * square.size + i] = square.cells[i * square.size + j];
-    // Degrees and the total weight are summed in graph adjacency order, as the
-    // reference graph library does; the greedy merge order depends on the
-    // exact floating-point values.
-    for (std::size_t i = 0; i < square.size; ++i)
-      for (std::size_t j = 0; j < square.size; ++j)
-        if (const auto weight = square.cells[i * square.size + j]; !std::isnan(weight)) degree[first + i] += weight;
   }
   double degree_sum = 0.0;
   for (const auto value : degree) degree_sum += value;
@@ -220,12 +364,6 @@ std::vector<Community> cluster_nodes(const std::vector<Node>& nodes, const std::
   const double q0 = 1.0 / (2.0 * total_weight);
   std::vector<double> a(n);
   for (std::size_t i = 0; i < n; ++i) a[i] = degree[i] * q0;
-  for (auto& square : squares)
-    for (std::size_t i = 0; i < square.size; ++i)
-      for (std::size_t j = 0; j < square.size; ++j)
-        if (auto& cell = square.cells[i * square.size + j]; !std::isnan(cell))
-          cell = 2 * q0 * cell - 2 * a[square.first + i] * a[square.first + j];
-  std::vector<bool> alive(n, true);
   // Python's (node_u, node_v) < (node_x, node_y) over (activity, context)
   // nodes; a node is itself (`is`), and two distinct nodes always differ.
   const auto node_less = [&](std::size_t x, std::size_t y) {
@@ -238,54 +376,43 @@ std::vector<Community> cluster_nodes(const std::vector<Node>& nodes, const std::
       if (labels.labels[p[i]].same != labels.labels[q[i]].same) return token_less(labels.labels[p[i]].token, labels.labels[q[i]].token);
     return p.size() < q.size();
   };
-  // Texts have an order, so each node has a place in it, and a node's best
-  // edge is known until a merge changes it. Other labels are compared pair by
-  // pair as they come, for Python may refuse to.
-  const bool ordered = std::all_of(labels.labels.begin(), labels.labels.end(), [](const auto& label) {
-    return !label.token.nat && label.token.value.kind == python::Scalar::Kind::kText;
-  });
-  std::vector<std::size_t> place(n);
-  if (ordered) {
-    std::vector<std::size_t> order(n);
-    std::iota(order.begin(), order.end(), std::size_t{0});
-    std::sort(order.begin(), order.end(), node_less);
-    for (std::size_t i = 0; i < n; ++i) place[order[i]] = i;
-  }
-  struct Best {
-    double gain = 0.0;
-    std::size_t to = std::numeric_limits<std::size_t>::max();
+  // A merge of u into v leaves v; communities are indexed by the node left.
+  const auto join = [&](std::size_t u, std::size_t v) {
+    auto &from = communities[u].nodes, &members = communities[v].nodes;
+    members.insert(members.end(), from.begin(), from.end());
+    from = {};
   };
-  constexpr auto kNobody = std::numeric_limits<std::size_t>::max();
-  std::vector<Best> best(ordered ? n : 0);
-  const auto better_edge = [&](double gain, std::size_t to, const Best& than) {
-    return than.to == kNobody || gain > than.gain || (gain == than.gain && place[to] < place[than.to]);
-  };
-  const auto look_up_best = [&](std::size_t u) {
-    auto& square = squares[square_of[u]];
-    const auto* row = square.row(u);
-    Best found;
-    for (std::size_t j = 0; j < square.size; ++j)
-      if (!std::isnan(row[j]) && better_edge(row[j], square.first + j, found)) found = {row[j], square.first + j};
-    best[u] = found;
-  };
-  if (ordered) for (std::size_t u = 0; u < n; ++u) look_up_best(u);
-
-  while (true) {
-    // The reference heap pops the largest gain and breaks ties by the
-    // smallest ordered pair of node identifiers, (activity, context).
-    bool found = false;
-    double best_gain = 0.0;
-    std::size_t best_u = n, best_v = n;
-    if (ordered) {
-      for (std::size_t u = 0; u < n; ++u) {
-        if (!alive[u] || best[u].to == kNobody) continue;
-        if (found && !(best[u].gain > best_gain) && !(best[u].gain == best_gain && place[u] < place[best_u])) continue;
-        found = true;
-        best_gain = best[u].gain;
-        best_u = u;
-        best_v = best[u].to;
+  const auto merge_in_turn = [&] {
+    constexpr double kNoEdge = std::numeric_limits<double>::quiet_NaN();
+    // A group's gains as a square of numbers.
+    struct Square {
+      std::size_t first = 0, size = 0;
+      std::vector<double> cells;
+      double* row(std::size_t node) { return cells.data() + (node - first) * size; }
+    };
+    std::vector<Square> squares;
+    std::vector<std::size_t> square_of(n);
+    for (const auto& [first, end] : groups) {
+      auto& square = squares.emplace_back();
+      square.first = first;
+      square.size = end - first;
+      square.cells.assign(square.size * square.size, kNoEdge);
+      for (auto i = first; i < end; ++i) {
+        square_of[i] = squares.size() - 1;
+        ContextSimilarity similarity(contexts[i], labels.labels.size());
+        for (auto j = first; j < end; ++j)
+          if (j != i)
+            if (const double weight = similarity.to(contexts[j]); weight > min_edge_weight)
+              square.row(i)[j - first] = 2 * q0 * weight - 2 * a[i] * a[j];
       }
-    } else {
+    }
+    std::vector<bool> alive(n, true);
+    while (true) {
+      // The reference heap pops the largest gain and breaks ties by the
+      // smallest ordered pair of node identifiers, (activity, context).
+      bool found = false;
+      double best_gain = 0.0;
+      std::size_t best_u = n, best_v = n;
       const auto pair_less = [&](std::size_t u, std::size_t v, std::size_t x, std::size_t y) {
         if (u != x) return node_less(u, x);
         return v != y && node_less(v, y);
@@ -316,50 +443,82 @@ std::vector<Community> cluster_nodes(const std::vector<Node>& nodes, const std::
           }
         }
       }
+      // Zero-gain merges are accepted; a negative best gain stops.
+      if (!found || best_gain < 0.0) break;
+      const auto u = best_u;
+      const auto v = best_v;
+      auto& square = squares[square_of[u]];
+      auto* of_u = square.row(u);
+      auto* of_v = square.row(v);
+      for (std::size_t j = 0; j < square.size; ++j) {
+        const auto w = square.first + j;
+        if (w == u || w == v) continue;
+        const bool from_u = !std::isnan(of_u[j]), from_v = !std::isnan(of_v[j]);
+        if (!from_u && !from_v) continue;
+        double updated;
+        if (from_u && from_v) updated = of_v[j] + of_u[j];
+        else if (from_u) updated = of_u[j] - 2 * a[v] * a[w];
+        else updated = of_v[j] - 2 * a[u] * a[w];
+        auto* of_w = square.row(w);
+        of_v[j] = updated;
+        of_w[v - square.first] = updated;
+        of_w[u - square.first] = kNoEdge;
+      }
+      of_v[u - square.first] = kNoEdge;
+      std::fill(of_u, of_u + square.size, kNoEdge);
+      alive[u] = false;
+      a[v] = a[v] + a[u];
+      join(u, v);
     }
-    // Zero-gain merges are accepted; a negative best gain stops.
-    if (!found || best_gain < 0.0) break;
-    const auto u = best_u;
-    const auto v = best_v;
-    auto& square = squares[square_of[u]];
-    auto* of_u = square.row(u);
-    auto* of_v = square.row(v);
-    std::vector<std::size_t> again;
-    for (std::size_t j = 0; j < square.size; ++j) {
-      const auto w = square.first + j;
-      if (w == u || w == v) continue;
-      const bool from_u = !std::isnan(of_u[j]), from_v = !std::isnan(of_v[j]);
-      if (!from_u && !from_v) continue;
-      double updated;
-      if (from_u && from_v) updated = of_v[j] + of_u[j];
-      else if (from_u) updated = of_u[j] - 2 * a[v] * a[w];
-      else updated = of_v[j] - 2 * a[u] * a[w];
-      auto* of_w = square.row(w);
-      of_v[j] = updated;
-      of_w[v - square.first] = updated;
-      of_w[u - square.first] = kNoEdge;
-      if (!ordered) continue;
-      if (best[w].to == u || best[w].to == v) again.push_back(w);
-      else if (better_edge(updated, v, best[w])) best[w] = {updated, v};
+  };
+  // Texts have an order. Other labels are compared pair by pair as they come,
+  // for Python may refuse to.
+  const bool ordered = std::all_of(labels.labels.begin(), labels.labels.end(), [](const auto& label) {
+    return !label.token.nat && label.token.value.kind == python::Scalar::Kind::kText;
+  });
+  if (ordered) {
+    const auto group_nodes = [&](std::size_t g) {
+      const auto [first, end] = groups[g];
+      std::vector<std::size_t> order(end - first);
+      std::iota(order.begin(), order.end(), first);
+      std::sort(order.begin(), order.end(), node_less);
+      std::vector<double> share;
+      for (const auto node : order) share.push_back(a[node]);
+      const ActivityGrouping grouping(std::move(share), [&](std::size_t i, double* gains) {
+        ContextSimilarity similarity(contexts[order[i]], labels.labels.size());
+        for (std::size_t j = 0; j < i; ++j)
+          if (const double weight = similarity.to(contexts[order[j]]); weight > min_edge_weight)
+            gains[j] = 2 * q0 * weight - 2 * a[order[i]] * a[order[j]];
+      });
+      const auto left = grouping.groups();
+      for (std::size_t i = 0; i < order.size(); ++i)
+        if (left[i] != i) join(order[i], order[left[i]]);
+    };
+    // The largest activities one after another, each on all threads: 8 bytes
+    // a pair of nodes.
+    constexpr std::size_t kLarge = 4000;
+    std::vector<std::size_t> rest;
+    std::size_t work = 0;
+    for (std::size_t g = 0; g < groups.size(); ++g) {
+      const auto size = groups[g].second - groups[g].first;
+      if (size > kLarge) {
+        group_nodes(g);
+      } else {
+        rest.push_back(g);
+        work += size * size;
+      }
     }
-    of_v[u - square.first] = kNoEdge;
-    std::fill(of_u, of_u + square.size, kNoEdge);
-    alive[u] = false;
-    a[v] = a[v] + a[u];
-    if (ordered) {
-      best[u] = {};
-      look_up_best(v);
-      for (const auto w : again) look_up_best(w);
-    }
-    // Communities are indexed by their surviving node.
-    auto& members = communities[v].nodes;
-    const auto middle = members.insert(members.end(), communities[u].nodes.begin(), communities[u].nodes.end());
-    std::inplace_merge(members.begin(), middle, members.end());
-    communities[u].nodes.clear();
+    std::stable_sort(rest.begin(), rest.end(), [&](std::size_t x, std::size_t y) {
+      return groups[x].second - groups[x].first > groups[y].second - groups[y].first;
+    });
+    detail::in_parallel_tasks(rest.size(), work, 10'000, [&](std::size_t i) { group_nodes(rest[i]); });
+  } else {
+    merge_in_turn();
   }
   std::erase_if(communities, [](const Community& community) {
     return community.nodes.empty();
   });
+  for (auto& community : communities) std::sort(community.nodes.begin(), community.nodes.end());
   // The Python graph routine returns largest communities first and preserves
   // insertion order for equal cardinalities. The vector remains in insertion
   // order because merges empty only the consumed community.

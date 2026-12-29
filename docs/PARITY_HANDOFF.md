@@ -17502,6 +17502,44 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PR, the hundred-forty-second usability round: process cubes, "Find links", the attribute network and splitting a step's name answer in half the time or less on big logs
+(big logs/speed/memory line, on LM-C279). C++ and frontend.
+
+| 6.8 million events (600,000 cases), 16 GB, 4 cores | before | now |
+|---|---|---|
+| Process cube, from opening the view to the first cube | 16.5 s | 5.3 s |
+| "Find links" with its first settings | 6.6 s | 3.6 s |
+| Attribute network | 5.6 s | 3.0 s |
+
+| Splitting a step by what happens around it, cases of 6 to 24 steps in loose order | before | now |
+|---|---|---|
+| 75,000 events (5,000 cases) | 77 s | 0.9 s |
+| 130,000 events (9,000 cases) | 13 s | 1.7 s |
+| 300,000 events (20,000 cases) | not waited for | 1.5 s |
+| 900,000 events (60,000 cases) | not waited for | 3.8 s |
+
+What changed:
+- **The cube's table comes from the cases the page holds** (`cubeTableOfCases` in process-cube-log.ts) instead of a query for which the server first loads the whole log into SQLite. The query stays for logs the page does not hold in full, and where two cases share a name.
+- It corrects the query in three ways: rows that name nobody no longer count as a person in "Resources involved"; durations in files that mix time zones are measured between moments, not between the first and the last text; filler dates (9999-12-31) are left out.
+- True/false columns are offered as a dimension and, as "... (share)", as a number to average. Number columns that differ from case to case are offered as values.
+- **`coded_columns` reads a table's columns from its events**, not from a frame built of them (`sources_of`, `TextCodes`). All tools that read numbers gain. XES logs, `case:` columns, second date columns and joined logs with several activity headers are read from the frame as before.
+- **Rows are sorted beside their keys, on four threads** (`numpy_quick_sort_rows`): the order is numpy's, equal values too, for its partitions do not depend on each other.
+- **Label splitting merges each activity by itself** (`ActivityGrouping` in label_splitting.cpp). No merge changes another activity's gains. A node whose best edge was taken keeps an upper bound and is read again only when no other node offers more; before, the rows of all such nodes were read after every merge. Contexts are compared a bit a label (Myers). Labels that are no text are still merged in turn, for Python may refuse to order them.
+- When nothing was split, the Transform view says why (with a minimum edge weight of 0 surroundings that share little already count as alike) and offers to try again with 0.5.
+
+Checked: about 1,100 random logs on the server before and after, 28,000 answers (profiles, networks, groups, roles, links, features, targets, label splitting with random lengths and weights, far dates, tied times): no differences. The splits of the 5,000 and 9,000 cases are the old ones byte for byte. The cube's table against the query's on about 900 random tables and 13 real logs: only the corrections above. The fixture replay is 2,673 unchanged. The 419 of 962 backend tests the change can reach pass, the others were not built. vitest 15,825 of 15,825 and tsc on LM-C279. Label splitting with the new hint was tried in Chrome. The changed core files also compile with clang.
+
+Lessons:
+- "Tried on small logs only" was the lead with the most in it: 75,000 events took over a minute.
+- A greedy merge rarely needs its rows read again: bounds took the grouping of 20,000 cases from 38 s to 1.5 s, after everything else had been made faster.
+- Text sorts wrongly as time where a file mixes offsets; MIN and MAX of a time column in SQL do that.
+
+Ideas for PS, biggest first:
+- "How cases end" 6 s on 6.8 million events: the server could say whether each case's rows are in the order of time, then the short query is right.
+- After the cube's table the page still spends seconds on the search index in the background, and the server 1.2 s on the schema.
+- Label splitting where some events have no label still merges in turn, with every row read after each merge.
+- Links over date columns are still listed, up to a million.
+
 Round PQ, the hundred-forty-first usability round: "Find batches" answers at once on big logs, and big logs a tool made are downloaded compressed
 (big logs/speed/memory line, on LM-C278). C++ and frontend.
 

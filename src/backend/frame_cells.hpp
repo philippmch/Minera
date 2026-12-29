@@ -27,6 +27,9 @@ namespace minera {
 [[nodiscard]] std::optional<python::Scalar> frame_row_scalar(const EventLog& frame, const Trace& trace,
                                                              const Event& event, const std::string& key);
 
+// A cell of a CSV column (csv_dataframe_cell) as frame_scalar gives it.
+[[nodiscard]] std::optional<python::Scalar> csv_cell_scalar(const DataFrameColumn& column, const std::string& text);
+
 // The dtype of a frame column (nullopt for no such column): the CSV and XES
 // columns as typed, the case and activity copies text, the CSV activity
 // column under its own header as read_csv typed it, @@index ints, an XES

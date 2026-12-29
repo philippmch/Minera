@@ -292,6 +292,10 @@ std::optional<python::Scalar> frame_scalar_with(const EventLog& frame, const Tra
 
 }  // namespace
 
+std::optional<python::Scalar> csv_cell_scalar(const DataFrameColumn& column, const std::string& text) {
+  return cell_scalar(csv_dataframe_cell(column, text));
+}
+
 std::optional<python::Scalar> frame_scalar(const EventLog& frame, const Trace& trace,
                                            const Event& event, const std::string& key,
                                            FrameKeyScope scope) {

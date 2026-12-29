@@ -1,7 +1,10 @@
 #pragma once
 
+#include "parallel_parts.hpp"
+
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace minera::detail {
@@ -188,12 +191,12 @@ void force_collapse(std::vector<std::size_t>& order, std::vector<Run>& stack, Co
   if (1 < stack.size()) merge_at(order, stack[0].start, stack[0].length, stack[1].start, stack[1].length, cmp);
 }
 
-template <typename Compare>
-void heapsort(std::vector<std::size_t>& order, Index base, Index n, Compare& cmp) {
+template <typename Item, typename Compare>
+void heapsort(std::vector<Item>& order, Index base, Index n, Compare& cmp) {
   // npy_aheapsort, 1-based over order[base, base + n).
-  const auto at = [&](Index i) -> std::size_t& { return order[base + i - 1]; };
+  const auto at = [&](Index i) -> Item& { return order[base + i - 1]; };
   Index i, j, l;
-  std::size_t tmp;
+  Item tmp;
   for (l = n >> 1; l > 0; --l) {
     tmp = at(l);
     for (i = l, j = l << 1; j <= n;) {
@@ -226,45 +229,41 @@ void heapsort(std::vector<std::size_t>& order, Index base, Index n, Compare& cmp
   }
 }
 
-}  // namespace numpy_sort
+// order[first, last], and how many more partitions it may take before numpy
+// sorts it as a heap.
+struct Range {
+  Index first;
+  Index last;
+  int depth;
+};
 
-// numpy's stable argsort (kind="stable", np.unique's return_index) of an
-// object array: npy_atimsort with its generic minimum run.
-template <typename Compare>
-std::vector<std::size_t> numpy_object_stable_argsort(std::size_t size, Compare&& cmp) {
-  using namespace numpy_sort;
-  std::vector<std::size_t> order(size);
-  for (std::size_t i = 0; i < size; ++i) order[i] = i;
-  const auto num = static_cast<Index>(size);
-  const Index minrun = min_run(num);
-  std::vector<Run> stack;
-  for (Index l = 0; l < num;) {
-    const Index n = count_run(order, l, num, minrun, cmp);
-    stack.push_back({l, n});
-    try_collapse(order, stack, cmp);
-    l += n;
-  }
-  force_collapse(order, stack, cmp);
-  return order;
-}
-
-// numpy's default argsort (kind="quicksort") of an object array:
-// npy_aquicksort, an introsort with median-of-three partitions and
-// insertion sort for 16 items or fewer.
-template <typename Compare>
-std::vector<std::size_t> numpy_object_quick_argsort(std::size_t size, Compare&& cmp) {
-  using namespace numpy_sort;
-  std::vector<std::size_t> order(size);
-  for (std::size_t i = 0; i < size; ++i) order[i] = i;
-  if (size < 2) return order;
-  constexpr Index kSmall = 15;
+inline Range whole_range(std::size_t size) {
   int msb = 0;
   for (auto n = size; n > 1; n >>= 1) ++msb;
-  int cdepth = msb * 2;
-  Index pl = 0, pr = static_cast<Index>(size) - 1;
+  return {0, static_cast<Index>(size) - 1, msb * 2};
+}
+
+// npy_aquicksort of a range: an introsort with median-of-three partitions and
+// insertion sort for 16 items or fewer. `defer(range)` may take a range for
+// later: what comes of one does not depend on the others.
+template <typename Item, typename Compare, typename Defer>
+void quicksort(std::vector<Item>& order, Range range, Compare& cmp, const Defer& defer) {
+  constexpr Index kSmall = 15;
+  Index pl = range.first, pr = range.last;
+  int cdepth = range.depth;
   std::vector<Index> stack;
   std::vector<int> depths;
   for (;;) {
+    if (defer(Range{pl, pr, cdepth})) {
+      if (stack.empty()) break;
+      pr = stack.back();
+      stack.pop_back();
+      pl = stack.back();
+      stack.pop_back();
+      cdepth = depths.back();
+      depths.pop_back();
+      continue;
+    }
     bool heap = false;
     if (cdepth < 0) {
       heapsort(order, pl, pr - pl + 1, cmp);
@@ -315,7 +314,63 @@ std::vector<std::size_t> numpy_object_quick_argsort(std::size_t size, Compare&& 
     cdepth = depths.back();
     depths.pop_back();
   }
+}
+
+}  // namespace numpy_sort
+
+// numpy's stable argsort (kind="stable", np.unique's return_index) of an
+// object array: npy_atimsort with its generic minimum run.
+template <typename Compare>
+std::vector<std::size_t> numpy_object_stable_argsort(std::size_t size, Compare&& cmp) {
+  using namespace numpy_sort;
+  std::vector<std::size_t> order(size);
+  for (std::size_t i = 0; i < size; ++i) order[i] = i;
+  const auto num = static_cast<Index>(size);
+  const Index minrun = min_run(num);
+  std::vector<Run> stack;
+  for (Index l = 0; l < num;) {
+    const Index n = count_run(order, l, num, minrun, cmp);
+    stack.push_back({l, n});
+    try_collapse(order, stack, cmp);
+    l += n;
+  }
+  force_collapse(order, stack, cmp);
   return order;
+}
+
+// numpy's default argsort (kind="quicksort") of an object array:
+// npy_aquicksort, comparison for comparison.
+template <typename Compare>
+std::vector<std::size_t> numpy_object_quick_argsort(std::size_t size, Compare&& cmp) {
+  std::vector<std::size_t> order(size);
+  for (std::size_t i = 0; i < size; ++i) order[i] = i;
+  if (size > 1) numpy_sort::quicksort(order, numpy_sort::whole_range(size), cmp, [](const numpy_sort::Range&) { return false; });
+  return order;
+}
+
+// The same order for many plain numbers (round PR): each stands beside its
+// place while it is sorted, and up to four threads share the partitions.
+template <typename Key>
+struct KeyedRow {
+  Key key;
+  std::uint32_t row;
+};
+template <typename Key>
+void numpy_quick_sort_rows(std::vector<KeyedRow<Key>>& rows) {
+  if (rows.size() < 2) return;
+  const auto cmp = [](const KeyedRow<Key>& a, const KeyedRow<Key>& b) { return a.key < b.key ? -1 : b.key < a.key ? 1 : 0; };
+  constexpr std::size_t kEach = 50000;
+  std::vector<numpy_sort::Range> later;
+  const auto most = static_cast<numpy_sort::Index>(std::max(kEach, rows.size() / 32));
+  numpy_sort::quicksort(rows, numpy_sort::whole_range(rows.size()), cmp, [&](const numpy_sort::Range& range) {
+    if (rows.size() < 2 * kEach || range.last - range.first >= most) return false;
+    later.push_back(range);
+    return true;
+  });
+  std::sort(later.begin(), later.end(), [](const auto& a, const auto& b) { return a.last - a.first > b.last - b.first; });
+  in_parallel_tasks(later.size(), rows.size(), kEach, [&](std::size_t i) {
+    numpy_sort::quicksort(rows, later[i], cmp, [](const numpy_sort::Range&) { return false; });
+  });
 }
 
 }  // namespace minera::detail

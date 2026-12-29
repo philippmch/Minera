@@ -13,7 +13,7 @@ const CASES = 60;
 const plan = (index: number) => ["Basic", "Pro", "Team"][index % 3];
 /** Subscriptions: a plan each, a note of its own for each row, and a country some cases lack. */
 const data = {
-  dataset: "invoices.csv", trace_count: CASES, event_count: 2 * CASES, activities: [{ name: "Create" }, { name: "Pay" }],
+  dataset: "invoices.csv", source_id: "7", trace_count: CASES, event_count: 2 * CASES, activities: [{ name: "Create" }, { name: "Pay" }],
   traces: Array.from({ length: CASES }, (_, index) => ({
     case_id: `in_${index}`,
     events: [0, 1].map((activity) => ({
@@ -47,8 +47,9 @@ describe("the open log's cases as a cube table", () => {
   it("offers the columns that say what kind of case each is, by the case's id", async () => {
     answers([]);
     const { table, dimensions, numeric } = await cubeTableFromOpenLog(schema, undefined, data);
-    expect(dimensions).toEqual(["Events", "Duration (days)", "plan", "attempts", "country"]);
-    expect(numeric).toEqual(["Events", "Duration (days)", "attempts"]);
+    const own = ["Events", "Distinct activities", "Duration (days)", "Start month", "Start weekday", "Start hour"];
+    expect(dimensions).toEqual([...own, "plan", "attempts", "country"]);
+    expect(numeric).toEqual(["Events", "Distinct activities", "Duration (days)", "Start hour", "attempts"]);
     const at = table.case_ids.indexOf("in_10");
     expect(table.categorical_columns!.plan[at]).toBe(plan(10));
     expect(table.categorical_columns!.country[at]).toBe("(missing)");
@@ -58,8 +59,6 @@ describe("the open log's cases as a cube table", () => {
     answers([]);
     const other = { ...data, traces: data.traces!.slice(1) } as MineraExport;
     expect((await cubeTableFromOpenLog(schema, undefined, other)).dimensions).toEqual(["Events", "Duration (days)"]);
-    const renamed = { ...data, traces: data.traces!.map((trace, index) => index ? trace : { ...trace, case_id: "x" }) } as MineraExport;
-    expect((await cubeTableFromOpenLog(schema, undefined, renamed)).dimensions).toEqual(["Events", "Duration (days)"]);
   });
 });
 

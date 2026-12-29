@@ -382,6 +382,8 @@ struct CodedLinks {
   detail::CodedColumns columns;
   FrameColumn out, in;
   std::vector<std::uint32_t> order;  // the rows as sorted
+  std::vector<std::uint32_t> activity;  // by row, the place in `activities`
+  std::vector<std::string> activities;
   // By code: the value, and the number both sides know it by.
   std::vector<python::Scalar> out_scalars, in_scalars;
   std::vector<std::size_t> out_numbers, in_numbers;
@@ -391,7 +393,8 @@ std::optional<CodedLinks> coded_links(const EventLog& log, const LinkAnalysisOpt
   using T = DataFrameColumnType;
   const auto out = frame_column_name(options.out_column), in = frame_column_name(options.in_column),
              sorting = frame_column_name(options.sorting_column);
-  auto coded = detail::coded_columns(log, {out, in, sorting});
+  const std::string label = "concept:name";
+  auto coded = detail::coded_columns(log, {out, in, sorting, label});
   if (!coded || !coded->rows) return std::nullopt;
   const auto& by = coded->at(sorting);
   if (by.cases || !by.one_kind) return std::nullopt;
@@ -443,7 +446,20 @@ std::optional<CodedLinks> coded_links(const EventLog& log, const LinkAnalysisOpt
   result.out_numbers = number(result.out_scalars);
   result.in_numbers = number(result.in_scalars);
   result.order = detail::sorted_rows(*coded, by);
-  coded->columns.erase(sorting == out || sorting == in ? std::string() : sorting);
+  if (auto& activity = coded->columns.at(label); !activity.missing && !activity.cases) {
+    result.activity = activity.codes;
+    for (const auto& value : activity.values) result.activities.push_back(value.text);
+  } else {
+    std::unordered_map<std::string_view, std::uint32_t> known;
+    result.activity.reserve(coded->rows);
+    for (const auto& trace : log.traces)
+      for (const auto& event : trace.events) {
+        const auto [at, added] = known.try_emplace(event.activity, static_cast<std::uint32_t>(known.size()));
+        if (added) result.activities.push_back(event.activity);
+        result.activity.push_back(at->second);
+      }
+  }
+  std::erase_if(coded->columns, [&](const auto& column) { return column.first != out && column.first != in; });
   result.columns = std::move(*coded);
   return result;
 }
@@ -890,17 +906,13 @@ class CodedLinkTable final : public CountedLinks {
   void count_links() {
     const auto count = coded_.order.size();
     // Each sorted row's activity and case as numbers.
-    std::unordered_map<std::string_view, std::uint32_t> numbers;
-    std::vector<std::string_view> names;
-    std::vector<std::uint32_t> of_row(count), cases(count), case_of_row(count);
+    const auto names = std::exchange(coded_.activities, {});
+    auto of_row = std::exchange(coded_.activity, {});
+    std::vector<std::uint32_t> cases(count), case_of_row(count);
     std::size_t row = 0;
     for (std::size_t t = 0; t < log_.traces.size(); ++t)
-      for (const auto& event : log_.traces[t].events) {
-        const auto [at, added] = numbers.try_emplace(event.activity, static_cast<std::uint32_t>(names.size()));
-        if (added) names.push_back(event.activity);
-        of_row[row] = at->second;
-        case_of_row[row++] = static_cast<std::uint32_t>(t);
-      }
+      for (const auto last = coded_.columns.case_rows[t + 1]; row < last; ++row)
+        case_of_row[row] = static_cast<std::uint32_t>(t);
     std::vector<std::uint32_t> activity(count);
     for (std::size_t at = 0; at < count; ++at) {
       activity[at] = of_row[coded_.order[at]];

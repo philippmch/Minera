@@ -2,9 +2,14 @@
 // row per case with measures (events, duration, ...) and case attributes,
 // turned into the cube table the native /api/process-cube reads.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForHeader, suggestCsvColumns } from "./app-logic";
-import { requestLogQuery, type LogColumnRoles, type LogQueryResult, type LogQuerySchema, type QueryCell } from "./log-query";
+import { requestLogQuery, type LogColumnRoles, type LogQuerySchema, type QueryCell } from "./log-query";
 import { casesOfLogSlices } from "./flat-cases";
-import { inSlices, textParts, wholly, type Slices } from "./slices";
+import { eventTimes } from "./attribute-breakdown";
+import { amountValues } from "./case-amounts";
+import { farDateSlices } from "./far-dates";
+import { doerIn, eventsOf, leanLog, stepsIn } from "./lean-cases";
+import { clockWall, logClockSlices } from "./log-clock";
+import { inChunks, inSlices, textParts, wholly, type Slices } from "./slices";
 import { loadedTraces, loadTraces, traceLoad } from "./mine-traces";
 import { type MineraExport, type ProcessCubeTable, type Trace } from "./types";
 
@@ -134,6 +139,12 @@ function addColumn({ table, numeric, dimensions, skipped }: CubeTableBuild, name
   if (distinct >= 1 && distinct <= MAX_CATEGORIES && !(distinct === cells.length && cells.length > MAX_CATEGORIES)) {
     table.categorical_columns![name] = texts;
     dimensions.push(name);
+    // Round PR: "Accepted: true" is a kind of case, and how many of a cell's cases are is its mean.
+    const share = `${name} (share)`;
+    if (distinct === 2 && !(share in table.columns) && texts.every((text) => /^(true|false)$/i.test(text))) {
+      table.columns[share] = texts.map((text) => text.length === 4 ? 1 : 0);
+      numeric.push(share);
+    }
   } else skipped.push(name);
 }
 
@@ -141,35 +152,109 @@ function addColumn({ table, numeric, dimensions, skipped }: CubeTableBuild, name
 const pageCases = (data: MineraExport): Promise<readonly Trace[]> => loadTraces(data).then(() => loadedTraces(traceLoad(data)), () => []);
 
 /**
- * Round PL: a table's own columns that say what kind of case each is ("service", "plan"), read from the page's cases:
- * only columns named case:... were offered before, which a CSV rarely has.
+ * Round PR: the figures of the log's cases read off the page's own, in the order of their ids; null where two of them share one.
+ * The log was loaded into a database for them and asked with a query: 11 s before the first cube of 6.8 million events.
+ * Dates far from all others (9999-12-31 for "not yet") are no times here either.
  */
-function* addKinds(build: CubeTableBuild, traces: readonly Trace[], activities: readonly string[]): Slices<void> {
-  if (traces.length !== build.table.case_ids.length) return;
-  const { ids, columns } = yield* casesOfLogSlices(traces, activities);
-  const places = new Map(ids.map((id, place) => [id, place]));
-  const own = build.table.case_ids.map((id) => places.get(id) ?? -1);
-  if (places.size !== ids.length || own.includes(-1)) return;
-  const taken = new Set([...build.dimensions, ...build.skipped]);
+export function* cubeTableOfCases(traces: readonly Trace[], activities: readonly string[], caseColumns: readonly string[]): Slices<CubeTableBuild | null> {
+  const size = traces.length, order = traces.map((_, index) => index);
+  const ids = traces.map(({ case_id }) => case_id);
+  let sorted = true;
+  for (let at = 1; at < size && sorted; at++) sorted = ids[at - 1] < ids[at];
+  if (!sorted) {
+    yield;
+    order.sort((a, b) => ids[a] < ids[b] ? -1 : ids[a] > ids[b] ? 1 : 0);
+    for (let at = 1; at < size; at++) if (ids[order[at - 1]] === ids[order[at]]) return null;
+  }
+  yield;
+  const within = (yield* farDateSlices(traces))?.within, clock = yield* logClockSlices(traces);
+  const events = new Array<number>(size), steps = new Array<number>(size), people = new Array<number>(size), days = new Array<number | null>(size);
+  const months = new Array<string | null>(size), weekdays = new Array<string | null>(size), hours = new Array<number | null>(size);
+  // The case each step and each person was last seen in, counted from 1.
+  const stepSeen = new Int32Array(activities.length + 1), personSeen: number[] = [], numbers = new Map<string, number>();
+  const lean = leanLog(traces), doer = doerIn(traces);
+  const person = (index: number, event: number): number => {
+    if (lean) { const own = lean.who.numbers?.[lean.reader.starts[index] + event] ?? 0; return own && lean.who.texts[own - 1] ? own : 0; }
+    const name = doer(index, event);
+    if (!name) return 0;
+    let own = numbers.get(name);
+    if (own === undefined) numbers.set(name, own = numbers.size + 1);
+    return own;
+  };
+  let timed = false, named = false;
+  yield* inChunks(size, (from, to) => {
+    for (let place = from; place < to; place++) {
+      const index = order[place], own = stepsIn(traces[index]), times = eventTimes(traces[index]);
+      let first = Infinity, last = -Infinity, kinds = 0, doers = 0;
+      for (let event = 0; event < own.length; event++) {
+        if (own[event] >= 0 && stepSeen[own[event]] !== place + 1) { stepSeen[own[event]] = place + 1; kinds++; }
+        const time = times[event], who = person(index, event);
+        if (!(within && (time < within[0] || time > within[1]))) { if (time < first) first = time; if (time > last) last = time; }
+        if (who && personSeen[who] !== place + 1) { personSeen[who] = place + 1; doers++; }
+      }
+      events[place] = own.length; steps[place] = kinds; people[place] = doers;
+      named ||= doers > 0;
+      if (first > last) { days[place] = months[place] = weekdays[place] = hours[place] = null; continue; }
+      timed = true;
+      days[place] = (last - first) / 86_400_000;
+      const wall = clockWall(clock, first), day = wall.getUTCDay();
+      months[place] = monthText(wall); weekdays[place] = `${day} ${WEEKDAYS[day]}`; hours[place] = wall.getUTCHours();
+    }
+  });
+  const build: CubeTableBuild = { table: { case_ids: order.map((index) => ids[index]), columns: {}, categorical_columns: {} }, numeric: [], dimensions: [], skipped: [] };
+  addColumn(build, CUBE_MEASURES.events, events);
+  addColumn(build, CUBE_MEASURES.activities, steps);
+  if (timed) for (const [name, cells] of [[CUBE_MEASURES.duration, days], [CUBE_MEASURES.month, months], [CUBE_MEASURES.weekday, weekdays], [CUBE_MEASURES.hour, hours]] as const) { yield; addColumn(build, name, cells); }
+  if (named) addColumn(build, CUBE_MEASURES.resources, people);
+  const taken = () => new Set([...build.dimensions, ...build.skipped, "case_id"]);
+  for (const name of caseColumns) {
+    if (taken().has(name)) continue;
+    yield;
+    addColumn(build, name, order.map((index) => traces[index].attributes?.[name] ?? null));
+  }
+  yield;
+  // Round PL: a table's own columns that say what kind of case each is ("service", "plan"): only those named case:... were offered before, which a CSV rarely has.
+  const { columns, amounts } = yield* casesOfLogSlices(traces, activities);
   for (const [id, { label, values, of, tells }] of columns ?? []) {
-    if (!tells || !id.startsWith("event:") || taken.has(label)) continue;
+    if (!tells || !id.startsWith("event:") || taken().has(label)) continue;
     yield;
     // 255 stands for no value: past the end of the values.
-    addColumn(build, label, own.map((place) => values[of[place]] ?? null));
+    addColumn(build, label, order.map((index) => values[of[index]] ?? null));
   }
+  // Round PR: and what each case is worth or weighs, to be averaged or added up; those of a few values are there already.
+  for (const column of amounts?.columns ?? []) {
+    const { label, likely } = column;
+    if (!likely || taken().has(label)) continue;
+    yield;
+    const values = amountValues(column, { how: likely });
+    addColumn(build, label, order.map((index) => Number.isNaN(values[index]) ? null : values[index]));
+  }
+  return build;
 }
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const monthText = (wall: Date): string => `${String(wall.getUTCFullYear()).padStart(4, "0")}-${String(wall.getUTCMonth() + 1).padStart(2, "0")}`;
 
-/** Runs the per-case query on the open log and builds its cube table; `data`: the log as the page has it. */
-export async function cubeTableFromOpenLog(schema: LogQuerySchema, signal?: AbortSignal, data?: MineraExport | null): Promise<CubeTableBuild & { query: LogQueryResult }> {
+/** The open log's cases as a cube table: read off those the page has (`data`), or by a query on the log where it has not all of them. */
+export async function cubeTableFromOpenLog(schema: LogQuerySchema, signal?: AbortSignal, data?: MineraExport | null): Promise<CubeTableBuild> {
+  const cases = data && String(data.source_id) === schema.source_id ? await pageCases(data) : [];
+  signal?.throwIfAborted();
+  if (data && cases.length > 0 && cases.length === schema.case_count && eventsOf(cases) === schema.event_count) {
+    const build = await inSlices(cubeTableOfCases(cases, data.activities.map(({ name }) => name), caseColumnsOf(schema)), signal);
+    if (build) return build;
+  }
   const roles = cubeLogRoles(schema.columns, schema.roles);
   if (!roles) throw new Error("Could not tell which column of the open log holds the case IDs.");
   const sql = cubeLogSql(schema.columns, roles, schema.event_index_column);
   const limit = Math.min(1000000, Math.max(1, (schema.case_count ?? schema.event_count) + 1));
   const query = await requestLogQuery(schema, "sqlite", sql, limit, signal, true);
   if (query.output_truncated) throw new Error("The log has too many cases for a process cube (more than 1,000,000).");
-  const build = await inSlices(cubeTableSlices(query.columns, query.rows, "case_id"), signal);
-  if (data) await inSlices(addKinds(build, await pageCases(data), data.activities.map(({ name }) => name)), signal);
-  return { ...build, query };
+  return inSlices(cubeTableSlices(query.columns, query.rows, "case_id"), signal);
+}
+
+/** The columns of the log named case:..., without that. */
+function caseColumnsOf({ columns, roles }: LogQuerySchema): string[] {
+  const own = cubeLogRoles(columns, roles)?.caseColumn;
+  return columns.filter((name) => name !== own && name.startsWith("case:")).map((name) => name.slice(5));
 }
 
 /** The table as a file, a column at a time. */
