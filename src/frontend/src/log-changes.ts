@@ -129,8 +129,8 @@ function* statusColumnsSlices(columns: readonly LogPart[], table: LogCases["tabl
 }
 
 /** The parts of the log a change may be in; those of its columns; and which of them are ranges of an amount. */
-function* changeParts(traces: readonly Trace[], { table }: LogCases, breakdowns: readonly AttributeBreakdown[], { of, periods }: CasePeriods, amount: ChosenAmount | null) {
-  const parts = yield* withSameWorkSlices(yield* logPartSlices(yield* partGroupingSlices(traces, table, breakdowns), traces.length), table, of, periods.length);
+function* changeParts(traces: readonly Trace[], { table, running }: LogCases, breakdowns: readonly AttributeBreakdown[], { of, periods }: CasePeriods, amount: ChosenAmount | null) {
+  const parts = yield* withSameWorkSlices(yield* logPartSlices(yield* partGroupingSlices(traces, table, breakdowns), traces.length), table, of, periods.length, running);
   // Round LM-C106: every column that is an amount by its name, the one picked first; `ofAmount`: the parts that are ranges of one.
   const amounts = amount ? [...(amount.difference ? [] : [amount]), ...furtherAmounts(table.amounts, amount)] : [], ofAmount = ({ by }: { by: string }) => amounts.some(({ id }) => id.includes(by)) || Boolean(amount?.id.includes(by));
   // Of what a case does its columns are asked: a step or a person stands for what is done there itself.

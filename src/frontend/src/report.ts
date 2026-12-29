@@ -17,6 +17,7 @@ import { computeLayout } from "./layout";
 import { phaseFigures, phaseGraph, type Phase, type PhaseStays } from "./phases";
 import { lateSentences, type LateWhy } from "./target-late";
 import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
+import { OWNER_KEY } from "./owner-key";
 import { endsInShort, onlyTheseEndSo, slightInShort, strongInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
 import { shareOfCases, shareText } from "./share-words";
 import { amountLines, comparisonSentences, durationFigures, eachTime, eachTimeWhy, timesEach, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
@@ -34,6 +35,8 @@ import { newStepCases, newStepsBesides, newStepSentence, type NewStep } from "./
 import { heldUpBeside, heldUpCases, heldUpSentence, withoutHeldOutcomes, type HeldUp } from "./held-up";
 import { overdueCases, overdueSentence, type Overdue } from "./overdue";
 import { setDaysSentence, type SetDays } from "./set-days";
+import { farAheadCases, farAheadSentence, type FarAhead } from "./far-ahead";
+import { goesWithCases, goesWithSentence, timeGoesSentence, type OneWay } from "./one-way";
 import { onPlanCases, onPlanSentence, toldPlans, type OnPlan } from "./on-plan";
 import { behindStandstill, standstillCases, standstillSentence, type Standstill } from "./standstills";
 import { queueCasesWords, queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
@@ -221,6 +224,9 @@ export interface ReportFindings {
   /** Round LM-C274: the cases of one kind that are still at a step the others go on from, and the steps all cases take on a few set days. */
   heldUp?: readonly HeldUp[];
   setDays?: readonly SetDays[];
+  /** Round LM-C275: where the time of a log goes whose cases are all one thing that lasts, and what goes with how far ahead cases began. */
+  oneWay?: OneWay | null;
+  farAhead?: readonly FarAhead[];
   ownDate?: { target: CaseTarget; kept: TargetCount; lateness: number; set: readonly TargetSetting[] } | null;
   /** Round LM-C94: what the cases are worth (`reading`: how a case's own is read where it changes), and all of the log's when they are a part of it. */
   amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null; /** Round LM-C96: what went out beside what came in, and what is left. */ other?: ReturnType<typeof otherSide>; /** Round LM-C97: what was planned beside what it came to. */ plan?: AgainstPlan | null; /** Round LM-C202: "1.6% of the Quantity". */ share?: string | null; /** Round LM-C98: the case furthest from its plan. */ furthest?: { id: string; planned: number; actual: number } };
@@ -313,6 +319,8 @@ const MANY_CASES = 500, ONE_OF_MANY = [0.003, 0.1] as const, ONE_WAITS = 2;
 const ROOM_LOST = 0.01;
 /** Round PF: how many times as long as the others such cases wait for it to be told where there is room, and how many times as often something comes of them. */
 const SLIGHT_LONGER = 2, HALF_AS_MANY = 1.5;
+/** Round LM-C275: how far apart shares are at least that say more of cases that take less time than the time does. */
+const SOONER_GAP = 0.15;
 /** Round LM-C182: a sale's leasehold flats waited 70 days for their contracts and the others 41, 4% of the log's time: with two lines "In short" kept silent about it. */
 const ROOM_WAIT = 0.03;
 /** Round LM-C219: and of the time beside a wait that takes most of it: one engine takes 3.3 minutes to respond, the others 1.5, of calls that are mostly the time on the scene. */
@@ -613,7 +621,8 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
           : `; ${count(covering)} of the ${count(data.variants.length)} different paths cover 80%.${onceWords(data)}`,
     ] : [{ b: "No two cases take the same path" }, ` (${count(data.variants.length)} different ones).`]);
   } else if (top) {
-    tell({ view: "dfg", kind: "path", part: "Variants" }, [{ b: "Every case takes the same path" }, "."]);
+    // Round LM-C275: that a stop ends with the machine running again is no news; until it is known what else there is to say, it is left out too.
+    tell({ view: "dfg", kind: top.activities.length <= 2 && f.oneWay !== null ? "minor" : "path", part: "Variants" }, [{ b: "Every case takes the same path" }, "."]);
     if (f.cameOut) tell({ view: "log", kind: "end" }, cameOutSentence(f.cameOut));
   }
   // Round LM-C135: a step done twice in one case of a hundred is news for the report alone. Round LM-C139: so is one that all cases take two or three times.
@@ -635,9 +644,14 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C274: school places are offered on 3 March, whenever a family applied.
   const setDays = (f.setDays ?? []).filter(({ step }) => onDays?.step !== step), forDays = !stand && !inSteps && setDays.some(({ step }) => activityNames[step] === wait?.to);
   for (const item of setDays) tell({ view: "timing", ...(forDays || stand ? { kind: "wait" } as const : {}), part: SET_DAYS_PART }, setDaysSentence(item, activityNames, duration));
+  // Round LM-C275: that all the time of a machine's stops goes from “Stopped” to “Running again” is what a stop is.
+  if (f.oneWay && !stand) tell({ view: "log", kind: "wait" }, timeGoesSentence(f.oneWay, activityNames, duration));
+  for (const item of f.oneWay?.with ?? []) { tell({ view: "log", kind: "plain" }, goesWithSentence(item)); of(casesAt(item.ids, goesWithCases(item), total)); }
+  for (const item of f.farAhead ?? []) { tell({ view: "log", kind: item.late ? "held" : "plain" }, farAheadSentence(item, activityNames)); of(casesAt(item.ids, farAheadCases(item, activityNames), total)); }
+  // Round LM-C275: that a donor's gifts come a month apart left no room for whose cancel twice as often.
   // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
   // Round LM-C157: nor what is said again with its reason: that “Paid with payroll” comes on the 25th only.
-  if (wait && !stand && !inSteps && !forDays && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: "wait", part: "Where cases wait longest" }, [
+  if (wait && !stand && !inSteps && !forDays && !f.oneWay && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: wait.from === wait.to ? "here" : "wait", part: "Where cases wait longest" }, [
     ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.`,
   ]);
   // Round LM-C93: a step that mostly rests is no work.
@@ -665,6 +679,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   const team = slow && !then ? f.handsGroups?.find(({ step }) => step === holding[0].step) : undefined;
   // Round LM-C263: nor that the check waits for a site manager, right after that since September their cases spend ten days more up to it.
   const newlyHolds = holding[0]?.people.length === 1 && newly.some((line) => line.includes(`“${activityNames[holding[0].step]}”`) && line.toLowerCase().includes(`“${holding[0].people[0].name.toLowerCase()}”`));
+  const handsAt = items.length;
   if (!then && slow && !newlyHolds) tell({ view: "resources", ...farBehind }, team ? [...slow, handsGroupWords(team, holding[0].people.length)] : slow);
   // Round LM-C146: a surgeon whose operations take twice as long holds up no case of a week, but the theatre: held against the time all work.
   const worked = ofWork.reduce((sum, { total }) => sum + total, 0);
@@ -732,8 +747,12 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C214: what makes agencies' designs take longer is that they go round five times, not a wait from the first comments to the approval.
   const goesRound = value && toldNumbers(f).find((item) => item.rounds !== undefined && item.label === value.label && (item.figure > item.othersFigure) === (value.median > value.othersMedian));
   const stepAt = (index: number | null) => index === null ? null : { index, name: activityNames[index] };
-  if (value) { tell(amongFirst && !newlyLonger(value.label) ? { view: "log", kind: opens ? "longer" : "here" } : null, [
-    "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${goesRound ? ` They ${roundsDeed(goesRound)}.` : value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${goesRound ? "" : lostAt ? ` Most of that is the wait ${waitFor(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}`,
+  // Round LM-C275: that donors recruited in the street "take less time" is that 44% of them cancel, 23% of the others: that stood in the report alone.
+  const cancelled = value && value.median < value.othersMedian && !newlyLonger(value.label) ? telling.find((item) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return item.label === value.label && gap(item) >= SOONER_GAP && held / cases >= HALF_AS_MANY * othersHeld / others; }) : undefined;
+  // Round LM-C275: that the certificates wait 14 days for "Metrolab", 3.9 for the others, stood right before that the cases of that provider take longer, most of it that wait. Of whoever has the cases in hand it stays: there it is the person that counts.
+  if (!then && slow && !newlyHolds && !team && value && value.key !== OWNER_KEY && lostAt && amongFirst && !newlyLonger(value.label) && holding.length === 1 && holding[0].people.length === 1 && sameName(holding[0].people[0].name, value.value) && (lostAt.direction === "before" ? lostAt.step : lostAt.neighbour) === holding[0].step) items.splice(handsAt, 1);
+  if (value) { tell(amongFirst && !newlyLonger(value.label) ? { view: "log", kind: cancelled ? "slight" : opens ? "longer" : "here" } : null, [
+    "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${goesRound ? ` They ${roundsDeed(goesRound)}.` : value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${goesRound || f.oneWay ? "" : lostAt ? ` Most of that is the wait ${waitFor(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}`,
   ]); of(casesWithValue(value, total, stepAt(value.step))); }
   // Round LM-C255: whose days make them wait is said right with them, and not once more below.
   const daysTold: WeekFinding[] = [], daysOf = (item: WaitStandOut) => f.daysGroups?.find(({ label, step: at }) => label === item.label && at === (item.direction === "before" ? item.step : item.neighbour));
@@ -799,7 +818,7 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   // Round LM-C274: nor that 31% of the calls with Menu “Other” and Topic “Billing” are answered more than once, where 41% of them are transferred, to be answered again.
   const saidOfPair = ({ causes, comes }: CombinedCause) => causes.length === 2 && comes !== undefined && Boolean(comes.again) && combined.some((other) => other.comes && !other.comes.again && other.comes.held * comes.cases >= comes.held * other.comes.cases && other.causes.length === 2 && JSON.stringify(other.causes) === JSON.stringify(causes));
   const tellPairs = (pairs: readonly CombinedCause[]) => { for (const item of pairs) { tell({ view: "log", kind: !item.comes || endPairs.includes(item) ? "plain" : pairKind(item) }, causeSentence(item, activityNames, duration)); of(casesAt(item.ids, causeCasesWords(item, activityNames), total, item.causes.length === 2 ? (traces) => causeParts(item, traces) : undefined)); } }, pairs = combined.filter((pair) => !leftSooner(pair) && !saidAsOutcome(pair) && !saidOfPair(pair));
-  const placed = (item: OutcomeStandOut) => onlyTheirs(item) ? gap(item) >= FAR_APART && !nightly ? "longer" : "here" : gap(item) >= FAR_APART ? "plain" : timesAsOften(item) ? "longer" : "here";
+  const placed = (item: OutcomeStandOut) => item === cancelled ? "longer" : onlyTheirs(item) ? gap(item) >= FAR_APART && !nightly ? "longer" : "here" : gap(item) >= FAR_APART ? "plain" : timesAsOften(item) ? "longer" : "here";
   // Round PF: 14% of a mailing's readers click on a link in one program, 6% in the others, which is no ten points: told where there is room.
   const slightly = telling.find((item) => { if (outcomesTold.some(({ key, step, twin }) => key === item.key || step === item.step || twin === item.step || item.twin === step)) return false; const { held, cases, othersHeld, others } = outcomeCounts(item); return held / cases >= HALF_AS_MANY * othersHeld / others && !known(item); });
   if (slightly) tellOutcome(slightly, "slight");
@@ -1125,6 +1144,8 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (f.overdue?.length) differences.push({ kind: "text", text: ["Cases whose day has passed without what was due:"] }, { kind: "list", items: f.overdue.map(overdueSentence) });
   if (heldUpOf(f).length) differences.push({ kind: "text", text: ["Cases that are still at a step others of their time have gone on from:"] }, { kind: "list", items: heldUpOf(f).map((item) => heldUpSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (f.setDays?.length) differences.push({ kind: "text", text: ["Steps that all cases take on a few set days:"] }, { kind: "list", items: f.setDays.map((item) => setDaysSentence(item, data.activities.map((activity) => activity.name), duration)) });
+  if (f.farAhead?.length) differences.push({ kind: "text", text: ["How far ahead cases began of a day they name:"] }, { kind: "list", items: f.farAhead.map((item) => farAheadSentence(item, data.activities.map((activity) => activity.name))) });
+  if (f.oneWay?.with.length) differences.push({ kind: "text", text: [`What ${f.oneWay.goes.label} it is more often:`] }, { kind: "list", items: f.oneWay.with.map(goesWithSentence) });
   if (f.growing?.length) differences.push({ kind: "text", text: ["Ever more cases wait for some steps:"] }, { kind: "list", items: f.growing.map((item) => growingSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
   if (f.queues?.length) differences.push({ kind: "text", text: ["Some steps keep cases waiting because many wait for them at once:"] }, { kind: "list", items: f.queues.map((item) => [...queueSentence(item, data.activities.map((activity) => activity.name), duration), ` ${queueMostWords(item, f.clock)}`]) });
   if (f.weekTimes?.length) differences.push({ kind: "text", text: ["At some times of the day, the week or the month it goes otherwise:"] }, { kind: "list", items: weekLines(f.weekTimes, data.activities.map((activity) => activity.name), duration) });

@@ -208,7 +208,7 @@ export function* timeGapSlices(table: LogCases["table"], members: Int32Array, si
 /** The same, of every part of a log: its columns' values, the steps cases go through and the people who work on them. */
 export function* partChangesOfLogSlices(traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<PartChange[]> {
   const when = yield* casePeriodSlices(cases.table, clock, measure, cases.later);
-  return when ? yield* partChangeSlices(cases, yield* withSameWorkSlices(yield* logPartSlices(yield* partGroupingSlices(traces, cases.table, breakdowns), traces.length), cases.table, when.of, when.periods.length), when) : [];
+  return when ? yield* partChangeSlices(cases, yield* withSameWorkSlices(yield* logPartSlices(yield* partGroupingSlices(traces, cases.table, breakdowns), traces.length), cases.table, when.of, when.periods.length, cases.running), when) : [];
 }
 
 export const partChangeSentence = (change: PartChange, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] => inFull(partChangeTold(change, duration, names));

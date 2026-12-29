@@ -83,6 +83,8 @@ export const AN_HOUR = 3600;
 const farOver = ([before, since]: readonly [number, number]) => Math.abs(since - before) >= AN_HOUR && Math.max(before, since) >= TIMES_OVER * Math.min(before, since);
 /** Places in the process looked at: those the cases spend most time at. */
 const PLACES = 60;
+/** Round LM-C275: how many times as many cases must have a wait for the same step for it to be told instead of the one that changed most clearly. */
+const FAR_MORE = 1.5;
 /** Times next to the one told that are named with it. */
 const ALSO = 2;
 /**
@@ -90,6 +92,8 @@ const ALSO = 2;
  * longer may be read off a period with up to half its cases running, one that became shorter only where nearly all are over.
  */
 const HALF = 0.5, NEARLY_ALL = 0.02;
+/** Round LM-C275: where the last of these periods holds the quick ones only, it hides the change: 28 days in October, 50 since July, 21 before. Those with up to a third are asked next. */
+const THIRD = 1 / 3;
 
 /** The middle ones are worth telling: a tenth apart, and a minute for times. */
 export const tells = (value: CaseValue, [before, since]: readonly [number, number]) => Math.abs(since - before) >= Math.max(value.kind === "time" ? Math.min(60, 0.2 * Math.abs(before)) : 0, 0.1 * Math.abs(before)) && since !== before;
@@ -194,7 +198,7 @@ interface Tally { all: Float64Array; open: Float64Array; cases: Float64Array; su
 const sum = (values: ArrayLike<number>, places: readonly number[]) => { let total = 0; for (const at of places) total += values[at]; return total; };
 const less = (whole: Tally, own: Tally): Tally => { const without = (key: keyof Tally) => whole[key].map((value, at) => value - own[key][at]); return { all: without("all"), open: without("open"), cases: without("cases"), sums: without("sums"), squares: without("squares") }; };
 
-interface Candidate { one: number; part: LogPart | null; before: number[]; since: number[]; gap: number; weight: number; usable: number[]; settled: ReadonlySet<number>; rest: Tally | null; /** Only looked at as its part is known to differ: the standard errors of its change. */ asked?: number; }
+interface Candidate { one: number; part: LogPart | null; before: number[]; since: number[]; gap: number; weight: number; usable: number[]; settled: ReadonlySet<number>; rest: Tally | null; /** The cases it is found in. */ times: number; /** Only looked at as its part is known to differ: the standard errors of its change. */ asked?: number; }
 
 /** `among`: how many such lists of numbers are looked at in all; `follows`: whether a time that changed in a period, of a part of the cases or all, only follows from a step that moved; `least`: what a middle one must differ by. */
 function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogPart[], { periods, of, recent }: CasePeriods, most: number, among = 1, follows?: (value: CaseTime, at: number, part: boolean) => boolean, least = 0, /** Round OX: whether a change is the cases' and not the end of the file's. */ holds?: (item: Pick<Candidate, "one" | "part" | "before" | "since">, gap: number) => Slices<boolean>): Slices<ValueChange[]> {
@@ -239,7 +243,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
     for (let one = 0; one < values.length; one++) {
       const settled = (from: Tally, at: number, bar: number) => from.open[one * count + at] < bar * Math.max(1, from.all[at]) && !(own.grow && bar < HALF && recent?.[at]);
       const within = (bar: number) => periods.map((_, at) => at).filter((at) => settled(mine, at, bar) && (!rest || settled(rest, at, bar)));
-      const usual = within(UNFINISHED), loose = within(HALF), strict = within(NEARLY_ALL), over = new Set(usual);
+      const usual = within(UNFINISHED), loose = within(HALF), third = within(THIRD), strict = within(NEARLY_ALL), over = new Set(usual);
       const known = rest !== null && differs(mine, rest, one, usual);
       if (known) differing++;
       const split = (usable: readonly number[], errors: number) => {
@@ -252,7 +256,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       };
       const partedBy = (errors: number) => {
         const longer = (usable: readonly number[]) => { const found = split(usable, errors); return found && found.point.mean[1] > found.point.mean[0] ? found : null; }, shorter = split(strict, errors);
-        return longer(loose) ?? (usual.length < loose.length ? longer(usual) : null) ?? (shorter && shorter.point.mean[1] < shorter.point.mean[0] ? shorter : null);
+        return longer(loose) ?? (usual.length < third.length && third.length < loose.length ? longer(third) : null) ?? (usual.length < loose.length ? longer(usual) : null) ?? (shorter && shorter.point.mean[1] < shorter.point.mean[0] ? shorter : null);
       };
       const sure = partedBy(errors), parted = sure ?? (known ? partedBy(ERRORS_SINCE) : null);
       if (!parted) continue;
@@ -269,7 +273,7 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
       if (part?.sameWork?.(since[0]) === false) continue;
       if (values[one].kind === "time" && follows?.(values[one] as CaseTime, since[0], Boolean(part))) continue;
       const middle = middles(one, part?.cases ?? null, null, [before, since]);
-      if (tells(values[one], middle) && enoughFor(point.cases, middle) && (Math.abs(middle[1] - middle[0]) >= least || values[one].kind === "time" && farOver(middle))) all.push({ one, part, before, since, gap, weight, usable, settled: over, rest, ...(sure ? {} : { asked: Math.abs(gap) / Math.sqrt(variance || 1e-12) }) });
+      if (tells(values[one], middle) && enoughFor(point.cases, middle) && (Math.abs(middle[1] - middle[0]) >= least || values[one].kind === "time" && farOver(middle))) all.push({ one, part, before, since, gap, weight, usable, settled: over, rest, times: point.cases[0] + point.cases[1], ...(sure ? {} : { asked: Math.abs(gap) / Math.sqrt(variance || 1e-12) }) });
     }
     yield;
   }
@@ -281,12 +285,17 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
     const first = clearest(candidates)!;
     // A part that changed by itself moves the whole log a little: it is the part that is told; and where they all did, all of them.
     const same = candidates.filter((item) => item.one === first.one && Math.sign(item.gap) === Math.sign(first.gap));
-    const best = clearest(same.filter((item) => item.rest && Math.sign(item.gap) * gapOf(item.rest, item) < 0.25 * Math.abs(item.gap))) ?? same.find((item) => !item.part) ?? first;
+    let best = clearest(same.filter((item) => item.rest && Math.sign(item.gap) * gapOf(item.rest, item) < 0.25 * Math.abs(item.gap))) ?? same.find((item) => !item.part) ?? first;
     if (holds) { const middle = middles(best.one, best.part?.cases ?? null, null, [best.before, best.since]); if (!(yield* holds(best, middle[1] - middle[0]))) { candidates = candidates.filter((item) => item !== best); continue; } }
     const next = (a: CaseValue, b: CaseValue) => a.kind === "time" && b.kind === "time" && [b.from, b.to].some((step) => step !== null && (step === a.from || step === a.to));
     // A wait that is parted by a step in between now and then is several times: they are one finding. So is the wait for one step after either of two others, whose day is found less exactly on half the cases each.
     const sameWait = (a: CaseValue, b: CaseValue) => a.kind === "time" && b.kind === "time" && a.to === b.to;
-    const beside = candidates.filter((item) => item !== best && item.part === best.part && item.one !== best.one && Math.sign(item.gap) === Math.sign(best.gap) && Math.abs(item.since[0] - best.since[0]) <= (sameWait(values[best.one], values[item.one]) ? 2 : 1) && next(values[best.one], values[item.one])).sort((a, b) => b.weight - a.weight);
+    const besides = (own: Candidate) => candidates.filter((item) => item !== own && item.part === own.part && item.one !== own.one && Math.sign(item.gap) === Math.sign(own.gap) && Math.abs(item.since[0] - own.since[0]) <= (sameWait(values[own.one], values[item.one]) ? 2 : 1) && next(values[own.one], values[item.one])).sort((a, b) => b.weight - a.weight);
+    let beside = besides(best);
+    // Round LM-C275: a permit's technical opinion takes Lemoine 50 days since July: of the one in five that the monuments office sees first it was
+    // told, as the months there part a little more clearly. The wait most of the cases have is the one that is named.
+    const usual = beside.filter((item) => sameWait(values[best.one], values[item.one]) && Math.abs(item.gap) >= 0.5 * Math.abs(best.gap)).reduce((most, item) => item.times > most.times ? item : most, best);
+    if (usual !== best && usual.times >= FAR_MORE * best.times && (!holds || (yield* holds(usual, ((middle) => middle[1] - middle[0])(middles(usual.one, usual.part?.cases ?? null, null, [usual.before, usual.since])))))) { best = usual; beside = besides(best); }
     chosen.push({ item: best, also: beside.slice(0, ALSO).map((item) => values[item.one] as CaseTime) });
     const told = new Map([best, ...beside].map(({ one }) => { const cases = new Uint8Array(size); if (best.part) for (const index of best.part.cases) cases[index] = 1; else cases.fill(1); return [one, cases]; }));
     const left: Candidate[] = [];

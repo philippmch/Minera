@@ -29,7 +29,7 @@ const log = (entries: readonly Entry[]) => {
 const add = (traces: readonly Trace[]) => wholly(bookedSlices(wholly(casesOfLogSlices(traces, NAMES)), UTC_CLOCK, calendarSeconds))!;
 
 /** What "In short" shows of a log. */
-function said(traces: readonly Trace[]): { shown: string[] } {
+function said(traces: readonly Trace[]): { shown: string[]; pictures: string[] } {
   const counts = NAMES.map(() => [0, 0, 0]), edges = new Map<string, { source: number; target: number; count: number }>();
   for (const { events } of traces) events.forEach(({ activity }, at) => {
     const step = activity as unknown as number;
@@ -40,7 +40,7 @@ function said(traces: readonly Trace[]): { shown: string[] } {
   const data = { dataset: "log", activities: NAMES.map((name, at) => ({ name, count: counts[at][0], start_count: counts[at][1], end_count: counts[at][2] })), edges: [...edges.values()], trace_count: traces.length, event_count: traces.reduce((all, { events }) => all + events.length, 0),
     variants: traces.map(({ events }) => ({ count: 1, activities: events.map(({ activity }) => activity) })), resources: { resources: [] } } as unknown as MineraExport;
   const found = wholly(reportFindingSlices({ data, traces, working: { on: false, text: "" }, map: null, mapNote: null } as never)), short = inShort(found);
-  return { shown: short.shown.map(({ text }) => plainText(text as never)) };
+  return { pictures: found.workPictures.map(({ title }) => title), shown: short.shown.map(({ text }) => plainText(text as never)) };
 }
 
 /** A year of an agency: each person has two entries a working day on one of five projects. `away`: who has no entries in which weeks; `billed`: how likely an entry can be billed. */
@@ -121,6 +121,8 @@ describe("round LM-C271: entries that follow no order", () => {
     const traces = log(agency());
     expect(noProcess(traces)).toBe(true);
     expect(said(traces).shown.filter((text) => /path|wait|still running|takes the most work/.test(text))).toEqual([]);
+    // Round LM-C275: nor how many of its projects are "in progress".
+    expect(said(traces).pictures).toEqual(["Events per week"]);
   });
   it("are one where the work goes from step to step", () => {
     const draw = dice(9), traces = log(Array.from({ length: 200 }, (_, id) => NAMES.map((_name, step): Entry => ({ project: `T-${id}`, day: id + step, who: PEOPLE[Math.floor(4 * draw())], step, more: { Hours: String(1 + step) } }))).flat());

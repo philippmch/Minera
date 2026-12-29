@@ -78,7 +78,7 @@ const BY = "\u0000who did it";
 const SAMPLED = 2000;
 
 /** A plan for when a step is done, not for when it begins. */
-const END_NAMED = /end|finish|complet|due|deadline|until|\bby\b|fertig|ende|fällig|frist|échéance|fin\b|vencim/iu;
+const END_NAMED = /end|finish|complet|due|deadline|until|\bby\b|fertig|ende|fällig|frist|échéance|limite|tope|butoir|délai|plazo|fin\b|vencim/iu;
 
 const middle = (numbers: number[]) => { const sorted = ascending(numbers); return sorted[Math.ceil(0.5 * sorted.length) - 1]; };
 

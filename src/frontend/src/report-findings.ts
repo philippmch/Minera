@@ -19,6 +19,8 @@ import { askAhead, helped, nextFinding, type FindingJob } from "./finding-help";
 import { onlyLate, onPlanSlices, onPlanTable } from "./on-plan";
 import { heldUpSlices, withoutHeldUp } from "./held-up";
 import { overdueSlices, ownDateSlices } from "./overdue";
+import { farAheadSlices } from "./far-ahead";
+import { oneWaySlices } from "./one-way";
 import { setDaySlices, withoutSetDays } from "./set-days";
 import { comparisonTables } from "./compare";
 import { sinceTables } from "./since-export";
@@ -198,9 +200,11 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const far = yield* farDateSlices(traces), main = yield* mainSpanSlices(traces), work = yield* workOverTimeSlices(traces, undefined, clock, main ?? far?.within);
   const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
   const booked = hoursColumn(traces) ? yield* bookedSlices(table, clock, measure) : null;
+  // Round LM-C275: a time sheet's projects are not "in progress" from their first entry to their last, nor is an amount of the week they began.
+  const inProgress = !booked?.noProcess;
   const workNote: ReportText[] | null = work && work.buckets.length > 1 ? [
-    `Busiest ${work.period}: `, { b: workLabel(work, work.buckets[work.busiest].start) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events. Most cases in progress in ${work.period === "10 minutes" ? "" : "one "}${work.period}: `,
-    { b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${workLabel(work, work.buckets[work.mostOpen].start)}).`,
+    `Busiest ${work.period}: `, { b: workLabel(work, work.buckets[work.busiest].start) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events.${inProgress ? ` Most cases in progress in ${work.period === "10 minutes" ? "" : "one "}${work.period}: ` : ""}`,
+    ...(inProgress ? [{ b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${workLabel(work, work.buckets[work.mostOpen].start)}).`] : []),
     ...(main ? [" Nearly all events lie in the time shown; the log has a few before or after it."] : []),
   ] : null;
   const first: ReportFindings = {
@@ -210,8 +214,8 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(table.amounts!, amount), plan, share: amountPerQuantity(table.amounts, amount), ...(plan?.far.cases.length ? { furthest: { id: table.ids[plan.far.cases[0]], ...caseAgainstPlan(table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
     workPictures: work && work.buckets.length > 1 ? [
       { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
-      { title: "Cases in progress", picture: workPicture(work, "open", `Cases in progress per ${work.period}`) },
-      ...(worth ? [{ title: `${amount!.label} of the cases started per ${work.period}`, picture: workPicture(work, "events", `${amount!.label} of the cases started per ${work.period}`, { values: worth.started, words: amountShort }) },
+      ...(inProgress ? [{ title: "Cases in progress", picture: workPicture(work, "open", `Cases in progress per ${work.period}`) }] : []),
+      ...(worth && inProgress ? [{ title: `${amount!.label} of the cases started per ${work.period}`, picture: workPicture(work, "events", `${amount!.label} of the cases started per ${work.period}`, { values: worth.started, words: amountShort }) },
         { title: `${amount!.label} of the cases in progress`, picture: workPicture(work, "open", `${amount!.label} of the cases in progress per ${work.period}`, { values: worth.open, words: amountShort }) }] : []),
     ] : [],
   };
@@ -330,6 +334,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   // Round LM-C274: where cases just leave off on the way nothing holds them up.
   const heldUp = endings.stopped?.along || mostStop(endings.stopped) ? [] : yield* heldUpSlices(inWhole, measure);
   const setDays = noProcess(traces) ? [] : yield* setDaySlices(cases.table, clock, measure);
+  const oneWay = noProcess(traces) ? null : yield* oneWaySlices(cases, measure), farAhead = yield* farAheadSlices(inWhole, onPlan);
   const { named, outsiders, nobodyIs } = whoIs(request);
   const systemWork = named.length || outsiders.length || nobodyIs ? yield* systemWorkSlices(cases, named, nobodyIs, clock, measure, outsiders) : null;
   const alone = yield* aloneChangeSlices(systemWork, cases, clock, measure);
@@ -350,7 +355,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const ownApprovals = own && !(request.rules ?? []).some(({ kind, a, b }) => kind === "people" && [a, b].sort().join("\u0000") === [own.rule.a, own.rule.b].sort().join("\u0000")) ? { result: own, often: brokenMostOften(own, traces, cases.table) } : null;
   const found = {
     rules, ownApprovals, ownDate, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
-      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, standing, comesNext,
+      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, standing, comesNext,
   };
   return { found, changes: function* () { return withoutHeldUp(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, heldUp); } };
 }
