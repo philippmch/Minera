@@ -97,6 +97,74 @@ bool order_by_own_timestamps(const EventLog& log, FrameDfgStartOrder& result) {
   return true;
 }
 
+// Round PX: the pandas frame's order by a start column of dates. pandas ranks
+// the starts over the whole frame and sorts by rank, timestamp and row; where
+// every start is a date and all name a zone or none does, the instants order a
+// case's events as their ranks do, so each case is read and ordered by itself,
+// on several threads, and no frame is ranked (`rank` stays empty: only a column
+// of no dates is asked for its ranks). false, with nothing written, otherwise.
+bool order_by_dated_starts(const EventLog& log, const DataFrameColumns& frame, const DataFrameColumn& column,
+                           FrameDfgStartOrder& result) {
+  std::atomic<bool> aware{false}, naive{false}, other{false};
+  detail::in_parallel_parts(log.traces.size(), kCasesPerPart, [&](std::size_t begin, std::size_t end) {
+    bool some_aware = false, some_naive = false;
+    for (std::size_t t = begin; t < end && !other; ++t) {
+      const auto& events = log.traces[t].events;
+      auto& start = result.start[t];
+      start.resize(events.size());
+      for (std::size_t e = 0; e < events.size(); ++e) {
+        const auto cell = sort_cell(frame, column, dataframe_event_cell(frame, column, events[e]));
+        if (detail::frame_key_missing(cell)) continue;
+        if (cell.kind != python::Scalar::Kind::kDate) {
+          other = true;
+          break;
+        }
+        start[e] = cell.date;
+        (cell.date.timezone_aware ? some_aware : some_naive) = true;
+      }
+    }
+    if (some_aware) aware = true;
+    if (some_naive) naive = true;
+  });
+  if (other || (aware && naive)) {
+    for (auto& start : result.start) start.clear();
+    return false;
+  }
+  // Round LM-C258: a row without a start begins when it ends.
+  const bool own_ends = frame.blank_starts_at_end && aware != naive;
+  detail::in_parallel_parts(log.traces.size(), kCasesPerPart, [&](std::size_t begin, std::size_t end) {
+    constexpr auto kLast = std::numeric_limits<std::int64_t>::max();
+    std::vector<std::pair<std::int64_t, std::uint32_t>> ends;
+    for (std::size_t t = begin; t < end; ++t) {
+      const auto& events = log.traces[t].events;
+      auto& start = result.start[t];
+      ends.clear();
+      for (std::size_t e = 0; e < events.size(); ++e) {
+        auto own = parse_timestamp_exact(events[e].timestamp);
+        ends.emplace_back(own ? own->seconds : kLast, own ? own->nanoseconds : 0U);
+        if (own_ends && !start[e] && own) {
+          own->timezone_aware = aware;
+          start[e] = std::move(own);
+        }
+      }
+      auto& order = result.order[t];
+      order.resize(events.size());
+      std::iota(order.begin(), order.end(), std::size_t{0});
+      const auto before = [&](std::size_t lhs, std::size_t rhs) {
+        if (start[lhs].has_value() != start[rhs].has_value()) return start[lhs].has_value();
+        if (start[lhs]) {
+          if (start[lhs]->seconds != start[rhs]->seconds) return start[lhs]->seconds < start[rhs]->seconds;
+          if (start[lhs]->nanoseconds != start[rhs]->nanoseconds)
+            return start[lhs]->nanoseconds < start[rhs]->nanoseconds;
+        }
+        return std::tie(ends[lhs], events[lhs].input_order, lhs) < std::tie(ends[rhs], events[rhs].input_order, rhs);
+      };
+      if (!std::is_sorted(order.begin(), order.end(), before)) std::sort(order.begin(), order.end(), before);
+    }
+  });
+  return true;
+}
+
 }  // namespace
 
 std::optional<FrameDfgStartOrder> frame_dfg_start_order(const EventLog& log) {
@@ -143,6 +211,7 @@ std::optional<FrameDfgStartOrder> frame_dfg_start_order(const EventLog& log, boo
     result.business_hours_error = "AttributeError: Can only use .dt accessor with datetimelike values";
   }
   if (own_timestamps && !polars && order_by_own_timestamps(log, result)) return result;
+  if (dates && !own_timestamps && !polars && order_by_dated_starts(log, frame, *column, result)) return result;
   const auto set_own_time = [](python::Scalar& scalar, const Event& event) {
     const auto instant = parse_timestamp_exact(event.timestamp);
     if (!instant) return;

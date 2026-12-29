@@ -17502,6 +17502,45 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round PX, the hundred-forty-eighth usability round: logs whose steps have a start and an end open in two thirds of the time, and clerks are no longer held against experts
+(big logs/speed/memory line, on LM-C289). C++ and frontend.
+
+A made log of insurance claims (250,000 cases, 1,920,231 steps with "Started" and "Finished", 11 columns, 223 MB) was walked through in Chrome, compared with a second one of 230,000 cases, and opened as XES with a start and a complete event for each step (100,000 cases, 1,536,656 events, 378 MB). All views of the table answer within 0.1 to 3 s and "In short" tells every cause that was planted. Comparing takes 16 s with no stop above 0.2 s. Two things stood out: a finding that was not true of the person it named, and XES logs with starts and ends, which took 15 to 17 s to show their cases.
+
+| 16 GB, 4 cores | before | now |
+|---|---|---|
+| The XES log in Chrome, until its cases are shown | 17 s | 10 to 11 s |
+| what the page does before it sends the log | 7.4 to 8.2 s | 3.4 to 4.5 s |
+| its longest stop of the page meanwhile | 0.6 s | 0.2 s |
+| its request (768,328 steps once read) | 6.3 s | 4.0 s |
+| of that "Performance and resources" | 3.8 s | 1.4 s |
+| The table's request (1,920,231 steps) | 8.4 s | 6.6 s |
+| of that "Performance and resources" | 4.5 s | 2.5 s |
+
+What changed:
+- **Who does what next is held against those with the same job** (`hands-next.ts`). "After “Check coverage” S. Rossi does “Request documents” in 86% of the cases, the others who decide there in 12%" was said of one of 160 clerks who all do so; the others were experts who take on nearly every claim. Whoever mostly does what somebody never does there has another job (`peers`), and is not among "the others".
+- **XES logs with starts and ends are read by the helper threads** (`livedStepsJob` in step-lifecycle.ts over `xesParts` in xes-text.ts): parts of whole traces of about 4 MB, each read and written once. The log was read twice on the page's own thread before. If later cases need a column the first 2 MB did not show, the log is gone over once more.
+- **A start column of dates no longer goes through one sort of the whole frame** (`order_by_dated_starts` in frame_dfg.cpp): each case is ordered by itself, on several threads. Only a column of no dates, or of times with and without a zone, keeps the frame's sort and its ranks.
+- **The eventually-follows pairs of such a log are counted case by case** (tools/start_pairs.hpp); a list of all pairs of all cases was built, sorted through text keys. The case, time and start columns of a large XES frame are read side by side.
+
+Checked: the server before and the one now gave the same answers on 1,394 random XES and CSV logs with a start column (gaps, nanoseconds, equal times, mixed zones, repeated case ids, starts that are no dates, the options that read the column; `starts.py`), of 60 to 36,000 events, refusals included (832 were answered, the others refused in the same words), and on both big logs with their models. The XES log the page writes is the same to the byte, and 3,000 random logs of starts, ends, pauses and broken-off steps are written as before. The fixture replay is 2,673 unchanged. The 271 of 971 backend tests the change can reach pass, the others were not built. vitest 15,975 of 15,975 and tsc on LM-C288; after the rebase onto LM-C289 (frontend only) the 1,904 tests near both changes again. The new test compares both new ways with one sort and one pair list written out; it runs clean under the address, undefined-behaviour and thread sanitizers, and the changed files compile with clang.
+
+Lessons:
+- After an edit during a running build, ninja can take the object as new although it was compiled from the old text (its time is later than the edit's). The first measurement showed no gain for that reason; `nm` on the server showed the function was missing. Touch the file, or edit only when no build runs.
+- Profile by time slice and thread (`perftime.py`), not over the whole request: the slow pass was one thread among busy ones and made up only 5% of all samples.
+- Test logs need a start and an end for each step. Most logs of the rounds before had one time.
+
+Ideas for PY, biggest first:
+- Object-centric values that change, over time: how many parcels are in which status, the stock of a depot, in a chart; filters and "Prepare" do not know them.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- The other ways an XES log is rewritten before it is sent (step words, steps that only name a status, `rewrittenXes`) still run on the page's own thread; `xesParts` and a job like `livedStepsJob` would do for them.
+- Opening object-centric XML takes 4.4 s for 179 MB. "Compare" reads the other file as well, 4 to 7 s.
+- An object-centric SQLite export is larger than the file it came from (174 of 105 MB).
+- Splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB (the app asks for the summary, 1 s).
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round PW, the hundred-forty-seventh usability round: object-centric logs show the values that change over time, and large SQLite ones open in about two thirds of the time
 (big logs/speed/memory line, on LM-C288). C++ and frontend.
 

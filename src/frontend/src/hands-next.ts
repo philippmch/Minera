@@ -33,6 +33,10 @@
 // place at a clinic for months, and as running cases were not counted, while each that is turned down was. A running case
 // counts now for whatever has come or cannot come any more from the step it is at.
 //
+// Round PX: of 160 clerks who ask for documents or turn a claim down each does the one in four of five; the experts who take on nearly
+// every claim now and then do so too. "S. Rossi does “Request documents” in 86% of the cases, the others who decide there in 12%"
+// was said of one like all clerks. Whoever mostly does what somebody never does has another job, and is not held against them.
+//
 // Round LM-C262: where cases go round in a step (the stops of a delivery round), what comes next counts each time (every-time.ts).
 import { kindColumns, NO_VALUE } from "./case-columns";
 import { RUNNING } from "./case-target";
@@ -67,6 +71,8 @@ const COMES_BACK = 0.5;
 const LATER_TOLD = 2;
 /** Round LM-C179: findings of who takes which way on at most; the times someone must have done the one and the other to be one who decides; and how many of those who took another way may come to the step later all the same. */
 const OWN_TOLD = 2, DECIDES = 3, STILL_COMES = 0.5;
+/** Round PX: how much of what someone does after a step must be one step for it to be their job there. */
+const JOB = 0.5;
 /** Round LM-C180: how much of what someone does must be beginning cases, and of these named after them in a column, for them to be the channel it came by. */
 const ONLY = 0.95;
 /** Round LM-C249: of the cases that go on from a step in between, how many go on to the next one for it to stand between the two. */
@@ -240,11 +246,16 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     // Round LM-C265: they take the case from somebody else. Four checkers of a shoe shop's returns each put aside what is damaged or second rate, and the
     // hall puts the rest back: "After “Check” Krüger does “Damaged” in 45% of the cases" was said of one who does so in 9%, as nearly all others go to the hall.
     const asked = [...deciders].filter(([, those]) => those.length > 1 && those.reduce((sum, { doer }) => sum + handed.get(doer), 0) >= 0.5 * those.reduce((sum, { of: count }) => sum + count, 0)), errors = errorsAmong(Math.max(1, asked.reduce((sum, [, { length }]) => sum + length, 0))), likely: (Found & { others: { times: number; of: number } })[] = [];
+    // Round PX: what each of them mostly does after the step; `peers`: of those who decide, whoever has the same job there as this one.
+    const job = new Map<number, number>();
+    for (const [key, times] of did) if (times >= JOB * own.get(key % size)!) job.set(key % size, Math.floor(key / size));
+    const does = (doer: number, then: number | undefined) => then === undefined || did.get(then * size + doer) >= DECIDES;
+    const peers = <T extends { doer: number }>(all: readonly T[], doer: number) => all.filter((other) => other.doer === doer || does(doer, job.get(other.doer)) && does(other.doer, job.get(doer)));
     for (const [way, all] of asked) {
       const step = Math.floor(way / width), then = way % width, total = all.reduce((sum, { of: count }) => sum + count, 0), went = all.reduce((sum, { times }) => sum + times, 0);
       if (beside(step, then)) continue;
       for (const { doer, times, of: count } of all) {
-        const others = { times: went - times, of: total - count };
+        const same = peers(all, doer), others = same.length === all.length ? { times: went - times, of: total - count } : same.reduce((sum, one) => one.doer === doer ? sum : { times: sum.times + one.times, of: sum.of + one.of }, { times: 0, of: 0 });
         if (count >= FEWEST && others.of >= FEWEST && wide(times / count, others.times / others.of) && sharesApart(times, count, others.times, others.of, errors)) likely.push({ doer, then, times, of: count, others });
       }
     }
@@ -252,14 +263,14 @@ export function* handsNextSlices({ names, offsets, steps, ids, people, columns }
     // after HH-3 (20% of the times)" is what happens to it on its second try too, and hid how often it does.
     const twice = (item: HandsNext, { doer, then }: Found) => item.step === then && item.then === then && !item.less && item.people.length === 1 && item.people[0].name === people!.names[Math.floor(doer / width)];
     const told = new Set(before.flatMap((item) => item.people.map(({ name }) => name))), known = new Set(before.map(({ then }) => then)), out: HandsNext[] = [], again = new Set<HandsNext>();
-    const rare = ({ doer, then }: Found) => { const all = deciders.get(doer % width * width + then)!; return all.reduce((sum, { times }) => sum + times, 0) <= 0.5 * all.reduce((sum, { of: count }) => sum + count, 0); };
+    const rare = ({ doer, then }: Found) => { const all = peers(deciders.get(doer % width * width + then)!, doer); return all.reduce((sum, { times }) => sum + times, 0) <= 0.5 * all.reduce((sum, { of: count }) => sum + count, 0); };
     const usual = likely.filter(rare).sort((a, b) => (b.times / b.of - b.others.times / b.others.of) - (a.times / a.of - a.others.times / a.others.of) || b.of - a.of);
     for (const item of usual) {
       if (out.length === OWN_TOLD) break;
       const step = item.doer % width, name = people!.names[Math.floor(item.doer / width)];
       const same = before.find((other) => twice(other, item)), others = before.filter((other) => other !== same);
       if (same ? item.doer % width === item.then || out.some((other) => other.then === item.then) || others.some((other) => other.then === item.then || other.people.some((one) => one.name === name)) : told.has(name) || known.has(item.then)) continue;
-      const among = new Set(deciders.get(step * width + item.then)!.map(({ doer }) => doer)), every = new Float64Array(width), ways = new Float64Array(width * width);
+      const among = new Set(peers(deciders.get(step * width + item.then)!, item.doer).map(({ doer }) => doer)), every = new Float64Array(width), ways = new Float64Array(width * width);
       const theirs: Walk = (visit) => taken((index, at, who, thens) => { if (among.has(who * width + at)) visit(index, at, who, thens); });
       every[step] = item.of + item.others.of; ways[step * width + item.then] = item.times + item.others.times;
       if (!(yield* onSameCases([item], theirs, (at) => every[at], ways)).length || comesAnyway(step, item.then)) continue;

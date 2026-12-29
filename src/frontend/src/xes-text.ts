@@ -37,6 +37,39 @@ export async function rewrittenXes(file: File, rewrite: (trace: string) => strin
   return new File([...parts, rest], file.name.replace(/\.gz$/i, ""), { type: "application/xml", lastModified: file.lastModified });
 }
 
+/** About how large a part of an XES log is that a helper takes at a time, and how much is read at once to find where a trace ends. */
+const PART = 4 << 20, LOOK = 1 << 16;
+const TRACE_END = [...new TextEncoder().encode("</trace>")];
+
+/** Round PX: where the first trace that ends at `from` or later does, or the file's size. */
+async function traceEndFrom(file: Blob, from: number): Promise<number> {
+  for (let at = from; at < file.size; at += LOOK - TRACE_END.length + 1) {
+    const bytes = new Uint8Array(await file.slice(at, at + LOOK).arrayBuffer());
+    for (let place = bytes.indexOf(TRACE_END[0]); place >= 0 && place + TRACE_END.length <= bytes.length; place = bytes.indexOf(TRACE_END[0], place + 1))
+      if (TRACE_END.every((byte, index) => bytes[place + index] === byte)) return at + place + TRACE_END.length;
+  }
+  return file.size;
+}
+
+/**
+ * Round PX: an unpacked log in parts of whole traces, for the helpers of table-work.ts: what stands before the first trace is
+ * in the first part, what stands after the last one in the last. The page never holds their text.
+ */
+export async function* xesParts(file: Blob, size = PART): AsyncGenerator<Blob> {
+  for (let from = 0; from < file.size;) {
+    const to = await traceEndFrom(file, Math.min(file.size, from + size));
+    yield file.slice(from, to);
+    from = to;
+  }
+}
+
+/** The log as it is written once unpacked, under its own name. */
+export async function unpackedXes(file: File): Promise<File> {
+  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return file;
+  return new File([await new Response(file.stream().pipeThrough(new DecompressionStream("gzip"))).blob()], file.name.replace(/\.gz$/i, ""), { type: "application/xml", lastModified: file.lastModified });
+}
+
 /** What else a trace without a name may be called by. */
 const OTHER_NAME = /<\w+\s[^>]*?key\s*=\s*(["'])(?:identity:id|id|case[ _:-]?id|name)\1[^>]*>/i;
 const TRACE_NAME = element("concept:name"), TRACE = /<trace\b[^>]*>[\s\S]*?(?:<event\b|<\/trace>)/g;

@@ -44,7 +44,8 @@ struct FrameDfgStartOrder {
   // Per trace and event index, the event's start (nullopt: NaT, or no date).
   std::vector<std::vector<std::optional<ParsedExactTimestamp>>> start;
   // Per trace and event index, the start cell's rank in pandas' sort of the
-  // whole column (the gaps last). Empty with `starts_at_timestamp`.
+  // whole column (the gaps last). Empty with `starts_at_timestamp` and for a
+  // pandas column of dates that all name a zone or none (round PX).
   std::vector<std::vector<std::size_t>> rank;
   // The error the performance DFG raises subtracting a start column that
   // holds no dates; empty for a date column. With business hours it fails

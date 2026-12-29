@@ -11,9 +11,12 @@ import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 import { keepStepsTogether, stepMark } from "./csv-step-marks";
 import { textPieces } from "./log-sample";
 import { parseInstant } from "./log-clock";
-import { inChunks, inSlices, nextTurn } from "./slices";
+import { markUtf8 } from "./opened-log-file";
+import { inChunks, inSlices } from "./slices";
 import { dayFirstColumn, HOLD_COLUMN, parseStartTime } from "./step-durations";
-import { element, EVENT, rewrittenXes, valueOf, withElements } from "./xes-text";
+import { tableJob } from "./table-jobs";
+import { eachPartBy } from "./table-work";
+import { element, EVENT, unpackedXes, valueOf, withElements, xesParts } from "./xes-text";
 
 /** What an event says of its step. The last three end it without its being done. */
 export type StepMoment = "wait" | "start" | "suspend" | "resume" | "complete" | "aborted" | "withdrawn" | "skipped";
@@ -178,8 +181,9 @@ const NAME = element("concept:name"), TRANSITION = element("lifecycle:transition
 /** The transition's whole element, also one written with a closing tag. */
 const TRANSITION_ELEMENT = new RegExp(`${TRANSITION.source}(?:\\s*</string>)?`);
 const TRANSITIONS = /<\w+\s[^<>]*?["']lifecycle:transition["'][^<>]*>/g;
-/** Text of an XES log looked at to tell what its transitions say. */
-const SAMPLE = 2 << 20, PIECE = 1 << 20;
+const TRANSITION_KEY = "lifecycle:transition";
+/** Text of an XES log looked at to tell what its transitions say; and ways of writing a name or transition kept at once. */
+const SAMPLE = 2 << 20, MOST_KNOWN = 5_000;
 
 /**
  * An XES log with one event for each step, for logs of starts and ends and of whole lives; null where its transitions
@@ -188,37 +192,54 @@ const SAMPLE = 2 << 20, PIECE = 1 << 20;
 export async function xesWithLivedSteps(file: File, apart: File, asked = false): Promise<File | null> {
   if (!isXesName(file.name)) return null;
   const reads = (words: ReadonlySet<StepMoment | null>) => !words.has(null) && words.has("start") && words.has("complete");
-  const reader = await textPieces(file), words = new Set<string>();
-  let rest = "", traces = false, judged = asked;
+  const reader = await textPieces(file);
+  let head = "", traces = false;
   for (;;) {
     const { done, value } = await reader.read();
-    rest += value ?? "";
+    head += value ?? "";
     // What stands before the traces (globals, megabytes of metadata in BPIC 2012) has transitions of its own.
-    if (!traces) { const first = rest.search(/<trace\b/); traces = first >= 0; if (!done || traces) rest = rest.slice(traces ? first : -16); }
-    if (!judged) {
-      if (!done && (!traces || rest.length < SAMPLE)) continue;
-      // Read to its end only where its first cases tell of steps begun: most logs hold ends alone.
-      const events = rest.split(/<trace\b/).slice(1).flatMap((trace, index) => (trace.match(EVENT) ?? []).map((event) => ({ id: String(index), step: valueOf(event, NAME), value: valueOf(event, TRANSITION) })));
-      const said = new Set(events.map((event) => stepMoment(event.value)));
-      if (!reads(said) || !(said.size === 2 ? pairedStarts(events) : tellsWholeLives(events))) { await reader.cancel(); return null; }
-      judged = true;
-    }
-    if (!done && rest.length < PIECE) continue;
-    // Whole elements only.
-    const end = done ? rest.length : rest.lastIndexOf(">") + 1;
-    for (const [tag] of rest.slice(0, end).matchAll(TRANSITIONS)) words.add(valueOf(tag, TRANSITION));
-    rest = rest.slice(end);
+    if (!traces) { const first = head.search(/<trace\b/); traces = first >= 0; if (!done || traces) head = head.slice(traces ? first : -16); }
     if (done) break;
-    await nextTurn();
+    if (traces && head.length >= SAMPLE) { await reader.cancel(); break; }
   }
-  const moments = new Set([...words].map(stepMoment));
-  if (!reads(moments)) return null;
-  const ends = ["aborted", "withdrawn", "skipped"].some((moment) => moments.has(moment as StepMoment)), pauses = moments.has("suspend");
-  const log = await rewrittenXes(file, (trace) => {
-    const events = [...trace.matchAll(EVENT)].map((match) => { const time = valueOf(match[0], TIME); return { from: match.index, text: match[0], step: valueOf(match[0], NAME), moment: stepMoment(valueOf(match[0], TRANSITION)), time, at: parseInstant(time) ?? NaN }; });
+  // Read to its end only where its first cases tell of steps begun: most logs hold ends alone.
+  const events = head.split(/<trace\b/).slice(1).flatMap((trace, index) => (trace.match(EVENT) ?? []).map((event) => ({ id: String(index), step: valueOf(event, NAME), value: valueOf(event, TRANSITION) })));
+  const said = new Set(events.map((event) => stepMoment(event.value)));
+  if (!asked && (!reads(said) || !(said.size === 2 ? pairedStarts(events) : tellsWholeLives(events)))) return null;
+  // Round PX: each part of the log is read and written once by a helper thread, with the columns its first cases ask for. Where later ones ask for others too, once more.
+  const plain = await unpackedXes(file), moments = new Set<StepMoment | null>(said);
+  moments.delete(null);
+  for (;;) {
+    const plan = plannedColumns(moments), parts: Blob[] = [];
+    let known = true;
+    await eachPartBy(plain, xesParts(plain), livedStepsJob, plan, ({ text, words }) => {
+      for (const word of words) moments.add(stepMoment(word));
+      parts.push(text);
+      known = !moments.has(null);
+      return known;
+    });
+    if (!known || !reads(moments)) return null;
+    const { ends, pauses } = plannedColumns(moments);
+    if (ends !== plan.ends || pauses !== plan.pauses) continue;
+    const log = markUtf8(new File(parts, plain.name, { type: "application/xml", lastModified: file.lastModified }));
+    keepStepsTogether(log, { apart, text: livesText(moments as Set<StepMoment>) });
+    return log;
+  }
+}
+
+/** Which columns the steps of a log get besides their start: how they ended, and how long they were on hold. */
+const plannedColumns = (moments: ReadonlySet<StepMoment | null>) => ({ ends: ["aborted", "withdrawn", "skipped"].some((moment) => moments.has(moment as StepMoment)), pauses: moments.has("suspend") });
+
+/** Round PX: whole traces with one event for each step, and what all their transitions say. In the first part the traces begin after the log's own attributes. */
+export const livedStepsJob = tableJob<{ ends: boolean; pauses: boolean }, { text: Blob; words: string[] }>("lived-steps", ({ ends, pauses }) => {
+  // A log has a few names and transitions, each written the same way every time.
+  const saidBy = (key: RegExp) => { const known = new Map<string, string>(); return (event: string) => { const tag = key.exec(event)?.[0]; if (tag === undefined) return ""; let value = known.get(tag); if (value === undefined) { value = valueOf(tag, key); if (known.size < MOST_KNOWN) known.set(tag, value); } return value; }; };
+  const stepOf = saidBy(NAME), transitionOf = saidBy(TRANSITION);
+  const rewrite = (trace: string) => {
+    const events = [...trace.matchAll(EVENT)].map((match) => { const time = valueOf(match[0], TIME); return { from: match.index, text: match[0], step: stepOf(match[0]), moment: stepMoment(transitionOf(match[0])), time, at: parseInstant(time) ?? NaN }; });
     // An event without a transition or a time that can be read is a step of its own.
     const told = (event: { moment: StepMoment | null; at: number }) => event.moment !== null && !Number.isNaN(event.at);
-    const timed = events.filter(told).map((event) => ({ ...event, moment: event.moment! })).sort((a, b) => a.at - b.at || a.from - b.from), kept = new Map(livedSteps(timed).map((step) => [timed[step.row].from, step]));
+    const timed = (events as (typeof events[number] & { moment: StepMoment })[]).filter(told).sort((a, b) => a.at - b.at || a.from - b.from), kept = new Map(livedSteps(timed).map((step) => [timed[step.row].from, step]));
     let out = "", at = 0;
     for (const event of events) {
       out += trace.slice(at, event.from);
@@ -233,9 +254,23 @@ export async function xesWithLivedSteps(file: File, apart: File, asked = false):
       ]);
     }
     return out + trace.slice(at);
-  });
-  keepStepsTogether(log, { apart, text: livesText(moments as Set<StepMoment>) });
-  return log;
+  };
+  return (piece, part) => {
+    const words = new Set<string>(), first = part === 0 ? piece.search(/<trace\b/) : 0;
+    if (first >= 0) for (const tag of transitionTags(piece, first)) words.add(valueOf(tag, TRANSITION));
+    return { text: new Blob([piece.replace(/<trace\b[^>]*>[\s\S]*?<\/trace>/g, rewrite)]), words: [...words] };
+  };
+});
+
+/** The ways transitions are written in `text` from `from` on, each once. */
+function transitionTags(text: string, from: number): Set<string> {
+  const met = new Set<string>(), tags = new Set<string>();
+  for (let at = text.indexOf(TRANSITION_KEY, from); at >= 0; at = text.indexOf(TRANSITION_KEY, at + TRANSITION_KEY.length)) {
+    const end = text.indexOf(">", at);
+    if (end >= 0) met.add(text.slice(text.lastIndexOf("<", at), end + 1));
+  }
+  for (const written of met) for (const [tag] of written.matchAll(TRANSITIONS)) tags.add(tag);
+  return tags;
 }
 
 /** Whether most starts of a log's first events have their end (startsAndEnds asks the same of a table). */

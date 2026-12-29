@@ -123,6 +123,7 @@
 #include "log_cluster_runtime.hpp"
 #include "llm_context_options.hpp"
 #include "minera/log_query.hpp"
+#include "start_pairs.hpp"
 #include "minera/alpha_miner.hpp"
 #include "minera/alpha_result_json.hpp"
 #include "minera/bpmn.hpp"
@@ -5614,12 +5615,19 @@ std::optional<FrameEventuallyFollows> frame_eventually_follows(const minera::Act
         throw std::invalid_argument(object_subtraction);
       }
       switch (start->type) {
-        case minera::DataFrameColumnType::kDate:
-          keep_pairs([](const Row& row) -> std::optional<minera::ParsedExactTimestamp> {
-            if (!row.start) return std::nullopt;
-            return minera::parse_timestamp_exact(row.start->value);
-          });
-          return finish();
+        case minera::DataFrameColumnType::kDate: {
+          // Each case's rows are read and counted by themselves (round PX).
+          const auto instant = [](const std::optional<minera::ParsedExactTimestamp>& read) {
+            return read ? minera::PairInstant{read->seconds, read->nanoseconds, true} : minera::PairInstant{};
+          };
+          result.edges = minera::count_start_pairs(
+              cases.size(), graph.activities().size(), [&](std::size_t at, std::vector<minera::StartPairRow>& rows) {
+                for (const auto& row : cases[at])
+                  rows.push_back({minera::pair_activity(graph, *row.activity), instant(row.timestamp),
+                                  instant(row.start ? minera::parse_timestamp_exact(row.start->value) : std::nullopt)});
+              });
+          return result;
+        }
         case minera::DataFrameColumnType::kString: {
           // The later rows' text converts to dates as a whole, or raises.
           for (const auto& rows : cases)
@@ -5671,6 +5679,15 @@ std::optional<FrameEventuallyFollows> frame_eventually_follows(const minera::Act
     // of BPIC 2017's open).
     if (!keyed && !polars && !has("start_timestamp")) return std::nullopt;
     const std::string time_key = keyed ? key : std::string("time:timestamp");
+    // The case and start columns of a big frame are read beside the times
+    // (round PX); each is taken where it was read, its error with it.
+    const auto beside = [&](const std::string& name, bool big_ints) {
+      return minera::detail::Beside<std::optional<minera::detail::XesTypedColumn>>(
+          !polars && table.rows.size() >= 50'000 && has(name),
+          [&table, name, polars, big_ints] { return minera::detail::xes_typed_column(table, name, polars, big_ints); });
+    };
+    auto cases_job = beside("case:concept:name", false);
+    auto starts_job = beside("start_timestamp", true);
     std::optional<minera::detail::XesTypedColumn> times;
     if (has(time_key)) {
       times = minera::detail::xes_typed_column(table, time_key, polars, true);
@@ -5684,7 +5701,7 @@ std::optional<FrameEventuallyFollows> frame_eventually_follows(const minera::Act
     if (sort_check_after_key) check_xes_frame_dfg_source(source, std::nullopt, std::nullopt);
     if (!keyed && (!times || (polars && (!datetime || gap)))) return std::nullopt;
     if (!has("case:concept:name")) return std::nullopt;
-    const auto cases = minera::detail::xes_typed_column(table, "case:concept:name", polars);
+    const auto cases = cases_job.take();
     if (!cases) return std::nullopt;
     // The table's rows as the log's events (activities by the log's names).
     std::vector<const std::string*> activity(table.rows.size(), nullptr);
@@ -5714,7 +5731,7 @@ std::optional<FrameEventuallyFollows> frame_eventually_follows(const minera::Act
     if (!keyed && !has("start_timestamp")) return std::nullopt;
     std::optional<minera::detail::XesTypedColumn> start_storage;
     if (has("start_timestamp")) {
-      start_storage = minera::detail::xes_typed_column(table, "start_timestamp", false, true);
+      start_storage = starts_job.take();
       if (!start_storage) return std::nullopt;
     }
     const auto& starts = start_storage ? start_storage : times;
@@ -5732,6 +5749,11 @@ std::optional<FrameEventuallyFollows> frame_eventually_follows(const minera::Act
         default: return std::string("object");
       }
     };
+    // Two columns of dates are counted case by case (round PX).
+    if (auto edges = minera::count_xes_start_pairs(*cases, *times, *starts, activity, graph)) {
+      result.edges = std::move(*edges);
+      return result;
+    }
     std::vector<std::pair<std::size_t, std::size_t>> kept;
     const auto verdict = minera::detail::xes_pandas_tp(*cases, *times, *starts, dtype_name(time_key, *times),
                                                        dtype_name(start_storage ? "start_timestamp" : time_key, *starts),
