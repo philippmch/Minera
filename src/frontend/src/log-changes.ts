@@ -41,6 +41,8 @@ import { shareSpellCases, shareSpellSlices, shareSpellTold, type ShareSpell } fr
 import { slowSpellCases, slowSpellSlices, slowSpellTold, withDaysOffSlices, type SlowSpell } from "./slow-spells";
 import type { Trace } from "./types";
 import { amountChangeSlices, timeChangeSlices, valueChangeSentence, valueChangeTold, type CaseTime, type ValueChange } from "./value-changes";
+import { ascending } from "./sorted";
+import { middleOf } from "./timing-overview";
 import { sinceTheyBeganSlices } from "./waits-began";
 import { workCalendarSlices, type WorkCalendar } from "./work-calendar";
 
@@ -155,7 +157,10 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   // Round OX: the cases with "Open" are other ones on the next day: which there are more of is asked, what those with it do is not.
   const status = yield* statusColumnsSlices(all.columns, cases.table), lasting = (part: LogPart) => !status.has(part.by), parts = all.parts.filter(lasting), columns = all.columns.filter(lasting);
   // Round LM-C115: where a step moved, whatever is timed from or to it, or to the one it passed, is timed otherwise since then: only its own new wait is news, once, of all of them.
-  const order = yield* orderChangeSlices(cases, when, columns), follows = ({ from, to }: CaseTime, since: number, part: boolean) => order.some(({ deed, at, moved }) => { const has = (step: number) => from === step || to === step; return deed.kind === "order" && Math.abs(at - since) <= 1 && (has(deed.step) || has(deed.then)) && (part || !has(moved!)); });
+  // Round LM-C279: but where that only follows from a longer wait, the wait is told.
+  const order: ShareChange[] = [], turned: ShareChange[] = [];
+  for (const change of yield* orderChangeSlices(cases, when, columns)) ((yield* laterAnyway(change, cases.table, when)) ? turned : order).push(change);
+  const follows = ({ from, to }: CaseTime, since: number, part: boolean) => order.some(({ deed, at, moved }) => { const has = (step: number) => from === step || to === step; return deed.kind === "order" && Math.abs(at - since) <= 1 && (has(deed.step) || has(deed.then)) && (part || !has(moved!)); });
   const slower: PartChange[] = [], steps: ShareChange[] = [];
   const told = joinedParts((yield* partChangeSlices(cases, parts, timed)).map((change) => ({ change, part: parts.find((part) => part.group === change.group)! })), parts);
   for (const { change, part } of told) {
@@ -167,7 +172,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   steps.push(...limits);
   for (const change of replacedSteps(joinedShares(yield* stepChangeSlices(cases, columns, when, new Set(cutAtStart)), columns))) if (!ofLimit(change, limits)) steps.push(yield* shareTakesSlices(yield* lastDoneSlices(change, cases.table, clock), cases, ended));
   // Round LM-C166: of more that leave off at a step it is told how many get to the end, not that fewer come to the next step as well.
-  const less = joinedShares(yield* endChangeSlices(cases, columns, when, steps), columns), stopped = leavers ? null : withStops(steps, less), ends = stopped ? stopped.ends : yield* withReachSlices(less, leavers!.steps, cases, when);
+  const less = joinedShares(yield* endChangeSlices(cases, columns, when, steps), columns).filter((end) => !turned.some((change) => endsWithOrder(end, change))), stopped = leavers ? null : withStops(steps, less), ends = stopped ? stopped.ends : yield* withReachSlices(less, leavers!.steps, cases, when);
   if (stopped) steps.splice(0, steps.length, ...stopped.steps);
   if (leavers) steps.splice(0, steps.length, ...steps.filter((step) => !ends.some((end) => followsLeaving(step, end, leavers.steps))));
   const kinds: ShareChange[] = [];
@@ -219,6 +224,35 @@ function onlyLater({ deed, moved, cases, held, at }: ShareChange, times: readonl
   return times.some(({ value, group, at: since, median, also }) => value.kind === "time" && !group && Math.abs(since - at) <= 1 && ((median[1] - median[0]) * longer > 0 && [value, ...also].some(({ to }) => to === moved)
     || median[1] > median[0] && value.from === deed.step && value.to === deed.then));
 }
+
+/** Cases without the other step there must be on both sides, and how much of the change their own wait must account for. */
+const WITHOUT = 20, ACCOUNTS = 0.6;
+/**
+ * Round LM-C279: call-outs are invoiced 16 days later since September, and complaints are settled before the invoice in 86% of the cases, in 3%
+ * before: nobody settles them first, the invoice is late. Where the cases that never do the other step wait so much longer (or shorter) for the
+ * one as well, and the earlier cases would have changed places with that wait, the new order only follows from it.
+ */
+function* laterAnyway(change: ShareChange, table: LogCases["table"], when: CasePeriods): Slices<boolean> {
+  const { deed } = change;
+  return deed.kind === "order" && ((yield* waitTurnsThem(change, deed.then, deed.step, 1, table, when)) || (yield* waitTurnsThem(change, deed.step, deed.then, -1, table, when)));
+}
+/** Of one of the two steps: `way` is 1 where it now comes after the other, -1 where before it. */
+function* waitTurnsThem({ group, at, held, cases }: ShareChange, step: number, other: number, way: 1 | -1, { offsets, steps, ends }: LogCases["table"], { of }: CasePeriods): Slices<boolean> {
+  const waits: number[][] = [[], []], apart: number[] = [];
+  yield* inChunks(of.length, (from, to) => { for (let index = from; index < to; index++) {
+    if (of[index] < 0 || group && !group.holds(index)) continue;
+    let own = -1, others = -1;
+    for (let place = offsets[index]; place < offsets[index + 1]; place++) if (own < 0 && steps[place] === step) own = place; else if (others < 0 && steps[place] === other) others = place;
+    if (own < 0) continue;
+    if (others >= 0) { const gap = ends[own] - ends[others]; if (of[index] < at && !Number.isNaN(gap)) apart.push(gap); }
+    else if (own > offsets[index]) { const wait = ends[own] - ends[own - 1]; if (!Number.isNaN(wait)) waits[Number(of[index] >= at)].push(wait); }
+  } });
+  if (Math.min(waits[0].length, waits[1].length) < WITHOUT || !apart.length) return false;
+  const more = middleOf(ascending(waits[1])) - middleOf(ascending(waits[0])), share = (by: number) => apart.reduce((total, gap) => total + Number(way * (gap + by) > 0), 0) / apart.length;
+  return share(more) - share(0) >= ACCOUNTS * (held[1] / cases[1] - held[0] / cases[0]);
+}
+const endsWithOrder = ({ deed: end, group, at, held, cases }: ShareChange, { deed, group: of, at: since }: ShareChange): boolean => end.kind === "ends" && deed.kind === "order" && group?.id === of?.id && Math.abs(at - since) <= 1
+  && end.step === (held[1] / cases[1] > held[0] / cases[0] ? deed.then : deed.step);
 
 /** So much of the cases that take a time must be the same for a change of it to be the same one. */
 const SAME_ONES = 0.9;

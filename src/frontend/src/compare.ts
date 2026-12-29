@@ -576,9 +576,9 @@ export type ComparisonText = string | { b: string };
 export interface Told { head: ComparisonText[]; rest: ComparisonText[]; why: ComparisonText[]; }
 export const inFull = ({ head, rest }: Told): ComparisonText[] => [...head, ...rest];
 export const inBrief = ({ head, why }: Told): ComparisonText[] => [...head, ...why];
-/** " They spend 2 days more between “Send order” and “Goods receipt” and 3 hours more working on “Check”." */
+/** " They spend 2 days more between “Send order” and “Goods receipt” and 3 hours more working on “Check”." Round LM-C279: nothing where a log has only two steps, as all of its time lies between them. */
 export const reasonsText = (reasons: readonly (Pick<TimeShare, "from" | "to"> & { gap: number })[], names: readonly string[], duration: (seconds: number) => string, spend = "spend"): string =>
-  reasons.length ? ` They ${spend} ${reasons.map((reason) => `${gapWords([reason.gap, 0], duration)} ${timeWords(reason, names)}`).join(" and ")}.` : "";
+  reasons.length && !(names.length === 2 && reasons.every(({ from, to }) => from !== to)) ? ` They ${spend} ${reasons.map((reason) => `${gapWords([reason.gap, 0], duration)} ${timeWords(reason, names)}`).join(" and ")}.` : "";
 /** The texts that say something, as runs. */
 export const texts = (...lines: readonly (string | false | 0 | null | undefined)[]): ComparisonText[] => lines.filter((line): line is string => Boolean(line));
 

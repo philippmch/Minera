@@ -24,6 +24,7 @@ import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote
 import { statusDates } from "./csv-status-dates";
 import { DATE_WORD, isStageDate, nameWords, oneDateWord, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
 import { DID_NOT_COME } from "./not-come";
+import { rowsLast } from "./csv-lasting-rows";
 import { rowHash, RowHashes } from "./row-hash";
 import { ownPart, tableJob, type Told } from "./table-jobs";
 import { eachPieceBy, fileJoinedBy, fileRewrittenBy, helped } from "./table-work";
@@ -70,6 +71,8 @@ export interface MilestoneColumns {
   likely?: boolean;
   /** Round LM-C217: no column names a case, so each row is one (see csv-each-row.ts). */
   eachRow?: boolean;
+  /** Round LM-C279: the day each row lasts through, as rows begin and end on one ("Bis" of an absence): it counts as a whole (`lastDay`). */
+  through?: { from: string; to: string };
   /** The date columns, in file order. */
   dates: MilestoneDate[];
   /** Whether dates written with slashes read day first ("18/02/2025"). */
@@ -516,8 +519,34 @@ export function dateStepColumns(names: readonly string[], rows: readonly string[
   const { dates, dayFirst, common, fillers } = sampledColumns(names, rows);
   if (foundAndFixed(dates)) return { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), likely: true, eachRow: true };
   if (common < 2) return null;
-  const steps = dates.filter((date) => date.step && !date.notes).map((date) => date.name), eachRow = rowsWithDates(names, rows, steps, dayFirst) || rowsAreRides(names, rows, steps, dayFirst);
-  return { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), ...(eachRow ? { likely: true, eachRow } : datesAlongRows(names, rows, dates, dayFirst) ? { likely: true } : {}) };
+  const steps = dates.filter((date) => date.step && !date.notes).map((date) => date.name), eachRow = rowsWithDates(names, rows, steps, dayFirst) || rowsAreRides(names, rows, steps, dayFirst) || rowsBetweenDates(names, rows, dates, dayFirst);
+  return { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), ...(eachRow ? { likely: true, eachRow, ...lastDay(names, rows, dates, dayFirst) } : datesAlongRows(names, rows, dates, dayFirst) ? { likely: true } : {}) };
+}
+
+const FIRST_DAY = /^(?:start(?:s|ing)?|begin(?:s|n|ning)?|beginn(?:datum)?|anfang(?:sdatum)?|startdatum|from|von|vom|ab|du|debut|desde|inicio|inizio|dal|van|fra|fran|first)$/, LAST_DAY = /^(?:end(?:s|ing)?|ende|enddatum|until|till|to|thru|through|bis|fin|au|hasta|fim|fine|al|tot|einde?|einddatum|til|slut|last)$/;
+/** Of the rows, those that begin and end on one day, or whose number of days says so, for the last day to count. */
+const ON_ONE_DAY = 0.03, DAYS_SAY = 0.8;
+/**
+ * Round LM-C279: an absence "from 3 March to 7 March" lasts five days and one "from 3 to 3 March" one: read as moments they took four days and
+ * none. Where rows begin and end on the same day, or a column has the number of days with the last one, that day counts as a whole.
+ */
+function lastDay(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[], dayFirst: boolean): { through?: { from: string; to: string } } {
+  const steps = dates.filter((date) => date.step);
+  if (steps.length !== 2 || steps.some((date) => !date.days || date.notes || date.status !== undefined)) return {};
+  const said = (name: string, words: RegExp) => nameWords(name).some((word) => words.test(word)), [from, to] = steps.map(({ name }) => name);
+  if (!said(from, FIRST_DAY) || !said(to, LAST_DAY)) return {};
+  const lasts = rows.map((row) => (fileTime(row[names.indexOf(to)], dayFirst) - fileTime(row[names.indexOf(from)], dayFirst)) / DAY), known = lasts.filter((days) => days >= 0);
+  if (known.length < 5) return {};
+  const counts = names.some((_, at) => { const both = lasts.flatMap((days, row) => { const cell = (rows[row][at] ?? "").trim(); return days >= 0 && /^\d{1,3}$/.test(cell) ? [Number(cell) === days + 1] : []; }); return both.length >= DAYS_SAY * known.length && both.filter(Boolean).length >= DAYS_SAY * both.length; });
+  const oneDay = known.filter((days) => days === 0).length;
+  return counts || oneDay >= 2 && oneDay >= ON_ONE_DAY * known.length ? { through: { from, to } } : {};
+}
+/** Round LM-C279: whether each row lasts from one of its two dates to the other, as an absence or a booking does (csv-lasting-rows.ts). */
+function rowsBetweenDates(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[], dayFirst: boolean): boolean {
+  const steps = dates.filter((date) => date.step);
+  if (steps.length !== 2 || steps.some((date) => date.notes || date.status !== undefined)) return false;
+  const [from, to] = steps.map(({ name }) => names.indexOf(name));
+  return rowsLast(names, rows, { names: [names[from], names[to]], times: rows.map((row) => [fileTime(row[from], dayFirst), fileTime(row[to], dayFirst)] as const) }, dates.map(({ name }) => names.indexOf(name)));
 }
 
 /**
@@ -588,6 +617,9 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
   const days = columns.filter((column) => share(column.values, looksLikeDateOnly) && column.values.filter(Boolean).length >= 0.9 * rows.length);
   const clocks = columns.filter((column) => !days.includes(column) && (!spanName(column.name) || CLOCK_EDGE.test(plain(column.name))) && share(column.values, looksLikeTimeOfDay));
   const facts = clocks.filter((column) => !column.planned);
+  // Round LM-C279: a day and a time each for when a row's absence or booking began and ended ("Beginndatum, Beginnzeit, Enddatum, Endzeit").
+  const spans = rowsBetweenClocks(names, rows, days, facts);
+  if (spans) return spans;
   // Round LM-C216: two are enough where each row has an id of its own and nothing says what happened (the food orders of a delivery
   // service: "ID", "Order_Date", "Time_Orderd", "Time_Order_picked"): the couriers were the cases, and the minutes it took their steps.
   const eachItsOwn = () => /^(?:\w+[ _-])?(?:id|no|nr|key|number)$|[a-z](?:Id|ID)$/i.test(names[0].trim()) && columns[0].values.every(Boolean) && new Set(columns[0].values).size === rows.length && !suggestCsvColumns(names).activityColumn
@@ -631,6 +663,19 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
     caseColumn: caseColumn?.name ?? null, ...(eachRow ? { likely: true, eachRow } : own ? {} : { caseDay: main.name }), ...(again && !lines ? { again: true } : {}), dayFirst: slashDatesDayFirst(days.flatMap((column) => column.values.filter(Boolean))),
     dates, ...calledOff(names, rows, dates),
   };
+}
+
+function rowsBetweenClocks(names: readonly string[], rows: readonly string[][], days: readonly { name: string; index: number; values: readonly string[]; planned: boolean }[], clocks: readonly { name: string; index: number; values: readonly string[] }[]): MilestoneColumns | null {
+  if (days.length !== 2 || clocks.length !== 2 || days.some(({ planned }) => planned)) return null;
+  // Each time beside its day, or both days before both times.
+  const [from, to] = clocks.map((clock, at) => days.find((day) => day.index === clock.index - 1) ?? days[at]);
+  if (from === to) return null;
+  const dayFirst = slashDatesDayFirst(days.flatMap(({ values }) => values.filter(Boolean)));
+  const timeOf = (day: { values: readonly string[] }, clock: { values: readonly string[] }, row: number) => fileTime(day.values[row], dayFirst) + clockSeconds(clock.values[row]) * 1000;
+  const span = { names: [`${from.name} ${clocks[0].name}`, `${to.name} ${clocks[1].name}`] as const, times: rows.map((_, row) => [timeOf(from, clocks[0], row), timeOf(to, clocks[1], row)] as const) };
+  const own = names.some((name, index) => ID_NAME.test(plain(name)) && !KIND_NAME.test(plain(name)) && (() => { const cells = rows.map((row) => (row[index] ?? "").trim()); return cells.every(Boolean) && new Set(cells).size === cells.length; })());
+  if (own || !rowsLast(names, rows, span, [...days, ...clocks].map(({ index }) => index))) return null;
+  return { caseColumn: null, likely: true, eachRow: true, dayFirst, dates: clocks.map((clock, at) => ({ name: clock.name, filled: clock.values.filter(Boolean).length, step: true, day: (at ? to : from).name })) };
 }
 
 /**
@@ -714,7 +759,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const begins = unique.find((id) => id.name === names[0] && !/^(?:row|sys|record|line)?[ _]?(?:id|key|no|nr|uuid|guid)$/i.test(id.name.trim()) && !whoseCase(id.name));
   const caseColumn = (begins ?? unique.find((id) => id.name === named) ?? unique.find((id) => !whoseCase(id.name)) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) ?? codeColumn(names, rows, dates) ?? subjectColumn(names, rows, dates, dayFirst) ?? titleAgain(names, rows, dates, dayFirst) : undefined);
   if (!caseColumn) return null;
-  return { caseColumn, dates, dayFirst, ...filler, ...calledOff(names, rows, dates), ...neverCame(names, rows, dates, dayFirst), ...toCome(names, rows, dates, dayFirst) };
+  return { caseColumn, dates, dayFirst, ...filler, ...lastDay(names, rows, dates, dayFirst), ...calledOff(names, rows, dates), ...neverCame(names, rows, dates, dayFirst), ...toCome(names, rows, dates, dayFirst) };
 }
 
 const STATUS_COLUMN = /(^|[^a-z])(status|state|zustand|statut|estado|stato)$/;
@@ -1076,6 +1121,8 @@ export interface MilestonePlan {
   planned?: OnlyPlanned;
   /** Round LM-C265: or by the day the file was made. */
   still?: StillToCome;
+  /** Round LM-C279: the first and the last day of what each row is, the last one counted to its end. */
+  through?: { from: string; to: string };
 }
 
 /** A column name the table does not have yet, from the candidates. */
@@ -1113,6 +1160,8 @@ const stillOf = ({ still }: MilestoneColumns, steps: readonly string[]): StillTo
   const dates = still?.dates.filter((name) => steps.includes(name)) ?? [];
   return dates.length ? { ...still!, dates } : null;
 };
+/** Round LM-C279: the days both picked as steps, and no other. */
+const throughOf = ({ through }: MilestoneColumns, steps: readonly string[]) => through && steps.length === 2 && steps.includes(through.from) && steps.includes(through.to) ? through : null;
 const dayOfStep = (columns: MilestoneColumns, step: string) => columns.dates.find((date) => date.name === step)?.day ?? null;
 
 /** Round LM-C268: the planned times of day no step was made of, where the picked steps are times of day too. */
@@ -1140,7 +1189,7 @@ export function milestonePlan(names: readonly string[], columns: MilestoneColumn
     ...(columns.dates.some((date) => date.said && ordered.includes(date.name)) ? { said: ordered.filter((step) => columns.dates.some((date) => date.said && date.name === step)) } : {}),
     ...(ordered.some((step) => statusOfStep(columns, step)) ? { status: ordered.map((step) => statusOfStep(columns, step)) } : {}),
     ...(ordered.some((step) => dayOfStep(columns, step)) ? { days: ordered.map((step) => dayOfStep(columns, step)) } : {}),
-    ...(columns.dates.some((date) => date.days && ordered.includes(date.name)) ? { dayOnly: ordered.filter((step) => columns.dates.some((date) => date.days && date.name === step)) } : {}),
+    ...(throughOf(columns, ordered) ? { through: throughOf(columns, ordered)! } : columns.dates.some((date) => date.days && ordered.includes(date.name)) ? { dayOnly: ordered.filter((step) => columns.dates.some((date) => date.days && date.name === step)) } : {}),
     ...(columns.dates.some((date) => date.far && ordered.includes(date.name)) ? { far: ordered.filter((step) => columns.dates.some((date) => date.far && date.name === step)) } : {}),
     ...(plannedClocks(columns, ordered).length ? { plannedClocks: plannedClocks(columns, ordered) } : {}),
     ...(offStep(columns, ordered) ? { calledOff: offStep(columns, ordered)! } : {}),
@@ -1318,7 +1367,8 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
     const day = (values[offDayAt] ?? "").trim();
     return day && !Number.isNaN(clockSeconds(text)) ? joinedDayClock(day, text) : "";
   };
-  const plainLines = plan.ownRows || caseDayAt >= 0 || dayAt || header.length < 2 || header.some((name, at) => header.indexOf(name) !== at) ? null
+  const [throughFrom, throughTo] = [plan.through?.from, plan.through?.to].map((name) => name === undefined ? -1 : header.indexOf(name));
+  const plainLines = plan.through || plan.ownRows || caseDayAt >= 0 || dayAt || header.length < 2 || header.some((name, at) => header.indexOf(name) !== at) ? null
     : plainRows(delimiter, { width: header.length, kept, steps: stepAt, startOf, startOrders, by: byAt, other: otherAt, starts: !!plan.startName, texts: !!plan.textName, place, dayOnly, dayFirst: plan.dayFirst,
       names: named.map((name) => cell(name, delimiter)), statusOf, statusAt, dateIn });
   for (let index = 1; index < records.length; index += 1) {
@@ -1362,6 +1412,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
       }
       if (count > 1) values[caseAt] = id = `${id} (${count})`;
     }
+    for (const [at, time] of [[throughFrom, "00:00:00"], [throughTo, "23:59:59"]] as const) if (at >= 0) { const date = dateIn(values[at], at); values[at] = date && `${dayPart(date)} ${time}`; }
     let late = NaN, nextDay = 0;
     for (const [at, dayOf] of clocksAt) {
       // The planned end of what is to begin at 23:00 is on the next day.
@@ -1599,13 +1650,14 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   const fillerText = columns.fillers ? " A date that stands for none yet (such as 1900-01-01 or 9999-12-31) makes no step." : "";
   const days = [...new Set(steps.flatMap((step) => dateOf(step)?.day ?? []))];
   const dayText = days.length ? ` The times of day are read on the day in ${quoted(days)}, past midnight on the next one.` : "";
+  const through = throughOf(columns, steps), throughText = through ? ` The day in “${through.to}” counts as a whole: what begins and ends on one day lasts a day.` : "";
   const dayOnly = steps.filter((step) => dateOf(step)?.days), placed = dayOnly.length > 0 && dayOnly.length < steps.length ? ` ${quoted(dayOnly)} ${dayOnly.length === 1 ? "holds a day" : "hold days"} without a time: on a day with other steps ${dayOnly.length === 1 ? "it stands" : "they stand"} beside them.` : "";
   const off = offStep(columns, steps), offText = !off ? "" : off.values ? ` A row with none of them whose ${off.flag} is ${off.values.map((value) => `“${value}”`).join(" or ")} is a step of that name, at “${off.at}”.` : ` A row with none of them whose “${off.flag}” says so is the step “${off.name}”, at “${off.at}”.`;
   const never = neverOf(columns, steps), neverText = never ? ` ${quoted(never.dates)} after “${never.off}” ${never.dates.length === 1 ? "never came, and is" : "never came, and are"} no step.` : "";
   const planned = plannedOf(columns, steps), aheadText = planned?.ahead.map((item) => ` ${quoted(item.dates)} of rows with ${planned.status} “${item.value}” ${item.dates.length === 1 ? "is still to come, and is" : "are still to come, and are"} no step.`).join("") ?? "";
   const missedText = planned?.missed.length ? ` Rows with ${planned.status} ${planned.missed.map((value) => `“${value}”`).join(" or ")} have the step ${planned.missed.length === 1 ? `“${planned.missed[0]}”` : "of that name"} at the time they were expected, instead of ${quoted(planned.dates)}.` : "";
   const still = stillOf(columns, steps), stillText = still ? ` ${quoted(still.dates)} after ${still.recorded.length ? "the last of the other dates in the file" : "today"} ${still.dates.length === 1 ? "is still to come, and is" : "are still to come, and are"} no step.` : "";
-  const notesText = pairText + fillerText + dayText + placed + offText + neverText + aheadText + stillText + missedText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
+  const notesText = pairText + fillerText + dayText + throughText + placed + offText + neverText + aheadText + stillText + missedText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
     + (saying.length ? ` Each line of ${quoted(saying)} is a step of its own, on the day it starts with and called by what it says.` : "")
     + (worked.length ? ` Each entry of ${quoted(worked)} is a step of its own, from its start for the time logged.` : "");
   const byText = notesText + (own.length ? ` Each step's resource from its own column: ${own.join(", ")}${others && resource ? `; the other${others === 1 ? "" : "s"} by “${resource}”` : ""}.` : "");

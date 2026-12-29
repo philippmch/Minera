@@ -40,6 +40,8 @@ const GAP = 0.15, TIMES = 2;
 /** The part of the cases with a date that must hold it before the log ends, and that begin with the same step for it to be named. */
 const ENOUGH = 0.5, SAME_FIRST = 0.9;
 const MOST_TOLD = 2;
+/** Cases read to see what a date is counted from, the numbers of days that make up nearly all of them where it is, and the part of them that is; and the part with a step on the day itself for it to be a day agreed on. */
+const READ = 2000, TERMS = 4, BY_TERMS = 0.8, ON_THE_DAY = 0.5;
 /** Of how much further apart they are, the part that must be left within each kind of cases; findings of a date held against that. */
 const STAYS = 0.5, LOOKED_AT = 3;
 
@@ -66,6 +68,7 @@ export function* farAheadSlices({ table, running, later, end }: LogCases, plans:
       ahead[index] = days; begins[steps[first]]++; known++;
     } });
     if (known < ENOUGH * dated || known < 2 * fewestOf(size)) continue;
+    if (yield* countedFromLater(table, at, ahead)) continue;
     const fewest = fewestOf(known), counts = DAYS.map((days) => { let cases = 0; for (const own of ahead) if (own >= days) cases++; return cases; });
     const asked = DAYS.flatMap((days, place) => counts[place] >= fewest && known - counts[place] >= fewest ? [{ days, place }] : []);
     if (!asked.length) continue;
@@ -111,6 +114,33 @@ export function* farAheadSlices({ table, running, later, end }: LogCases, plans:
   }
   const errors = errorsAmong(looked);
   return found.sort((a, b) => b.weight - a.weight).filter(({ held, cases, othersHeld, others }) => beyondLuck(held, cases, othersHeld, others, errors)).slice(0, MOST_TOLD).map(({ weight: _, ...item }) => item);
+}
+
+/**
+ * Round LM-C279: whether a date was set by a later step: an invoice is due 30 days after it was sent, a loan is due back 60, 90 or 120 days after it
+ * arrived. How far such a date lies from the case's first step says only how long it took to get there, and what goes with it: "68% of the cases
+ * whose “Due back” is 180 days or more after “Requested” go through “Indemnity granted”", for which they had waited.
+ */
+function* countedFromLater({ offsets, steps, ends, names, ids }: LogCases["table"], at: Float64Array, ahead: Int32Array): Slices<boolean> {
+  const stride = Math.max(1, Math.floor(ids.length / READ)), days = names.map(() => new Map<number, number>()), seen = new Int32Array(names.length).fill(-1), first = new Map<number, number>();
+  let cases = 0;
+  yield* inChunks(Math.ceil(ids.length / stride), (from, to) => { for (let place = from; place < to; place++) {
+    const index = place * stride;
+    if (ahead[index] < 0) continue;
+    cases++;
+    let begun = false;
+    for (let event = offsets[index]; event < offsets[index + 1]; event++) {
+      if (Number.isNaN(ends[event]) || seen[steps[event]] === index) continue;
+      seen[steps[event]] = index;
+      const far = Math.round((at[index] - ends[event]) / DAY), own = begun ? days[steps[event]] : first;
+      own.set(far, (own.get(far) ?? 0) + 1);
+      begun = true;
+    }
+  } });
+  const byTerms = (own: ReadonlyMap<number, number>) => [...own.values()].sort((a, b) => b - a).slice(0, TERMS).reduce((sum, count) => sum + count, 0) >= BY_TERMS * cases;
+  // An arrival is no such date: the guests come on that day, and a reminder sent three days before goes by it.
+  if (days.some((own) => (own.get(0) ?? 0) + (own.get(-1) ?? 0) >= ON_THE_DAY * cases)) return false;
+  return cases > 0 && !byTerms(first) && days.some(byTerms);
 }
 
 /** Whether both sides are still apart, by half as much at least, among cases with the same value of a column. */

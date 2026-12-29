@@ -1957,12 +1957,18 @@ export function startDateRows(traces: readonly Trace[], entry: Pick<AttributeBre
 }
 
 /** Round LM-C23: words that name a deadline rather than what it is for ("Planned delivery date" names delivery). */
-const DEADLINE_WORDS = new Set(["date", "dates", "due", "planned", "plan", "target", "promised", "requested", "expected", "agreed", "confirmed", "latest", "deadline", "sla", "by", "the", "of", "for", "to", "time", "day", "until", "end", "start", "case"]);
+const DEADLINE_WORDS = new Set(["date", "dates", "due", "planned", "plan", "target", "promised", "requested", "expected", "agreed", "confirmed", "latest", "deadline", "sla", "by", "the", "of", "for", "to", "time", "day", "until", "end", "start", "case",
+  // Round LM-C279: and in German, French, Spanish, Italian and Dutch.
+  "frist", "fallig", "falligkeit", "falligkeitsdatum", "falligkeitstag", "termin", "bis", "zum", "datum", "soll", "geplant", "geplanter", "geplantes", "plantermin", "solltermin", "spatestens", "zieldatum", "stichtag", "echeance", "delai", "limite", "butoir", "prevue", "prevu", "fecha", "limite", "vencimiento", "plazo", "data", "scadenza", "entro", "deadlinedatum", "streefdatum", "vervaldatum", "uiterste", "uiterlijk"]);
 /** Words that name the same step ("delivery" is when the order ships or is dispatched). */
-const SAME_STEP: readonly string[][] = [["deliver", "ship", "dispatch", "send", "sent"], ["pay", "paid", "settle"], ["respon", "repl", "answer"], ["approv", "accept", "sign"], ["close", "complet", "finish", "resolv"], ["invoic", "bill"]];
+const SAME_STEP: readonly string[][] = [["deliver", "ship", "dispatch", "send", "sent", "liefer", "geliefert", "ausgeliefert", "versand", "versend", "zugestellt"], ["pay", "paid", "settle", "zahl", "bezahl", "gezahlt", "beglichen"], ["respon", "repl", "answer", "antwort", "beantwort"], ["approv", "accept", "sign", "genehmig", "freigeb", "freigabe", "freigegeb"], ["close", "complet", "finish", "resolv"], ["invoic", "bill"],
+  // Round LM-C279: a loan "due back" is met when it is returned, not when its papers are closed a week later.
+  ["return", "ruckgab", "zuruckgegeb", "rendu", "restitu", "devol", "devuel", "terug"]];
+/** The word alone: "Due back", not "Background check" or "Backup". */
+const BACK = /^(?:back|zuruck|retour|vuelta|indietro)$/, RETURNED = SAME_STEP.length - 1;
 
-/** "Goods receipt", "Record Goods Receipt", "Receive goods", "Material received": the ordered things arrive. */
-const GOODS_COME_IN = /\b(goods|materials?|items?|parts?|delivery|shipment)\s+(receipts?|received|receiving|arrived?)\b|\breceived?\s+(the\s+)?(goods|materials?|items?|parts?|delivery|shipment)\b/i;
+/** "Goods receipt", "Record Goods Receipt", "Receive goods", "Material received", "Wareneingang": the ordered things arrive. */
+const GOODS_COME_IN = /wareneingang|\bware (?:erhalten|eingetroffen|eingegangen)|\b(goods|materials?|items?|parts?|delivery|shipment)\s+(receipts?|received|receiving|arrived?)\b|\breceived?\s+(the\s+)?(goods|materials?|items?|parts?|delivery|shipment)\b/i;
 
 /**
  * Round LM-C278: a day by which something is to be ready ("Promised for", "Klart senast"), and the steps that say it is ("Ready on", "Åtgärdad"):
@@ -1971,11 +1977,25 @@ const GOODS_COME_IN = /\b(goods|materials?|items?|parts?|delivery|shipment)\s+(r
 const READY_BY = /(?:^|[^a-z])(?:promised?|ready|zugesagt|versprochen|fertig|toegezegd|beloofd|gereed|klaar|prometid[oa]|listo|klart?|fardigt?|ferdig)(?:[^a-z]|$)/;
 const READY = /^(?:(?:is|be|made|job|repair|work|order|goods) )?(?:ready|fixed|repaired|done|finished|fertig(?:gestellt)?|erledigt|repariert|gereed|klaar|gerepareerd|pret|repare|listo|lista|reparad[oa]|pronto|riparat[oa]|klart?|fardig(?:t|stalld)?|atgardad?|utbedrad|reparerad|lagad|ferdig|utbedret)(?:[^a-z]|$)/;
 
+/**
+ * Round LM-C279: a deadline that names nothing ("Deadline", "Due date", "Fällig am") is met when the work is handed over. What is done with
+ * it after that takes its own time: of a translation agency's jobs 1% were delivered late, and "37% of the cases are late, typically by 1.7
+ * days", as they were invoiced three days after. Not where a payment is among the steps, as it may be what is due.
+ */
+const HANDED_OVER = /^(?:\p{L}+ )?(?:delivered|shipped|dispatched|completed?|finished|done|fixed|repaired|resolved|solved|published|handed over|geliefert|ausgeliefert|versendet|versandt|zugestellt|fertig(?:gestellt)?|erledigt|behoben|gelost|livree?|expediee?|terminee?|resolue?|entregad[oa]|resuelt[oa]|terminad[oa]|consegnat[oa]|spedit[oa]|risolt[oa]|geleverd|verzonden|opgelost|afgerond|levererad|atgardad)$/u;
+const SEEN_TO_AFTER = /invoic|\bbill(?:ed|ing)\b|factur|fattur|rechnung|faktur|berechnet|\bclos(?:ed|ure)\b|archiv|\brated\b|rating|survey|feedback|geschlossen|abgeschlossen|gesloten|cerrad[oa]|chius[oa]|cloture|stangd|avslutad/;
+const PAID = /\b(?:pa(?:y|id|yment)|bezahlt|zahlung|gezahlt|paye?e?|paiement|pagad[oa]|pago|pagat[oa]|pagamento|betaald|betaling|betald)\b/;
+function handedOver(key: string, activities: readonly string[]): boolean[] | null {
+  const names = activities.map((name) => plainWords(name).trim()), done = names.map((name) => HANDED_OVER.test(name) && !SEEN_TO_AFTER.test(name));
+  if (!done.some(Boolean) || !names.some((name) => SEEN_TO_AFTER.test(name))) return null;
+  return names.some((name) => PAID.test(name)) && !/deadline|target|promis|\bsla\b/.test(plainWords(key)) ? null : done;
+}
+
 function stepWords(text: string): Set<string> {
   const words = new Set<string>();
   for (const word of text.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").split(/[^\p{L}]+/u)) {
     if (word.length < 3 || DEADLINE_WORDS.has(word)) continue;
-    const same = SAME_STEP.findIndex((group) => group.some((stem) => word.startsWith(stem)));
+    const same = BACK.test(word) ? RETURNED : SAME_STEP.findIndex((group) => group.some((stem) => word.startsWith(stem)));
     words.add(same >= 0 ? `#${same}` : word.slice(0, 6));
   }
   return words;
@@ -1986,12 +2006,12 @@ export function stepsNamedLike(key: string, activities: readonly string[]): bool
   const wanted = stepWords(key), matching = wanted.size ? activities.map((name) => [...stepWords(name)].some((word) => wanted.has(word))) : [];
   // Round LM-C103: who buys gets the delivery when the goods come in, not when the order is sent off.
   if (wanted.has("#0")) {
-    const arrives = activities.map((name) => GOODS_COME_IN.test(name) || /deliver/i.test(name));
+    const arrives = activities.map((name) => GOODS_COME_IN.test(name) || /deliver|geliefert/i.test(name));
     if (activities.some((name) => GOODS_COME_IN.test(name))) return arrives;
   }
   if (matching.some(Boolean)) return matching;
   const ready = READY_BY.test(plainWords(key)) ? activities.map((name) => READY.test(plainWords(name).trim())) : [];
-  return ready.some(Boolean) ? ready : null;
+  return ready.some(Boolean) ? ready : wanted.size ? null : handedOver(key, activities);
 }
 
 /**

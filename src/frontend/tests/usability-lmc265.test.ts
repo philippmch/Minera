@@ -115,9 +115,15 @@ describe("round LM-C265: what changed since a month, and what did not", () => {
     const { order = [], times } = changesOf(returns((day, draw) => (day < 200 ? 1 : 6) + 2 * draw(), (_, draw) => 0.5 + 4 * draw()), RETURNS);
     expect(times.length).toBeGreaterThan(0); expect(order).toEqual([]);
   });
-  it("tells an order that was another before", () => {
-    const { order = [] } = changesOf(returns((day, draw) => (day < 200 ? 1 : 6) + 0.5 * draw(), (_, draw) => 3 + draw()), RETURNS);
-    expect(order).toHaveLength(1);
+  it("tells an order that was another before, where those without a disposal are refunded as soon as ever", () => {
+    // Round LM-C279: where all refunds take five days longer, the order only follows from that.
+    const wait = (late: (id: number) => boolean) => { const draw = dice(29); return Array.from({ length: 3000 }, (_, id) => {
+      const day = Math.floor(300 * draw()), time = START + day * DAY, checked = time + (20 + 10 * draw()) * HOUR, refunded = checked + ((day >= 200 && late(id) ? 6 : 1) + 0.5 * draw()) * DAY;
+      return made(id, ([[0, time], [1, checked], [3, refunded], ...(id % 3 === 0 ? [[2, checked + (3 + draw()) * DAY] as const] : [])] as Step[]).sort((a, b) => a[1] - b[1]));
+    }); };
+    expect(changesOf(wait((id) => id % 3 === 0), RETURNS).order).toHaveLength(1);
+    const all = changesOf(wait(() => true), RETURNS);
+    expect(all.order ?? []).toEqual([]); expect(all.times.length).toBeGreaterThan(0);
   });
 });
 

@@ -25,7 +25,8 @@ export interface TimeGoes {
 }
 /** How much more often the cases with one value have one of that column. */
 export interface GoesWith { label: string; value: string; of: { label: string; value: string }; held: number; cases: number; othersHeld: number; others: number; /** Places of the cases with both. */ ids: Int32Array }
-export interface OneWay { /** The step the time goes by from, and the one up to which it does; the same where a step has a start and an end. */ from: number; to: number; goes: TimeGoes; with: readonly GoesWith[] }
+export interface OneWay { /** The step the time goes by from, and the one up to which it does; the same where a step has a start and an end. */ from: number; to: number; /** Null where every value's cases take their part of the time. */ goes: TimeGoes | null; with: readonly GoesWith[];
+  /** Round LM-C279: of all cases that are over, in seconds. */ took: { cases: number; total: number; typical: number; most: number } }
 
 /** Steps a case has at most to be one thing that lasts, and cases there are at least. */
 const STEPS = 2, FEWEST = 60;
@@ -68,7 +69,16 @@ export function* oneWaySlices({ table, running }: LogCases, measure: SpanMeasure
     const apart = sums.reduce((sum, item) => sum + Math.abs(item.total / all - item.cases / cases), 0) / 2;
     if (apart > most) { most = apart; by = column; goes = { label: column.label, total: all, cases, values: sums.filter((item) => item.cases).sort((a, b) => b.total - a.total) }; }
   }
-  if (!goes || !by) return null;
+  yield;
+  const sorted = took.filter((seconds) => !Number.isNaN(seconds)).sort(), all = { cases: timed, total, typical: (sorted[(timed - 1) >> 1] + sorted[timed >> 1]) / 2, most: sorted[Math.ceil(0.9 * timed) - 1] };
+  // Where the steps' own work is known, the time lies in them or between them, which is told of each.
+  if ((!goes || !by) && starts && wide > 1) return null;
+  if (!goes || !by) return { from, to, goes: null, with: [], took: all };
+  return { from, to, goes, with: yield* goesWithSlices(size, kinds, by), took: all };
+}
+
+/** The values of the other columns that go with one of `by`. */
+function* goesWithSlices(size: number, kinds: readonly CaseColumn[], by: CaseColumn): Slices<GoesWith[]> {
   const { of: what, values: whats, label } = by, all = new Int32Array(whats.length), fewest = fewestOf(size), found: (GoesWith & { weight: number })[] = [];
   let looked = 0;
   for (const other of kinds) {
@@ -93,7 +103,7 @@ export function* oneWaySlices({ table, running }: LogCases, measure: SpanMeasure
   const errors = errorsAmong(looked), told: GoesWith[] = [];
   // A line is what its two machines are: of what stops both, the one it is told of most clearly.
   for (const { weight: _, ...item } of found.sort((a, b) => b.weight - a.weight)) if (told.length < MOST_TOLD && !told.some(({ of }) => of.value === item.of.value) && beyondLuck(item.held, item.cases, item.othersHeld, item.others, errors)) told.push(item);
-  return { from, to, goes, with: told };
+  return told;
 }
 
 function placesOf(size: number, holds: (index: number) => boolean): Int32Array {
@@ -102,8 +112,15 @@ function placesOf(size: number, holds: (index: number) => boolean): Int32Array {
   return Int32Array.from(places);
 }
 
+/** Round LM-C279: "From “Start time” to “End time” it typically takes 48 minutes, in nine of ten cases 1.7 hours at most: 1,305 hours in all." */
+function lastsSentence({ from, to, took: { total, typical, most } }: Pick<OneWay, "from" | "to" | "took">, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
+  const [half, nine] = [typical, most].map(duration);
+  return [...(from === to ? [{ b: `“${names[from]}”` }, " typically takes "] : ["From ", { b: `“${names[from]}” to “${names[to]}”` }, " it typically takes "]), half, ...(nine === half ? [] : [`, in nine of ten cases ${nine} at most`]), `: ${total < 100 * 86_400 ? inHours(total, duration) : `${Math.round(total / 86_400).toLocaleString("en-US")} days`} in all.`];
+}
 /** "All stops together"-like: "The time from “Stopped” to “Running again” adds up to 1,905 hours: 28% of it with Reason “Planned maintenance” (4% of the cases), …" */
-export function timeGoesSentence({ from, to, goes: { label, total, cases, values } }: OneWay, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
+export function timeGoesSentence(way: OneWay, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
+  if (!way.goes) return lastsSentence(way, names, duration);
+  const { from, to, goes: { label, total, cases, values } } = way;
   const named = values.filter((item) => item.total >= NAMED * total).slice(0, MOST_NAMED);
   return ["The time ", from === to ? `“${names[from]}” takes` : `from “${names[from]}” to “${names[to]}”`, " adds up to ", { b: inHours(total, duration) }, ": ",
     ...named.flatMap((item, at): ComparisonText[] => [at ? at === named.length - 1 ? " and " : ", " : "", { b: shareText(item.total, total) }, `${at ? " with" : " of it with"} `, { b: at ? `“${item.value}”` : `${label} “${item.value}”` }, ` (${shareText(item.cases, cases)}${at ? "" : " of the cases"})`]), "."];

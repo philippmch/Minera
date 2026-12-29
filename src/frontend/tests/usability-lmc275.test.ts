@@ -52,8 +52,8 @@ function stops({ broken = true, long = true } = {}): Trace[] {
 describe("round LM-C275: a list of stops", () => {
   it("says which reasons the time goes to, and which machine has one far more often", () => {
     const found = foundIn(STOPS, stops()), one = found.oneWay!;
-    expect(one.goes.label).toBe("Reason");
-    expect(one.goes.values[0].value).toBe("Planned maintenance");
+    expect(one.goes!.label).toBe("Reason");
+    expect(one.goes!.values[0].value).toBe("Planned maintenance");
     expect(plainText(timeGoesSentence(one, STOPS, days))).toMatch(/^The time from “Stopped” to “Running again” adds up to [\d,]+ hours: \d+% of it with Reason “Planned maintenance” \(\d+% of the cases\)/);
     expect(one.with).toHaveLength(1);
     expect(plainText(goesWithSentence(one.with[0]))).toMatch(/^\d+% of the cases with Machine “M3” have Reason “Tool breakage”, \d+% of the others\.$/);
@@ -64,8 +64,8 @@ describe("round LM-C275: a list of stops", () => {
     expect(lines.filter((line) => /^Cases spend most time between|^Every case takes the same path|Most of that is the wait/.test(line))).toEqual([]);
     expect(linesOf(reportSections(found)).some((line) => line.includes("adds up to"))).toBe(true);
   });
-  it("says neither where the time lies as the stops do and no machine differs", () => {
-    expect(foundIn(STOPS, stops({ broken: false, long: false })).oneWay).toBeNull();
+  it("says of no reason that the time goes to it where it lies as the stops do and no machine differs", () => {
+    expect(foundIn(STOPS, stops({ broken: false, long: false })).oneWay).toMatchObject({ goes: null, with: [] });
     expect(foundIn(STOPS, stops({ broken: false })).oneWay!.with).toEqual([]);
   });
   it("is not asked of cases that go different ways", () => {
