@@ -370,12 +370,9 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
   const shortest = Math.min(1, read.least);
   const { size, steps, again, start, did, over, ways, periods } = read, found = yield* missingValueSlices(traces, columns);
   interface Told { gap: (typeof found)[0]; weight: number; comes?: CombinedCause["comes"]; waits?: CombinedCause["waits"]; }
-  // What else the cases may differ in: the other columns, and the month they began in.
-  const others = found.length ? [...kinds, { of: Int16Array.from(periods), bins: periods.reduce((most, period) => Math.max(most, period), 0) + 1 }] : [];
-  const all: Told[] = [], lacking: Facet[] = [], errors = errorsAmong(Math.max(1, found.length * (steps.length + ways.length))) + SURER;
+  const counted: { gap: (typeof found)[0]; cases: number[]; sides: number[]; held: Int32Array[] }[] = [], late = new Set<string>();
   for (const gap of found) {
-    if (kinds.some((kind) => insteadOfGap(kind, gap.lacks))) continue;
-    const own = fewerGiven(gap) ? 0 : 1, rest = 1 - own, { lacks } = gap, cases = [0, 0], sides = [0, 0], held = [new Int32Array(steps.length), new Int32Array(steps.length)];
+    const { lacks } = gap, cases = [0, 0], sides = [0, 0], held = [new Int32Array(steps.length), new Int32Array(steps.length)];
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
       const side = lacks[index];
       sides[side]++;
@@ -383,14 +380,24 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
       cases[side]++;
       for (let at = start[index]; at < start[index + 1]; at++) held[side][did[at]]++;
     } });
+    // "Refusal reason" is given once a case is refused, and an invoice number once there is an invoice.
+    if (Math.min(...cases) >= FEWEST && steps.some((_, step) => { const share = held[1][step] / cases[1], beside = held[0][step] / cases[0]; return again[step] !== 1 && (beside >= ALWAYS && share <= FILLED_IN || share >= ALWAYS && beside <= NEVER); })) late.add(gap.key);
+    else counted.push({ gap, cases, sides, held });
+  }
+  // What else the cases may differ in: the other columns, and the month they began in.
+  // Round LM-C280: a lost bag has no courier, as nobody brings it: that among the bags without one nearly all are paid for, tagged or not, does not say
+  // that the missing tag number is nothing.
+  const keyOf = ({ picks }: Facet) => picks[0]?.cause.kind === "value" ? picks[0].cause.key : "";
+  const others = found.length ? [...kinds.filter((kind) => !late.has(keyOf(kind))), { of: Int16Array.from(periods), bins: periods.reduce((most, period) => Math.max(most, period), 0) + 1 }] : [];
+  const all: Told[] = [], lacking: Facet[] = [], errors = errorsAmong(Math.max(1, found.length * (steps.length + ways.length))) + SURER;
+  for (const { gap, cases, sides, held } of counted) {
+    if (kinds.some((kind) => insteadOfGap(kind, gap.lacks))) continue;
+    const own = fewerGiven(gap) ? 0 : 1, rest = 1 - own, { lacks } = gap;
     const told: Told[] = [], unsure = Math.abs(cases[0] / sides[0] - cases[1] / sides[1]) > RUNNING;
-    let filled = false;
     const byValue = kinds.find((kind) => !kind.number && kind.bins > 2 && kind.picks.some(({ cause }) => cause.kind === "value" && cause.key === gap.key));
     for (let step = 0; step < steps.length && Math.min(...cases) >= FEWEST; step++) {
       if (again[step] === 1) continue;
       const share = held[1][step] / cases[1], beside = held[0][step] / cases[0];
-      // "Refusal reason" is given once a case is refused, and an invoice number once there is an invoice.
-      if (beside >= ALWAYS && share <= FILLED_IN || share >= ALWAYS && beside <= NEVER) { filled = true; break; }
       if (unsure || !wide(share, beside) || !sharesApart(held[1][step], cases[1], held[0][step], cases[0], errors)) continue;
       const does = goThrough(read, step);
       if (byValue && oneValueDoes(byValue, (index) => over[index] === 1 && !lacks[index], (among) => { let some = 0, all = 0; for (let index = 0; index < size; index++) if (among(index)) { all++; some += does[index]; } return all < FEWEST ? null : wide(some / all, share); })) continue;
@@ -398,7 +405,6 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
       const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases[0] * cases[1] / (cases[0] + cases[1]));
       told.push({ gap, weight: beyond * (own === 1 === share > beside ? 1.5 : 1), comes: { step: steps[step], twin: firstTwin(table, steps[step]), ...lastThere(table, steps[step]), cases: cases[own], held: held[own][step], others: cases[rest], othersHeld: held[rest][step] } });
     }
-    if (filled) continue;
     const after = unsure ? null : yield* afterGate(gap, own);
     if (after && told.every(({ weight }) => weight < AS_MUCH * after.weight)) told.push(after);
     if (lacking.length < MOST_GAPS) lacking.push({ of: Int16Array.from(lacks), bins: 2, picks: [{ from: own, to: own, cause: gapCause(gap) }] });

@@ -68,7 +68,7 @@ import { aloneChangeSlices, outsideAmong, plainName, systemsAmong, systemWorkSli
 import { calendarSeconds, caseDurationSlices, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaitSlices, waitingSteps, workingBuckets, workingWords, type Measure } from "./timing-overview";
 import { END, START, type MineraExport, type Trace } from "./types";
 import { pathWaitSlices, workingSchedule, type WorkingNow, type WorkingSchedule } from "./working-hours";
-import { workLabel, workOverTimeSlices } from "./work-over-time";
+import { goingOnText, withStillOpen, workLabel, workOverTimeSlices, type WorkOverTime } from "./work-over-time";
 
 export interface ReportRequest {
   data: MineraExport;
@@ -198,28 +198,34 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const plan = amount && table.amounts ? againstPlan(table.amounts, amount) : null;
   // Round LM-C259: of a log with a thin beginning the charts show the time nearly all events lie in, as on the Timeline.
   const far = yield* farDateSlices(traces), main = yield* mainSpanSlices(traces), work = yield* workOverTimeSlices(traces, undefined, clock, main ?? far?.within);
-  const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
   const booked = hoursColumn(traces) ? yield* bookedSlices(table, clock, measure) : null;
   // Round LM-C275: a time sheet's projects are not "in progress" from their first entry to their last, nor is an amount of the week they began.
   const inProgress = !booked?.noProcess;
-  const workNote: ReportText[] | null = work && work.buckets.length > 1 ? [
-    `Busiest ${work.period}: `, { b: workLabel(work, work.buckets[work.busiest].start) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events.${inProgress ? ` Most cases in progress in ${work.period === "10 minutes" ? "" : "one "}${work.period}: ` : ""}`,
-    ...(inProgress ? [{ b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${workLabel(work, work.buckets[work.mostOpen].start)}).`] : []),
-    ...(main ? [" Nearly all events lie in the time shown; the log has a few before or after it."] : []),
-  ] : null;
+  // Round LM-C280: told with the cases still open once those are known (below); until then a report has no such section.
+  const overTime = (work: WorkOverTime | null): Pick<ReportFindings, "work" | "workNote" | "worth" | "workPictures"> => {
+    const worth = work && amount && figures?.cases ? worthOverTime(work, amount.values) : null;
+    const workNote: ReportText[] | null = work && work.buckets.length > 1 ? [
+      `Busiest ${work.period}: `, { b: workLabel(work, work.buckets[work.busiest].start) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events.${inProgress ? ` Most cases in progress in ${work.period === "10 minutes" ? "" : "one "}${work.period}: ` : ""}`,
+      ...(inProgress ? [{ b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${workLabel(work, work.buckets[work.mostOpen].start)}).${goingOnText(work)}`] : []),
+      ...(main ? [" Nearly all events lie in the time shown; the log has a few before or after it."] : []),
+    ] : null;
+    return {
+      work, workNote, worth,
+      workPictures: work && work.buckets.length > 1 ? [
+        { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
+        ...(inProgress ? [{ title: "Cases in progress", picture: workPicture(work, "open", `Cases in progress per ${work.period}`) }] : []),
+        ...(worth && inProgress ? [{ title: `${amount!.label} of the cases started per ${work.period}`, picture: workPicture(work, "events", `${amount!.label} of the cases started per ${work.period}`, { values: worth.started, words: amountShort }) },
+          { title: `${amount!.label} of the cases in progress`, picture: workPicture(work, "open", `${amount!.label} of the cases in progress per ${work.period}`, { values: worth.open, words: amountShort }) }] : []),
+      ] : [],
+    };
+  };
   const first: ReportFindings = {
     data, clock, dateOnly, duration, fromStarts, summary, buckets, bucketsPicture: durationsPicture, map: null, mapNote: null, filters: [], allCases: request.allCases ?? null,
     workingHours: schedule ? workingHoursWords(request.working) : null, span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far,
-    repeats: null, stepDurations, stays, waits, answers, spans, tied, worth, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, work, workNote, booked,
+    repeats: null, stepDurations, stays, waits, answers, spans, tied, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, ...overTime(work), booked,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(table.amounts!, amount), plan, share: amountPerQuantity(table.amounts, amount), ...(plan?.far.cases.length ? { furthest: { id: table.ids[plan.far.cases[0]], ...caseAgainstPlan(table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
-    workPictures: work && work.buckets.length > 1 ? [
-      { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
-      ...(inProgress ? [{ title: "Cases in progress", picture: workPicture(work, "open", `Cases in progress per ${work.period}`) }] : []),
-      ...(worth && inProgress ? [{ title: `${amount!.label} of the cases started per ${work.period}`, picture: workPicture(work, "events", `${amount!.label} of the cases started per ${work.period}`, { values: worth.started, words: amountShort }) },
-        { title: `${amount!.label} of the cases in progress`, picture: workPicture(work, "open", `${amount!.label} of the cases in progress per ${work.period}`, { values: worth.open, words: amountShort }) }] : []),
-    ] : [],
   };
-  tell({ ...first, complete: ["waits", "work"] });
+  tell({ ...first, complete: ["waits"] });
   yield;
   // Start and complete events are one step, not a step done twice.
   const again = source?.kind === "lifecycle"
@@ -228,6 +234,9 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   yield;
   const repeats = again && { ...again, ...(source?.kind === "lifecycle" ? { twoRows: true as const } : {}), by: yield* repeatsBySlices(table, again.step, traces) };
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
+  if (work && inProgress) Object.assign(first, overTime(withStillOpen(work, cases.running)));
+  tell({ ...first, complete: ["waits", "work"] });
+  yield;
   const found = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure), endings = noProcess(traces) ? { ...found, open: null, stopped: null } : found, reached = request.stoppedFiltered ? null : reachedEnd(durations, buckets, endings);
   const breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
   const others = () => restSlices(request, { cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly });

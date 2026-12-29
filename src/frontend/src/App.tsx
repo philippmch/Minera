@@ -2789,7 +2789,7 @@ export default function App() {
       )}
       {shownTab === "dotted" && (
         <main className="layout-log">
-          <WorkOverTimeView data={data} onKeep={source ? keepPeriod : undefined} onFilter={source ? filterAttribute : undefined} onKeepResource={source ? keepResource : undefined}
+          <WorkOverTimeView data={data} logSpan={source?.nearSpan ?? source?.span} onKeep={source ? keepPeriod : undefined} onFilter={source ? filterAttribute : undefined} onKeepResource={source ? keepResource : undefined}
             onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} busy={mining} splitRequest={splitRequest} />
           <DottedChartView data={data} onKeep={source ? keepPeriod : undefined} onFilter={source ? filterAttribute : undefined} onKeepResource={source ? keepResource : undefined} busy={mining}
             marked={chartCase} onClearMark={() => setChartCase(null)} />

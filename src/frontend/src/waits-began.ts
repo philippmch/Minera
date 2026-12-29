@@ -30,6 +30,8 @@ const CLEARER = 1.25;
 const LOOKED_AT = 12, HELD = 6_000_000, TOLD = 2;
 /** The part of the cases whose times are of steps side by side at most. */
 const APART = 0.05;
+/** The part of a period's waits that may go on for those that are over to speak for a longer wait. */
+const HALF_OPEN = 0.6;
 /** Milliseconds: no period begins within a quarter of an hour, in any time zone; those of a log of days may be minutes. */
 const MINUTE = 60_000, DAY = 1440 * MINUTE;
 
@@ -46,11 +48,15 @@ export function* sinceTheyBeganSlices(times: readonly ValueChange[], cases: Pick
   // Cases that are over within a month or two of such a log come to every step in the month they started in, or the next.
   if (long < 2 * FEWEST) return times;
   const known = times.flatMap(({ value }) => value.kind === "time" ? [value] : []), near = (a: CaseTime, b: CaseTime) => a.to === b.to || a.from === b.from;
-  const others = (yield* lateWaits(cases, when, measure, period)).filter((value) => !known.some((told) => near(told, value)) && !moved(value));
-  const waits = yield* waitsOf([...known, ...others], cases, when, measure);
+  const late = (yield* lateWaits(cases, when, measure, period)).filter((value) => !moved(value)), others = late.filter((value) => !known.some((told) => near(told, value)));
+  const forks = late.filter((value) => known.some((told) => told.from === value.from && told.to !== value.to) && !known.some((told) => told.to === value.to));
+  const waits = yield* waitsOf([...known, ...others, ...forks], cases, when, measure), ways = waits.splice(known.length + others.length);
   const out: ValueChange[] = [];
   let place = 0;
-  for (const change of times) out.push(change.value.kind === "time" ? (yield* sinceItBegan(waits[place++], change, cases, when, clock, ERRORS, ended))?.change ?? change : change);
+  for (const change of times) {
+    const own = change.value.kind === "time" ? waits[place++] : null, anew = own && (yield* sinceItBegan(own, change, cases, when, clock, ERRORS, ended))?.change;
+    out.push(anew ? yield* byTheUsualWay(anew, own, ways, cases, when, clock, ended) : change);
+  }
   // Round LM-C267: 43 minutes to weigh a lorry, 36 before, was told of containers that stand for a month. An hour is enough: claims settled
   // three weeks later are news, though a policy runs for years.
   const least = Math.min(leastTime(when), AN_HOUR), found: { change: ValueChange; clear: number }[] = [], errors = Math.max(ERRORS, errorsAmong(3 * others.length));
@@ -60,6 +66,20 @@ export function* sinceTheyBeganSlices(times: readonly ValueChange[], cases: Pick
   const kept: ValueChange[] = [];
   for (const { change } of found) if (kept.length < TOLD && !kept.some((other) => { const [a, b] = [other.value as CaseTime, change.value as CaseTime]; return near(a, b) || a.to === b.from || b.to === a.from; })) kept.push(change);
   return [...out, ...kept];
+}
+
+/**
+ * Round LM-C280: a pupil waits as long for a driving test that is passed as for one that is failed. The longer wait was told of those who fail,
+ * the smaller part, as only theirs shows by when the cases began: it is told of the way most take from there, the other named beside it.
+ */
+function* byTheUsualWay(change: ValueChange, own: Waits, ways: readonly Waits[], cases: Pick<LogCases, "table">, when: CasePeriods, clock: LogClock, ended: number): Slices<ValueChange> {
+  const value = change.value as CaseTime, longer = Math.sign(change.median[1] - change.median[0]);
+  if (change.group || change.hands) return change;
+  for (const way of ways.filter((way) => way.value.from === value.from && way.holders.length - way.stands.reduce((sum, waits) => sum + waits, 0) > own.holders.length - own.stands.reduce((sum, waits) => sum + waits, 0))) {
+    const found = (yield* sinceItBegan(way, null, cases, when, clock, ERRORS, ended))?.change;
+    if (found && Math.abs(Date.parse(found.from) - Date.parse(change.from)) <= 31 * DAY && Math.sign(found.median[1] - found.median[0]) === longer) return { ...found, started: change.started, also: [value, ...change.also] };
+  }
+  return change;
 }
 
 /** The times most is spent on that typically begin a period or more after the case did. */
@@ -139,6 +159,10 @@ function* sinceItBegan(waits: Waits, change: ValueChange | null, { table }: Pick
   const latest = groups.map(() => -Infinity), usual = ascending(timed.map((place) => spent[place]))[Math.floor(0.95 * (timed.length - 1))] * 1000;
   waits.began.forEach((time, place) => { const at = periods.of[place]; if (at >= 0 && time > latest[at]) latest[at] = time; });
   let parted = partedBy(counts);
+  // Round LM-C280: a driving test comes 48 days after it is asked for since September, 16 before; of those asked for in October half still wait in
+  // December. What is over there is the quicker half: where even that takes longer than before, the wait is longer, and one month alone had not told it.
+  const most = groups.map((_, at) => at).filter((at) => held[at] > open[at] && open[at] <= HALF_OPEN * held[at]);
+  if (!parted && most.length > counts.length) { parted = partedBy(most); if (parted && parted.point.mean[1] <= parted.point.mean[0]) parted = null; }
   if (parted && parted.point.mean[1] < parted.point.mean[0]) { parted = partedBy(counts.filter((at) => latest[at] + usual <= ended)); if (parted && parted.point.mean[1] > parted.point.mean[0]) parted = null; }
   if (!parted) return null;
   const { point, usable } = parted;
@@ -153,9 +177,11 @@ function* sinceItBegan(waits: Waits, change: ValueChange | null, { table }: Pick
   const total = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0), spread = total(own.squares) / timed.length - (total(own.sums) / timed.length) ** 2;
   if (Math.abs(point.mean[1] - point.mean[0]) < errorsOfFew(errors, Math.min(...point.cases)) * Math.sqrt(spread * (1 / point.cases[0] + 1 / point.cases[1]))) return null;
   const counted = new Set(usable), sideOf = (place: number) => counted.has(of[place]) ? Number(of[place] >= since) : -1;
+  // The usual wait is that of the periods that are over, where they have enough of them.
+  const settled = new Set(counts), whole = usable.some((at) => !settled.has(at)) && usable.reduce((sum, at) => sum + (at >= since && settled.has(at) ? own.cases[at] : 0), 0) >= FEWEST;
   const middles = (places: readonly number[]): [number, number] => {
     const sides: [number[], number[]] = [[], []];
-    for (const place of places) { const side = sideOf(place); if (side >= 0 && !stands[place]) sides[side].push(spent[place]); }
+    for (const place of places) { const side = sideOf(place); if (side >= 0 && !stands[place] && (!whole || settled.has(of[place]))) sides[side].push(spent[place]); }
     return sides.map((list) => list.length ? middleOf(ascending(list)) : NaN) as [number, number];
   };
   const median = middles(timed);

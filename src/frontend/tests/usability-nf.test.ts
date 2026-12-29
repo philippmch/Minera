@@ -180,7 +180,7 @@ describe("a large log's findings", () => {
     const request = (): ReportRequest => ({ data, traces: [...traces], working: { on: false, text: "" }, map: null, mapNote: "as set" });
     const asked = request(), told: ReportFindings[] = [];
     const finished = wholly(reportFindingSlices(asked, (findings) => told.push(findings))), whole = reportSections(finished);
-    expect(told.map(({ complete }) => complete)).toEqual([["waits", "work"], ["waits", "work", "differences"]]);
+    expect(told.map(({ complete }) => complete)).toEqual([["waits"], ["waits", "work"], ["waits", "work", "differences"]]);
     expect(finished.complete).toBeUndefined();
     for (const findings of told) {
       expect(findings.mapNote).toBe("as set");
@@ -192,7 +192,7 @@ describe("a large log's findings", () => {
         else for (const block of section.blocks) expect(later.blocks).toContainEqual(block);
       }
     }
-    expect(firstSections(told[1]).some(({ id }) => id === "differences")).toBe(true);
+    expect(firstSections(told[2]).some(({ id }) => id === "differences")).toBe(true);
     // Whoever joins the work later hears what is known by then; once all is known, only that.
     const shared = request(), begun = reportFindingSlices(shared), late: ReportFindings[] = [], joined = reportFindingSlices(shared, (findings) => late.push(findings));
     for (let turn = 0; turn < 2000 && !begun.next().done; turn++) if (turn > 20 && late.length < 2) joined.next();

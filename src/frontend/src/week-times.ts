@@ -135,6 +135,12 @@ const INSTEAD = 0.95;
 const NOT_AFTER = 0.2, SAME_HOURS = 0.5, HALF_DAY = 1.1, OFTENER = 1.6;
 /** How much longer the one may take to come than the other, but for an hour. */
 const ALIKE_LONG = 0.2;
+/** Round LM-C280: or of the times either is done, the part that comes right after the same step. */
+const FORKS = 0.9;
+/** Round LM-C280: or how much but for the quickest quarter, where they are looked at by how long they took. */
+const MOSTLY_ALIKE = 1 / 3;
+/** Round LM-C280: else the parts they are looked at in by how long they took. */
+const AS_LONG = 10;
 /** Round LM-C267: how long (hours) either is typically waited for at least: what comes minutes after the step before it was fixed for no hour. */
 const MADE_FOR = 6;
 /** Round LM-C267: of waits that may last over a night, the part that must be over the same day, on either side of a window; and how many times as long those inside it must take. */
@@ -647,6 +653,11 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
    * Tuesday to Thursday, “Did not attend” comes next in 13% of the times" was told, and not that it is Monday mornings. And of a day also until when.
    */
   function* insteadOf(): Slices<void> {
+    /** Which of the parts, as many in each, the time each of these came after belongs to; the last: nothing came before. */
+    const asLong = (events: Int32Array, whose: Int32Array): Int32Array => {
+      const waits = numbersOf(Float64Array, events, (own, place) => own > offsets[whose[place]] ? moment(own) - ends[own - 1] : NaN), sorted = ascending([...waits].filter((wait) => !Number.isNaN(wait))), cuts = Array.from({ length: AS_LONG - 1 }, (_, part) => quantile(sorted, (part + 1) / AS_LONG));
+      return numbersOf(Int32Array, waits, (wait) => Number.isNaN(wait) ? AS_LONG : cuts.reduce((part, cut) => part + Number(wait > cut), 0));
+    };
     const next = new Float64Array(width * width), before = new Float64Array(width * width), had = new Int32Array(width);
     yield* inChunks(over.length, (from, to) => { for (let place = from; place < to; place++) { const index = over[place]; for (let at = offsets[index]; at < offsets[index + 1]; at++) {
       if (at + 1 < offsets[index + 1]) next[steps[at] * width + steps[at + 1]]++;
@@ -655,12 +666,14 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       for (let other = 0; other < width; other++) if (other !== steps[at] && had[other] === index + 1) before[other * width + steps[at]]++;
     } } });
     const most = (count: (other: number) => number) => names.reduce((best, _, other) => count(other) > (best < 0 ? 0 : count(best)) ? other : best, -1);
+    // Round LM-C280: a boiler that needs a part is visited again, and somebody may be out then: each visit booked still leads to the one or the other.
+    const forks = (from: number, to: number) => next[from * width + to] >= FORKS * names.reduce((sum, _, other) => sum + next[other * width + to], 0);
     // Of each step that comes now and then: what usually follows on the step before it, where the one is not done after the other.
     const pairs = names.flatMap((_, step) => {
       const from = most((other) => other === step ? 0 : next[other * width + step]), usual = from < 0 ? -1 : most((other) => other === from ? 0 : next[from * width + other]);
       // The step before comes again itself, mostly, and so it does after this one.
       if (from >= 0 && next[from * width + from] > (usual < 0 ? 0 : next[from * width + usual]) && next[from * width + from] >= 2 * next[from * width + step] && 2 * next[step * width + from] >= names.reduce((sum, _, other) => sum + next[step * width + other], 0)) return through[step] >= FEWEST ? [{ step, usual: from, round: true }] : [];
-      return usual >= 0 && usual !== step && through[step] >= FEWEST && through[step] <= 0.5 * through[usual] && before[usual * width + step] <= NOT_AFTER * through[step] ? [{ step, usual, round: false }] : [];
+      return usual >= 0 && usual !== step && through[step] >= FEWEST && through[step] <= 0.5 * through[usual] && (before[usual * width + step] <= NOT_AFTER * through[step] || forks(from, step) && forks(from, usual)) ? [{ step, usual, round: false }] : [];
     }), byTime = units.filter((unit) => unit !== "month");
     const sure = errorsAmong(pairs.length * (byTime.reduce((sum, unit) => sum + windowsOf(unit), 0) + 14 * 24));
     for (const { step, usual, round } of pairs) {
@@ -675,9 +688,14 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       // Round LM-C267: a prescription typed in wrongly is put right half an hour later, a right one goes to the insurer at once, or, where the doctor was
       // asked, the next morning at eight: "comes instead 9% of the times between 9:00 and 21:00, 2% at other times" was only that.
       if (quarters.some(([, middle]) => middle < MADE_FOR * HOUR)) continue;
-      if (quarters[0].some((time, which) => Math.abs(time - quarters[1][which]) > ALIKE_LONG * Math.max(time, quarters[1][which]) + HOUR)) continue;
+      // Round LM-C280: of a heating firm's visits nobody is at home at 27% of those before ten, 6% later. Emergencies come within hours and rarely meet a locked door, so the
+      // two did not take as long to come. Then it must hold among those that took about as long.
+      const unlike = quarters[0].some((time, which) => Math.abs(time - quarters[1][which]) > ALIKE_LONG * Math.max(time, quarters[1][which]) + HOUR);
+      // Most of the times they do: papers asked for within a day and checked within two are other hours of the day for that alone.
+      if (unlike && (round || [1, 2].some((which) => Math.abs(quarters[0][which] - quarters[1][which]) > MOSTLY_ALIKE * Math.max(quarters[0][which], quarters[1][which])))) continue;
       const done = events, cases = whose, does = Uint8Array.from(done, (place) => Number(steps[place] === step)), hours = (since ?? placeOf).hour, days = (since ?? placeOf).day;
       // What a system notes at night was missed on the day before: the two must be things of the same hours.
+      const waited = unlike ? asLong(done, whose) : null;
       const both = [0, 1].map((side) => { const own = new Float64Array(24); let all = 0; done.forEach((place, count) => { if (does[count] === side) { own[hours[place]]++; all++; } }); return own.map((count) => count / Math.max(1, all)); });
       if (both[0].reduce((sum, share, hour) => sum + Math.min(share, both[1][hour]), 0) < SAME_HOURS) continue;
       for (const unit of byTime) {
@@ -699,6 +717,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
         }
         if (!best) continue;
         if (!best.held[1] || best.held[0] / best.cases[0] < Math.max(OFTENER * best.held[1] / best.cases[1], 0.05 + best.held[1] / best.cases[1])) continue;
+        if (waited && !stands({ best, asked: { ...one, cases: numbersOf(Int32Array, done, (_, place) => place) } }, AS_LONG + 1, waited)) continue;
         // Round LM-C262: those who are there at some hours only are held against themselves.
         if (people && !stands({ best, asked: { ...one, cases: numbersOf(Int32Array, done, (_, place) => place) } }, people.names.length + 1, numbersOf(Int32Array, done, (place) => people.of[place] + 1))) continue;
         found.push({ best, asked: one, what: { kind: "step", step, instead: usual }, weight: best.weight * (last[step] >= 0.02 * over.length ? 1.5 : 1) });

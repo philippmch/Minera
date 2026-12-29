@@ -36,6 +36,10 @@ export interface WorkOverTime {
   caseRanges: Int32Array;
   /** Round LM-C95: the place of each of them in the log. */
   caseOf: Int32Array;
+  /** Round LM-C280: of a part of the log's time, the places of the cases whose last event lies before it. */
+  before?: readonly number[];
+  /** Round LM-C280: by place in the log, 1 for each case still open when it ends, and how many of those are counted (`withStillOpen`). */
+  goingOn?: { open: Uint8Array; cases: number };
   /** Round LM-C14: the first and last event time (on the log's clock), to size another period. */
   first: number;
   last: number;
@@ -121,7 +125,7 @@ export function workOverTimeSlices(traces: readonly Trace[], period?: WorkPeriod
 const countWorkOf = sharedSlices<WorkOverTime | null>();
 
 function* countWork(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock, within?: ChartSpan | null): Slices<WorkOverTime | null> {
-  let spans: [number, number][] = [], places: number[] = [];
+  let spans: [number, number][] = [], places: number[] = [], before: number[] = [];
   let times: number[] = [];
   const cut = within?.[2], near = cut ?? within;
   // Days, weeks and months on the log's own clock (round LM-C3).
@@ -152,6 +156,7 @@ function* countWork(traces: readonly Trace[], period?: WorkPeriod, clock?: LogCl
     const from = periodStart(onClock(within![0]), unit), to = nextPeriod(periodStart(onClock(within![1]), unit), unit), shown = spans.map(([first, last]) => first < to && last >= from);
     times = times.filter((time) => time >= from && time < to);
     if (!times.length) return null;
+    before = places.filter((_, i) => spans[i][1] < from);
     spans = spans.filter((_, i) => shown[i]);
     places = places.filter((_, i) => shown[i]);
     min = Infinity; max = -Infinity;
@@ -187,8 +192,36 @@ function* countWork(traces: readonly Trace[], period?: WorkPeriod, clock?: LogCl
     if (bucket.events > buckets[busiest].events) busiest = i;
     if (bucket.open > buckets[mostOpen].open) mostOpen = i;
   });
-  return { period: unit, buckets, busiest, mostOpen, cases: spans.length, caseRanges, caseOf: Int32Array.from(places), first: min, last: max, finest };
+  return { period: unit, buckets, busiest, mostOpen, cases: spans.length, caseRanges, caseOf: Int32Array.from(places), ...(before.length ? { before } : {}), first: min, last: max, finest };
 }
+
+/**
+ * Round LM-C280: a case that is still open when the log ends is in progress until then, and nothing finished it. Counted
+ * up to its last event, a nursery's waiting list fell from 1,023 children to 10 in December, with 926 of them still waiting.
+ * `running`: the cases' states, RUNNING (1) for one probably still running (case-target.ts).
+ */
+export function withStillOpen(work: WorkOverTime, running: Uint8Array): WorkOverTime {
+  const { buckets, caseOf, caseRanges } = work, size = buckets.length, change = new Int32Array(size), over = new Int32Array(size);
+  let cases = 0;
+  for (let at = 0; at < caseOf.length; at++) {
+    if (running[caseOf[at]] !== 1) continue;
+    const to = caseRanges[2 * at + 1];
+    cases++;
+    if (to >= size) continue;
+    over[to]++;
+    if (to + 1 < size) change[to + 1]++;
+  }
+  for (const place of work.before ?? []) if (running[place] === 1) { change[0]++; cases++; }
+  if (!cases) return work;
+  let more = 0, mostOpen = 0;
+  const counted = buckets.map((bucket, i) => { more += change[i]; return { ...bucket, open: bucket.open + more, finished: bucket.finished - over[i] }; });
+  counted.forEach((bucket, i) => { if (bucket.open > counted[mostOpen].open) mostOpen = i; });
+  return { ...work, buckets: counted, mostOpen, goingOn: { open: running, cases } };
+}
+
+/** Round LM-C280: that they are, in words (" The 926 cases still open when the log ends count as in progress until then."). */
+export const goingOnText = ({ goingOn }: Pick<WorkOverTime, "goingOn">): string => !goingOn ? "" : goingOn.cases === 1
+  ? " The case still open when the log ends counts as in progress until then." : ` The ${goingOn.cases.toLocaleString("en-US")} cases still open when the log ends count as in progress until then.`;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -328,6 +361,8 @@ export interface WorkSplit {
   open: Int32Array | null;
   /** Round LM-C95: each timed case's part, in the order of WorkOverTime's `caseOf`; null as `open`. */
   caseParts: Int32Array | null;
+  /** Round LM-C280: the place and part of each case still open whose last event lies before what is shown. */
+  before?: readonly (readonly [place: number, part: number])[];
   /** Each part's events and the cases with at least one of its events (a case attribute: the cases holding it). */
   totals: { events: number; cases: number }[];
   /** The step id of each shown label when split by step (to keep a step's cases), else empty. */
@@ -345,12 +380,12 @@ const SPLIT_NONE = "(none)";
  * `pinned` (round LM-C52): a value to show on its own even when it is not among the eight with the most events (one
  * person of forty, asked for from the Resources view): it takes the eighth place.
  */
-export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets"> & Partial<Pick<WorkOverTime, "period">>, by: WorkSplitBy, activities: readonly string[], clock?: LogClock, pinned?: string, within?: ChartSpan | null): WorkSplit {
+export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets"> & Partial<Pick<WorkOverTime, "period" | "goingOn">>, by: WorkSplitBy, activities: readonly string[], clock?: LogClock, pinned?: string, within?: ChartSpan | null): WorkSplit {
   return wholly(workSplitSlices(traces, work, by, activities, clock, pinned, within));
 }
 
 /** Round MM: `workSplit` in slices: picking a column to split by froze a log of 560,000 events for over a second. */
-export function* workSplitSlices(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets"> & Partial<Pick<WorkOverTime, "period">>, by: WorkSplitBy, activities: readonly string[], clock?: LogClock, pinned?: string, within?: ChartSpan | null): Slices<WorkSplit> {
+export function* workSplitSlices(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets"> & Partial<Pick<WorkOverTime, "period" | "goingOn">>, by: WorkSplitBy, activities: readonly string[], clock?: LogClock, pinned?: string, within?: ChartSpan | null): Slices<WorkSplit> {
   const starts = work.buckets.map((bucket) => bucket.start);
   // Round LM-C259: of a part of the log's time only its events count, and the cases that run in it.
   const cut = work.period && within?.[2], near = cut ?? within, begin = starts[0], over = cut ? nextPeriod(starts[starts.length - 1], work.period!) : Infinity;
@@ -370,6 +405,8 @@ export function* workSplitSlices(traces: readonly Trace[], work: Pick<WorkOverTi
   const eventBuckets: number[] = [], eventKeys: number[] = [];
   const caseFrom: number[] = [], caseTo: number[] = [], caseKey: number[] = [], caseKeys: number[][] = [];
   let oneValue = by.kind !== "step";
+  // Round LM-C280: open cases go on until the log ends; those whose last event lies before what is shown have a value and no event in it.
+  const goesOn = work.goingOn?.open, waiting: [place: number, key: number][] = [];
   yield* inChunks(traces.length, (chunkFrom, chunkTo) => {
     for (let at = chunkFrom; at < chunkTo; at++) {
       const trace = traces[at];
@@ -393,10 +430,11 @@ export function* workSplitSlices(traces: readonly Trace[], work: Pick<WorkOverTi
         if (time < first) first = time;
         if (time > last) last = time;
       }
-      if (first === Infinity || cut && (first >= over || last < begin)) continue;
+      if (first === Infinity || cut && (first >= over || last < begin && goesOn?.[at] !== 1)) continue;
       if (own === -1) oneValue = false;
+      if (cut && last < begin) { waiting.push([at, own]); continue; }
       caseFrom.push(bucketOf(first));
-      caseTo.push(bucketOf(last));
+      caseTo.push(goesOn?.[at] === 1 ? starts.length - 1 : bucketOf(last));
       caseKey.push(own);
       caseKeys.push([...seen]);
     }
@@ -434,13 +472,14 @@ export function* workSplitSlices(traces: readonly Trace[], work: Pick<WorkOverTi
       change[from * parts + part]++;
       change[(caseTo[i] + 1) * parts + part]--;
     });
+    for (const [, key] of waiting) change[partOf[key]]++;
     open = new Int32Array(starts.length * parts);
     const running = new Int32Array(parts);
     for (let bucket = 0; bucket < starts.length; bucket++)
       for (let part = 0; part < parts; part++) { running[part] += change[bucket * parts + part]; open[bucket * parts + part] = running[part]; }
   }
   return {
-    labels: shown.map((key) => values[key]), others, parts, events, open, totals, caseParts: oneValue ? Int32Array.from(caseKey, (key) => partOf[key]) : null,
+    labels: shown.map((key) => values[key]), others, parts, events, open, totals, caseParts: oneValue ? Int32Array.from(caseKey, (key) => partOf[key]) : null, ...(oneValue && waiting.length ? { before: waiting.map(([place, key]) => [place, partOf[key]] as const) } : {}),
     steps: by.kind === "step" ? shown.map((key) => activities.indexOf(values[key])) : [],
     values: ranked.filter((key) => values[key] !== SPLIT_NONE).map((key) => ({ name: values[key], events: counts[key], cases: valueCases[key] })),
   };

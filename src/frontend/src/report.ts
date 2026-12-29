@@ -909,7 +909,9 @@ function summaryItems(f: ReportFindings): SummaryItem[] {
   if (f.endMarks?.length) tell(null, [`Cases that end with ${f.endMarks.map((step) => `“${step}”`).join(" or ")} are counted as finished, though most cases go on from there.`]);
   // Round LM-C200: that one line's batches lose twice as much as the others', and the night shift's; what a case is given is for the report.
   const written = items.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
-  const [most, besides] = toldNumbers(f).filter((item) => item.result && item !== goesRound && !written.some((line) => line.includes(item.label) && line.includes(numberFigures(item).name))), farOff = ({ figure, othersFigure }: NumberStandOut) => Math.max(figure, othersFigure) >= FAR_LONGER * Math.min(figure, othersFigure);
+  // Round LM-C280: "“Lesson cancelled” is done again right away more often after Morel (23% of the times)", and below it that his cases do it 5.6 times, the others' 1.8 times.
+  const doneAgain = ({ rounds, label }: NumberStandOut) => rounds !== undefined && Boolean(next) && activityNames[next!.then] === rounds && next!.people.some(({ name }) => label.toLowerCase().includes(`“${name.toLowerCase()}”`));
+  const [most, besides] = toldNumbers(f).filter((item) => item.result && item !== goesRound && !doneAgain(item) && !written.some((line) => line.includes(item.label) && line.includes(numberFigures(item).name))), farOff = ({ figure, othersFigure }: NumberStandOut) => Math.max(figure, othersFigure) >= FAR_LONGER * Math.min(figure, othersFigure);
   // Round PA: that the restaurant whose orders wait twice as long is rated lower follows from it, and stood in place of it.
   const waitsSo = (item: NumberStandOut) => written.some((line) => line.startsWith(`Cases with ${item.label} typically wait `));
   if (most) tell({ view: "log", kind: most.kind !== "adds" && farOff(most) && !waitsSo(most) ? "longer" : "here" }, numberSentence(most));

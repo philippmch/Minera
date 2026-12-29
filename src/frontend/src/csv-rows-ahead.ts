@@ -38,6 +38,19 @@ const GOES_ON = 0.5, SEEN = 20;
 /** The part of the rows that must have happened: a file moved in time lies ahead as a whole. */
 const HAPPENED = 0.6;
 
+/**
+ * Round LM-C280: a hotel's complaints come in on Saturdays too and the system closes them on Sundays, while its managers are off: exported on a
+ * Sunday evening, the last weekend was "still to come" and left out. The longest pause the other steps make again and again: the third longest.
+ * Only of those done until the last day: a step that had stopped before says nothing of the days after it.
+ */
+function usualPause(times: readonly number[]): number {
+  const sorted = ascending(times), longest = [0, 0, 0];
+  for (let at = 1; at < sorted.length; at++) { const pause = sorted[at] - sorted[at - 1]; if (pause > longest[2]) { longest[2] = pause; longest.sort((a, b) => b - a); } }
+  return longest[2];
+}
+/** What lies ahead reaches at least so much further than such a pause. */
+const PAUSES = 1.25;
+
 /** When all else ends: rows after it are ahead. `today`: that is only the present day. */
 export interface LogStop { at: number; today?: true }
 
@@ -67,7 +80,7 @@ export function rowsAhead({ cases, steps, times, names }: DatedRows, now: number
     if (counts[0] < FEWEST_AHEAD || counts[0] < AT_PACE * usual || lately < AT_PACE * LAST_MOMENTS * usual || usual * (last[ending[0]] - at) < MISSING * wide || 2 * seen.size < ending.length - ahead) continue;
     let done = 0, followed = 0;
     for (const row of known) if (later.has(steps[row]) && times[row] <= at - wide) { done++; if (over.get(cases[row])! > times[row]) followed++; }
-    if (done >= SEEN && followed >= GOES_ON * done) return { at };
+    if (done >= SEEN && followed >= GOES_ON * done && last[ending[0]] - at > PAUSES * usualPause(known.flatMap((row) => later.has(steps[row]) || last[steps[row]] < at - DAY ? [] : [times[row]]))) return { at };
   }
   // A day to spare: the table may be from another part of the world.
   return enough(now + DAY) ? { at: now + DAY, today: true } : null;

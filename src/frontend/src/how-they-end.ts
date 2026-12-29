@@ -409,12 +409,13 @@ export const slightInShort = (board: EndBoard): boolean[] => [false, ...board.to
 })];
 const SLIGHT = 0.1;
 
-/** Round LM-C273: and which of much: that 47% of the warranty claims from 100,000 km on are refused, 7% of the others, was left to the report. */
+/** Round LM-C273: and which of much: that 47% of the warranty claims from 100,000 km on are refused, 7% of the others, was left to the report.
+ * Round LM-C280: nor that 38% of the children from one district are withdrawn from a waiting list, 12% of the others. */
 export const strongInShort = (board: EndBoard): boolean[] => [false, ...board.told.slice(0, 2).map(([value, end, also = []]) => {
   const { cases, over } = board.values[value], others = withoutAlso(board.values, value, end, also), share = cases[end] / over, beside = others.held / others.over;
   return share - beside >= FAR_APART && share >= FAR_TIMES * beside;
 })];
-const FAR_APART = 0.3, FAR_TIMES = 3;
+const FAR_APART = 0.2, FAR_TIMES = 3;
 /**
  * Whether that tells of the cases with a value ("Customer type “New customer”"). Round LM-C167: that 39% of the loans "of
  * 35,000 or more" end with “Decline” says of those "of 50,000 or more" that they go through it: a number's ranges are one matter.

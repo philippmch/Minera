@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type MineraExport, numberFormat } from "../types";
+import { type MineraExport, numberFormat, type Trace } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { csvBlob } from "../download";
 import { downloadQueryBlob } from "../log-query";
 import { exportBaseName } from "../log-csv";
-import { daysOffByPeriod, isShortPeriod, periodCount, periodsText, periodRange, periodRangeCounts, periodRangeLabel, WORK_PERIODS, WORK_SPLIT_NONE, workLabel, workOverTimeSlices, workSplitSlices, workTicks, type WorkOverTime, type WorkPeriod, type WorkSplit, type WorkSplitBy } from "../work-over-time";
+import { daysOffByPeriod, goingOnText, isShortPeriod, periodCount, periodsText, periodRange, periodRangeCounts, periodRangeLabel, WORK_PERIODS, WORK_SPLIT_NONE, withStillOpen, workLabel, workOverTimeSlices, workSplitSlices, workTicks, type WorkOverTime, type WorkPeriod, type WorkSplit, type WorkSplitBy } from "../work-over-time";
 import { isMadeUp } from "../made-up-day";
+import { noProcess } from "../booked-hours";
+import { logCasesSlices } from "../over-time";
 import { dottedColorColumns } from "../dotted-chart";
 import { OBJECT_TYPE_COLORS } from "../object-type-colors";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
-import { known, SLICED_EVENTS } from "../slices";
+import { known, SLICED_EVENTS, type Slices } from "../slices";
 import { FarDatesLine, useNearDates } from "./FarDatesNote";
 import { LookalikeStepsNote } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
@@ -241,8 +243,15 @@ const splitId = (by: WorkSplitBy) => by.kind === "step" || by.kind === "resource
  */
 export interface WorkSplitRequest { level: "case" | "event" | "resource"; key: string; value?: string; serial: number; }
 
-export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMergeSteps, onMergeResources, onMergeValues, busy = false, splitRequest = null }: {
+/** Round LM-C280: which cases still go on when the log ends; null for a time sheet's projects (booked-hours.ts). */
+function* statesSlices(traces: readonly Trace[], names: readonly string[], logEnd: number | null): Slices<Uint8Array | null> {
+  return noProcess(traces) ? null : (yield* logCasesSlices(traces, names, logEnd)).running;
+}
+
+export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMergeSteps, onMergeResources, onMergeValues, busy = false, splitRequest = null, logSpan = null }: {
   data: MineraExport;
+  /** Round LM-C280: when the log as opened begins and ends, for a filtered part of it. */
+  logSpan?: readonly [number, number] | null;
   /** Round LM-C50: split by a column (and show one of its values alone), asked for from Cases by attribute. */
   splitRequest?: WorkSplitRequest | null;
   /** Round LM-C49: merge the split's steps, resources or values written in more than one way ("nord", "Nord"). */
@@ -275,7 +284,9 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   const { daysOff } = useWorkCalendar();
   const pickedPeriod = chosen && chosen !== auto?.period && fits(chosen) ? chosen : null;
   const other = useSlicedKept(function* () { return { work: pickedPeriod ? yield* workOverTimeSlices(traces, pickedPeriod, clock, within) : null }; }, [traces, clock, pickedPeriod, within], [traces, clock, within], small)?.work ?? null;
-  const work = other ?? auto;
+  // Round LM-C280: cases still open when the log ends are in progress until then, not up to their last event.
+  const states = useSliced(() => load.status === "ready" ? statesSlices(traces, data.activities.map((activity) => activity.name), logSpan?.[1] ?? null) : known(null), [load.status, traces, data, logSpan?.[1]], small);
+  const bars = other ?? auto, work = useMemo(() => bars && states ? withStillOpen(bars, states) : bars, [bars, states]);
   // Round LM-C49: split by a column (the dotted chart's "Colour by" columns): "" = not split.
   const columns = useMemo(() => dottedColorColumns(traces), [traces]);
   const [splitBy, setSplitByState] = useState("");
@@ -412,7 +423,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
       )}
       <p className="query-intro">
         Busiest {per}: <strong>{workLabel(work, busiest.start)}</strong> with {counted(busiest.events, "event")}.
-        Most cases in progress in {per === "10 minutes" ? per : `one ${per}`}: <strong>{numberFormat.format(mostOpen.open)}</strong> ({workLabel(work, mostOpen.start)}).
+        Most cases in progress in {per === "10 minutes" ? per : `one ${per}`}: <strong>{numberFormat.format(mostOpen.open)}</strong> ({workLabel(work, mostOpen.start)}).{goingOnText(work)}
       </p>
       <FarDatesLine near={near} clock={clock} />
       <h3 className="work-title">Events per {per}{one !== null ? <> · {partName(one)}</> : null}</h3>

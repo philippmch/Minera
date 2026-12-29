@@ -270,7 +270,8 @@ export function worthOverTime(work: WorkOverTime, values: Float64Array, split?: 
   const started = new Float64Array(size), finished = new Float64Array(size), change = new Float64Array(size + 1);
   const own = new Float64Array(size * count), changes = new Float64Array((size + 1) * count);
   for (let at = 0; at < work.caseOf.length; at++) {
-    const worth = values[work.caseOf[at]], from = work.caseRanges[2 * at], to = work.caseRanges[2 * at + 1];
+    // Round LM-C280: a case still open when the log ends is not finished by its last event.
+    const worth = values[work.caseOf[at]], from = work.caseRanges[2 * at], to = work.goingOn?.open[work.caseOf[at]] === 1 ? size : work.caseRanges[2 * at + 1];
     if (Number.isNaN(worth)) continue;
     // Round LM-C259: a case may have begun before what is shown, or go on after it.
     const first = Math.max(0, from), end = Math.min(size, to + 1);
@@ -282,6 +283,8 @@ export function worthOverTime(work: WorkOverTime, values: Float64Array, split?: 
     if (from >= 0) own[from * count + part] += worth;
     changes[first * count + part] += worth; changes[end * count + part] -= worth;
   }
+  if (work.goingOn) for (const place of work.before ?? []) if (work.goingOn.open[place] === 1 && !Number.isNaN(values[place])) change[0] += values[place];
+  if (count) for (const [place, part] of split!.before ?? []) if (!Number.isNaN(values[place])) changes[part] += values[place];
   const summed = (cells: Float64Array, wide: number) => {
     const sums = new Float64Array(size * wide), largest = new Float64Array(wide);
     for (let at = 0; at < sums.length; at++) {
