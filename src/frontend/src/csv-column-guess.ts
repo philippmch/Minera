@@ -14,6 +14,7 @@ import {statusTimes} from "./csv-status-times";
 import {stepDurationColumns} from "./csv-step-duration";
 import {shortBeside} from "./csv-said-in-short";
 import {DO_BY} from "./do-by";
+import {lentOut} from "./csv-lent-out";
 import {stepBeside} from "./csv-step-beside";
 import {prospectBeside, shiftColumns} from "./csv-shifts-and-prospects";
 import {sampleEndColumn} from "./step-durations";
@@ -329,8 +330,9 @@ const END_HINT = /(^|[^a-z])closed([^a-z]|$)|(^|[^a-z])atd$|(^|[^a-z])(afgerond|
 // Round LM-C101: "CRS_DEP_TIME", the timetable's of US flights. Round LM-C235: "Basic fin. date" and "Eckendtermin" of an SAP order.
 // Round LM-C239: when an invoice is to be paid or an order is wanted, as other languages say it ("Fälligkeitsdatum", "Gewenste leverdatum", "Förfallodatum", "Échéance").
 // Round LM-C241: the "Streefdatum" of a Dutch ticket, and the dates of the sprint a story is in ("Iteration Start"), which are nothing done to it.
+// Round LM-C277: "Promised for", when an optician said the glasses would be ready, was a step most orders "went through" and many ended with.
 // Round LM-C242: "completeAfterTime" and "completeBeforeTime", the window a delivery is promised in (Onfleet).
-const PLANNED_HINT = /streefdatum|(?:^|[^a-z])(?:complete|deliver|arrive|pick ?up|ship)[ _-]?(?:after|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:iteration|sprint)[ _-](?:start|end|begin|finish)|(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|(?:date|fecha|data)[ _-](?:limite?|tope|butoir)|(?:^|[^a-z])(?:delai|plazo)(?:[^a-z]|$)|expected|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu|^sched[ .]|^bas(?:ic|\.)?[ _]?(?:start|fin)|^eck(?:start|end)|^g[ls]trp$|^req(?:uired|\.)?[ _](?:start|end)|fallig|faellig|gewunscht|wunsch(?:datum|termin|liefer)|gewenste?[ _]|vervaldat|forfall|echeance|scadenza|vencim/;
+const PLANNED_HINT = /streefdatum|(?:^|[^a-z])promised?(?:[^a-z]|$)|(?:^|[^a-z])(?:needed|wanted)[ _-](?:by|on|for|until|date)|zugesagt|versprochen|toegezegd|beloofd|(?:^|[^a-z])prometid|(?:^|[^a-z])(?:complete|deliver|arrive|pick ?up|ship)[ _-]?(?:after|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:iteration|sprint)[ _-](?:start|end|begin|finish)|(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|(?:date|fecha|data)[ _-](?:limite?|tope|butoir)|(?:^|[^a-z])(?:delai|plazo)(?:[^a-z]|$)|expected|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu|^sched[ .]|^bas(?:ic|\.)?[ _]?(?:start|fin)|^eck(?:start|end)|^g[ls]trp$|^req(?:uired|\.)?[ _](?:start|end)|fallig|faellig|gewunscht|wunsch(?:datum|termin|liefer)|gewenste?[ _]|vervaldat|forfall|echeance|scadenza|vencim/;
 // Round LM-C68: names of a kind of happening ("history_type", "Segment Type", "ACTION_CODE"): surer than "name" alone.
 // Round LM-C145: a warehouse's "Work type" beside the "Location" it was done at (Dynamics 365).
 // Round LM-C132: "Encounter Type" beside the "Form" filled in (OpenMRS).
@@ -575,6 +577,9 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
   guess.resourceColumn ??= native(["resource", "org:resource"].filter(name => !names.includes(name) || !calledForItsKind(names, rows, name)));
   const columns = profile(names, rows);
   guess.caseColumn = wholeCase(names, rows, suggested.caseColumn) ?? guess.caseColumn;
+  // Round LM-C277: a library's or a tool store's log goes by what is lent out and comes back.
+  const lent = suggested.caseColumn ? null : lentOut(names, rows, index => columns[index].dates >= columns[index].filled * 0.5 || columns[index].clock >= columns[index].filled * 0.5);
+  if (lent) { guess.caseColumn = lent.thing; if (!suggested.activityColumn || suggested.activityColumn === lent.thing) guess.activityColumn = lent.action; for (const role of ["resourceColumn", "lifecycleColumn"] as const) if (guess[role] === lent.thing || guess[role] === lent.action) delete guess[role]; }
   const calls = callsOf(names, rows);
   if (calls) { guess.caseColumn = calls.caller; guess.activityColumn = calls.outcome; }
   // Round LM-C184: "Lifecycle" of a bank's trades ("Booked", "Confirmed", "Settled") is what was done, not whether a step starts or ends.

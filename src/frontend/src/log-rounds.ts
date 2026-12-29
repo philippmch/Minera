@@ -72,6 +72,11 @@ export function* roundsOfRuns(runs: readonly Run[], names: readonly string[]): S
     }
   });
   const kinds = Math.max(...counts.keys()) + 1;
+  // Round LM-C277: a book that is out as the log ends was last "renewed", as in the middle of many of its loans: that is where the log cuts
+  // a round off. "Closed" comes at the end of a case and nowhere else.
+  const outer = new Int32Array(kinds);
+  for (const { steps } of runs) { outer[steps[0]]++; if (steps.length > 1) outer[steps[steps.length - 1]]++; }
+  const ofItsOwn = (step: number) => 2 * outer[step] >= counts.get(step)!;
   const candidates = [...counts].filter(([, count]) => count >= ENOUGH && count >= EACH * runs.length && count * (STEPS - 0.2) <= events)
     .sort(([a, m], [b, n]) => (first.get(b) ?? 0) - (first.get(a) ?? 0) || n - m).slice(0, LOOKED_AT);
   const found: { step: number; cases: number; wait: number; begins: number; regular: number }[] = [];
@@ -95,7 +100,7 @@ export function* roundsOfRuns(runs: readonly Run[], names: readonly string[]): S
     for (const [step, times] of counts) regular += times * usual(step);
     if (regular < events * REGULAR || present.reduce((sum, times) => sum + times, 0) < count * (STEPS - 0.2)) continue;
     // A case that begins or ends with what no round has is a way of its own, with a loop in it.
-    const own = runs.filter(({ steps }) => usual(steps[0]) < 0.5 || usual(steps[steps.length - 1]) < 0.5).length;
+    const own = runs.filter(({ steps }) => usual(steps[0]) < 0.5 && ofItsOwn(steps[0]) || usual(steps[steps.length - 1]) < 0.5 && ofItsOwn(steps[steps.length - 1])).length;
     if (own > runs.length * 0.2) continue;
     found.push({ step: start, cases: count + led, wait: median(waits), begins: (first.get(start) ?? 0) / runs.length, regular: regular / events });
   }

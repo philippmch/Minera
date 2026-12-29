@@ -31,6 +31,8 @@ import { inChunks, inSlices, known, sharedOnce, sharedSlices, SLICED_EVENTS, Sli
 import { useSliced, useSlicedKept } from "./useSliced";
 import { useWhoElse } from "./useWhoElse";
 import { xesStartRewrite } from "../xes-starts";
+import { AllAtOnceNote } from "./AllAtOnceNote";
+import { allAtOnceSlices } from "../all-at-once";
 import { FarDatesNote } from "./FarDatesNote";
 import { CarriedCasesNote, CaseEndNotes } from "./OpenCasesNote";
 import { useManyRounds } from "./PauseNotice";
@@ -896,6 +898,8 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
   const stepWords = useSliced(() => load.status === "ready" && onMergeSteps ? stepWordSlices(traces, activityNames) : known(null), [load.status, traces, activityNames, !onMergeSteps], small);
   // Round OS: codes that mean several things cannot be told by a list of words: StepDetailsNotice offers what helps there.
   const mixedCodes = useSliced(() => load.status === "ready" && onMergeSteps ? stepDetailSlices(traces, activityNames) : known(null), [load.status, traces, activityNames, !onMergeSteps], small)?.steps === null;
+  // Round LM-C277: what was done to all cases on one day, a price rise or a move to a new system.
+  const atOnce = useSliced(function* () { return load.status === "ready" && onDropSteps ? yield* allAtOnceSlices(yield* casesOfLogSlices(traces, activityNames), clock) : null; }, [load.status, traces, activityNames, clock, !onDropSteps], small);
   const carried = useSliced(function* () { return load.status === "ready" ? yield* carriedOverSlices(yield* caseSpanSlices(yield* casesOfLogSlices(traces, activityNames), calendarSeconds)) : null; }, [load.status, traces, activityNames], small);
   const manyRounds = useManyRounds(traces, activityNames, shownLogName(data.dataset), small);
   // Round LM-C65: dates years away from all the others, said first: they stretch everything below.
@@ -952,6 +956,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
     {renamed && <RenamedStepsNote renamed={renamed} names={activityNames} day={(time) => dayWords(clockDay(clock, time))} onMerge={onMergeSteps} busy={busy} />}
     {data.resources && <LookalikeStepsNote kind="resource" activities={data.resources.resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={busy} />}
     {far && <FarDatesNote far={far} clock={clock} dateOnly={dateOnly} events={timedEvents} onKeep={onKeepPeriod} busy={busy} onFilter={filterIds} />}
+    {atOnce && onDropSteps && <AllAtOnceNote found={atOnce} name={activityNames[atOnce.step]} onDropSteps={onDropSteps} busy={busy} />}
     {/* Round LM-C158: of a filtered log the filters may have left those out that were over. */}
     {carried && !part && manyRounds === false && <CarriedCasesNote ids={Array.from(carried.cases, (index) => traces[index].case_id)} of={traces.length} day={dayWords(clockDay(clock, carried.at))} typical={[longDuration(carried.typical[0]), longDuration(carried.typical[1])]} onFilter={filterIds} busy={busy} />}
     {endings && manyRounds === false && <CaseEndNotes fileBase={fileBase} endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
