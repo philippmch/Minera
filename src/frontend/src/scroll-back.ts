@@ -51,6 +51,10 @@ function putBack(down: number, within = PATIENCE, ready = () => true): void {
   window.requestAnimationFrame(next);
 }
 
+/** Round LM-C298: Undo goes back in the history too, and leaves the page where it is. */
+export function stayPut(): void { stays = true; }
+let stays = false;
+
 /** Keeps how far down each page is in the browser's history, and goes there again with Back, Forward and a reload. */
 export function useScrollBack(): void {
   useEffect(() => {
@@ -70,7 +74,7 @@ export function useScrollBack(): void {
     const scrolled = () => { window.clearTimeout(timer); page = window.location.href; timer = window.setTimeout(note, STILL); };
     // A click may lead away before the scroll was over.
     const pressed = () => { page = window.location.href; note(); };
-    const back = (event: PopStateEvent) => { window.clearTimeout(timer); stop(); putBack(kept(event.state)); };
+    const back = (event: PopStateEvent) => { window.clearTimeout(timer); stop(); if (!stays) putBack(kept(event.state)); stays = false; };
     window.addEventListener("scroll", scrolled, { passive: true }); window.addEventListener("pointerdown", pressed, true); window.addEventListener("keydown", pressed, true); window.addEventListener("popstate", back);
     return () => { history.scrollRestoration = before; window.clearTimeout(timer); window.removeEventListener("scroll", scrolled); window.removeEventListener("pointerdown", pressed, true); window.removeEventListener("keydown", pressed, true); window.removeEventListener("popstate", back); };
   }, []);

@@ -202,7 +202,8 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
   for (const part of [null, ...parts]) {
     const own = part ? yield* tallySlices(deeds, when, told, part.cases) : whole, rest = part ? less(whole, own) : null, errors = part ? partErrors : wholeErrors;
     const settled = ({ all, yet, coming }: Tally, deed: number, at: number) => yet[deed * count + at] < UNFINISHED * Math.max(1, all[at]) && !recent?.[at] && !(deeds.ahead?.goOn && coming[deed * count + at] >= TO_COME * Math.max(1, all[at]));
-    const every = when.periods.map((_, at) => at).filter((at) => whole.all[at] > 0), over = (deed: number) => every.filter((at) => settled(own, deed, at) && (!rest || settled(rest, deed, at)));
+    // Round LM-C298: whether a manuscript is turned down stands in its row once it is: of those handed in since October all that were had not even been reviewed.
+    const every = when.periods.map((_, at) => at).filter((at) => whole.all[at] > 0 && !(part?.toCome && whole.open[at] >= UNFINISHED * whole.all[at])), over = (deed: number) => every.filter((at) => settled(own, deed, at) && (!rest || settled(rest, deed, at)));
     const enough = (usable: readonly number[]) => usable.length >= 4 && sum(own.all, usable) >= 2 * FEWEST;
     if (!enough(every)) continue;
     for (let deed = 0; deed < deeds.deeds.length; deed++) {

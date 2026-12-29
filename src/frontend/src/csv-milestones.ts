@@ -476,7 +476,9 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   const ofAnother = (name: string) => [...others].some((of) => name.startsWith(`${of}.`));
   // Round LM-C103: a truck or a ship is loaded; a row is where nothing else is moved.
   const moved = names.some((name) => /gate|discharg|unload|depart|arriv|dispatch|deliver|shipp|picked|packed|sail/.test(plain(name)));
-  const ofSystem = (name: string) => SYSTEM_NAME.test(name) && !(moved && /^loaded/.test(name));
+  // Round LM-C298: and what was found, handed in or received is stored on a shelf.
+  const taken = names.some((name) => /found|handed|received|collect|returned|dispos|picked/.test(plain(name)));
+  const ofSystem = (name: string) => SYSTEM_NAME.test(name) && !(moved && /^loaded/.test(name)) && !((moved || taken) && /^stored/.test(name));
   names.forEach((name, index) => {
     const values = valuesOf(index);
     // Round LM-C60: a record's system dates ("sys_created_on" beside ServiceNow's "opened_at") are no step either.

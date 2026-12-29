@@ -1967,6 +1967,8 @@ const DEADLINE_WORDS = new Set(["date", "dates", "due", "planned", "plan", "targ
   "frist", "fallig", "falligkeit", "falligkeitsdatum", "falligkeitstag", "termin", "bis", "zum", "datum", "soll", "geplant", "geplanter", "geplantes", "plantermin", "solltermin", "spatestens", "zieldatum", "stichtag", "echeance", "delai", "limite", "butoir", "prevue", "prevu", "fecha", "limite", "vencimiento", "plazo", "data", "scadenza", "entro", "deadlinedatum", "streefdatum", "vervaldatum", "uiterste", "uiterlijk"]);
 /** Words that name the same step ("delivery" is when the order ships or is dispatched). */
 const SAME_STEP: readonly string[][] = [["deliver", "ship", "dispatch", "send", "sent", "liefer", "geliefert", "ausgeliefert", "versand", "versend", "zugestellt"], ["pay", "paid", "settle", "zahl", "bezahl", "gezahlt", "beglichen"], ["respon", "repl", "answer", "antwort", "beantwort"], ["approv", "accept", "sign", "genehmig", "freigeb", "freigabe", "freigegeb"], ["close", "complet", "finish", "resolv"], ["invoic", "bill"],
+  // Round LM-C298: "Agreed arrival" is kept by "Arrived", as the word is too long to be the same by its first letters.
+  ["arriv", "ankunft", "angekommen", "eingetroffen", "llegada", "llegad", "aankomst", "aangekomen"],
   // Round LM-C279: a loan "due back" is met when it is returned, not when its papers are closed a week later.
   ["return", "ruckgab", "zuruckgegeb", "rendu", "restitu", "devol", "devuel", "terug"]];
 /** The word alone: "Due back", not "Background check" or "Backup". */

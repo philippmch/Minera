@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–QB (2026-11-05 to 2026-12-29, cloud container)
+## Review-fix loop, rounds T–QC (2026-11-05 to 2026-12-29, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -21976,6 +21976,20 @@ Checks: `tests/usability-lmc148.test.ts` (19) and `minera_server_review_lmc148_t
 `review-harness/round-lm-c148/round-lm-c148.tgz`.
 
 Next round (LM-C149): a machine's log is three cases of 1,500 events, where each round from "Load" to "Eject" is what one wants to compare (offer to cut long cases at the step that begins a round); where all steps hold the same share of the time the report's two tables of it say nothing; a clustering made in one tab is still replaced by one made in another (said so on export). BPMN pictures with long names were not looked at. Still open from before: the ones named under LM-C147.
+
+Round LM-C298, the import/filter/statistics/export line after LM-C297: Back takes off a filter, an address names its log, and five new kinds of logs read as somebody has them.
+Filters kept, undone and gone back to in the browser, with a reload and a second tab in between (`back298.js`, `back298b.js`); then five new files with planted faults (`gen298.py`: account applications and their checks, lost property, manuscripts of a journal, callouts to lifts, card payment disputes) with their picker (`sel298.js`), "In short" and report (`short297.js`, `says.js`). Frontend only.
+
+- **Back takes off the filter set last, Forward puts it on again** (`filter-entries.ts`, new). Keep on a value, look, press Back: the view before came up with the filter still on it. Every change of the filters is now an entry of its own in the browser's history, which knows the filters it was seen with; Undo goes back in the history too, and leaves the page where it is (`stayPut`). It also works after a reload. Filters that list thousands of cases are kept in memory, not in the history, and so are gone after a reload: the filters shown then stay.
+- **An address opens its log** (`log-address.ts`, new): "?log=...#/view/timing" in a second tab or as a bookmark opens the same log on that view; it led to the start page. It works for logs this browser still keeps; for others the start page says so. The views in the sidebar are links now, so Ctrl+click opens one in another tab.
+- **Overdue steps of rows without a time, in "In short" and the report** (`leftOutOverdueText`): "52 steps of 52 cases are overdue as the log ends ... They have no time in the file, so they are in no other figure here." It stood on the Event log alone. With filters it is told of the cases shown.
+- **Callouts**: "Agreed arrival" is a plan and no step, and is held against "Arrived"; it was held against the dispatch, which 100% kept. **Lost property**: "Stored on" is a step beside dates of finding and returning, not a record's own date.
+- **Two lines that misled**: applications given up after weeks were told as "go through without a person, typically in 30 days", as if that were automation; the line now says that they end with "Abandoned" (`endsAt` in `system-work.ts`) and stands further down. "Since Oct 2025 all of the cases with Decision “Reject” go through “Desk rejected” instead of “Rejected”" was only that slow decisions had not been made yet: of values that come with a later step, months with many open cases are left out (`toCome` in `changesOf`).
+
+Checks: `tests/usability-lmc298.test.ts`, new (10); nineteen changed rules were put back in turn (`mut298.py`): eighteen made a test fail, for the last the test was sharpened until it did. Full vitest 16,163 in four parts, all passed; tsc and the build are clean. 134 older logs say the same before and after; of the date columns of all tables only the two above are read otherwise (`plan296.ts`). No C++ changed, so ctest and the replay were not run. History, reload, second tab and the reports were checked in Chromium.
+Harness: `review-harness/round-lm-c298/round-lm-c298.tgz` in the project files (README.lmc298).
+
+Next round (LM-C299): cases whose open steps were left out for an empty time count as over ("7% end with “Root cause analysis”", "39 cases stop at a step ... long before the log ends" of the corrective actions), and should count as still running. A column "Returned" (Yes/No) that only repeats an end step is told as a reason for how long cases take. "None of the cases with rows (count) “1” ... do it more than once" is told of a column the app made itself. The half of the callouts' planted fault that is about the night ("Trapped persons" late at night) is told without the night. Still open: a single sheet's steps named after the file, a condition only half filled in is no part of a draft, and the ones named under LM-C294.
 
 Round LM-C297, the import/filter/statistics/export line after LM-C296: work past its day that nobody has done, and what a browser itself offers (its tabs, Back, reload, Ctrl+P).
 Four new files with planted faults (`gen297.py`: New York's restaurant inspections as the city publishes them, freedom of information requests, the actions on bills of a parliament, a list of corrective actions) opened and read as somebody has them (`short297.js`, `rows297.js`, `says.js`), and the browser's own buttons pressed on them (`back297.js`, `print297.js`, `zoom297.js`). Frontend only.

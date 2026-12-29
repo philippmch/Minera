@@ -10,11 +10,13 @@ import { saysDoneYet, STILL_OPEN } from "./case-columns";
 import { forEachPieceOf } from "./csv-date-time";
 import { plannedColumnName } from "./csv-column-guess";
 import type { LogClock } from "./log-clock";
-import type { OverdueTasks } from "./overdue-tasks";
+import type { ComparisonText } from "./compare";
+import { taskStepsText, type OverdueTasks } from "./overdue-tasks";
 import { ascending } from "./sorted";
 import { startNamed } from "./step-durations";
+import { longDuration } from "./timing-overview";
 
-export interface OverdueRows extends Pick<OverdueTasks, "label" | "tasks" | "steps" | "typical"> { cases: string[] }
+export interface OverdueRows extends Pick<OverdueTasks, "label" | "tasks" | "steps" | "typical"> { cases: string[]; /** Each of the rows: its case and step, and since how many seconds its day is over. */ rows: { id: string; step: string; since: number }[] }
 
 /** Rows for it to be told, and rows without a time kept at most. */
 const FEWEST = 5, MOST_ROWS = 200_000;
@@ -47,17 +49,31 @@ export async function overdueRows(file: File, delimiter: string, { caseColumn, a
   // Where a column says which rows are done, what was cancelled without a day is not overdue.
   const status = names.findIndex((name, at) => !roles.includes(at) && saysDoneYet(name, [...texts[at]]));
   const undone = status < 0 ? left : left.filter((cells) => STILL_OPEN.test(cells[status]?.trim() ?? ""));
-  let best: OverdueRows | null = null;
+  let best: Pick<OverdueRows, "label" | "rows"> | null = null;
   for (const at of planned) {
     const days = undone.map((cells) => cells[at]?.trim() || null), filled = days.filter((day) => day !== null);
     if (filled.filter((day) => readsAsDate(day!)).length < 0.9 * filled.length) continue;
-    const dayFirst = dayFirstDates([...days, ...texts[at]]), late = undone.flatMap((cells, row) => { const time = days[row] === null ? NaN : dateInstant(days[row]!, dayFirst, clock); return time < end ? [{ cells, time }] : []; });
-    if (late.length < FEWEST || best && late.length <= best.tasks) continue;
-    const steps = new Map<string, number>(), waited = ascending(late.map(({ time }) => (end - time) / 1000));
-    for (const { cells } of late) { const step = cells[roles[1]].trim(); steps.set(step, (steps.get(step) ?? 0) + 1); }
-    best = { label: names[at], tasks: late.length, typical: waited[Math.ceil(0.5 * waited.length) - 1],
-      steps: [...steps].map(([name, tasks]) => ({ name, tasks })).sort((a, b) => b.tasks - a.tasks),
-      cases: [...new Set(late.sort((a, b) => a.time - b.time).map(({ cells }) => cells[roles[0]].trim()))] };
+    const dayFirst = dayFirstDates([...days, ...texts[at]]), rows = undone.flatMap((cells, row) => {
+      const time = days[row] === null ? NaN : dateInstant(days[row]!, dayFirst, clock);
+      return time < end ? [{ id: cells[roles[0]].trim(), step: cells[roles[1]].trim(), since: (end - time) / 1000 }] : [];
+    });
+    if (rows.length >= FEWEST && rows.length > (best?.rows.length ?? 0)) best = { label: names[at], rows };
   }
-  return best;
+  return best && overdueOf(best);
 }
+
+/** The same of the cases shown alone (`among`), those overdue longest first; null where none of them has one. */
+export function overdueOf({ label, rows: all }: Pick<OverdueRows, "label" | "rows">, among?: { has: (id: string) => boolean }): OverdueRows | null {
+  const rows = among ? all.filter(({ id }) => among.has(id)) : all;
+  if (!rows.length) return null;
+  const steps = new Map<string, number>(), waited = ascending(rows.map(({ since }) => since));
+  for (const { step } of rows) steps.set(step, (steps.get(step) ?? 0) + 1);
+  return { label, rows, tasks: rows.length, typical: waited[Math.ceil(0.5 * waited.length) - 1], steps: [...steps].map(([name, tasks]) => ({ name, tasks })).sort((a, b) => b.tasks - a.tasks),
+    cases: [...new Set([...rows].sort((a, b) => b.since - a.since).map(({ id }) => id))] };
+}
+
+/** Round LM-C298: for a report, whose reader does not see the notes above the open log: these steps are in none of its figures. */
+export const leftOutOverdueText = (found: OverdueRows): ComparisonText[] => {
+  const one = found.tasks === 1;
+  return [{ b: `${found.tasks.toLocaleString("en-US")} step${one ? "" : "s"}` }, ` of ${found.cases.length.toLocaleString("en-US")} case${found.cases.length === 1 ? "" : "s"} ${one ? "is" : "are"} `, { b: "overdue" }, ` as the log ends: ${one ? "its" : "their"} “${found.label}” has passed, typically ${longDuration(found.typical)} ago, and nobody has done ${one ? "it" : "them"} yet.${taskStepsText(found)} ${one ? "It has" : "They have"} no time in the file, so ${one ? "it is" : "they are"} in no other figure here.`];
+};

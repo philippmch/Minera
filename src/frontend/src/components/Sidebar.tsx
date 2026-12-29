@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Tab } from "../app-logic";
 import { EVERYDAY_TOOLS, REFERENCE_TOOLS, VIEW_GROUPS, groupTools, searchTools, type ToolId, type ViewSpec } from "../tools";
+import { routeHash } from "../routing";
 import { BrandMark, FileButton, PaletteShortcut, ThemeToggle } from "./ui";
 
 export interface SidebarDataset {
@@ -101,14 +102,15 @@ export function Sidebar({ dataset, views, activeView, onSelectView, workspace, a
                 <div className="sidebar-group" key={group.id}>
                   <span className="sidebar-label">{group.title}</span>
                   {items.map((view) => (
-                    <button
+                    <a
                       key={view.id}
+                      href={routeHash({ kind: "view", id: view.id })}
                       className={activeTool === null && activeView === view.id ? "sidebar-item active" : "sidebar-item"}
                       aria-current={activeTool === null && activeView === view.id ? "page" : undefined}
-                      onClick={() => onSelectView?.(view.id)}
+                      onClick={(event) => { if (event.ctrlKey || event.metaKey || event.shiftKey) return; event.preventDefault(); onSelectView?.(view.id); }}
                     >
                       {view.title}
-                    </button>
+                    </a>
                   ))}
                 </div>
               );

@@ -128,6 +128,8 @@ export const NO_HISTORY: FilterHistory = { log: "", past: [], future: [] };
 const STEPS_KEPT = 50;
 const written = (options: AppliedOptions) => JSON.stringify(Object.entries(options).filter(([, value]) => value !== undefined).sort(([a], [b]) => a < b ? -1 : 1));
 
+export const sameOptions = (a: AppliedOptions, b: AppliedOptions): boolean => a === b || written(a) === written(b);
+
 /** The history after `next` took the place of `before` on a log; `step`: it was undone or redone, not newly applied. */
 export function filtersApplied(history: FilterHistory, log: string, before: AppliedOptions, next: AppliedOptions, step?: "undo" | "redo"): FilterHistory {
   const { past, future } = history.log === log ? history : NO_HISTORY;

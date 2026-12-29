@@ -5,6 +5,7 @@ import { useCompareChoice } from "../compare-choice";
 import { wholeFlatCases } from "../flat-cases";
 import { tooManySteps } from "../finding-help";
 import { shownLogName } from "../opened-log-file";
+import { overdueOf, type OverdueRows } from "../overdue-rows";
 import { usePhases } from "../phases";
 import type { ReportFindings } from "../report";
 import { firstFindingSlices, phaseFindingSlices, reportFindingSlices, soonFindingSlices, type ReportRequest } from "../report-findings";
@@ -25,9 +26,9 @@ import { sameList, useSliced } from "./useSliced";
  * Round PC: with `lines`, `each` holds what is found so far after every single finding, for "In short".
  * Round PE: `compares` begins with what sets filtered cases apart before the rest is asked for: `beside` holds that, undefined until it is known.
  */
-export function useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins = false, lines = false, compares = ready, quietly = false }: {
+export function useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins = false, lines = false, compares = ready, quietly = false, rowsOverdue }: {
   data: MineraExport; traces: readonly Trace[]; ready: boolean; logSpan?: readonly [number, number] | null; filters: readonly string[]; allCases: number | null;
-  stoppedFiltered: boolean; filtered: boolean; wholeId?: string; map: ReportPicture | null; mapNote: string | null; small: boolean; begins?: boolean; lines?: boolean; compares?: boolean; quietly?: boolean;
+  stoppedFiltered: boolean; filtered: boolean; wholeId?: string; map: ReportPicture | null; mapNote: string | null; small: boolean; begins?: boolean; lines?: boolean; compares?: boolean; quietly?: boolean; rowsOverdue?: OverdueRows | null;
 }): { request: ReportRequest; first: ReportFindings | null; each: ReportFindings | null; beside: Pick<ReportFindings, "comparison" | "duration"> | null | undefined; findings: ReportFindings | null } {
   const [working] = useWorkingHours();
   const name = shownLogName(data.dataset), [targets] = useCaseTargets(name), [rules] = useCaseRules(name), [systemMarks] = useSystemMarks(name);
@@ -44,7 +45,9 @@ export function useReportFindings({ data, traces, ready, logSpan, filters, allCa
   const choice = useCompareChoice();
   const { result, overview, since, pending, byFilter, duration } = useComparison({ data, traces, ready: compares && !many, filtered, wholeId, choice, lazy: true });
   const phases = usePhases(name), phased = useSliced(() => ready && !many && phases.length ? phaseFindingSlices(request, phases) : known(null), [ready, data, traces, working.on && working, logSpan?.[1], phases], small, quietly);
-  const findings = useMemo(() => worked && !pending && (phased || many || !phases.length) ? { ...worked, comparison: result, overview, since, phases: phased } : null, [worked, pending, result, overview, since, phased, phases, many]);
+  // Round LM-C298: of the cases shown alone.
+  const leftOut = useMemo(() => ready && rowsOverdue ? overdueOf(rowsOverdue, filtered ? new Set(traces.map(({ case_id }) => case_id)) : undefined) : null, [ready, rowsOverdue, filtered, traces]);
+  const findings = useMemo(() => worked && !pending && (phased || many || !phases.length) ? { ...worked, comparison: result, overview, since, phases: phased, leftOut } : null, [worked, pending, result, overview, since, phased, phases, many, leftOut]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `duration` goes by the hours and the log
   const beside = useMemo(() => !byFilter ? null : pending ? undefined : { comparison: result, duration }, [byFilter, pending, result, working.on && working]);
   return { request, beside, first: soFar && sameList(soFar.asked, asked) ? soFar.findings : first, each: each && sameList(each.asked, asked) ? each.findings : null, findings };

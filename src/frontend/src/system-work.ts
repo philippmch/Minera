@@ -189,6 +189,8 @@ export interface SystemWork {
   compared: readonly number[];
   /** Left out: still running, or not known for a step that names nobody. */
   running: number; unclear: number;
+  /** Round LM-C298: the step nearly all the cases without a person end with, and hardly any other, where they take longer: they were given up, not done by themselves. */
+  endsAt: number | null;
   /** The typical time of the cases without a person and of the others (seconds), where notably apart. */
   times: readonly [number, number] | null;
   /** The cases without a person by when they started, and since when there are more or fewer (`at`, null: no change). */
@@ -202,6 +204,8 @@ export interface SystemWork {
 const SYSTEM = 1, AWAY = 2;
 /** Standard errors a change must have at least, and changes of steps told. */
 const ERRORS = 4, TOLD = 2;
+/** The part of the cases without a person that end with one step for it to be what they are, and of the others that do not. */
+const SAME_END = 0.95;
 /** Steps listed to pick from on Compare. */
 const LISTED = 8;
 const wide = (before: number, after: number) => Math.abs(after - before) >= 0.05;
@@ -232,18 +236,22 @@ function* countSystemWork({ table, running, later }: Pick<LogCases, "table" | "r
   } });
   if (!system && !outside) return null;
   let cases = 0, without = 0, one = 0, open = 0, unclear = 0;
+  const lastOwn = new Float64Array(names.length), lastOthers = new Float64Array(names.length);
   for (let index = 0; index < size; index++) {
     // A case with a person's step had one, whatever else it lacks; how many is not known beside a step that names nobody.
     if (running[index]) { open++; touched[index] = -1; onlyStep[index] = -1; continue; }
     if (blank[index] && !touched[index]) { unclear++; touched[index] = -1; continue; }
     if (blank[index]) onlyStep[index] = -1;
     cases++;
+    if (offsets[index + 1] > offsets[index]) (touched[index] ? lastOthers : lastOwn)[steps[offsets[index + 1] - 1]]++;
     if (!touched[index]) without++;
     if (onlyStep[index] >= 0) { one++; own[onlyStep[index]].only++; }
   }
   yield;
   const when = yield* casePeriodSlices(table, clock, measure, later);
-  const work: SystemWork = { system, people: person, outside, nobody, ...yield* waitedFor(table, running, (who) => who < 0 ? nobodyIs ? "system" : "nobody" : mask[who] === SYSTEM ? "system" : mask[who] ? "outside" : "people", measure, clock), touched, onlyStep, cases, without, one, running: open, unclear, times: yield* timesApart(table, touched, measure), periods: null, change: null, stepChanges: [],
+  const most = lastOwn.reduce((best, own, step) => own > lastOwn[best] ? step : best, 0), endsAt = without && lastOwn[most] >= SAME_END * without && lastOthers[most] <= (1 - SAME_END) * (cases - without) ? most : null;
+  const times = yield* timesApart(table, touched, measure);
+  const work: SystemWork = { system, people: person, outside, nobody, ...yield* waitedFor(table, running, (who) => who < 0 ? nobodyIs ? "system" : "nobody" : mask[who] === SYSTEM ? "system" : mask[who] ? "outside" : "people", measure, clock), touched, onlyStep, cases, without, one, running: open, unclear, endsAt: times && times[0] > times[1] ? endsAt : null, times, periods: null, change: null, stepChanges: [],
     compared: own.filter(({ only }) => only > 0).sort((a, b) => b.only - a.only).slice(0, LISTED).map(({ step }) => step),
     steps: own.filter((item) => item.system + item.people + item.outside + item.nobody > 0).sort((a, b) => b.people - a.people || b.system - a.system || b.outside - a.outside || a.step - b.step) };
   if (!when) return work;
@@ -345,11 +353,11 @@ export const handWords = ({ outside }: Pick<SystemWork, "outside">) => outside ?
 export const outsideWords = (outsiders: readonly string[]): string => outsiders.length === 1 ? `“${outsiders[0]}”` : "people outside";
 
 /** How many cases go through without a person, in a sentence. */
-export function withoutPersonSentence(work: SystemWork, duration: (seconds: number) => string): ComparisonText[] | null {
+export function withoutPersonSentence(work: SystemWork, duration: (seconds: number) => string, names: readonly string[] = []): ComparisonText[] | null {
   const { cases, without, times } = work, said = handWords(work);
   if (!cases) return null;
   if (!without) return ["No case goes through ", { b: said.without }, "."];
-  return [{ b: `${shareText(without, cases)} of the cases` }, ` (${count(without)} of ${count(cases)}) go through ${said.without}${times ? `, typically in ${duration(times[0])}; the others take ${duration(times[1])}` : ""}.`];
+  return [{ b: `${shareText(without, cases)} of the cases` }, ` (${count(without)} of ${count(cases)}) go through ${said.without}${work.endsAt !== null ? `: they end with “${names[work.endsAt]}”` : times ? `, typically in ${duration(times[0])}; the others take ${duration(times[1])}` : ""}.`];
 }
 
 /** Below this share of the cases' time a wait goes unnamed, unless it is all there is to say. */
@@ -369,7 +377,7 @@ export function systemSentences(work: SystemWork, systems: readonly string[], na
   const done = work.system + work.people + work.outside + work.nobody, out: ComparisonText[][] = [], short = (all: readonly string[]) => list(all.length > NAMED ? [...all.slice(0, NAMED - 1), `${all.length - NAMED + 1} more`] : all), said = handWords(work);
   if (work.system) out.push([{ b: `${upper(shareText(work.system, done))} of the steps` }, ` are done by ${systems.length ? `${systems.length === 1 ? "a system" : "systems"}: ${short(systems)}` : "systems, all of them steps that name nobody"}.`]);
   if (work.outside) out.push([{ b: `${upper(shareText(work.outside, done))} of the steps` }, ` are done by people outside: ${short(outsiders)}.`]);
-  const line = withoutPersonSentence(work, duration);
+  const line = withoutPersonSentence(work, duration, names);
   if (line) out.push(line);
   if (work.change) out.push([`${work.change.since} `, { b: shareWords(work.change.shares[1]) }, ` of the cases do, ${shareWords(work.change.shares[0])} before.`]);
   const [first] = [...work.steps].sort((a, b) => b.only - a.only);

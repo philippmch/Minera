@@ -2,7 +2,7 @@ import { holdsTableRows, keptUpload } from "./kept-uploads";
 import { onPageLogGone, showPageLog } from "./page-log";
 import { focusTitle, usePageFocus } from "./page-focus";
 import { usePageTitle } from "./page-title";
-import { useScrollBack } from "./scroll-back";
+import { stayPut, useScrollBack } from "./scroll-back";
 import { usePrintPage } from "./print-page";
 import { readiedTable, readyTableAhead } from "./readied-table";
 import {amountsText, fileWithPlainAmounts, readAmounts} from "./csv-amounts";
@@ -54,7 +54,7 @@ import {dateOrderOf, dateOrderText, fileWithDatesTurned} from "./csv-date-order"
 import { withoutPreamble } from "./csv-preamble";
 import { closingOf, closingText, withoutClosing } from "./csv-closing";
 import { incompleteRowsText } from "./untimed-rows";
-import { UntimedRowsNotice } from "./components/UntimedRowsNotice";
+import { UntimedRowsNotice, useOverdueRows } from "./components/UntimedRowsNotice";
 import { SampleFrameChooser } from "./components/SampleFrameChooser";
 import { OwnColumnsChooser } from "./components/OwnColumnsChooser";
 import { isXesName, narrowedLogFile, narrowedLogOf, narrowedNotice, type NarrowedLog } from "./own-columns";
@@ -128,7 +128,9 @@ import { archiveLogFiles, archiveNote, archiveNoteText, archivePickFile, isZipNa
 import { filtersWithRenames, followedName, formFiltersFollowing } from "./rename-carry";
 import { carriedWithoutFilters } from "./filter-form-seed";
 import { withDraft, type FormDraft } from "./form-draft";
-import { filterParts, filtersApplied, NO_HISTORY, type FilterHistory, type FilterPart } from "./filter-parts";
+import { addressedLog, useLogAddress } from "./log-address";
+import { entryOf, entryStep, filterEntry, filtersAt } from "./filter-entries";
+import { filterParts, filtersApplied, NO_HISTORY, sameOptions, type FilterHistory, type FilterPart } from "./filter-parts";
 import { fileWithPlainNames, withNumberedColumns } from "./csv-headerless";
 import { fileWithStepClocks, stepClocksText } from "./csv-step-clocks";
 import { fileOfTablesApart } from "./csv-tables-apart";
@@ -554,6 +556,8 @@ export default function App() {
   const [reopenable, setReopenable] = useState<LastLog | null>(null);
   const [earlierLogs, setEarlierLogs] = useState<EarlierLog[]>([]);
   const restoring = useRef<LastLog | null>(null), restoreLoad = useRef(false);
+  // Round LM-C298: a view's address stands while its log is opened again: it was the start page's until then, and Back asked whether to close the log.
+  const [reopening, setReopening] = useState(() => (tabLogId() ?? addressedLog(window.location)?.id ?? null) !== null && parseRoute(window.location.hash).kind === "view");
   // Alignments the backend computed on demand, cached per miner for the current
   // analysis so revisiting a model never refetches. Reset whenever data changes.
   const alignCache = useRef<Record<string, Alignments>>({});
@@ -592,7 +596,7 @@ export default function App() {
   // rollback window (60 s) ends.
   // Only a cancel that stopped a mine the backend was running (canceled: true) leaves a mine stopping; a newer load
   // waits for it itself (waitForCanceledMine), so a cancel that settles after one began changes nothing.
-  const cancelSourceLoad = () => {compareNext.current = false; const epoch = loadEpoch.current, {previous, rollback} = abortSourceLoad(); handBackLiveSource(previous?.previousSource, rollback); void rollback.then(outcome => {if (outcome?.confirmed && outcome.canceled !== false && epoch === loadEpoch.current) setStoppingMine(true);});};
+  const cancelSourceLoad = () => {compareNext.current = false; setReopening(false); const epoch = loadEpoch.current, {previous, rollback} = abortSourceLoad(); handBackLiveSource(previous?.previousSource, rollback); void rollback.then(outcome => {if (outcome?.confirmed && outcome.canceled !== false && epoch === loadEpoch.current) setStoppingMine(true);});};
   // A failed load: roll the backend back in case it published the session before the response failed to arrive,
   // or the response arrived but could not be applied (it was never acknowledged).
   const failSourceLoad = (pending: {request_id: string; posted: boolean; previousSource: string | null} | null) => {if (pending) handBackLiveSource(pending.previousSource, pending.posted ? sendCancel(pending.request_id) : Promise.resolve(undefined));};
@@ -1338,21 +1342,25 @@ export default function App() {
   // the start page offers the last log. A #/tool link opens only that tool.
   useEffect(() => {
     const store = lastLogStore.current;
-    if (!store) return;
+    if (!store) { setReopening(false); return; }
     let live = true;
     const linkedTool = initialToolFromHash(window.location.hash) !== null;
+    // Round LM-C298: a second tab, or a bookmark, has the log in its address.
+    const linked = tabLogId() ? null : addressedLog(window.location), wantedLog = tabLogId() ?? linked?.id ?? null;
     const offered = async () => {
       // Another tab may have opened a log since: this tab's is among the earlier ones then.
-      const own = tabLogId(), earlier = await readEarlierLogs(store);
+      const own = wantedLog, earlier = await readEarlierLogs(store);
       const record = own && !linkedTool && earlier.some((log) => log.id === own) ? await takeEarlierLog(store, own) : await readLastLog(store);
       if (live) setEarlierLogs(await readEarlierLogs(store));
       return record;
     };
     void offered().then((record) => {
+      if (live && record?.id !== wantedLog) setReopening(false);
+      if (live && linked && record?.id !== linked.id) setError("This address is of a log that is no longer kept in this browser. Open its file again.");
       if (!live || !record) return;
       // Offered on the start page too, should the reopen fail.
       setReopenable(record);
-      if (tabLogId() === record.id && !linkedTool && !sourceRequest.current && !liveSource.current) restoreLastLog(record);
+      if (wantedLog === record.id && !linkedTool && !sourceRequest.current && !liveSource.current) restoreLastLog(linked ? { ...record, route: linked.route } : record);
     });
     return () => { live = false; };
     // Once, on start.
@@ -1546,8 +1554,11 @@ export default function App() {
     if (traces.length) durationStarts.current.set(id, column);
     return column;
   }, () => null);
+  // Round LM-C298: the filters being applied, for the browser's history (filter-entries.ts).
+  const askedFilters = useRef<(FilterOptions & MinerOptions) | null>(null);
   const applyFilters = (filters: FilterOptions & MinerOptions, step?: "undo" | "redo") => {
     if (!source) return;
+    askedFilters.current = filters;
     const known = durationStarts.current.get(sourceId);
     if (!needsStartColumn(filters) || known !== undefined || !data) {
       applyFiltersNow(withDurationStart(filters, known ?? null), step);
@@ -1660,7 +1671,25 @@ export default function App() {
   const ownHistory = filterHistory.log === historyLog ? filterHistory : NO_HISTORY;
   const undoTo = ownHistory.past.at(-1), redoTo = ownHistory.future.at(-1);
   const stepFilters = useRef<(step: "undo" | "redo") => boolean>(() => false);
-  stepFilters.current = (step) => { const to = step === "undo" ? undoTo : redoTo; if (!to || mining || tool !== null) return false; putFilters(to, step); return true; };
+  stepFilters.current = (step) => {
+    const to = step === "undo" ? undoTo : redoTo;
+    if (!to || mining || tool !== null) return false;
+    // Round LM-C298: the change undone is the page before in the browser's history, so Back does not bring the filter up again.
+    if (step === "undo" && entryOf(window.history.state)?.changed && filtersAt(window.history.state, sourceId)) { stayPut(); window.history.back(); return true; }
+    putFilters(to, step);
+    return true;
+  };
+  const turnToEntry = useRef<(state: unknown) => void>(() => {});
+  turnToEntry.current = (state) => {
+    const at = filtersAt(state, sourceId);
+    if (!at || !data || restoring.current || parseRoute(window.location.hash).kind !== "view" || sameOptions(at, askedFilters.current ?? appliedFilters ?? {})) return;
+    putFilters(at, undoTo && sameOptions(at, undoTo) ? "undo" : redoTo && sameOptions(at, redoTo) ? "redo" : undefined);
+  };
+  useEffect(() => {
+    const onBack = (event: PopStateEvent) => turnToEntry.current(event.state);
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || pasteIntoField(event.target)) return;
@@ -2019,6 +2048,8 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Round LM-C297: rows without a time that nobody has done though their day has passed; LM-C298: for the report as well.
+  const rowsOverdue = useOverdueRows({ untimed: source?.untimedRows, file: source?.file, delimiter: source?.delimiter ?? ",", roles: source?.options ?? {}, clock: source?.clock, end: (source?.nearSpan ?? source?.span)?.[1] });
   // Round LM-C294: filters that leave no case are no empty file, and the views stay where they were.
   const emptied = Boolean(data && source && appliedFilters && data.event_count === 0 && (source.totalCases ?? 0) > 0);
   const [partRequest, setPartRequest] = useState<{ part: FilterPart; serial: number } | null>(null);
@@ -2041,13 +2072,29 @@ export default function App() {
   // Hash routing: every change of tool or view is a history entry, so Back and Forward stay inside the app.
   const routeTarget = routeHash(routeFor({ tool, view: data ? shownTab : null, hasLog: Boolean(data), hasOtherData: Boolean(ocelResult || source) }));
   const routeSynced = useRef(false);
+  useEffect(() => { if (reopening && (data || error)) setReopening(false); }, [reopening, data, error]);
   useEffect(() => {
+    if (reopening && !data) return;
     if (sameHash(window.location.hash, routeTarget)) { routeSynced.current = true; return; }
     const url = routeTarget || window.location.pathname + window.location.search;
     // The first sync replaces the entry (a reload of a view link with no data lands on the start page).
-    if (routeSynced.current) window.history.pushState(null, "", url); else window.history.replaceState(window.history.state, "", url);
+    const asked = askedFilters.current, filters = source && data ? filterEntry(sourceId, asked ?? appliedFilters ?? {}, asked ? { asked: true } : {}) : null;
+    if (routeSynced.current) window.history.pushState(filters && { filters }, "", url); else window.history.replaceState(window.history.state, "", url);
     routeSynced.current = true;
-  }, [routeTarget]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeTarget, reopening]);
+  useLogAddress(reopening && !data ? undefined : data && lastLogSaved && lastLogSaved !== UNKEPT_LOG ? lastLogSaved : null, routeTarget);
+  // Round LM-C298: and so is every change of the filters.
+  const filtersSeen = useRef<unknown>(undefined);
+  useEffect(() => {
+    if (mining || !source || !data || restoring.current || tool !== null) return;
+    const applied = appliedFilters ?? {}, changed = filtersSeen.current !== undefined && filtersSeen.current !== appliedFilters;
+    askedFilters.current = null; filtersSeen.current = appliedFilters;
+    const state = window.history.state as object | null, step = entryStep(state, sourceId, applied, changed);
+    if (step === "push") window.history.pushState({ down: Math.round(window.scrollY), filters: filterEntry(sourceId, applied, { changed: true }) }, "", window.location.href);
+    else if (step === "replace") window.history.replaceState({ ...state, filters: filterEntry(sourceId, applied, entryOf(state)?.changed && !changed ? { changed: true } : {}) }, "", window.location.href);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mining, appliedFilters, sourceId, routeTarget, data]);
   const routeState = useRef({ hasOpenData, hasLog: Boolean(data), views: views.map((item) => item.id), target: routeTarget });
   routeState.current = { hasOpenData, hasLog: Boolean(data), views: views.map((item) => item.id), target: routeTarget };
   useEffect(() => {
@@ -2684,7 +2731,7 @@ export default function App() {
         <div className="lifecycle-steps-notice" role="status"><p>{incompleteRowsText(source.incompleteRows, source.options?.caseColumn, source.options?.activityColumn)}</p></div>
       )}
       {source && !mining && shownTab === "log" && source.untimedRows && (
-        <UntimedRowsNotice untimed={source.untimedRows} file={source.file} delimiter={source.delimiter ?? ","} roles={source.options ?? {}} clock={source.clock} end={(source.nearSpan ?? source.span)?.[1]} onFilterCases={filterCases} />
+        <UntimedRowsNotice untimed={source.untimedRows} rows={rowsOverdue} onFilterCases={filterCases} />
       )}
       {source && !mining && !columnChoice && shownTab === "log" && source.picked && !source.sample && <LogColumnsLine file={source.file} before={source.columnsAs} options={source.options} onChange={(roles) => chooseColumnsAgain(roles)} filtered={filtersActive} onPause={(pause) => chooseColumnsAgain({}, {pause})} onRounds={(step) => { void splitAtRounds(step); }} data={data} steps={joinedFileChoice(source.picked)?.steps} stepBy={joinedFileChoice(source.picked)?.stepBy} stepResource={joinedFileChoice(source.picked)?.roles.resourceColumn} stepsApart={joinedFileChoice(source.picked)?.stepsApart} choice={joinedFileChoice(source.picked)}
         onChooseKept={!source.narrowed && !source.combined?.lookups?.added.length ? () => setOwnColumnsChoice({whole: source.file, delimiter: source.delimiter ?? ",", xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, options: sourceImportOptions(source.options ?? {})}) : undefined} />}
@@ -2828,7 +2875,7 @@ export default function App() {
       {shownTab === "report" && (
         <main className="layout-log">
           {/* Round LM-C65: the map as the Process map view draws it now. */}
-          <ReportView key={cacheGeneration.current} data={data} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
+          <ReportView key={cacheGeneration.current} data={data} rowsOverdue={rowsOverdue} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
             viewNote={reportMapNote(mapPaths, mapActivities, data.activities)} fonts={fontsReady} filters={filterWords} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
             logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} onShowTables={() => selectView("tables")} />
         </main>

@@ -35,6 +35,7 @@ import { growingCasesWords, growingSentence, type GrowingWait } from "./growing-
 import { newStepCases, newStepsBesides, newStepSentence, type NewStep } from "./new-steps";
 import { heldUpBeside, heldUpCases, heldUpSentence, withoutHeldOutcomes, type HeldUp } from "./held-up";
 import { overdueCases, overdueSentence, type Overdue } from "./overdue";
+import { leftOutOverdueText, type OverdueRows } from "./overdue-rows";
 import { setDaysSentence, type SetDays } from "./set-days";
 import { farAheadCases, farAheadSentence, type FarAhead } from "./far-ahead";
 import { itsDaySentence, shortBeforeCases, shortBeforeSentence, type ItsDay, type ShortBefore } from "./before-date";
@@ -224,6 +225,8 @@ export interface ReportFindings {
   onPlan?: readonly OnPlan[];
   /** Round LM-C273: the cases overdue as the log ends. */
   overdue?: readonly Overdue[];
+  /** Round LM-C298: rows left out for an empty time whose day has passed. */
+  leftOut?: OverdueRows | null;
   /** Round LM-C274: the cases of one kind that are still at a step the others go on from, and the steps all cases take on a few set days. */
   heldUp?: readonly HeldUp[];
   setDays?: readonly SetDays[];
@@ -610,9 +613,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   for (const item of newStepsBesides(f.newSteps ?? [], f.changes).slice(0, 1)) if (!newly.some((line) => line.includes(`“${activityNames[item.step]}”`))) { tell({ view: "timing", kind: "news", part: NEW_PART }, newStepSentence(item, activityNames, f.clock)); of(casesAt(item.ids, newStepCases(item, activityNames), total)); }
   const tellNews = (told: typeof news) => { for (const { text, cases } of told) { tell(CHANGED, text); if (cases) of("group" in cases ? casesOfGroup(cases.group, total) : casesAt(cases.places, cases.words, total)); } };
   tellNews(news.filter(({ first }) => first));
-  const alone = f.systems && f.systems.work.without > 0 ? withoutPersonSentence(f.systems.work, duration) : null;
+  const alone = f.systems && f.systems.work.without > 0 ? withoutPersonSentence(f.systems.work, duration, activityNames) : null;
   // Round LM-C176: one case in fifty is for the report.
-  if (alone) tell({ view: "resources", ...(f.systems!.work.without < 0.05 * f.systems!.work.cases ? { kind: "minor" } as const : {}) }, alone);
+  if (alone) tell({ view: "resources", ...(f.systems!.work.endsAt !== null || f.systems!.work.without < 0.05 * f.systems!.work.cases ? { kind: "minor" } as const : {}) }, alone);
   // Round LM-C273: of the late ones those that are not there yet are the ones to see to.
   const stillDue = (line: ReportText[] | null, { due }: CaseTarget) => { const open = due && f.overdue?.find((item) => item.label === due.label && item.step === due.step), last = line?.at(-1); return open && typeof last === "string" && last.endsWith(".") ? [...line!.slice(0, -1), `${last.slice(0, -1)}, and `, { b: count(open.ids.length) }, ` of them ${open.step === null ? open.ids.length === 1 ? "is not over" : "are not over" : `${open.ids.length === 1 ? "has" : "have"} still to get there`}.`] : line; };
   // Round LM-C288: "100 are late" had no way to these 100, unless they were overdue still, or held against a planned time.
@@ -623,6 +626,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const dues = [f.ownDate?.target.due, ...(f.targets ?? []).map(({ target }) => target.due)];
   // Round LM-C273: of cases kept because they are overdue that all of them are is no news.
   for (const item of f.overdue ?? []) if (item.ids.length < total && !dues.some((due) => due?.label === item.label && due.step === item.step)) { tell({ view: "timing", kind: "held", part: OVERDUE_PART }, overdueSentence(item)); of(casesAt(item.ids, overdueCases(item), total)); }
+  if (f.leftOut) tell({ view: "log", kind: "held" }, leftOutOverdueText(f.leftOut));
   for (const { result } of (f.rules ?? []).filter(({ result: { kept } }) => kept.missed).slice(0, 3)) { tell({ view: "rules", kind: "held" }, ruleSentence(result)!); of(casesAt(result.broken, brokenWords(result.rule), total)); }
   if (f.ownApprovals) { tell({ view: "rules", kind: "held" }, ownApprovalSentence(f.ownApprovals.result, f.ownApprovals.often)); of(casesAt(f.ownApprovals.result.broken, brokenWords(f.ownApprovals.result.rule), total)); }
   tellNews(news.filter(({ first }) => !first));
@@ -1208,7 +1212,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const begun = newStepsBesides(f.newSteps ?? [], f.changes);
   if (begun.length) differences.push({ kind: "text", text: ["Steps that came in while the log went on:"] }, { kind: "list", items: begun.map((item) => newStepSentence(item, data.activities.map((activity) => activity.name), f.clock)) });
   if (toldPlans(f.onPlan).length) differences.push({ kind: "text", text: ["Steps come later than they were planned for:"] }, { kind: "list", items: toldPlans(f.onPlan).map((item) => onPlanSentence(item, data.activities.map((activity) => activity.name))) });
-  if (f.overdue?.length) differences.push({ kind: "text", text: ["Cases whose day has passed without what was due:"] }, { kind: "list", items: f.overdue.map(overdueSentence) });
+  if (f.overdue?.length || f.leftOut) differences.push({ kind: "text", text: ["Cases whose day has passed without what was due:"] }, { kind: "list", items: [...(f.overdue ?? []).map(overdueSentence), ...f.leftOut ? [leftOutOverdueText(f.leftOut)] : []] });
   if (heldUpOf(f).length) differences.push({ kind: "text", text: ["Cases that are still at a step others of their time have gone on from:"] }, { kind: "list", items: heldUpOf(f).map((item) => heldUpSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (f.setDays?.length) differences.push({ kind: "text", text: ["Steps that all cases take on a few set days:"] }, { kind: "list", items: f.setDays.map((item) => setDaysSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (f.itsDays?.length) differences.push({ kind: "text", text: ["Steps that wait for a day the case names:"] }, { kind: "list", items: f.itsDays.map((item) => itsDaySentence(item, data.activities.map((activity) => activity.name), duration)) });

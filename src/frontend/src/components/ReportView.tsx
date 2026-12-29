@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TimeFilterMode } from "../api";
 import { smallBeside, wholeFlatCases } from "../flat-cases";
 import { shownLogName } from "../opened-log-file";
+import type { OverdueRows } from "../overdue-rows";
 import { downloadBlob } from "../download";
 import { figuresCover, sheetWords } from "../workbook-cover";
 import { exportBaseName } from "../log-csv";
@@ -76,7 +77,7 @@ function printReport(report: Report) {
 }
 
 /** Round LM-C65: the log's main findings as one document, to print, send or edit further. */
-export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, busy = false, filtered = false, wholeId, titleBefore = null, onShowTables }: {
+export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, busy = false, filtered = false, wholeId, titleBefore = null, onShowTables, rowsOverdue }: {
   data: MineraExport;
   /** The process map as its view shows it. */
   layout: GraphLayout | null;
@@ -98,6 +99,8 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   busy?: boolean;
   /** Opens the Tables view, where a table of one's own is made and added to the report. */
   onShowTables?: () => void;
+  /** Round LM-C298: rows without a time whose day has passed (overdue-rows.ts). */
+  rowsOverdue?: OverdueRows | null;
 }) {
   const load = useTraces(data);
   const traces = loadedTraces(load), ready = load.status === "ready";
@@ -123,7 +126,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const differs = layout !== null && fitted !== null && (Boolean(layout.across) || fitted.layout.nodes.length !== layout.nodes.length || fitted.layout.edges.length !== layout.edges.length);
   const drawn = differs && viewMap ? layout : fitted?.layout ?? null, mapNote = differs && viewMap ? viewNote : fitted?.note ?? null;
   const map = useMemo(() => drawn && drawn.nodes.length > 0 ? mapPicture(drawn) : null, [drawn]);
-  const { request, first, findings } = useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins: !small });
+  const { request, first, findings } = useReportFindings({ data, traces, ready, logSpan, filters, allCases, stoppedFiltered, filtered, wholeId, map, mapNote, small, begins: !small, rowsOverdue });
   // Round LM-C230: the tables of one's own; nothing of them is worked out where none is kept.
   const [ownTables] = useOwnTables(shownLogName(data.dataset)), tables = useTables({ data, traces, ready, filtered, wholeId, needed: ownTables.length > 0, steps: ownTables.some(({ count }) => count === "steps") });
   const answers = useCrossTables(tables, ownTables, true), waiting = ownTables.length > 0 && !answers;
