@@ -107,6 +107,8 @@ const FEWEST_BOTH = 20;
 const PLENTY = 500;
 /** Round LM-C183: how much surer a pair with whoever does a step must be to be told before one of two columns. */
 const BY_WHOM = 0.95;
+/** Round LM-C290: and how much one with a number counts, so that a kind that picks nearly the same cases is told instead. */
+const BY_NUMBER = 0.95;
 /** Round LM-C183: of how many cases a column must say whether another has a value. */
 const FOLLOWS = 0.98;
 const longerOf = ({ from, to }: Way) => to === null ? LONGER_CASE : from === null ? LONGER_STEP : LONGER;
@@ -1052,6 +1054,8 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       }
     } }
   }
+  // Round LM-C290: lorries that wait at night were named by "Height (m) of 3.5 or more", which picks the same vehicles as "Vehicle type “Lorry”" says in plain words.
+  for (const candidate of candidates) for (const { number } of [candidate.a, candidate.b]) if (number) candidate.weight *= BY_NUMBER;
   // Round NW: the same steps and waits are asked of in one candidate after another: who goes through each, and its waits in order.
   const through = new Map<Int32Array | undefined, Map<number, Uint8Array>>(), going = (step: number, at: Int32Array | undefined) => { const own = through.get(at) ?? through.set(at, new Map()).get(at)!; return own.get(step) ?? own.set(step, goThrough(read, step, at)).get(step)!; };
   const orders = new Map<number, Int32Array>(), placesOf = (way: number) => orders.get(way) ?? orders.set(way, timesInOrder(ways[way].waits)).get(way)!;

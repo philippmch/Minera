@@ -94,7 +94,7 @@ describe("round LM-C62: a start and an end column as one step", () => {
 
 describe("round LM-C62: other trackers' exports", () => {
   it("reads GitLab's and Shopify's column names, and finds who opened an issue", () => {
-    expect(["Created At (UTC)", "Paid at", "Fulfilled at", "Erstellt am", "Ship Date"].map(stepNameOf)).toEqual(["Created", "Paid", "Fulfilled", "Erstellt am", "Ship Date"]);
+    expect(["Created At (UTC)", "Paid at", "Fulfilled at", "Erstellt am", "Ship Date"].map(stepNameOf)).toEqual(["Created", "Paid", "Fulfilled", "Erstellt", "Ship Date"]);
     const { names, rows } = table("Issue ID,Author,Assignee,Created At (UTC),Updated At (UTC),Closed At (UTC)\n1,ana,ben,2025-01-01 10:00:00,2025-01-02 10:00:00,2025-01-02 09:00:00\n2,ben,,2025-01-01 11:00:00,2025-01-01 11:00:00,\n3,ana,ben,2025-01-03 10:00:00,2025-01-04 10:00:00,2025-01-04 10:00:00\n");
     expect(stepByColumns(names, rows, steps(milestoneColumns(names, rows)!), ["Issue ID"])).toEqual(["Author", null]);
   });

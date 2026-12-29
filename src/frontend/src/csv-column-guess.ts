@@ -14,6 +14,7 @@ import {statusTimes} from "./csv-status-times";
 import {stepDurationColumns} from "./csv-step-duration";
 import {shortBeside} from "./csv-said-in-short";
 import {DO_BY} from "./do-by";
+import {withoutDonePlans} from "./plan-words";
 import {lentOut} from "./csv-lent-out";
 import {stepBeside} from "./csv-step-beside";
 import {prospectBeside, shiftColumns} from "./csv-shifts-and-prospects";
@@ -333,7 +334,7 @@ const END_HINT = /(^|[^a-z])closed([^a-z]|$)|(^|[^a-z])atd$|(^|[^a-z])(afgerond|
 // Round LM-C277: "Promised for", when an optician said the glasses would be ready, was a step most orders "went through" and many ended with.
 // Round LM-C242: "completeAfterTime" and "completeBeforeTime", the window a delivery is promised in (Onfleet).
 // Round LM-C278: "Klart senast" of a Swedish landlord's repairs, "Svar senest", "Määräaika"; "Senast ändrad" is when something last happened.
-const PLANNED_HINT = /[a-z][ _-](?:senast|senest)$|maaraaika|maarapaiva|viimeistaan|streefdatum|(?:^|[^a-z])promised?(?:[^a-z]|$)|(?:^|[^a-z])(?:needed|wanted)[ _-](?:by|on|for|until|date)|zugesagt|versprochen|toegezegd|beloofd|(?:^|[^a-z])prometid|(?:^|[^a-z])(?:complete|deliver|arrive|pick ?up|ship)[ _-]?(?:after|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:iteration|sprint)[ _-](?:start|end|begin|finish)|(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|(?:date|fecha|data)[ _-](?:limite?|tope|butoir)|(?:^|[^a-z])(?:delai|plazo)(?:[^a-z]|$)|expected|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu|^sched[ .]|^bas(?:ic|\.)?[ _]?(?:start|fin)|^eck(?:start|end)|^g[ls]trp$|^req(?:uired|\.)?[ _](?:start|end)|fallig|faellig|gewunscht|wunsch(?:datum|termin|liefer)|gewenste?[ _]|vervaldat|forfall|echeance|scadenza|vencim/;
+const PLANNED_HINT = /[a-z][ _-](?:senast|senest)$|maaraaika|maarapaiva|viimeistaan|streefdatum|liefertermin|forvent(?:et|ede)|forvantad|(?:^|[^a-z])estimad[oa](?:[^a-z]|$)|(?:^|[^a-z])best[ _-]before|mindesthaltbar|(?:^|[^a-z])promised?(?:[^a-z]|$)|(?:^|[^a-z])(?:needed|wanted)[ _-](?:by|on|for|until|date)|zugesagt|versprochen|toegezegd|beloofd|(?:^|[^a-z])prometid|(?:^|[^a-z])(?:complete|deliver|arrive|pick ?up|ship)[ _-]?(?:after|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:iteration|sprint)[ _-](?:start|end|begin|finish)|(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|(?:date|fecha|data)[ _-](?:limite?|tope|butoir)|(?:^|[^a-z])(?:delai|plazo)(?:[^a-z]|$)|expected|required?[ _-]?(?:date|by|on|delivery|ship)|[a-z][ _-]by[ _-]?date$|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu|^sched[ .]|^bas(?:ic|\.)?[ _]?(?:start|fin)|^eck(?:start|end)|^g[ls]trp$|^req(?:uired|\.)?[ _](?:start|end)|fallig|faellig|gewunscht|wunsch(?:datum|termin|liefer)|gewenste?[ _]|vervaldat|forfall|echeance|scadenza|vencim/;
 // Round LM-C68: names of a kind of happening ("history_type", "Segment Type", "ACTION_CODE"): surer than "name" alone.
 // Round LM-C145: a warehouse's "Work type" beside the "Location" it was done at (Dynamics 365).
 // Round LM-C132: "Encounter Type" beside the "Form" filled in (OpenMRS).
@@ -380,7 +381,12 @@ const looksDated = (name: string) => WHEN_OF.test(folded(name).trim());
 /** "transaction" of "TransactionType" and of "Transaction Date". */
 const stem = (name: string): string => folded(name).replace(/[ _-]?(?:type|kind|name|code|desc|description|date|time|timestamp|datetime|at|on)$/, "");
 /** Whether a column name says it holds a plan ("Planned Start", "Due date", "Soll-Beginn"), not what happened. */
-export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED_HINT) || hinted(name, DO_BY);
+export const plannedColumnName = (name: string): boolean => {
+  if (!hinted(name, PLANNED_HINT)) return hinted(name, DO_BY);
+  // Round LM-C290: "Estimate approved" and "Care plan signed" were done; also where the words are written together ("EstimateApprovedAt").
+  const apart = folded(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")), rest = withoutDonePlans(apart);
+  return rest === apart || PLANNED_HINT.test(rest) || hinted(name, DO_BY);
+};
 /** Round LM-C117: what did happen beside its plan ("Ist-Lieferung" beside "Lieferdatum", "Actual Delivery" beside "Delivery Date"). */
 const ACTUAL_HINT = /^(?!.*(?:start|begin|departure|inizio|debut|anfang)).*(^|[^a-z])(actual|ist|tatsachlich\w*|effective|effettiv[ao]|reell?e?|real)([^a-z]|$)/;
 // Round LM-C67: names written together ("CreatedById", "actor_login"), and a hospital's staff.

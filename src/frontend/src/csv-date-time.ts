@@ -85,7 +85,7 @@ const HAPPENED = /^(?:transaction|trans|txn|event|entry|service|record|business|
 /** Round LM-C62: a birthday, no step of the process it is recorded in. */
 export const BIRTH_NAME = /birth|geburt|geboren|naissance|nacimiento|nascimento|nascita|geboorte|urodzen|(^|[^a-z])(dob|born|geb)([^a-z]|$)/;
 /** Round LM-C62: a date something runs out on, ahead of the case as a due date is ("Expiry date", "Valid until"). Round LM-C285: “Validée”, “Validado” and “Validiert” are a step that was done. */
-export const EXPIRY_NAME = /expir|(^|[^a-z])valid(?!at|ad|ier|ees?(?![a-z])|es?(?= *$| (?:le|par)(?![a-z])))|warranty|renewal|gultig|ablauf/;
+export const EXPIRY_NAME = /expir|(^|[^a-z])valid(?!at|ad|ier|ees?(?![a-z])|es?(?= *$| (?:le|par)(?![a-z])))|warranty|renewal|gultig|ablauf|(^|[^a-z])(?:maturity|statute of limitations?|limitation date|next|nachste[rnms]?|prochaine?|proxim[oa]|prossim[oa]|volgende)([^a-z]|$)/;
 /** The day someone began to work here. */
 const HIRED = /(?:^|[^a-z])hire[ _-]?date/;
 /** From when to when a timetable or a contract holds is this many days apart at the least. */

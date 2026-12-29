@@ -15,6 +15,7 @@ import { growingTable, growingWaitSlices } from "../growing-waits";
 import { smallBeside, wholeFlatCases } from "../flat-cases";
 import { newStepsBesides, newStepSlices, newStepTable } from "../new-steps";
 import { casePeriodSlices } from "../log-parts";
+import { clockPlanSlices } from "../clock-plans";
 import { onlyLate, onPlanSlices, onPlanTable } from "../on-plan";
 import { noProcess } from "../booked-hours";
 import { heldUpBeside, heldUpSlices, withoutHeldUp } from "../held-up";
@@ -184,7 +185,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const queues = useSliced(() => cases && !filtered ? queueWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, wanted) : known(null), [cases, filtered, clock, measure, schedule], small);
   // Round LM-C158: and where more come than get done.
   const standstills = useSliced(() => !cases ? known(null) : !filtered ? standstillSlices(cases, clock, measure) : whole ? standstillsKeptSlices(whole, cases.table, clock, measure) : known(null), [cases, filtered, whole, clock, measure], small && smallBeside(whole));
-  const onPlan = useSliced(function* () { return cases ? (yield* onPlanSlices(cases.table, yield* casePeriodSlices(cases.table, clock, measure, cases.later))).filter((item) => !(filtered && onlyLate(item))) : null; }, [cases, filtered, clock, measure], small);
+  const onPlan = useSliced(function* () { return cases ? (yield* onPlanSlices(cases.table, yield* casePeriodSlices(cases.table, clock, measure, cases.later), yield* clockPlanSlices(traces, cases.table))).filter((item) => !(filtered && onlyLate(item))) : null; }, [cases, traces, filtered, clock, measure], small);
   // Round LM-C273: and the cases whose day has passed without what was due.
   const overdue = useSliced(function* () { if (!inWhole || !results || !onPlan) return null; const own = yield* ownDateSlices(inWhole, targetSettings, measure), dues = [...own ? [own.result] : [], ...results]; return yield* overdueSlices(inWhole, dues, onPlan.filter(({ label }) => !dues.some(({ target }) => target.due?.label === label))); }, [inWhole, results, onPlan, measure], small);
   // Round LM-C274: the cases of a kind still at a step the others go on from, and the steps on a few set days; what only follows from either is no change.

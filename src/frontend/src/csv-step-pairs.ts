@@ -35,8 +35,8 @@ const FILLER_WORD = /^(of|der|des|die|das|the)$/;
 /** A name that says the whole case ("Order start"), or nothing but that it happened ("Actual start"): no step of its own. */
 const NO_STEP = /^(case|order|ticket|issue|incident|request|project|process|job|vorgang|fall|auftrag|projekt|prozess|actual|real|ist|tatsachlich)$/;
 
-/** "Check-in" and "Check-out", "Clock in" and "Clock out": two steps with a stay between them, not one step's start and end. */
-const IN_OUT_VERB = /^(check|clock|log|sign|punch|move|badge)$/;
+/** "Check-in" and "Check-out", "Clock in" and "Clock out": two steps with a stay between them, not one step's start and end. Round LM-C290: and "Checked in" and "Checked out", which were one step "Checked" after the break in the middle of it. */
+const IN_OUT_VERB = /^(?:check|clock|log(?:g(?=ed))?|sign|punch|mov|badg)(?:e|ed)?$/;
 
 /** HubSpot's stage dates: 'Date entered "Contract Sent (Sales Pipeline)"'. Round LM-C100: and Pipefy's: "First time enter phase Review". */
 const STAGE_DATES = [/^(?:(?:date|time)\s+)?(entered|exited)\s+["\u201c'](.+)["\u201d']$/i, /^(?:first|last)\s+time\s+(enter|left)(?:ed)?\s+phase\s+(.+)$/i];

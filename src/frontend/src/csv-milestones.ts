@@ -239,7 +239,7 @@ const KIND_NAME = /type|status|state|category|kind|class|priority|art$|typ$|kate
 /** Round LM-C120: "Reviewed", "Interviewed", "Credited", "Exchanged" and "Plastered" are steps, though the words are in them. */
 /** Numbers that are of something else than the row. */
 const SERIAL_NUMBER = /telefon|handy|mobil|haus|konto|steuer|serien|sendung|tracking|kunden|klant|kund(?:e)?n|zeilen|zeile|regel|laufende|lfd|post/;
-const LAST_NAME = /updated|modified|(?<![a-z])latest(?![a-z])|(?<![bpel])last(?!er| ?_?-?day)|(?<!(?:ex|inter)[_ -]?)changed|(?<![a-z])edited|(?<!(?:re|pre|inter)[_ -]?)viewed|(?<!re)touched|geandert|aktualisiert|letzte|gewijzigd|modifie|(state|status) (change|date)|current (state|status)/;
+const LAST_NAME = /updated|modified|(?<![a-z])latest(?![a-z])|(?<![bpel])last(?!er| ?_?-?day|[ _-](?:patient|subject)[ _-])|(?<!(?:ex|inter)[_ -]?)changed|(?<![a-z]|copy[ _-])edited|(?<!(?:re|pre|inter)[_ -]?)viewed|(?<!re)touched|geandert|aktualisiert|letzte|gewijzigd|modifie|(state|status) (change|date)|current (state|status)/;
 /** Round LM-C62: a column named for a date alone ("cancelled_at", "Refund Date"), where no sampled row fills it. */
 const DATE_NAME = /[^a-z](at|date|datum|timestamp|dt)$/;
 
@@ -422,6 +422,28 @@ function bookedOn(names: readonly string[], rows: readonly string[][], dates: Mi
   return booked.filled >= rows.length * 0.2 ? 1 : 0;
 }
 
+const WHAT_SCHEDULED = /^[a-z][a-z -]*[a-z][ _-](?:scheduled|booked)(?:[ _-](?:at|on|date|time))?$/;
+/**
+ * Round LM-C290: "Interview scheduled" between "Screened" and "Interview held" may be when it was agreed or the day it was agreed for. It is a
+ * step where it comes after the date before it and lies before the one after it, on another day: a plan lies on the day itself. Tells
+ * how many more steps there are.
+ */
+function scheduledFirst(names: readonly string[], rows: readonly string[][], dates: MilestoneDate[], dayFirst: boolean): number {
+  let more = 0;
+  const day = (row: readonly string[], date: MilestoneDate) => Math.floor(changeTime((row[names.indexOf(date.name)] ?? "").trim(), dayFirst) / DAY);
+  for (const [at, date] of dates.entries()) {
+    if (date.why !== "plan" || date.notes || !WHAT_SCHEDULED.test(plain(date.name.replace(/([a-z\d])([A-Z])/g, "$1 $2")).trim())) continue;
+    const before = dates.slice(0, at).filter(({ step, notes }) => step && !notes).at(-1), after = dates.slice(at + 1).find(({ step, notes }) => step && !notes);
+    if (!before || !after) continue;
+    const both = rows.map((row) => [day(row, before), day(row, date), day(row, after)]).filter((days) => days.every(Number.isFinite));
+    if (both.length < 10 || both.filter(([first, own, then]) => first <= own && own < then).length < both.length * 0.7 || both.filter(([, own, then]) => own <= then).length < both.length * 0.98) continue;
+    date.step = true;
+    delete date.why;
+    if (date.filled >= rows.length * 0.2) more++;
+  }
+  return more;
+}
+
 /** Round LM-C119: "Ordered by" names whoever ordered, not an order. */
 const SIGNED_BY = /[_ ](by|von|door|par|por)$/i;
 
@@ -501,6 +523,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   common -= askedFor(names, rows, dates, slashes);
   common += madeAhead(names, rows, dates, slashes);
   common += bookedOn(names, rows, dates, slashes);
+  common += scheduledFirst(names, rows, dates, slashes);
   common += statusDates(names, rows, dates, slashes);
   daysOfSteps(names, rows, dates, slashes);
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
@@ -622,6 +645,8 @@ const GO_BACK = 0.2;
 /** The next time in a row is on the next day when it is earlier than the one before it by more than this (seconds): less is a slip. */
 const MIDNIGHT = 6 * 3600;
 const DAY = 86_400_000;
+/** Seconds from one time of day to the next one (the next day's where it is earlier). */
+const secondsOn = (seconds: number) => (seconds % 86_400 + 86_400) % 86_400;
 /** "Break start" says when, though "Break" says how long. */
 const CLOCK_EDGE = /(^|[^a-z])(start|begin|beginn|end|ende|stop|from|von|to|bis)([^a-z]|$)/;
 
@@ -636,7 +661,13 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
   const share = (values: readonly string[], test: (value: string) => boolean) => { const filled = values.filter(Boolean); return filled.length >= Math.max(3, 0.2 * rows.length) && filled.filter(test).length >= 0.9 * filled.length; };
   const columns = names.map((name, index) => ({ name, index, values: valuesOf(index), planned: plannedColumnName(name) }));
   const days = columns.filter((column) => share(column.values, looksLikeDateOnly) && column.values.filter(Boolean).length >= 0.9 * rows.length);
-  const clocks = columns.filter((column) => !days.includes(column) && (!spanName(column.name) || CLOCK_EDGE.test(plain(column.name))) && share(column.values, looksLikeTimeOfDay));
+  const timed = columns.filter((column) => !days.includes(column) && share(column.values, looksLikeTimeOfDay)), sure = timed.filter(({ name }) => !spanName(name) || CLOCK_EDGE.test(plain(name)));
+  // Round LM-C290: "Break" says how long ("00:30"), and on a shift's sheet when: at 10:15, between the other times of its row.
+  const within = ({ values }: { values: readonly string[] }) => {
+    const both = values.flatMap((value, row) => { const own = clockSeconds(value), others = sure.map((clock) => clockSeconds(clock.values[row])).filter((time) => !Number.isNaN(time)); return Number.isNaN(own) || others.length < 2 ? [] : [secondsOn(own - others[0]) < secondsOn(others.at(-1)! - others[0])]; });
+    return both.length >= 5 && both.filter(Boolean).length >= 0.95 * both.length;
+  };
+  const clocks = timed.filter((column) => sure.includes(column) || within(column));
   let facts = clocks.filter((column) => !column.planned);
   // Round LM-C279: a day and a time each for when a row's absence or booking began and ended ("Beginndatum, Beginnzeit, Enddatum, Endzeit").
   const spans = rowsBetweenClocks(names, rows, days, facts);
@@ -652,12 +683,18 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
   // Times that do not follow each other along the row are something else (a set-up time, opening hours).
   const backs = (without: readonly { index: number }[]) => {
     const shared = facts.filter((clock) => !without.some(({ index }) => index === clock.index) && dayOf(clock) === main);
-    let steps = 0, back = 0;
+    const steps = shared.map(() => 0), back = shared.map(() => 0);
     for (let row = 0; row < rows.length; row++) {
-      const times = shared.map((clock) => clockSeconds(clock.values[row])).filter((time) => !Number.isNaN(time));
-      for (let at = 1; at < times.length; at++) { steps++; if (times[at] < times[at - 1] && times[at - 1] - times[at] <= MIDNIGHT) back++; }
+      let before = NaN;
+      for (const [at, clock] of shared.entries()) {
+        const time = clockSeconds(clock.values[row]);
+        if (Number.isNaN(time)) continue;
+        if (!Number.isNaN(before)) { steps[at]++; if (time < before && before - time <= MIDNIGHT) back[at]++; }
+        before = time;
+      }
     }
-    return steps ? back / steps : 0;
+    const sum = (counts: readonly number[]) => counts.reduce((all, count) => all + count, 0);
+    return { share: sum(steps) ? sum(back) / sum(steps) : 0, one: steps.some((count, at) => count >= 0.5 * rows.length && back[at] > 0.5 * count) };
   };
   // Round LM-C289: a ferry's vehicles have the "Departure" they are booked on, one of four times of the day, before those they checked in, were loaded and sailed at; a practice's patients an
   // "Appointment" on the quarter of an hour. As these seemed to go back, the table opened by the dates it had besides, or as events. What the timetable says is no step, and stays a column: by it
@@ -665,7 +702,11 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
   const onQuarters = (clock: { values: readonly string[] }) => { const filled = clock.values.filter(Boolean); return filled.filter((value) => clockSeconds(value) % 900 === 0).length / filled.length; };
   const set = (clock: { values: readonly string[] }) => { const filled = clock.values.filter(Boolean); return filled.length >= 0.9 * rows.length && (new Set(filled).size <= TIMETABLE * filled.length || onQuarters(clock) >= 0.95 && facts.some((other) => onQuarters(other) < 0.5)); };
   // One of them, else all: a delivery's "Window from" and "Window to".
-  const fixed = backs([]) > GO_BACK ? facts.filter(set) : [], timetable = backs([]) > GO_BACK ? [...fixed.map((clock) => [clock]), fixed].filter((some) => some.length && facts.length - some.length >= CLOCKS).find((some) => backs(some) <= GO_BACK) : [];
+  // Round LM-C290: those on the quarter of an hour first: a festival's volunteers check in at few different times too, as each shift starts at one of four, and "Checked in" was
+  // taken for the timetable and "Shift start" and "Shift end" for what happened.
+  const along = backs([]), given = along.share > GO_BACK || along.one ? facts.filter(set) : [], round = given.filter((clock) => onQuarters(clock) >= 0.95), fixed = along.share > GO_BACK ? given : round;
+  // One column that goes back on most rows is enough to ask for a timetable, and without one no reason to give the list up: some lists do not have their steps in order.
+  const timetable = [round, ...round.map((clock) => [clock]), ...fixed.map((clock) => [clock]), fixed].filter((some) => some.length && facts.length - some.length >= CLOCKS).find((some) => { const left = backs(some); return left.share <= GO_BACK && !(left.one && along.one); }) ?? (along.share > GO_BACK ? null : []);
   if (!timetable) return null;
   facts = facts.filter((clock) => !timetable.includes(clock));
   // Round LM-C219: what a visit cost ("£47.20") is another on each row of a day and names none of them.
@@ -980,10 +1021,12 @@ export function gluedDate(name: string): string | undefined {
   return stem === undefined || /^(?:real|life|over|down|lead|date|unix|epoch|local|event|start|stop|finish|begin|birth|candi|vali|consoli)$/.test(stem) ? undefined : SHORTENED[stem] ?? stem.charAt(0).toUpperCase() + stem.slice(1);
 }
 
+/** Round LM-C290: what was done, and the word before its day in another language ("Zurückgegeben am", "Validé le", "Pagado el", "Ontvangen op"). */
+const SAID_ON = /^(.*?(?:\p{L}{4,}(?:t|en)(?= am$| op$)|\p{L}{2,}(?:ée?s?|çue?|ise?|erte?)(?= le$)|\p{L}{2,}(?:[ai]d[oa]s?|ch[oa]|t[oa])(?= el$| em$| il$))) \p{L}{2}$/iu;
 /**
  * Round LM-C60: a step's name from its column's: a name written for a program ("opened_at", "sys_created_on",
  * "CreatedDate", "resolved_date") reads as a word ("Opened", "Created", "Resolved"); a name written with spaces
- * ("Ship Date", "Approval Date") is kept as the table wrote it.
+ * ("Ship Date", "Approval Date") is kept as the table wrote it, but for the word before its day ("Paid at", "Erstellt am").
  */
 export function stepNameOf(name: string): string {
   const glued = gluedDate(name);
@@ -1000,6 +1043,8 @@ export function stepNameOf(name: string): string {
   const whole = zoneless(name), said = whole.replace(/(\S)\s+(?:date|datum|fecha)\s*(?:&|\+|\/|and|und|y)\s*(?:time|uhrzeit|zeit|hora)$/i, "$1");
   if (said !== whole && /\s/.test(said)) return said;
   const trimmed = oneDateWord(whole).replace(/(\S)\s+(?:dttm|datetime|timestamp)$/i, "$1").replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent|won|lost|done))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
+  const done = SAID_ON.exec(trimmed)?.[1];
+  if (done) return done;
   if (/\s/.test(trimmed) || !/[_a-z]/.test(trimmed)) return trimmed;
   if (!/_|[a-z][A-Z]/.test(trimmed) && trimmed !== trimmed.toLowerCase()) return trimmed;
   const stem = stepStem(trimmed);

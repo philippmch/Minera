@@ -9,6 +9,7 @@ import { OWNER_KEY } from "./owner-key";
 import { tellsHowFarSlices } from "./as-soon";
 import { countsOn } from "./counts-on";
 import { namedDoBy } from "./do-by";
+import { withoutDonePlans } from "./plan-words";
 import { askedAfterOf, asksCustomer } from "./asked-after";
 import { givenAfter, givenAtTheEnd } from "./given-late";
 import { cellAt, eventsOf, firstOf, leanLog, LeanTrace, stepAt, stepsIn, type LeanCases, eventsIn } from "./lean-cases";
@@ -1871,7 +1872,7 @@ const START_NAME = /(?:^|[^a-z])(order|ordered|created?|creation|creat|received?
 /** "OrderDate" as "order date", "Fälligkeit" as "falligkeit". */
 const plainWords = (key: string) => key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
 /** Whether a column's name says that it is a deadline, or that it is when the case began. */
-export const deadlineName = (key: string): boolean => { const name = plainWords(key); return DEADLINE_NAME.test(name) || namedDoBy(name); };
+export const deadlineName = (key: string): boolean => { const name = plainWords(key); return DEADLINE_NAME.test(withoutDonePlans(name)) || namedDoBy(name); };
 export function startDateName(key: string): boolean { const name = plainWords(key); return START_NAME.test(name) && !END_NAME.test(name); }
 
 /**

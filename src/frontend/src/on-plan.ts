@@ -16,6 +16,7 @@
 // can say whether that was late. The day after it is.
 
 import type { CaseDate } from "./case-dates";
+import { nearestDay, type ClockPlan } from "./clock-plans";
 import { saysNothing, stepsNamedLike } from "./attribute-breakdown";
 import { NO_VALUE, type CaseColumns } from "./case-columns";
 import { MET, MISSED, OPEN } from "./case-target";
@@ -195,35 +196,71 @@ function longDue(met: Int8Array, plannedAt: (index: number) => number, offs: rea
 
 const plansOf = sharedSlices<OnPlan[]>();
 /** The steps that have a planned time, where some come late; one for each planned column. `when`: the periods the cases started in, to say since when. */
-export const onPlanSlices = (table: FlatCases, when: CasePeriods | null = null): Slices<OnPlan[]> => plansOf(table, [when], () => findPlans(table, when));
+export const onPlanSlices = (table: FlatCases, when: CasePeriods | null = null, clocks: readonly ClockPlan[] | null = null): Slices<OnPlan[]> => plansOf(table, [when, clocks], () => findPlans(table, when, clocks ?? []));
 
-function* findPlans(table: FlatCases, when: CasePeriods | null): Slices<OnPlan[]> {
-  const found: OnPlan[] = [], size = table.ids.length;
+/** Round LM-C290: how long before or after a time of day the step held against it typically is at most (seconds), the part of the cases that may be late for it to be a time they were to keep, and how many steps are tried. */
+const AT_CLOCK = HOUR, MOST_LATE = 0.75, STEPS_TRIED = 3;
+/**
+ * Round LM-C290: the steps that come around a time of day the cases were agreed for ("Appointment 09:15", "Shift start 22:00"), the nearest first. Patients
+ * arrive before their appointment, all of them, and it is when they are called in that is late.
+ */
+function* stepsAround(table: FlatCases, { at }: ClockPlan): Slices<{ step: number; begun: boolean; apart: number }[]> {
+  const { names, offsets, steps, ends, starts } = table, size = table.ids.length, stride = Math.max(1, size / SAMPLED), apart = Array.from({ length: 2 * names.length }, (): number[] => []);
+  let timed = 0;
+  for (let place = 0; place < size; place += stride) {
+    const index = Math.floor(place), seen = new Set<number>();
+    if (Number.isNaN(at[index])) continue;
+    timed++;
+    for (let event = offsets[index]; event < offsets[index + 1]; event++) {
+      if (seen.has(steps[event])) continue;
+      seen.add(steps[event]);
+      for (const [begun, time] of [ends[event], starts ? starts[event] : NaN].entries()) if (!Number.isNaN(time)) apart[2 * steps[event] + begun].push(Math.abs(time - nearestDay(at[index], time)) / 1000);
+    }
+  }
+  yield;
+  return apart.flatMap((own, place) => own.length && own.length >= COME_TO_IT * timed ? [{ step: place >> 1, begun: place % 2 === 1, apart: middle(own) }] : []).filter((near) => near.apart <= AT_CLOCK).sort((a, b) => a.apart - b.apart).slice(0, STEPS_TRIED);
+}
+
+function* findPlans(table: FlatCases, when: CasePeriods | null, clocks: readonly ClockPlan[]): Slices<OnPlan[]> {
+  const found: OnPlan[] = [];
   for (const date of table.dates?.values() ?? []) {
     // Of a day alone nobody can say whether nine o'clock was late: the day after it is.
     const { days } = date, planned = plannedColumnName(date.label);
     if (!planned && !(days && (date.named || OVER_NAMED.test(plainName(date.label))))) continue;
     const near = (yield* nearestStep(table, date)) ?? (days ? yield* nearestStep(table, date, false) : null), leeway = near && (days ? 0 : LEEWAYS.find(([typical]) => near.apart <= typical)?.[1]);
     if (!near || leeway === undefined || leeway === null || found.some(({ step, begun }) => step === near.step && begun === near.begun)) continue;
-    const { step, begun } = near, met = new Int8Array(size).fill(OPEN), offs: number[] = [], late: number[] = [], places = new Int32Array(size).fill(-1);
-    let early = 0;
-    yield* inChunks(size, (from, to) => {
-      for (let index = from; index < to; index++) {
-        const exact = (firstTime(table, index, step, begun) - date.at[index]) / 1000, off = days ? DAY * Math.ceil(exact / DAY) : exact;
-        if (Number.isNaN(off)) continue;
-        offs.push(off);
-        places[index] = table.steps.indexOf(step, table.offsets[index]);
-        met[index] = off > leeway ? MISSED : MET;
-        if (off > leeway) late.push(index); else if (off < -leeway) early++;
-      }
-    });
-    if (offs.length < FEWEST || late.length < Math.max(FEWEST_LATE, LATE * offs.length) || days && offs.length - late.length < KEPT * offs.length) continue;
-    // Round LM-C286: one carer comes half an hour late to nine visits in ten, and "with Area “North” that is 54%" was all that was told: who did the step was no column.
-    const columns = withPeople(table, places), often = yield* mostOftenSlices({ met }, { ...table, columns });
-    found.push({ label: date.label, step, begun, leeway, typical: middle(offs), cases: offs.length, early, late: Int32Array.from(late), often, ...sinceWhen(longDue(met, (index) => date.at[index], offs, leeway, table), often, table.columns, when), ...(days ? { days } : {}) });
+    const held = yield* heldTo(table, date.label, (index) => date.at[index], near, leeway, days, when);
+    if (held) found.push(held);
+  }
+  for (const plan of clocks) for (const near of yield* stepsAround(table, plan)) {
+    if (found.some(({ step, begun }) => step === near.step && begun === near.begun)) continue;
+    const held = yield* heldTo(table, plan.label, (index, time) => nearestDay(plan.at[index], time), near, 15 * MINUTE, false, when);
+    if (!held || held.late.length > MOST_LATE * held.cases) continue;
+    found.push(held);
+    break;
   }
   for (const plan of yield* stepPlanSlices(table)) found.push(...yield* ownPlans(table, plan, when));
   return found;
+}
+
+/** One step against when it was planned for (ms; `time`: when it was done), where enough come late. */
+function* heldTo(table: FlatCases, label: string, plannedAt: (index: number, time: number) => number, { step, begun }: { step: number; begun: boolean }, leeway: number, days: boolean, when: CasePeriods | null): Slices<OnPlan | null> {
+  const size = table.ids.length, met = new Int8Array(size).fill(OPEN), offs: number[] = [], late: number[] = [], places = new Int32Array(size).fill(-1);
+  let early = 0;
+  yield* inChunks(size, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const time = firstTime(table, index, step, begun), exact = (time - plannedAt(index, time)) / 1000, off = days ? DAY * Math.ceil(exact / DAY) : exact;
+      if (Number.isNaN(off)) continue;
+      offs.push(off);
+      places[index] = table.steps.indexOf(step, table.offsets[index]);
+      met[index] = off > leeway ? MISSED : MET;
+      if (off > leeway) late.push(index); else if (off < -leeway) early++;
+    }
+  });
+  if (offs.length < FEWEST || late.length < Math.max(FEWEST_LATE, LATE * offs.length) || days && offs.length - late.length < KEPT * offs.length) return null;
+  // Round LM-C286: one carer comes half an hour late to nine visits in ten, and "with Area “North” that is 54%" was all that was told: who did the step was no column.
+  const columns = withPeople(table, places), often = yield* mostOftenSlices({ met }, { ...table, columns });
+  return { label, step, begun, leeway, typical: middle(offs), cases: offs.length, early, late: Int32Array.from(late), often, ...sinceWhen(longDue(met, (index) => plannedAt(index, firstTime(table, index, step, begun)), offs, leeway, table), often, table.columns, when), ...(days ? { days } : {}) };
 }
 
 /** The people who did each of these steps (its place in the flat cases, -1 for none), as one more column of the cases. */

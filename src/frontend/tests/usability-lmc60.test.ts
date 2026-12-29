@@ -30,7 +30,8 @@ describe("round LM-C60: readable step names and who did each step", () => {
   it("reads a column name written for a program as a word, and keeps names written with spaces", () => {
     expect(["opened_at", "sys_created_on", "CreatedDate", "ClosedDate", "resolved_date", "u_approved_at", "first_response_time", "resolved"].map(stepNameOf))
       .toEqual(["Opened", "Created", "Created", "Closed", "Resolved", "Approved", "First response", "Resolved"]);
-    expect(["Ship Date", "Created", "Erstellt am", "Bestelldatum", "DATE", "at", "ID"].map(stepNameOf)).toEqual(["Ship Date", "Created", "Erstellt am", "Bestelldatum", "DATE", "at", "ID"]);
+    // Round LM-C290: "Erstellt am" reads as "Created at" does since LM-C62, without the word before its day.
+    expect(["Ship Date", "Created", "Erstellt am", "Bestelldatum", "DATE", "at", "ID"].map(stepNameOf)).toEqual(["Ship Date", "Created", "Erstellt", "Bestelldatum", "DATE", "at", "ID"]);
     // Two columns that would read the same keep their own names.
     expect(stepNames(["created_at", "created_on", "closed_at"])).toEqual(["created_at", "created_on", "Closed"]);
   });
