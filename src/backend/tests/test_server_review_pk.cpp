@@ -52,7 +52,9 @@ int free_port() {
 
 std::string describe(const httplib::Result& result) {
   if (!result) return "no response";
-  return std::to_string(result->status) + " " + result->body.substr(0, 300);
+  const auto& body = result->body;
+  return std::to_string(result->status) + " " + body.substr(0, 300) +
+         (body.size() > 300 ? "\n  ... " + std::to_string(body.size()) + " bytes, ending " + body.substr(body.size() - 60) : "");
 }
 
 using Items = httplib::MultipartFormDataItems;
@@ -158,8 +160,11 @@ int main(int argc, char** argv) {
     stop(server);
   }
   {
-    // A machine of 1 GiB.
-    ::setenv("MINERA_WATCHED_MEMORY_MB", "1024", 1);
+    // A machine of 600 MiB lets a request have 450. The open log takes 215
+    // and what is asked after the refusals little more; the table takes 1,050
+    // on Linux and less on macOS, where one of two tries came through with
+    // the 768 of a machine of 1 GiB.
+    ::setenv("MINERA_WATCHED_MEMORY_MB", "600", 1);
     const auto server = start(argv[1], {});
     ::unsetenv("MINERA_WATCHED_MEMORY_MB");
     httplib::Client client("127.0.0.1", server.port);
