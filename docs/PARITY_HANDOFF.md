@@ -17503,7 +17503,7 @@ leads stand: paths still open against a Heuristics net, Find links, the
 the end.
 
 Round PX, the hundred-forty-eighth usability round: logs whose steps have a start and an end open in two thirds of the time, and clerks are no longer held against experts
-(big logs/speed/memory line, on LM-C289). C++ and frontend.
+(big logs/speed/memory line, on LM-C289). C++ and frontend. The round's changes are in commit 7648b95, whose message is "x" by mistake.
 
 A made log of insurance claims (250,000 cases, 1,920,231 steps with "Started" and "Finished", 11 columns, 223 MB) was walked through in Chrome, compared with a second one of 230,000 cases, and opened as XES with a start and a complete event for each step (100,000 cases, 1,536,656 events, 378 MB). All views of the table answer within 0.1 to 3 s and "In short" tells every cause that was planted. Comparing takes 16 s with no stop above 0.2 s. Two things stood out: a finding that was not true of the person it named, and XES logs with starts and ends, which took 15 to 17 s to show their cases.
 
