@@ -17502,6 +17502,47 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QM, the hundred-sixty-third usability round: "In short" in two parts, changes that hold for cases still running, groups of similar cases in the report, tables and rules to begin with
+(big logs/speed/memory line, on LM-C305 and QL). Frontend only.
+
+QL's first three ideas and its fifth. The first page, Clustering, the report, Rules, Tables and Resources were gone through as somebody who sees them for the first time, on generated logs of a town office, returns, a help desk, loans in German, claims, visas and orders.
+
+| | before | now |
+|---|---|---|
+| a change since a date, where recent cases still run | "2.7% of those started since Nov 2025, 12% before": the slow ones were only not over yet | not told, or "at least 29% of those started since then"; one that holds ("30% since Oct 2025, 13% before") stays |
+| "In short" | up to ten lines in a row, "89% end with …" and "73% take the most common path" between what is amiss | "What stands out" (six lines, "Show 3 more") beside "How it usually goes"; on a phone below each other, on paper all of them |
+| filtered cases and the usual way | nothing | "32% of the cases shown do not go the usual way of the whole log, 4.5% of the cases the filters leave out.", with "Keep only those 435" |
+| Clustering's groups in the report | nowhere | a section with each group's name, size, duration, what sets it apart and its path; in Word, PowerPoint and Excel, there with which case is in which group |
+| Clustering after a look at another view | the first grouping again | the groups that were there |
+| Tables | seven lists, one table | "Often asked:" how many cases and how long by month, how long and how they end by a column, who does which step |
+| Rules with none set | a form with three lists above what was found | what most cases keep already, then "A rule of your own" |
+| settings of the network and of Clustering | "Activity attribute", "Beta", "Normalize", "Cluster count" | "Column with the steps", "What a step in between leaves of a tie (0 to 1)", "As shares of the strongest tie, not numbers", "Groups" |
+
+What changed:
+- **More or fewer since a date** (`brokenSince`, `sinceShares`): the cases still running that may yet do either are counted apart (`open`), and a change is told only where it holds whatever becomes of them. So for rules, the usual way and unusual times (`unusualSoFar`), on Rules, Conformance, Behavior, the first page and in the report.
+- **"In short"** (`inShortParts`, `Parts`): the common path, where the time goes and how cases end stand apart, unless an end is far apart itself. The row of parts at the top of the page keeps "In short" as one.
+- **The whole log's usual way** (`besideWaySlices`, `useWayBeside`): by the model of the whole log's main paths, kept for the next filter. Left out where the shares are alike or the filter picked the cases by their path.
+- **Groups in the report** (new groups-report.ts, kept-groups.ts, components/useGroupsSection.ts): there by itself after a look at Clustering, else a tick under "Include", which later reports keep. The same groups as on Clustering.
+
+Checked: in Chrome all of it on the seven logs, filters that keep and undo, the loans at phone width, Word, PowerPoint and Excel files, printing. 953,928 events beside QL's version: open after 0.7 s (0.8), all of "In short" after 8.3 s (8.4), a filter with the new line after 3.5 s, the groups in the report after 0.3 s, longest page stop 0.14 s (0.15). The whole frontend test run passes (16,376 of 16,377) but for one test that asked for two words of the old settings, adjusted; it, this round's own 14 and the 132 test files near the last edits pass since. No C++ changed.
+
+Known: pm4py's logs (receipt, BPIC) were out of reach in this container, so generated ones were used.
+
+Lessons:
+- What is counted of cases that are over leaves out the slow ones of the last weeks: hold a change against what the running ones may still do.
+- A list that mixes what is normal with what is amiss reads as noise; two short lists do not.
+- A heading added inside a panel shows up in the row of parts at the top of the page.
+
+Ideas for QN, biggest first:
+- The diagram for POWL and in Export (it draws the map only).
+- Logs where each case has its own path get no simpler model; the paths of the most frequent steps only would be one.
+- Compare, Timeline, Query and filter, Transform: not gone through as a newcomer lately. "Other settings" of Clustering (tolerance, seed, features) are still in words of the literature.
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample. A slow machine and a slow room do not share a line there.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round QL, the hundred-sixty-second usability round: groups of similar cases have names, "In short" tells whose cases leave the usual way or take unusually long, the network of people can be read, a model's scores are a sentence
 (big logs/speed/memory line, on LM-C305 and QK). Frontend only.
 

@@ -11,7 +11,7 @@ const shown = (heading: HTMLElement) => heading.closest("details:not([open])") =
 /** The headings of a page in the order they are read; the smaller ones only where they are few enough. */
 export function sectionsOf(page: ParentNode, visible: (heading: HTMLElement) => boolean = shown): Section[] {
   const read = (selector: string) => [...page.querySelectorAll<HTMLElement>(selector)].flatMap((heading) => { const name = heading.textContent?.trim() ?? ""; return name && visible(heading) ? [{ heading, name }] : []; });
-  const all = read("h2, h3");
+  const all = read("h2, h3:not(.in-short-part)");
   return all.length <= MOST ? all : read("h2").slice(0, MOST);
 }
 

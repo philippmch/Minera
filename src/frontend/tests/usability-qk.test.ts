@@ -13,7 +13,7 @@ import type { ReportSection } from "../src/report";
 import { wholly } from "../src/slices";
 import type { AlignmentMove, Alignments, MineraExport, ProcessTreeNode, Trace } from "../src/types";
 import { unusualAsRule, unusualCases, unusualRows, unusualStepSlices, unusualTables, unusualTimeSlices, unusualWords, type UnusualTime } from "../src/unusual-times";
-import { checkUsualWay, usualWayChecked, usualWayDiagram, usualWaySlices, usualWayTitle, withUsualWay } from "../src/usual-way";
+import { checkUsualWay, usualWayChecked, usualWayDiagram, usualWaySlices, usualWayTitle, withSection } from "../src/usual-way";
 import { sheetWords } from "../src/workbook-cover";
 import answer from "./fixtures/usability-qi-common-paths.json";
 
@@ -123,8 +123,8 @@ describe("the report's cases that go another way", () => {
     expect(picture.alt).toBe("Diagram of the process with 3 steps: Received, Checked, Paid");
     expect(tables.map(({ name }) => name)).toEqual(["Against the model", "Cases that differ"]);
     for (const table of tables) expect(sheetWords(table)).toBeTruthy();
-    expect(withUsualWay([{ id: "variants" }, { id: "durations" }] as ReportSection[], section).map(({ id }) => id)).toEqual(["variants", "usual", "durations"]);
-    expect(withUsualWay([{ id: "variants" }] as ReportSection[], null)).toHaveLength(1);
+    expect(withSection([{ id: "variants" }, { id: "durations" }] as ReportSection[], section).map(({ id }) => id)).toEqual(["variants", "usual", "durations"]);
+    expect(withSection([{ id: "variants" }] as ReportSection[], null)).toHaveLength(1);
   });
   it("say so where the search did not end", async () => {
     const data = log();

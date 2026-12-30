@@ -65,8 +65,8 @@ describe("remaining model view delivery",()=>{
     expect(working.sna_case_id_attribute).toBeUndefined();expect(working.sna_n).toBeUndefined();expect(working.sna_beta).toBeUndefined();
     const table=socialNetworkOptions({...DEFAULT_SOCIAL_NETWORK,variant:"subcontracting_pandas",caseId:"case:team",beta:"0.5",gap:"3"});
     expect(table).toMatchObject({sna_case_id_attribute:"case:team",sna_beta:0.5,sna_n:3});
-    expect(()=>socialNetworkOptions({...DEFAULT_SOCIAL_NETWORK,beta:"1.2"})).toThrow(/decay/);
-    expect(()=>socialNetworkOptions({...DEFAULT_SOCIAL_NETWORK,variant:"subcontracting",gap:"1.5"})).toThrow(/gap/);
+    expect(()=>socialNetworkOptions({...DEFAULT_SOCIAL_NETWORK,beta:"1.2"})).toThrow(/from 0 to 1/);
+    expect(()=>socialNetworkOptions({...DEFAULT_SOCIAL_NETWORK,variant:"subcontracting",gap:"1.5"})).toThrow(/work comes back/);
     expect(socialNetworkOptions({...DEFAULT_SOCIAL_NETWORK,variant:"jointactivities_pandas",caseId:"not-supported"}).sna_case_id_attribute).toBeUndefined();
   });
   it("disables native SNA requests from static exports and propagates cancellation",async()=>{

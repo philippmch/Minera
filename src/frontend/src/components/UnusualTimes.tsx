@@ -61,7 +61,7 @@ function OfLog({ steps, log, listing, pending, onDownload }: { steps: readonly U
   const cases = useSliced(() => ready ? logCasesSlices(traces, names, logSpan?.[1] ?? null) : known(null), [ready, traces, names, logSpan?.[1]], small);
   const places = useMemo(() => new Map(traces.map(({ case_id }, index) => [case_id, index])), [traces]);
   const rule = useMemo(() => ready ? unusualAsRule(unusualCases(steps), traces) : null, [ready, steps, traces]);
-  const whose = cases ? (own: RuleResult) => <WhoseLines rule={own} traces={traces} table={cases.table} clock={clock} small={small} does={["are off", "is off"]} /> : undefined;
+  const whose = cases ? (own: RuleResult) => <WhoseLines rule={own} running={cases.running} traces={traces} table={cases.table} clock={clock} small={small} does={["are off", "is off"]} /> : undefined;
   return <>
     {rule && whose?.(rule)}
     <StepList steps={steps} log={ready ? log : undefined} traces={traces} places={places} whose={whose} />

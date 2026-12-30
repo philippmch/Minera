@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useCaseTargets } from "../case-target";
 import { shownLogName } from "../opened-log-file";
 import { wholeFlatCases } from "../flat-cases";
-import { besideTheRest, inShort, inShortSoFar, inShortSoon, type SummaryItem } from "../report";
+import { besideTheRest, inShort, inShortParts, inShortSoFar, inShortSoon, type SummaryItem } from "../report";
 import { foundBefore, soonFindingSlices } from "../report-findings";
 import { tooManySteps } from "../finding-help";
 import { known, SLICED_EVENTS } from "../slices";
@@ -14,7 +14,7 @@ import type { FoundCases } from "../finding-cases";
 import type { MineraExport, Trace } from "../types";
 import { openAtPart } from "./PageSections";
 import { TooManySteps } from "./TooManySteps";
-import { useOddCases } from "./useOddCases";
+import { useOddCases, useWayBeside } from "./useOddCases";
 import { useReportFindings } from "./useReportFindings";
 import { useSliced } from "./useSliced";
 import { withUnits } from "../unit-words";
@@ -57,7 +57,8 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
   const lines = useRef<{ first: readonly SummaryItem[]; items: SummaryItem[] }>({ first, items: first });
   const before = useMemo(() => { if (lines.current.first !== first) lines.current = { first, items: first }; return each && beside !== undefined ? lines.current.items = inShortSoFar({ ...each, ...beside }, lines.current.items) : lines.current.items; }, [first, each, beside]);
   // Round QL: whose cases leave the usual way or take unusually long. Of a filter's cases it is told how they differ from the rest.
-  const odd = useOddCases({ data, traces, wanted: said !== null && said !== false && !filtered, logEnd: logSpan?.[1] ?? null }), oddly = useMemo(() => said ? oddLines(odd, said.shown) : [], [odd, said]);
+  const odd = useOddCases({ data, traces, wanted: said !== null && said !== false && !filtered, logEnd: logSpan?.[1] ?? null }), besideWay = useWayBeside({ traces, whole: filtered ? wholeFlatCases(wholeId) : null, wanted: said !== null && said !== false && filtered });
+  const oddly = useMemo(() => said ? [...oddLines(odd, said.shown), ...(besideWay ? [besideWay] : [])] : [], [odd, said, besideWay]);
   const keep = onFilter && ((cases: FoundCases) => onFilter(cases.request(traces)));
   if (said && !said.shown.length && !oddly.length) return null;
   return (
@@ -67,14 +68,13 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
     }}>
       <summary><h2>In short</h2></summary>
       {said ? <>
-        <Sentences items={[...said.shown, ...oddly]} hold={setTargets} keep={keep} busy={busy} />
+        <Parts items={[...said.shown, ...oddly]} hold={setTargets} keep={keep} busy={busy} />
         <p className="in-short-more"><a href="#/view/report">{said.more ? `${said.more} more in the report` : "The whole report"}</a></p>
       </> : few ? <>
         {few.length > 0 && <Sentences items={few} hold={setTargets} keep={keep} busy={busy} />}
         <TooManySteps data={data} />
       </> : wanted ? <>
-        <p className="empty-note" role="status">{before.length ? "Looking for what else stands out…" : "Looking for what stands out…"}</p>
-        {before.length > 0 && <Sentences items={before} hold={setTargets} keep={keep} busy={busy} />}
+        {before.length > 0 ? <Parts items={before} hold={setTargets} keep={keep} busy={busy} looking /> : <p className="empty-note" role="status">Looking for what stands out…</p>}
       </>
         : <p><button type="button" className="btn-ghost" onClick={() => setAsked(true)}>Find what stands out</button></p>}
     </details>
@@ -82,11 +82,35 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
 }
 const NONE: readonly string[] = [];
 
-/** What was found, a line each, with the view that has its figures. */
-function Sentences({ items, hold: holdTo, keep, busy }: { items: readonly SummaryItem[]; hold: (targets: NonNullable<SummaryItem["hold"]>) => void; keep?: (cases: FoundCases) => void; busy: boolean }) {
+interface Acts { items: readonly SummaryItem[]; hold: (targets: NonNullable<SummaryItem["hold"]>) => void; keep?: (cases: FoundCases) => void; busy: boolean }
+/** What stands out before the rest of it is folded; one line more is not worth a click. */
+const FIRST = 6;
+
+/**
+ * Round QM: ten lines in a row, in which "89% end with “Citizen informed”" and "73% take the most common path" stood between what is amiss.
+ * How the process goes stands beside what stands out in it, and only the first of the latter are open.
+ */
+export function Parts({ items, looking = false, ...acts }: Acts & { /** The rest is being looked for. */ looking?: boolean }) {
+  const [all, setAll] = useState(false), { usual, apart } = useMemo(() => inShortParts(items), [items]), folds = !all && apart.length > FIRST + 1;
+  const status = looking && <p className="empty-note" role="status">{apart.length ? "Looking for what else stands out…" : "Looking for what stands out…"}</p>;
+  if (!usual.length || !apart.length && !looking) return <>{status}<Sentences items={items} {...acts} /></>;
+  return (
+    <div className="in-short-parts">
+      <section aria-label="What stands out"><h3 className="in-short-part">What stands out</h3>
+        {status}
+        {apart.length > 0 && <Sentences items={apart} first={folds ? FIRST : undefined} {...acts} />}
+        {folds && <button type="button" className="link-button in-short-rest" onClick={() => setAll(true)}>Show {apart.length - FIRST} more</button>}
+      </section>
+      <section aria-label="How it usually goes"><h3 className="in-short-part">How it usually goes</h3><Sentences items={usual} {...acts} /></section>
+    </div>
+  );
+}
+
+/** What was found, a line each, with the view that has its figures; those after the `first` ones are there on paper only. */
+function Sentences({ items, hold: holdTo, keep, busy, first = items.length }: Acts & { first?: number }) {
   return (
     <ul className="compare-sentences">{items.map(({ at, text, hold, cases }, index) => (
-      <li key={index}>{text.map((run, place) => typeof run === "string" ? withUnits(run) : <strong key={place}>{withUnits(run.b)}</strong>)}{" "}
+      <li key={index} className={index < first ? undefined : "in-short-folded"}>{text.map((run, place) => typeof run === "string" ? withUnits(run) : <strong key={place}>{withUnits(run.b)}</strong>)}{" "}
         {at!.view !== "log" && <a href={`#/view/${at!.view}`} onClick={(event) => { if (at!.part && !event.ctrlKey && !event.metaKey && !event.shiftKey) openAtPart(at!.part); }}>{VIEWS.find(({ id }) => id === at!.view)!.title}</a>}
         {/* Round LM-C253: "Timing" led to a page where the sentence had to be found again before its cases could be kept. */}
         {keep && cases && <button type="button" className="link-button in-short-keep" disabled={busy} title={`Filter the log to the ${cases.words}, on every view. Undo brings the others back.`} onClick={() => keep(cases)}>{cases.count === 1 ? "Keep only that one" : `Keep only those ${cases.count.toLocaleString("en-US")}`}</button>}

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { amountText, type ChosenAmount } from "../case-amounts";
 import { breaches, brokenMostOften, brokenOverTimeSlices, brokenSentences, ruleColumns, ruleTables, smallShare } from "../broken-rules";
 import { brokenWords, byAmount, byItem, listedItems, MOST_RULES, RULE_KINDS, ruleKey, ruleReady, ruleResultSlices, ruleWords, sameRule, TWO_STEPS, useCaseRules, type CaseRule, type RuleKind, type RuleResult, type RuleTest } from "../case-rules";
@@ -99,11 +99,12 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
     </div>
     {open === key && details(result)}
   </li>; };
-  return <>
-    <section className="panel rules-panel reveal" aria-label="Rules of this log">
-      <div className="panel-head"><h2>Rules cases should keep</h2>
+  // Round QM: an empty form stood above what was found in the log, for somebody who has no rule yet.
+  const finds = rules.length === 0 && ((offered?.length ?? 0) > 0 || (others?.length ?? 0) > 0 || (without?.length ?? 0) > 0);
+  const own = <section key="own" className="panel rules-panel reveal" aria-label="Rules of this log">
+      <div className="panel-head"><h2>{finds ? "A rule of your own" : "Rules cases should keep"}</h2>
         {results.length > 0 && <TableExport copy={false} file={`${fileBase} - rules`} label="the rules and every case that breaks one" tables={() => ruleTables(results, traces, log.table, clock, duration, amount)} />}</div>
-      {results.length === 0 && <p className="empty-note">No rules are set yet. Write one, or take over what most cases of this log keep already. The report then says how many cases keep each rule.</p>}
+      {results.length === 0 && <p className="empty-note">No rules are set yet. {finds ? "Take over what most cases keep already, above, or write one." : "Write one: a step that must come before another, two steps by different people, nothing twice."} The report then says how many cases keep each rule.</p>}
       {results.length > 0 && <ul className="rule-list">{results.map((result) => {
         const { rule, kept, met, missing, cut: begun } = result, all = kept.met + kept.missed, key = ruleKey(rule), running = met.reduce((sum, did) => sum + Number(did === OPEN), 0);
         return <li key={key} className={missing !== null || !all ? "rule-idle" : kept.missed ? "rule-broken" : "rule-kept"}>
@@ -126,7 +127,8 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
         onDone={(rule) => { if (draft.edits === null) add(rule); else setRules(rules.map((other) => ruleKey(other) === draft.edits ? rule : other)); setDraft({ rule: { ...NEW_RULE, kind: rule.kind }, edits: null }); }} />
         : <p className="filters-hint">A log can have {MOST_RULES} rules: remove one to set another.</p>}
       <TargetsBeside log={log} dataset={data.dataset} clock={clock} small={small} />
-    </section>
+    </section>;
+  const comes = <Fragment key="comes">
     {without !== null && without.length > 0 && <section className="panel rules-panel reveal" aria-label="What comes of leaving a step out">
       <div className="panel-head"><h2>What comes of leaving a step out</h2></div>
       <p className="filters-hint">Cases without the step go on otherwise than those of the same kind that have it:</p>
@@ -141,7 +143,8 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
         {onFilterCases && item.ids.length < traces.length && <span className="rule-actions"><button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the ${words}, on every view`} onClick={() => onFilterCases(Array.from(item.ids, (index) => traces[index].case_id), true, words)}>Keep only those {count(item.ids.length)}</button></span>}
       </div></li>; })}</ul>
     </section>}
-    <section className="panel rules-panel reveal" aria-label="Rules most cases keep">
+  </Fragment>;
+  const keeps = <section key="kept" className="panel rules-panel reveal" aria-label="Rules most cases keep">
       <div className="panel-head"><h2>What most cases keep already</h2>
         {offered && offered.length > 1 && rules.length + offered.length <= MOST_RULES && <button type="button" className="btn-ghost" onClick={() => add(...offered.map(({ rule }) => rule))}>Set all {offered.length} as rules</button>}</div>
       {!offered || !offered.length && !others ? <p className="empty-note" role="status">Looking for rules…</p>
@@ -152,8 +155,8 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
           {others !== null && others.length > 0 && <><p className="filters-hint">{offered.length ? "And kept" : "Kept"} by most cases, but often not by those of one kind:</p>
             <ul className="rule-list">{others.map(({ result, item }) => { const { kept } = result, [own, rest] = outcomeShares(item, true); return offer(result, <><em>{cases(kept.missed)} do not</em>, {smallShare(kept.missed, kept.met + kept.missed)} of {count(kept.met + kept.missed)}: {own.toLowerCase()} of those with {item.label}, {rest} of the others.</>); })}</ul></>}
         </>}
-    </section>
-  </>;
+    </section>;
+  return <>{finds ? [keeps, comes, own] : [own, comes, keeps]}</>;
 }
 
 /** Round LM-C117: how long cases may take is set on Timing, as a target; who looks for it among the rules finds what is set and the way there. */

@@ -237,6 +237,18 @@ export function firstTable(dimensions: readonly Dimension[]): TableSpec | null {
   return { rows: rows.id, columns: across?.id ?? null, show: "cases" };
 }
 
+/** Round QM: tables to begin with, for whoever sees the lists for the first time: what is asked of a log most often, where it has an answer. */
+export function startTables(dimensions: readonly Dimension[], { people, steps }: { /** Somebody is named for the steps. */ people: boolean; steps: number }): { label: string; spec: TableSpec }[] {
+  const rows = firstPeriods(dimensions), across = dimensions.find(({ id }) => id === firstTable(dimensions)?.columns), end = dimensions.find(({ id }) => id === "end"), named = (item: Dimension) => item.head === COLUMNS ? item.label : item.name;
+  return [
+    ...(rows ? [{ label: `How many cases and how long, by ${rows.name}`, spec: { rows: rows.id, columns: null, show: "cases", more: [{ show: "median" }] } }] : []),
+    ...(across ? [{ label: `How long they take, by ${named(across)}`, spec: { rows: across.id, columns: null, show: "median", more: [{ show: "cases" }] } }] : []),
+    ...(end && rows ? [{ label: `How they end, by ${rows.name}`, spec: { rows: rows.id, columns: "end", show: "ofRow" } }] : []),
+    ...(end && across ? [{ label: `How they end, by ${named(across)}`, spec: { rows: across.id, columns: "end", show: "ofRow" } }] : []),
+    ...(people && steps > 1 ? [{ label: "Who does which step", spec: { count: "steps" as const, rows: "step:who", columns: "step:name", show: "steps" } }] : []),
+  ];
+}
+
 /** How a cell's figure comes from its cases: their number, their share of a row, a column or all, or what `values` has for each. */
 type How = "cases" | "ofRow" | "ofColumn" | "ofGroup" | "share" | "middle" | "average" | "total"
   /** Round LM-C231: how many different ones there are by `keys`, and how many each of them has. */
@@ -517,7 +529,7 @@ export function* crossTableSlices({ table, running, spans, measure }: Pick<Table
     }
   });
   yield;
-  const others = (lined: Lined, count: number, left: number, name: string): Line[] => count ? [{ id: OTHER_LINE, name: left ? "Others" : "None of them", words: caseOf ? `by another ${name}` : left ? `cases with another ${name}` : `cases in none of the rows by ${name}`, running: 0, holds: (index) => { let missing = true; lined.at(index, () => { missing = false; }); return missing; } }] : [];
+  const others = (lined: Lined, count: number, left: number, name: string): Line[] => count ? [{ id: OTHER_LINE, name: left ? "Others" : caseOf && name === "who did it" ? "Nobody named" : "None of them", words: caseOf && !left && name === "who did it" ? "by nobody named" : caseOf ? `by another ${name}` : left ? `cases with another ${name}` : `cases in none of the rows by ${name}`, running: 0, holds: (index) => { let missing = true; lined.at(index, () => { missing = false; }); return missing; } }] : [];
   const all: Line = { id: ALL_LINE, name: "All", words: "all cases", holds: () => true, running: 0 };
   const columnLines = [...across.lines, ...columns && !columns.open ? others(across, cases[bottom * width + width - 2], across.left, columns.name) : []];
   const rowLines: Line[] = [], rowAt: number[] = [], columnAt = [...columnLines.keys(), width - 1], inRow = (row: number) => cases[row * width + width - 1], met = new Set<number>();

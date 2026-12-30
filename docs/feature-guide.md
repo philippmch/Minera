@@ -533,7 +533,9 @@ An opened log shows the raw events first; the views are:
   tercile — so slow stretches and overtaking stand out,
 - **Report** — the log's main findings as one document (summary, map, common
   paths, durations, waits, differences, work over time, steps, people), with a
-  title and notes of your own and the sections you pick. Download it for Word,
+  title and notes of your own and the sections you pick. **Groups of similar
+  cases** and **Cases that go another way** are in it once you looked at them on
+  Clustering or Conformance, or tick them under Include. Download it for Word,
   for PowerPoint or as a web page, print it or save it as PDF, and take every
   figure behind it as an Excel workbook. Its first sheet says what log it is of,
   what the filters leave out, your notes, what was found, and what each sheet
@@ -1397,12 +1399,13 @@ case IDs and path IDs distinguish groups whose names collide with merge labels.
 The diagram shows up to 120 leaves per subtree; paginated tables and exports
 retain complete results. Missing grouping attributes yield an empty hierarchy.
 
-**Case profiles** exposes `sklearn_profiles`, cluster count, iterations, seed,
+**Case profiles** exposes `sklearn_profiles`, the number of groups, iterations, seed,
 tolerance, trace/feature bounds, activity/succession presence representations,
 and exact trace/event string and numeric selectors. Blank selector lists retain
 native automatic selection. Numeric event selectors require a value in every
 trace, so an empty trace produces an explicit error when such a field is selected.
 Inspect each cluster's feature names and native centroid values.
+The groups stay while the log is open, and the report tells of the same ones.
 
 Download the parameter-bound report, the selected XES or a typed event table, or
 open the selected XES for ordinary mining. Selections copy complete cached

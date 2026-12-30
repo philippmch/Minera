@@ -28,7 +28,8 @@ import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { TooManySteps } from "./TooManySteps";
 import { useUsualWay } from "./useUsualWay";
-import { withUsualWay, type CheckRequests } from "../usual-way";
+import { withSection, type CheckRequests } from "../usual-way";
+import { useGroupsSection } from "./useGroupsSection";
 import { useReportFindings } from "./useReportFindings";
 import { answerSlices, useCrossTables, useTables } from "./useTables";
 import { eventsOf } from "../lean-cases";
@@ -137,7 +138,9 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const own = useMemo(() => answers ? ownTablesSection(answers, tables.duration) : null, [answers, tables.duration]);
   const many = tooManySteps(data);
   const usual = useUsualWay({ data, requests: many ? null : checks, traces, ready, logEnd: logSpan?.[1] ?? null, clock: findings?.clock ?? null, small });
-  const sections = useMemo(() => findings && !waiting ? withUsualWay(withOwnTables(many ? firstSections(findings) : reportSections(findings), own), usual.section) : null, [findings, many, waiting, own, usual.section]);
+  // Round QM: the groups of Clustering.
+  const groups = useGroupsSection({ data, available: checks !== null && !many, traces, ready, small }), asking = [usual, groups];
+  const sections = useMemo(() => findings && !waiting ? withSection(withSection(withOwnTables(many ? firstSections(findings) : reportSections(findings), own), usual.section), groups.section) : null, [findings, many, waiting, own, usual.section, groups.section]);
   const written = (from: ReportFindings, all: readonly ReportSection[]): Report => ({
     title: title?.trim() || `${name}: process report`, about: reportAbout(from, shownLogName(data.dataset), new Date()), notes,
     sections: all.filter((section) => !isOff(section)),
@@ -149,7 +152,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const [state, setState] = useState<{ busy?: "docx" | "pptx"; error?: string } | null>(null);
   const [templates, setTemplates] = useReportTemplates();
   /** The report is not whole while a section asked for is being worked out. */
-  const unready = !report || usual.waiting;
+  const unready = !report || asking.some(({ waiting: still }) => still);
   const file = (title?.trim() || `${name} - process report`).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "process report"; // eslint-disable-line no-control-regex
   /** Round LM-C230: a slide is wide and low: it shows a map of its own, unless the one set on the Process map was asked for. */
   const forSlides = (): Report => {
@@ -184,6 +187,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
             <legend className="filters-label">Include</legend>
             {REPORT_SECTIONS.map(({ id }) => {
               if (id === "usual") return usual.title && <label key={id} title="Checks every case against the way most of them go, and says what the others do instead and since when"><input type="checkbox" checked={usual.wanted} onChange={() => usual.onWanted(!usual.wanted)} /> {usual.title}</label>;
+              if (id === "groups") return groups.title && <label key={id} title="Puts cases with similar steps and values together, and says what sets each group apart: the groups Clustering shows"><input type="checkbox" checked={groups.wanted} onChange={() => groups.onWanted(!groups.wanted)} /> {groups.title}</label>;
               const section = sections.find((item) => item.id === id);
               return section && <label key={id}><input type="checkbox" checked={!isOff(section)} onChange={() => toggle(id)} /> {section.title}</label>;
             })}
@@ -197,15 +201,16 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
           <button type="button" className="btn-ghost" disabled={unready || Boolean(state?.busy)} onClick={() => void write("pptx")} title="A presentation (.pptx) with a slide for each part of the report: its tables, lists, charts, titles and the boxes and arrows of the process map can be edited">{state?.busy === "pptx" ? "Writing…" : "Download for PowerPoint"}</button>
           <button type="button" className="btn-ghost" disabled={unready} onClick={() => report && printReport(report)} title="Opens the browser's print dialog, which also saves as PDF">Print or save as PDF</button>
           <button type="button" className="btn-ghost" disabled={unready} onClick={() => report && downloadBlob(new Blob([reportHtml(report)], { type: "text/html;charset=utf-8" }), `${file}.html`)} title="One file that opens in any browser">Download as web page</button>
-          {findings && report && !usual.waiting && report.sections.length > 0 && <TableExport copy={false} names={{ excel: "Figures for Excel" }} file={`${file} - figures`} label="the figures behind the report, every row of them" cover={(tables) => figuresCover(report, tables, findings.workingHours)}
+          {findings && report && !unready && report.sections.length > 0 && <TableExport copy={false} names={{ excel: "Figures for Excel" }} file={`${file} - figures`} label="the figures behind the report, every row of them" cover={(tables) => figuresCover(report, tables, findings.workingHours)}
             tables={function* () {
               const sheets = yield* reportTableSlices(request, findings, new Set(report.sections.map((section) => section.id)));
               const all = own && !off.has("tables") ? yield* answerSlices(tables, ownTables) : null;
-              return [...[...sheets, ...usual.tables].map((sheet) => ({ ...sheet, about: sheetWords(sheet) })), ...(all ?? []).flatMap(({ cross }) => cross ? crossSheets(cross, tables.schedule !== null).slice(0, cross.change && !cross.figures ? 2 : 1).map((sheet, at) => ({ ...sheet, name: at ? `Change: ${tableTitle(cross)}` : tableTitle(cross), about: `A table of your own: ${tableTitle(cross)}${at ? ", the change" : ""}` })) : [])];
+              return [...[...sheets, ...asking.flatMap(({ tables: own }) => own)].map((sheet) => ({ ...sheet, about: sheetWords(sheet) })), ...(all ?? []).flatMap(({ cross }) => cross ? crossSheets(cross, tables.schedule !== null).slice(0, cross.change && !cross.figures ? 2 : 1).map((sheet, at) => ({ ...sheet, name: at ? `Change: ${tableTitle(cross)}` : tableTitle(cross), about: `A table of your own: ${tableTitle(cross)}${at ? ", the change" : ""}` })) : [])];
             }} />}
         </div>
         {usual.waiting && report && <p className="filters-hint" role="status">Checking the cases against {usual.title === "Cases against the model" ? "the model" : "the usual way"}… The report can be downloaded once it is done.</p>}
-        {usual.error && <p className="pnml-error" role="alert">“{usual.title}” is missing: {usual.error}</p>}
+        {groups.waiting && report && <p className="filters-hint" role="status">Grouping the cases… The report can be downloaded once it is done.</p>}
+        {asking.map(({ title: of, error }) => error && <p key={of} className="pnml-error" role="alert">“{of}” is missing: {error}</p>)}
         {state?.error && <p className="pnml-error" role="alert">{state.error}</p>}
         <ReportTemplates templates={templates} onChange={setTemplates} />
       </section>

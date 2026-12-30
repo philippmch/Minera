@@ -106,7 +106,7 @@ export type ReportBlock =
   | { kind: "table"; columns: ReportColumn[]; rows: string[][] }
   | ({ kind: "picture" } & ReportPicture);
 
-export type ReportSectionId = "summary" | "map" | "variants" | "usual" | "durations" | "waits" | "rules" | "work" | "differences" | "ends" | "comparison" | "tables" | "steps" | "resources";
+export type ReportSectionId = "summary" | "map" | "variants" | "usual" | "durations" | "waits" | "rules" | "work" | "differences" | "groups" | "ends" | "comparison" | "tables" | "steps" | "resources";
 
 export interface ReportSection { id: ReportSectionId; title: string; blocks: ReportBlock[]; /** Round LM-C272: only if it is asked for: a time sheet's paths and waits. */ asked?: true; }
 
@@ -128,6 +128,7 @@ export const REPORT_SECTIONS: readonly { id: ReportSectionId; title: string }[] 
   { id: "rules", title: "Rules cases should keep" },
   { id: "ends", title: "How cases end" },
   { id: "differences", title: "What cases differ by" },
+  { id: "groups", title: "Groups of similar cases" },
   { id: "comparison", title: "Groups of cases compared" },
   { id: "tables", title: "Your own tables" },
   { id: "work", title: "Work over time" },
@@ -1136,6 +1137,13 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
   const few = shown.filter((item) => (item.at!.kind === "plain" || item.at!.kind === "news" && item.at!.part !== STANDSTILL_PART && item.at!.part !== GROWING_PART && item.at!.part !== HELD_UP_PART) && item.cases && item.cases.count < FEW_CASES * f.data.trace_count), others = shown.filter((item) => !few.includes(item)), after = others.reduce((last, { at }, place) => at!.kind === "path" || at!.kind === "wait" || at!.kind === "work" ? place + 1 : last, 0);
   if (after) shown.splice(0, shown.length, ...others.slice(0, after), ...few, ...others.slice(after));
   return { shown: [...beside, ...shown], more: all.filter((item) => !shown.includes(item) && !below.includes(item)).length };
+}
+
+const USUAL_KINDS: ReadonlySet<ToldAt["kind"]> = new Set(["path", "wait", "work"]);
+/** Round QM: of the lines of `inShort`, how the process goes (its usual path, how its cases end, where they wait most) and what stands out in it. */
+export function inShortParts(items: readonly SummaryItem[]): { usual: SummaryItem[]; apart: SummaryItem[] } {
+  const usual = items.filter(({ at }) => at && (USUAL_KINDS.has(at.kind) || at.kind === "end" && !at.strong));
+  return { usual, apart: items.filter((item) => !usual.includes(item)) };
 }
 
 /** Round NI: the lines of `inShort` that are known long before the others (soonFindingSlices), in its words and order. */

@@ -6,6 +6,7 @@ import type { FlatCases } from "../flat-cases";
 import type { LogClock } from "../log-clock";
 import type { Trace } from "../types";
 import { withUnits } from "../unit-words";
+import { unusualSoFar } from "../unusual-times";
 import { useSliced } from "./useSliced";
 import { ChangeBars } from "./WhatChanged";
 
@@ -30,9 +31,9 @@ export function PickActions({ words, cases, of, traces, from, log: { busy, onFil
 }
 
 /** With which value the cases a rule's result counts as broken are most often, and since when there are more or fewer. `does`: what they do, of many and of one ("differ", "differs"). */
-export function WhoseLines({ rule, traces, table, clock, small, does: [many, one] }: { rule: RuleResult; traces: readonly Trace[]; table: FlatCases; clock: LogClock; small: boolean; does: readonly [string, string] }) {
+export function WhoseLines({ rule, traces, table, clock, small, does: [many, one], running }: { rule: RuleResult; /** Which cases still run, where the rule counts them as keeping to it though they may yet not. */ running?: Uint8Array; traces: readonly Trace[]; table: FlatCases; clock: LogClock; small: boolean; does: readonly [string, string] }) {
   const often = useMemo(() => brokenMostOften(rule, traces, table), [rule, traces, table]);
-  const over = useSliced(() => brokenOverTimeSlices(rule, table, clock), [rule, table, clock], small);
+  const over = useSliced(() => brokenOverTimeSlices(running ? unusualSoFar(rule, running) : rule, table, clock), [rule, running, table, clock], small);
   const lines = rule.broken.length ? brokenSentences(rule, often, over) : [];
   if (!lines.length && over?.since == null) return null;
   return <div className="rule-why">

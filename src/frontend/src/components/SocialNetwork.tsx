@@ -32,7 +32,7 @@ export function networkTable(result:Pick<OrganizationalSnaResult,"edges">,resour
 /** pm4py's KeyError for a field the log lacks, in words. */
 export function socialNetworkError(message:string):string{
   const missing=/^KeyError: '(.*)'$/.exec(message.trim());
-  if(missing)return `This log has no “${missing[1]}” field. Enter the field that names who did the work under Fields and settings.`;
+  if(missing)return `This log has no “${missing[1]}” field. Enter the field that names who did the work under More settings.`;
   return message;
 }
 
@@ -124,13 +124,13 @@ export function SocialNetwork({ available,mining,resourceKey,buildOnOpen=true,fi
     {!available&&<p className="model-empty">Open a CSV or XES log to build a social network. Saved JSON exports retain their aggregate resource tables.</p>}
     <form onSubmit={event=>{event.preventDefault();void run();}}><fieldset className="social-network-controls" disabled={!available||mining||pending}>
       <label className="filters-field"><span>The lines show</span><select value={settings.variant} onChange={event=>change("variant",event.target.value)}>{SOCIAL_NETWORK_VARIANTS.filter(({id})=>NETWORK_LINES[id]).map(variant=><option key={variant.id} value={variant.id}>{NETWORK_LINES[variant.id]}</option>)}<optgroup label="Reading the log as a table">{SOCIAL_NETWORK_VARIANTS.filter(({id})=>!NETWORK_LINES[id]).map(variant=><option key={variant.id} value={variant.id}>{variant.label}</option>)}</optgroup></select></label>
-      <details><summary>Fields and settings</summary><div className="social-network-fields">
-        <label className="filters-field"><span>Activity field</span><input value={settings.activity} onChange={event=>change("activity",event.target.value)} /></label>
-        <label className="filters-field"><span>Resource field</span><input value={settings.resource} onChange={event=>change("resource",event.target.value)} /></label>
-        {["handover_pandas","working_together_pandas","subcontracting_pandas"].includes(settings.variant)&&<label className="filters-field"><span>Case field</span><input value={settings.caseId} onChange={event=>change("caseId",event.target.value)} /></label>}
-        {(settings.variant.startsWith("handover")||settings.variant.startsWith("subcontracting"))&&<label className="filters-field"><span>Distance decay</span><input type="number" min="0" max="1" step="0.05" value={settings.beta} onChange={event=>change("beta",event.target.value)} /></label>}
-        {settings.variant.startsWith("subcontracting")&&<label className="filters-field"><span>Maximum gap</span><input type="number" min="1" max="10000" value={settings.gap} onChange={event=>change("gap",event.target.value)} /></label>}
-        <label className="social-network-check"><input type="checkbox" checked={settings.normalize} onChange={event=>change("normalize",event.target.checked)} />Normalize metric</label>
+      <details><summary>More settings</summary><div className="social-network-fields">
+        <label className="filters-field"><span>Column with the steps</span><input value={settings.activity} onChange={event=>change("activity",event.target.value)} /></label>
+        <label className="filters-field"><span>Column with who did them</span><input value={settings.resource} onChange={event=>change("resource",event.target.value)} /></label>
+        {["handover_pandas","working_together_pandas","subcontracting_pandas"].includes(settings.variant)&&<label className="filters-field"><span>Column with the case</span><input value={settings.caseId} onChange={event=>change("caseId",event.target.value)} /></label>}
+        {(settings.variant.startsWith("handover")||settings.variant.startsWith("subcontracting"))&&<label className="filters-field" title="0: only work passed on directly counts. 0.5: with one step in between it counts half, with two a quarter"><span>What a step in between leaves of a tie (0 to 1)</span><input type="number" min="0" max="1" step="0.05" value={settings.beta} onChange={event=>change("beta",event.target.value)} /></label>}
+        {settings.variant.startsWith("subcontracting")&&<label className="filters-field"><span>Steps until the work comes back</span><input type="number" min="1" max="10000" value={settings.gap} onChange={event=>change("gap",event.target.value)} /></label>}
+        <label className="social-network-check"><input type="checkbox" checked={settings.normalize} onChange={event=>change("normalize",event.target.checked)} />As shares of the strongest tie, not numbers</label>
       </div></details>
       <button className="btn-open" type="submit">Draw the network</button>
     </fieldset></form>

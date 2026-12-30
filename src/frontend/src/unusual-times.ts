@@ -4,7 +4,7 @@
 // A month lost between "Packed" and "Shipped" was told there for every pair it lies between: of six steps in a row, fifteen lines
 // said the same. Here each unusual time that is mostly another one of the same case is left to that one, and the cases are at
 // hand: to be opened, kept, and held against the others.
-import { MET, MISSED } from "./case-target";
+import { MET, MISSED, OPEN, RUNNING } from "./case-target";
 import type { RuleResult } from "./case-rules";
 import type { SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
@@ -96,6 +96,9 @@ export function unusualAsRule(ids: ReadonlySet<string>, traces: readonly { case_
   met.forEach((how, index) => { if (how === MISSED) broken.push(index); });
   return { rule: { kind: "has", a: "", b: "" }, met, kept: { met: met.length - broken.length, missed: broken.length }, broken, how: null, groups: null, missing: null, cut: 0 };
 }
+
+/** The same, for when there are more or fewer of them: a case still running that is not off so far may yet be. */
+export const unusualSoFar = (rule: RuleResult, running: Uint8Array): Pick<RuleResult, "met"> => ({ met: rule.met.map((how, index) => how === MET && running[index] === RUNNING ? OPEN : how) });
 
 /** The steps between which cases are off, and each of those cases, for a workbook. */
 export function unusualTables(steps: readonly UnusualStep[]): SheetTable[] {

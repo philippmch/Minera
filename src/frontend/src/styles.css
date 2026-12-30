@@ -3642,6 +3642,13 @@ a.btn-ghost { text-decoration: none; }
 .in-short .in-short-keep { white-space: nowrap; font-size: 13px; }
 .in-short a + .in-short-keep { margin-left: 10px; }
 .in-short-more { margin: 0; }
+/* Round QM: how the process goes beside what stands out in it; below it where there is no room. */
+.in-short-parts { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 8px 40px; margin-bottom: 6px; }
+.in-short-parts h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--ink-70); }
+.in-short-parts > section + section { padding-left: 24px; border-left: 1px solid var(--line); }
+.in-short-parts .empty-note { margin: 0 0 6px; }
+.in-short-folded { display: none; }
+@media (max-width: 1080px) { .in-short-parts { grid-template-columns: minmax(0, 1fr); } .in-short-parts > section + section { padding: 8px 0 0; border-left: 0; } }
 /* Round LM-C178: on a phone Compare's figures stand on the screen as a whole: headings break between words, and the bars, which say the shares over again, are left out. Groups side by
  * side are wider: their names stay in view while the figures are moved past them. */
 @media (max-width: 600px) {
@@ -3655,7 +3662,7 @@ a.btn-ghost { text-decoration: none; }
 }
 /* Round LM-C230: tables of one's own. */
 .cross-swap { align-self: end; padding-inline: 12px; }
-.cross-kept .link-button { margin: 0 10px 0 4px; }
+.cross-kept .link-button { margin: 0 10px 0 4px; text-align: left; }
 .cross-kept .link-button[aria-current] { font-weight: 600; text-decoration: none; color: var(--ink); }
 .cross-line { fill: none; stroke-width: 2; }
 .cross-dot { stroke: var(--paper-raised, #fff); stroke-width: 1.5; }

@@ -29,12 +29,12 @@ export function socialNetworkOptions(settings:SocialNetworkSettings):Organizatio
   }
   if (settings.variant.startsWith("handover") || settings.variant.startsWith("subcontracting")) {
     const beta=settings.beta.trim()==="" ? NaN : Number(settings.beta);
-    if (!Number.isFinite(beta) || beta<0 || beta>1) throw new Error("Distance decay must be from 0 to 1.");
+    if (!Number.isFinite(beta) || beta<0 || beta>1) throw new Error("What a step in between leaves of a tie must be from 0 to 1.");
     options.sna_beta=beta;
   }
   if (settings.variant.startsWith("subcontracting")) {
     const gap=settings.gap.trim()==="" ? NaN : Number(settings.gap);
-    if (!Number.isInteger(gap) || gap<1 || gap>10000) throw new Error("Maximum gap must be a whole number from 1 to 10000.");
+    if (!Number.isInteger(gap) || gap<1 || gap>10000) throw new Error("The steps until the work comes back must be a whole number from 1 to 10000.");
     options.sna_n=gap;
   }
   return options;

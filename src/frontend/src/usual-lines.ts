@@ -5,17 +5,19 @@
 // more of them do. A few cases read what every one of them does against the main paths' model, which the server finds in a few
 // milliseconds; what exactly they do instead is left to Conformance.
 import type { BrokenOverTime, OftenBroken } from "./broken-rules";
-import { brokenMostOften, brokenOverTimeSlices, smallShare } from "./broken-rules";
+import { brokenMostOften, brokenOverTimeSlices, sinceShares, smallShare } from "./broken-rules";
+import { sharesApart } from "./compare";
 import { MET, MISSED, OPEN, RUNNING } from "./case-target";
 import type { RuleResult } from "./case-rules";
 import { casesAt } from "./finding-cases";
 import { flowOf, runThrough } from "./flow-blocks";
+import type { FlatCases } from "./flat-cases";
 import type { LogClock } from "./log-clock";
 import type { LogCases } from "./over-time";
 import type { ReportText, SummaryItem } from "./report";
 import { inChunks, type Slices } from "./slices";
 import type { ProcessTreeNode, Trace, VariantStat } from "./types";
-import { unusualAsRule, unusualCases, type UnusualStep } from "./unusual-times";
+import { unusualAsRule, unusualCases, unusualSoFar, type UnusualStep } from "./unusual-times";
 
 /** Some of the log's cases, whose they are most often and since when there are more or fewer. */
 export interface OddCases { kind: "way" | "times"; /** Their places. */ cases: readonly number[]; of: number; often: OftenBroken | null; over: BrokenOverTime | null; /** Of unusual times: the two steps most of them lie between, and how they are off. */ step?: { from: string; to: string; off: string }; }
@@ -30,17 +32,17 @@ const oddCases = function* (kind: OddCases["kind"], rule: RuleResult, traces: re
   if (rule.broken.length < FEWEST || rule.broken.length < LEAST * of || rule.broken.length > MOST * of) return null;
   const often = brokenMostOften(rule, traces, cases.table);
   yield;
-  const over = yield* brokenOverTimeSlices(rule, cases.table, clock);
+  const over = yield* brokenOverTimeSlices(kind === "times" ? unusualSoFar(rule, cases.running) : rule, cases.table, clock);
   return often || over && over.since !== null ? { kind, cases: rule.broken, of, often, over, ...(step ? { step } : {}) } : null;
 };
 
-/** The cases that do something the model of the main paths (`tree`) does not allow. One still running that did what others began with, who kept to it, may yet do so too. */
-export function* wayCaseSlices(tree: ProcessTreeNode, variants: readonly VariantStat[], traces: readonly Trace[], cases: LogCases, clock: LogClock): Slices<OddCases | null> {
-  const flow = flowOf(tree), { table: { offsets, steps }, running } = cases;
+/** Which cases of a log do what the model of the main paths (`tree`) allows: MET or MISSED, or OPEN for one still running that did what others began with, who kept to it: it may yet do so too. */
+function* wayMetSlices(tree: ProcessTreeNode, variants: readonly Pick<VariantStat, "activities">[], { offsets, steps, ids: { length } }: FlatCases, running: Uint8Array): Slices<Int8Array | null> {
+  const flow = flowOf(tree);
   if (!flow) return null;
   const kept = new Set<string>(), begun = new Set<string>();
   for (let at = 0; at < variants.length; at++) {
-    const run = runThrough(flow, [variants[at]], MOST_STEPS), { activities } = variants[at];
+    const { activities } = variants[at], run = runThrough(flow, [{ activities, count: 1 } as VariantStat], MOST_STEPS);
     if (!run) return null;
     if (run.through) {
       kept.add(activities.join());
@@ -48,15 +50,54 @@ export function* wayCaseSlices(tree: ProcessTreeNode, variants: readonly Variant
     }
     if (at % PATHS_AT_ONCE === PATHS_AT_ONCE - 1) yield;
   }
-  const met = new Int8Array(traces.length), broken: number[] = [];
-  let through = 0;
-  yield* inChunks(traces.length, (from, to) => {
+  const met = new Int8Array(length);
+  yield* inChunks(length, (from, to) => {
     for (let index = from; index < to; index++) {
       const path = steps.subarray(offsets[index], offsets[index + 1]).join();
-      if (kept.has(path)) { met[index] = MET; through++; } else if (running[index] === RUNNING && begun.has(path)) met[index] = OPEN; else { met[index] = MISSED; broken.push(index); }
+      met[index] = kept.has(path) ? MET : running[index] === RUNNING && begun.has(path) ? OPEN : MISSED;
     }
   });
+  return met;
+}
+
+/** The cases that do something the model of the main paths does not allow. */
+export function* wayCaseSlices(tree: ProcessTreeNode, variants: readonly VariantStat[], traces: readonly Trace[], cases: LogCases, clock: LogClock): Slices<OddCases | null> {
+  const met = yield* wayMetSlices(tree, variants, cases.table, cases.running), broken: number[] = [];
+  if (!met) return null;
+  let through = 0;
+  met.forEach((how, index) => { if (how === MET) through++; else if (how === MISSED) broken.push(index); });
   return yield* oddCases("way", { rule: { kind: "has", a: "", b: "" }, met, kept: { met: through, missed: broken.length }, broken, how: null, groups: null, missing: null, cut: 0 }, traces, cases, clock);
+}
+
+/** The paths of a log's cases and how many take each, the most frequent first. */
+export function* tablePathSlices({ offsets, steps, ids: { length } }: FlatCases): Slices<VariantStat[]> {
+  const paths = new Map<string, VariantStat>();
+  yield* inChunks(length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const own = steps.subarray(offsets[index], offsets[index + 1]), key = own.join(), known = paths.get(key);
+      if (known) known.count++; else paths.set(key, { activities: [...own], count: 1 } as VariantStat);
+    }
+  });
+  return [...paths.values()].sort((x, y) => y.count - x.count);
+}
+
+/**
+ * Round QM: how many of the cases a filter keeps leave the usual way of the whole log, beside those it leaves out; null where that
+ * is no news. By the whole log's own paths: those of the cases shown would make whatever they do the usual way.
+ */
+export function* besideWaySlices(tree: ProcessTreeNode, variants: readonly VariantStat[], whole: FlatCases, running: Uint8Array, traces: readonly Trace[]): Slices<SummaryItem | null> {
+  const met = yield* wayMetSlices(tree, variants, whole, running);
+  if (!met) return null;
+  const places = new Map(traces.map(({ case_id }, index) => [case_id, index])), cases: number[] = [], shown = [0, 0], others = [0, 0];
+  met.forEach((how, index) => {
+    if (how === OPEN) return;
+    const place = places.get(whole.ids[index]), side = place === undefined ? others : shown;
+    side[1]++;
+    if (how === MISSED) { side[0]++; if (place !== undefined) cases.push(place); }
+  });
+  // All of them or none: the filter picked them by their path.
+  if (!shown[0] || shown[0] === shown[1] || !sharesApart(shown[0], shown[1], others[0], others[1])) return null;
+  return { at: { view: "log" }, text: [{ b: `${smallShare(shown[0], shown[1])} of the cases shown` }, ` do not go the usual way of the whole log, ${smallShare(others[0], others[1])} of the cases the filters leave out.`], cases: casesAt(cases.sort((x, y) => x - y), WORDS.way, shown[1]) };
 }
 
 /** The cases with an unusual time between two steps (unusual-times.ts). */
@@ -79,8 +120,8 @@ export function oddLines(found: readonly OddCases[], told: readonly SummaryItem[
     if (often && !lines.some((line) => line.includes(`${often.label} “${often.value}”`)))
       which.push([{ b: `${smallShare(often.broken, often.of)} of those with ${often.label} “${often.value}”` }, `, ${often.others.broken ? smallShare(often.others.broken, often.others.of) : "none"} of the others`]);
     if (since !== null && !(kind === "times" && lines.some((line) => line.startsWith(`Since ${since} `)))) {
-      const share = (from: number, to: number) => { const [broken, all] = over!.periods.slice(from, to).reduce((sum, own) => [sum[0] + own.broken, sum[1] + own.cases], [0, 0]); return smallShare(broken, all); };
-      which.push([{ b: `${share(over!.since!, over!.periods.length)} of those started since ${since}` }, `, ${share(0, over!.since!)} before`]);
+      const shares = sinceShares(over!)!;
+      which.push([{ b: `${shares.after} of those started since ${since}` }, `, ${shares.before} before`]);
     }
     if (!which.length) return [];
     const text: ReportText[] = [`${smallShare(cases.length, of)} of the cases ${kind === "way" ? "do not go the usual way" : `take ${step!.off} between two steps than usual, most often between “${step!.from}” and “${step!.to}”`}: `, ...which[0], ...(which[1] ? ["; ", ...which[1]] : []), "."];

@@ -18,12 +18,15 @@
 
   .skip-link, .sidebar, .mobile-bar, .dropveil, .page-actions, .page-eyebrow, .page-summary, .filters, .page-sections,
   .shell-main :is(.btn-ghost, .btn-open, .button, .filters-toggle, .lifecycle-steps-action, .case-toggle, .in-short-keep, .target-add, .attribute-breakdown-over-time, .cross-swap):not(.social-network-name, .resource-sort, .active),
-  .in-short li a, .in-short-more, .shell-main input, .view-settings, .report-controls, .folding-note-toggle, .map-hint, .model-graph-note, .log-columns-line, .log-downloads, .step-span-timing,
+  .in-short li a, .in-short-more, .in-short-rest, .shell-main input, .view-settings, .report-controls, .folding-note-toggle, .map-hint, .model-graph-note, .log-columns-line, .log-downloads, .step-span-timing,
   .shell-main .mode-btn:not(.active), .shell-main .map-turn,
   .shell-main details.advanced:not([open]), .shell-main fieldset { display: none !important; }
   /* What is chosen in a list says what the figures are of; the list itself is not there to open. */
   .shell-main select { appearance: none; border: 0; padding: 0; background: none; color: inherit; }
   .shell-main button { border-color: transparent; background: none; color: inherit; padding-inline: 0; }
+
+  /* Round QM: what stands behind "Show 3 more" is on paper too. */
+  .in-short-folded { display: list-item; }
 
   .shell-main .panel { margin-top: 14px; }
   .shell-main :is(h1, h2, h3, h4, .panel-head) { break-after: avoid; }

@@ -11,7 +11,8 @@ import { useSliced } from "./useSliced";
 
 const ASKED_KEY = "minera.reportUsualWay";
 
-export interface UsualWayPart {
+/** A section of the report that costs a question to the server: made where it is asked for. */
+export interface AskedSection {
   /** What the section would be called; null where nothing can be checked. */
   title: string | null;
   wanted: boolean;
@@ -27,7 +28,7 @@ export interface UsualWayPart {
  * Round QK: the report's section on the cases that leave the usual way. It costs a check on the server, so it is there where one was
  * made on Conformance, and for who asks for it: then in every later report too, as the sections left out are.
  */
-export function useUsualWay({ data, requests, traces, ready, logEnd, clock, small }: { data: MineraExport; requests: CheckRequests | null; traces: readonly Trace[]; ready: boolean; logEnd: number | null; clock: LogClock | null; small: boolean }): UsualWayPart {
+export function useUsualWay({ data, requests, traces, ready, logEnd, clock, small }: { data: MineraExport; requests: CheckRequests | null; traces: readonly Trace[]; ready: boolean; logEnd: number | null; clock: LogClock | null; small: boolean }): AskedSection {
   const title = useMemo(() => requests ? usualWayTitle(data) : null, [data, requests]);
   const [wanted, setWanted] = useState(() => { const asked = readStored(ASKED_KEY); return asked === "1" || asked !== "0" && usualWayChecked(data); });
   const [found, setFound] = useState<{ of: MineraExport; way?: UsualWay; error?: string } | null>(null), of = found?.of === data ? found : null;

@@ -93,7 +93,7 @@ export function usualWayDiagram(layout: Parameters<typeof flowPicture>[0]): Repo
 const MOST_STEPS = 30;
 
 /** The report's sections with this one where it belongs. */
-export function withUsualWay(sections: readonly ReportSection[], own: ReportSection | null): ReportSection[] {
+export function withSection(sections: readonly ReportSection[], own: ReportSection | null): ReportSection[] {
   if (!own) return [...sections];
   const place = (id: string) => REPORT_SECTIONS.findIndex((section) => section.id === id), before = sections.findIndex(({ id }) => place(id) > place(own.id));
   return before < 0 ? [...sections, own] : [...sections.slice(0, before), own, ...sections.slice(before)];

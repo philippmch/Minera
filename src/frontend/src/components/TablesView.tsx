@@ -7,7 +7,7 @@ import type { PickedCell } from "../compared-cell";
 import { crossBars } from "../cross-bars";
 import { hoursColumn } from "../booked-hours";
 import { firstStepTable, stepCaseWords, stepFigureChoices, stepMask, stepNumberChoices } from "../cross-steps";
-import { cellText, countsCases, crossSheets, dimensionName, fewIn, foldedRows, figureAt, figureChoices, figureColumns, figuresOf, figureSteps, numberChoices, valueDimensions, firstTable, isAll, isOther, lowerFirst, MOST_FIGURES, readsShort, rowsHead, shades, showsAll, tableNotes, tableTitle, type CrossTable, type Dimension, type FigureSpec, type TableSpec } from "../cross-table";
+import { cellText, countsCases, crossSheets, dimensionName, fewIn, foldedRows, figureAt, figureChoices, figureColumns, figuresOf, figureSteps, numberChoices, valueDimensions, firstTable, isAll, isOther, lowerFirst, MOST_FIGURES, readsShort, rowsHead, shades, showsAll, startTables, tableNotes, tableTitle, type CrossTable, type Dimension, type FigureSpec, type TableSpec } from "../cross-table";
 import type { FlatCases } from "../flat-cases";
 import { axisName } from "../period-chart";
 import { exportBaseName } from "../log-csv";
@@ -60,6 +60,7 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
   // Where the cases are all alike by both, as after keeping those of one cell, the figure is told by what still tells them apart.
   const instead = useMemo(() => { const first = spec && dimensions && [spec.rows, spec.columns].every((id) => !dimensions.some((item) => item.id === id)) ? firstOf(dimensions) : null; return first && { ...spec!, rows: first.rows, columns: spec!.more ? null : first.columns }; }, [spec, dimensions, firstOf]);
   const answers = useCrossTables(state, spec ? instead ? [spec, instead] : [spec] : []), answer = answers && spec ? { ...answers[0], cross: answers[0].cross ?? answers[1]?.cross ?? null } : null;
+  const starts = useMemo(() => state.dimensions ? startTables(state.dimensions, { people: (data.resources?.resources.length ?? 0) > 0, steps: data.activities.length }) : [], [state.dimensions, data]);
   /** The table of cases while steps are counted, and the other way round, to go back to. */
   const others = useRef<readonly TableSpec[]>([]);
   if (!ready) return <TraceLoadNote load={load} cases={data.trace_count} />;
@@ -114,6 +115,7 @@ export function TablesView({ data, filtered, wholeId, busy = false, onFilterCase
   return (
     <>
       <section className="panel compare-controls reveal" aria-label="What the table shows">
+        {starts.length > 1 && <p className="filters-hint cross-kept">Often asked: {starts.map(({ label, spec: own }) => <button key={label} type="button" className="link-button" aria-current={spec !== null && sameTable(own, spec) || undefined} onClick={() => show(own)}>{label}</button>)}</p>}
         <div className="compare-pick">
           <label className="filters-field"><span className="filters-label">What is counted</span>
             <select value={bySteps ? "steps" : "cases"} disabled={!facts} onChange={(event) => countBy(event.target.value === "steps")}>

@@ -8,7 +8,7 @@ import { NO_VALUE } from "./case-columns";
 import { caseSpanSlices, everyGroup, startGroupingSlices } from "./case-groups";
 import { LATER, personOfBoth, ruleWords, WITHOUT, caseText, type RuleResult } from "./case-rules";
 import type { EarlyFinding } from "./rule-suggestions";
-import { MET, MISSED, type TargetCount } from "./case-target";
+import { MET, MISSED, OPEN, type TargetCount } from "./case-target";
 import { errorsAmong, logFactorial } from "./chance";
 import type { FlatCases } from "./flat-cases";
 import { clockWall, type LogClock } from "./log-clock";
@@ -151,41 +151,60 @@ export function brokenMostOften({ rule, met, broken }: RuleResult, traces: reado
   return first?.often ?? null;
 }
 
-/** A period's cases the rule is for, and those that break it. */
-export interface BrokenPeriod { name: string; from: string; cases: number; broken: number; }
+/** A period's cases the rule is for, and those that break it; `open`: those still running that may yet do either. */
+export interface BrokenPeriod { name: string; from: string; cases: number; broken: number; open?: number; }
 
 /** By when the cases started; and since when (its place) more or fewer of them break it, null where nothing changed. */
 export interface BrokenOverTime { periods: readonly BrokenPeriod[]; since: number | null; }
 
-export function* brokenOverTimeSlices({ met }: RuleResult, table: FlatCases, clock: LogClock): Slices<BrokenOverTime | null> {
+export function* brokenOverTimeSlices({ met }: Pick<RuleResult, "met">, table: FlatCases, clock: LogClock): Slices<BrokenOverTime | null> {
   const spans = yield* caseSpanSlices(table, () => 0), grouping = yield* startGroupingSlices(spans, clock, null), groups = grouping ? everyGroup(grouping) : [];
   if (groups.length < 2 || groups.length > 60) return null;
   yield;
   const periods: BrokenPeriod[] = [];
   for (const group of groups) {
-    let cases = 0, broken = 0;
-    for (let index = 0; index < met.length; index++) if ((met[index] === MET || met[index] === MISSED) && group.holds(index)) { cases++; if (met[index] === MISSED) broken++; }
-    if (cases) periods.push({ name: group.name.short, from: group.from ?? "", cases, broken });
+    let cases = 0, broken = 0, open = 0;
+    for (let index = 0; index < met.length; index++) {
+      const how = met[index];
+      if (how !== MET && how !== MISSED && how !== OPEN || !group.holds(index)) continue;
+      if (how === OPEN) open++; else { cases++; if (how === MISSED) broken++; }
+    }
+    if (cases || open) periods.push({ name: group.name.short, from: group.from ?? "", cases, broken, ...(open ? { open } : {}) });
     yield;
   }
   return periods.length < 2 ? null : { periods, since: brokenSince(periods) };
 }
 
-/** The split of the periods that chance explains least, where it hardly explains it at all. */
-export function brokenSince(periods: readonly Pick<BrokenPeriod, "cases" | "broken">[]): number | null {
-  const add = (from: number, to: number) => periods.slice(from, to).reduce((sum, { cases, broken }) => ({ cases: sum.cases + cases, broken: sum.broken + broken }), { cases: 0, broken: 0 });
-  const all = add(0, periods.length);
+/** Cases of some periods, at least so many of them that break it (`broken`) and at most (`most`), as those still running may do either. */
+const partOf = (periods: readonly Pick<BrokenPeriod, "cases" | "broken" | "open">[], from: number, to: number) => periods.slice(from, to).reduce<{ cases: number; broken: number; most: number }>((sum, { cases, broken, open = 0 }) => ({ cases: sum.cases + cases + open, broken: sum.broken + broken, most: sum.most + broken + open }), { cases: 0, broken: 0, most: 0 });
+
+/**
+ * The split of the periods that chance explains least, where it hardly explains it at all.
+ * Round QM: more or fewer of them only where that holds whatever becomes of the cases still running. Of those started in the last weeks
+ * the ones that took far longer than usual were not over yet: "2.7% of those started since November, 12% before".
+ */
+export function brokenSince(periods: readonly Pick<BrokenPeriod, "cases" | "broken" | "open">[]): number | null {
+  const all = partOf(periods, 0, periods.length);
   let best: number | null = null, least = CHANCE / 10 / Math.max(1, periods.length);
   if (all.broken < 2 * FEWEST) return null;
   for (let at = 2; at <= periods.length - 2; at++) {
-    const before = add(0, at), after = add(at, periods.length), rise = after.broken / after.cases >= before.broken / before.cases;
+    const before = partOf(periods, 0, at), after = partOf(periods, at, periods.length), rise = after.broken / after.cases >= before.most / before.cases;
     const [more, fewer] = rise ? [after, before] : [before, after];
-    if (more.broken < FEWEST || more.broken / more.cases < TIMES * fewer.broken / fewer.cases) continue;
-    const chance = atLeastByChance(more.broken, all.broken, more.cases / all.cases);
+    if (more.broken < FEWEST || more.broken / more.cases < TIMES * fewer.most / fewer.cases) continue;
+    const chance = atLeastByChance(more.broken, more.broken + fewer.most, more.cases / all.cases);
     if (chance < least) { least = chance; best = at; }
   }
   return best;
 }
+
+/** The shares before and since it changed, in words. Where cases still running may yet move the later one it is told as far as it is certain: "at least 20%", "at most 3%". */
+export function sinceShares({ periods, since }: BrokenOverTime): { more: boolean; before: string; after: string } | null {
+  if (since === null) return null;
+  const before = partOf(periods, 0, since), after = partOf(periods, since, periods.length), more = after.broken / after.cases >= before.most / before.cases, open = (after.most - after.broken) / after.cases >= SOME_OPEN;
+  return { more, before: smallShare(before.broken, before.cases), after: open ? more ? `at least ${smallShare(after.broken, after.cases)}` : after.most ? `at most ${smallShare(after.most, after.cases)}` : "none" : smallShare(after.broken, after.cases) };
+}
+/** From this part of the later cases on, those still running are worth a word. */
+const SOME_OPEN = 0.02;
 
 /** A small share with its first decimal: "1.4%", "0.05%"; "12%" from ten on. */
 export function smallShare(part: number, whole: number): string {
@@ -200,10 +219,8 @@ export function brokenSentences(result: RuleResult, often: OftenBroken | null, o
   if (order) lines.push(order);
   // The value has the most of them, or it stands out though others have some too.
   if (often) lines.push(["Most often ", { b: often.label.startsWith("“") ? `${often.label} ${often.value}` : `with ${often.label} “${often.value}”` }, `: ${count(often.broken)} of ${count(often.of)} cases (${smallShare(often.broken, often.of)}); of the others ${often.others.broken ? `${count(often.others.broken)} of ${count(often.others.of)} (${smallShare(often.others.broken, often.others.of)})` : "none"}.`]);
-  if (over && over.since !== null) {
-    const part = (from: number, to: number) => over.periods.slice(from, to).reduce((sum, period) => [sum[0] + period.broken, sum[1] + period.cases], [0, 0]), before = part(0, over.since), after = part(over.since, over.periods.length);
-    lines.push([{ b: `${after[0] / after[1] > before[0] / before[1] ? "More" : "Fewer"} since ${over.periods[over.since].name}` }, `: ${smallShare(after[0], after[1])} of the cases started since then, ${smallShare(before[0], before[1])} before.`]);
-  }
+  const shares = over && sinceShares(over);
+  if (shares) lines.push([{ b: `${shares.more ? "More" : "Fewer"} since ${over!.periods[over!.since!].name}` }, `: ${shares.after} of the cases started since then, ${shares.before} before.`]);
   return lines;
 }
 
