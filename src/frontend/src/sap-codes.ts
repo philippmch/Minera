@@ -335,12 +335,52 @@ DLV Delivered
 DDL Delivered to the door
 DIS Discrepancy`);
 
+/** Round LM-C315: what became of a payment, as banks tell each other (ISO 20022's TransactionIndividualStatus). */
+const PAYMENTS = table(`
+RCVD Received
+ACTC Technically accepted
+ACCP Customer checked
+ACFC Funds checked
+ACWC Accepted with change
+ACWP Accepted, not yet credited
+ACSP Settlement in process
+ACSC Settled
+ACCC Credited to the payee
+PATC Partly authorised
+PART Partly accepted
+PDNG Pending
+CANC Cancelled
+RJCT Rejected`);
+
+/** Round LM-C315: the tag of a release in the Open Contracting Data Standard, the stage of a tender it tells of. */
+const CONTRACTING = table(`
+PLANNING Planned
+PLANNINGUPDATE Plan updated
+TENDER Tender published
+TENDERAMENDMENT Tender amended
+TENDERUPDATE Tender updated
+TENDERCANCELLATION Tender cancelled
+AWARD Awarded
+AWARDUPDATE Award updated
+AWARDCANCELLATION Award cancelled
+CONTRACT Contract signed
+CONTRACTUPDATE Contract updated
+CONTRACTAMENDMENT Contract amended
+IMPLEMENTATION Implementation reported
+IMPLEMENTATIONUPDATE Implementation updated
+CONTRACTTERMINATION Contract ended`);
+
+/** The names SAP gives the column of movement types, in its tables and above its lists (MB51, MB52). */
+export const MOVEMENT_TYPE = /^bwart$|^mvt$|^bwa$|^mvmt[ ._-]?type$|movement[ _-]?type|bewegungsart/i;
+
 /** Each table with the names its column goes by; null: its codes are told by themselves. */
 const TABLES: readonly { what: string; column: RegExp | null; words: ReadonlyMap<string, string>; /** Codes one of which must be among the steps: a list of 1, 2 and 3 can be anybody's. */ with?: readonly string[] }[] = [
   { what: "SAP transactions", column: null, words: TRANSACTIONS },
   { what: "SAP order statuses", column: null, words: STATUSES },
   { what: "air cargo's status codes", column: null, words: AIR_CARGO, with: ["RCS", "RCF", "DLV"] },
-  { what: "SAP movement types", column: /^bwart$|movement[ _-]?type|bewegungsart/i, words: MOVEMENTS },
+  { what: "the banks' status codes (ISO 20022)", column: null, words: PAYMENTS, with: ["ACSP", "ACSC", "ACCC"] },
+  { what: "the stages of the Open Contracting standard", column: /^tags?$/i, words: CONTRACTING, with: ["TENDER", "AWARD"] },
+  { what: "SAP movement types", column: MOVEMENT_TYPE, words: MOVEMENTS },
   { what: "SAP history types", column: /^vgabe$/i, words: ORDER_HISTORY },
   { what: "SAP history categories", column: /^bewtp$/i, words: HISTORY_CATEGORIES },
   { what: "SAP patient movements", column: /^bewty$/i, words: PATIENT_MOVEMENTS },
@@ -356,6 +396,27 @@ export interface CodedSteps {
   /** Steps whose code is not known: they keep it. */
   unknown: string[];
 }
+
+/** A code as a cell has it: "[tender]" of a list read from JSON is "tender". */
+const codesIn = (cell: string): string[] => cell.trim().replace(/^\[(.*)\]$/, "$1").split(/\s*,\s*/).filter(Boolean);
+/** The words of the codes called so (`what` of surelyCoded). */
+export function wordsKnownAs(what: string): (cell: string) => string {
+  const words = TABLES.find((entry) => entry.what === what)?.words;
+  return (cell) => words ? codesIn(cell).map((code) => words.get(code.toUpperCase()) ?? code).join(", ") : cell;
+}
+/** Round LM-C315: the words of a column that is surely one of these: known by its name or by a code nothing else has, and nearly each value known; else null. */
+export function surelyCoded(name: string, values: readonly string[]): { what: string; words: (cell: string) => string } | null {
+  const kinds = new Set(values.flatMap(codesIn).map((code) => code.toUpperCase()));
+  for (const { what, column, words, with: sure } of TABLES) {
+    if (column ? !column.test(name.trim()) : words === TRANSACTIONS || words === STATUSES) continue;
+    if (sure && !sure.some((code) => kinds.has(code)) || kinds.size < 2) continue;
+    if ([...kinds].filter((code) => words.has(code)).length < kinds.size * SURELY) continue;
+    return { what, words: wordsKnownAs(what) };
+  }
+  return null;
+}
+/** Of a column's codes, how many have to be known for it to be read in words by itself. */
+const SURELY = 0.8;
 
 /** The steps' codes in words, when at least half of the steps are codes known here; `column` is the one they came from. */
 export function codedSteps(names: readonly string[], column: string | undefined): CodedSteps | null {

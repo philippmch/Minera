@@ -13,6 +13,7 @@ import type { ComparisonText } from "./compare";
 import { durationColumn, durationSeconds, tookName, type DurationReading } from "./csv-durations";
 import { hoursText, periodSlices, type Dimension, type PeriodUnit, type TableSpec } from "./cross-table";
 import type { FlatCases } from "./flat-cases";
+import { doerOf } from "./system-work";
 import { cellAt, eventsIn } from "./lean-cases";
 import type { LogClock } from "./log-clock";
 import { shareText } from "./share-words";
@@ -228,9 +229,11 @@ const NAMED = 3;
 /** "14,102 hours by 6 people: Kaya 33%, Sato 19% and Brown 15%. Most in Sep 2025: 1,820 hours, typically 1,300 a month." */
 export function bookedSentence({ people, periods, unit, whole, measures: [{ total, byPerson, byPeriod }] }: Booked): ComparisonText[] {
   const inHours = (seconds: number) => (seconds / 3600).toLocaleString("en-US", { maximumFractionDigits: seconds < 360_000 ? 1 : 0 });
+  // Round LM-C315: three robots are no people.
+  const systems = people.filter((name) => doerOf(name, {}) === "system").length, doers = !systems ? "people" : systems === people.length ? "systems" : "people and systems";
   const named = people.slice(0, people.length === NAMED + 1 ? NAMED + 1 : NAMED).map((name, at) => `${name} ${shareText(byPerson[at], total)}`);
   const full = [...byPeriod.keys()].filter((at) => (at > 0 || whole[0]) && (at < periods.length - 1 || whole[1])), sorted = full.map((at) => byPeriod[at]).sort((a, b) => a - b), most = full.reduce((best, at) => byPeriod[at] > byPeriod[best] ? at : best, full[0]);
-  return [{ b: `${inHours(total)} hours` }, people.length > 1 ? ` by ${people.length.toLocaleString("en-US")} people: ${people.length > named.length ? "most by " : ""}${named.slice(0, -1).join(", ")} and ${named.at(-1)}.` : ` by ${people[0]}.`,
+  return [{ b: `${inHours(total)} hours` }, people.length > 1 ? ` by ${people.length.toLocaleString("en-US")} ${doers}: ${people.length > named.length ? "most by " : ""}${named.slice(0, -1).join(", ")} and ${named.at(-1)}.` : ` by ${people[0]}.`,
     ...(full.length >= PERIODS[0] ? [` Typically ${inHours(sorted[sorted.length >> 1])} a ${unit}, most ${/^Week of/.test(periods[most]) ? "in the week of" : unit === "day" ? "on" : "in"} ${periods[most].replace(/^Week of /, "")}: ${inHours(byPeriod[most])}.`] : [])];
 }
 

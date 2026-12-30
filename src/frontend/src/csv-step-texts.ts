@@ -280,6 +280,14 @@ function namesItsSteps(names: readonly string[], rows: ReadonlyArray<readonly st
   return different > 1 && different * 3 <= said.length;
 }
 
+/** Where in a file further rows are looked at, and how much of it. */
+const LATER_AT = 0.6, LATER_BYTES = 1 << 16;
+/** Some rows of the second half of a table: whole ones, with as many cells as it has columns. */
+async function laterRows(file: File, delimiter: string, width: number): Promise<string[][]> {
+  const from = Math.floor(file.size * LATER_AT), text = await file.slice(from, from + LATER_BYTES).text(), start = text.indexOf("\n") + 1;
+  return start ? csvRecords(text.slice(start), from + LATER_BYTES < file.size, SAMPLE_ROWS).map((record) => csvHeaderNames(record, delimiter)).filter((row) => row.length === width) : [];
+}
+
 /** The table with a column of its texts' steps beside them, or null for one whose texts are steps as they are. */
 export async function fileWithStepTexts(file: File, sample: string, truncated: boolean): Promise<File | null> {
   const header = csvHeaderLine(sample);
@@ -290,7 +298,11 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   if (namesItsSteps(names, rows) || names.includes(MESSAGE_COLUMN)) return null;
   const pagesAt = pagesColumn(names, rows), found = pagesAt < 0 ? null : await pagesReading(file, delimiter, pagesAt);
   if (found) return withStepColumn(file, delimiter, names, pagesAt, found);
-  const index = names.findIndex((name, at) => tellsSteps(name, rows.map((row) => (row[at] ?? "").trim()).filter(Boolean)));
+  const textsAt = (looked: readonly string[][]) => names.findIndex((name, at) => tellsSteps(name, looked.map((row) => (row[at] ?? "").trim()).filter(Boolean)));
+  // Round LM-C315: a file sorted by time begins with the first steps of its cases, which say little: a parliament's bills are introduced and
+  // read first; "passed House, Ayes 72, Nays 4" comes thousands of rows on, and each count of votes was a step of its own.
+  let index = textsAt(rows);
+  if (index < 0 && (truncated || lines.length >= SAMPLE_ROWS)) index = textsAt(await laterRows(file, delimiter, names.length));
   if (index < 0) { const naming = textsNaming(names, rows); return naming && await fileWithoutPersons(file, delimiter, names, naming); }
   if (shortBeside(names, rows, index)) return null;
   // Every text decides what changes: a value may come back on the first rows only.

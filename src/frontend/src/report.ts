@@ -50,6 +50,7 @@ import { onPlanCases, onPlanSentence, toldPlans, type OnPlan } from "./on-plan";
 import { behindStandstill, standstillCases, standstillSentence, type Standstill } from "./standstills";
 import { queueCasesWords, queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
 import type { RepeatsOf } from "./repeats-by-kind";
+import { resultsSentence, resultsWords, type ResultsBy } from "./results-by";
 import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeCasesWords, causeParts, causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { lateCasesWords, lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
@@ -162,6 +163,8 @@ export interface ReportFindings {
   buckets: readonly DurationBucket[];
   /** Cases with a step more than once, and the step most of them repeat. */
   repeats: { cases: number; step: string; stepCases: number; /** Round LM-C253: a step has a row for its start and one for its end, and rows cannot be counted for steps. */ twoRows?: true; /** Round LM-C252: whose cases (nearly) all of those are. */ by?: RepeatsOf | null } | null;
+  /** Round LM-C315: with whom or what more of the results are bad, in a log of nothing but results. */
+  results?: readonly ResultsBy[];
   stepDurations: readonly StepDuration[];
   stays: readonly StepStay[] | null;
   waits: readonly (WaitingStep | StepWait)[];
@@ -559,8 +562,18 @@ function withoutOwnParts(f: ReportFindings): ReportFindings {
     ...(f.stepsLonger ? { stepsLonger: f.stepsLonger.filter(({ reason }) => !(reason.kind === "value" && reason.median > reason.othersMedian && its({ key: reason.name, value: reason.value }))) } : {}) };
 }
 
+/**
+ * Round LM-C315: "Cases with description holding “Reported favorably by Committee on Appropriations” take longer" stood above "Cases going through “Reported favorably by
+ * Committee on Appropriations” take longer": the column the steps were read from (csv-step-texts.ts) says again which steps a case has.
+ */
+function withoutStepTexts(f: ReportFindings): ReportFindings {
+  const steps = new Set(f.data.activities.flatMap(({ name }) => [name, ...name.split(", ")]).map((name) => name.toLowerCase())), again = (label: string) => { const held = / holding “([^”]+)”$/u.exec(label)?.[1]; return held !== undefined && steps.has(held.toLowerCase()); };
+  const kept = <T extends { label: string }>(items: readonly T[]) => items.some(({ label }) => again(label)) ? items.filter(({ label }) => !again(label)) : items;
+  return { ...f, longer: kept(f.longer), waitingLonger: kept(f.waitingLonger), ...(f.outcomes ? { outcomes: kept(f.outcomes) } : {}) };
+}
+
 function summaryItems(found: ReportFindings): SummaryItem[] {
-  const f = withoutOwnParts(withoutStops(withoutLateOrders(found))), { data, duration } = f, items: SummaryItem[] = [];
+  const f = withoutOwnParts(withoutStops(withoutLateOrders(withoutStepTexts(found)))), { data, duration } = f, items: SummaryItem[] = [];
   const tell = (at: ToldAt | null, ...lines: ReportText[][]) => { for (const text of lines) items.push({ at, text }); };
   // Round LM-C253: and which cases the line told last is about, so that they can be kept where it is read.
   const total = data.trace_count, of = (cases: FoundCases | undefined) => { if (cases) items[items.length - 1].cases = cases; };
@@ -1065,6 +1078,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const besideFar = [held, alsoHeld, thirdHeld, slightWait, oneOfMany], shortWait = farthest || rule && nothingDiffers ? undefined : longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => !told(item) && item.label !== value?.label && item.median >= MANY_TIMES * item.othersMedian && item.cases >= SHORT_WAIT_CASES * total && !besideFar.some((other) => other && (other === item || other.label === item.label || sameWaitOf(item, other)))) }, 0, 0);
   if (farthest) tell({ view: "log", kind: "here" }, ["Cases with ", { b: farthest.label }, ` typically wait ${duration(farthest.median)} ${waitFor(farthest, activityNames)}, the others ${duration(farthest.othersMedian)}.`]);
   if (shortWait && !newlyLonger(shortWait.label)) { tell({ view: "log", kind: "slight" }, ["Cases with ", { b: shortWait.label }, ` typically wait ${duration(shortWait.median)} ${waitFor(shortWait, activityNames)}, the others ${duration(shortWait.othersMedian)}.`]); of(casesWithValue(shortWait, total, stepAt(shortWait.onStep ? shortWait.step : null))); }
+  // Round LM-C315: of a queue's or a test bench's results, where the bad ones come from.
+  for (const item of f.results ?? []) if (!items.some(({ text }) => plainText(text).includes(item.label))) { tell({ view: "log", kind: "plain" }, resultsSentence(item)); of(casesAt(item.cases, resultsWords(item), total)); }
   // "over 99%" begins a sentence like any other word.
   // Round LM-C252: whose cases do a step again is among the first lines, unless another line tells what is with these cases, or since when more do it.
   // Round LM-C289: where another line does, it comes last, if there is room: that a third of the volunteers' samples go back for labels is why they are received twice.
@@ -1256,7 +1271,8 @@ function slowBlocks({ slowCases: slow, slowShared, data, duration }: ReportFindi
   ];
 }
 
-export function reportSections(f: ReportFindings): ReportSection[] {
+export function reportSections(found: ReportFindings): ReportSection[] {
+  const f = withoutStepTexts(found);
   const { data, duration } = f, sections: ReportSection[] = [];
   const add = (id: ReportSectionId, blocks: ReportBlock[]) => {
     if (blocks.length) sections.push({ id, title: REPORT_SECTIONS.find((section) => section.id === id)!.title, blocks, ...(f.booked?.noProcess && OF_PROCESS.has(id) ? { asked: true as const } : {}) });
@@ -1360,6 +1376,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   const ofCases = f.said?.filter(({ on }) => on === undefined) ?? [], ofSteps = withoutNextOfCases(f.said ?? [], f.combined ?? [], data.activities.map((activity) => activity.name), f.outcomes ?? []).filter(({ on }) => on !== undefined);
   if (ofCases.length) differences.push({ kind: "text", text: [`What came of the cases (${stillCounted(f)}):`] }, { kind: "list", items: ofCases.map(saidOutcomeSentence) });
   if (ofSteps.length) differences.push({ kind: "text", text: ["What came of single steps:"] }, { kind: "list", items: ofSteps.map(saidOutcomeSentence) });
+  if (f.results?.length) differences.push({ kind: "text", text: ["More of the results are bad with:"] }, { kind: "list", items: f.results.map(resultsSentence) });
   if (f.combined?.length) differences.push({ kind: "text", text: [`${combinedHead(f.combined)}:`] }, { kind: "list", items: f.combined.map((item) => causeSentence(item, data.activities.map((activity) => activity.name), duration)) });
   for (const [head, items] of [["Cases that leave a step out go on otherwise than those of the same kind that do it:", f.skippedSteps?.filter((item) => !item.extra && !byEarly(f, item))], ["Cases that take a step only some do go on otherwise than those of the same kind without it:", f.skippedSteps?.filter(({ extra }) => extra)]] as const)
     if (items?.length) differences.push({ kind: "text", text: [head] }, { kind: "list", items: items.map((item) => skippedStepSentence(item, data.activities.map((activity) => activity.name))) });

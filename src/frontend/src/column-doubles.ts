@@ -11,8 +11,8 @@ import { measureNamed } from "./measures";
 import type { Trace } from "./types";
 
 const SAMPLE = 2000, FEWEST = 20;
-/** A code: a number, or a few letters and a number ("103", "P1", "GRP-07"). */
-const CODE = /^\p{L}{0,4}[-_ .]?\d+(?:\.0)?$/u, WORD = /\p{L}{3}|^\p{L}+$/u;
+/** A code: a number, or a few letters and a number ("103", "P1", "GRP-07"); Round LM-C315: or several such parts in capitals ("GB-GOR-1"). */
+const CODE = /^(?:(?:[\p{Lu}\d]{1,6}[-_./]){1,3}|\p{L}{0,4}[-_ .]?)\d+(?:\.0)?$/u, WORD = /\p{L}{3}|^\p{L}+$/u;
 const VARIANT = /^(?:case|trace|@@|\s|[_:()-])*(?:variant[es]?|variante)(?:[ _-]*(?:index|idx|id|no\.?|nr\.?|num(?:ber)?|name))?\)?$/iu;
 
 const valueOf = ({ attributes, events }: Trace, level: "case" | "event", key: string, at: number): string | undefined =>
@@ -57,13 +57,16 @@ export function sayTheSame(traces: readonly Trace[], level: "case" | "event", co
   return read >= FEWEST && words.size > 1;
 }
 
+/** Round LM-C315: "buyer.id", "Department code": the number of a body whose name the events have ("GB-GOR-1" is the Ministry of Health). */
+const NUMBERED_BODY = /(?:^|[^a-z])(?:buyer|supplier|vendor|agency|authority|department|dept|team|group|office|branch|org(?:ani[sz]ation)?|company|provider|carrier|bank|committee)[ ._-]?(?:id|identifier|code|no|nr|number|key)$/i;
+
 /**
  * Round LM-C305: whether an event's column holds the number of whoever did the step, whose name the events have: of a
  * database's "Changed By ID" 1 and "Changed By" Halden Services the findings named the first. Machine "M1" is no person,
  * though only Ana works on it.
  */
 export function numbersPeople(traces: readonly Trace[], code: string): boolean {
-  if (!personNamed(code)) return false;
+  if (!personNamed(code) && !NUMBERED_BODY.test(code)) return false;
   const every = Math.max(1, Math.floor(traces.length / SAMPLE)), people = new Map<string, string>(), codes = new Map<string, string>();
   let read = 0;
   for (let index = 0; index < traces.length; index += every) for (const event of traces[index].events) {

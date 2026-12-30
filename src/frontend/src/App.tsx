@@ -32,6 +32,7 @@ import {bookingsText, fileWithBookings} from "./bookings";
 import {fileWithKindTimes, kindTimesText} from "./kinds-time";
 import {fileWithKindCodes, kindCodesText} from "./kind-codes";
 import {fileWithLimitsKept, limitsText} from "./sla-kept";
+import {codeWordsText, fileWithCodeWords} from "./code-words";
 import {blankStepsText, fileWithBlankStepsNamed} from "./csv-blank-steps";
 import {fileWithStatusesSet, statusRowsText} from "./csv-status-rows";
 import {fileWithRelativeTimes, relativeTimesText} from "./csv-relative-times";
@@ -1018,7 +1019,7 @@ export default function App() {
       // the file it came from can have the same column names.
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
       // Round LM-C228: a log read out of a program's tables has its steps; its texts are what the issues are about.
-      const addColumns = downloaded || (workbookNote(file) ?? combinedLogOf(file))?.program ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithTrips, fileWithBookings, fileWithKindTimes, fileWithKindCodes, fileWithLimitsKept, fileWithConversations, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers, fileWithWholeNames, fileWithMailDomains, fileWithSalesLines, fileWithBlankStepsNamed];
+      const addColumns = downloaded || (workbookNote(file) ?? combinedLogOf(file))?.program ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithTrips, fileWithBookings, fileWithKindTimes, fileWithKindCodes, fileWithCodeWords, fileWithLimitsKept, fileWithConversations, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers, fileWithWholeNames, fileWithMailDomains, fileWithSalesLines, fileWithBlankStepsNamed];
       for (const read of [...(downloaded ? [] : [fileWithOutline, fileWithStatusesSet]), fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes, ...(downloaded ? [] : [fileWithRowZones])]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, read, sample, file.size > 1 << 16);
         if (!accepts()) return;
@@ -2637,8 +2638,8 @@ export default function App() {
         {repliesText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{repliesText(source.file)}</p></div>
         )}
-        {(tripsText(source.file) ?? bookingsText(source.file) ?? kindTimesText(source.file) ?? kindCodesText(source.file) ?? limitsText(source.file)) && (
-          <div className="lifecycle-steps-notice" role="status"><p>{tripsText(source.file) ?? bookingsText(source.file) ?? kindTimesText(source.file) ?? kindCodesText(source.file) ?? limitsText(source.file)}</p></div>
+        {(tripsText(source.file) ?? bookingsText(source.file) ?? kindTimesText(source.file) ?? kindCodesText(source.file) ?? codeWordsText(source.file) ?? limitsText(source.file)) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{tripsText(source.file) ?? bookingsText(source.file) ?? kindTimesText(source.file) ?? kindCodesText(source.file) ?? codeWordsText(source.file) ?? limitsText(source.file)}</p></div>
         )}
         {salesLinesText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{salesLinesText(source.file)}</p></div>

@@ -53,6 +53,7 @@ import { cameOut, pairsWithoutCancelled, saidOutcomeTable, withoutCancelled, wit
 import { amountPerQuantity, numberStandOutTable } from "./numbers-by-value";
 import { stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
+import { resultsBySlices } from "./results-by";
 import { repeatsBySlices } from "./repeats-by-kind";
 import { repeatedSteps, reportMapNote } from "./report";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withCommonVariants, withPaths } from "./process-map-detail";
@@ -254,6 +255,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
     : repeatedSteps(data.variants.map((variant) => ({ steps: variant.activities, cases: variant.count })), activities);
   yield;
   const repeats = again && { ...again, ...(source?.kind === "lifecycle" ? { twoRows: true as const } : {}), by: yield* repeatsBySlices(table, again.step, traces) };
+  first.results = yield* resultsBySlices(traces, activities);
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
   if (work && inProgress) Object.assign(first, overTime(withStillOpen(work, cases.running)));
   // Round LM-C281: nor is what waits on an average day over with a case's last step so far.

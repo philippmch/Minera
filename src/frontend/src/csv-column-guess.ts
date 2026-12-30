@@ -1432,6 +1432,8 @@ export function doerBeside(names: readonly string[], rows: readonly string[][], 
 /** What a step is worked on: "Maschine", "Work center", "Arbeitsplatz", "Machine ID". Not a server or a browser. */
 const WORKS_ON = /^(?:(?:used|cnc|production)[ _-]?)?(?:machine|maschine|macchina|maquina|workstation|work[ _-]?(?:station|cent(?:er|re))|arbeitsplatz|arbeitsstation|anlage|equipment|station|bench)(?:[ _-]?(?:id|no|nr|name|code|number|nummer))?\.?$/;
 
+/** Round LM-C315: "Robot" of an automation's queue: it does the work, also where most cases are done in one go. */
+const ROBOT = /^(?:ro)?bot(?:[ _.-]?(?:name|id))?$/;
 /**
  * Round LM-C167: a workshop's list names the machine of each step and nobody who works at it. Read as any other column it
  * left Resources empty, and that the rework comes from one machine with one material was not found, as only a resource is
@@ -1441,7 +1443,7 @@ export function machineBeside(names: readonly string[], rows: readonly string[][
   const {caseColumn, activityColumn, resourceColumn} = roles, caseIndex = names.indexOf(caseColumn ?? ""), stepIndex = names.indexOf(activityColumn ?? ""), used = new Set(Object.values(roles));
   if (resourceColumn || caseIndex < 0 || stepIndex < 0) return null;
   return names.find((name, index) => {
-    if (used.has(name) || !WORKS_ON.test(folded(name).trim())) return false;
+    if (used.has(name) || !WORKS_ON.test(folded(name).trim()) && !ROBOT.test(folded(name).trim())) return false;
     const at = new Map<string, Set<string>>(), all = new Set<string>();
     let filled = 0;
     for (const row of rows) {
@@ -1451,7 +1453,7 @@ export function machineBeside(names: readonly string[], rows: readonly string[][
       all.add(value);
       (at.get(step) ?? at.set(step, new Set()).get(step)!).add(value);
     }
-    return filled >= rows.length * 0.5 && all.size <= filled * 0.5 && [...at.values()].some(values => values.size > 1) && !caseLevelDate(rows, caseIndex, index);
+    return filled >= rows.length * 0.5 && all.size <= filled * 0.5 && [...at.values()].some(values => values.size > 1) && (ROBOT.test(folded(name).trim()) || !caseLevelDate(rows, caseIndex, index));
   }) ?? null;
 }
 

@@ -66,9 +66,14 @@ export async function fileWithHeader(file: File, delimiter: string, names: reado
 
 /** "Received (dd/mm/yyyy)": how the date is to be typed, said to whoever fills the sheet in. */
 const HOW_TYPED = /\s*[([]\s*(?:dd?|mm?m?|yy(?:yy)?|jj(?:jj)?|tt?)(?:[-./ ]+(?:dd?|mm?m?|yy(?:yy)?|jj(?:jj)?|tt?)){1,2}(?:[ ,T]+hh?:mm(?::ss)?)?\s*[)\]]$/i;
+/** Round LM-C315: SAP's tables, whose names stand before or behind a field's where two of them were joined ("BUDAT_MKPF", "EKKO-EBELN", "MSEG~BWART"). */
+const SAP_TABLE = "MKPF|MSEG|MATDOC|EKKO|EKPO|EKBE|EKET|EBAN|RBKP|RSEG|BKPF|BSEG|ACDOCA|VBAK|VBAP|VBEP|VBUK|VBUP|VBFA|LIKP|LIPS|VBRK|VBRP|AFKO|AFPO|AFVC|AFVV|AFRU|AUFK|QMEL|QMIH|CDHDR|CDPOS|JEST|JCDS|LTAK|LTAP|LFA1|KNA1|MARA|MAKT";
+const SAP_JOINED = new RegExp(`^(?:(?:${SAP_TABLE})[-_~.]([A-Z][A-Z\\d_]{2,})|([A-Z][A-Z\\d_]*[A-Z\\d])[-_~.](?:${SAP_TABLE}))$`);
+const SAP_TABLES = new RegExp(`(?:${SAP_TABLE})[-_~.][A-Z]|[A-Z\\d][-_~.](?:${SAP_TABLE})`);
+const sapField = (name: string): string => { const found = SAP_JOINED.exec(name.trim()); return found?.[1] ?? found?.[2] ?? name; };
 /** Round LM-C120: names as one line each, without how their dates are to be typed; the same names where nothing is to be done. */
 export function plainNames(names: readonly string[]): string[] {
-  const plain = names.map((name) => /[\r\n]/.test(name) || HOW_TYPED.test(name) ? name.replace(/\s+/g, " ").trim().replace(HOW_TYPED, "").trim() || name.replace(/\s+/g, " ").trim() : name);
+  const plain = names.map((name) => /[\r\n]/.test(name) || HOW_TYPED.test(name) ? name.replace(/\s+/g, " ").trim().replace(HOW_TYPED, "").trim() || name.replace(/\s+/g, " ").trim() : sapField(name));
   return plain.map((name, at) => name === names[at] || plain.filter((other) => other === name).length === 1 ? name : names[at].replace(/\s+/g, " ").trim());
 }
 /**
@@ -77,7 +82,7 @@ export function plainNames(names: readonly string[]): string[] {
  */
 export async function fileWithPlainNames(file: File, sample: string): Promise<File | null> {
   const line = csvHeaderLine(sample);
-  if (!line || !/[\r\n]|[)\]]/.test(line)) return null;
+  if (!line || !/[\r\n]|[)\]]/.test(line) && !SAP_TABLES.test(line)) return null;
   const delimiter = delimiterForHeader(file.name, line, []) ?? ",", names = csvHeaderNames(line, delimiter), plain = plainNames(names);
   return plain.every((name, at) => name === names[at]) ? null : fileWithColumnNames(file, delimiter, Object.fromEntries(names.map((name, at) => [name, plain[at]])));
 }
