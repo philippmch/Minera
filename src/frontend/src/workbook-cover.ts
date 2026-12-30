@@ -14,6 +14,8 @@ import type { WorkingNow } from "./working-hours";
 
 /** What each sheet of the report's workbook holds, by its name (those of one's own tables say it in theirs). */
 export const SHEET_WORDS: Readonly<Record<string, string>> = {
+  "Against the model": "How many cases do what the model says, and what the others do instead, step by step",
+  "Cases that differ": "Every case that does something else than the model says, and what that is",
   Activities: "Every step: how often it is done, in how many cases it comes first or last, and in how many it is done again",
   Paths: "Every arrow of the process map: which step directly follows which, how often, and how long the wait between them is",
   Variants: "Every way through the process, the most common first, with its cases and how long they take",

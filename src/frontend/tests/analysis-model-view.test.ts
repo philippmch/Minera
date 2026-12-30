@@ -23,8 +23,10 @@ describe("the analysis model view", () => {
 
   it("flips a tree to its workflow net and a dependency graph to its net", () => {
     const tree = view("inductive");
-    expect(tree).toContain('aria-label="Model view"');
-    expect(tree).toMatch(/aria-pressed="true"[^>]*>Tree<\/button>/);
+    // Round QJ: it opens on the diagram a mined model is drawn as, with the tree and the net beside it.
+    expect(tree).toContain('aria-label="Drawn as"');
+    expect(tree).toMatch(/aria-pressed="true"[^>]*>Diagram<\/button>/);
+    expect(tree).toMatch(/aria-pressed="false"[^>]*>Process tree<\/button>/);
     expect(tree).toMatch(/aria-pressed="false"[^>]*>Workflow net<\/button>/);
   });
 
@@ -32,7 +34,7 @@ describe("the analysis model view", () => {
     const withoutTree = { ...data, process_tree: undefined } as MineraExport;
     const html = renderToStaticMarkup(createElement(AnalysisModelView, { minerId: "inductive", title: "Inductive · analysis", data: withoutTree, layouts: modelLayouts(withoutTree) }));
     expect(html).toContain('aria-label="Model view"');
-    expect(html).toMatch(/aria-pressed="false" disabled=""[^>]*>Tree<\/button>/);
+    expect(html).toMatch(/aria-pressed="false" disabled=""[^>]*>Diagram<\/button>/);
     expect(html).toMatch(/aria-pressed="true"[^>]*>Workflow net<\/button>/);
     expect(html).toContain('aria-label="Net annotation"');
     expect(html).not.toContain("No process tree is available");

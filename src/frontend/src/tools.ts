@@ -210,7 +210,7 @@ export const VIEWS: readonly ViewSpec[] = [
   { id: "model", group: "discover", title: "Process models", summary: "The process as a model: a flow diagram, Petri net, process tree, POWL or Declare." },
   { id: "timing", group: "discover", title: "Timing", summary: "How long cases take, where they wait, and what changed since when." },
   { id: "behavior", group: "discover", title: "Behavior", summary: "Average times between any two steps, cases with unusual ones, and which steps go together." },
-  { id: "conformance", group: "check", title: "Conformance", summary: "Replay and align the log against the mined or an imported model." },
+  { id: "conformance", group: "check", title: "Conformance", summary: "Which cases do what a model of the process says, and what the others do instead." },
   { id: "rules", group: "check", title: "Rules", summary: "What every case should keep to, and the cases that do not: paid before approved, entered and approved by one person, the same invoice twice." },
   { id: "compare", group: "analyze", title: "Compare", summary: "Groups of cases, or two logs, side by side: how long they take, where the difference comes from, what each does." },
   { id: "tables", group: "analyze", title: "Tables", summary: "Your own tables: cases, or their steps, by any two things at once, such as month and region, with their number, times, amounts or shares." },

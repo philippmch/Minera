@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { useMemo, type ReactNode, useState } from "react";
 import { useStepFocus } from "../step-focus";
 import { downloadBlob } from "../download";
 import { type ModelLayouts, type ModelNet } from "../model-layouts";
@@ -7,7 +7,7 @@ import { MINER_GROUPS, type MinerVariant } from "../miners";
 import { fetchBpmn, fetchPlayout, fetchPnml, fetchPtml, type CsvOptions } from "../api";
 import { ConstraintDiscovery } from "./ConstraintDiscovery";
 import { GraphDiscovery } from "./GraphDiscovery";
-import { ProcessTree } from "./ProcessTree";
+import { modelFlow, TreeModel } from "./FlowDiagram";
 import { PetriNet, type NetMode } from "./PetriNet";
 import { DependencyGraph } from "./DependencyGraph";
 import { PowlModel } from "./PowlModel";
@@ -255,6 +255,8 @@ function ModelResult({
  */
 export function AnalysisModelView({ minerId, title, data, layouts }: { minerId: ModelNet; title: string; data: MineraExport; layouts: ModelLayouts }) {
   const [asNet, setAsNet] = useState(false);
+  // Round QJ: a saved analysis draws its model as a mined one is drawn (round QI).
+  const flow = useMemo(() => minerId === "inductive" && data.process_tree ? modelFlow(data.process_tree, data) : null, [minerId, data]);
   // The decoration mode is kept here, so a flip to the tree and back keeps Frequency or Performance.
   const [mode, setMode] = useState<NetMode>("plain");
   // A tree or POWL model the export lacks: its workflow net is shown, and the primary view cannot be chosen.
@@ -262,17 +264,17 @@ export function AnalysisModelView({ minerId, title, data, layouts }: { minerId: 
   const toggle = (primaryLabel: string) =>
     layouts.hasNet(minerId) ? (
       <div className="map-mode" role="group" aria-label="Model view">
-        <button className={asNet || primaryMissing ? "mode-btn" : "mode-btn active"} aria-pressed={!asNet && !primaryMissing} disabled={primaryMissing} title={primaryMissing ? `This export has no ${primaryLabel === "Tree" ? "process tree" : "POWL model"}` : undefined} onClick={() => setAsNet(false)}>{primaryLabel}</button>
+        <button className={asNet || primaryMissing ? "mode-btn" : "mode-btn active"} aria-pressed={!asNet && !primaryMissing} disabled={primaryMissing} title={primaryMissing ? `This export has no ${primaryLabel === "Diagram" ? "process tree" : "POWL model"}` : undefined} onClick={() => setAsNet(false)}>{primaryLabel}</button>
         <button className={asNet || primaryMissing ? "mode-btn active" : "mode-btn"} aria-pressed={asNet || primaryMissing} onClick={() => setAsNet(true)}>Workflow net</button>
       </div>
     ) : null;
   const decoration = minerId === "alpha" ? data.petri_net_decoration : minerId === "inductive" ? data.inductive_petri_net_decoration : minerId === "heuristic" ? data.heuristic_petri_net_decoration : data.powl_petri_net_decoration;
-  const primary = minerId === "inductive" ? "Tree" : minerId === "heuristic" ? "Dependency graph" : minerId === "powl" ? "POWL" : null;
+  const primary = minerId === "inductive" ? "Diagram" : minerId === "heuristic" ? "Dependency graph" : minerId === "powl" ? "POWL" : null;
   const net = minerId === "alpha" || asNet || primaryMissing ? layouts.net(minerId) : null;
   if (net) return <PetriNet layout={net} heading="Workflow net" title={title} actions={primary ? toggle(primary) : undefined} decoration={decoration ?? null} mode={mode} onModeChange={setMode} disconnectedDescription={minerId === "alpha" ? undefined : "transitions with no incident arcs"} />;
   if (minerId === "inductive") {
     const tree = layouts.tree();
-    return tree ? <ProcessTree layout={tree} title={title} actions={toggle("Tree")} /> : <Placeholder>No process tree is available in this export — re-open the CSV event log to mine one.</Placeholder>;
+    return tree ? <TreeModel tree={tree} flow={flow} title={title} onNet={layouts.hasNet(minerId) ? () => setAsNet(true) : undefined} /> : <Placeholder>No process tree is available in this export — re-open the CSV event log to mine one.</Placeholder>;
   }
   // The dependency graph comes from the directly-follows counts every analysis carries.
   if (minerId === "heuristic") return <DependencyGraph data={data} title={title} actions={toggle("Dependency graph")} />;

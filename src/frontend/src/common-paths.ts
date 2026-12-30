@@ -11,14 +11,28 @@ import { workflowTables, type WorkflowDiscovery, type WorkflowRun } from "./work
 
 const OPERATORS: Partial<Record<InductiveNativeTreeNode["op"], ProcessTreeOperator>> = { TAU: "tau", SEQUENCE: "sequence", EXCLUSIVE: "exclusive", INCLUSIVE_CHOICE: "inclusive_or", PARALLEL: "parallel", INTERLEAVING: "interleaving", LOOP: "loop" };
 
+/** Mines the model of these paths, by the names of their steps. */
+async function modelOf(names: readonly string[], paths: ModelPaths, signal?: AbortSignal) {
+  const form = { ...defaultInductiveInputForm(), shape: "variants" as const, format: "variants_json" as const };
+  const file = new File([JSON.stringify(paths.variants.map(({ activities, count }) => ({ activities: activities.map((id) => names[id]), count })))], "common-paths.json", { type: "application/json" });
+  const run = await runInductiveInput(file, form, signal);
+  if (!run.value.computed || !run.value.native_tree || !run.value.native_net) throw new Error(run.value.error?.message ?? run.value.conversion_context.error ?? "No model was found for these paths.");
+  return { ...run, tree: run.value.native_tree, net: run.value.native_net };
+}
+const fileOf = ({ label }: ModelPaths) => `minera-inductive-${label.toLowerCase().replaceAll(" ", "-")}`;
+
+/** Round QJ: the model of some of a log's paths as a file, to hold every case against. */
+export async function pathsModelFile(names: readonly string[], paths: ModelPaths): Promise<File> {
+  const { value } = await modelOf(names, paths);
+  if (!value.pnml) throw new Error(value.pnml_error ?? "The model of these paths cannot be checked.");
+  return new File([value.pnml], `${fileOf(paths)}.pnml`, { type: "application/xml" });
+}
+
 /** The model of some of a log's paths, as a run on that log: its steps are the log's, so everything about it is told of all cases. */
 export async function commonPathsRun(base: WorkflowRun, paths: ModelPaths, signal?: AbortSignal): Promise<WorkflowRun> {
   const { result } = base.value, names = result.activities.map(({ name }) => name), ids = new Map(names.map((name, id) => [name, id]));
-  const form = { ...defaultInductiveInputForm(), shape: "variants" as const, format: "variants_json" as const };
-  const file = new File([JSON.stringify(paths.variants.map(({ activities, count }) => ({ activities: activities.map((id) => names[id]), count })))], "common-paths.json", { type: "application/json" });
-  const { value: found, raw, fields } = await runInductiveInput(file, form, signal);
-  if (!found.computed || !found.native_tree || !found.native_net) throw new Error(found.error?.message ?? found.conversion_context.error ?? "No model was found for these paths.");
-  const { activities, root } = found.native_tree, idOf = (name: string) => {
+  const { value: found, raw, fields, tree, net: own } = await modelOf(names, paths, signal);
+  const { activities, root } = tree, idOf = (name: string) => {
     const id = ids.get(name);
     if (id === undefined) throw new Error("The model of these paths has a step that the log has not.");
     return id;
@@ -29,7 +43,7 @@ export async function commonPathsRun(base: WorkflowRun, paths: ModelPaths, signa
     if (!operator) throw new Error("The model of these paths cannot be shown.");
     return children.length ? { operator, children: children.map(node) } : { operator };
   };
-  const { place_count, source, sink, transitions } = found.native_net as unknown as Omit<PetriNetModel, "transitions"> & { transitions: (PetriNetModel["transitions"][number] & { activity_name: string | null })[] };
+  const { place_count, source, sink, transitions } = own as unknown as Omit<PetriNetModel, "transitions"> & { transitions: (PetriNetModel["transitions"][number] & { activity_name: string | null })[] };
   const net: PetriNetModel = { place_count, source, sink, transitions: transitions.map(({ activity_name, inputs, outputs }) => ({ activity: activity_name === null ? null : idOf(activity_name), inputs, outputs, reset_inputs: [], inhibitor_inputs: [] })) };
   const value: WorkflowDiscovery = {
     ...base.value, variant: "log", result: { ...result, process_tree: node(root), inductive_petri_net: net },
@@ -40,7 +54,7 @@ export async function commonPathsRun(base: WorkflowRun, paths: ModelPaths, signa
   const tables = workflowTables(value);
   tables.configuration = { columns: ["parameter", "value"], count: configuration.length, rowAt: (i) => configuration[i] };
   return {
-    value, raw, tables, fileName: `minera-inductive-${paths.label.toLowerCase().replaceAll(" ", "-")}`,
+    value, raw, tables, fileName: fileOf(paths),
     ...(base.replayActivityKey === undefined ? {} : { replayActivityKey: base.replayActivityKey }),
     report: `{"family":"WORKFLOW_DISCOVERY_REPORT","request":${JSON.stringify({ parameters: Object.fromEntries(configuration) })},"response":${raw}}`,
   };

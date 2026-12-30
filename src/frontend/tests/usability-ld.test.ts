@@ -70,13 +70,13 @@ describe("scores below 0% (round LD)", () => {
     expect(percent(0.5)).toBe("50.0%");
   });
 
-  it("explains them once and keeps pm4py's value in the pill's title", () => {
+  // Round QJ: the cases come first, and next to scores below 0% nobody can read the paths' own ones are left out.
+  it("explains them once, by the score itself", () => {
     const html = renderToStaticMarkup(createElement(AlignmentResultView, {
       data, alignments: result({ fitness: -0.44, variants: [{ ...result({}).variants[0], fitness: -11 }] }),
     }));
-    expect(html).toContain("Some scores are below 0%");
-    expect(html).toContain("pm4py&#x27;s score: -1100.0%");
-    expect(html).not.toContain("-1100.0%</span>");
+    expect(html.match(/counts below 0%/g)).toHaveLength(1);
+    expect(html).not.toContain("1100.0%");
     const plain = renderToStaticMarkup(createElement(AlignmentResultView, { data, alignments: result({}) }));
     expect(plain).not.toContain("below 0%");
   });

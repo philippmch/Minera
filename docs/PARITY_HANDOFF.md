@@ -17502,6 +17502,48 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QJ, the hundred-sixtieth usability round: Conformance says how many cases do what the model says, who does not and what they do instead, and needs no model to start from
+(big logs/speed/memory line, on LM-C303 and QI). Frontend only.
+
+QI's third idea came first: whoever checked a model met a fitness and a paragraph on search costs. The other views were gone through on 260,000 cases (1.6 million events) as well: each at rest within 0.1 to 5 s of a click, longest page stop 0.24 s, no errors.
+
+| | before | now |
+|---|---|---|
+| receipt permits against their main paths: what comes first | "51.7% fitness" and why some scores are below 0% | "87% of the cases do what the model says", 1,251 of 1,434, and since when it is more of them |
+| what the others do | 111 paths of coloured moves, a table of deviations by step | "They do a step the model does not have: 152 cases, most often “T11 …” (44)"; more often than allowed 97; stop before the end 19; leave out a step 4 |
+| which cases those are | not to be found out | "Show the cases", by step, each with what it does otherwise; Compare with the others, Keep only, Excel |
+| 40,000 orders, 688 of which are not through yet | 688 deviate | 684 "are probably still running and have kept to it so far", 4 got stuck |
+| checking with no model at hand | find one, download it, upload it, or "Main paths" on Process models first | a button at the top of Conformance: 1 to 3.4 s on 1,400 to 260,000 cases |
+
+What changed:
+- **The check by the case** (new model-check.ts, components/CheckedCases.tsx). From the optimal alignments: a step the model does not have, one too many, one left out, one at another place, and stopping before the end (what the model asks for after the last step of a case is not told as steps left out). The kinds with the most cases stand first. The scores follow below, with "Cases that fit" first and in plainer words; the long list of paths starts with ten, the table by step is folded.
+- **The cases are found by their paths** (`checkedCaseSlices`), by the numbers of their steps, in slices. Where the counts do not match those of the check (another activity field was aligned) the steps are told without cases.
+- **A case that still runs** has not stopped (`settledCheck`): it is counted apart if it did nothing else, and its stopping is not held against it if it did.
+- **"Which cases do not go the usual way?"** on top of Conformance checks against QI's Main paths (`pathsModelFile`). It is left out where each case has a path of its own.
+- **A check stays** when another page is opened, until the log or its filters change.
+- **Clustering**: "Compare with the others" and "Keep only these" on each group; Compare says where the cases were picked.
+- **Process models**: the Petri net under a diagram, a dependency graph or a POWL model is folded ("The same model as a Petri net") and drawn when it is opened. Models of an analysis that cannot be mined again are drawn as the diagram, with the tree and the net a click away.
+
+Checked: in Chrome receipt, claims (15,000 cases), orders (40,000) and plant (260,000) against their main paths, receipt and plant against their Heuristics model, receipt at phone width; the 1,251 are the number QI's page and the alignments' zero costs give. In the claims log, made with cases that stop early, skip "Documents requested" or repeat steps, the three are told apart: 1,461, 1,238 and 432. The whole frontend test run passed but for three (16,284 of 16,287, on LM-C302): two of this round's sheets had no line on the workbook's first sheet yet, and a test asked for the tree that is now a diagram. Both were set right, and on LM-C303 the test files near the change pass with this round's own 13. No C++ changed.
+
+Known: where steps may come in any order, what a case left out may be told as left out or as not reached yet, as the alignment has one order of many. Token replay passes over steps the model does not have, so more cases fit there (1,312 of the permits); its hint says so.
+
+Lessons:
+- A deviation is one case doing one thing. Moves, costs and paths are how it was found.
+- "Stops early", "skips" and "is not there yet" look the same in an alignment and are three different things to whoever runs the process.
+
+Ideas for QK, biggest first:
+- Process models could open on Main paths where the model of every path is a thicket (receipt: 27 steps, 66 diamonds), with "Every path" beside it.
+- The check in the Report: which cases do not go the usual way, in one line of "In short" or a section; and the diagram in the Report and in Export (it draws the map only).
+- The start of Conformance has the table of scores, five miners and the methods below the new button: fewer words, or folded.
+- Behavior opens on a table of averages between all pairs of steps; the cases with unusual timing below it are what one would look for.
+- The diagram for POWL models. Logs where each case has its own path get no simpler model; the paths of the most frequent steps only would be one.
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample. A slow machine and a slow room do not share a line there.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round QI, the hundred-fifty-ninth usability round: Process models opens on a diagram of the process that says how many cases run through it, and a clearer model is one click away
 (big logs/speed/memory line, on LM-C301 and QH). Frontend only.
 

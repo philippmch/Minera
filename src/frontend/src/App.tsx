@@ -2927,6 +2927,9 @@ export default function App() {
             onRequestEmd={requestEmd}
             onRequestConceptDrift={requestConceptDriftCached}
             playoutSourceId={sourceAvailable && source ? source.source_id : undefined}
+            checkedLog={{ logSpan: source?.nearSpan ?? source?.span, busy: mining, fileBase: tableFileBase, onCompareCases: compareCell,
+              // Another part of the log has models of its own, and the one checked is gone: the cases kept are shown.
+              onFilterCases: source ? (ids, keep, text) => { filterCases(ids, keep, text); selectView("log"); } : undefined }}
           />
         </main>
       )}
@@ -2944,7 +2947,7 @@ export default function App() {
       {shownTab === "llm" && <main className="layout-log"><AskModel key={cacheGeneration.current+":"+(visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft.id:"")} data={data} mining={mining} available={sourceAvailable} onOpenFiltered={loadFile} visualization={visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft:null} /></main>}
       {shownTab === "query" && <main className="layout-log"><QueryWorkspace key={cacheGeneration.current} data={data} sourceId={source?.source_id} sourceOptions={source ? {miningInputShape:source.shape,miningSelectors:source.selectors} : undefined} available={sourceAvailable} mining={mining} onOpenFiltered={(file,options)=>options?loadFile(file,undefined,undefined,options):openCases(file)} /></main>}
       {shownTab === "anonymization" && <main className="layout-log"><AnonymizationWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenReleased={loadFile} /></main>}
-      {shownTab === "clustering" && <main className="layout-log"><ClusteringWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenCluster={openCases} /></main>}
+      {shownTab === "clustering" && <main className="layout-log"><ClusteringWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenCluster={openCases} onCompareCases={compareCell} onFilterCases={source ? (ids, keep, text) => { filterCases(ids, keep, text); selectView("log"); } : undefined} /></main>}
       {shownTab === "transformation" && <main className="layout-log"><TransformationHub key={cacheGeneration.current} data={data} available={sourceAvailable} file={source?.file??null} sourceFormat={source?.format} mining={mining} onOpenTransformed={(file,attribute,options)=>holdsTableRows(file)?openCases(file):loadFile(file,attribute,options)} onUseModel={(file,sourceId,activityKey,inferLegacyBoundaries)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey,inferLegacyBoundaries});setTab("conformance");}} /></main>}
       {shownTab === "dfg" && (
         <main className="layout">

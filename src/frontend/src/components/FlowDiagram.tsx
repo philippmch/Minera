@@ -83,11 +83,12 @@ export function FlowDiagram({ layout, title, actions }: { layout: FlowLayout; ti
 let shownAs: "flow" | "tree" = "flow";
 
 /** The model as a flow, or as the process tree it was found as; which of the two stays chosen while the page is open. */
-export function TreeModel({ tree, flow, title }: { tree: TreeLayout; flow: ModelFlow | null; title: string }) {
-  const [mode, setMode] = useState(shownAs), choose = (next: typeof mode) => { shownAs = next; setMode(next); };
-  if (!flow) return <ProcessTree layout={tree} title={title} />;
+export function TreeModel({ tree, flow, title, onNet }: { tree: TreeLayout; flow: ModelFlow | null; title: string; /** Shows the model's workflow net in its place. */ onNet?: () => void }) {
+  const [mode, setMode] = useState(shownAs), choose = (next: typeof mode) => { shownAs = next; setMode(next); }, on = flow ? mode : "tree";
+  if (!flow && !onNet) return <ProcessTree layout={tree} title={title} />;
   const actions = <div className="map-mode" role="group" aria-label="Drawn as">
-    {([["flow", "Diagram"], ["tree", "Process tree"]] as const).map(([value, label]) => <button key={value} className={mode === value ? "mode-btn active" : "mode-btn"} aria-pressed={mode === value} onClick={() => choose(value)}>{label}</button>)}
+    {([["flow", "Diagram"], ["tree", "Process tree"]] as const).filter(([value]) => flow || value === "tree").map(([value, label]) => <button key={value} className={on === value ? "mode-btn active" : "mode-btn"} aria-pressed={on === value} onClick={() => choose(value)}>{label}</button>)}
+    {onNet && <button className="mode-btn" aria-pressed={false} onClick={onNet}>Workflow net</button>}
   </div>;
-  return mode === "flow" ? <FlowDiagram layout={flow.layout} title={title} actions={actions} /> : <ProcessTree layout={tree} title={title} actions={actions} />;
+  return flow && on === "flow" ? <FlowDiagram layout={flow.layout} title={title} actions={actions} /> : <ProcessTree layout={tree} title={title} actions={actions} />;
 }

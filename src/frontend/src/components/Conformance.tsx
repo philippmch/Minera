@@ -2,6 +2,9 @@ import { NativeResultDetails } from "./RawJsonDetails";
 import { withInputHints } from "../input-file-hint";
 import { CaseLink } from "./CaseLink";
 import { PathSteps } from "./PathSteps";
+import { CheckedCases, type CheckedLog } from "./CheckedCases";
+import { modelCheck } from "../model-check";
+import { modelPaths } from "../model-paths";
 import { alignProgressText, useAlignProgress, type AlignProgress } from "../align-progress";
 import { DurationValue } from "./DurationValue";
 import {OriginalBoseWorkspace} from "./OriginalBoseWorkspace";
@@ -11,7 +14,7 @@ import { downloadBlob } from "../download";
 import { SERVER_EXTENSIVE_MAX_LENGTH, extensiveTreeTooLong } from "../process-tree-playout-bounds";
 import {OriginalEditDistanceWorkspace} from "./OriginalEditDistanceWorkspace";
 import {LiteralControlsPanel} from "./LiteralControlsPanel";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   type UnalignedVariant,
   type Alignments as AlignmentsResult,
@@ -82,10 +85,14 @@ import { parseDiagnosticWeight, type DiagnosticEntry } from "../model-diagnostic
 
 import { ReplayResultFitness } from "./ReplayResultFitness";
 import { ModelComparison } from "./ModelComparison";
+import { shareText } from "../share-words";
 import { traceFacts, useTraces } from "../mine-traces";
 import { TraceLoadNote } from "./TraceLoadNote";
 
 type Step = "miner" | "method" | "result";
+
+/** What a model that the app made of the log's paths is called; null for any other file. */
+const pathsModelName = (file: string): string | null => /-main-paths\./.test(file) ? "Main paths" : /-most-common\./.test(file) ? "Most common paths" : null;
 
 /** The conformance tab's extra, non-miner model: a user-uploaded PNML or BPMN model. */
 const IMPORTED = "imported";
@@ -158,6 +165,10 @@ export function GaugeTile({ metric }: { metric: Gauge }) {
 // then which conformance method to replay with — before showing results.
 // Both come from shared registries (MINER_GROUPS, CONFORMANCE_METHODS) so new
 // miners and methods appear here automatically.
+/** What was being checked when the page was left, for coming back to it. */
+interface KeptCheck { run: string | undefined; step: Step; minerId: string | null; methodId: string | null; imported: ImportedModelCheck | null; importedName: string | null; importedGeneration: number; }
+const checksOf = new WeakMap<MineraExport, KeptCheck>();
+
 export function Conformance({
   data,
   onRequestAlignment,
@@ -178,6 +189,7 @@ export function Conformance({
   onRequestConceptDrift,
   onOpenSimulation,
   playoutSourceId,
+  checkedLog,
 }: {
   data: MineraExport;
   onRequestAlignment: (minerId: string, options?: AlignmentOptions, signal?: AbortSignal, progressId?: string) => Promise<AlignmentsResult>;
@@ -199,6 +211,8 @@ export function Conformance({
   onOpenSimulation?: (file: File) => void;
   /** Mined source behind `data`; absent for a saved analysis opened on its own. */
   playoutSourceId?: string;
+  /** Round QJ: the open log, whose cases a check shows. */
+  checkedLog?: Omit<CheckedLog, "data">;
 }) {
   const analysisIdentity = useRef({ data, id: 0 });
   if (analysisIdentity.current.data !== data) {
@@ -207,17 +221,22 @@ export function Conformance({
   const analysisId = analysisIdentity.current.id;
   const [diagnosticHistory, setDiagnosticHistory] = useState<{analysisId:number;entries:DiagnosticEntry[]}>({analysisId,entries:[]});
   const diagnosticCounter = useRef(0);
-  const [step, setStep] = useState<Step>("miner");
+  // The backend holds a loaded model by the run it was checked in: after an undone filter the same data stand for another one.
+  const kept = useMemo(() => { const held = checksOf.get(data); return held && held.run === data.source_id ? held : null; }, [data]);
+  const [step, setStep] = useState<Step>(kept?.step ?? "miner");
   const flowRef = useStepFocus<HTMLDivElement>(step);
-  const [minerId, setMinerId] = useState<string | null>(null);
-  const [methodId, setMethodId] = useState<string | null>(null);
+  const [minerId, setMinerId] = useState<string | null>(kept?.minerId ?? null);
+  const [methodId, setMethodId] = useState<string | null>(kept?.methodId ?? null);
 
   // A user-uploaded PNML or BPMN model, checked server-side against the mined log.
-  const [imported, setImported] = useState<ImportedModelCheck | null>(null);
-  const [importedAnalysisId, setImportedAnalysisId] = useState<number | null>(null);
-  const [importedGeneration, setImportedGeneration] = useState(0);
+  const [imported, setImported] = useState<ImportedModelCheck | null>(kept?.imported ?? null);
+  const [importedAnalysisId, setImportedAnalysisId] = useState<number | null>(kept?.imported ? analysisId : null);
+  const [importedGeneration, setImportedGeneration] = useState(kept?.importedGeneration ?? 0);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [pathsError, setPathsError] = useState<string | null>(null);
+  /** Round QJ: what the loaded model is, where it was not uploaded: the log's main paths. */
+  const [importedName, setImportedName] = useState<string | null>(kept?.importedName ?? null);
   const uploadSequence = useRef(0);
   const initialModelAttempt = useRef<File|null>(null);
   const saveDiagnostic = (kind: DiagnosticEntry["kind"], result: ModelEvaluation | PetriAnalysisResult, model: string) => {
@@ -229,7 +248,10 @@ export function Conformance({
 
   // A re-mine invalidates the uploaded model's results (and the server drops
   // its cached net), so fall back to the start of the wizard.
+  const startedOver = useRef(data);
   useEffect(() => {
+    if (startedOver.current === data) return;
+    startedOver.current = data;
     uploadSequence.current += 1;
     setImported(null);
     setImportedAnalysisId(null);
@@ -237,12 +259,17 @@ export function Conformance({
     setDiagnosticHistory({analysisId,entries:[]});
     setImporting(false);
     setImportError(null);
+    setPathsError(null);
     setMinerId(null);
     setStep("miner");
   }, [data]);
 
   const isImported = minerId === IMPORTED;
   const currentImported = importedAnalysisId === analysisId ? imported : null;
+  // Round QJ: a check looked at stays while its cases are looked at on other pages.
+  useEffect(() => {
+    if (startedOver.current === data) checksOf.set(data, { run: data.source_id, step, minerId, methodId, imported: currentImported, importedName, importedGeneration });
+  }, [data, step, minerId, methodId, currentImported, importedName, importedGeneration]);
   const miner = MINER_GROUPS.find((g) => g.id === minerId) ?? null;
   // Used in prose ("The … model isn't sound"), so lowercase for the upload.
   const minerName = isImported ? "imported" : miner?.name ?? "";
@@ -276,6 +303,7 @@ export function Conformance({
       setImported(result);
       setImportedAnalysisId(requestedAnalysis);
       setImportedGeneration((current) => current + 1);
+      setImportedName(pathsModelName(file.name));
       checkWithAlignments(IMPORTED);
     } catch (cause) {
       if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) {
@@ -284,6 +312,21 @@ export function Conformance({
       }
     } finally {
       if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) setImporting(false);
+    }
+  };
+
+  // Round QJ: who has no model to check against still has the way most cases take.
+  const mainPaths = useMemo(() => onCheckModel ? modelPaths(data).find(({ label }) => label === "Main paths") ?? null : null, [data, onCheckModel]);
+  const checkMainPaths = async () => {
+    if (!mainPaths) return;
+    const sequence = ++uploadSequence.current, requestedAnalysis = analysisId;
+    setImporting(true);
+    setPathsError(null);
+    try {
+      const file = await (await import("../common-paths")).pathsModelFile(data.activities.map(({ name }) => name), mainPaths);
+      if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) await uploadModel(file);
+    } catch (cause) {
+      if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) { setPathsError(cause instanceof Error ? cause.message : String(cause)); setImporting(false); }
     }
   };
 
@@ -330,7 +373,7 @@ export function Conformance({
               className={step === "method" ? "trail-item active" : "trail-item"}
               onClick={() => setStep("method")}
             >
-              {isImported ? "Imported model" : miner?.name}
+              {isImported ? importedName ?? "Imported model" : miner?.name}
             </button>
           </>
         )}
@@ -344,6 +387,12 @@ export function Conformance({
 
       {step === "miner" && (
         <div className="miner-step">
+          {mainPaths && <section className="check-main-paths" aria-label="Check against the main paths">
+            <h3>Which cases do not go the usual way?</h3>
+            <p>Holds every case against {mainPaths.variants.length === 1 ? "the one path" : `the ${numberFormat.format(mainPaths.variants.length)} most common paths, which`} {shareText(mainPaths.variants.reduce((sum, own) => sum + own.count, 0), data.trace_count)} of the cases take, and says what the others do instead.</p>
+            <button type="button" className="btn-open" disabled={importing} onClick={() => void checkMainPaths()}>{importing ? "Checking…" : "Check against the main paths"}</button>
+            {pathsError && <p className="miner-card-error" role="alert">{pathsError}</p>}
+          </section>}
           <ModelComparison key={`comparison-${analysisId}-${importedGeneration}`} models={evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported))} onRequestEvaluation={onRequestEvaluation} onCheck={checkWithAlignments} initialRows={precomputedQualityRows(evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported)), data.conformance)} />
           <p className="miner-step-label">Step 1 — Model to check</p>
           <h2 className="miner-step-title">Choose a miner</h2>
@@ -450,6 +499,7 @@ export function Conformance({
               minerName={minerName}
               model={models}
               onRequestAlignment={onRequestAlignment}
+              log={checkedLog && { ...checkedLog, data }}
               alternatives={{
                 tokenReplay: () => chooseMethod("token-replay"),
                 ...(minerId !== "inductive" && MINER_GROUPS.some((group) => group.id === "inductive")
@@ -1651,6 +1701,13 @@ function TokenReplay({
 
   const metrics: Gauge[] = [
     {
+      label: "Cases that fit",
+      value: fittingShare,
+      hint: `${numberFormat.format(conformance.fitting_traces)} of ${numberFormat.format(
+        conformance.trace_count,
+      )} cases replay with no deviation. Steps the model does not have are passed over here, so more cases can fit than under Alignments.`,
+    },
+    {
       label: "Fitness",
       value: conformance.fitness,
       hint: "Token-replay: how much of the log the model reproduces.",
@@ -1676,13 +1733,6 @@ function TokenReplay({
           },
         ]
       : []),
-    {
-      label: "Fitting traces",
-      value: fittingShare,
-      hint: `${numberFormat.format(conformance.fitting_traces)} of ${numberFormat.format(
-        conformance.trace_count,
-      )} cases replay with no deviation.`,
-    },
   ];
 
   return (
@@ -2134,6 +2184,7 @@ function Alignments({
   model,
   onRequestAlignment,
   alternatives,
+  log,
 }: {
   data: MineraExport;
   minerId: string;
@@ -2142,6 +2193,7 @@ function Alignments({
   onRequestAlignment: (minerId: string, options?: AlignmentOptions, signal?: AbortSignal, progressId?: string) => Promise<AlignmentsResult>;
   /** Ways on when this model cannot be aligned (token replay; the Inductive Miner's model, always sound). */
   alternatives?: AlignmentAlternatives;
+  log?: CheckedLog;
 }) {
   const embedded = model.alignments;
   const [fetched, setFetched] = useState<AlignmentsResult | null>(embedded ?? null);
@@ -2269,7 +2321,7 @@ function Alignments({
       searchLonger={searchLonger}
       alternatives={alternatives} /></>;
   }
-  return <><AlignmentResultView data={data} alignments={fetched} searchLonger={searchLonger} />{settingsFor(false)}</>;
+  return <><AlignmentResultView data={data} alignments={fetched} searchLonger={searchLonger} log={log} />{settingsFor(false)}</>;
 }
 
 /** A fresh id for GET /api/align-progress; null where the browser cannot make one. */
@@ -2298,6 +2350,8 @@ export function AlignProgressLine({ progress }: { progress: AlignProgress | null
  * froze the view for 13 s (round LG).
  */
 export const VARIANT_PAGE = 50;
+/** Round QJ: of a check by alignments, whose cases are told above their paths: fifty of these were six screens. */
+const FIRST_PATHS = 10;
 
 /** The paths with the most cases first; equal counts keep their order. */
 export function mostCasesFirst<T extends { count: number }>(variants: readonly T[]): T[] {
@@ -2634,17 +2688,20 @@ export function AlignmentResultView({
   data,
   alignments,
   searchLonger,
+  log,
 }: {
   data: MineraExport;
   alignments: AlignmentsResult;
   searchLonger?: SearchLonger;
+  /** The open log, where these are alignments of its cases. */
+  log?: CheckedLog;
 }) {
   const fittingShare =
     alignments.trace_count > 0
       ? alignments.fitting_traces / alignments.trace_count
       : 1;
   const deviating = mostCasesFirst(alignments.variants.filter((v) => v.cost > 0));
-  const [shownVariants, setShownVariants] = useState(VARIANT_PAGE);
+  const [shownVariants, setShownVariants] = useState(FIRST_PATHS);
   // Silent (τ) moves are the model's own routing: hidden by default so the deviations stand out (round LM-B).
   const [showSilent, setShowSilent] = useState(false);
   const visibleMoves = (moves: AlignmentMove[]) => showSilent ? moves : moves.filter((move) => !alignmentMoveIsSilent(move));
@@ -2655,127 +2712,60 @@ export function AlignmentResultView({
   const alignedCases = Math.max(0, alignments.trace_count - unalignedCases);
   const negativeScores = (alignments.fitness ?? 0) < 0 || alignments.variants.some((v) => v.fitness < 0);
 
+  // Round QJ: what the cases do instead, told by the case; the scores come after it, how many fit first of them.
+  const check = useMemo(() => modelCheck(alignments, data.activities), [alignments, data.activities]);
+  const loose = typeof alignments.precision === "number" && !alignments.precision_incomplete && alignments.precision < 0.5;
+
   const metrics: Gauge[] = [
-    alignmentFitnessGauge(alignments.fitness, alignments.fitting_traces, alignments.trace_count,
-      "Cost-based: how cheaply the log aligns to the model (1 = no deviation)."),
+    {
+      label: "Cases that fit",
+      value: fittingShare,
+      hint: `${numberFormat.format(alignments.fitting_traces)} of ${numberFormat.format(
+        alignments.trace_count,
+      )} cases do just what the model says${unalignedCases > 0 ? ` (${numberFormat.format(unalignedCases)} could not be aligned)` : ""}.`,
+    },
+    alignmentFitnessGauge(alignments.fitness, alignments.fitting_traces, alignments.trace_count, negativeScores
+      ? "A score for how much the cases differ, 100% for not at all. As in pm4py, the less-memory search with standard costs leaves a case's own steps out of the scale, so that a case that differs a lot counts below 0% and pulls this down. Legacy unit costs or the State-equation A* variant, under Alignment settings, score every case from 0% to 100%."
+      : "A score for how much the cases differ: 100% where none does anything the model does not say."),
     // Alignment-based precision is absent in exports from older versions.
     ...(alignments.precision !== undefined || alignments.precision_incomplete
       ? [
           precisionGauge(alignments.precision ?? null, alignments.precision_incomplete,
-            "Escaping edges at the states the optimal alignments visit: how much extra behavior the model allows."),
+            "How little the model allows beyond what the cases do: low where it lets cases go ways that none of them took."),
         ]
       : []),
-    {
-      label: "Fitting traces",
-      value: fittingShare,
-      hint: `${numberFormat.format(alignments.fitting_traces)} of ${numberFormat.format(
-        alignments.trace_count,
-      )} cases align with zero cost${unalignedCases > 0 ? ` (${numberFormat.format(unalignedCases)} could not be aligned)` : ""}.`,
-    },
   ];
 
   return (
     <div className="conformance reveal">
       {unaligned.length > 0 && <UnalignedNotice unaligned={unaligned} unalignedCases={unalignedCases} alignedCases={alignedCases} searchLonger={searchLonger} />}
-      {negativeScores && (
-        <div className="conf-notice" role="note">
-          <span className="conf-notice-mark">ⓘ</span>
-          <p>
-            <strong>Some scores are below 0%.</strong> With standard costs the
-            less-memory search, as in pm4py, weighs a case's cost only against
-            the cheapest run through the model and leaves the case's own steps
-            out, so a case that deviates a lot scores below zero. Legacy unit
-            costs, or the State-equation A* variant, score every case from 0% to
-            100%.
-          </p>
-        </div>
-      )}
       {alignments.activity_attribute &&
         alignments.activity_attribute !== "concept:name" && (
           <p className="conf-inline-note">
             Alignment activity field: <code>{alignments.activity_attribute}</code>
           </p>
         )}
+      <CheckedCases check={check} log={log} loose={loose} />
       <section className="conf-metrics">
         {metrics.map((metric) => <GaugeTile metric={metric} key={metric.label} />)}
       </section>
 
-      {deviationRows.length > 0 && (
-        <section className="panel conf-panel">
-          <div className="panel-head">
-            <h2>Deviating activities</h2>
-            <span className="panel-meta">
-              {unalignedCases > 0
-                ? `across the ${numberFormat.format(alignedCases)} aligned cases, worst first`
-                : `across all ${numberFormat.format(alignments.trace_count)} cases, worst first`}
-            </span>
-          </div>
-          <table className="activity-table deviation-table">
-            <thead>
-              <tr>
-                <th>Activity</th>
-                <th
-                  className="num"
-                  title="Log and model agree on this activity"
-                >
-                  Synchronous
-                </th>
-                <th
-                  className="num"
-                  title="Log move: the log shows the activity where the model has no step for it"
-                >
-                  Inserted
-                </th>
-                <th
-                  className="num"
-                  title="Model move: the model requires the activity where the log lacks it"
-                >
-                  Skipped
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {deviationRows.map((row) => (
-                <tr key={row.activity_name ?? row.activity ?? "unknown"}>
-                  <td>{row.activity_name ?? (row.activity === null ? "?" : data.activities[row.activity]?.name ?? "?")}</td>
-                  <td className="num">
-                    {row.synchronous > 0
-                      ? numberFormat.format(row.synchronous)
-                      : "·"}
-                  </td>
-                  <td className="num">
-                    {row.log_moves > 0
-                      ? numberFormat.format(row.log_moves)
-                      : "·"}
-                  </td>
-                  <td className="num">
-                    {row.model_moves > 0
-                      ? numberFormat.format(row.model_moves)
-                      : "·"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      )}
-
       <section className="panel conf-panel">
         <div className="panel-head">
-          <h2>Optimal alignments</h2>
+          <h2>{deviating.length > 0 ? "The paths that differ, step by step" : "Step by step"}</h2>
           <span className="panel-meta">
             {deviating.length > 0
-              ? `${numberFormat.format(deviating.length)} deviating · total cost ${numberFormat.format(
+              ? `${numberFormat.format(deviating.length)} ${deviating.length === 1 ? "path" : "paths"} · optimal alignments · total cost ${numberFormat.format(
                   alignments.total_cost,
                 )}`
-              : "every variant aligns perfectly"}
+              : "optimal alignments"}
           </span>
         </div>
 
         <div className="align-legend">
-          <span className="align-move sync">A</span> sync — log &amp; model agree
-          <span className="align-move log">A</span> log only — inserted
-          <span className="align-move model">A</span> model only — skipped
+          <span className="align-move sync">A</span> as the model says
+          <span className="align-move log">A</span> done, not in the model there
+          <span className="align-move model">A</span> in the model, left out
           {anySilent && deviating.length > 0 && (
             <label className="align-silent-toggle">
               <input type="checkbox" checked={showSilent} onChange={(event) => setShowSilent(event.target.checked)} /> Show the model's silent steps (τ)
@@ -2785,8 +2775,8 @@ export function AlignmentResultView({
 
         {deviating.length === 0 ? (
           <p className="conf-allfit">
-            Every distinct path walks the model with only synchronous moves — no
-            log-only or model-only deviations.
+            Every path goes through the model step by step: nothing is done besides
+            it and nothing left out.
           </p>
         ) : (
           <>
@@ -2799,12 +2789,8 @@ export function AlignmentResultView({
               return (
                 <li className="variant" key={index}>
                   <div className="variant-top">
-                    <span
-                      className={`conf-pill ${grade(variant.fitness)}`}
-                      title={variant.fitness < 0 ? `pm4py's score: ${(variant.fitness * 100).toFixed(1)}%` : undefined}
-                    >
-                      {percent(variant.fitness)}
-                    </span>
+                    {/* Where some score below 0%, the scores of single paths say nothing anyone can read. */}
+                    {!negativeScores && <span className={`conf-pill ${grade(variant.fitness)}`}>{percent(variant.fitness)}</span>}
                     <span
                       className="variant-count"
                       title={alignmentDiagnosticItems(variant.diagnostics).map(([label, value]) => `${label}: ${numberFormat.format(value)}`).join("\n") || undefined}
@@ -2856,6 +2842,58 @@ export function AlignmentResultView({
           </>
         )}
       </section>
+      {deviationRows.length > 0 && (
+        <Advanced title="How often each step differs" hint={`Counted by the times it was done, ${unalignedCases > 0 ? `in the ${numberFormat.format(alignedCases)} aligned cases` : `in all ${numberFormat.format(alignments.trace_count)} cases`}`}>
+          <table className="activity-table deviation-table">
+            <thead>
+              <tr>
+                <th>Step</th>
+                <th
+                  className="num"
+                  title="Synchronous moves: log and model agree on this step"
+                >
+                  As the model says
+                </th>
+                <th
+                  className="num"
+                  title="Log moves: the step was done where the model does not have it"
+                >
+                  Not in the model there
+                </th>
+                <th
+                  className="num"
+                  title="Model moves: the model asks for the step and the case lacks it"
+                >
+                  Left out
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {deviationRows.map((row) => (
+                <tr key={row.activity_name ?? row.activity ?? "unknown"}>
+                  <td>{row.activity_name ?? (row.activity === null ? "?" : data.activities[row.activity]?.name ?? "?")}</td>
+                  <td className="num">
+                    {row.synchronous > 0
+                      ? numberFormat.format(row.synchronous)
+                      : "·"}
+                  </td>
+                  <td className="num">
+                    {row.log_moves > 0
+                      ? numberFormat.format(row.log_moves)
+                      : "·"}
+                  </td>
+                  <td className="num">
+                    {row.model_moves > 0
+                      ? numberFormat.format(row.model_moves)
+                      : "·"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Advanced>
+      )}
+
       {/* The search counters matter for tuning only, so they follow the results. */}
       {(alignments.variant || alignments.alignment_variant || alignments.diagnostics) && (
         <section className="panel conf-panel align-diagnostics">

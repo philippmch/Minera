@@ -9,8 +9,8 @@ import type { FlatCases } from "./flat-cases";
 
 /** The grouping's id, and that of its one group. */
 export const CELL = "cell";
-interface Picked { log: string; ids: ReadonlySet<string>; words: string; /** What the cell's row and column stand for, by their ids, and the step one of them is: no findings of the comparison. */ by: readonly string[]; step?: string; }
-export type PickedCell = Pick<Picked, "words" | "by" | "step"> & { ids: readonly string[] };
+interface Picked { log: string; ids: ReadonlySet<string>; words: string; /** What the cell's row and column stand for, by their ids, and the step one of them is: no findings of the comparison. */ by: readonly string[]; step?: string; /** Round QJ: the view they were picked on, where that is not Tables. */ from?: string; }
+export type PickedCell = Pick<Picked, "words" | "by" | "step" | "from"> & { ids: readonly string[] };
 
 let current: Picked | null = null;
 const listeners = new Set<() => void>();
@@ -23,12 +23,12 @@ export function pickCell(log: string, { ids, ...cell }: PickedCell): void {
 }
 
 /** The cell's cases as something to tell cases apart by; null where none, or all, of the cases shown are among them. */
-export function cellGrouping({ ids, words, step }: Pick<Picked, "ids" | "words" | "step">, { ids: shown, names }: Pick<FlatCases, "ids" | "names">): Grouping | null {
+export function cellGrouping({ ids, words, step, from = "Tables" }: Pick<Picked, "ids" | "words" | "step" | "from">, { ids: shown, names }: Pick<FlatCases, "ids" | "names">): Grouping | null {
   const inside = Uint8Array.from(shown, (id) => Number(ids.has(id))), cases = inside.reduce((sum, own) => sum + own, 0);
   if (!cases || cases === shown.length) return null;
   // A button names them in quotes of its own.
   const plain = words.replace(/[“”]/g, ""), given = step === undefined ? -1 : names.indexOf(step);
-  return { id: CELL, label: "Those picked on Tables", column: false, groups: [{ id: CELL, cases, holds: (index) => inside[index] === 1, ...(given >= 0 ? { given } : {}), name: { short: plain.charAt(0).toUpperCase() + plain.slice(1), words } }] };
+  return { id: CELL, label: `Those picked on ${from}`, column: false, groups: [{ id: CELL, cases, holds: (index) => inside[index] === 1, ...(given >= 0 ? { given } : {}), name: { short: plain.charAt(0).toUpperCase() + plain.slice(1), words } }] };
 }
 
 /** What cases can be told apart by, with the cell picked last of this log. */
