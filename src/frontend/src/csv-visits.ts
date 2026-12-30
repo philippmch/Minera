@@ -80,6 +80,9 @@ function namesStep(rows: readonly string[][], index: number, step: number): bool
   return several.length >= 3 && several.filter((held) => held.steps.size > 1).length <= several.length * 0.1;
 }
 
+/** Whether a column holds long numbers and nothing else. */
+const numbersOnly = (rows: readonly string[][], at: number) => rows.every((row) => /^(?:\d{5,})?$/.test(cellOf(row, at)));
+
 /**
  * Whose events a table holds where none of its columns is a case: a column, or null for the table as a whole. Undefined
  * where it has a case, as `roles` were guessed.
@@ -91,8 +94,9 @@ export function comingsColumn(names: readonly string[], rows: readonly string[][
     const at = names.indexOf(caseColumn), step = activityColumn ? names.indexOf(activityColumn) : -1;
     if (at < 0) return undefined;
     const code = step >= 0 && step !== at && namesStep(rows, at, step);
-    // "Application" is a loan's or the program in front: of the latter there are a few.
-    const kinds = new Set(rows.map((row) => cellOf(row, at)).filter(Boolean)).size, few = kinds <= 20 && kinds <= rows.length * 0.1;
+    // "Application" is a loan's or the program in front: of the latter there are a few. Round LM-C312: and none is called "15000137", however few of
+    // them the first rows hold ("application_number" of a patent office, a dozen steps each: its examiners were the cases).
+    const kinds = new Set(rows.map((row) => cellOf(row, at)).filter(Boolean)).size, few = kinds <= 20 && kinds <= rows.length * 0.1 && !numbersOnly(rows, at);
     if (!code && (!PART_OF_STEP.test(plain(caseColumn)) || numberedValues(rows, at) || servedIds(rows, at) || (caseNamed(caseColumn) || subjectNamed(caseColumn)) && !few)) return undefined;
   }
   const filled = (name: string) => { const at = names.indexOf(name), held = rows.map((row) => cellOf(row, at)).filter(Boolean); return held.length >= rows.length * 0.9 && new Set(held).size < held.length * 0.7; };

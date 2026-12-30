@@ -839,7 +839,7 @@ function countCodes(column: ColumnNumbers["columns"][number], { starts, steps, w
   }
   const values = new Map<string, Tally>();
   texts.forEach((text, place) => values.set(text, { cases: cases[place + 1], events: events[place + 1] }));
-  const ofStep = changing > 0 && (saysStep(codes, steps, width, texts.length, all) || rises(codes, starts, texts)), goesOn = changing > 0 && !ofStep && countsOn(codes, starts, texts);
+  const ofStep = changing > 0 && (saysStep(codes, steps, width, texts.length, all) || rises(codes, starts, texts)), goesOn = changing > 0 && !ofStep && countsOn(codes, starts, texts, column.key);
   return { ...column, values, cases: held, events: all, varies: changing > 0 && (ofStep || goesOn || !hardlyChanges(changing, held, cases, begins)), apart: null, ofStep, countsOn: goesOn };
 }
 /** Whole numbers that may be days ("20250304"), and how many of a column's have to be. */
@@ -1089,7 +1089,7 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
   const startsOf = () => { if (!starts) { starts = new Int32Array(traces.length + 1); traces.forEach(({ events }, index) => { starts![index + 1] = starts![index] + events.length; }); } return starts; };
   return [...caseColumns.values(), ...eventColumns.values()].map((column) => {
     const { level, key, values, cases, events, varies, echo, byStep, rises, falls, apart, codes: own } = column, distinct = differentOf(column);
-    const ofStep = varies && (byStep !== null && distinct > 1 && events > 2 * byStep.size && byStep.size === distinct || rises || falls), goesOn = varies && !ofStep && own !== null && countsOn(own, startsOf(), [...values.keys()]);
+    const ofStep = varies && (byStep !== null && distinct > 1 && events > 2 * byStep.size && byStep.size === distinct || rises || falls), goesOn = varies && !ofStep && own !== null && countsOn(own, startsOf(), [...values.keys()], key);
     return { level, key, values, cases, events, varies: varies && (ofStep || goesOn || apart !== null || !onlySeldom(column)), echo, ofStep, countsOn: goesOn, apart: apart && { distinct, whole: apart.whole }, codes: level === "event" ? codes.get(key) ?? null : null, byCase: null };
   });
 }

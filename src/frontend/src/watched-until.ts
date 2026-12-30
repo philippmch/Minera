@@ -17,8 +17,11 @@ const GO_ON = 0.05, FEWEST_ENDS = 3;
 const MOST_BYTES = 64 << 20;
 
 /** Round LM-C311: when somebody was last heard of ("last.dt", "date_last_contact", "Last follow-up", "censoring date"), in a study's table of a row for each patient. */
-const LAST_SEEN = /^(?:date )?(?:of )?last (?:known )?(?:follow ?up|fu|seen|contact|alive|visit|dt|date)(?: (?:date|dt))?$|^(?:date )?(?:of )?(?:end )?(?:of )?(?:follow ?up|censor(?:ing|ed)?)(?: end)?(?: (?:date|dt))?$/;
+const LAST_SEEN = /^(?:date )?(?:of )?last (?:known )?(?:follow ?up|fu|seen|contact|alive|visit|dt|date)(?: (?:date|dt))?$|^(?:date )?(?:of )?(?:end )?(?:of )?(?:follow ?up|censor(?:ing|ed)?)(?: end)?(?: (?:date|dt))?$|^lstalvdtc?$/;
 export const lastSeenColumn = (names: readonly string[]): string | undefined => names.find((name) => LAST_SEEN.test(name.replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase().replace(/[._\s-]+/g, " ").trim()));
+
+/** The names the adverse events and the medical history of a study's tables go by (CDISC). */
+const BEFELL = /^(?:AE|MH)(?:DECOD|TERM|BODSYS|LLT|HLT|HLGT|SOC|PT)$/;
 
 interface Row { step: string; time: string; until: string }
 
@@ -27,6 +30,8 @@ export const watchedIn = (file: File, delimiter: string, roles: CsvRoleColumns, 
 async function readWatched(file: File, delimiter: string, { caseColumn, activityColumn, timestampColumn }: CsvRoleColumns, end: number): Promise<StillOpen | null> {
   const head = await file.slice(0, 1 << 16).text(), names = csvHeaderNames(csvHeaderLine(head) ?? "", delimiter);
   if (["Case ID", ...TIMETABLE_COLUMNS].every((name) => names.includes(name))) return { ids: [], until: [], end, complete: true };
+  // Round LM-C312: what befell a study's patients ("AEDECOD": pruritus, a headache) has no last step that is missing where it is over.
+  if (activityColumn !== undefined && BEFELL.test(activityColumn)) return { ids: [], until: [], end, complete: true };
   // Nor is a thread cut short at a comment nobody answered.
   if (activityColumn === MESSAGE_COLUMN && csvRecords(head, true, 200).some((record) => csvHeaderNames(record, delimiter)[names.indexOf(MESSAGE_COLUMN)] === COMMENT)) return { ids: [], until: [], end, complete: true };
   const heard = names.includes(SEEN_UNTIL) ? undefined : lastSeenColumn(names);

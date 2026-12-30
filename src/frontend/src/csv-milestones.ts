@@ -18,6 +18,7 @@ import { firstRows, measuresOnly, rowsAreRides, rowsWithDates, withRowNumbers } 
 import { caseNamed, personNamed, looksLikeDate, perOne, plannedColumnName, subjectNamed, surelyStep, whoseCase } from "./csv-column-guess";
 import { anyUnixTimeText, clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay, BIRTH_NAME, EXPIRY_NAME } from "./csv-date-time";
 import { BOOKING_STEP } from "./bookings";
+import { clinicalDay, patientDates } from "./clinical-subjects";
 import { KIND_TIME } from "./kinds-time";
 import { sageColumns } from "./csv-sage";
 import { CellRows } from "./csv-cells";
@@ -25,6 +26,7 @@ import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
 import { madeFirst, plannedBesideDone } from "./csv-record-dates";
 import { statusDates } from "./csv-status-dates";
+import { versionColumn } from "./csv-versions";
 import { DATE_WORD, isStageDate, nameWords, oneDateWord, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
 import { DID_NOT_COME } from "./not-come";
 import { rowsLast } from "./csv-lasting-rows";
@@ -69,6 +71,8 @@ export interface MilestoneColumns {
   caseColumn: string | null;
   /** Round LM-C62: the case has a row for each of its lines (an order's articles), its dates the same on all of them. */
   lines?: boolean;
+  /** Round LM-C312: the case has a row for each of its rounds ("R1" of a manuscript), each with dates of its own. */
+  rounds?: boolean;
   /** Round LM-C71: the case's id comes back on other days (a flight number, a member of staff): each day of it is a case, and this is the column of the day. */
   caseDay?: string;
   /** Round LM-C72: some of them come more than once a day (a member of staff's two shifts): each row of the day is a case. */
@@ -829,6 +833,12 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   if (sageColumns(names, rows)) return null;
   const { dates, ids, dayFirst, common, fillers } = sampledColumns(names, rows);
   const filler = fillers ? { fillers } : {};
+  // Round LM-C312: a study's list of its patients, whose columns are called alike everywhere.
+  const patients = patientDates(names, rows, dates);
+  if (patients) return { ...patients, dayFirst, ...filler };
+  // Round LM-C312: the rounds of a manuscript, a row each with dates of its own (csv-versions.ts).
+  const rounds = common >= 2 ? ids.find((id) => !id.unique && id.filled >= rows.length * 0.95 && eachRound(rows, names.indexOf(id.name), names.indexOf(versionColumn(id.name)))) : undefined;
+  if (rounds) return { caseColumn: rounds.name, rounds: true, dates, dayFirst, ...filler, ...calledOff(names, rows, dates, dayFirst), ...neverCame(names, rows, dates, dayFirst), ...toCome(names, rows, dates, dayFirst) };
   // Round LM-C311: what a study watches for comes to few of its patients, each in a column of its own ("entry.dt", "death.dt", "tx.dt", "varices.dt"):
   // where that many rows have a second date, whichever it is, the rows are cases. The table was refused.
   const marks = dates.filter((date) => date.step && !date.notes && date.filled), places = marks.map(({ name }) => names.indexOf(name));
@@ -910,6 +920,9 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   if (!caseColumn) return null;
   return { caseColumn, dates, dayFirst, ...filler, ...lastDay(names, rows, dates, dayFirst), ...calledOff(names, rows, dates, dayFirst), ...neverCame(names, rows, dates, dayFirst), ...toCome(names, rows, dates, dayFirst) };
 }
+
+/** Whether no two rows have the same number and version. */
+const eachRound = (rows: readonly string[][], id: number, version: number): boolean => new Set(rows.map((row) => `${row[id] ?? ""}\0${row[version] ?? ""}`)).size === rows.length;
 
 const STATUS_COLUMN = /(^|[^a-z])(status|state|zustand|statut|estado|stato)$/;
 const OVER = /^(?:closed|resolved|done|completed?|finished|fulfilled|cancell?ed|archived|geschlossen|erledigt|abgeschlossen|gelost|cerrado|resuelto|ferme|resolu|chiuso|afgesloten|gesloten)\b/;
@@ -1095,9 +1108,9 @@ const SAID_ON = /^(.*?(?:\p{L}{4,}(?:t|en)(?= am$| op$)|\p{L}{2,}(?:ée?s?|çue?
 /**
  * Round LM-C291: the word ahead of a step that it is a date, as "Received Date" has it behind: "Fecha de solicitud", "Date de réception", "Date
  * d'instruction", "Datum der Prüfung", "Datum ontvangst", "Data de análise", "Date received". Not in "Fecha y hora", "Datum bis" or "Datum des
- * Antrags", which would not read as a step's name, nor in "Data entered".
+ * Antrags", which would not read as a step's name, nor in "Data entered". Round LM-C312: "Date Reviewers Invited" as well, with who it was done to.
  */
-const DATE_AHEAD = /^(?:fecha(?: del?(?: l[ao]s?)?)?|date (?:de la|de l(?=['’])|du|des|de|d(?=['’]))|date of(?: the)?|date(?= (?:\p{L}{3,}ed|paid|sent|made)(?: |$))|datum(?: der| van(?: de| het)?)?|data (?:d[aeio]s?|del|della|dell(?=['’])))[ '’]\s*(\p{L}{4,}.*)$/iu;
+const DATE_AHEAD = /^(?:fecha(?: del?(?: l[ao]s?)?)?|date (?:de la|de l(?=['’])|du|des|de|d(?=['’]))|date of(?: the)?|date(?= (?:\p{L}{3,}ed|paid|sent|made)(?: |$)| (?:\p{L}+ ){1,3}(?:\p{L}{3,}ed|paid|sent|made)$)|datum(?: der| van(?: de| het)?)?|data (?:d[aeio]s?|del|della|dell(?=['’])))[ '’]\s*(\p{L}{4,}.*)$/iu;
 const NO_STEP_OF_DATE = /^(?:zeit|uhrzeit|hora|heure|time|tijd|tope|limite|límite|birth|nacimiento|naissance|nascimento|nascita|geburt|geboorte)(?![\p{L}])/iu;
 function withoutDateAhead(name: string): string {
   const step = DATE_AHEAD.exec(name)?.[1];
@@ -1109,6 +1122,8 @@ function withoutDateAhead(name: string): string {
  * ("Ship Date", "Approval Date") is kept as the table wrote it, but for the word before its day ("Paid at", "Erstellt am").
  */
 export function stepNameOf(name: string): string {
+  const clinical = clinicalDay(name);
+  if (clinical !== undefined) return clinical;
   const glued = gluedDate(name);
   if (glued !== undefined) return glued;
   // Round LM-C238: as SAP's list of maintenance orders shortens it ("TechCompl.").
@@ -1882,6 +1897,7 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   ];
   // Round LM-C91: a table read this way on its own says why.
   const why = columns.likely ? `Each row has several dates, one after the other, and no column names a step${columns.eachRow && rowsAreCases ? " or a case" : ""}. ` : "";
+  if (columns.rounds) return `${why}Each row is a round of its case (${columns.caseColumn}): each date filled in is read as a step named after its column, at that date (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
   if (columns.lines) return `${why}Each case (${columns.caseColumn}) keeps its dates through its rows: each date filled in is read as a step named after its column, at that date, once a case (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
   if (rowsAreCases) return `${why}Each row is a case of its own: each date filled in is read as a step named after its column, at that date (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
   if (columns.caseColumn === null) return `${why}Each date filled in is read as a step named after its column, at that date (${listed}), in time order; ${ownRows ? `a ${ownRows} that comes again with other dates is another case` : "a step at the same date in another row of the same case is read once"}.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;

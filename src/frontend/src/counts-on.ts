@@ -41,8 +41,14 @@ function climbs(codes: ArrayLike<number>, starts: ArrayLike<number>, texts: read
   return on >= GO_ON * cases && off <= (1 - IN_ORDER) * cases && cases > 0;
 }
 
-/** `codes`: the number of each event's value, counted from 1 (0: none); `starts`: where each case's events begin. */
-export function countsOn(codes: ArrayLike<number>, starts: ArrayLike<number>, texts: readonly string[]): boolean {
+/**
+ * Round LM-C312: a column called for the round of a case: a journal's "Revision Number" 0, 1, 2. Only a third of the papers come back, so
+ * the values alone did not tell it from a level of support, and "Revision Number “3” on “Submitted”: typically 260 days, the others 43" was told.
+ */
+const ROUND_NAMED = /(?:^|[^\p{L}])(?:revisions?|versions?|versionen|rounds?|attempts?|iterations?|cycles?|runden?|versuche?|tours?|tentativas?|intentos?)(?:$|[^\p{L}])/iu, ROUNDS_GO_ON = 0.05;
+
+/** `codes`: the number of each event's value, counted from 1 (0: none); `starts`: where each case's events begin; `name`: what the column is called. */
+export function countsOn(codes: ArrayLike<number>, starts: ArrayLike<number>, texts: readonly string[], name = ""): boolean {
   if (climbs(codes, starts, texts)) return true;
   const size = texts.length, numbered = size > 1 && size <= MOST_NUMBERS && texts.every((text) => NUMBERED.test(text.trim())) && fromTheFirst(texts);
   if (!numbered && (size < FEWEST_STAGES || size > MOST_STAGES)) return false;
@@ -58,7 +64,7 @@ export function countsOn(codes: ArrayLike<number>, starts: ArrayLike<number>, te
     if (rank) cases++;
     if (rank >= least) on++;
   }
-  if (on < GO_ON * cases) return false;
+  if (on < (numbered && ROUND_NAMED.test(name.replace(/([a-z])([A-Z])/g, "$1 $2")) ? ROUNDS_GO_ON : GO_ON) * cases) return false;
   // Where each case has them from the first on, the third is the third in every case that has it.
   const order = Array.from({ length: size }, (_, at) => at + 1).sort((a, b) => ranks[a] / held[a] - ranks[b] / held[b]), place = new Int32Array(size + 1);
   order.forEach((code, at) => { place[code] = at; });

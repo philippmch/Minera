@@ -219,6 +219,7 @@ import { DfgDiscovery } from "./components/DfgDiscovery";
 import { DfgDataframe } from "./components/DfgDataframe";
 import { CorrelationMining } from "./components/CorrelationMining";
 import { Filters } from "./components/Filters";
+import { askedOfOcel } from "./ocel-repairs";
 import { OcelWorkspaceHub } from "./components/OcelWorkspaceHub";
 import { OcelIoWorkspace } from "./components/OcelIoWorkspace";
 import { RelatedLogsWorkspace } from "./components/RelatedLogsWorkspace";
@@ -1118,13 +1119,14 @@ export default function App() {
           return;
         } else if (classified.kind === "ocel") {
           ocelRequest.current = controller;
-          const result = await requestOcelDiscovery(file, { variant: "ocdfg", summary: true, changing_values: true, under_way: true }, controller.signal);
+          // Round LM-C312: and as ocpa and the first draft of the standard write it.
+          const {log, answer: result} = await askedOfOcel(file, (log) => requestOcelDiscovery(log, { variant: "ocdfg", summary: true, changing_values: true, under_way: true }, controller.signal), controller.signal);
           if (!accepts()) return;
           cacheGeneration.current += 1;
           setData(null);
           setExactInspection(null);
           setOcelResult(result);
-          setOcelFile(file);
+          setOcelFile(log);
           setOcelDataset(sourceDisplayName(file));
           setSource(null);
           setSourceOutcome(null);

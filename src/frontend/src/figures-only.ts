@@ -9,8 +9,10 @@ import { amountNamed, caseNamed, looksLikeDate, personNamed, subjectNamed, surel
 const plain = (name: string) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z\d]+/g, " ").trim();
 const NUMBER = /^[-+]?\d+(?:[.,]\d+)?(?:e[-+]?\d+)?$/i, BROKEN = /[.,]\d/;
 const ROWS = 20;
+/** Columns of whole numbers beside a day of its own on each row that are counts. */
+const COUNTS = 5;
 /** Round LM-C310: what somebody is, and never what was done: "sex", taken for the step of an outbreak's patients. */
-const TRAIT = /^(?:sex|gender|geschlecht|sexe|sexo|sesso|geslacht|kon|age(?: ?group)?|alter|species|breed|spezies|rasse|espece|especie|race|ethnicity|blood ?(?:type|group))$/i, YES_NO = /^(?:y|n|yes|no|ja|nein|oui|non|s[ií]|true|false|0|1)$/i;
+const TRAIT = /^(?:sex|gender|geschlecht|sexe|sexo|sesso|geslacht|kon|age(?: ?group)?|alter|species|breed|spezies|rasse|espece|especie|race|ethnic(?:ity)?|blood ?(?:type|group))$/i, YES_NO = /^(?:y|n|yes|no|ja|nein|oui|non|s[ií]|true|false|0|1)$/i;
 /** What is said of a list of people with a day each and nothing done: no way through anything. `step`: what was taken for it. */
 export function oneDayEachText(names: readonly string[], rows: readonly (readonly string[])[], roles: { caseColumn?: string; activityColumn?: string }): string | null {
   const values = (name: string | undefined) => { const at = names.indexOf(name ?? ""); return at < 0 ? [] : rows.map((row) => (row[at] ?? "").trim()).filter(Boolean); };
@@ -32,6 +34,8 @@ const BASKETS = 10, AT_ONCE = 0.98;
  */
 export function noWayText(names: readonly string[], rows: readonly (readonly string[])[], roles: { caseColumn?: string; activityColumn?: string }, times: readonly string[]): string | null {
   const caseAt = names.indexOf(roles.caseColumn ?? ""), step = roles.activityColumn ?? "";
+  // Round LM-C312: whatever the case is: students of three courses who went from "f" to "m".
+  if (rows.length >= ROWS && caseAt >= 0 && TRAIT.test(step.trim())) return `No column of this file says what was done: “${step}” is what somebody is. A log needs the steps of a case, each with its time: a column that names them, or several date columns. If there is one, choose it below.`;
   if (rows.length < ROWS || caseAt < 0 || surelyStep(step) && !A_KIND.test(plain(names[caseAt])) || times.filter(Boolean).length < rows.length * 0.9) return null;
   if (SHARED.test(plain(names[caseAt]))) return `Each row of this file seems to be something of its own that happened once. “${names[caseAt]}” is what many of them have in common, not something they are steps of. A log needs two steps or more of a case: a column that comes back on the rows of one order, patient or machine, or several date columns. If there is one, choose it below.`;
   const of = new Map<string, Set<string>>(), count = new Map<string, number>();
@@ -40,6 +44,17 @@ export function noWayText(names: readonly string[], rows: readonly (readonly str
   // Days alone say no more than that it was on one day.
   if (several.length < BASKETS || several.filter(([, own]) => own.size === 1).length < several.length * AT_ONCE || times.filter((time) => /\d:\d\d/.test(time) && !/(?:^|[ T])0?0:00(?::00(?:\.0+)?)?Z?$/.test(time)).length < rows.length * 0.9) return null;
   return `All rows of a “${names[caseAt]}” have one and the same time, so this file says what belongs together (“${step}”), not what happened one after another. A log needs steps at different times. A customer whose orders come back over time would do as the case; if a column names one, choose it below.`;
+}
+
+/** "NumberofLocations" is no number of anything. */
+const HOW_MANY = /^(?:number|no\.?|num|count|anzahl|nombre) ?_?of/i;
+/**
+ * Round LM-C312: a list without any date, as a city's restaurants with the year of their inspection: it could not be opened and nothing said why.
+ * Null where a column is called for a case or a step, whose rows may well stand in the order things happened.
+ */
+export function neverSaysWhenText(names: readonly string[], rows: readonly (readonly string[])[], roles: { caseColumn?: string; activityColumn?: string }, untimed: boolean): string | null {
+  if (!untimed || rows.length < ROWS || names.some((name) => /^Column \d+$/.test(name)) || names.some((name) => caseNamed(name) && !HOW_MANY.test(name) || surelyStep(name)) || subjectNamed(roles.caseColumn ?? "")) return null;
+  return "No column of this file has a date or a time, so it does not say in which order anything happened. A log needs the steps of a case, each with its time. If the rows stand in the order things happened, choose the case and the step below, and “none: the steps are in the order of the rows” as the timestamp.";
 }
 
 /** What is said of a table whose columns are figures alone; null for any other. `untimed`: it has no column of times. */
@@ -56,7 +71,9 @@ export function figuresOnlyText(names: readonly string[], rows: readonly (readon
     const amounts = numbers.filter(({ name, filled }) => filled.filter((value) => BROKEN.test(value)).length >= filled.length * 0.3 || amountNamed(name));
     return amounts.length >= 2 ? `This looks like a table of figures (${listed(amounts)}), not like a log of events: no column says when something happened, which rows belong together or what was done. If one does, choose it below.` : null;
   }
-  if (dates.length !== 1 || !numbers.some(({ filled }) => filled.some((value) => BROKEN.test(value)))) return null;
+  if (dates.length !== 1) return null;
   const readings = columns.filter((column) => column !== dates[0]);
+  // Round LM-C312: or how many of each there were on each day ("nyc_311", "dep", "fema" of a list of calls by day).
+  if (!numbers.some(({ filled }) => filled.some((value) => BROKEN.test(value))) && !(dates[0].distinct === rows.length && readings.length >= COUNTS)) return null;
   return readings.length > 0 && readings.every((column) => numbers.includes(column)) ? `Beside the time in “${dates[0].name}” this file has readings only (${listed(readings)}): no column says what happened, or to which patient, machine or order. A log needs that; if a column does say so, choose it below.` : null;
 }
