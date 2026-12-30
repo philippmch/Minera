@@ -308,6 +308,9 @@ function* valueChangesOf(own: Numbers, running: Uint8Array, parts: readonly LogP
         if (!best.part) continue;
         const others = yield* tally(item.part?.cases ?? null, told);
         if (Math.min(casesOf(others, item.one, item.before), casesOf(others, item.one, item.since)) < FEWEST || Math.sign(item.gap) * gapOf(others, item) < 0.5 * Math.abs(item.gap)) continue;
+        // Round RA: and what is left of it as clearly as a change of its own: one grid operator took 26 days since September, and as many of those who had
+        // phoned are its, "cases with Channel “Phone” spend 21 days, 14 before" stood below it. Without that operator's it is 42 cases that took 17 days.
+        if (item.part && Math.abs(gapOf(others, item)) < PART_ERRORS * Math.sqrt(varianceOf(others, item.one, item.before) + varianceOf(others, item.one, item.since))) continue;
       }
       left.push(item);
     }

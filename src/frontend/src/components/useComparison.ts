@@ -12,7 +12,10 @@ import { compareSlices, QUESTIONS, tooSoonToTell, withEvery, type Comparison, ty
 import { besideCell, CELL, useCell } from "../compared-cell";
 import { begunBesideSlices, type BegunBeside } from "../begun-beside";
 import { flatSpan, joinLogSlices, otherLogs, smallBeside, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
+import type { HandsNext } from "../hands-next";
 import { ownStepsSlices, type OwnSteps } from "../own-steps";
+import { resourceWaitSlices } from "../resource-waits";
+import { plainName } from "../system-work";
 import { phasesBesideSlices } from "../phase-beside";
 import { usePhases } from "../phases";
 import { endBoardSlices, withBoard } from "../how-they-end";
@@ -24,7 +27,8 @@ import { caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
 import { renamedMidwaySlices } from "../renamed-midway";
 import { sinceExportSlices, sinceHead, sinceRows, type SinceRow } from "../since-export";
-import { known, sharedSlices, SLICED_EVENTS, type Slices } from "../slices";
+import { sideCaseIds, type SideCases } from "../side-cases";
+import { known, sharedSlices, SLICED_EVENTS, wholly, type Slices } from "../slices";
 import type { MineraExport, Trace } from "../types";
 import type { WorkingSchedule } from "../working-hours";
 import { slowBesideSlices } from "../slow-where";
@@ -64,7 +68,7 @@ export interface ComparisonState {
   /** The cases shown as arrays, once read. */
   flat: FlatCases | null;
   /** The two groups compared, null while they are read (or when one is empty). */
-  result: { compared: Comparison; names: Pair<GroupName>; ids: () => string[]; both: number; given: number | null; byDuration: boolean; byEnd: boolean; /** Round QC: which cases are left out as they had begun before the log does (begun-before.ts). */ begunBefore?: string } | null;
+  result: { compared: Comparison; names: Pair<GroupName>; ids: () => string[]; /** Round RA: the ids of the cases a sentence is about. */ those: (cases: SideCases) => string[]; both: number; given: number | null; byDuration: boolean; byEnd: boolean; /** Round QC: which cases are left out as they had begun before the log does (begun-before.ts). */ begunBefore?: string } | null;
   /** Still working it out. */
   pending: boolean;
 }
@@ -98,18 +102,20 @@ function spanOf({ table, clock }: { table: FlatCases; clock: LogClock }): string
  * The comparison `choice` stands for: the filtered cases against the rest when nothing was picked and the log is
  * filtered. `lazy` (the report) works out nothing but how the cases end (round LM-C125) unless one of the two applies.
  */
-export function useComparison({ data, traces, ready, filtered, wholeId, choice: asked, lazy = false }: {
+export function useComparison({ data, traces, ready, filtered, wholeId, choice: given, lazy = false }: {
   data: MineraExport; traces: readonly Trace[]; ready: boolean; filtered: boolean; wholeId?: string; choice: CompareChoice; lazy?: boolean;
 }): ComparisonState {
-  // Round LM-C231: a cell of a table is of one log alone: asked for where there is none, nothing is.
-  const cellAsked = asked.by === CELL;
   const whole = filtered && ready ? wholeFlatCases(wholeId) : null;
   const rest = useMemo(() => whole ? filterSides(whole, traces) : null, [whole, traces]);
+  // Round RA: whoever kept the cases of a sentence sees them beside those left out, and after an Undo what they had before.
+  const asked = given.by === "filter" && rest === null && given.before ? given.before : given;
   const byFilter = rest !== null && (asked.by === "filter" || asked.by === null);
+  // Round LM-C231: a cell of a table is of one log alone: asked for where there is none, nothing is.
+  const cellAsked = asked.by === CELL;
   const found = otherLogs(wholeId), others = useMemo(() => found, [found.map((log) => `${log.id}\u0000${log.filtered}`).join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
   const byLog = asked.by === LOGS && others.length > 0;
   const needed = ready && (lazy ? !byFilter && asked.by !== "filter" && (asked.by !== LOGS || byLog) : true);
-  const { clock, end, schedule, measure, duration, small, activities, flat, breakdowns, amountPicks, name, targetSettings, setTargets, targets, running, later, results, rules, ruled, ruleResults, groupings: read } =
+  const { clock, end, schedule, measure, duration, small, activities, flat, breakdowns, amountPicks, name, targetSettings, setTargets, targets, running, later, results, rules, ruled, ruleResults, groupings: read, resources, systems, outsiders } =
     useGroupings({ data, traces, ready, filtered, wholeId, needed, listed: !(lazy && byLog), since: asked.since });
   const phases = usePhases(name);
   const groupings = useCell(name, flat, read), choice = useMemo(() => cellAsked && groupings && !groupings.some(({ id }) => id === CELL) ? { ...asked, by: null, a: null } : asked, [asked, cellAsked, groupings]);
@@ -196,7 +202,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     const amount = chosenAmount(table.amounts, amountPicks), asFar = held ? begun?.asFar : undefined, compare = function* () {
       const lacks = aside ? yield* missingInTable(table) : !breakdowns ? [] : yield* missingIn(traces, [breakdowns], () => missingValueSlices(traces, tellingColumns(breakdowns).filter((entry) => entry.level === "case" || entry.perCase)));
       const own = !aside && picked!.grouping.id === CELL ? besideCell(table, lacks) : { table: asFar?.table ?? table, missing: lacks, by: aside ? null : picked!.grouping.id };
-      const running = asFar?.running ?? asked.running, found = yield* compareSlices(own.table, sides.sides, measure, held && begun?.targets || asked.targets, amount, own.by, asked.rules, running, own.missing), beside = found && (yield* phasesBesideSlices(own.table, sides.sides, running, phases, measure)), told = found && { ...found, ...(byLog && begun?.kinds ? { byLog: begun.kinds } : {}), ...(byLog && begun?.within ? { within: begun.within } : {}), ...(beside ? { phases: beside } : {}), ...(yield* atOwnSteps()) }, whole = told && byLog ? withEvery(told, sides.sides, grouped!.sides, amount) : told;
+      const running = asFar?.running ?? asked.running, found = yield* compareSlices(own.table, sides.sides, measure, held && begun?.targets || asked.targets, amount, own.by, asked.rules, running, own.missing), beside = found && (yield* phasesBesideSlices(own.table, sides.sides, running, phases, measure)), told = found && { ...found, ...(byLog && begun?.kinds ? { byLog: begun.kinds } : {}), ...(byLog && begun?.within ? { within: begun.within } : {}), ...(beside ? { phases: beside } : {}), ...(yield* atOwnSteps()), ...(yield* afterTheirs()) }, whole = told && byLog ? withEvery(told, sides.sides, grouped!.sides, amount) : told;
       if (!whole) return null;
       if (held && begun?.soon) return tooSoonToTell(whole, begun.soon);
       // Round QD: whoever came by a machine at any step is a case of many steps: only what is there among cases alike in that is told.
@@ -216,13 +222,26 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
       const [told] = (yield* ownStepsSlices(table!, traces, measure, groups, { errors: errorsAmong(QUESTIONS * groups.length), asked: { group: 0, errors: errorsAmong(QUESTIONS) } }, b !== null)) ?? [];
       return told ? { ownSteps: told.found } : {};
     }
-    return { value: aside ? yield* compare() : yield* comparisonsOf(table, [picked!.grouping, picked!.a.id, picked!.b?.id, end, measure, asked.running, JSON.stringify(phases), ...amountKey(amount), asked.targets.length, ...asked.targets, ...asked.rules], compare) };
-  }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id, traces, breakdowns, phases, held, begun], soon);
+    // Round RA: and what comes after somebody's work more often than after the others', as Resources has it.
+    function* afterTheirs(): Slices<{ after?: readonly HandsNext[] }> {
+      if (aside || picked!.grouping.id !== "resource" || picked!.b || !asked!.running) return {};
+      const plain = systems.map(plainName), waits = yield* resourceWaitSlices({ table: table!, running: asked!.running }, measure, [...plain, ...outsiders.map(plainName)], plain), own = plainName(picked!.a.id);
+      const asWritten = (name: string) => resources.find((one) => plainName(one) === name) ?? name;
+      const after = waits?.next.filter(({ people }) => people.some(({ name }) => name === own)).map((next) => ({ ...next, people: next.people.map((one) => ({ ...one, name: asWritten(one.name) })), others: next.others.name === undefined ? next.others : { ...next.others, name: asWritten(next.others.name) } })) ?? [];
+      return after.length ? { after } : {};
+    }
+    return { value: aside ? yield* compare() : yield* comparisonsOf(table, [picked!.grouping, picked!.a.id, picked!.b?.id, systems.join("\n"), outsiders.join("\n"), end, measure, asked.running, JSON.stringify(phases), ...amountKey(amount), asked.targets.length, ...asked.targets, ...asked.rules], compare) };
+  }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id, traces, breakdowns, phases, held, begun, systems, outsiders], soon);
   const result = useMemo(() => compared?.value && table && sides ? {
     compared: compared.value, names: byFilter ? FILTER_NAMES : groupNames(picked!.a, picked!.b), both: sides.both,
     ids: () => table.ids.filter((_, index) => grouped!.sides[index] === 1),
+    those: (cases: SideCases) => {
+      const asFar = held ? begun?.asFar : undefined, asked = aside ? resultsBeside : { rules: ruleResults ?? [], running };
+      return sideCaseIds(cases, { table: asFar?.table ?? table, sides: sides.sides, running: asFar?.running ?? asked?.running ?? null, rules: asked?.rules ?? [],
+        missing: () => aside ? wholly(missingInTable(table)) : breakdowns ? wholly(missingValueSlices(traces, tellingColumns(breakdowns).filter((entry) => entry.level === "case" || entry.perCase))) : [] });
+    },
     given: byFilter ? null : picked!.a.given ?? null, byDuration: picked?.grouping.id === "duration", byEnd: picked?.grouping.id === "end" && picked.a.given !== undefined, ...(held && begun?.note ? { begunBefore: begun.note } : {}),
-  } : null, [compared, table, sides, grouped, byFilter, picked, held, begun]);
+  } : null, [compared, table, sides, grouped, byFilter, picked, held, begun, aside, resultsBeside, ruleResults, running, breakdowns, traces]);
   return {
     clock, schedule, duration, targetSettings, setTargets, groupings, rulesLeft: aside && rules.some((rule) => !inTables(rule)), canFilter: rest !== null, byFilter, picked, result, logs, flat,
     overview: overview?.value ?? null, stepChanges,

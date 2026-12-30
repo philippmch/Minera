@@ -4,7 +4,7 @@ import { handsTogether, handSteps } from "../who-did";
 import { useMemo, useState, type ReactNode } from "react";
 import { besideAtFirst, EVERY, everyGroup, LOGS, manyGroups, OTHERS, RULES, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { combinedStandIn } from "../combined-log";
-import { amountLines, HELD_BESIDE, comparisonSentences, comparisonTables, durationFigures, eachTime, eachTimeWhy, mostlyOpen, timesEach, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
+import { amountLines, HELD_BESIDE, comparisonLines, comparisonTables, durationFigures, eachTime, eachTimeWhy, mostlyOpen, timesEach, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
 import { numberRow } from "../numbers-by-value";
 import { smallShare } from "../broken-rules";
 import { ruleKey, ruleWords } from "../case-rules";
@@ -19,6 +19,7 @@ import { likeliestFirst, sameStepQuestions, type StepQuestion } from "../same-st
 import { shownLogName } from "../opened-log-file";
 import { pathWords, shareCell, shareText } from "../report";
 import { sinceTables } from "../since-export";
+import { sideCaseWords, type SideCases } from "../side-cases";
 import { slowBesideIntro } from "../slow-where";
 import type { MineraExport } from "../types";
 import { useWorkingHours } from "../working-hours";
@@ -42,7 +43,7 @@ const SAME_STEPS = 12;
 /** Rows of a table before "Show all". */
 const SHOWN = 8;
 
-const Sentence = ({ text }: { text: readonly ComparisonText[] }) => <li>{text.map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}</li>;
+const Sentence = ({ text, children }: { text: readonly ComparisonText[]; children?: ReactNode }) => <li>{text.map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}{children}</li>;
 
 function Options({ groups, leaveOut }: { groups: readonly CaseGroup[]; leaveOut?: string }) {
   return <>{groups.filter((group) => group.id !== leaveOut).map((group) => <option key={group.id} value={group.id}>{group.name.short}{group.cases !== undefined ? ` (${counted(group.cases)})` : ""}</option>)}</>;
@@ -69,8 +70,8 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
   onHold?: (name: string, later: "open" | "other") => { later: string; earlier: string; go: () => void } | undefined;
 }) {
   const load = useTraces(data), traces = loadedTraces(load), ready = load.status === "ready";
-  const choice = useCompareChoice(), [working, setWorking] = useWorkingHours();
-  const state = useComparison({ data, traces, ready, filtered: part, wholeId, choice });
+  const given = useCompareChoice(), [working, setWorking] = useWorkingHours();
+  const state = useComparison({ data, traces, ready, filtered: part, wholeId, choice: given }), choice = given.by === "filter" && given.before && !state.canFilter ? given.before : given;
   const { groupings, picked, result, overview, joined, together, logs, byFilter, canFilter, duration } = state, byLog = picked?.grouping.id === LOGS;
   const amount = useChosenAmount(state.flat?.amounts);
   // Round QV: of two exports of one process: the later one's cases held against the earlier one.
@@ -100,6 +101,10 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
   // Round QY: from a line on a kind of cases that takes longer in the open log to those cases.
   const byKind = result?.compared.byLog ?? (overview?.value.kinds ? { ...overview.value.kinds, follow: overview.value.inOrder } : undefined), kindsHere = byLog && byKind && state.flat && onFilterCases ? kindsToKeep(byKind, picked?.grouping.groups.find(({ id }) => id === "this")?.name.short, state.flat) : [];
   const keepKinds = kindsHere.length > 0 && onFilterCases && <div className="query-actions">{kindsHere.map(({ words, ids }) => <button key={words} type="button" className="btn-ghost compare-part" disabled={busy} title={`Filter this log to the ${words}, on every view`} onClick={() => onFilterCases(ids(), true, words)}>Keep the {words}</button>)}</div>;
+  // Round RA: the cases a sentence is about; of two logs only those of the open one can be kept.
+  const keepCases = onFilterCases && ((ids: string[], text: string) => { if (!byFilter && !byLog) { const { before: _, ...before } = now; setCompareChoice({ ...before, by: "filter", before }); } onFilterCases(ids, true, text); });
+  const inGroup = byFilter || byLog ? null : result?.names[0].words ?? null;
+  const keepThose = result && onFilterCases && (!byLog || picked?.a.id === "this") ? { words: (cases: SideCases) => sideCaseWords(cases, inGroup), go: (cases: SideCases) => keepCases!(result.those(cases), sideCaseWords(cases, inGroup)) } : undefined;
   const optionOf = (item: Grouping) => <option key={item.id} value={item.id}>{item.label}</option>;
   return (
     <>
@@ -135,7 +140,7 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
         </div>
         {(result || overview || onOpenOther) && <div className="query-actions">
           {result && !byFilter && !byLog && onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to ${result.names[0].words}, on every view`}
-            onClick={() => onFilterCases(result.ids(), true, result.names[0].words.replace(/^the (?=(?:slowest|fastest))/, ""))}>Keep only {result.names[0].words.startsWith("the ") ? result.names[0].short.toLowerCase() : `“${result.names[0].short}”`}</button>}
+            onClick={() => keepCases!(result.ids(), result.names[0].words.replace(/^the (?=(?:slowest|fastest))/, ""))}>Keep only {result.names[0].words.startsWith("the ") ? result.names[0].short.toLowerCase() : `“${result.names[0].short}”`}</button>}
           {(result || overview) && onShowReport && <button type="button" className="btn-ghost" title="The report holds this comparison as a section, to print or open in Word" onClick={() => { setCompareChoice(now); onShowReport(); }}>Show in the report</button>}
           {(result || overview) && <TableExport copy={false} label="the comparison" file={`${exportBaseName(data.dataset, false)} - comparison`}
             shows={result ? `${capital(result.names[0].words)} beside ${result.names[1].words}.` : `Every group side by side, told apart by “${overview!.label}”.`}
@@ -154,7 +159,7 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
       {state.since && <SincePanel since={state.since} busy={busy} onFilterCases={onFilterCases} />}
       {overview ? <GroupOverviewPanel overview={overview.value} label={overview.label} byStart={picked?.grouping.id === "start"} byEnd={picked?.grouping.id === "end"} changes={state.stepChanges}
           duration={duration} working={state.schedule !== null} actions={keepKinds} onPick={(id) => pickFrom({ a: id })} onPickOf={(by, id) => pickFrom({ by, a: id })} onPart={(day) => pickFrom({ by: "start", a: "since", b: "before", since: day })} />
-        : result ? <Findings keptBy={byFilter ? filterWords : undefined} compared={result.compared} rulesLeft={state.rulesLeft} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byEnd={result.byEnd} byStart={picked?.grouping.id === "start"} begunBefore={result.begunBefore} duration={duration} working={state.schedule !== null} actions={keepKinds} />
+        : result ? <Findings keptBy={byFilter ? filterWords : undefined} compared={result.compared} rulesLeft={state.rulesLeft} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byEnd={result.byEnd} byStart={picked?.grouping.id === "start"} begunBefore={result.begunBefore} duration={duration} working={state.schedule !== null} actions={keepKinds} busy={busy} onKeep={keepThose} />
         : state.pending ? <p className="empty-note" role="status">Comparing the cases…</p>
         : <p className="empty-note" role="status">{picked ? "One of the two groups has no case of its own. Pick another." : "There is nothing in this log to tell its cases apart by."}</p>}
     </>
@@ -213,11 +218,11 @@ function JoinedNote({ names, joined, running, renamed, same, onSame }: {
   );
 }
 
-function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration, byEnd, byStart, begunBefore, duration, working, actions }: {
-  compared: Comparison; keptBy?: readonly string[]; /** Some rules of the log are not told of these cases. */ rulesLeft: boolean; names: Pair<GroupName>; both: number; given: number | null; byDuration: boolean; byEnd: boolean; byStart: boolean; begunBefore?: string; duration: (seconds: number) => string; working: boolean; /** What can be done about the sentences. */ actions?: ReactNode;
+function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration, byEnd, byStart, begunBefore, duration, working, actions, busy, onKeep }: {
+  compared: Comparison; keptBy?: readonly string[]; /** Some rules of the log are not told of these cases. */ rulesLeft: boolean; names: Pair<GroupName>; both: number; given: number | null; byDuration: boolean; byEnd: boolean; byStart: boolean; begunBefore?: string; duration: (seconds: number) => string; working: boolean; /** What can be done about the sentences. */ actions?: ReactNode; busy: boolean; /** Round RA: filters the log to the cases a sentence is about; `words`: which these are. */ onKeep?: { words: (cases: SideCases) => string; go: (cases: SideCases) => void };
 }) {
   const [a, b] = compared.groups, steps = compared.names, { ends, far } = compared;
-  const sentences = useMemo(() => comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd, keptBy }), [compared, names, duration, given, byDuration, byEnd, keptBy]);
+  const sentences = useMemo(() => comparisonLines(compared, names, { duration, share: shareText, given, byDuration, byEnd, keptBy }), [compared, names, duration, given, byDuration, byEnd, keptBy]);
   const time = (seconds: number) => Number.isNaN(seconds) ? "–" : duration(seconds), typical = Math.max(compared.groups[0].median, compared.groups[1].median), spent = (seconds: number) => hardlyAny(seconds, typical) ? "0" : duration(seconds);
   const timed = a.timed > 0 && b.timed > 0 && (a.max > 0 || b.max > 0);
   const figures: [string, string, string][] = [
@@ -237,7 +242,8 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
     <>
       <section className="panel compare-short reveal" aria-label="In short">
         <div className="panel-head"><h2>In short</h2><span className="panel-meta">{count((compared.all ?? [a.cases])[0])} against {count(compared.all?.[1] ?? b.cases)} cases</span></div>
-        <ul className="compare-sentences">{sentences.map((text, index) => <Sentence key={index} text={text} />)}</ul>
+        <ul className="compare-sentences">{sentences.map(({ text, cases }, index) => <Sentence key={index} text={text}>
+          {onKeep && cases && <>{" "}<button type="button" className="link-button target-keep" disabled={busy} title={`Filter the log to the ${onKeep.words(cases)}, on every view`} onClick={() => onKeep.go(cases)}>{cases.count === 1 ? "Keep only that one" : `Keep only those ${count(cases.count)}`}</button></>}</Sentence>)}</ul>
         {actions}
         {both > 0 && <p className="filters-hint">{counted(both)} belong to both; they count as {names[0].words}.</p>}
         {begunBefore && <p className="filters-hint">{begunBefore}</p>}

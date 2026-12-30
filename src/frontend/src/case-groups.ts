@@ -93,7 +93,7 @@ export const besideAtFirst = (id: string): string => id.startsWith("broken:") ? 
 export type GroupingId = string;
 
 /** What is compared: a grouping and two of its groups (null: not picked yet, the first one; OTHERS for the rest). */
-export interface CompareChoice { by: GroupingId | null; a: string | null; b: string; since: string | null; /** Round LM-C67: steps of two logs that are one under two names. */ same?: readonly (readonly [string, string])[]; /** Round LM-C124: the groups side by side one of which was clicked to come here, and to go back to. */ back?: GroupingId; }
+export interface CompareChoice { by: GroupingId | null; a: string | null; b: string; since: string | null; /** Round LM-C67: steps of two logs that are one under two names. */ same?: readonly (readonly [string, string])[]; /** Round LM-C124: the groups side by side one of which was clicked to come here, and to go back to. */ back?: GroupingId; /** Round RA: what was compared before cases were kept from there, for where that filter is gone again. */ before?: CompareChoice; }
 
 export const NO_CHOICE: CompareChoice = { by: null, a: null, b: OTHERS, since: null };
 

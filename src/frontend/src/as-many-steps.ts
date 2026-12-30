@@ -88,7 +88,7 @@ export function stillThere(compared: Comparison, beside: Comparison | null): Com
     } };
   };
   const behind = compared.ends.behind !== undefined && ends.has(compared.ends.behind) ? compared.ends.behind : undefined;
-  const result: Comparison = { ...compared,
+  const result: Comparison = { ...compared, alikeSteps: true,
     durationsApart: compared.durationsApart && typicalHolds, meansApart: compared.meansApart && averageHolds,
     steps: compared.steps.map((step) => { const other = steps.get(step.step); return { ...step, notable: step.notable && other !== undefined && shareStill(step.cases, all, other.cases, left), notableAgain: step.notableAgain && other !== undefined && shareStill(step.again, all, other.again, left) }; }),
     times: compared.times.map((time) => { const other = times.get(`${time.from} ${time.to}`); return { ...time, notable: time.notable && other !== undefined && still(time.perCase[0] - time.perCase[1], other.perCase[0] - other.perCase[1], other.notable) }; }),

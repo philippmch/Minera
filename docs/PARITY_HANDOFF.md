@@ -17502,6 +17502,45 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RA, the hundred-seventy-seventh usability round: the cases a sentence of Compare is about can be kept from there, what comes after one person's work is told of them, and "In short" says its first two lines at once on everyday logs
+(big logs/speed/memory line, on QZ, with LM-C314 merged). Frontend only.
+
+QZ's first idea, and what a walk through all views showed on a log made for it: 1,400 solar installations in which one grid operator takes 12 days longer since September, every third inspection fails after one crew, and orders by phone are declined more often.
+
+| | before | now |
+|---|---|---|
+| Compare, "29% of them end with “Quote declined”, 13% of the other cases" | a filter by hand for the end, beside the one for the group | "Keep only those 101" at its end |
+| Compare of the crew whose work fails inspection | "They go through the same steps about as often as the other cases." | "After “Installed” by Crew C (33% of the cases), “Inspection failed” comes later…" with "Keep only those 75" |
+| What changed, solar | the slow grid operator, and below it "cases with Channel “Phone” spend 21 days, 14 before", who are only more of its cases | the grid operator |
+| First lines of "In short" after the log is picked: claims, permits, solar | 4.2, 3.0, 2.6 s (with all others) | 1.2, 0.9, 1.1 s |
+| While a model is worked out | "Discovering… Cancel discovery request" | "Working out the model… Cancel" |
+
+What changed:
+- side-cases.ts (new): `SideCases` says which of the first group's cases a sentence is about, by the arrays the comparison was counted from, so that the number on the button is the one the sentence has. compare.ts: `comparisonLines` gives the sentences with them; `comparisonSentences` (report, Word) is their texts. Only where the group has more of them than the others, and not where they are more than 97% of it.
+- CompareView.tsx: after a keep Compare shows the kept cases beside those left out, and after an Undo the comparison one came from (`CompareChoice.before`). The same for "Keep only “Phone”". Of two logs only the open one's cases can be kept.
+- useComparison.ts `afterTheirs`: with "Who worked on them", what Resources says of the work after a person's step (hands-next.ts) is told of the person compared.
+- as-many-steps.ts: where the steps differ only as the cases have more of them, it says "Among cases of as many steps they go through the same ones about as often as …", not that they do so at all.
+- value-changes.ts: a second kind of cases must have changed as clearly as a finding of its own (4.5 standard errors) once those of the first are taken out.
+- InShort.tsx `FIRST_AT_ONCE` (5,000 events): the usual path and where the time goes stand there at once; the lines in between come together with the rest up to 50,000 events. Shown one by one there, two of them stood for a second and then went into a fuller one.
+
+Checked: in Chrome the buttons were pressed on solar, claims, permits, desk tickets and two pairs of exports (16 presses): the log then had exactly the number promised each time. Of one log Compare showed the kept cases beside those left out, and an Undo brought the earlier comparison back. An 80 MB log compared by person answers within 0.9 s without a page stop above 0.15 s. All 18 views of the solar log, and of the claims at phone width: no page error, no stop. The whole frontend test run passes with LM-C314 (16,750, this round's own eleven among them). No C++ changed.
+
+Measured and left: all of "In short" takes as long as before (claims 4 s). It has no single slow part; `cameBefore` in combined-causes.ts is the largest (0.16 of 3 s) and is asked again for the same step and column.
+
+Lessons:
+- Ask the finished code, not the condition: the first version of the "What changed" guard (3 standard errors) passed every test and left the sentence where it was. A test counts only once it fails without the change.
+- Lines that come early have to stay. What is replaced a second later is better held back.
+
+Ideas for RB, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- "Keep only those" beside the sentences of Resources (whose work is followed by a failed inspection, who is waited for) and of "What changed" (the cases since then): `followsWork` in side-cases.ts already finds the first kind.
+- All of "In short" on 20,000 events sooner than 3.6 s, by remembering `cameBefore` or by helper threads.
+- "Enquiry received" by the website counts as a person where a column mixes staff and "web": "Mina does “Enquiry received” in 36% of them" is only that phone orders are not typed in by the customer.
+- `CompareChoice.before` is not kept in a saved analysis; an Undo there leads to the first comparison.
+- A stronger test for kinds of cases with few cases or long tails.
+- The settings of the DFG, graph and constraint pages still speak of "native defaults" and "independent discovery".
+- The rest of the list under round QW.
+
 Round QZ, the hundred-seventy-sixth usability round: logs whose case numbers look like years open in half the time, the late cases a sentence on Timing is about can be kept, and Compare's tables head their columns with the files' names as written
 (big logs/speed/memory line, on QY). Frontend only.
 

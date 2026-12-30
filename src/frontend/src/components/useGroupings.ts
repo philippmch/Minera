@@ -74,5 +74,5 @@ export function useGroupings({ data, traces, ready, filtered, wholeId, needed, l
   const hands = useSliced(function* () { const work = flat && running && later && (systems.length || outsiders.length || marks[""]) ? yield* systemWorkSlices({ table: flat, running, later }, systems, marks[""] === true, clock, measure, outsiders) : null; return flat && running && later ? { grouping: groupsByHands(work, activities) } : null; }, [flat, running, later, systems, outsiders, marks, clock, measure, activities], small);
   const groupings = useSliced(() => flat && breakdowns && results && ruleResults && hands && running ? groupingSlices(traces, flat, breakdowns, { measure, clock, duration, since, targets: results, rules: ruleResults, hands: hands.grouping, running }) : known(null),
     [traces, flat, breakdowns, results, ruleResults, hands, running, measure, clock, duration, since], small);
-  return { clock, end, schedule, measure, duration, small, activities, flat, breakdowns, amountPicks, name, targetSettings, setTargets, targets, all, running, later, results, rules, ruled, ruleResults, groupings };
+  return { clock, end, schedule, measure, duration, small, activities, flat, breakdowns, amountPicks, name, targetSettings, setTargets, targets, all, running, later, results, rules, ruled, ruleResults, groupings, resources, systems, outsiders };
 }

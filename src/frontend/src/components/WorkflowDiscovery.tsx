@@ -62,7 +62,7 @@ export function WorkflowDiscovery({ family, variant, data, available, mining, on
  // Results first; the discovery settings (variant, fields, thresholds) fold below them, open only when no
  // log source can be mined.
  return <>
-  {pending&&<p role="status">Discovering… <button className="btn-ghost" onClick={()=>{request.current?.abort();request.current=null;setPending(false);}}>Cancel discovery request</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}{error?.includes(TOO_MANY_STEPS_HELP)&&<CommonStepsOffer data={data}/>}
+  {pending&&<p role="status">Working out the model… <button className="btn-ghost" onClick={()=>{request.current?.abort();request.current=null;setPending(false);}}>Cancel</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}{error?.includes(TOO_MANY_STEPS_HELP)&&<CommonStepsOffer data={data}/>}
   {run&&!pending&&run.value.variant!==form.variant&&<StaleRunNotice family={family} shown={run.value.variant} selected={form.variant} canDiscover={!!schema&&!mining} onDiscover={()=>void start()}/>}
   {run&&<WorkflowInspection key={sequence.current} run={common?.run??run} label={common?`${runLabel} · ${common.label.toLowerCase()}`:runLabel} paths={offered} least={common?.least??1} whole={common?.whole} steps={common?.steps} onPaths={paths=>void choosePaths(paths)} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout}/>}
   {!run&&!pending&&(savedView!==undefined?savedView&&<SavedNotice family={family} selected={form.variant} canDiscover={available} failed={error!==null}>{savedView}</SavedNotice>:<SavedWorkflow family={family} data={data}/>)}

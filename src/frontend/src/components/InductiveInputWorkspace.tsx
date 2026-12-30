@@ -75,7 +75,7 @@ export function InductiveInputWorkspace({file: original = null, source = null}: 
         </details>
         <button className="btn-open" disabled={!input} onClick={() => void execute()}>Discover independent Inductive workflow</button>
       </fieldset>
-      {pending && <p role="status">Discovering independent Inductive workflow… <button className="btn-ghost" onClick={cancel}>Cancel Inductive discovery request</button></p>}
+      {pending && <p role="status">Working out the model… <button className="btn-ghost" onClick={cancel}>Cancel</button></p>}
       {error && <p className="error-banner" role="alert">{error}</p>}
     </section>
     {failed && <InductiveInputInspection key={failed.raw + ":failed"} run={failed} failed />}
