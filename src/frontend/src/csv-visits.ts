@@ -6,6 +6,7 @@
 // new case starts after a pause, of one user (machine, visitor) or of the table as a whole, or with each day. How long
 // a pause is long is read off the pauses themselves: a length hardly any of them has, with shorter ones within a case
 // and longer ones between two.
+import { tripRoles } from "./trips";
 import { mailColumns } from "./csv-mailings";
 import { csvHeaderLine, csvHeaderNames, csvRecords } from "./app-logic";
 import { joinedCaseId } from "./csv-cells";
@@ -98,6 +99,22 @@ export function comingsColumn(names: readonly string[], rows: readonly string[][
   if (caseColumn && comesBack(caseColumn)) return caseColumn;
   const people = [roles.resourceColumn, ...names.filter((name) => comesBack(name))].filter((name): name is string => name !== undefined && name !== activityColumn && filled(name));
   return people[0] ?? null;
+}
+
+const VISIT_ID = /(^|[^a-z])(?:session|visit|sitzung|besuch|sesion|sessione)(?:[ ._-]?(?:id|no|nr|number|nummer|key|guid|uuid))?$/;
+/**
+ * Round LM-C309: a column that names each visit already ("session_id" of a shop's clicks beside "user_id"). The clicks were parted at the
+ * pauses of each user, and it was said that no column names a case.
+ */
+function visitColumn(names: readonly string[], rows: readonly string[][], of: string | null, step: string | undefined): string | undefined {
+  const who = of === null ? -1 : names.indexOf(of);
+  return names.find((name, at) => {
+    if (at === who || name === step || !VISIT_ID.test(plain(name.trim()))) return false;
+    const whose = new Map<string, string>();
+    for (const row of rows) { const id = cellOf(row, at), user = who < 0 ? "" : cellOf(row, who); if (!id) continue; if ((whose.get(id) ?? user) !== user) return false; whose.set(id, user); }
+    const filled = rows.filter((row) => cellOf(row, at)).length;
+    return filled >= rows.length * 0.95 && whose.size * 1.5 <= filled && whose.size > 1;
+  });
 }
 
 /** A computer's own log, as the Windows Event Viewer and PowerShell export it: what happened is a program's event by its number. */
@@ -314,7 +331,8 @@ export async function guessedVisits(file: File, delimiter: string, names: readon
   const of = columns ? comingsColumn(names, rows, roles) : undefined;
   if (of === undefined || !columns) return null;
   const computer = eventNumberColumns(names), comings = await readComings(file, delimiter, { ...columns, of }, computer?.source ?? roles.activityColumn);
-  const own = roles.caseColumn === of, found = own && punches(rows, roles.activityColumn ? names.indexOf(roles.activityColumn) : -1) ? shiftPause(comings) : own && of !== null && hasAWay(of) ? null : likelyPause(comings);
+  // Round LM-C309: a company car's trips are a way from place to place each day.
+  const own = roles.caseColumn === of, found = own && tripRoles(names, rows)?.caseColumn === of ? EACH_DAY : own && punches(rows, roles.activityColumn ? names.indexOf(roles.activityColumn) : -1) ? shiftPause(comings) : own && of !== null && hasAWay(of) ? null : likelyPause(comings);
   // Nothing better than the column guessed; an event's number is worse than the days, though.
   const code = !!computer || roles.caseColumn === undefined || !own && !!roles.activityColumn && namesStep(rows, names.indexOf(roles.caseColumn), names.indexOf(roles.activityColumn));
   // Round LM-C163: users who each go through every step once ("signup", "email_verified", "subscribed") are the cases: by days "subscribed" stood alone.
@@ -323,6 +341,8 @@ export async function guessedVisits(file: File, delimiter: string, names: readon
   // Round LM-C111: users who each came once are the cases all the same, not the address they came from (Auth0's logs).
   if (pause === undefined && !own && of !== null && roles.caseColumn !== undefined && ADDRESS_NAME.test(plain(roles.caseColumn))) return { of, pause, comings, roles: { ...roles, caseColumn: of, resourceColumn: roles.resourceColumn === of ? undefined : roles.resourceColumn } };
   if (pause === undefined) return own ? { of, pause, comings, roles } : null;
+  const visit = visitColumn(names, rows, of, roles.activityColumn);
+  if (visit !== undefined) return { of, pause: undefined, comings, roles: { ...roles, caseColumn: visit, resourceColumn: roles.resourceColumn === visit || roles.resourceColumn === of ? undefined : roles.resourceColumn } };
   const ids = wholly(visitNames(comings, pause)), named = "case_id", withCases = again([...names, named], rows.map((row, at) => [...names.map((_, index) => row[index] ?? ""), ids[at] ?? ""]));
   const read: VisitGuess["roles"] = { ...withCases, caseColumn: of ?? WHOLE_TABLE, timestampColumn: roles.timestampColumn };
   if (read.activityColumn === of || !read.activityColumn) read.activityColumn = roles.activityColumn;

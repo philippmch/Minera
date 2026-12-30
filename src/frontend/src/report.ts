@@ -23,6 +23,7 @@ import { lateSentences, lateWithText, type LateWhy } from "./target-late";
 import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { OWNER_KEY } from "./owner-key";
 import { endsInShort, onlyTheseEndSo, slightInShort, strongInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
+import { shopGoal, shopGoalSentence } from "./shop-goal";
 import { shareOfCases, shareText } from "./share-words";
 import { amountLines, comparisonSentences, durationFigures, eachTime, eachTimeWhy, timesEach, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import { FILTER_NAMES } from "./case-groups";
@@ -451,6 +452,8 @@ const OVERDUE_PART = "Overdue as the log ends", WEEK_PART = "When in the day, th
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[]; /** Round LM-C253: the cases it is about. */ cases?: FoundCases; /** Round QN: the main steps of a log whose cases hardly share a path. */ steps?: Pick<MainStepsPaths, "steps" | "without"> }
 
+/** Round LM-C309: the part of the cases that must have waited between two steps for that to be where cases wait, up to three of them. */
+const HARDLY_ANY_WAIT = 0.005;
 /** Round LM-C136: of all the cases' time, what must go by for somebody's being slower for it to be told among the first things. */
 const HOLDS_UP = 0.02;
 /** Round LM-C146: and of all the time worked, what somebody's work must take beyond the others'. */
@@ -659,6 +662,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
     // Round LM-C249: "86% of the cases end with “Test run” and 14% with “Repair done”, before “Order closed”" is that some leave the test run out, which is told with what comes of it.
     leftOut = board && f.skippedSteps?.some(({ step, from, extra }) => !extra && board.ends.every((end) => end.step === step || end.step === from)),
     shownBoard = leftOut ? null : board && endPairs.length ? { ...board, together: board.together.filter((item) => !endPairs.some((pair) => samePair(pair, item))) } : board;
+  // Round LM-C309: how many of a shop's visits buy, before where the others close the page.
+  const goal = along ? null : shopGoal(data);
+  if (goal && !endsThere(data, goal.step)) tell({ view: "log", kind: "end" }, shopGoalSentence(goal, activityNames));
   if (shownBoard) {
     const slight = slightInShort(shownBoard), strong = strongInShort(shownBoard), lines = endsInShort(shownBoard, activityNames, along && activityNames.indexOf(along[along.length - 1].name));
     lines.forEach((line, at) => { if (at || !along) tell({ view: "compare", kind: slight[at] ? "slight" : "end", ...(strong[at] && { strong: true }) }, line); });
@@ -742,6 +748,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C282: nor is a month until the evening of the performance a wait for anybody.
   const itsDays = f.itsDays ?? [], forItsDay = !stand && !inSteps && itsDays.some(({ step, share }) => wait ? activityNames[step] === wait.to : share >= 0.5);
   for (const item of itsDays.slice(0, 1)) tell({ view: "timing", kind: forItsDay || stand ? "wait" : "minor", part: ITS_DAY_PART }, itsDaySentence(item, activityNames, duration));
+  // Round LM-C309: "Cases spend most time between “Grove St PATH” and “North St”: typically 3.8 days, 10%" was of one bike trip in 4,268.
+  const ofHardlyAny = wait !== undefined && wait.count < Math.min(3, total * HARDLY_ANY_WAIT);
   // Round LM-C275: that all the time of a machine's stops goes from “Stopped” to “Running again” is what a stop is.
   if (f.oneWay && !stand) tell({ view: "log", kind: "wait" }, timeGoesSentence(f.oneWay, activityNames, duration));
   for (const item of f.oneWay?.with ?? []) { tell({ view: "log", kind: "plain" }, goesWithSentence(item)); of(casesAt(item.ids, goesWithCases(item), total)); }
@@ -750,7 +758,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C275: that a donor's gifts come a month apart left no room for whose cancel twice as often.
   // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
   // Round LM-C157: nor what is said again with its reason: that “Paid with payroll” comes on the 25th only.
-  if (wait && !stand && !inSteps && !forDays && !forItsDay && !f.oneWay && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: wait.from === wait.to ? "here" : "wait", part: "Where cases wait longest" }, [
+  if (wait && !stand && !inSteps && !forDays && !forItsDay && !f.oneWay && !ofHardlyAny && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: wait.from === wait.to ? "here" : "wait", part: "Where cases wait longest" }, [
     ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.${f.slowCases ? mostSlowWords(f.slowCases, activityNames, duration, wait.to) : ""}`,
   ]);
   // Round LM-C93: a step that mostly rests is no work.
@@ -1199,6 +1207,19 @@ const FIRST_SECTIONS: ReadonlySet<ReportSectionId> = new Set(["summary", "map", 
 export const firstSections = (f: ReportFindings): ReportSection[] =>
   reportSections(f).filter(({ id }) => FIRST_SECTIONS.has(id) || f.complete?.includes(id)).map((section) => section.id === "summary" ? { ...section, blocks: section.blocks.filter(({ kind }) => kind === "figures") } : section);
 
+/** Lines of "In short" up to which they are one list, and those left for a list of their own. */
+const SHORT_ENOUGH = 16, WORTH_A_LIST = 4;
+/**
+ * Round LM-C309: "In short" of 6,449 travel declarations was a list of 43 lines, and which path most cases take was the 31st. What the
+ * Event log opens with comes first there now, with the log's figures; the rest of what was found stands below it under a heading.
+ */
+export function summaryBlocks(items: readonly SummaryItem[], opened: readonly SummaryItem[]): ReportBlock[] {
+  const whole: ReportBlock[] = [{ kind: "list", items: items.map(({ text }) => text) }];
+  if (items.length <= SHORT_ENOUGH) return whole;
+  const written = ({ text }: SummaryItem) => JSON.stringify(text), shown = new Set(opened.map(written)), first = items.filter((item) => item.at === null || shown.has(written(item))), rest = items.filter((item) => !first.includes(item));
+  return rest.length < WORTH_A_LIST ? whole : [{ kind: "list", items: first.map(({ text }) => text) }, { kind: "subheading", text: "Also found" }, { kind: "list", items: rest.map(({ text }) => text) }];
+}
+
 /** The sections a log has something to say in, in the order of REPORT_SECTIONS. */
 /** Round QQ: what made the slowest cases slow. */
 function slowBlocks({ slowCases: slow, data, duration }: ReportFindings): ReportBlock[] {
@@ -1227,7 +1248,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
       ...(f.summary && f.summary.max > 0 ? [f.reached ? { value: duration(f.reached.summary.median), label: `typically to “${f.reached.name}”` } : { value: duration(f.summary.median), label: soFar(f) ? "typical duration so far" : "typical case duration" }] : []),
       ...(f.amount ? [{ value: amountText(f.amount.figures.total), label: `${f.amount.label}, total` }] : []),
     ] },
-    { kind: "list", items: summaryItems(f).map(({ text }) => text) },
+    ...summaryBlocks(summaryItems(f), inShort(f).shown),
   ]);
 
   if (f.map) add("map", [

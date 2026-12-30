@@ -19,7 +19,7 @@
 import { askedAfterOf } from "./asked-after";
 import { lateEntrySlices } from "./late-entries";
 import { otherEndSlices, withTurnedDown } from "./other-ends";
-import { endSteps, shownEndMarks } from "./end-marks";
+import { overSteps, shownEndMarks } from "./end-marks";
 import { withoutLasting } from "./lasting";
 import { useSyncExternalStore } from "react";
 import { NO_VALUE, type CaseColumns } from "./case-columns";
@@ -543,18 +543,20 @@ function* lastStepsOf(table: FlatCases, end: number | null) {
   const withStep = new Int32Array(count), ending = new Int32Array(count), seen = new Int32Array(count).fill(-1);
   const waits: number[][] = Array.from({ length: count }, () => []);
   const lastStep = new Int32Array(size).fill(-1), lastTime = new Float64Array(size).fill(NaN);
-  let logEnd = end ?? -Infinity;
+  let logEnd = end ?? -Infinity, each = NaN;
   yield* inChunks(size, (from, to) => {
     for (let index = from; index < to; index++) {
-      let before = -1, last = -1;
+      let before = -1, last = -1, done = 0;
       for (let at = offsets[index]; at < offsets[index + 1]; at++) {
         const step = steps[at];
         if (seen[step] !== index) { seen[step] = index; withStep[step]++; }
         if (Number.isNaN(ends[at])) continue;
+        done++;
         if (before >= 0 && ends[at] >= ends[before]) waits[steps[before]].push(ends[at] - ends[before]);
         if (last < 0 || ends[at] >= ends[last]) last = at;
         before = at;
       }
+      each = Number.isNaN(each) || each === done ? done : -1;
       if (last < 0) continue;
       lastStep[index] = steps[last]; lastTime[index] = ends[last]; ending[steps[last]]++;
       if (ends[last] > logEnd) logEnd = ends[last];
@@ -563,7 +565,7 @@ function* lastStepsOf(table: FlatCases, end: number | null) {
   // Round LM-C107: a case with a late entry after its end is over.
   yield* lateEntrySlices({ cases: size, names, length: (index) => offsets[index + 1] - offsets[index], step: (index, at) => steps[offsets[index] + at] }, lastStep, ending, withStep);
   // Round LM-C278: a policy whose last premium was collected a month ago is not over.
-  const usual = withoutLasting(names, endSteps(names, ending, withStep), ending, waits, (tell) => lastStep.forEach((step, index) => { if (step >= 0) tell(step, lastTime[index]); }), [flatSpan(table)?.[0] ?? NaN, logEnd]);
+  const usual = withoutLasting(names, overSteps(names, ending, withStep, each >= 0 && size > 1), ending, waits, (tell) => lastStep.forEach((step, index) => { if (step >= 0) tell(step, lastTime[index]); }), [flatSpan(table)?.[0] ?? NaN, logEnd]);
   return { lastStep, lastTime, ending, withStep, usual, waits, logEnd };
 }
 

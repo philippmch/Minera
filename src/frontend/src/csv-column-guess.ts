@@ -4,6 +4,7 @@ import { sageColumns } from "./csv-sage";
 import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-logic";
 import {isDomainColumn} from "./mail-domains";
 import {conversationRoles} from "./reply-threads";
+import {tripRoles} from "./trips";
 import {DID_COLUMN, purchaseColumns, SALE_COLUMN, salesColumns} from "./sales-lines";
 import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn, writtenTimeText} from "./csv-date-time";
 import {zonedTimeText} from "./zoned-times";
@@ -493,6 +494,9 @@ export function withoutOther(roles: CsvRoleColumns, names: readonly string[], ro
   // Round LM-C308: messages that answer each other, by their conversations (reply-threads.ts).
   const talked = conversationRoles(names, rows);
   if (talked) return talked;
+  // Round LM-C309: trips, by the places they lead to (trips.ts).
+  const trips = tripRoles(names, rows);
+  if (trips) return trips;
   // Round OW: a shop's sales, by whose they are (sales-lines.ts).
   const sales = names.at(-1) === SALE_COLUMN ? salesColumns(names.slice(0, -1), rows.map(row => row.slice(0, -1))) : null;
   if (sales) return {caseColumn: sales.customer, activityColumn: SALE_COLUMN, timestampColumn: sales.date};

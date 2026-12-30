@@ -296,11 +296,22 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
       along.forEach((index, place) => { let comes = 0; for (let at = arrive[place]; at < offsets[index + 1]; at++) if (steps[at] === usual) { comes = 1; break; } if (did[place]) { own++; onOwn += comes; } else { rest++; others += comes; } });
       return follows[usual] > 0 && others / rest >= AS_THEM * onOwn / own;
     };
+    /** Round LM-C309: whether the step mostly comes after `then`: "100% of the cases with “cart” before “product_view” go on to “add_to_cart”" was of the few who see their cart before anything is in it. */
+    const comesAfter = (step: number) => {
+      let later = 0, both = 0;
+      for (let index = 0; index < size; index++) {
+        let first = -1;
+        for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step || steps[at] === then) { if (first < 0) first = steps[at]; else if (steps[at] !== first) { both++; if (first === then) later++; break; } }
+      }
+      return 2 * later > both;
+    };
     const all = went.reduce((sum, own) => sum + own, 0), out: Found[] = [];
     for (let key = 0; key < 2 * width; key++) {
       const step = key % width, after = key >= width, own = had[key], rest = along.length - own, others = all - held[key];
       if (step === to || step === then || only !== undefined && !(after && step === only) || own < FEWEST || rest < FEWEST || own > SOME * along.length || all < HOLDERS) continue;
       looked++;
+      yield;
+      if (comesAfter(step)) continue;
       // Round LM-C264: all orders that customers cancel were on back-order. That a case is given up only after a step is laid out in no process.
       const givenUp = GIVEN_UP.test(names[then]) && held[key] >= SOMETIMES * own;
       if (!givenUp && others < Math.max(2, LAID_OUT * rest) || others > COMES_ANYWAY * rest || !wide(held[key] / own, others / rest) || held[key] >= MOST_GO * own && (after || others <= HARDLY * rest)) continue;

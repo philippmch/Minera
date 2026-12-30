@@ -56,3 +56,17 @@ export function endSteps(names: readonly string[], ending: ArrayLike<number>, wi
   const marked = new Set(shownEndMarks());
   return Uint8Array.from(names, (name, step) => Number(ending[step] > 0 && (2 * ending[step] >= withStep[step] || marked.has(name))));
 }
+
+/** Ends from which on, where they are half of the steps and none holds this part of the cases, they are only where cases happen to be last. */
+const MANY_ENDS = 10, MAIN_END = 0.2;
+/**
+ * Round LM-C309: the steps cases are over with, for telling who stopped before them. Of bike trips, each from one station to another, "1,520 cases (36%) stop early"
+ * was said, and of a company car's days "49% end with “Baldwin at Montgomery” or 28 other steps; the others leave off earlier": where all cases have as many
+ * steps (`asLong`), or go from place to place with no end more usual than others, whichever step comes last is the end.
+ */
+export function overSteps(names: readonly string[], ending: ArrayLike<number>, withStep: ArrayLike<number>, asLong: boolean): Uint8Array {
+  const usual = endSteps(names, ending, withStep);
+  let ends = 0, cases = 0, most = 0;
+  for (let step = 0; step < names.length; step++) { ends += usual[step]; cases += ending[step]; if (ending[step] > most) most = ending[step]; }
+  return asLong || ends >= MANY_ENDS && 2 * ends >= names.length && most < MAIN_END * cases && !names.some((name) => shownEndMarks().includes(name)) ? Uint8Array.from(names, (_, step) => Number(ending[step] > 0)) : usual;
+}

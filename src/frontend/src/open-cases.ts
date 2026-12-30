@@ -43,7 +43,7 @@ import { otherEndSlices, withTurnedDown } from "./other-ends";
 import { numbersOf } from "./number-list";
 import type { DurationStats, Trace } from "./types";
 import { calendarSeconds } from "./calendar-seconds";
-import { endSteps, shownEndMarks } from "./end-marks";
+import { overSteps, shownEndMarks } from "./end-marks";
 import { begunLastSlices, byOpenRows, OPEN_ROWS, unendedSlices } from "./open-steps";
 import { shownStillOpen } from "./still-open";
 import { inChunks, onceThere, sharedSlices, wholly, type Slices } from "./slices";
@@ -313,12 +313,16 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   const seen = new Int32Array(steps).fill(-1);
   const after: number[][] = Array.from({ length: steps }, () => []), before: number[][] = Array.from({ length: steps }, () => []);
   const lasts: Array<[number, number]> = new Array(traces.length), firsts: Array<[number, number]> = new Array(traces.length);
-  let logEnd = -Infinity, logStart = Infinity;
+  // Round LM-C309: the steps with a time in each case so far, -1 once two cases have not as many (overSteps).
+  let logEnd = -Infinity, logStart = Infinity, each = NaN;
   // Round LM-C65: a date far from all the others ("9999-12-31") is read as no date: the log does not end there.
   const far = yield* farDateSlices(traces), farCases = new Set(far?.cases);
   yield* inChunks(traces.length, (from, to) => { for (let c = from; c < to; c++) {
     const trace = traces[c], own = stepsIn(trace);
     const at = farCases.has(trace.case_id) ? eventTimes(trace).map((time) => isNear(far!.within, time) ? time : NaN) : eventTimes(trace);
+    let done = 0;
+    for (let i = 0; i < own.length; i++) if (!Number.isNaN(at[i])) done++;
+    each = Number.isNaN(each) || each === done ? done : -1;
     for (let i = 0; i < own.length; i++) {
       const step = own[i];
       if (step < 0 || step >= steps) continue;
@@ -362,7 +366,7 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   const askedOf = yield* lateEntrySlices({ cases: traces.length, names: activities, length: (c) => eventsIn(traces[c]), step: stepAt }, lastSteps, ending, withStep);
   for (let c = 0; c < lasts.length; c++) if (lastSteps[c] !== lasts[c][0]) lasts[c] = [lastSteps[c], lasts[c][1]];
   // Round LM-C278: nor is one an end that the cases go on from until the log stops (lasting.ts).
-  const ordinary = endSteps(activities, ending, withStep), lastOnes = withoutLasting(activities, ordinary, ending, after, (tell) => { for (const [step, time] of lasts) if (step >= 0 && step < steps) tell(step, time); }, [start, end]);
+  const ordinary = overSteps(activities, ending, withStep, each >= 0 && traces.length > 1), lastOnes = withoutLasting(activities, ordinary, ending, after, (tell) => { for (const [step, time] of lasts) if (step >= 0 && step < steps) tell(step, time); }, [start, end]);
   // The cases stopping early (at the end side only), gathered beside those cut short.
   const early: number[] = [], earlyCount = new Uint32Array(steps);
   let over: Uint8Array | null = null;

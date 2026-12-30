@@ -116,7 +116,9 @@ export function joinedBandLabel(low: string, high: string, below?: number, last 
   // Round LM-C181: also where the highest number is a range of its own: "200 – 240" and "320" are those "of 200 or more".
   const years = [low, high].some((label) => label.startsWith(BEFORE) || label.endsWith(LATER)) || /^\d{4} – \d{4}$/.test(low);
   if (years && (high.endsWith(LATER) || last && !OPEN.test(low))) return `${from}${LATER}`;
-  if (high.endsWith(MORE) || high.startsWith(OVER) || last && !OPEN.test(low)) return `${from}${MORE}`;
+  // Round LM-C309: "91% of the cases with Amount of 0.01 or more" are those with one over 0.
+  const past = pastRound(Number(from.replace(/,/g, "")));
+  if (high.endsWith(MORE) || high.startsWith(OVER) || last && !OPEN.test(low)) return past === null ? `${from}${MORE}` : `${OVER}${numberText(past)}`;
   return OPEN.test(low) ? below === undefined ? `up to ${top}` : belowWords(below, years) : `${from} – ${top}`;
 }
 

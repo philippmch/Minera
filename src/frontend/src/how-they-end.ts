@@ -211,9 +211,11 @@ export function* endBoardSlices(log: FlatCases, running: Uint8Array, grouping: G
     }
   }
   // Round LM-C124: and by the steps on the way.
+  // Round LM-C309: of two steps none is on the way: "26% of the cases going through “Lafayette Park” end with “Newport PATH”, 57% of those that go on without it" is where bike trips go.
   // Those that go on without a step come to an end that is closed to the others: they are cases of another kind, not the same without the step.
   const closedBehind = (rest: readonly number[], ways: readonly number[]) => { const [others, cases] = [rest, ways].map((counts) => counts.reduce((sum, own) => sum + own, 0)); return rest.some((count, end) => count / others >= 0.05 && ways[end] / cases <= NEVER); };
-  const { decided, steps: onTheWay } = yield* settledSlices(table, of, width, groups.flatMap(({ given }) => given === undefined ? [] : [given]), groupings.some(({ id }) => id === "step"));
+  const onTheWayThere = table.offsets.some((offset, index) => index > 0 && offset - table.offsets[index - 1] > 2);
+  const { decided, steps: onTheWay } = yield* settledSlices(table, of, width, groups.flatMap(({ given }) => given === undefined ? [] : [given]), onTheWayThere && groupings.some(({ id }) => id === "step"));
   const steps = onTheWay ?? [], stepErrors = errorsAmong(Math.max(1, steps.length * width));
   for (const { step, again, cases: [asLong, ways], open: [without, withIt], side, waited, matched, everyone } of steps) {
     yield;
