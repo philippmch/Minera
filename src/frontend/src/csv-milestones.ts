@@ -37,6 +37,7 @@ import { datesAndWords, namesNoDay, saysMore, wordsColumn } from "./date-words";
 import { rowHash, RowHashes } from "./row-hash";
 import { ownPart, tableJob, type Told } from "./table-jobs";
 import { eachPieceBy, fileJoinedBy, fileRewrittenBy, helped } from "./table-work";
+import { isGivenUp } from "./verdict-words";
 
 /** The picker's Activity and Timestamp choices for "each date column is a step" (never a column's name). */
 export const MILESTONE_ACTIVITY = "\u0000steps from date columns";
@@ -65,6 +66,8 @@ export interface MilestoneDate {
   /** Round OX: the date is that of this status column, whose value is the step's name ("Current Status" beside "Current Status Date"), and the values another date of the row says already. */
   status?: string;
   told?: string[];
+  /** Round LM-C320: and the names of the steps, as statuses that none of the rows looked at has. */
+  alike?: string[];
   /** Round LM-C313: the column that says what came of the step ("Decision" of "Date of Decision"). */
   outcome?: string;
   /** Round LM-C296: some rows have a word in its place that says what became of it ("cancelled"). */
@@ -123,9 +126,8 @@ function calledOff(names: readonly string[], rows: readonly string[][], dates: r
   const planned = dates.find((date) => date.why === "plan" && !date.notes && date.filled >= 0.95 * rows.length), told = planned && flag === undefined ? calledOffStatus(names, rows, dates, planned, dayFirst) : {};
   return planned && (flag !== undefined || told.flag !== undefined) ? { calledOff: { flag: flag ?? told.flag!, at: planned.name, ...(planned.day ? { day: planned.day } : {}), ...(told.values ? { values: told.values } : {}) } } : {};
 }
-const OFF_STATUS = /^(?:cancell?ed|called off|missed|aborted|withdrawn|storniert|abgesagt|annul[ée]e?|cancelad[oa]|anulad[oa]|annullat[oa]|geannuleerd|odwołan[aey]|ausgefallen|entfallen|fällt aus|entfällt|supprim[ée]e?|soppress[oa]|suprimid[oa])(?![\p{L}\d])/iu;
 /** Round LM-C307: whether a cell says that its row was called off: "ja" under "Ausfall", or "Cancelled" under "Status". */
-export const saysCalledOff = (column: string, cell: string): boolean => CALLED_OFF.test(column.trim()) ? IS_SO.test(cell) : OFF_STATUS.test(cell);
+export const saysCalledOff = (column: string, cell: string): boolean => CALLED_OFF.test(column.trim()) ? IS_SO.test(cell) : isGivenUp(cell);
 /**
  * Round LM-C286: what a status says of a row nothing has been done for yet, and the part of a value's rows whose planned day must be over for it to say
  * what came of them. A care agency's visits are "Completed", "Cancelled" or "Missed", and the 999 missed ones, which it is all about, were left out
@@ -146,7 +148,7 @@ function calledOffStatus(names: readonly string[], rows: readonly string[][], da
     const values = all.filter((value) => {
       const own = [...empty.keys()].filter((row) => said[row] === value);
       if (own.filter((row) => empty[row]).length < STILL_AHEAD * own.length) return false;
-      return OFF_STATUS.test(value) || DID_NOT_COME.test(value) || own.length >= CALLED_OFF_ROWS && !YET_TO_DO.test(plain(value)) && own.filter((row) => dueAt[row] <= latest).length >= DAY_GONE * own.length;
+      return isGivenUp(value) || DID_NOT_COME.test(value) || own.length >= CALLED_OFF_ROWS && !YET_TO_DO.test(plain(value)) && own.filter((row) => dueAt[row] <= latest).length >= DAY_GONE * own.length;
     });
     if (values.length) return { flag, values };
   }
@@ -260,12 +262,13 @@ function givenUp(names: readonly string[], rows: readonly string[][], dates: rea
   if (steps.length < 2 || steps.some((date) => OFF_ON.test(nameWords(date.name).map(plain).join(" ")))) return {};
   const at = steps.map(({ name }) => names.indexOf(name)), has = (row: readonly string[], column: number) => { const text = (row[column] ?? "").trim(); return text !== "" && !NO_VALUE.test(text); };
   for (const [column, status] of names.entries()) {
-    if (dates.some(({ name, outcome }) => name === status || outcome === status) || !STATUS_OF_ROW.test(plain(status.trim()))) continue;
+    // Round LM-C320: nor a status whose date is a step: a permit was “withdrawn” twice.
+    if (dates.some(({ name, outcome, status: now }) => name === status || outcome === status || now === status) || !STATUS_OF_ROW.test(plain(status.trim()))) continue;
     const said = rows.map((row) => (row[column] ?? "").trim()), all = [...new Set(said)].filter(Boolean);
     if (all.length < 2 || all.length > MOST_STATUSES) continue;
-    const others = rows.filter((_, row) => !OFF_STATUS.test(said[row]) && !DID_NOT_COME.test(said[row]));
+    const others = rows.filter((_, row) => !isGivenUp(said[row]) && !DID_NOT_COME.test(said[row]));
     const values = all.filter((value) => {
-      if (!OFF_STATUS.test(value)) return false;
+      if (!isGivenUp(value)) return false;
       const own = rows.filter((row, index) => said[index] === value && at.some((place) => has(row, place)));
       // They never come to a step most others do: a booking keeps its arrival and departure, and says nothing of when it was given up.
       return own.length >= CALLED_OFF_ROWS && at.some((place) => own.filter((row) => !has(row, place)).length >= NOT_THERE * own.length && others.filter((row) => has(row, place)).length >= GET_THERE * others.length);
@@ -1420,7 +1423,7 @@ const freeName = (names: readonly string[], candidates: readonly string[]): stri
   return `${candidates[0]} ${index}`;
 };
 
-const statusOfStep = (columns: MilestoneColumns, step: string) => { const date = columns.dates.find((item) => item.name === step); return date?.status === undefined ? null : { column: date.status, told: date.told ?? [] }; };
+const statusOfStep = (columns: MilestoneColumns, step: string) => { const date = columns.dates.find((item) => item.name === step); return date?.status === undefined ? null : { column: date.status, told: [...date.told ?? [], ...date.alike ?? []] }; };
 const outcomeOf = (columns: MilestoneColumns, step: string) => columns.dates.find((item) => item.name === step)?.outcome ?? null;
 /** Round OY: the step of what was called off, unless the table has a date of it, or its planned date is a step. */
 const offStep = ({ calledOff: off }: MilestoneColumns, steps: readonly string[]): (CalledOff & { name: string }) | null => {

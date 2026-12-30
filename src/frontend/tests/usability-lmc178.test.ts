@@ -44,18 +44,23 @@ const bookings = (quicker = false) => {
 };
 
 describe("round LM-C178: a step nearly all of whose cases end with it", () => {
+  // Round LM-C320: that what was cancelled takes less time is told no more; how many turned the room down still is.
+  const NAMES = STAY.map((name) => name === "Cancelled" ? "Turned down" : name);
   it("is told as how they end, with the cases that do", () => {
-    const traces = bookings(), items = stepStandOuts(traces, STAY), cancelled = items.find(({ step }) => step === 4)!;
-    expect(cancelled).toMatchObject({ kind: "ends", label: "ending with “Cancelled”", cases: traces.filter(({ events }) => events.at(-1)!.activity === 4).length });
+    const traces = bookings(), items = stepStandOuts(traces, NAMES), cancelled = items.find(({ step }) => step === 4)!;
+    expect(cancelled).toMatchObject({ kind: "ends", label: "ending with “Turned down”", cases: traces.filter(({ events }) => events.at(-1)!.activity === 4).length });
     expect(cancelled.median).toBeLessThan(cancelled.othersMedian);
-    expect(JSON.stringify(stepStandOutTable(items))).toContain("ending with “Cancelled”");
+    expect(JSON.stringify(stepStandOutTable(items))).toContain("ending with “Turned down”");
+  });
+  it("is not told of what was cancelled sooner (round LM-C320)", () => {
+    expect(stepStandOuts(bookings(), STAY).find(({ step }) => step === 4)).toBeUndefined();
   });
   it("counts only those that end with it, and stays a step they go through where many go on", () => {
     const next = randomly(5), back = (share: number) => bookings().map((one) => one.events.at(-1)!.activity === 4 && next() < share ? { ...one, events: [...one.events, { ...one.events.at(-1)!, activity: 0 }] } as Trace : one);
-    const few = back(0.05), some = stepStandOuts(few, STAY).find(({ step }) => step === 4)!;
+    const few = back(0.05), some = stepStandOuts(few, NAMES).find(({ step }) => step === 4)!;
     expect(some).toMatchObject({ kind: "ends", cases: few.filter(({ events }) => events.at(-1)!.activity === 4).length });
     expect(some.ids).toHaveLength(some.cases);
-    expect(stepStandOuts(back(0.4), STAY).find(({ step }) => step === 4)).toMatchObject({ kind: "through", label: "through “Cancelled”" });
+    expect(stepStandOuts(back(0.4), NAMES).find(({ step }) => step === 4)).toMatchObject({ kind: "through", label: "through “Turned down”" });
   });
   it("is kept by the end the filters know, or by its cases where they name another", () => {
     const row = { label: "Cancelled", value: "Cancelled", cases: 2, events: 0, median: null, mean: null, picked: { ids: ["C-1", "C-2"], text: "cases ending with “Cancelled”" } } as AttributeValueRow;

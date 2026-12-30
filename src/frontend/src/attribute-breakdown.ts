@@ -20,7 +20,8 @@ import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
 import { saysStepLength } from "./step-lengths";
-import { cutShort, givesOpinion, saysDelay, saysDoneYet, saysInTime, namedOutcome, saysOutcome, saysWhether } from "./case-columns";
+import { cutShort, givenUpSooner, givesOpinion, saysDelay, saysDoneYet, saysInTime, namedOutcome, saysOutcome, saysWhether, verdicts, WENT_WRONG } from "./case-columns";
+import { stepGivenUp } from "./verdict-words";
 import { paidForSteps } from "./paid-for";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
@@ -146,7 +147,7 @@ export interface AttributeBreakdown {
    * round LM-C305: or is the name of whoever did the step.
    * Round LM-C301: nor of a yes or no to whether a step was done, or of the stage a case has come to ("path" as well, done-flags.ts).
    */
-  restates?: "step" | "duration" | "case" | "path" | "code";
+  restates?: "step" | "duration" | "case" | "path" | "code" | "result";
   /** Round LM-C227: the column with the words of a "code". */
   sameAs?: string;
   /** Round LM-C126: the numbers from which on, or below which, the cases go through a step (step-limits.ts). */
@@ -1307,7 +1308,8 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   for (const entry of result) if (!entry.restates && entry.level === "event" && saysWay(entry.key)) entry.restates = "path";
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
     && restatesSpan(size, valueOf(entry), spanOf, 1000, false, isPrice(entry)))) entry.restates = "duration";
-  yield* saysTimeApartSlices(result.filter((entry) => !entry.restates && entry.numeric && entry.values.length > 0 && (entry.level === "case" || entry.perCase) && MEASURED_TIME.test(entry.key.replace(/_/g, " "))), traces, valueOf);
+  yield* saysTimeApartSlices(result.filter((entry) => !entry.restates && entry.numeric && entry.values.length > 0 && (entry.level === "case" || entry.perCase) && (MEASURED_TIME.test(entry.key.replace(/_/g, " ")) || TOOK.test(spacedKey(entry.key)))), traces, valueOf);
+  yield* saysResultSlices(result, traces);
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
   // Round LM-C91: one value for every case tells no case from another ("payment_sequential": 1).
@@ -1316,8 +1318,50 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
 }
 
+/** Rows read of a number and a result beside it, those with a bad result and with another one there must be, the different numbers, and the part of the bad ones that may lie among the others. */
+const RESULT_ROWS = 20_000, BAD_ROWS = 10, OTHER_ROWS = 20, RESULT_NUMBERS = 10, AMONG_THEM = 0.01;
+/**
+ * Round LM-C320: a number whose limits give the result beside it. A laboratory writes down 94.1 and "OOS", for out of specification, and "100% of the cases with
+ * Value under 95 at “Run analysis” go on to “Open investigation”", "After “Run analysis” with Value under 95, “Open investigation” comes next in 100% of the
+ * times" and "Cases with Value under 97 take longer" said three times what that word says, before the instrument it is measured with was named. The bad
+ * ones lie below or above all others, on one side or on both.
+ */
+function* saysResultSlices(entries: readonly AttributeBreakdown[], traces: readonly Trace[]): Slices<void> {
+  const ofRows = (entry: AttributeBreakdown) => entry.level === "event" && !entry.restates && !entry.dates && !entry.list, numbers = entries.filter((entry) => ofRows(entry) && entry.numeric && entry.distinct >= RESULT_NUMBERS);
+  const results = numbers.length ? entries.filter((entry) => ofRows(entry) && !entry.numeric && entry.values.some(({ value }) => WENT_WRONG.test(value)) && entry.values.some(({ value }) => !WENT_WRONG.test(value) && !saysNothing(value)) && verdicts(entry.values) || ofRows(entry) && !entry.numeric && entry.distinct === 2 && namedOutcome(entry.key)) : [];
+  if (!results.length) return;
+  const every = Math.max(1, Math.ceil(traces.reduce((sum, { events }) => sum + events.length, 0) / RESULT_ROWS));
+  for (const number of numbers) for (const { key } of results) {
+    yield;
+    const of = new Map<string, number[]>();
+    for (let index = 0; index < traces.length; index += every) for (const event of traces[index].events) {
+      const text = cellAt(event, number.key), said = text && cellAt(event, key), value = text ? Number(text) : NaN;
+      if (!said || saysNothing(said) || Number.isNaN(value)) continue;
+      const own = of.get(said);
+      if (own) own.push(value); else of.set(said, [value]);
+    }
+    const apart = [...of].some(([said, own]) => {
+      if (own.length < BAD_ROWS || of.size > 2 && !WENT_WRONG.test(said)) return false;
+      const others = [...of].flatMap(([other, values]) => other === said || of.size > 2 && WENT_WRONG.test(other) ? [] : values);
+      if (others.length < OTHER_ROWS) return false;
+      const sorted = ascending(others), low = sorted[Math.floor(AMONG_THEM * sorted.length)], high = sorted[Math.ceil((1 - AMONG_THEM) * sorted.length) - 1];
+      return own.reduce((sum, value) => sum + Number(value >= low && value <= high), 0) <= AMONG_THEM * own.length;
+    });
+    if (apart) { number.restates = "result"; break; }
+  }
+}
+
 /** A time that was measured. Days are often known before ("Lead days" of a move: those booked at short notice are put off more often), so they stay a reason. */
 const MEASURED_TIME = /(?:^|[^\p{L}])(?:minutes?|mins?|seconds?|secs?|hours|hrs|sekunden|minuten|stunden|secondes|heures|segundos|minutos|horas)(?:$|[^\p{L}])/iu;
+/**
+ * Round LM-C320: "QueueDuration", "hold time", "Gesprächsdauer": how long something took, whatever unit it is in, unless it says for how long something was
+ * planned or agreed. Without a unit in its name it was no such number: "11% of the cases with Queue “Returns” and QueueDuration of 200 or more go through
+ * “Connected to agent”" was the first line of a call centre's log, and is only that who waits longest hangs up.
+ */
+const TOOK = /^(?!.*(?:^| )(?:planned|expected|estimated|scheduled|agreed|booked|contract|loan|lease|rental|warranty|target|max|maximum|geplant\p{L}*|vertrags\p{L}*)(?: |$)).*(?:(?:^| )(?:duration|elapsed|(?:queue|queued|wait|waiting|hold|holding|talk|handle|handling|ring|response|processing|idle|wrap up|acw) time|duree|duracion|durata|duur)(?: |$)|\p{L}{3,}dauer$)/u;
+const spacedKey = (key: string): string => plainWords(key).replace(/[_\s-]+/g, " ").trim();
+/** Of a time something took: cases without any, and the part of those with one that come to a step none of the others do, for it to be measured from there on. */
+const NONE_TAKEN = 10, ALL_COME = 0.98;
 /** Steps whose times are held against a number of each case, and the part of the cases read it must agree with. */
 const SPAN_STEPS = 16, SPAN_AGREES = 0.9;
 /**
@@ -1336,6 +1380,12 @@ function* saysTimeApartSlices(entries: readonly AttributeBreakdown[], traces: re
   for (const entry of entries) {
     yield;
     const own = valueOf(entry), numbers = Float64Array.from({ length: read }, (_, place) => { const text = own(place * stride)?.trim(); return text ? numberOrClock(text) : NaN; });
+    // Round LM-C320: nor is a call that was never answered one with a “HoldDuration” of 0 that waited longer for it: the hold is measured once somebody has it.
+    if (TOOK.test(spacedKey(entry.key)) && steps.some((of) => {
+      let some = 0, come = 0, never = 0, zero = 0;
+      for (let place = 0; place < read; place++) { const came = !Number.isNaN(of[place]); if (numbers[place] > 0) { some++; if (came) come++; } else if (numbers[place] === 0) { zero++; if (!came) never++; } }
+      return some >= RESTATE_CASES && come >= ALL_COME * some && never >= NONE_TAKEN && zero > never;
+    })) { entry.restates = "duration"; continue; }
     entry.restates = steps.some((first) => steps.some((then) => first !== then && [1, 60, 3600].some((unit) => {
       let both = 0, agree = 0;
       for (let place = 0; place < read; place++) {
@@ -1956,7 +2006,7 @@ function dateStartWall(text: string, dayFirst: boolean): number | null {
 }
 
 /** Words of a column's name that say it is a deadline ("Due date", "Requested delivery", "SLA"). */
-const DEADLINE_NAME = /[a-z][ _-](?:senast|senest)$|maaraaika|maarapaiva|viimeistaan|(?:^|[^a-z])(due|deadline|need[ _-]?by|streefdatum|sla|planned|plan|target|promised|requested|expected|agreed|latest|until|committed|needed|required|breach|breaches|overdue|vencimiento|vence|prazo|scadenza|uiterlijk|vervaldatum|termin|wymagany|forfall|forfallsdato|forfaldsdato|forfallodatum|eindt|vdatu|edatu)(?:[^a-z]|$)|(?:^|[^a-z])(?:soll|wunsch|frist|fallig|faellig|echeance|zieldatum|gewunscht)|(?:frist|termin|faellig|fallig|falligkeit)(?:sdatum|datum)?(?:[^a-z]|$)|(?:^|[^a-z])(?:date|fecha|data|termen|termin)[ _-](?:limite?|tope|butoir|maximale?|maxima)(?:[^a-z]|$)|(?:^|[^a-z])(?:delai|plazo|deadlines?|cut[ _-]?off)(?:[^a-z]|$)|(?:resolve|complete|finish|deliver|ship|respond|reply|close|decide|answer|approve|review|submit|return|pay|fix|send|act|arrive|use|sell)[ _-]?(?:by|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:must|to)[ _-]be[ _-][a-z]+[ _-](?:by|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:(?:zu )?(?:erledigen|liefern|entscheiden|beantworten|bearbeiten|spatestens)[ _-]bis|bis[ _-]spatestens|avant[ _-]le|antes[ _-]del?|entro[ _-]il)(?:[^a-z]|$)/;
+const DEADLINE_NAME = /[a-z][ _-](?:senast|senest)$|maaraaika|maarapaiva|viimeistaan|(?:^|[^a-z])(due|deadline|need[ _-]?by|streefdatum|uiterste|sla|planned|plan|target|promised|requested|expected|agreed|latest|until|committed|needed|required|breach|breaches|overdue|vencimiento|vence|prazo|scadenza|uiterlijk|vervaldatum|termin|wymagany|forfall|forfallsdato|forfaldsdato|forfallodatum|eindt|vdatu|edatu)(?:[^a-z]|$)|(?:^|[^a-z])(?:soll|wunsch|frist|fallig|faellig|echeance|zieldatum|gewunscht)|(?:frist|termin|faellig|fallig|falligkeit)(?:sdatum|datum)?(?:[^a-z]|$)|(?:^|[^a-z])(?:date|fecha|data|termen|termin)[ _-](?:limite?|tope|butoir|maximale?|maxima)(?:[^a-z]|$)|(?:^|[^a-z])(?:delai|plazo|deadlines?|cut[ _-]?off)(?:[^a-z]|$)|(?:resolve|complete|finish|deliver|ship|respond|reply|close|decide|answer|approve|review|submit|return|pay|fix|send|act|arrive|use|sell)[ _-]?(?:by|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:must|to)[ _-]be[ _-][a-z]+[ _-](?:by|before)(?:[^a-z]|$)|(?:^|[^a-z])(?:(?:zu )?(?:erledigen|liefern|entscheiden|beantworten|bearbeiten|spatestens)[ _-]bis|bis[ _-]spatestens|avant[ _-]le|antes[ _-]del?|entro[ _-]il)(?:[^a-z]|$)/;
 /** Words of the end of a case, which a start word beside them does not make a start ("Order delivery date"). */
 const END_NAME = /deliver|ship|dispatch|clos|(?:^|[^a-z])end|complet|finish|resolv|(?:^|[^a-z])pa(?:y|id)|liefer|versand/;
 /** Words that say it is when the case began ("order_date", "Created", "Received on", "Posting date"). */
@@ -2063,6 +2113,8 @@ const DEADLINE_WORDS = new Set(["date", "dates", "due", "planned", "plan", "targ
 const SAME_STEP: readonly string[][] = [["deliver", "ship", "dispatch", "send", "sent", "liefer", "geliefert", "ausgeliefert", "versand", "versend", "zugestellt"], ["pay", "paid", "settle", "zahl", "bezahl", "gezahlt", "beglichen"], ["respon", "repl", "answer", "antwort", "beantwort"], ["approv", "accept", "sign", "genehmig", "freigeb", "freigabe", "freigegeb"], ["close", "complet", "finish", "resolv"], ["invoic", "bill"],
   // Round LM-C298: "Agreed arrival" is kept by "Arrived", as the word is too long to be the same by its first letters.
   ["arriv", "ankunft", "angekommen", "eingetroffen", "llegada", "llegad", "aankomst", "aangekomen"],
+  // Round LM-C320: "Uiterste beslisdatum" is kept by "Besluit genomen", not by when the letter goes out.
+  ["decid", "decis", "beslis", "beslui", "entscheid"],
   // Round LM-C279: a loan "due back" is met when it is returned, not when its papers are closed a week later.
   ["return", "ruckgab", "zuruckgegeb", "rendu", "restitu", "devol", "devuel", "terug"]];
 /** The word alone: "Due back", not "Background check" or "Backup". */
@@ -2077,6 +2129,9 @@ const GOODS_COME_IN = /wareneingang|\bware (?:erhalten|eingetroffen|eingegangen)
  */
 const READY_BY = /(?:^|[^a-z])(?:promised?|ready|zugesagt|versprochen|fertig|toegezegd|beloofd|gereed|klaar|prometid[oa]|listo|klart?|fardigt?|ferdig)(?:[^a-z]|$)/;
 const READY = /^(?:(?:is|be|made|job|repair|work|order|goods) )?(?:ready|fixed|repaired|done|finished|fertig(?:gestellt)?|erledigt|repariert|gereed|klaar|gerepareerd|pret|repare|listo|lista|reparad[oa]|pronto|riparat[oa]|klart?|fardig(?:t|stalld)?|atgardad?|utbedrad|reparerad|lagad|ferdig|utbedret)(?:[^a-z]|$)/;
+
+/** Round LM-C320: a time that was promised, said without for what, and the step it is kept with where somebody brings it. */
+const PROMISED = /^(?:promised?|zugesagt|versprochen|toegezegd|beloofd|prometid[oa])(?: (?:at|on|by|for|date|time|datetime|am|um|op|el))*$/, AT_THE_DOOR = /^(?:\p{L}+ )?(?:delivered|geliefert|ausgeliefert|zugestellt|geleverd|bezorgd|afgeleverd|livree?|entregad[oa]|consegnat[oa]|levererad|leveret|levert)$/u;
 
 /**
  * Round LM-C279: a deadline that names nothing ("Deadline", "Due date", "Fällig am") is met when the work is handed over. What is done with
@@ -2120,6 +2175,9 @@ export function stepsNamedLike(key: string, activities: readonly string[]): bool
   const whole = wanted.size > 1 ? stepsNamedSo(key, activities) : null;
   if (whole) return whole;
   if (matching.some(Boolean)) return matching;
+  // Round LM-C320: what a courier brings is promised for the door: "Over 99% of the cases get to “Ready” by their promised_at", where half of the bikes came late.
+  const brought = PROMISED.test(plainWords(key).replace(/_/g, " ").trim()) ? activities.map((name) => AT_THE_DOOR.test(plainWords(name).trim())) : [];
+  if (brought.some(Boolean)) return brought;
   const ready = READY_BY.test(plainWords(key)) ? activities.map((name) => READY.test(plainWords(name).trim())) : [];
   return ready.some(Boolean) ? ready : wanted.size ? null : handedOver(key, activities);
 }
@@ -3201,7 +3259,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     (times, item) => compareMedians(bases.get(item) ?? all, times, leastGap(traces)), (row, times) => rowDurations.set(row, times));
   const onSteps = asOneOnStep(leastGap(traces), yield* notOfTheCase(traces, told.filter((item) => item.step !== null), own, breakdowns), () => true, (item) => parts.get(item) ?? new Float64Array(), baseOf, (step) => activities[step] ?? `step ${step + 1}`);
   // Round PF: asked last, or another value that says the same would take its place.
-  const lines = toldOnce(numbersInOrder([...ranges, ...onSteps].filter((item) => !varying.has(item.key) || item.level !== "event" || !cutShort(item.key, item.value, item.median, item.othersMedian))
+  const lines = toldOnce(numbersInOrder([...ranges, ...onSteps].filter((item) => (item.level === "event" && !perCase.has(`${item.level}:${item.key}`) || !givenUpSooner(item.key, item.value, item.median, item.othersMedian)) && (!varying.has(item.key) || item.level !== "event" || !cutShort(item.key, item.value, item.median, item.othersMedian)))
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), (item) => inNumbers(item, `${item.step ?? ""}`), (item) => left || item.step !== null ? null : numbersOfColumn(breakdowns.find((entry) => entry.key === item.key && entry.level === item.level))), limit, (item) => item.step === null)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   return yield* placed(traces, left ? yield* timesOfReached(traces, lines, breakdowns, left, durationsOf) : lines, breakdowns, (item) => {
@@ -5115,7 +5173,8 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
     if (compared && Math.sign(compared.median - compared.othersMedian) === Math.sign(gap(item))) kept[at] = { ...item, ...compared, kind: "ends", label: `ending with ${name(item.step)}`, members: ending };
     yield;
   }
-  return kept
+  // Round LM-C320: "Cases ending with “Cancelled” take less time: typically 7.1 minutes, the others 33 minutes": nothing more was done for them.
+  return kept.filter((item) => item.kind !== "ends" || gap(item) > 0 || !stepGivenUp(activities[item.step] ?? ""))
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(gap(b)) - Math.abs(gap(a)))
     .map(({ members, base: _base, ...item }) => ({ ...item, ids: members.map((index) => traces[index].case_id) }));
 }

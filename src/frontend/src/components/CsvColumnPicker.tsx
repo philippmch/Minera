@@ -537,10 +537,12 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       else if (table?.caseColumn && !initial && byFile === undefined) {roles.caseColumn = table.caseColumn; roles.activityColumn = MILESTONE_ACTIVITY; roles.timestampColumn = MILESTONE_TIME;
         // Round LM-C87: "Employee ID" names people and is the case (a joiners' list): both at once kept the log from opening.
         if (!table.caseDay && roles.resourceColumn === table.caseColumn) delete roles.resourceColumn;
+        // Round LM-C320: "Current Status" of a list of permits ("complete", "withdrawn") says how the row stands, not whether a step begins or ends.
+        delete roles.lifecycleColumn;
         roles.resourceColumn ??= peopleColumn(result!.names, rows, [table.caseColumn]);
         roles.resourceColumn = whoDidTheRest(result!.names, rows, table, roles.resourceColumn);}
       // Round LM-C91: every unit sent to a call on a row of its own, with the times of its way: those are the steps of the call.
-      else if (table?.likely && !initial) {roles.activityColumn = MILESTONE_ACTIVITY; roles.timestampColumn = MILESTONE_TIME; if (table.eachRow && byFile === undefined) {roles.caseColumn = EACH_ROW;
+      else if (table?.likely && !initial) {delete roles.lifecycleColumn; roles.activityColumn = MILESTONE_ACTIVITY; roles.timestampColumn = MILESTONE_TIME; if (table.eachRow && byFile === undefined) {roles.caseColumn = EACH_ROW;
           // Round LM-C218: who sent a form in did not approve it too.
           const filler = filledInBy(result!.names, rows), first = table.dates.find(date => date.step)?.name;
           if (filler !== undefined && first !== undefined) {setChosenBy({[first]: filler}); if (roles.resourceColumn === undefined || roles.resourceColumn === filler) roles.resourceColumn = peopleColumn(result!.names, rows, [filler]);}

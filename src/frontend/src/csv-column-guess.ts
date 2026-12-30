@@ -1011,7 +1011,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
   const doer = doerBeside(names, rows, guess);
   if (doer) guess.resourceColumn = doer;
   if (ofItsCustomers(names, rows, guess)) delete guess.resourceColumn;
-  guess.lifecycleColumn ??= guessLifecycleColumn(names, rows, taken());
+  guess.lifecycleColumn ??= guessLifecycleColumn(names, rows, taken(), guess.caseColumn);
   if (!guess.lifecycleColumn) delete guess.lifecycleColumn;
   return guess;
 }
@@ -1365,7 +1365,10 @@ const LIFECYCLE_NAME = /lifecycle|lebenszyklus|levenscyclus|ciclo ?de ?vida|cycl
  * "Lifecycle", "Lebenszyklus", "Event type" or "Status"; without it a step recorded as start and complete counts twice
  * on the map and its duration is lost. Undefined when no column reads that way.
  */
-export function guessLifecycleColumn(names: readonly string[], rows: readonly string[][], taken: ReadonlySet<string> = new Set()): string | undefined {
+export function guessLifecycleColumn(names: readonly string[], rows: readonly string[][], taken: ReadonlySet<string> = new Set(),
+  /** Round LM-C320: whose rows are told apart: "Current Status" ("complete", "withdrawn"), the same on all of a permit's, says how the permit stands. */
+  caseColumn?: string): string | undefined {
+  const caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
   if (names.some(name => name === "lifecycle" || name === "lifecycle:transition")) return undefined;
   let best: {name: string; score: number} | undefined;
   names.forEach((name, index) => {
@@ -1379,7 +1382,7 @@ export function guessLifecycleColumn(names: readonly string[], rows: readonly st
     const words = values.filter((value, at) => LIFECYCLE_VALUE.test(value) || (marked && marks[at] !== null));
     if (words.length < values.length * 0.95) return;
     const distinct = new Set(words.map(value => value.toLowerCase())).size;
-    if (distinct < 2 && !hinted(name, LIFECYCLE_NAME)) return;
+    if (!hinted(name, LIFECYCLE_NAME) && (distinct < 2 || caseIndex >= 0 && caseLevelDate(rows, caseIndex, index))) return;
     const score = distinct + (hinted(name, LIFECYCLE_NAME) ? 100 : 0);
     if (!best || score > best.score) best = {name, score};
   });

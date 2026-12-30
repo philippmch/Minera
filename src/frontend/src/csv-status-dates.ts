@@ -8,7 +8,7 @@
 // violations nobody saw when one was closed. It is read as a step named by the status. Where the status only says again what one of
 // the dates says ("complete" on the "Completed Date"), no second step comes of it.
 import { changeTime } from "./csv-activity-join";
-import type { MilestoneDate } from "./csv-milestones";
+import { stepNames, type MilestoneDate } from "./csv-milestones";
 import { nameWords } from "./csv-step-pairs";
 
 const STATUS = /(?:^| )(?:status|state|zustand|statut|estado|stato)$/, WHEN = / (?:date|datum|dt|on|since|as of)$/;
@@ -40,7 +40,9 @@ export function statusDates(names: readonly string[], rows: readonly (readonly s
     date.step = true;
     delete date.why;
     date.status = names[at];
-    if (told.length) date.told = told;
+    // Round LM-C320: a status none of these rows has, called as a step is: the three permits of 800 still "filed" had a step "filed" beside "Filed".
+    const unseen = stepNames(steps.map(({ name }) => name)).flatMap((name) => [name, name.toLowerCase(), name.toUpperCase()]).filter((name) => !values.has(name));
+    if (told.length) { date.told = told; if (unseen.length) date.alike = unseen; }
     if (date.filled >= rows.length * 0.2) more++;
   }
   return more;

@@ -12,3 +12,8 @@ export const isVerdict = (value: string): boolean => VERDICT.test(value.trim());
 /** Round LM-C317: that somebody said no. Nothing went wrong there: a request was turned down. */
 const TURNED_DOWN = /^(?:rejected|refused|declined|denied|not approved|turned down|abgelehnt|zurückgewiesen|nicht genehmigt|refusée?|rechazad[oa]|respint[oa]|afgewezen|afgekeurd)$/iu;
 export const isRefusal = (value: string): boolean => TURNED_DOWN.test(value.trim());
+/** That a case was called off or given up on the way ("Cancelled", "Withdrawn"). Round LM-C320: said here, for the steps as well. */
+const GIVEN_UP = /^(?:cancell?ed|called off|missed|aborted|withdrawn|storniert|abgesagt|annul[ée]e?|cancelad[oa]|anulad[oa]|annullat[oa]|geannuleerd|odwołan[aey]|ausgefallen|entfallen|fällt aus|entfällt|supprim[ée]e?|soppress[oa]|suprimid[oa])(?![\p{L}\d])/iu;
+export const isGivenUp = (value: string): boolean => GIVEN_UP.test(value.trim());
+/** The same of a step: "Cancelled", "Order cancelled", "Cancel order". */
+export const stepGivenUp = (name: string): boolean => { const words = name.replace(/([a-z])([A-Z])/g, "$1 $2").trim().split(/[\s_.-]+/u); return isGivenUp(name) || isGivenUp(words[words.length - 1]) || /^(?:cancel|withdraw|abort)$/i.test(words[0]); };

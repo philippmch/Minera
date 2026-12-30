@@ -48,6 +48,7 @@ import { begunLastSlices, byOpenRows, OPEN_ROWS, unendedSlices } from "./open-st
 import { allComplete, shownStillOpen } from "./still-open";
 import { inChunks, onceThere, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
+import { passedLastSlices } from "./passed-last";
 import { turnedDownSlices } from "./turned-down";
 import { durationStats } from "./working-hours";
 import { STOPPED } from "./case-target";
@@ -396,6 +397,8 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   over = yield* otherEndSlices({ cases: traces.length, names: activities, length: (c) => eventsIn(traces[c]), step: stepAt }, lastSteps, ending, withStep, lastOnes, (c) => !unended?.[c] && end - lasts[c][1] > earlyWithin[lasts[c][0]], function* () { return (yield* casesOfLogSlices(traces, activities)).columns; });
   // Round LM-C291: nor is one unfinished that was turned down at its last step.
   over = withTurnedDown(over, yield* turnedDownSlices(traces));
+  // Round LM-C320: nor one that passed there, where those that failed come again.
+  over = withTurnedDown(over, yield* passedLastSlices(traces));
   yield;
   lasts.forEach(([step, time], index) => { if (step >= 0 && step < steps && !unended?.[index] && !over?.[index] && end - time > earlyWithin[step]) long.push({ index, step, waited: end - time }); });
   const still = long.length ? yield* stillUsualSlices(yield* casesOfLogSlices(traces, activities), long) : undefined;

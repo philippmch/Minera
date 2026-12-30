@@ -1106,7 +1106,7 @@ export default function App() {
         // A lifecycle column under another name (Lebenszyklus, Event type) is found by its start/complete values.
         if (!options.lifecycleColumn && !before) {
           const taken = new Set([options.caseColumn, options.activityColumn, options.timestampColumn, options.resourceColumn, "case_id", "activity", "timestamp", "resource", "case:concept:name", "concept:name", "time:timestamp", "org:resource"].filter((name): name is string => !!name));
-          const lifecycle = guessLifecycleColumn(names, csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")), taken);
+          const lifecycle = guessLifecycleColumn(names, csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")), taken, options.caseColumn ?? ["case_id", "case:concept:name"].find(name => names.includes(name)));
           if (lifecycle) options = {...options, lifecycleColumn: lifecycle};
         }
       }

@@ -17,7 +17,7 @@ import { cameWithAStep, stepItCameWith } from "./given-late";
 import { inChunks, type Slices } from "./slices";
 import { IS_NOT_SO, IS_SO, repeatsStepsSlices } from "./done-flags";
 import { namesKinds } from "./kind-names";
-import { DONE_WITH, NOT_DONE, STILL_OPEN, VERDICT, WENT_RIGHT, WENT_WRONG } from "./verdict-words";
+import { DONE_WITH, isGivenUp, NOT_DONE, STILL_OPEN, VERDICT, WENT_RIGHT, WENT_WRONG } from "./verdict-words";
 import type { Trace } from "./types";
 
 export { DONE_WITH, isVerdict, NOT_DONE, STILL_OPEN, WENT_WRONG } from "./verdict-words";
@@ -49,7 +49,7 @@ export const CHANGING = 0.1;
 /** Round LM-C296: the part of the cases from which on a column of the events is no one value a case. */
 const ONE_VALUE = 0.01;
 
-const OUTCOME = /(^|[^a-z])(outcomes?|results?|resultat|résultat|uitkomst|utfall|udfald|ergebnis|esito|risultato|resultado|wynik|status|state|stato|statut|estado|conclusion|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)|(^|[^a-z])(defects?|errors?|failure|fault|scrap|reject(ion)?|stop|termination|hang ?up|fehler|ausschuss)[ _]?(codes?|reasons?|types?|causes?|grund|art)([^a-z]|$)/i;
+const OUTCOME = /(^|[^a-z])(outcomes?|results?|resultat|résultat|uitkomst|utfall|udfald|ergebnis|esito|risultato|resultado|wynik|status|state|stato|statut|estado|conclusion|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)|(^|[^a-z])(defects?|errors?|failure|fault|scrap|reject(ion)?|stop|termination|hang ?up|disconnect(ion)?|cancell?(ation)?|closure|churn|fehler|ausschuss)[ _]?(codes?|reasons?|types?|causes?|grund|art)([^a-z]|$)/i;
 /**
  * Round LM-C291: what was decided or how it stands, as other languages say it: "Resolución", "Décision", "Besluit", "Situação". As a kind of case it made
  * "Since August cases with Resolución “Concedida” make up 71% of all, 83% before" of applications that were only not decided yet.
@@ -135,6 +135,9 @@ export const saysDoneYet = (label: string, values: readonly string[]): boolean =
  */
 export const cutShort = (key: string, value: string, took: number, others: number): boolean =>
   saysOutcome(key) && (took < others ? NOT_DONE.test(value.trim()) || WENT_WRONG.test(value) : WENT_RIGHT.test(value.trim()));
+
+/** Round LM-C320: nor that what was given up on the way ("status “cancelled”: typically 7.1 minutes, the others 33") took less time. */
+export const givenUpSooner = (key: string, value: string, took: number, others: number): boolean => took < others && namedOutcome(key) && isGivenUp(value);
 
 /** The column of how many rows one step was put together of, where nothing in the file says what they are. */
 export const ROWS_COUNT = "rows (count)";
