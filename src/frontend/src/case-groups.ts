@@ -6,6 +6,7 @@
 import { codedColumn } from "./event-codes";
 import { bandWords, type NumberBand } from "./number-bands";
 import { caseValues, comparedColumns, OWNER_KEY, saysNothing, rowsOfCases, rowTest, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { onlyFewSlow } from "./far-longer";
 import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
 import { brokenWords, ruleKey, ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import { lastingSlices } from "./lasting";
@@ -134,6 +135,8 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 /** Resources and steps listed to pick from. */
 const LISTED = 200;
 
+/** Cases the few far slower ones are looked for among, and how many there must be of them for Compare to begin with them. */
+const FAR_AMONG = 100, FAR_FIRST = 12;
 /** Cases by how long they take: the slowest and the fastest quarter, the slowest tenth. Null when they all take as long. */
 function durationGrouping(spans: CaseSpans, duration: (seconds: number) => string, targets: readonly TargetResult[]): Grouping | null {
   const { seconds } = spans, sorted = seconds.filter((value) => !Number.isNaN(value)).sort();
@@ -158,8 +161,13 @@ function durationGrouping(spans: CaseSpans, duration: (seconds: number) => strin
     groups.push({ id, cases, holds: (index) => inside(seconds[index]),
       name: { short: words.charAt(0).toUpperCase() + words.slice(1), words: `the ${words} of the cases (${inside === wide ? slow ? `${duration(limit)} or longer` : `up to ${duration(limit)}` : slow ? `over ${duration(limit)}` : `under ${duration(limit)}`})` } });
   };
+  // Round QS: a quarter that is ordinary cases for the most part says nothing of the few that are slow, so those come first where they are enough to be told of.
+  const far = sorted.length >= FAR_AMONG ? onlyFewSlow(sorted) : null, few = far === null ? 0 : sorted.reduce((sum, value) => sum + (value > far ? 1 : 0), 0);
+  const addFar = () => { groups.push({ id: "far", cases: few, holds: (index) => seconds[index] > far!, name: { short: "Far slower", words: `the few cases that took far longer (over ${duration(far!)})` } }); };
+  if (few >= FAR_FIRST) addFar();
   add("slow4", "slowest quarter", 0.25, true);
   add("slow10", "slowest tenth", 0.1, true);
+  if (few > 0 && few < FAR_FIRST) addFar();
   add("fast4", "fastest quarter", 0.25, false);
   return found();
 }

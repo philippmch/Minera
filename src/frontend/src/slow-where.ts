@@ -5,7 +5,8 @@ import { caseSpanSlices } from "./case-groups";
 import { kindColumns, NO_VALUE, saysOutcome } from "./case-columns";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
-import { sharesApart, type CaseSides, type Pair } from "./compare";
+import { sharesApart, type CaseSides, type ComparisonText, type Pair } from "./compare";
+import { CLEARLY, farLimit } from "./far-longer";
 import type { FlatCases } from "./flat-cases";
 import { leastGap } from "./least-gap";
 import type { CasePeriods } from "./log-parts";
@@ -31,13 +32,14 @@ export type SlowReason = { cases: number[] } & (
   | { kind: "steps" } | { kind: "rest" });
 export interface SlowCases {
   /** The slowest cases took longer than this; half of all that are over took less than `median` (seconds). */ limit: number; median: number;
+  /** Round QS: they are no tenth of the cases but the few that took far longer than the others, who all take about as long. */ far: boolean;
   /** All of them, the slowest first; so many are over. */ slow: number[]; over: number;
   reasons: SlowReason[];
   /** Each slow case's longest stretch above the usual, in the order of `slow`; null where nothing took longer than usual. */ stretches: (SlowStretch | null)[];
 }
 
 /** The slowest tenth, where so many cases are over; they must take so many times as long as half of the cases do. */
-const PART = 0.1, FEWEST = 100, CLEARLY = 1.2;
+const PART = 0.1, FEWEST = 100;
 /** One wait must make up so much of the time a case took beyond the usual to be what made it slow. */
 const MOST = 0.5;
 /** A reason is told from so many cases and this share of the slow ones on; so many waits are, and so many steps. */
@@ -52,8 +54,8 @@ const WHO_PART = 0.4, WHO_TIMES = 1.5, WHO_CASES = 5;
 const AFTER_PART = 0.2, AFTERS = 2;
 /** A step is a reason if at most this share of all cases takes it, and the slow ones so many times as often. */
 const RARE = 0.5, OFTENER = 2;
-/** Two of them go together where the one says nearly as much as the other. */
-const AS_MUCH = 0.9;
+/** Two of them go together where the one says nearly as much as the other, and hardly more cases take it. */
+const AS_MUCH = 0.9, AS_RARE = 1.25;
 
 const shared = sharedSlices<SlowCases | null>();
 /** Null for a log of few cases, whose slowest take hardly longer than the others, or where no reason is found. */
@@ -62,16 +64,25 @@ export function slowCaseSlices(cases: LogCases, seconds: Float64Array, measure: 
 }
 
 function* slowCasesOf({ table, running }: Pick<LogCases, "table" | "running">, seconds: Float64Array, measure: SpanMeasure): Slices<SlowCases | null> {
-  const { offsets, steps, ends, names, people } = table, size = table.ids.length, wide = Math.max(1, names.length), over: number[] = [];
+  const size = table.ids.length, over: number[] = [];
   for (let index = 0; index < size; index++) if (running[index] !== RUNNING && !Number.isNaN(seconds[index])) over.push(index);
   if (over.length < FEWEST) return null;
   yield;
   const order = orderOf(Float64Array.from(over, (index) => seconds[index])), took = (place: number) => seconds[over[order[place]]];
-  const from = over.length - Math.floor(PART * over.length), limit = took(from - 1), median = took(over.length >> 1);
-  if (!(limit > CLEARLY * median) || limit - median < leastGap(table)) return null;
+  const tenth = over.length - Math.floor(PART * over.length), median = took(over.length >> 1), least = leastGap(table);
+  /** Those above the limit, the slowest first. */
+  const above = (limit: number) => { const slow: number[] = []; for (let place = over.length - 1; place >= tenth && took(place) > limit; place--) slow.push(over[order[place]]); return slow; };
   yield;
-  const slow: number[] = [];
-  for (let place = over.length - 1; place >= from; place--) if (took(place) > limit) slow.push(over[order[place]]);
+  const limit = took(tenth - 1), clearly = limit > CLEARLY * median && limit - median >= least ? yield* reasonsOf(table, seconds, measure, over, { limit, median, far: false, slow: above(limit) }) : null;
+  if (clearly) return clearly;
+  // Round QS: where the slowest tenth begins at an ordinary time, or shares no reason, the few cases far above all the others.
+  const beyond = farLimit(Float64Array.from(order, (place) => seconds[over[place]]));
+  return beyond === null || beyond - median < least ? null : yield* reasonsOf(table, seconds, measure, over, { limit: beyond, median, far: true, slow: above(beyond) });
+}
+
+/** What made these cases slow; null where no reason is found. */
+function* reasonsOf(table: FlatCases, seconds: Float64Array, measure: SpanMeasure, over: readonly number[], picked: Pick<SlowCases, "limit" | "median" | "far" | "slow">): Slices<SlowCases | null> {
+  const { offsets, steps, ends, names, people } = table, size = table.ids.length, wide = Math.max(1, names.length), { median, slow } = picked;
   // The pairs of steps the slow cases have, and every time any case takes from the one to the other.
   const pairs = new Map<number, number>(), own: number[] = [];
   for (const index of slow) for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) { const key = steps[at - 1] * wide + steps[at]; if (!pairs.has(key)) { pairs.set(key, own.length); own.push(0); } }
@@ -115,12 +126,15 @@ function* slowCasesOf({ table, running }: Pick<LogCases, "table" | "running">, s
     const theirs = there.map((place) => stretches[place]!), after = counted(theirs.map((one) => one.after));
     reasons.push({ kind: "wait", step, after: after.filter(([, cases], rank) => !rank || rank < AFTERS && cases >= AFTER_PART * there.length).map(([name]) => name), cases: casesAt(there), here: middle(theirs.map((one) => one.seconds)), usual: middle(theirs.map((one) => one.usual)), who: people ? yield* whoOf(table, theirs, pairOf) : null });
   }
-  const byStep = more.length >= enough ? yield* stepReasonSlices(table, over, casesAt(more), enough) : { reasons: [], left: casesAt(more) };
+  // Round QS: also those with no more steps than others: 12,000 of the slowest traffic fines went to credit collection, which takes as many steps as paying does.
+  const others = casesAt([...more, ...rest].sort((a, b) => a - b)), byStep = others.length >= enough ? yield* stepReasonSlices(table, over, others, enough) : { reasons: [], left: others };
   reasons.push(...byStep.reasons);
   if (!reasons.length) return null;
-  if (byStep.left.length) reasons.push({ kind: "steps", cases: byStep.left });
-  if (rest.length) reasons.push({ kind: "rest", cases: casesAt(rest.sort((a, b) => a - b)) });
-  return { limit, median, slow, over: over.length, reasons, stretches };
+  const longer = new Set(casesAt(more)), [withMore, neither] = [byStep.left.filter((index) => longer.has(index)), byStep.left.filter((index) => !longer.has(index))];
+  reasons.sort((a, b) => b.cases.length - a.cases.length);
+  if (withMore.length) reasons.push({ kind: "steps", cases: withMore });
+  if (neither.length) reasons.push({ kind: "rest", cases: neither });
+  return { ...picked, over: over.length, reasons, stretches };
 }
 
 const counted = (values: readonly number[]): [number, number][] => {
@@ -139,7 +153,7 @@ function* whoOf({ people, ids, offsets, steps }: FlatCases, theirs: readonly Slo
   return share >= WHO_TIMES * otherwise ? { name: people!.spelled?.[first[0]] ?? people!.names[first[0]], share, otherwise } : null;
 }
 
-/** Cases with more steps than most, by the step that most of them take, or do again, and few others: one after another, each of those the ones before leave. */
+/** Cases no one wait made slow, by the step that most of them take, or do again, and few others: one after another, each of those the ones before leave. */
 function* stepReasonSlices({ offsets, steps, names }: FlatCases, over: readonly number[], slow: readonly number[], enough: number): Slices<{ reasons: SlowReason[]; left: number[] }> {
   const wide = names.length, seen = new Int32Array(wide).fill(-1), again = new Int32Array(wide).fill(-1), all = new Int32Array(2 * wide);
   /** Hears each step of a case once, and once more (`+ wide`) if it is done again. */
@@ -163,7 +177,8 @@ function* stepReasonSlices({ offsets, steps, names }: FlatCases, over: readonly 
     }
     if (!telling.length) break;
     // “Damage assessed” only follows from “Assessor ordered”: of deeds that go together the first one is the reason.
-    const most = Math.max(...telling.map(({ beyond }) => beyond)), together = telling.filter(({ beyond }) => beyond >= AS_MUCH * most).map(({ deed }) => ({ deed, at: left.reduce((sum, place) => sum + [...deeds[place]].indexOf(deed), 0) / theirs[deed] }));
+    // Round QS: not a step twice as many cases take: all applicants for whom the works council was asked had a second interview, as had as many who were quick.
+    const most = telling.reduce((first, one) => one.beyond > first.beyond ? one : first), together = telling.filter(({ deed, beyond }) => beyond >= AS_MUCH * most.beyond && all[deed] <= AS_RARE * all[most.deed]).map(({ deed }) => ({ deed, at: left.reduce((sum, place) => sum + [...deeds[place]].indexOf(deed), 0) / theirs[deed] }));
     const best = together.reduce((first, one) => one.at < first.at ? one : first).deed;
     reasons.push({ kind: best < wide ? "through" : "again", step: best % wide, share: all[best] / over.length, cases: left.filter((place) => deeds[place].has(best)).map((place) => slow[place]) });
     left = left.filter((place) => !deeds[place].has(best));
@@ -222,7 +237,7 @@ function* sharedOf({ table, running }: Pick<LogCases, "table" | "running">, reas
 
 /** Round QR: two groups of cases by what makes their slow ones slow: consignee Nordmart's by the empties they return late, the others' by the crossing. */
 export interface SlowBeside {
-  /** Cases that took longer than this (seconds) are the slowest tenth of all those compared. */ limit: number;
+  /** Cases that took longer than this (seconds) are the slowest tenth of all those compared, or (`far`) the few far above the others. */ limit: number; far: boolean;
   /** So many of the cases of each that are over are among them. */ slow: Pair<number>; over: Pair<number>;
   rows: { /** "The wait for “Empty returned”". */ words: string; cases: Pair<number>; notable: boolean }[];
 }
@@ -240,12 +255,12 @@ export function* slowBesideSlices(cases: Pick<LogCases, "table" | "running">, si
   const reasons = found.reasons.filter((reason) => !(reason.kind === "through" && reason.step === given)), errors = errorsAmong(reasons.length);
   const rows = reasons.map((reason) => { const own: [number, number] = [0, 0]; for (const index of reason.cases) own[sides[index] - 1]++; return { words: deedWords(reason, table.names), cases: own, last: reason.kind === "rest" || reason.kind === "steps", notable: reason.kind !== "rest" && sharesApart(own[0], slow[0], own[1], slow[1], errors) }; });
   const gap = ({ cases: [a, b] }: (typeof rows)[number]) => Math.abs(a / slow[0] - b / slow[1]);
-  return rows.length ? { limit: found.limit, slow, over, rows: rows.sort((a, b) => Number(a.last) - Number(b.last) || gap(b) - gap(a)).map(({ words, cases, notable }) => ({ words, cases, notable })) } : null;
+  return rows.length ? { limit: found.limit, far: found.far, slow, over, rows: rows.sort((a, b) => Number(a.last) - Number(b.last) || gap(b) - gap(a)).map(({ words, cases, notable }) => ({ words, cases, notable })) } : null;
 }
 /** What stands over the rows. */
-export function slowBesideIntro({ limit, slow, over }: SlowBeside, names: Pair<{ words: string }>, duration: (seconds: number) => string): string {
+export function slowBesideIntro({ limit, far, slow, over }: SlowBeside, names: Pair<{ words: string }>, duration: (seconds: number) => string): string {
   const side = (at: 0 | 1) => `${count(slow[at])} ${names[at].words.startsWith("the ") ? "of " : ""}${names[at].words} (${shareText(slow[at], over[at])}${at ? "" : " of them"})`;
-  return `The tenth of the cases that took longest, over ${duration(limit)}: ${side(0)} and ${side(1)}. The shares are of these, the widest difference first.`;
+  return `${far ? "The few cases that took far longer than the others" : "The tenth of the cases that took longest"}, over ${duration(limit)}: ${side(0)} and ${side(1)}. The shares are of these, the widest difference first.`;
 }
 
 /** What made these cases slow, in words: "Going through “Reopened”". */
@@ -262,15 +277,25 @@ function deedWords(reason: SlowReason, names: readonly string[]): string {
 export const reasonWords = (reason: SlowReason, names: readonly string[]): string => deedWords(reason, names) + (reason.kind === "through" || reason.kind === "again" ? `, as ${shareText(reason.share, 1)} of all cases do` : "");
 /** "“Cover confirmed” or “Damage assessed”". */
 export const afterWords = ({ after }: { after: readonly number[] }, names: readonly string[]): string => after.map((step) => `“${names[step]}”`).join(" or ");
-export const slowIntro = ({ slow, limit, median }: SlowCases, duration: (seconds: number) => string): string =>
-  `The slowest tenth (${count(slow.length)} cases) took longer than ${duration(limit)}, while half of all are over within ${duration(median)}.`;
+export const slowIntro = ({ slow, limit, median, far, over }: SlowCases, duration: (seconds: number) => string): string =>
+  far ? `Most cases take about as long, but ${count(slow.length)} (${shareText(slow.length, over)}) took far longer than the others: over ${duration(limit)}, while half of all are over within ${duration(median)}.` : `The slowest tenth (${count(slow.length)} cases) took longer than ${duration(limit)}, while half of all are over within ${duration(median)}.`;
 /** What made at least half of them slow, for a line that ends on it; "" where no one reason did. `told`: the step whose wait the line has named. */
-export function mostSlowWords({ reasons, slow, limit }: SlowCases, names: readonly string[], duration: (seconds: number) => string, told: string): string {
+export function mostSlowWords({ reasons, slow, limit, far }: SlowCases, names: readonly string[], duration: (seconds: number) => string, told: string): string {
+  // Those have a line of their own (farSlowSentence).
+  if (far) return "";
   const [first] = [...reasons].sort((a, b) => b.cases.length - a.cases.length);
   if (first.kind === "steps" || first.kind === "rest" || first.cases.length < HALF * slow.length) return "";
   const share = shareText(first.cases.length, slow.length), name = `“${names[first.step]}”`, those = `of the slowest cases, which took longer than ${duration(limit)},`;
   if (first.kind === "wait") return names[first.step] === told ? ` In ${share} ${those} it is typically ${duration(first.here)}.` : ` ${share} ${those} lost most of that time waiting for ${name}, typically ${duration(first.here)} there.`;
   return ` ${share} ${those} ${first.kind === "through" ? `go through ${name}` : `do ${name} more than once`}, ${shareText(first.share, 1)} of all.`;
+}
+/** Round QS: a few cases took far longer though all others are alike, for a line of its own; what made at least half of them slow, or the two reasons most have. */
+export function farSlowSentence({ reasons, slow, over, limit, median }: SlowCases, shared: readonly (SlowShared | null)[] | null | undefined, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
+  const told = reasons.map((reason, place) => ({ reason, place })).filter(({ reason: { kind } }) => kind !== "steps" && kind !== "rest").sort((a, b) => b.reason.cases.length - a.reason.cases.length);
+  const does = (reason: SlowReason) => reason.kind === "wait" ? `waited for “${names[reason.step]}”` : reason.kind === "through" ? `went through “${names[reason.step]}”` : reason.kind === "again" ? `did “${names[reason.step]}” more than once` : "";
+  const share = ({ cases }: SlowReason) => cases.length === slow.length ? "All" : shareText(cases.length, slow.length), [first, second] = told, most = first.reason.cases.length >= HALF * slow.length, common = most ? shared?.[first.place] : null;
+  return [{ b: `${count(slow.length)} ${slow.length === 1 ? "case" : "cases"}` }, ` (${shareText(slow.length, over)}) took far longer than the others: over ${duration(limit)}, while half of all are over within ${duration(median)}. ${share(first.reason)} of them ${does(first.reason)}`
+    + (common ? ` (${common.words}: ${shareText(common.share, 1)}, otherwise ${shareText(common.otherwise, 1)}).` : !most && second ? `, ${share(second.reason)} ${does(second.reason)}.` : ".")];
 }
 /** "waited for Autohaus Kern: 62%, otherwise 20%", "region “Coast”: 82%, otherwise 20%". */
 export function slowSharedWords(reason: SlowReason, shared: SlowShared | null | undefined): string[] {
@@ -285,7 +310,7 @@ export function slowCaseTable(found: SlowCases, table: FlatCases, seconds: Float
   // A wait too few of them share to be a reason of the table is still what made this one case slow.
   const waited = (own: SlowStretch | null, index: number) => own && own.seconds - own.usual >= MOST * (seconds[index] - found.median) ? `The wait for “${names[own.step]}”` : undefined;
   return {
-    name: "Slowest cases", about: "The slowest tenth of the cases that are over, what made each slow, and its longest wait beyond the usual time",
+    name: "Slowest cases", about: "The slowest of the cases that are over (a tenth of them at most), what made each slow, and its longest wait beyond the usual time",
     columns: [{ header: "Case" }, { header: `Duration (${unit})`, kind: "hours" }, { header: "Events", kind: "count" }, { header: "What made it slow" }, { header: "Longest wait: after" }, { header: "Until" }, { header: `It took (${unit})`, kind: "hours" }, { header: `Usually (${unit})`, kind: "hours" }, { header: "Waited for" }],
     rows: found.slow.map((index, place) => {
       const own = found.stretches[place];

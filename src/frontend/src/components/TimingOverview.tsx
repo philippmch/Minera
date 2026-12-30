@@ -55,6 +55,7 @@ import { answersLast, answersNote, ownWaits } from "../asked-after";
 import { TableExport } from "./TableExport";
 import { StepSpanTiming } from "./StepSpanTiming";
 import { CasesBehind } from "./MapCaseList";
+import { NewerLink } from "./NewerEvents";
 import { PathWhy, StepWhy } from "./PathWhy";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
@@ -326,6 +327,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}
       {results && <TargetResults results={results} columns={cases?.table.columns} duration={shown} busy={busy} onKeepLate={onFilterCases ? keepLate : undefined}
         late={late} onCompareLate={onCompareLate && ((target) => onCompareLate(target.id))} onKeepBand={onFilterCases && ((target, band) => onFilterCases(band.cases.map((index) => cases!.table.ids[index]), true, `cases ${target.due!.step ? `with “${target.due!.step}” ` : ""}${band.label}${band.label === "on the day" ? " of" : " for"} their ${target.due!.label}`))} />}
+      {results && targets.length > 0 && <p className="filters-hint">Is there a later export? <NewerLink>Hold its cases to {targets.length === 1 ? "this target" : "these targets"}</NewerLink>.</p>}
       {cases && phaseStays && <PhaseTimes phases={phases} stays={phaseStays} cases={cases} duration={shown} working={Boolean(schedule)} busy={busy} fileBase={fileBase} onFilterCases={onFilterCases} onCondition={onCondition} onTable={onTable && ((phase) => onTable(PHASE_FIGURE + phase))} button={phasesButton} />}
       {cases && <WhatChanged periods={changed.periods} changes={changed.changes} names={activityNames} ids={cases.table.ids} duration={shown} busy={busy} onFilterCases={onFilterCases} onShowMonths={onShowMonths} onCompareSince={onCompareSince} />}
       {cases && onPlan && <OnPlanTimes items={onPlan} cases={cases} names={activityNames} busy={busy} onFilterCases={onFilterCases} />}

@@ -2,6 +2,7 @@
 // log, so the Timing view answers before any setting is touched (round KP).
 import type { DurationWords } from "./report-charts";
 import type { MineraExport, Trace } from "./types";
+import { onlyFewSlow } from "./far-longer";
 import { eventsIn } from "./lean-cases";
 import { parseInstant } from "./log-clock";
 import { eventTimes } from "./attribute-breakdown";
@@ -266,8 +267,19 @@ function cutBands(durations: readonly CaseDuration[], { step, start, bins, top }
 
 function cutBuckets(durations: readonly CaseDuration[], dateOnly: boolean): DurationBucket[] | null {
   const cut = cutAt(durations, dateOnly ? NICE_STEPS.filter(size => size >= 86400) : NICE_STEPS), bound = (seconds: number) => boundLabel(seconds, cut!.step, cut!.top);
-  return cut && cutBands(durations, cut, (from, to) => bandLabel(bound(from), bound(to)), `${bound(cut.top)} or more`);
+  return cut && farBand(cutBands(durations, cut, (from, to) => bandLabel(bound(from), bound(to)), `${bound(cut.top)} or more`), durations, dateOnly);
 }
+
+/** Round QS: the few cases far above all others in a band of their own: 132 payouts of six weeks stood with 37 of 16 days in "15 days 12 h or more". */
+function farBand(bands: DurationBucket[], durations: readonly CaseDuration[], dateOnly: boolean): DurationBucket[] {
+  const open = bands[bands.length - 1], sorted = Float64Array.from(durations, ({ seconds }) => seconds).sort(), far = sorted.length < FAR_AMONG ? null : onlyFewSlow(sorted);
+  if (far === null) return bands;
+  const unit = [86400, 3600, 60, 1].find((size) => far >= 2 * size && !(dateOnly && size < 86400)), from = unit ? Math.floor(far / unit) * unit : 0;
+  if (!(from > open.from)) return bands;
+  const count = durations.reduce((sum, { seconds }) => sum + (seconds >= from ? 1 : 0), 0), name = stepLabel(from, unit);
+  return count === open.count ? bands : [...bands.slice(0, -1), { ...open, label: `${open.label.replace(/ or more$/, "")} – ${name}`, to: from, count: open.count - count }, { label: `${name} or more`, from, to: Infinity, count }];
+}
+const FAR_AMONG = 100;
 
 export interface WaitingStep { from: string; to: string; count: number; median: number; mean: number; total: number; share: number; }
 

@@ -23,6 +23,7 @@ import { dayDuration, longDuration } from "../timing-overview";
 import type { MineraExport, Trace } from "../types";
 import { useChosenAmount } from "./AmountSelect";
 import { CaseLink } from "./CaseLink";
+import { NewerLink } from "./NewerEvents";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { useSliced } from "./useSliced";
@@ -121,6 +122,7 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
           {open === key && kept.missed > 0 && details(result)}
         </li>;
       })}</ul>}
+      {results.length > 0 && <p className="filters-hint">Is there a later export? <NewerLink>Hold its cases to {results.length === 1 ? "this rule" : "these rules"}</NewerLink>.</p>}
       {rules.length < MOST_RULES || draft.edits !== null ? <RuleEditor key={draft.edits ?? "new"} rule={draft.rule} edits={draft.edits !== null} traces={traces} table={log.table} running={log.running} cut={cut} names={names} small={small}
         onChange={(rule) => setDraft({ ...draft, rule })} onCancel={() => setDraft({ rule: NEW_RULE, edits: null })}
         known={rules.filter((other) => ruleKey(other) !== draft.edits)}

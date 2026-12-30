@@ -16,6 +16,7 @@ import { CellRows, eachOnce } from "./csv-cells";
 import { completeRecordsEnd, fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 import type { OrderColumns } from "./csv-newest-first";
 import { keepStepsTogether } from "./csv-step-marks";
+import { inChunks, inSlices, nextTurn, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
 
@@ -103,9 +104,11 @@ function rowReader(delimiter: string, columns: OrderColumns) {
       while (rows.next()) { cases.push(numbered(ids, (rows.cell(id) ?? "").trim())); steps.push(numbered(stepIds, (rows.cell(step) ?? "").trim(), names)); texts.push((rows.cell(time) ?? "").trim()); }
       return true;
     },
-    dated(): DatedRows & { dayFirst: boolean } {
-      const dayFirst = dayFirstColumn(texts.slice(0, 5000)), timeOf = eachOnce((text) => parseStartTime(text, dayFirst));
-      return { cases, steps, names, dayFirst, times: texts.map(timeOf) };
+    /** Round QS: in short steps: the times of 933,714 rows read at once stopped the page for 0.8 s while the log opened. */
+    *dated(): Slices<DatedRows & { dayFirst: boolean }> {
+      const dayFirst = dayFirstColumn(texts.slice(0, 5000)), timeOf = eachOnce((text) => parseStartTime(text, dayFirst)), times: number[] = [];
+      yield* inChunks(texts.length, (from, to) => { for (let row = from; row < to; row++) times.push(timeOf(texts[row])); });
+      return { cases, steps, names, dayFirst, times };
     },
   };
 }
@@ -117,7 +120,7 @@ async function mayLieAhead(file: File, delimiter: string, columns: OrderColumns,
     const from = part === PARTS ? Math.max(0, size - LAST_BYTES) : Math.floor(size * part / PARTS), text = await file.slice(from, part === PARTS ? size : from + PART_BYTES).text(), begun = text.indexOf("\n") + 1;
     if (!reader.read(`${header}\n${text.slice(begun, part === PARTS ? undefined : Math.max(begun, completeRecordsEnd(text)))}`)) return false;
   }
-  const { steps, times, names } = reader.dated(), last = new Float64Array(names.length).fill(-Infinity);
+  const { steps, times, names } = await inSlices(reader.dated()), last = new Float64Array(names.length).fill(-Infinity);
   let later = false;
   times.forEach((time, row) => { if (time < now + YEARS_AHEAD && time > last[steps[row]]) last[steps[row]] = time; if (time > now + DAY && time < now + YEARS_AHEAD) later = true; });
   const ending = ascending([...last].filter((time) => time > -Infinity)).reverse();
@@ -140,7 +143,9 @@ export async function fileWithoutRowsAhead(file: File, delimiter: string, column
   let read = true;
   await forEachPieceOf(file, (text) => read = reader.read(text));
   if (!read) return null;
-  const rows = reader.dated(), stop = rowsAhead(rows, now, joined);
+  const rows = await inSlices(reader.dated());
+  await nextTurn();
+  const stop = rowsAhead(rows, now, joined);
   if (!stop) return null;
   const ahead = (row: number) => rows.times[row] > stop.at && rows.times[row] < now + YEARS_AHEAD, kept = new Set<number>(), gone = new Set<number>(), counts = new Map<number, number>();
   rows.times.forEach((_, row) => { if (ahead(row)) { gone.add(rows.cases[row]); counts.set(rows.steps[row], (counts.get(rows.steps[row]) ?? 0) + 1); } else kept.add(rows.cases[row]); });

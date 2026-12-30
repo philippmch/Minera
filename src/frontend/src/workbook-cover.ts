@@ -30,7 +30,7 @@ export const SHEET_WORDS: Readonly<Record<string, string>> = {
   Phases: "How long the cases are in each phase of the process, and how many come back to it",
   "Phases by case": "How long each case is in each phase",
   "Slowest cases compared": "What made the slowest cases of each group slow, and for which share of them",
-  "Slowest cases": "The slowest tenth of the cases that are over, what made each slow, and its longest wait beyond the usual time",
+  "Slowest cases": "The slowest of the cases that are over (a tenth of them at most), what made each slow, and its longest wait beyond the usual time",
   "Rules and targets not kept": "Every newer case that breaks a rule or misses a target set on the open log and did not before, and by how much",
   "New about them": "Every newer case that does something no case of the open log does, and what that is",
   "Long at a step": "Every newer case that has been at a step for longer than 95% of the open log's cases ever were before they went on",

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–QQ (2026-11-05 to 2026-12-30, cloud container)
+## Review-fix loop, rounds T–QS (2026-11-05 to 2026-12-30, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,51 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round QS, the hundred-sixty-ninth usability round: the few cases that take far longer than all the others, from the rules and targets to a newer export held against them
+(big logs/speed/memory line, on QR and LM-C309). Frontend only.
+
+QR's first two ideas. Of 4,200 payouts nine in ten are on their way for 14 to 15 days, and 132 for six weeks. The slowest tenth begins at 15.2 days there, an ordinary time, so Timing said nothing of the 132; Compare began with the slowest quarter, three quarters of it ordinary cases; and the chart of durations had them in one bar with 37 cases of 16 days.
+
+| | before | now |
+|---|---|---|
+| Timing and the report, "Why the slowest cases take so long", where only a few are slow | nothing | "Most cases take about as long, but 132 (3%) took far longer than the others: over 21.8 days, while half of all are over within 14.5 days", with what made them slow and what they share |
+| "In short" of such a log | the usual path and the longest wait | also "132 cases (3%) took far longer than the others: … All of them went through “Documents requested” (country “PL”: 66%, otherwise 10%).", with "Keep only those 132"; two reasons where no one holds for half of them |
+| Compare, before anything is picked | the slowest quarter against the others | "Far slower (132 cases)" against the others, where there are at least 12 of them; below that they can be picked |
+| Chart of durations | "15 days 12 h or more: 169" | "15 days 12 h – 21 days: 37" and "21 days or more: 132" |
+| The step slow cases take, where they have no more steps than others | "A little longer at many steps": 83% of the slow traffic fines, 184 of the slow returns | "Going through “Send for Credit Collection”, as 40% of all cases do": 79%; "Going through “Search started”": 184 |
+| Opening 933,714 events | the page stops for 0.73 s | 0.28 s |
+| Rules, and targets on Timing | newer events could be held against them only from Transform | "Is there a later export? Hold its cases to these rules." opens "Newer events against this log" |
+
+What changed:
+- **From which case on** (new far-longer.ts): above one and a half times the median, and above the middle half by three times its width; at least 5 cases, at most a tenth. `onlyFewSlow` is null where the slowest tenth is clearly slower (1.2 times the median), so logs of widely spread durations stay as they were. Used by slow-where.ts, case-groups.ts (`far`) and timing-overview.ts (`farBand`): change them together.
+- **Reasons** (slow-where.ts): `slowCasesOf` picks the cases, `reasonsOf` says why. Where the slowest tenth shares no reason, the few far above are asked as well. Every slow case no wait explains is looked at for a step few others take, not only those with more steps than most. Of steps that go together the first is named only if hardly more cases take it than the most telling one (`AS_RARE`). The reasons stand by how many cases have them.
+- "In short" leaves the line out where it says already whose cases lie at that step ("17% of the cases with organism “Candida” take more than 5 days …").
+- `NewerLink` in components/NewerEvents.tsx.
+
+- **Opening a big log** (csv-rows-ahead.ts): the times of all rows are read in short steps.
+
+Checked: in Chrome on made-up logs of payouts, cultures, concrete lots and bookings (the last with nobody slow: nothing is told), phone width and dark; the text of the report's Word and Excel files read; on fifteen logs of the harness the table of slow cases before and after: the slowest tenth is told as it was, and more of it by a step (turbine repairs 82% instead of 53%). Of eight public logs only Road Traffic was looked at again after that last change. 933,714 events: the table on Timing 0.6 s after the view opens, what the slow cases share 0.05 s later; the longest page stop while the log opens 0.28 s instead of 0.73. The whole frontend test run passes (16,568 of 16,568, with this round's own); the change to csv-rows-ahead.ts came after it, and the 98 tests that reach that file pass with it. No C++ changed.
+
+Known: how many cases the last bar of the chart holds can differ by a few from the number in the text: the bar begins at a whole day or hour. On a log where a few cases are far slower and still run, only those that are over are explained.
+
+Lessons:
+- A share ("the slowest tenth") is a rule for logs whose times are spread. Look for the gap first where all are alike.
+- What Compare shows before anything is picked is what most people see of it.
+- The rest line of a table is worth reading: 83% "a little longer at many steps" on a well-known log meant that a question was never asked of those cases.
+
+Ideas for QT, biggest first:
+- Newer events: say which of the newer cases take far longer than the open log's (its limit is known now), not only which steps do.
+- Slow cases with two reasons are counted under the first; 14% of the slow traffic fines wait three years for credit collection, 79% go through it at all: say the second beside the first.
+- The answer for split steps carries counts for every case (C++), so that the log need not be fetched to name them.
+- "Case paths as a prefix tree", "Event streams with every method" and the acquisition form still speak of methods; they are for those who look for them by name.
+- A diagram for POWL (it shows its own graph).
+- The workload of each person where some cells are empty: the backend refuses it ("workload resource must be a string", log_to_features.cpp).
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample. A slow machine and a slow room do not share a line there.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
 
 Round QR, the hundred-sixty-eighth usability round: what many of the slowest cases with one reason share, two groups' reasons for slow cases side by side, newer events against the open log's rules and targets
 (big logs/speed/memory line, on LM-C309 and QQ). Frontend only.

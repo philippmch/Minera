@@ -94,7 +94,7 @@ import { valueChangeSentence, valueText, type ValueChange } from "./value-change
 import { changePicture, endsPicture, mapPicture, periodsPicture, type ReportPicture } from "./report-pictures";
 import { namedWithUnit } from "./unit-words";
 
-import { afterWords, mostSlowWords, reasonWords, slowBesideIntro, slowIntro, slowSharedWords, type SlowCases, type SlowShared } from "./slow-where";
+import { afterWords, farSlowSentence, mostSlowWords, reasonWords, slowBesideIntro, slowIntro, slowSharedWords, type SlowCases, type SlowShared } from "./slow-where";
 export { shareText };
 
 /** A run of text; `b` in bold. */
@@ -450,7 +450,7 @@ const apart = ({ median, othersMedian }: { median: number; othersMedian: number 
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
 interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources" | "conformance" | "behavior"; kind?: "news" | "held" | "end" | "path" | "wait" | "work" | "minor" | "slight" | "longer" | "plain" | "here" | "booked"; /** The heading it stands under there. */ part?: string; /** Round LM-C273: it tells cases far apart, which a line of its kind before it is not to hide. */ strong?: boolean }
-const OVERDUE_PART = "Overdue as the log ends", WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait", STANDSTILL_PART = "When a step stood still", NEW_PART = "Steps that are new", PLAN_PART = "Planned and real times", HELD_UP_PART = "Held up as the log ends", SET_DAYS_PART = "Steps on a few set days", ITS_DAY_PART = "Steps that wait for their day";
+const SLOW_PART = "Why the slowest cases take so long", OVERDUE_PART = "Overdue as the log ends", WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait", STANDSTILL_PART = "When a step stood still", NEW_PART = "Steps that are new", PLAN_PART = "Planned and real times", HELD_UP_PART = "Held up as the log ends", SET_DAYS_PART = "Steps on a few set days", ITS_DAY_PART = "Steps that wait for their day";
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[]; /** Round LM-C253: the cases it is about. */ cases?: FoundCases; /** Round QN: the main steps of a log whose cases hardly share a path. */ steps?: Pick<MainStepsPaths, "steps" | "without"> }
 
@@ -1024,6 +1024,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C300: a quarter of one branch's deposits lie for over a month, though its cases typically wait no longer than the others.
   const [lying] = tailsUntold(f, activityNames, duration, [...newly, ...items.map((item) => plainText(item.text))]);
   if (lying) { tell({ view: "timing", kind: "longer" }, longTailSentence(lying, activityNames)); of(casesAt(lying.ids, longTailCases(lying, activityNames), total)); }
+  // Round QS: 132 of 4,200 payouts took three times as long as the others, and nothing said so: typically all take a fortnight.
+  const farSlow = f.slowCases?.far ? f.slowCases : null, [whatSlows] = farSlow ? [...farSlow.reasons].sort((a, b) => b.cases.length - a.cases.length) : [];
+  if (farSlow && !(lying && whatSlows.kind === "wait" && whatSlows.step === lying.to && lying.held >= farSlow.slow.length / 2)) { tell({ view: "timing", kind: "longer", part: SLOW_PART }, farSlowSentence(farSlow, f.slowShared, activityNames, duration)); of(casesAt(farSlow.slow, "cases that took far longer than the others", total)); }
   // Round LM-C102: the steps tell more than the columns where they part the cases further.
   if (step && (!value || apart(step) > apart(value))) tell(null, [
     step.kind === "again" ? "Cases with " : step.kind === "ends" ? "Cases " : "Cases going ", { b: step.label },
@@ -1228,7 +1231,7 @@ function slowBlocks({ slowCases: slow, slowShared, data, duration }: ReportFindi
   if (!slow) return [];
   const names = data.activities.map((activity) => activity.name), shared = slow.reasons.map((reason, place) => { const words = slowSharedWords(reason, slowShared?.[place]).join("; "); return words.charAt(0).toUpperCase() + words.slice(1); }), common = shared.some(Boolean);
   return [
-    { kind: "subheading", text: "Why the slowest cases take so long" },
+    { kind: "subheading", text: SLOW_PART },
     { kind: "text", small: true, text: [slowIntro(slow, duration)] },
     { kind: "table", columns: [{ header: "What made them slow" }, { header: "Slow cases", right: true }, { header: "After" }, { header: "Their wait", right: true }, { header: "Usual wait", right: true }, ...common ? [{ header: "What many of them share" }] : []],
       rows: slow.reasons.map((reason, place) => [reasonWords(reason, names), `${count(reason.cases.length)} (${shareText(reason.cases.length, slow.slow.length)})`, ...reason.kind === "wait" ? [afterWords(reason, names), duration(reason.here), duration(reason.usual)] : ["", "", ""], ...common ? [shared[place]] : []]) },

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CsvOptions } from "../api";
 import { ruleReady, useCaseRules } from "../case-rules";
 import { caseTargets, useCaseTargets } from "../case-target";
@@ -25,6 +25,15 @@ interface Read { file: File; newer: NewerCase[]; table: NewerTable | null; /** R
 const readBeside = new WeakMap<MineraExport, Read>();
 export const hasNewerEvents = (data: MineraExport): boolean => readBeside.has(data);
 export const forgetNewerEvents = (data: MineraExport): void => { readBeside.delete(data); };
+
+let asked = false;
+/** Round QS: whether somebody came by NewerLink; `false` once the page has opened on it. */
+export const newerEventsAsked = (): boolean => asked;
+export const newerEventsOpened = (): void => { asked = false; };
+/** Round QS: from the rules and targets that are set to a later export held against them. */
+export function NewerLink({ children }: { children: ReactNode }) {
+  return <a href="#/view/transformation" title="Choose a later export: which of its cases go against what is set here, and which did already" onClick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey) asked = true; }}>{children}</a>;
+}
 
 /** Round QR: how the newer cases do by one rule or target, and how the open log's did. */
 function KeptLine({ kept: { words, rule, toStep, waiting, now, before, missing }, own }: { kept: KeptNow; own: string }) {
