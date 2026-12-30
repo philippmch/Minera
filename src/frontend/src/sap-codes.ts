@@ -312,10 +312,34 @@ export function sapStepWords(column: string): ((code: string) => string) | undef
   return words && ((code) => words.get(code.trim()) ?? code.trim());
 }
 
+/** Round LM-C314: the status codes of air cargo's messages (FSU), the same at every airline. */
+const AIR_CARGO = table(`
+BKD Booked
+FOH Freight on hand
+RCS Received from shipper
+RCT Received from another airline
+PRE Prepared for loading
+MAN Manifested
+DEP Departed
+ARR Arrived
+RCF Received from flight
+AWR Documents arrived
+NFD Consignee notified
+AWD Documents handed over
+CRC Reported to customs
+CCD Cleared by customs
+TGC Handed to customs
+TRM To be transferred
+TFD Transferred to another airline
+DLV Delivered
+DDL Delivered to the door
+DIS Discrepancy`);
+
 /** Each table with the names its column goes by; null: its codes are told by themselves. */
 const TABLES: readonly { what: string; column: RegExp | null; words: ReadonlyMap<string, string>; /** Codes one of which must be among the steps: a list of 1, 2 and 3 can be anybody's. */ with?: readonly string[] }[] = [
   { what: "SAP transactions", column: null, words: TRANSACTIONS },
   { what: "SAP order statuses", column: null, words: STATUSES },
+  { what: "air cargo's status codes", column: null, words: AIR_CARGO, with: ["RCS", "RCF", "DLV"] },
   { what: "SAP movement types", column: /^bwart$|movement[ _-]?type|bewegungsart/i, words: MOVEMENTS },
   { what: "SAP history types", column: /^vgabe$/i, words: ORDER_HISTORY },
   { what: "SAP history categories", column: /^bewtp$/i, words: HISTORY_CATEGORIES },

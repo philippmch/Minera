@@ -1,11 +1,14 @@
 // Round LM-C313: asks for what stands out in an object-centric log (ocel-in-short.ts), one type of object after the other.
-import { requestOcelTypeText } from "./api";
+import { requestOcelTypeText, type FilterOptions } from "./api";
 import { sharedObjectTypes } from "./ocel-preparation";
-import type { OcelInShort, OcelLine, OcelTypeLines } from "./ocel-in-short";
+import type { OcelBetween, OcelInShort, OcelPlace, OcelTypeLines } from "./ocel-in-short";
 import type { OcelOverview, OcelTypeRow } from "./ocel-overview";
 
+/** Round LM-C314: what is shown of one type's log once it is open: the view a line has its figures on, or the cases it is about. */
+export interface OcelOpenThen { at?: OcelPlace; filters?: FilterOptions }
+
 export type OcelInShortAsked = { type: string; xes: string } | { done: true };
-export type OcelInShortSaid = { type: OcelTypeLines | null } | { between: OcelLine[] } | { failed: string };
+export type OcelInShortSaid = { type: OcelTypeLines | null } | { between: OcelBetween[] } | { failed: string };
 
 /** Types a log is told of at most, and steps their objects take together up to which it is looked at without being asked. */
 const MOST_TYPES = 5;

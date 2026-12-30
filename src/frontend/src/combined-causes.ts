@@ -23,7 +23,8 @@
 // Round LM-C185: and what comes after a step that not all cases take, among those that take it, as outcomes.ts does for one thing alone: of the
 // payment plans agreed for 9 instalments or more and 800 or more 40% are broken, of the others 10%, and as most cases never agree on a plan
 // that was lost among all cases. The other way round, that most orders with a discount of 25% go through "Approved" is only that they are asked for.
-import { caseValues, compareMedians, countsUp, OWNER_KEY, itemColumns, restatesSpan, rowsOfCases, saysNothing, severalAmounts, tellingColumns, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type SpanMeasure } from "./attribute-breakdown";
+import { plannedColumnName } from "./csv-column-guess";
+import { caseValues, stepsNamedLike, compareMedians, countsUp, OWNER_KEY, itemColumns, restatesSpan, rowsOfCases, saysNothing, severalAmounts, tellingColumns, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type SpanMeasure } from "./attribute-breakdown";
 import { countsPieces, onlyLarger } from "./by-size";
 import { cameOfCases, saysOutcome } from "./case-columns";
 import { leastGap } from "./least-gap";
@@ -421,9 +422,11 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
     if (kinds.some((kind) => insteadOfGap(kind, gap.lacks))) continue;
     const own = fewerGiven(gap) ? 0 : 1, rest = 1 - own, { lacks } = gap;
     const told: Told[] = [], unsure = Math.abs(cases[0] / sides[0] - cases[1] / sides[1]) > RUNNING;
+    // Round LM-C314: that a mortgage offer nobody planned for never comes is what the missing plan means.
+    const planned = plannedColumnName(gap.key) ? stepsNamedLike(gap.key, steps.map((step) => table.names[step])) : null;
     const byValue = kinds.find((kind) => !kind.number && kind.bins > 2 && kind.picks.some(({ cause }) => cause.kind === "value" && cause.key === gap.key));
     for (let step = 0; step < steps.length && Math.min(...cases) >= FEWEST; step++) {
-      if (again[step] === 1) continue;
+      if (again[step] === 1 || planned?.[step]) continue;
       const share = held[1][step] / cases[1], beside = held[0][step] / cases[0];
       if (unsure || !wide(share, beside) || !sharesApart(held[1][step], cases[1], held[0][step], cases[0], errors)) continue;
       const does = goThrough(read, step);
@@ -432,7 +435,7 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
       const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases[0] * cases[1] / (cases[0] + cases[1]));
       told.push({ gap, weight: beyond * (own === 1 === share > beside ? 1.5 : 1), comes: { step: steps[step], twin: firstTwin(table, steps[step]), ...lastThere(table, steps[step]), cases: cases[own], held: held[own][step], others: cases[rest], othersHeld: held[rest][step] } });
     }
-    const after = unsure ? null : yield* afterGate(gap, own);
+    const after = unsure ? null : yield* afterGate(gap, own, planned);
     if (after && told.every(({ weight }) => weight < AS_MUCH * after.weight)) told.push(after);
     if (lacking.length < MOST_GAPS) lacking.push({ of: Int16Array.from(lacks), bins: 2, picks: [{ from: own, to: own, cause: gapCause(gap) }] });
     // Round LM-C181: how long the cases with the one value wait is told with the other values (waitStandOutSlices).
@@ -454,7 +457,7 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
    * Round LM-C265: what those cases go on to from a step only some come to. A coffee machine whose serial number nobody wrote down gets the wrong
    * part: 27% of those a part is fitted to are called for again, 11% of the others; among all repairs, most of which need no part, it was 13% and 9%.
    */
-  function* afterGate(gap: (typeof found)[0], own: number): Slices<Told | null> {
+  function* afterGate(gap: (typeof found)[0], own: number, planned: readonly boolean[] | null): Slices<Told | null> {
     const count = steps.length, rest = 1 - own, came = [new Int32Array(count), new Int32Array(count)], next = [new Int32Array(count * count), new Int32Array(count * count)], right = new Int32Array(count * count), back = new Int32Array(count * count);
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (over[index]) for (let at = start[index]; at < start[index + 1]; at++) {
       came[gap.lacks[index]][did[at]]++;
@@ -464,7 +467,7 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
     const sure = errorsAmong(Math.max(1, found.length * count * count)) + SURER, ways: { gate: number; step: number; weight: number }[] = [];
     for (let gate = 0; gate < count; gate++) for (let step = 0; step < count; step++) {
       const way = gate * count + step, cases = came.map((side) => side[gate]);
-      if (gate === step || again[step] === 1 || again[gate] === 1 || Math.min(...cases) < FEWEST || back[way] > EITHER_WAY * (next[0][way] + next[1][way])) continue;
+      if (gate === step || planned?.[step] || again[step] === 1 || again[gate] === 1 || Math.min(...cases) < FEWEST || back[way] > EITHER_WAY * (next[0][way] + next[1][way])) continue;
       const [beside, share] = next.map((side, which) => side[way] / cases[which]);
       if (Math.max(share, beside) >= ALWAYS || !wide(share, beside) || !sharesApart(next[1][way], cases[1], next[0][way], cases[0], sure)) continue;
       ways.push({ gate, step, weight: Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(cases[0] * cases[1] / (cases[0] + cases[1])) * (own === 1 === share > beside ? 1.5 : 1) });

@@ -5,6 +5,9 @@
 // Each kind of object is asked for as the log it opens as (ocel-object-type-log.ts), and told of by the same findings.
 // What no such log can say by itself comes first: what waits for what where objects come together, and which objects
 // never meet one they should.
+import { breakdownFilters, requestCaseIds } from "./attribute-breakdown";
+import type { FilterOptions } from "./api";
+import { casesWithIds, type FoundCases } from "./finding-cases";
 import { inShort, inShortParts } from "./report";
 import { reportFindingSlices } from "./report-findings";
 import { longDuration } from "./timing-overview";
@@ -13,9 +16,16 @@ import { wholly } from "./slices";
 import type { DurationStats, MineraExport, Trace, TraceEvent } from "./types";
 
 export type OcelLine = readonly (string | { b: string })[];
+/** Round LM-C314: the objects a line is about, by the filters that keep them where their type is open as a log. */
+export interface OcelCases { type: string; count: number; words: string; filters: FilterOptions }
+/** The view of a type's own log that has a line's figures, and the heading they stand under. */
+export interface OcelPlace { view: string; part?: string }
+export interface OcelBetween { text: OcelLine; cases?: OcelCases }
 /** What is said of the objects of one type; `usual` lines say how they mostly go. */
-export interface OcelTypeLines { type: string; objects: number; lines: { text: OcelLine; usual: boolean }[]; more: number }
-export interface OcelInShort { between: OcelLine[]; types: OcelTypeLines[] }
+export interface OcelTypeLine { text: OcelLine; usual: boolean; at?: OcelPlace; cases?: OcelCases }
+/** `took`: how long one typically takes from its first step to its last, in seconds. */
+export interface OcelTypeLines { type: string; objects: number; took: number; lines: OcelTypeLine[]; more: number }
+export interface OcelInShort { between: OcelBetween[]; types: OcelTypeLines[] }
 /** One type's objects as the log they open as. */
 export interface FlatLog { type: string; names: string[]; traces: Trace[] }
 
@@ -82,12 +92,43 @@ export function countedLog({ type, names, traces }: FlatLog): MineraExport {
 
 /** Lines said of one type; a log opened by itself has room for more. */
 const MOST_LINES = 3, MOST_USUAL = 1;
+/** The filters go to the page, which knows nothing of this log's cases. */
+const keptBy = (type: string, cases: FoundCases, traces: readonly Trace[]): OcelCases => ({ type, count: cases.count, words: cases.words, filters: breakdownFilters(null, cases.request(traces)).filters });
+
+/** Orders a line about their items must speak of, and how many of one order there are for them to be told of by their orders. */
+const ENOUGH_ORIGINS = 12, COME_TOGETHER = 1.3;
+/**
+ * Round LM-C314: the items of an order come by one event and go the same way at the same time: 24 of them are not 24 cases that show a
+ * rule, but the three orders of one customer. Null where each object begins by an event of its own.
+ */
+export function originsOf(traces: readonly Trace[], ids: readonly (readonly string[])[]): ((cases: readonly string[]) => number) | null {
+  const origin = new Map(traces.map(({ case_id }, place) => [case_id, ids[place][0]]));
+  return traces.length < COME_TOGETHER * new Set(origin.values()).size ? null : (cases) => new Set(cases.map((id) => origin.get(id))).size;
+}
+const idsKept = (cases: FoundCases, traces: readonly Trace[]): readonly string[] => { const request = cases.request(traces); return request.row.picked?.ids ?? requestCaseIds(traces, request); };
+
+const findingsOf = (log: FlatLog, data = countedLog(log)) => wholly(reportFindingSlices({ data, traces: log.traces, working: { on: false, text: "" }, map: null, mapNote: null } as never));
+type Told = ReturnType<typeof inShort>["shown"][number];
+/** What a line about a change is of: the names in it, or how it begins where it has none. */
+const changeOf = ({ text }: Told): string => { const said = text.map((run) => typeof run === "string" ? run : run.b).join(""); return [...said.matchAll(/“[^”]*”/g)].map(([name]) => name).join() || said.split(" ", 2).join(" "); };
+/**
+ * Round LM-C314: a change over time is only told of the items if the log of one item an order has it too: one late lorry with forty items on
+ * it made "since March the items take 3 days longer", forty times the same delay.
+ */
+function heldToOrigins(lines: readonly Told[], log: FlatLog & { ids?: readonly (readonly string[])[] }): Told[] {
+  if (!lines.some(({ at }) => at?.kind === "news")) return [...lines];
+  const seen = new Set<string>(), traces = log.traces.filter((_, place) => { const from = log.ids![place][0]; return !seen.has(from) && Boolean(seen.add(from)); });
+  const changes = new Set(inShort(findingsOf({ type: log.type, names: log.names, traces })).shown.filter(({ at }) => at?.kind === "news").map(changeOf));
+  return lines.filter((item) => item.at?.kind !== "news" || changes.has(changeOf(item)));
+}
+
 /** What a type's own log says first when it is opened. */
-export function linesOfType(log: FlatLog): OcelTypeLines {
-  const data = countedLog(log), found = wholly(reportFindingSlices({ data, traces: log.traces, working: { on: false, text: "" }, map: null, mapNote: null } as never));
-  const { shown, more } = inShort(found), { usual, apart } = inShortParts(shown), told = apart.slice(0, MOST_LINES), rest = usual.slice(0, Math.max(MOST_USUAL, MOST_LINES - told.length));
-  const line = (item: (typeof shown)[number], isUsual: boolean) => ({ text: item.text as OcelLine, usual: isUsual });
-  return { type: log.type, objects: log.traces.length, lines: [...told.map((item) => line(item, false)), ...rest.map((item) => line(item, true))], more: more + shown.length - told.length - rest.length };
+export function linesOfType(log: FlatLog & { ids?: readonly (readonly string[])[] }): OcelTypeLines {
+  const data = countedLog(log), found = findingsOf(log, data);
+  const origins = log.ids ? originsOf(log.traces, log.ids) : null, { shown: all, more } = inShort(found), shown = origins ? heldToOrigins(all.filter(({ cases }) => !cases || origins(idsKept(cases, log.traces)) >= Math.min(ENOUGH_ORIGINS, cases.count)), log) : all;
+  const { usual, apart } = inShortParts(shown), told = apart.slice(0, MOST_LINES), rest = usual.slice(0, Math.max(MOST_USUAL, MOST_LINES - told.length));
+  const line = ({ text, at, cases }: (typeof shown)[number], isUsual: boolean): OcelTypeLine => ({ text: text as OcelLine, usual: isUsual, ...(at && at.view !== "log" ? { at: { view: at.view, ...(at.part ? { part: at.part } : {}) } } : {}), ...(cases ? { cases: keptBy(log.type, cases, log.traces) } : {}) });
+  return { type: log.type, objects: log.traces.length, took: data.performance!.case_duration!.median, lines: [...told.map((item) => line(item, false)), ...rest.map((item) => line(item, true))], more: more + shown.length - told.length - rest.length };
 }
 
 /** What one event is to the objects of a type: how many of them had a step before it, and when the first and the last of them had it. */
@@ -130,8 +171,8 @@ export function severalOf(type: string): string {
 }
 
 /** What only the objects together say. `aside`: the types there are few objects of, such as customers, that nothing waits for. */
-export function linesBetween(logs: readonly (FlatLog & { ids: string[][] })[], aside: readonly string[] = []): OcelLine[] {
-  const own = logs.filter(({ type }) => !aside.includes(type)), events = new Map<string, MetEvent>(), typical = new Map<string, number>(), lines: { weight: number; text: OcelLine }[] = [];
+export function linesBetween(logs: readonly (FlatLog & { ids: string[][] })[], aside: readonly string[] = []): OcelBetween[] {
+  const own = logs.filter(({ type }) => !aside.includes(type)), events = new Map<string, MetEvent>(), typical = new Map<string, number>(), lines: (OcelBetween & { weight: number })[] = [];
   let end = -Infinity;
   for (const { type, names, traces, ids } of own) {
     const took: number[] = [];
@@ -193,9 +234,9 @@ export function linesBetween(logs: readonly (FlatLog & { ids: string[][] })[], a
     // One begun shortly before the log ends may yet meet it.
     const nearly = since.sort((a, b) => a - b)[Math.floor(0.95 * (since.length - 1))], old = (begun: number) => end - begun > nearly * 1.5, lacking = without.filter(old).length, asked = traces.flatMap((trace, place) => old(Date.parse(trace.events[0].timestamp)) ? [{ trace, lacks: !ids[place].some((id) => events.get(id)!.types.has(other)) }] : []), all = asked.length;
     if (lacking < LACK_OBJECTS || lacking < LACK_LEAST * all || lacking > LACK_MOST * all) continue;
-    const why = whichLack(asked, other);
+    const why = whichLack(asked, other), cases = casesWithIds(asked.flatMap(({ trace, lacks }) => lacks ? [trace.case_id] : []), `cases with none of the ${severalOf(other)}`, traces.length);
     lines.push({ weight: Infinity, text: [{ b: `${shareText(lacking, all)} of the ${severalOf(type)} have none of the ${severalOf(other)}` }, ` (${lacking.toLocaleString("en-US")} of ${all.toLocaleString("en-US")}); the others mostly ${nearly < 1000 ? "have theirs from the start" : `get theirs within ${time(nearly)}`}.`,
-      ...why ? [" Of those with ", { b: `${why.key} “${why.value}”` }, ` it is ${shareText(why.lacking, why.of)}, of the rest ${shareText(lacking - why.lacking, all - why.of)}.`] : []] });
+      ...why ? [" Of those with ", { b: `${why.key} “${why.value}”` }, ` it is ${shareText(why.lacking, why.of)}, of the rest ${shareText(lacking - why.lacking, all - why.of)}.`] : []], ...(cases ? { cases: keptBy(type, cases, traces) } : {}) });
   }
-  return lines.sort((a, b) => b.weight - a.weight).slice(0, MOST_BETWEEN).map(({ text }) => text);
+  return lines.sort((a, b) => b.weight - a.weight).slice(0, MOST_BETWEEN).map(({ text, cases }) => ({ text, ...(cases ? { cases } : {}) }));
 }

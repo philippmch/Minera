@@ -11,6 +11,7 @@ import type { GraphLayout } from "../layout";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { firstSections, reportAbout, reportSections, REPORT_SECTIONS, type Report, type ReportFindings, type ReportSection, type ReportSectionId } from "../report";
 import { REPORT_CSS, reportBody, reportHtml } from "../report-html";
+import { printReport } from "../report-print";
 import { crossSheets, tableTitle } from "../cross-table";
 import { ownTablesSection, SLIDE_PERIODS, withOwnTables } from "../own-tables-report";
 import { useOwnTables } from "../own-tables";
@@ -53,31 +54,6 @@ function Paper({ report }: { report: Report }) {
     if (same) window.scrollBy(0, same.getBoundingClientRect().top - at);
   }, [body]);
   return <div className="report-paper" ref={host} />;
-}
-
-/** Prints a page of its own (the browser's dialog also saves it as PDF, named after the report). */
-function printReport(report: Report) {
-  const frame = document.createElement("iframe");
-  frame.title = "Report to print";
-  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
-  frame.srcdoc = reportHtml(report);
-  const before = document.title;
-  let done = false;
-  const finish = () => {
-    if (done) return;
-    done = true;
-    document.title = before;
-    window.setTimeout(() => frame.remove(), 1000);
-  };
-  frame.onload = () => {
-    const page = frame.contentWindow;
-    if (!page) { finish(); return; }
-    page.addEventListener("afterprint", finish);
-    document.title = report.title;
-    page.focus();
-    page.print();
-  };
-  document.body.append(frame);
 }
 
 /** Round LM-C65: the log's main findings as one document, to print, send or edit further. */

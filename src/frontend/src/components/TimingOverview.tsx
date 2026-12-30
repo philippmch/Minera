@@ -20,7 +20,7 @@ import { clockPlanSlices } from "../clock-plans";
 import { onlyLate, onPlanSlices, onPlanTable } from "../on-plan";
 import { noProcess } from "../booked-hours";
 import { heldUpBeside, heldUpSlices, withoutHeldUp } from "../held-up";
-import { overdueSlices, ownDateSlices } from "../overdue";
+import { calledOffSlices, overdueSlices, ownDateSlices } from "../overdue";
 import { itsDaySlices } from "../before-date";
 import { setDaySlices, withoutSetDays } from "../set-days";
 import { standstillsKeptSlices, standstillSlices, standstillTable } from "../standstills";
@@ -197,7 +197,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const standstills = useSliced(() => !cases ? known(null) : !filtered ? standstillSlices(cases, clock, measure) : whole ? standstillsKeptSlices(whole, cases.table, clock, measure) : known(null), [cases, filtered, whole, clock, measure], small && smallBeside(whole));
   const onPlan = useSliced(function* () { return cases ? (yield* onPlanSlices(cases.table, yield* casePeriodSlices(cases.table, clock, measure, cases.later), yield* clockPlanSlices(traces, cases.table))).filter((item) => !(filtered && onlyLate(item))) : null; }, [cases, traces, filtered, clock, measure], small);
   // Round LM-C273: and the cases whose day has passed without what was due.
-  const overdue = useSliced(function* () { if (!inWhole || !results || !onPlan) return null; const own = yield* ownDateSlices(inWhole, targetSettings, measure), dues = [...own ? [own.result] : [], ...results]; return yield* overdueSlices(inWhole, dues, onPlan.filter(({ label }) => !dues.some(({ target }) => target.due?.label === label))); }, [inWhole, results, onPlan, measure], small);
+  const overdue = useSliced(function* () { if (!inWhole || !results || !onPlan) return null; const own = yield* ownDateSlices(inWhole, targetSettings, measure), dues = [...own ? [own.result] : [], ...results]; return yield* overdueSlices(inWhole, dues, onPlan.filter(({ label }) => !dues.some(({ target }) => target.due?.label === label)), dues.length || onPlan.length ? yield* calledOffSlices(traces, yield* attributeBreakdownSlices(traces, { measure: schedule?.measure })) : null); }, [inWhole, results, onPlan, measure], small);
   // Round LM-C274: the cases of a kind still at a step the others go on from, and the steps on a few set days; what only follows from either is no change.
   const heldUp = useSliced(() => !inWhole || !endings || endings.stopped?.along || mostStop(endings.stopped) ? known(null) : heldUpSlices(inWhole, measure), [inWhole, endings, measure], small);
   const setDays = useSliced(() => cases && !noProcess(traces) ? setDaySlices(cases.table, clock, measure) : known([]), [cases, traces, clock, measure], small);

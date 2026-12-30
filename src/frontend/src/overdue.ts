@@ -6,7 +6,8 @@
 // work through.
 import { stepBeforeDate, stepOfDate } from "./case-dates";
 import { caseTargets, countTarget, MET, MISSED, MOST_TARGETS, NO_TARGET, OPEN, targetLateness, withDueTarget, type CaseTarget, type TargetCount, type TargetResult, type TargetSetting } from "./case-target";
-import type { SpanMeasure } from "./attribute-breakdown";
+import { caseValues, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { saysHowItEnded } from "./case-columns";
 import type { ComparisonText } from "./compare";
 import type { OnPlan } from "./on-plan";
 import { targetsOfLogSlices, type LogCases } from "./over-time";
@@ -15,6 +16,7 @@ import { inChunks, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import { mostOftenSlices, oftenWords, type LateWhy } from "./target-late";
 import { longDuration } from "./timing-overview";
+import type { Trace } from "./types";
 
 export interface Overdue {
   /** The date's name, and the step that has not come; null where the case is to be over by then. */
@@ -52,11 +54,24 @@ export function* ownDateSlices(cases: LogCases, settings: readonly TargetSetting
   return of >= DATED && of >= OF_ALL * cases.table.ids.length && kept.met >= ANY_KEPT * of ? { target: result.target, kept, lateness: targetLateness(result), set, result, often: kept.missed ? yield* mostOftenSlices(result, cases.table, true) : null } : null;
 }
 
-/** The cases whose day has passed without what is due, for the targets by a date (`results`) and the steps held against a planned one (`plans`). */
-export function* overdueSlices(cases: LogCases, results: readonly TargetResult[], plans: readonly OnPlan[]): Slices<Overdue[]> {
+/** Values that say a case is not gone on with. */
+const OFF = /(?:^|[^\p{L}])(?:cancell?ed|cancellation|fallen through|fell through|withdrawn|abandon(?:ed)?|called off|aborted|lost|rejected|refused|declined|dropped|terminated|void(?:ed)?|storniert|abgebrochen|abgelehnt|zurückgezogen|geplatzt|annulée?|refusée?|cancelad[oa]|rechazad[oa]|annullat[oa]|geannuleerd|afgewezen|ingetrokken)(?:[^\p{L}]|$)/iu, HOW_IT_STANDS = /(?:^|[^\p{L}])(?:status|state|stage)(?:[^\p{L}]|$)/iu;
+/** Round LM-C314: the cases a column says nobody goes on with (a house sale with Outcome "Fallen through"): what was planned of them is not overdue. */
+export function* calledOffSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[]): Slices<Uint8Array | null> {
+  let off: Uint8Array | null = null;
+  for (const entry of breakdowns) {
+    if (entry.level !== "case" && !entry.perCase || !(saysHowItEnded(entry.key) || HOW_IT_STANDS.test(entry.key)) || !entry.values.some(({ value }) => OFF.test(value))) continue;
+    const valueOf = caseValues(traces, entry), own = off ??= new Uint8Array(traces.length);
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) if (OFF.test(valueOf(index) ?? "")) own[index] = 1; });
+  }
+  return off;
+}
+
+/** The cases whose day has passed without what is due, for the targets by a date (`results`) and the steps held against a planned one (`plans`); `off`: those nobody goes on with. */
+export function* overdueSlices(cases: LogCases, results: readonly TargetResult[], plans: readonly OnPlan[], off: Uint8Array | null = null): Slices<Overdue[]> {
   const { table, running, end } = cases, found: Overdue[] = [], size = table.ids.length;
   const add = function* (label: string, step: string | null, state: (index: number) => number, at: Float64Array): Slices<void> {
-    const met = Int8Array.from(running, (_, index) => state(index)), late: number[] = [];
+    const met = Int8Array.from(running, (_, index) => off?.[index] ? OPEN : state(index)), late: number[] = [];
     let due = 0;
     met.forEach((own, index) => { if (own !== OPEN) due++; if (own === MISSED) late.push(index); });
     if (late.length < FEWEST || late.length > AT_MOST * due || found.some((item) => item.label === label && item.step === step)) return;

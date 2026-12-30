@@ -25,6 +25,8 @@ const TURN = 180;
 const CLOCK_AFTER = String.raw`(?:,?\s+(\d{1,2}:\d{2}(?::\d{2})?))?`;
 const DOTS = new RegExp(String.raw`^(\d{1,2})\.\s?(\d{1,2})(\.?)${CLOCK_AFTER}$`), SLASHES = new RegExp(String.raw`^(\d{1,2})\/(\d{1,2})${CLOCK_AFTER}$`);
 const DAY_MONTH = new RegExp(String.raw`^(\d{1,2})\.?[-/ ]?(\p{L}{3,10})\.?${CLOCK_AFTER}$`, "u"), MONTH_DAY = new RegExp(String.raw`^(\p{L}{3,10})\.?[- ](\d{1,2})(?:st|nd|rd|th)?${CLOCK_AFTER}$`, "u");
+/** Round LM-C314: "12MAR1435", as air cargo's and airlines' messages write a time: the day, the month and the clock, no year. */
+const GLUED = /^(\d{1,2})([A-Za-z]{3})([01]\d|2[0-3])([0-5]\d)(?:Z|LT|L)?$/;
 const WEEKDAY = /^(?:mon|tue|wed|thu|fri|sat|sun|mo|di|mi|do|fr|sa|so|ma|wo|vr|za|zo|lun|mar|mer|jeu|ven|sam|dim|mi[eé]|jue|vie|s[aá]b|dom)\p{L}*\.?,?\s+(?=\d)/iu;
 const DATE_NAME = /dat(?:e|um|a|o)|(?:^|[^a-z])(?:day|tag|dag|when|wann|on|am|fecha|jour|giorno|dia)(?:[^a-z]|$)/i;
 /** Numbers with two places that are no days: versions, amounts, hours, scores. */
@@ -37,14 +39,21 @@ const real = (month: number, day: number) => month >= 1 && month <= 12 && day >=
 export function yearlessDate(text: string): Yearless | null {
   // Round LM-C131: "Mar 3" is a day in March, not a Tuesday ("mardi").
   const own = text.trim(), value = monthOf(MONTH_DAY.exec(own)?.[1] ?? "") ? own : own.replace(WEEKDAY, "");
-  let match = DOTS.exec(value);
-  if (match) return real(Number(match[2]), Number(match[1])) ? { month: Number(match[2]), day: Number(match[1]), clock: match[4] ?? "", sure: match[3] === "." } : null;
+  let match = GLUED.exec(value);
+  if (match) { const month = monthOf(match[2]), day = Number(match[1]); return month && real(month, day) ? { month, day, clock: `${match[3]}:${match[4]}`, sure: true } : null; }
+  if (match = DOTS.exec(value)) return real(Number(match[2]), Number(match[1])) ? { month: Number(match[2]), day: Number(match[1]), clock: match[4] ?? "", sure: match[3] === "." } : null;
   if (match = SLASHES.exec(value)) {
     const [a, b] = [Number(match[1]), Number(match[2])], monthFirst = real(a, b) ? { month: a, day: b } : null, dayFirst = real(b, a) ? { month: b, day: a } : null;
     return monthFirst ? { ...monthFirst, ...(dayFirst ? { other: dayFirst } : {}), clock: match[3] ?? "", sure: false } : dayFirst && { ...dayFirst, clock: match[3] ?? "", sure: false };
   }
   const named = DAY_MONTH.exec(value), before = named ? null : MONTH_DAY.exec(value), month = monthOf(named?.[2] ?? before?.[1] ?? ""), day = Number(named?.[1] ?? before?.[2]);
   return month && real(month, day) ? { month, day, clock: named?.[3] ?? before?.[3] ?? "", sure: true } : null;
+}
+
+/** Whether four digits after a month are clocks: as years most would lie long before or after today. "10MAR2015" alone could be either. */
+function gluedYears(values: readonly string[]): boolean {
+  const hours = values.flatMap((value) => GLUED.exec(value)?.[3] ?? []);
+  return hours.length > 0 && hours.filter((hour) => hour === "19" || hour === "20").length > hours.length * 0.5;
 }
 
 /** "17.00", "9.05 Uhr" as "17:00", "9:05"; null for any other text. */
@@ -66,7 +75,7 @@ export function handTimes(names: readonly string[], rows: readonly (readonly str
   const most = (values: readonly string[], is: (value: string) => boolean) => values.length >= 3 && values.filter(is).length >= values.length * 0.95;
   const possible = names.flatMap((name, at) => {
     const values = cells[at];
-    if (values.length < rows.length * 0.1 || NUMBER_NAME.test(name) || !most(values, (value) => yearlessDate(value) !== null)) return [];
+    if (values.length < rows.length * 0.1 || NUMBER_NAME.test(name) || !most(values, (value) => yearlessDate(value) !== null) || gluedYears(values)) return [];
     const read = values.flatMap((value) => yearlessDate(value) ?? []);
     return [{ at, sure: read.filter((date) => date.sure).length >= read.length * 0.9 || DATE_NAME.test(name), kinds: new Set(values).size }];
   });

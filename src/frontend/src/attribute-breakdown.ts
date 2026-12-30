@@ -2053,7 +2053,7 @@ export function startDateRows(traces: readonly Trace[], entry: Pick<AttributeBre
 }
 
 /** Round LM-C23: words that name a deadline rather than what it is for ("Planned delivery date" names delivery). */
-const DEADLINE_WORDS = new Set(["date", "dates", "due", "planned", "plan", "target", "promised", "requested", "expected", "agreed", "confirmed", "latest", "deadline", "sla", "by", "the", "of", "for", "to", "time", "day", "until", "end", "start", "case",
+const DEADLINE_WORDS = new Set(["date", "dates", "due", "planned", "plan", "target", "promised", "requested", "expected", "agreed", "confirmed", "actual", "latest", "deadline", "sla", "by", "the", "of", "for", "to", "time", "day", "until", "end", "start", "case",
   // Round LM-C279: and in German, French, Spanish, Italian and Dutch.
   "frist", "fallig", "falligkeit", "falligkeitsdatum", "falligkeitstag", "termin", "bis", "zum", "datum", "soll", "geplant", "geplanter", "geplantes", "plantermin", "solltermin", "spatestens", "zieldatum", "stichtag", "echeance", "delai", "limite", "butoir", "prevue", "prevu", "fecha", "limite", "vencimiento", "plazo", "data", "scadenza", "entro", "deadlinedatum", "streefdatum", "vervaldatum", "uiterste", "uiterlijk"]);
 /** Words that name the same step ("delivery" is when the order ships or is dispatched). */
@@ -2099,6 +2099,12 @@ function stepWords(text: string): Set<string> {
   return words;
 }
 
+/** Round LM-C314: which steps are named just as a date's column is but for the words of a deadline: "Exchange (target)" and "Exchange"; null for none. */
+export function stepsNamedSo(key: string, activities: readonly string[]): boolean[] | null {
+  const wanted = stepWords(key), so = !wanted.size ? [] : activities.map((name) => { const own = stepWords(name); return own.size === wanted.size && [...own].every((word) => wanted.has(word)); });
+  return so.some(Boolean) ? so : null;
+}
+
 /** Which steps' names share a word (or one for the same thing) with a date column's; null when none does. */
 export function stepsNamedLike(key: string, activities: readonly string[]): boolean[] | null {
   const wanted = stepWords(key), matching = wanted.size ? activities.map((name) => [...stepWords(name)].some((word) => wanted.has(word))) : [];
@@ -2107,6 +2113,9 @@ export function stepsNamedLike(key: string, activities: readonly string[]): bool
     const arrives = activities.map((name) => GOODS_COME_IN.test(name) || /deliver|geliefert/i.test(name));
     if (activities.some((name) => GOODS_COME_IN.test(name))) return arrives;
   }
+  // Round LM-C314: of a house's sale "Exchange (target)" is kept by "Exchange", and "Enquiries answered (target)" not by "Enquiries raised" too.
+  const whole = wanted.size > 1 ? stepsNamedSo(key, activities) : null;
+  if (whole) return whole;
   if (matching.some(Boolean)) return matching;
   const ready = READY_BY.test(plainWords(key)) ? activities.map((name) => READY.test(plainWords(name).trim())) : [];
   return ready.some(Boolean) ? ready : wanted.size ? null : handedOver(key, activities);

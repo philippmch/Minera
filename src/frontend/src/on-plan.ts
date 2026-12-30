@@ -17,7 +17,7 @@
 
 import type { CaseDate } from "./case-dates";
 import { nearestDay, type ClockPlan } from "./clock-plans";
-import { compareMedians, saysNothing, stepsNamedLike } from "./attribute-breakdown";
+import { compareMedians, saysNothing, stepsNamedLike, stepsNamedSo } from "./attribute-breakdown";
 import { NO_VALUE, saysOutcome, type CaseColumns } from "./case-columns";
 import { MET, MISSED, OPEN } from "./case-target";
 import { errorsAmong } from "./chance";
@@ -227,13 +227,16 @@ function* stepsAround(table: FlatCases, { at }: ClockPlan): Slices<{ step: numbe
   return apart.flatMap((own, place) => own.length && own.length >= COME_TO_IT * timed ? [{ step: place >> 1, begun: place % 2 === 1, apart: middle(own) }] : []).filter((near) => near.apart <= AT_CLOCK).sort((a, b) => a.apart - b.apart).slice(0, STEPS_TRIED);
 }
 
+/** Round LM-C314: "Exchange (target)" is held to "Exchange" or to nothing; "Planned end of loan" not to "On loan". */
+const ITS_END = /(?:^|[^a-z])(?:end|ende|until|bis|back|fin|fine)(?:[^a-z]|$)/i;
+
 function* findPlans(table: FlatCases, when: CasePeriods | null, clocks: readonly ClockPlan[]): Slices<OnPlan[]> {
   const found: OnPlan[] = [];
   for (const date of table.dates?.values() ?? []) {
     // Of a day alone nobody can say whether nine o'clock was late: the day after it is.
     const { days } = date, planned = plannedColumnName(date.label);
     if (!planned && !(days && (date.named || OVER_NAMED.test(plainName(date.label))))) continue;
-    const near = (yield* nearestStep(table, date)) ?? (days ? yield* nearestStep(table, date, false) : null), leeway = near && (days ? 0 : LEEWAYS.find(([typical]) => near.apart <= typical)?.[1]);
+    const near = (yield* nearestStep(table, date)) ?? (days && !(planned && !ITS_END.test(date.label) && stepsNamedSo(date.label, table.names)) ? yield* nearestStep(table, date, false) : null), leeway = near && (days ? 0 : LEEWAYS.find(([typical]) => near.apart <= typical)?.[1]);
     if (!near || leeway === undefined || leeway === null || found.some(({ step, begun }) => step === near.step && begun === near.begun)) continue;
     const held = yield* heldTo(table, date.label, (index) => date.at[index], near, leeway, days, when);
     if (held) found.push(held);

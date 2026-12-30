@@ -19,6 +19,7 @@ import type { GroupOverview } from "./group-overview";
 import type { EndBoard } from "./how-they-end";
 import { axisName, brokenLine, CHART_TIMES, endBars, endColor, otherTimes, periodChart, timeColor } from "./period-chart";
 import type { DurationBucket } from "./timing-overview";
+import type { OcdfgLayout } from "./ocdfg-layout";
 import { numberFormat } from "./types";
 import { workLabel, workTicks, type WorkOverTime } from "./work-over-time";
 
@@ -75,6 +76,22 @@ export function flowPicture(layout: FlowLayout): ReportPicture {
   for (const { x, y, text: words, before } of labels) parts.push(text(x, y + 3.5, words, `font-size="10.5" fill="${COPPER}"${before ? ` text-anchor="end"` : ""}`));
   const names = steps.map(({ name }) => name);
   return picture(fit.w, fit.h, `Diagram of the process with ${numberFormat.format(names.length)} ${names.length === 1 ? "step" : "steps"}: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`, parts.join(""), `${at(fit.x)} ${at(fit.y)} ${at(fit.w)} ${at(fit.h)}`);
+}
+
+/** Round LM-C314: how the objects of an object-centric log move from step to step, the flows of one type in its colour, with the colours named above. */
+export function objectFlowPicture({ nodes, edges, fit, showLabels }: Pick<OcdfgLayout, "nodes" | "edges" | "fit" | "showLabels">, colors: ReadonlyMap<string, string>): ReportPicture {
+  const shown = [...colors].filter(([type]) => edges.some(({ objectTypes }) => objectTypes.length === 1 && objectTypes[0] === type)), colorOf = (types: readonly string[]) => types.length === 1 ? colors.get(types[0]) ?? COPPER : COPPER, LINE_H = 20, parts: string[] = [];
+  // The names over the drawing, as many beside each other as it is wide.
+  const width = Math.max(fit.w, 320), from = fit.x - (width - fit.w) / 2, places: { type: string; color: string; x: number; line: number }[] = [];
+  let x = 0, line = 0;
+  for (const [type, color] of shown) { const wide = type.length * 7 + 30; if (x && x + wide > width) { x = 0; line++; } places.push({ type, color, x, line }); x += wide; }
+  const head = places.length ? (line + 1) * LINE_H + 6 : 0, top = fit.y - head;
+  for (const place of places) parts.push(`<rect x="${at(from + place.x)}" y="${at(top + place.line * LINE_H + 3)}" width="10" height="10" rx="2" fill="${place.color}"/>${text(from + place.x + 15, top + place.line * LINE_H + 12, place.type, `font-size="12"`)}`);
+  for (const { path, headPoints, width: thick, opacity, back, objectTypes } of [...edges].sort((a, b) => a.metric - b.metric)) parts.push(`<path d="${path}" fill="none" stroke="${colorOf(objectTypes)}" stroke-width="${at(thick)}" stroke-opacity="${at(Math.max(0.4, opacity))}"${back ? ` stroke-dasharray="5 3"` : ""}/><polygon points="${headPoints}" fill="${colorOf(objectTypes)}"/>`);
+  if (showLabels) for (const { label, metricText } of edges) parts.push(text(label.x, label.y + 3.5, metricText, `text-anchor="middle" font-size="10" stroke="#fff" stroke-width="3" paint-order="stroke"`));
+  for (const node of nodes) parts.push(`<rect x="${at(node.x - node.w / 2)}" y="${at(node.y - node.h / 2)}" width="${at(node.w)}" height="${at(node.h)}" rx="6" fill="${PALE}" stroke="${INK}"/>${text(node.x, node.y - 3, node.displayName, `text-anchor="middle" font-size="12" font-weight="600"`)}${text(node.x, node.y + 13, node.metricText, `text-anchor="middle" font-size="10.5" fill="${SOFT}"`)}`);
+  const names = nodes.map(({ name }) => name);
+  return picture(width, fit.h + head, `How the objects go through ${numberFormat.format(names.length)} steps: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`, parts.join(""), `${at(from)} ${at(top)} ${at(width)} ${at(fit.h + head)}`);
 }
 
 /** Cases per band of duration, a bar each. */

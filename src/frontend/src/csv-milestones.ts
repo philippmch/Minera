@@ -19,6 +19,7 @@ import { caseNamed, personNamed, looksLikeDate, perOne, plannedColumnName, subje
 import { anyUnixTimeText, clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay, BIRTH_NAME, EXPIRY_NAME } from "./csv-date-time";
 import { BOOKING_STEP } from "./bookings";
 import { clinicalDay, patientDates } from "./clinical-subjects";
+import { KIND_STEP } from "./kind-codes";
 import { KIND_TIME } from "./kinds-time";
 import { sageColumns } from "./csv-sage";
 import { CellRows } from "./csv-cells";
@@ -830,7 +831,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const told = () => names.some((_, at) => { const values = rows.map((row) => (row[at] ?? "").trim()).filter(Boolean); return areDatedNotes(values) && notesNameSteps(values); });
   if (rows.length < 3 || names.length < 2 || names.length === 2 && !told()) return null;
   // Round LM-C311: the times of the rows, and the steps of a booking, are found already.
-  if (names.includes(KIND_TIME) || names.includes(BOOKING_STEP)) return null;
+  if (names.includes(KIND_TIME) || names.includes(KIND_STEP) || names.includes(BOOKING_STEP)) return null;
   const sheet = clockMilestones(names, rows);
   if (sheet) return sheet;
   // Round LM-C235: a transaction of Sage has a number and two dates, and is a step of its invoice.
@@ -1153,6 +1154,7 @@ export function stepNameOf(name: string): string {
   return stem.charAt(0).toUpperCase() + stem.slice(1);
 }
 
+const ACTUALLY = /(?<=\S)\s*(?:[([]\s*(?:actual|ist|real)\s*[)\]]|\s[-–:]\s*actual|\s+actual)$/i;
 const UNDER_HEADING = /(?<=\S)\s+(?:data|datum|fecha)$/i;
 /** What a form's answers are headed with where each has its moment, in the languages of Google Forms. */
 const SENT_IN = /^(?:timestamp|zeitstempel|horodateur|marca temporal|carimbo de data\/hora|informazioni cronologiche|tijdstempel|tidsst(?:ä|a)mpel|tidsstempel)$/i;
@@ -1171,7 +1173,9 @@ export function stepNames(steps: readonly string[], pairs: readonly StepPair[] =
   // Round LM-C218: when a form was sent in is its answers' first step (Google Forms).
   // Round LM-C308: "Orçamento Data", "Aprovação Data": the word under each heading of a sheet's two head rows is no part of the step.
   const headed = steps.filter((step) => UNDER_HEADING.test(step.trim())).length > 1;
-  const named = steps.map((step) => pairOf.get(step)?.name ?? (headed && UNDER_HEADING.test(step.trim()) ? step.trim().replace(UNDER_HEADING, "") : null) ?? (steps.length > 1 && SENT_IN.test(step.trim()) ? "Submitted" : null) ?? stageStepName(step, steps) ?? (landed(step) ? stepNameOf(step.slice(own)).replace(/(?: on)?$/i, " on") : stepNameOf(dated ? step.slice(own).trim().replace(/ on$/i, "") : step.slice(own))));
+  // Round LM-C314: "Exchange (actual)" beside "Exchange (target)": of steps that all say so, it is no part of any.
+  const truly = steps.length > 1 && steps.every((step) => ACTUALLY.test(step.trim()));
+  const named = steps.map((step) => pairOf.get(step)?.name ?? (truly ? stepNameOf(step.trim().replace(ACTUALLY, "")) : null) ?? (headed && UNDER_HEADING.test(step.trim()) ? step.trim().replace(UNDER_HEADING, "") : null) ?? (steps.length > 1 && SENT_IN.test(step.trim()) ? "Submitted" : null) ?? stageStepName(step, steps) ?? (landed(step) ? stepNameOf(step.slice(own)).replace(/(?: on)?$/i, " on") : stepNameOf(dated ? step.slice(own).trim().replace(/ on$/i, "") : step.slice(own))));
   return named.map((name, index) => {
     const pair = pairOf.get(steps[index]);
     if (pair) return name;

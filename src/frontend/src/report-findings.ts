@@ -22,7 +22,7 @@ import { askAhead, helped, nextFinding, type FindingJob } from "./finding-help";
 import { clockPlanSlices } from "./clock-plans";
 import { onlyLate, onPlanSlices, onPlanTable } from "./on-plan";
 import { heldUpSlices, withoutHeldUp } from "./held-up";
-import { overdueSlices, ownDateSlices } from "./overdue";
+import { calledOffSlices, overdueSlices, ownDateSlices } from "./overdue";
 import { farAheadSlices } from "./far-ahead";
 import { itsDaySlices, shortBeforeSlices } from "./before-date";
 import { oneWaySlices } from "./one-way";
@@ -361,7 +361,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   // Round LM-C268: but not what the line above says by the same date already.
   // Round LM-C272: nor what a target says that was set by it, now that a "Decide by" is a plan as well.
   const told = new Set([ownDate?.target.due?.label, ...results.map(({ target }) => target.due?.label)]), onPlan = (yield* onPlanSlices(cases.table, yield* casePeriodSlices(cases.table, clock, measure, cases.later), yield* clockPlanSlices(traces, cases.table))).filter((item) => !told.has(item.label) && !(request.allCases && onlyLate(item)));
-  const overdue = yield* overdueSlices(inWhole, [...ownDate ? [ownDate.result] : [], ...results], onPlan);
+  const overdue = yield* overdueSlices(inWhole, [...ownDate ? [ownDate.result] : [], ...results], onPlan, ownDate || results.length || onPlan.length ? yield* calledOffSlices(traces, breakdowns) : null);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
   // Round LM-C274: where cases just leave off on the way nothing holds them up.
   const heldUp = endings.stopped?.along || mostStop(endings.stopped) ? [] : yield* heldUpSlices(inWhole, measure);

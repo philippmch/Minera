@@ -53,7 +53,7 @@ describe("round LM-C313: an object-centric log in short", () => {
     expect(found.lines.map(({ text }) => said(text)).join("\n")).toMatch(/8[78]% of the cases take the most common path/);
   });
   it("says what waits for the last of several, and which objects never get another", () => {
-    const lines = linesBetween([orderLog, itemLog, invoiceLog]).map(said);
+    const lines = linesBetween([orderLog, itemLog, invoiceLog]).map(({ text }) => said(text));
     expect(lines).toContain("“pack” waits for the last of its items: it brings 2 of them together on average, and the first has typically waited 6 hours when the last is ready.");
     expect(lines[0]).toMatch(/^20% of the orders have none of the invoices \(12 of 60\); the others mostly get theirs within 12 hours\. Of those with channel “Phone” it is 100%, of the rest 0%\.$/);
     // Said of the items already.
@@ -63,20 +63,20 @@ describe("round LM-C313: an object-centric log in short", () => {
   });
   it("counts only those that were waiting", () => {
     const boxes = readFlatLog("boxes", xes(orders.flatMap(({ k, from }) => [{ id: `n${k}`, steps: [{ id: `k${k}`, step: "pack", hours: from + 10 }, { id: `z${k}`, step: "send", hours: from + 11 }] }, ...[2, 8].map((after, place) => ({ id: `b${k}-${place}`, steps: [{ id: `f${k}-${place}`, step: "fold", hours: from + after }, { id: `k${k}`, step: "pack", hours: from + 10 }] }))])));
-    expect(linesBetween([orderLog, boxes]).map(said).join("\n")).toContain("“pack” waits for the last of its boxes: it brings 2 of them together");
+    expect(linesBetween([orderLog, boxes]).map(({ text }) => said(text)).join("\n")).toContain("“pack” waits for the last of its boxes: it brings 2 of them together");
   });
   it("says which of two is there last only where it mostly is", () => {
     const pair = (late: (k: number) => boolean) => ["carts", "trucks"].map((type, own) => readFlatLog(type, xes(orders.map(({ k, from }) => ({ id: `${type}${k}`, steps: [{ id: `${type}-a${k}`, step: `call ${type}`, hours: from + (own === Number(late(k)) ? 1 : 7) }, { id: `l${k}`, step: "load", hours: from + 9 }] })))));
-    expect(linesBetween(pair(() => false)).map(said)).toEqual(["At “load” the carts wait for the trucks: in 100% of the cases they are ready first, typically 6 hours earlier."]);
+    expect(linesBetween(pair(() => false)).map(({ text }) => said(text))).toEqual(["At “load” the carts wait for the trucks: in 100% of the cases they are ready first, typically 6 hours earlier."]);
     expect(linesBetween(pair((k) => k % 2 === 0))).toEqual([]);
   });
   it("says when the others have theirs from the start", () => {
     const log = readFlatLog("orders", xes(orders.map(({ k, from, phone }) => ({ id: `o${k}`, steps: [{ id: `p${k}`, step: phone ? "call" : "order", hours: from }, { id: `q${k}`, step: "close", hours: from + 5 }] })))), carts = readFlatLog("carts", xes(orders.filter(({ phone }) => !phone).map(({ k, from }) => ({ id: `c${k}`, steps: [{ id: `p${k}`, step: "order", hours: from }] }))));
-    expect(linesBetween([log, carts]).map(said)).toEqual(["20% of the orders have none of the carts (12 of 60); the others mostly have theirs from the start."]);
+    expect(linesBetween([log, carts]).map(({ text }) => said(text))).toEqual(["20% of the orders have none of the carts (12 of 60); the others mostly have theirs from the start."]);
   });
   it("does not call it missing where the log ends first", () => {
     const late = orders.map(({ k, from }) => ({ k, from, billed: k < 50 })), log = readFlatLog("orders", xes(late.map(({ k, from, billed }) => ({ id: `o${k}`, steps: [{ id: `p${k}`, step: "place order", hours: from }, ...(billed ? [{ id: `v${k}`, step: "bill", hours: from + 100 }] : [])] })))), bills = readFlatLog("invoices", xes(late.filter(({ billed }) => billed).map(({ k, from }) => ({ id: `v${k}`, steps: [{ id: `v${k}`, step: "bill", hours: from + 100 }] }))));
-    expect(linesBetween([log, bills]).map(said).filter((line) => /have none of/.test(line))).toEqual([]);
+    expect(linesBetween([log, bills]).map(({ text }) => said(text)).filter((line) => /have none of/.test(line))).toEqual([]);
   });
   it("leaves out types that everything goes with", () => {
     expect(linesBetween([orderLog, itemLog, invoiceLog], ["items", "invoices"])).toEqual([]);

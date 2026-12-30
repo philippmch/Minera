@@ -30,6 +30,8 @@ import {fileWithConversations, repliesText} from "./reply-threads";
 import {fileWithTrips, tripsText} from "./trips";
 import {bookingsText, fileWithBookings} from "./bookings";
 import {fileWithKindTimes, kindTimesText} from "./kinds-time";
+import {fileWithKindCodes, kindCodesText} from "./kind-codes";
+import {fileWithLimitsKept, limitsText} from "./sla-kept";
 import {blankStepsText, fileWithBlankStepsNamed} from "./csv-blank-steps";
 import {fileWithStatusesSet, statusRowsText} from "./csv-status-rows";
 import {fileWithRelativeTimes, relativeTimesText} from "./csv-relative-times";
@@ -121,6 +123,8 @@ import { CommandPalette, paletteCommands } from "./components/CommandPalette";
 import { NoCasesLeft } from "./components/NoCasesLeft";
 import { PageSections } from "./components/PageSections";
 import { Advanced, PageHeader } from "./components/ui";
+import { openAtPart } from "./components/PageSections";
+import type { OcelOpenThen } from "./ocel-in-short-help";
 import { toolById, toolGroup, viewById, VIEWS, VIEW_GROUPS, type ToolId } from "./tools";
 import { initialToolFromHash, parseRoute, routeFor, routeHash, sameHash, unknownRoute } from "./routing";
 import { fileSizeText, forgetEarlierLog, forgetLastLog, readEarlierLogs, takeEarlierLog, type EarlierLog, indexedDbStore, markTabLog, readLastLog, readLogCases, saveLastLog, saveLogCases, saveLastLogState, savedAgo, tabLogId, UNKEPT_LOG, type LastLog, type LastLogFile } from "./last-log";
@@ -423,8 +427,8 @@ export default function App() {
   const [ocelFile, setOcelFile] = useState<File | null>(null);
   // A classic log made from one object type of the open object-centric log (pending while it opens), and once open,
   // the object-centric log it came from, which the sidebar offers to go back to.
-  const objectTypeOpen = useRef<{ log: File; parent: File; parentName: string; type: string } | null>(null);
-  const [objectTypeParent, setObjectTypeParent] = useState<{ file: File; name: string; type: string } | null>(null);
+  const objectTypeOpen = useRef<{ log: File; parent: File; parentName: string; type: string; then?: OcelOpenThen } | null>(null);
+  const [objectTypeParent, setObjectTypeParent] = useState<{ file: File; name: string; type: string; /** Round LM-C314: what is shown of it once it is open. */ then?: OcelOpenThen } | null>(null);
   const [ocelDataset, setOcelDataset] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Round LM-C7: a log the backend refused for its size offers a sample of its cases (shown with that error only).
@@ -859,7 +863,7 @@ export default function App() {
     setSampleOffer(null);
     const fromObjectType = objectTypeOpen.current?.log === picked ? objectTypeOpen.current : null;
     objectTypeOpen.current = null;
-    setObjectTypeParent(fromObjectType ? { file: fromObjectType.parent, name: fromObjectType.parentName, type: fromObjectType.type } : null);
+    setObjectTypeParent(fromObjectType ? { file: fromObjectType.parent, name: fromObjectType.parentName, type: fromObjectType.type, ...(fromObjectType.then ? { then: fromObjectType.then } : {}) } : null);
     // Another open replaces a pending restore of the last log.
     if (!restoreLoad.current) { restoring.current = null; restoredCompare.current = null; }
     restoreLoad.current = false;
@@ -1014,7 +1018,7 @@ export default function App() {
       // the file it came from can have the same column names.
       const downloaded = sample !== null && isDownload(csvHeaderNames(csvHeaderLine(sample) ?? "", ","));
       // Round LM-C228: a log read out of a program's tables has its steps; its texts are what the issues are about.
-      const addColumns = downloaded || (workbookNote(file) ?? combinedLogOf(file))?.program ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithTrips, fileWithBookings, fileWithKindTimes, fileWithConversations, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers, fileWithWholeNames, fileWithMailDomains, fileWithSalesLines, fileWithBlankStepsNamed];
+      const addColumns = downloaded || (workbookNote(file) ?? combinedLogOf(file))?.program ? [] : [fileWithJsonCells, fileWithWrittenChanges, fileWithTrips, fileWithBookings, fileWithKindTimes, fileWithKindCodes, fileWithLimitsKept, fileWithConversations, fileWithStepTexts, fileWithVersionsApart, fileWithRunNumbers, fileWithWholeNames, fileWithMailDomains, fileWithSalesLines, fileWithBlankStepsNamed];
       for (const read of [...(downloaded ? [] : [fileWithOutline, fileWithStatusesSet]), fileWithPlainNames, fileWithoutUnknownMarks, fileWithPlainDigits, ...(downloaded ? [] : [fileWithTimeRanges, fileWithSignedDates]), fileWithOldDates, fileWithHandTimes, ...(downloaded ? [] : [fileWithStepClocks]), ...addColumns, fileWithDateParts, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes, ...(downloaded ? [] : [fileWithRowZones])]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, read, sample, file.size > 1 << 16);
         if (!accepts()) return;
@@ -1942,6 +1946,14 @@ export default function App() {
   }, [shortcut, mining, data, sourceAvailable]);
   useEffect(() => { if (error) setShortcut(null); }, [error]);
   const selectView = (view: Tab) => { setTool(null); setOwnedExactInspection(false); setTab(view); setSidebarOpen(false); setExportOpen(false); window.scrollTo?.(0, 0); };
+  // Round LM-C314: a line of an object-centric log led to one type's log: its view, or only the cases the line is about.
+  useEffect(() => {
+    const then = objectTypeParent?.then;
+    if (!then || !source || !data || mining) return;
+    setObjectTypeParent({ ...objectTypeParent, then: undefined });
+    if (then.at && VIEWS.some(({ id }) => id === then.at!.view)) { selectView(then.at.view as Tab); if (then.at.part) openAtPart(then.at.part); }
+    if (then.filters) putFilters(then.filters);
+  }, [objectTypeParent, source, data, mining]); // eslint-disable-line react-hooks/exhaustive-deps
   const openCase: OpenCase | null = data ? (id, from) => { setCaseRequest({ id, from, serial: ++caseSerial.current }); selectView("log"); } : null;
   // Round QO: the case whose like are looked for.
   const [alikeTo, setAlikeTo] = useState<string | null>(null), showAlike = data ? (id: string) => { setAlikeTo(id); selectView("embeddings"); } : null;
@@ -2383,9 +2395,9 @@ export default function App() {
           busy={mining}
           onDiscover={changeOcelModel}
           onOpen={loadFile}
-          onOpenObjectType={(log, type) => {
+          onOpenObjectType={(log, type, then) => {
             if (!ocelFile) return;
-            objectTypeOpen.current = { log, parent: ocelFile, parentName: ocelDataset ?? ocelFile.name, type };
+            objectTypeOpen.current = { log, parent: ocelFile, parentName: ocelDataset ?? ocelFile.name, type, ...(then ? { then } : {}) };
             loadFile(log);
           }}
         />
@@ -2625,8 +2637,8 @@ export default function App() {
         {repliesText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{repliesText(source.file)}</p></div>
         )}
-        {(tripsText(source.file) ?? bookingsText(source.file) ?? kindTimesText(source.file)) && (
-          <div className="lifecycle-steps-notice" role="status"><p>{tripsText(source.file) ?? bookingsText(source.file) ?? kindTimesText(source.file)}</p></div>
+        {(tripsText(source.file) ?? bookingsText(source.file) ?? kindTimesText(source.file) ?? kindCodesText(source.file) ?? limitsText(source.file)) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{tripsText(source.file) ?? bookingsText(source.file) ?? kindTimesText(source.file) ?? kindCodesText(source.file) ?? limitsText(source.file)}</p></div>
         )}
         {salesLinesText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{salesLinesText(source.file)}</p></div>
