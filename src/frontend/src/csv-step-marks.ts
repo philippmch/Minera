@@ -22,8 +22,13 @@ const END_WORDS = ["complete", "completed", "completion", "succeeded", "end", "e
   "finalizado", "finalizada", "terminado", "terminada", "completado", "fim", "concluído", "concluido", "concluída", "fine", "completato", "terminato", "finito", "einde", "voltooid", "afgerond", "beëindigd", "koniec", "zakończono", "zakończenie", "slut", "avslutad", "afsluttet"];
 const MARKS = new Map<string, StepMark>([...START_WORDS.map((word) => [word, "start"] as const), ...END_WORDS.map((word) => [word, "complete"] as const)]);
 
+/**
+ * Round LM-C302: what a factory's control system writes ("TrackIn" and "TrackOut" of a lot at a machine, "MOVE_IN", "Op Start"): the lots of a chip
+ * maker opened with these two as their only steps, and the twelve things done to each were nowhere.
+ */
+const PLANT_MARKS = new Map<string, StepMark>([...["track", "move", "step", "op", "operation", "process", "job", "lot"].flatMap((word) => [[`${word}in`, "start"], [`${word}out`, "complete"], [`${word}start`, "start"], [`${word}end`, "complete"], [`${word}complete`, "complete"]] as [string, StepMark][])]);
 /** What a word says of its row, or null: "Started" is the start of a step, "END" its end. */
-export const stepMark = (value: string): StepMark | null => MARKS.get(value.trim().toLocaleLowerCase("en")) ?? null;
+export const stepMark = (value: string): StepMark | null => { const word = value.trim().toLocaleLowerCase("en"); return MARKS.get(word) ?? PLANT_MARKS.get(word.replace(/[\s_-]+/g, "")) ?? null; };
 
 /** Rows of one step of a case that are its start, each followed by its end, among those with one or the other (0 to 1). */
 function paired(rows: readonly { id: string; step: string; mark: StepMark }[]): number {

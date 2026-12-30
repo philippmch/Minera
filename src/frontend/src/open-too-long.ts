@@ -25,6 +25,11 @@ const PASSING = 0.1;
 const LEFT_OPEN = 0.05;
 /** Round LM-C173: where (nearly) all of those settled sooner end so and (nearly) none of those left, the time is the end by another name: a trial that ends after two weeks. */
 const ALL_SOONER = 0.98, NONE_LATER = 0.02;
+/**
+ * Round LM-C302: nor where nearly all of them do and most of those left are settled before as long again: that a pallet is turned down takes
+ * three hours, that it is handed over one, and nobody is waiting for either. A quote is open for weeks after the last ones that were accepted.
+ */
+const MOST_SOONER = 0.95, FEW_LATER = 0.05, HALF_LEFT = 0.5;
 /** Steps this near to the clearest are about as clear. */
 const ABOUT = 0.85;
 
@@ -75,6 +80,10 @@ export function* openTooLongSlices({ names, offsets, steps, ends, ids }: FlatCas
       const share = open.held / open.cases;
       if (share <= NONE_LATER && sooner.held >= ALL_SOONER * sooner.cases) { first = null; break; }
       if (share > RARE || share > RARER * ours[0] / cases[0] || !sharesApart(open.held, open.cases, sooner.held, sooner.cases, errors)) continue;
+      if (!first && share <= FEW_LATER && sooner.held >= MOST_SOONER * sooner.cases) {
+        const twice = times.findIndex(({ seconds }) => seconds >= 2 * times[band].seconds);
+        if (twice >= 0 && cases[twice + 1] < HALF_LEFT * open.cases) break;
+      }
       first ??= { step, end, cut: times[band], open, sooner };
       clearest = Math.max(clearest, Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(sooner.held / sooner.cases))) * Math.sqrt(open.cases * sooner.cases / cases[0]));
     }
