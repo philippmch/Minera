@@ -1030,9 +1030,10 @@ function listsTasks(names: readonly string[], rows: readonly string[][], dates: 
   });
 }
 
+type WithName = Pick<MilestoneDate, "name" | "step" | "notes"> & Partial<Pick<MilestoneDate, "filled">>;
 /** Round LM-C103: a column of codes, another on each row, beside the dates of a way ("Callsign" of a flight, "Container" of a shipment). */
-function codeColumn(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[]): string | undefined {
-  if (dates.filter((date) => date.step && !date.notes && date.filled >= rows.length * 0.5).length < 3) return undefined;
+function codeColumn(names: readonly string[], rows: readonly string[][], dates: readonly WithName[]): string | undefined {
+  if (dates.filter((date) => date.step && !date.notes && (date.filled ?? 0) >= rows.length * 0.5).length < 3) return undefined;
   return names.find((name, index) => {
     if (dates.some((date) => date.name === name)) return false;
     const codes = rows.map((row) => (row[index] ?? "").trim());
@@ -1040,6 +1041,8 @@ function codeColumn(names: readonly string[], rows: readonly string[][], dates: 
   });
 }
 
+/** Round LM-C321: what is under way again and again by the same number, where a report's or a booking's is given out once. */
+const COMES_BACK = /(^|[^a-z])(?:arcid|call ?sign|flight|flug|vuelo|vol|volo|vlucht|flyg|zug|train|tren|treno|trein|container|contenedor|conteneur|trailer|truck|lorry|lkw|vessel|ship|schiff|vehicle|fahrzeug|kennzeichen|aircraft|tail)(?:[ _-]?(?:id|no|nr|num|number|nummer|code|plate|reg))?\.?$/;
 /** Round LM-C194: rows another name must stand on for the column to name what each row is of, where some come again. */
 const MOST_NAMES = 0.6;
 /**
@@ -1047,17 +1050,20 @@ const MOST_NAMES = 0.6;
  * someone else: two employees called Lena Haas, hired in March and in August, were one case that did every step twice. Where the
  * rows of one name begin on the same day (an order's articles, one a row), they are one all the same.
  */
-export function namesOwnRows(names: readonly string[], rows: readonly string[][], column: string | undefined, dates: readonly Pick<MilestoneDate, "name" | "step" | "notes">[], dayFirst: boolean): boolean {
+export function namesOwnRows(names: readonly string[], rows: readonly string[][], column: string | undefined, dates: readonly WithName[], dayFirst: boolean): boolean {
   const at = column === undefined ? -1 : names.indexOf(column), steps = dates.filter((date) => date.step && !date.notes).map((date) => names.indexOf(date.name));
-  if (at < 0 || steps.length < 2 || ID_NAME.test(plain(names[at])) && !titleNamed(names[at]) || dates.some((date) => date.notes && date.step)) return false;
+  const comesBack = at >= 0 && COMES_BACK.test(plain(names[at]));
+  if (at < 0 || steps.length < 2 || ID_NAME.test(plain(names[at])) && !titleNamed(names[at]) && !comesBack || dates.some((date) => date.notes && date.step)) return false;
   // Round LM-C219: a title says what a row is of with a number in it too ("Lease of office, Lumo 2026").
-  const begins = new Map<string, Set<number>>(), title = titleNamed(names[at]);
+  // Round LM-C321: and a flight number is used again, or a container's on its next trip. That none came twice among the first rows does not say so of the
+  // whole file: 51 flights were one case with one a week before.
+  const begins = new Map<string, Set<number>>(), title = titleNamed(names[at]), code = comesBack && codeColumn(names, rows, dates) === column;
   let filled = 0, words = 0, again = 0, same = 0;
   for (const row of rows) {
     const name = (row[at] ?? "").trim();
     if (!name) continue;
     filled++;
-    if (/\p{L}/u.test(name) && !/\d/.test(name) && name.length <= 60 || title && /\p{L}{3}/u.test(name) && name.length <= 200) words++;
+    if (/\p{L}/u.test(name) && !/\d/.test(name) && name.length <= 60 || code || title && /\p{L}{3}/u.test(name) && name.length <= 200) words++;
     const begin = beginOf(steps.map((step) => row[step]), dayFirst), known = begins.get(name);
     if (!known) { begins.set(name, new Set([begin])); continue; }
     again++;

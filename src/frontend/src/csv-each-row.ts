@@ -109,12 +109,23 @@ export function rowsWithDates(names: readonly string[], rows: readonly (readonly
     return (caseNamed(names[index]) && !looksLikeDate(values[0]) ||
       different >= rows.length * 0.2 && different < values.length && values.filter((value) => /^(?=.*[a-z])(?=.*\d)[\w./-]+$/i.test(value)).length >= values.length * 0.9) && !numberComesAgain(rows, index, at, dayFirst);
   })) return false;
-  let next = 0, forth = 0;
-  for (const row of rows) {
-    const times = at.map((index) => changeTime((row[index] ?? "").trim(), dayFirst)).filter((time) => !Number.isNaN(time));
-    for (let place = 1; place < times.length; place++) { next++; if (times[place] >= times[place - 1]) forth++; }
-  }
-  return next >= rows.length && forth >= next * 0.9;
+  const timesOf = rows.map((row) => at.map((index) => changeTime((row[index] ?? "").trim(), dayFirst)));
+  const inTurn = (order: readonly number[]) => {
+    let next = 0, forth = 0;
+    for (const row of timesOf) {
+      const times = order.map((column) => row[column]).filter((time) => !Number.isNaN(time));
+      for (let place = 1; place < times.length; place++) { next++; if (times[place] >= times[place - 1]) forth++; }
+    }
+    return next >= rows.length && forth >= next * 0.9;
+  };
+  return inTurn(at.map((_, column) => column)) || inTurn(orderOfRows(timesOf));
+}
+
+/** Round LM-C321: the columns in the order the rows mostly go through them, as not every list has its dates in that order (an airport's codes, a list sorted by name). */
+function orderOfRows(times: readonly (readonly number[])[]): number[] {
+  const columns = (times[0] ?? []).map((_, column) => column), before = columns.map(() => 0), beside = columns.map(() => 0);
+  for (const row of times) for (const own of columns) for (const other of columns) if (own !== other && !Number.isNaN(row[own] + row[other])) { beside[own]++; if (row[other] < row[own]) before[own]++; }
+  return columns.sort((a, b) => before[a] / (beside[a] || 1) - before[b] / (beside[b] || 1) || a - b);
 }
 
 /** Round OU: from where to where a cab, a hired bike or car went, or how long something was lent. */

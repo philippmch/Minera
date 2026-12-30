@@ -109,7 +109,7 @@ describe("round LM-C37: a log of dates bands its cases by days", () => {
 
 describe("round LM-C37: a log of dates says its durations in days", () => {
   it("days below two weeks, same day for none, else as before", () => {
-    expect(dayDuration(0)).toBe("same day");
+    expect(dayDuration(0)).toBe("under a day");
     expect(dayDuration(86_400)).toBe("1 day");
     expect(dayDuration(1.8 * 86_400)).toBe("1.8 days");
     expect(dayDuration(0.3 * 86_400)).toBe("0.3 days");

@@ -308,9 +308,9 @@ const ROWS = 10;
 const count = (value: number) => value.toLocaleString("en-US");
 /** "Half the cases finish within 3 days, nine in ten within 20 days", and of cases over on the day they began that they are. */
 const withinWords = ({ median, p90 }: Pick<DurationSummary, "median" | "p90">, duration: (seconds: number) => string): ReportText[] => {
-  const [half, nine] = [duration(median), duration(p90)], sameDay = (words: string) => words === "same day";
+  const [half, nine] = [duration(median), duration(p90)], sameDay = (words: string) => words === "under a day";
   if (sameDay(nine)) return ["Nine in ten cases are over on the ", { b: "same day" }];
-  return sameDay(half) ? ["Half the cases are over on the ", { b: half }, `, nine in ten within ${nine}`] : ["Half the cases finish within ", { b: half }, `, nine in ten within ${nine}`];
+  return sameDay(half) ? ["Half the cases are over on the ", { b: "same day" }, `, nine in ten within ${nine}`] : ["Half the cases finish within ", { b: half }, `, nine in ten within ${nine}`];
 };
 const counted = (value: number, noun: string) => `${count(value)} ${noun}${value === 1 ? "" : "s"}`;
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

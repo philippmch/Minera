@@ -3,6 +3,7 @@
 // header: the picker offered columns called "10023" and "2025-02-03 08:05", and the event was missing from the log.
 // Such a file is told by its first record holding a time where the records below hold times too; its columns are then
 // numbered ("Column 1", as JSON rows of values are), and the picker lets them be named.
+import { airportNames } from "./airport-times";
 import { csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, suggestCsvColumns } from "./app-logic";
 import { looksLikeDate } from "./csv-column-guess";
 import { unixTimeUnit } from "./csv-date-time";
@@ -73,7 +74,7 @@ const SAP_TABLES = new RegExp(`(?:${SAP_TABLE})[-_~.][A-Z]|[A-Z\\d][-_~.](?:${SA
 const sapField = (name: string): string => { const found = SAP_JOINED.exec(name.trim()); return found?.[1] ?? found?.[2] ?? name; };
 /** Round LM-C120: names as one line each, without how their dates are to be typed; the same names where nothing is to be done. */
 export function plainNames(names: readonly string[]): string[] {
-  const plain = names.map((name) => /[\r\n]/.test(name) || HOW_TYPED.test(name) ? name.replace(/\s+/g, " ").trim().replace(HOW_TYPED, "").trim() || name.replace(/\s+/g, " ").trim() : sapField(name));
+  const plain = airportNames(names).map((name) => /[\r\n]/.test(name) || HOW_TYPED.test(name) ? name.replace(/\s+/g, " ").trim().replace(HOW_TYPED, "").trim() || name.replace(/\s+/g, " ").trim() : sapField(name));
   return plain.map((name, at) => name === names[at] || plain.filter((other) => other === name).length === 1 ? name : names[at].replace(/\s+/g, " ").trim());
 }
 /**
@@ -82,7 +83,7 @@ export function plainNames(names: readonly string[]): string[] {
  */
 export async function fileWithPlainNames(file: File, sample: string): Promise<File | null> {
   const line = csvHeaderLine(sample);
-  if (!line || !/[\r\n]|[)\]]/.test(line) && !SAP_TABLES.test(line)) return null;
+  if (!line || !/[\r\n]|[)\]]/.test(line) && !SAP_TABLES.test(line) && !/(?<![A-Za-z])A(?:LDT|IBT|OBT|TOT)(?![A-Za-z])/.test(line)) return null;
   const delimiter = delimiterForHeader(file.name, line, []) ?? ",", names = csvHeaderNames(line, delimiter), plain = plainNames(names);
   return plain.every((name, at) => name === names[at]) ? null : fileWithColumnNames(file, delimiter, Object.fromEntries(names.map((name, at) => [name, plain[at]])));
 }

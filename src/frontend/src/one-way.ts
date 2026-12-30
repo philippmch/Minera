@@ -74,7 +74,20 @@ export function* oneWaySlices({ table, running }: LogCases, measure: SpanMeasure
   // Where the steps' own work is known, the time lies in them or between them, which is told of each.
   if ((!goes || !by) && starts && wide > 1) return null;
   if (!goes || !by) return { from, to, goes: null, with: [], took: all };
-  return { from, to, goes, with: yield* goesWithSlices(size, kinds, by), took: all };
+  return { from, to, goes, with: yield* goesWithSlices(size, kinds.filter((column) => !saysOver(column, running, size)), by), took: all };
+}
+
+/** The part of a value's cases that must all be over, or all still go on. */
+const ALL_ALIKE = 0.95;
+/**
+ * Round LM-C321: whether a column only says which cases are over ("Status": "Closed", "Open"). Of a city's service requests the first thing told was
+ * "41% of the cases with Status “Closed” have Agency “NYPD”, 13% of the others", which is that the police are quick, the wrong way round.
+ */
+function saysOver({ of, values }: CaseColumn, running: ArrayLike<unknown>, size: number): boolean {
+  const open = new Int32Array(values.length), cases = new Int32Array(values.length);
+  for (let index = 0; index < size; index++) if (of[index] !== NO_VALUE) { cases[of[index]]++; if (running[index]) open[of[index]]++; }
+  const shares = values.flatMap((_, at) => cases[at] ? [open[at] / cases[at]] : []);
+  return shares.some((share) => share >= ALL_ALIKE) && shares.every((share) => share >= ALL_ALIKE || share <= 1 - ALL_ALIKE);
 }
 
 /** The values of the other columns that go with one of `by`. */

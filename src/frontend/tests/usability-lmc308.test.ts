@@ -199,7 +199,7 @@ describe("round LM-C308: smaller things said plainly", () => {
     expect(way(1905 * 3600)).toContain("adds up to 1,905 hours:");
     expect(way(119_003 * 86_400)).toContain("adds up to 119,003 days:");
   });
-  it("calls no time on a day the same day", () => { expect([0, 90, 86_400].map(dayStepDuration)).toEqual(["same day", "1.5 minutes", "1 day"]); });
+  it("calls no time on a day under a day", () => { expect([0, 90, 86_400].map(dayStepDuration)).toEqual(["under a day", "1.5 minutes", "1 day"]); });
   it("knows a step that has only its day, also where it was put behind another of that day", () => {
     const booked = (at: (id: number) => number) => Array.from({ length: 60 }, (_, id) => { const on = MONDAY + id * DAY + 9 * HOUR + id * MINUTE; return trace(id, [{ step: 0, at: on }, { step: 1, at: id % 2 ? on : at(id) }]); });
     expect(logDaySteps(booked((id) => MONDAY + (id + 4) * DAY), UTC_CLOCK)).toBe(true);

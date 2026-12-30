@@ -23,7 +23,7 @@ describe("LM-C85: durations", () => {
       expect(parseFloat(longDuration(seconds))).toBeCloseTo(parseFloat(formatDuration(seconds)), 0);
     expect([13.8 * DAY, 33 * 3600, 110 * 60, 27.1 * DAY, 100 * DAY, 800 * DAY].map((seconds) => longDuration(seconds))).toEqual(["13.8 days", "1.4 days", "1.8 hours", "27.1 days", "100 days", "2.2 years"]);
     expect([59.98 * 60, 23.99 * 3600, 45].map((seconds) => longDuration(seconds))).toEqual(["1 hour", "1 day", "45 seconds"]);
-    expect([0, 3600, DAY, 13.8 * DAY].map(dayDuration)).toEqual(["same day", "under a day", "1 day", "13.8 days"]);
+    expect([0, 3600, DAY, 13.8 * DAY].map(dayDuration)).toEqual(["under a day", "under a day", "1 day", "13.8 days"]);
     expect([1800, 3600, 20 * 3600].map((seconds) => workingDuration(seconds, 8))).toEqual(["30 minutes", "1 working hour", "2.5 working days"]);
   });
   it("counts bands of weeks in days and names the unit once", () => {

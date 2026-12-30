@@ -371,11 +371,11 @@ export const durationCell = (seconds: number | null | undefined): string => seco
 
 /**
  * Round LM-C37: a duration on a log of dates, where events are whole days apart: in days ("1 day",
- * "0.4 days" for an average, not "10 hours"), "same day" for none, from a day on as longDuration.
+ * "0.4 days" for an average, not "10 hours"), "under a day" for none, from a day on as longDuration.
+ * Round LM-C321: "same day" read crookedly in a sentence: "typically wait 28.5 days …, the others same day".
  */
 export function dayDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "—";
-  if (seconds === 0) return "same day";
   if (seconds >= 86400) return longDuration(seconds);
   const shown = String(Math.round(seconds / 8640) / 10);
   return shown === "0" ? "under a day" : `${shown} day${shown === "1" ? "" : "s"}`;
@@ -385,7 +385,7 @@ export function dayDuration(seconds: number): string {
  * Round LM-C308: the same on a log where some steps have only their day and others a time of day, as an appointment beside the moment it was booked: such a step on
  * the day itself came "0 seconds" after the one before it.
  */
-export const dayStepDuration = (seconds: number): string => seconds === 0 ? "same day" : longDuration(seconds);
+export const dayStepDuration = (seconds: number): string => seconds === 0 ? "under a day" : longDuration(seconds);
 
 /**
  * Round LM-C8: a working-time duration in words: minutes, then "working

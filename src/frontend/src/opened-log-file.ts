@@ -48,6 +48,7 @@ import { keepDateParts } from "./csv-date-parts";
 import { keepDatev } from "./csv-datev";
 import { keepOutline } from "./csv-outline";
 import { keepSplitNames } from "./csv-split-names";
+import { keepCodeGroups } from "./code-groups";
 import { keepMailDomains } from "./mail-domains";
 import { keepSalesLines } from "./sales-lines";
 import { keepReplies } from "./reply-threads";
@@ -767,6 +768,7 @@ export function keepSourceNotes(from: File, to: File): File {
   keepStatusRows(from, to);
   keepSplitNames(from, to);
   keepMailDomains(from, to);
+  keepCodeGroups(from, to);
   keepSalesLines(from, to);
   keepReplies(from, to);
   keepTrips(from, to);
@@ -838,6 +840,7 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepStatusRows(from, to);
   keepSplitNames(from, to);
   keepMailDomains(from, to);
+  keepCodeGroups(from, to);
   keepSalesLines(from, to);
   keepReplies(from, to);
   keepTrips(from, to);
