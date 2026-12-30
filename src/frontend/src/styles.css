@@ -3024,6 +3024,9 @@ fieldset.csv-picker-roles { border: 0; margin: 0; padding: 0; min-width: 0; }
 .timing-slow-where .timing-slow-after { display: block; font-weight: 400; color: var(--ink-70); }
 .timing-slow-where .timing-slow-shared { display: block; }
 .newer-kept { display: block; }
+.newer-unusual .query-actions { align-items: center; margin-top: 12px; }
+.newer-unusual .query-actions .table-export { margin-left: 0; }
+.newer-unusual .query-actions .btn-ghost { font-size: 11px; padding: 5px 12px; }
 .newer-steps { padding: 4px 0 12px; font-weight: 400; }
 .newer-steps td { font-weight: 400; }
 .newer-steps .newer-usual { display: block; font-size: .85em; font-weight: 400; color: var(--ink-70); }

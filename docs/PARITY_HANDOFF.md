@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–QU (2026-11-05 to 2026-12-30, cloud container)
+## Review-fix loop, rounds T–QV (2026-11-05 to 2026-12-30, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,51 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round QV, the hundred-seventy-second usability round: whether what a newer export's unusual cases share is new or was always so, that page in a few sentences and as a Word document, and Compare for exports that hold only what happened since the last one
+(big logs/speed/memory line, on QU and LM-C311). Frontend only.
+
+QU's first two ideas. "Country “PL”: 65% of these, 11% of the other newer cases" left open the first thing one asks: is Poland slower than it was, or only slow as ever? And what the page knew stood in four panels of tables, to be read to the end before one could say in a sentence what is wrong with the new export.
+
+| | before | now |
+|---|---|---|
+| 17 slow newer payouts | "Country “PL”: 65% of these, 11% of the other newer cases." | also "It was so before: 64% and 11% in payouts_old.csv." |
+| Orders waiting for delivery (873,248 + 84,256 events) | "Carrier “DHL”: 58% of these, 34% of the other newer cases." | also "That is new: 35% and 34% in big_old.csv." |
+| Cases that break a rule | what they share | also who did the step that breaks it |
+| Top of the page | an explanation of the page | "What is unusual": how many cases, a line for each kind with its main reasons, "Show" leads to the part |
+| Handing it on | an Excel file | also a Word document, with the template and logo of the report |
+| Compare of two exports | "Open them as one log" | also "What is unusual in this one?" |
+| Compare, later export with only the events since the last one (payouts) | "On average they take 6.1 days shorter", "75% go through “Payout scheduled”, 100% before": 198 cases were cut off at the start | read on from where they began in the earlier export: typically 14.3 against 14.4 days, all go through it. A note says so |
+
+What changed:
+- slow-where.ts: `sharedAmongSlices` says what is shared as a value or a range (`Held`), and `holdsSlices` asks the open log's cases for the same. newer-slow.ts and newer-kept.ts keep which of the open log's cases are of the same kind (`there`).
+- newer-shared.ts: `beforeSlices` says "same", "new" or "none" only where the open log has enough cases of the kind; else the two shares are given without a verdict, or nothing. The Excel sheet "What they share" has two more columns.
+- **newer-report.ts** (new): every sentence of the page once, for the page and for Word. `unusualIn` is the summary.
+- **begun-beside.ts** (new): cases of a later log that began in an earlier one get the steps they lack, for Compare of two logs and of every log. IDs that are numbered anew are left alone: those cases begin with a step cases begin with. `sameIds` no longer takes such halves for strangers, so "Open both as one log" is offered for them.
+
+Checked: in Chrome on payouts, claims, desk tickets, permits, a file with steps left out, two exports that are alike ("Nothing is unusual about these 526 cases") and 873,248 events with a newer file of 84,256: Compare after 1.1 s, the page after 1.6 s, from Compare 6.4 s with the earlier log opened again, no page stop above 0.3 s; phone width and dark; the Word and Excel files read. Counts written apart in Python give the same shares before (Poland 64% and 11%, DHL 35% and 34%) and the same typical duration of the payouts read on (14.3 days). All 18 views walked on three logs, 955,032 events among them: no page error, no stop above 0.3 s. The whole frontend test run passes on LM-C311 (16,637 of 16,637, with this round's own). No C++ changed.
+
+Known: Compare still counts cases that run on when an export ends, and says so; averages of a later export read shorter for that reason (payouts: 2.4 days). A big log that is replaced by another before all its cases have reached the page is not offered for comparing. Only one thing is named for each list, the clearest.
+
+Lessons:
+- A share without its past is half a finding: the same sentence means "look at Poland" or "as ever".
+- An export of "everything since the last one" is the usual kind, and cuts its first cases in half. Whatever compares two exports has to ask for that first.
+- A browser check beside a full test run measures the test run: wait for the log's cases, not for seconds.
+
+Ideas for QW, biggest first:
+- The newer log's own report could name its unusual cases, with the earlier export beside it.
+- Compare of two exports by the cases that are over in both, or up to the same age, so that cases still running do not make averages shorter.
+- "What each file shares" for more than two exports: since which one is DHL slow?
+- For targets that were missed: who did the late step.
+- The answer for split steps carries counts for every case (C++), so that the log need not be fetched to name them.
+- "Case paths as a prefix tree", "Event streams with every method" and the acquisition form still speak of methods; they are for those who look for them by name.
+- A diagram for POWL (it shows its own graph).
+- The workload of each person where some cells are empty: the backend refuses it ("workload resource must be a string", log_to_features.cpp).
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
 
 Round QU, the hundred-seventy-first usability round: what the unusual, slow and late cases of a newer export have in common, and that page from the notice that names an earlier export
 (big logs/speed/memory line, on QT and LM-C311). Frontend only.

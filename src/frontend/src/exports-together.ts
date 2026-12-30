@@ -1,5 +1,6 @@
 // Round LM-C153: exports of one process put together from the page. Quarter by quarter they could be set side by side on
 // Compare, but one log of all of them, each case once, came only of picking their files again, together, on the start page.
+import { startSteps } from "./begun-beside";
 import { combinedStandIn, type CombinedLog } from "./combined-log";
 import { flatSpan, otherLogs, wholeFlatCases, type FlatCases } from "./flat-cases";
 import { readEarlierLogs, readKeptLog, type LastLogFile, type LastLogStore } from "./last-log";
@@ -28,11 +29,15 @@ export function sameIds(first: FlatCases, second: FlatCases): boolean {
   const [small, large] = first.ids.length <= second.ids.length ? [first, second] : [second, first];
   const places = new Map(large.ids.map((id, index) => [id, index]));
   let strangers = 0;
+  // Round QV: an export of what happened since the last one has the rest of its cases, and no step of theirs twice: a stranger starts as cases do.
+  const starting = (log: FlatCases) => { let names: Set<string> | null = null; return (step: string) => (names ??= new Set([...startSteps(log, 0, log.ids.length)].map((at) => log.names[at]))).has(step); };
+  const startsSmall = starting(small), startsLarge = starting(large), firstOf = (log: FlatCases, at: number) => log.names[log.steps[log.offsets[at]]];
   small.ids.forEach((id, index) => {
     const other = places.get(id);
     if (other === undefined) return;
-    const times = new Set(large.ends.subarray(large.offsets[other], large.offsets[other + 1]));
-    if (!small.ends.subarray(small.offsets[index], small.offsets[index + 1]).some((time) => times.has(time))) strangers++;
+    const theirs = large.ends.subarray(large.offsets[other], large.offsets[other + 1]), own = small.ends.subarray(small.offsets[index], small.offsets[index + 1]), times = new Set(theirs);
+    if (own.some((time) => times.has(time))) return;
+    if (own[0] > theirs[theirs.length - 1] ? startsLarge(firstOf(small, index)) : theirs[0] > own[own.length - 1] ? startsSmall(firstOf(large, other)) : true) strangers++;
   });
   return strangers < 5 || strangers < small.ids.length * STRANGERS;
 }

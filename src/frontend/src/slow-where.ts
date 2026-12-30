@@ -217,7 +217,7 @@ function* stepReasonSlices({ offsets, steps, names }: FlatCases, { table: base, 
 /** Round QR: what most slow cases with one reason have in common and far fewer of the others do: "region “Coast”", "amount of 3,000 or more", "started in May 2025". */
 export interface SlowShared { words: string; share: number; otherwise: number; }
 /** It is told where this share of them has it, and so many times their part of the others. */
-const SHARED_PART = 0.25, SHARED_TIMES = 1.5;
+export const SHARED_PART = 0.25, SHARED_TIMES = 1.5;
 
 const sharedKinds = sharedSlices<(SlowShared | null)[]>();
 /** Of each reason in turn; null where nothing stands out beyond chance. `periods`: when the cases started. */
@@ -236,23 +236,42 @@ function* sharedOf({ table, running }: Pick<LogCases, "table" | "running">, reas
   return { words, share, otherwise };
 }
 
+/** Round QV: what a case has where it shares it: a value of the column `label`, or a number from `low` on (`part` 1) or below it, or between the two; of 2 and of 0 beside those what lies above and below. */
+export type Held = { label: string; value: string } | { label: string; low: number; high: number; part: number };
+/** Whether each case has it, 1 or 0; -1 where the column says nothing of it. Null where these cases have no such column. */
+export function* holdsSlices({ ids, columns, amounts }: Pick<FlatCases, "ids" | "columns" | "amounts">, has: Held): Slices<Int8Array | null> {
+  const out = new Int8Array(ids.length).fill(-1);
+  if ("value" in has) {
+    const column = kindColumns(columns, []).find(({ label }) => label === has.label);
+    if (!column) return null;
+    const wanted = column.values.indexOf(has.value);
+    yield* inChunks(ids.length, (start, stop) => { for (let index = start; index < stop; index++) if (column.of[index] !== NO_VALUE) out[index] = Number(column.of[index] === wanted); });
+    return out;
+  }
+  const column = amounts?.columns.find(({ label }) => label === has.label);
+  if (!column) return null;
+  yield* inChunks(ids.length, (start, stop) => { for (let index = start; index < stop; index++) { const value = column.last[index]; if (!Number.isNaN(value)) out[index] = Number(partOf(value, has) === has.part); } });
+  return out;
+}
+const partOf = (value: number, { low, high }: { low: number; high: number }): number => value < low ? 0 : high <= low || value < high ? 1 : 2;
+
 /** Something else than a column that may be behind it: `of` says each case's place in `words`, below 0 for none. */
 export interface AlsoAsked { words: readonly string[]; of: Int32Array; }
 /**
  * Round QU: what most cases of side 1 have and far fewer of side 0 do, further apart than chance among all that is looked at: a value of a column, an
- * amount, a period, or one of `also`. Cases of neither side (NaN) are not asked. `name`: the value alone.
+ * amount, a period, or one of `also`. Cases of neither side (NaN) are not asked. `name`: the value alone; `has`: the value or amount.
  */
-export function* sharedAmongSlices({ ids, columns, amounts }: Pick<FlatCases, "ids" | "columns" | "amounts">, sides: Float64Array, periods: CasePeriods | null, also: AlsoAsked | null = null): Slices<SlowShared & { name: string } | null> {
+export function* sharedAmongSlices({ ids, columns, amounts }: Pick<FlatCases, "ids" | "columns" | "amounts">, sides: Float64Array, periods: CasePeriods | null, also: AlsoAsked | null = null): Slices<SlowShared & { name: string; has: Held | null } | null> {
   const size = ids.length;
-  const said: { words: string; name: string; held: [others: number, own: number]; of: [others: number, own: number] }[] = [];
+  const said: { words: string; name: string; has: Held | null; held: [others: number, own: number]; of: [others: number, own: number] }[] = [];
   /** Counts the cases on both sides by what they have: a place among `many`, or below 0 for nothing. */
-  function* count(many: number, placeOf: (index: number) => number, wordsOf: (place: number) => string | null, nameOf = wordsOf): Slices<void> {
+  function* count(many: number, placeOf: (index: number) => number, wordsOf: (place: number) => string | null, nameOf = wordsOf, hasOf: (place: number) => Held | null = () => null): Slices<void> {
     const held = [new Float64Array(many), new Float64Array(many)], of: [number, number] = [0, 0];
     yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) { const side = sides[index], place = placeOf(index); if (Number.isNaN(side) || !(place >= 0)) continue; held[side][place]++; of[side]++; } });
-    for (let place = 0; place < many; place++) { const words = wordsOf(place); if (words !== null) said.push({ words, name: nameOf(place) ?? "", held: [held[0][place], held[1][place]], of }); }
+    for (let place = 0; place < many; place++) { const words = wordsOf(place); if (words !== null) said.push({ words, name: nameOf(place) ?? "", has: hasOf(place), held: [held[0][place], held[1][place]], of }); }
   }
   if (also) yield* count(also.words.length, (index) => also.of[index], (place) => also.words[place]);
-  for (const { label, values, of, tells, late } of kindColumns(columns, [])) if (tells && !late) yield* count(values.length, (index) => of[index] === NO_VALUE ? -1 : of[index], (place) => saysNothing(values[place]) ? null : `${label} “${values[place]}”`, (place) => values[place]);
+  for (const { label, values, of, tells, late } of kindColumns(columns, [])) if (tells && !late) yield* count(values.length, (index) => of[index] === NO_VALUE ? -1 : of[index], (place) => saysNothing(values[place]) ? null : `${label} “${values[place]}”`, (place) => values[place], (place) => ({ label, value: values[place] }));
   if (periods) yield* count(periods.periods.length, (index) => periods.of[index], (place) => periods.periods[place].name.words.replace(/^cases /, ""));
   for (const { label, last, added, running: soFar, against } of amounts?.columns ?? []) {
     if (added || soFar || against || saysOutcome(label)) continue;
@@ -261,7 +280,7 @@ export function* sharedAmongSlices({ ids, columns, amounts }: Pick<FlatCases, "i
     const low = Math.min(jump.at, jump.until ?? jump.at), high = Math.max(jump.at, jump.until ?? jump.at), ranged = high > low;
     let whole = true, min = Infinity, max = -Infinity;
     yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) { const value = last[index]; if (Number.isNaN(value) || Number.isNaN(sides[index])) continue; whole &&= Number.isInteger(value); if (value < min) min = value; if (value > max) max = value; } });
-    yield* count(3, (index) => Number.isNaN(last[index]) ? -1 : last[index] < low ? 0 : !ranged || last[index] < high ? 1 : 2, (place) => place === 2 || ranged && place === 0 ? null : `${label} ${bandWords(bandLabel(ranged ? { min: low, max: high, from: low, below: high } : place ? { min: low, max, from: low } : { min, max: low, below: low }, whole, !place, !ranged && place === 1))}`);
+    yield* count(3, (index) => Number.isNaN(last[index]) ? -1 : partOf(last[index], { low, high }), (place) => place === 2 || ranged && place === 0 ? null : `${label} ${bandWords(bandLabel(ranged ? { min: low, max: high, from: low, below: high } : place ? { min: low, max, from: low } : { min, max: low, below: low }, whole, !place, !ranged && place === 1))}`, undefined, (part) => ({ label, low, high, part }));
   }
   yield;
   const errors = errorsAmong(said.length);
@@ -273,8 +292,8 @@ export function* sharedAmongSlices({ ids, columns, amounts }: Pick<FlatCases, "i
     if (clear > clearest) { best = one; clearest = clear; }
   }
   if (!best) return null;
-  const { words, name, held: [others, own], of: [ofOthers, ofOwn] } = best;
-  return { words, name, share: own / ofOwn, otherwise: others / ofOthers };
+  const { words, name, has, held: [others, own], of: [ofOthers, ofOwn] } = best;
+  return { words, name, has, share: own / ofOwn, otherwise: others / ofOthers };
 }
 
 /** Round QR: two groups of cases by what makes their slow ones slow: consignee Nordmart's by the empties they return late, the others' by the crossing. */

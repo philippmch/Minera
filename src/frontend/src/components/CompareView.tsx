@@ -10,6 +10,7 @@ import { smallShare } from "../broken-rules";
 import { ruleKey, ruleWords } from "../case-rules";
 import { targetHead } from "../case-target";
 import { setCompareChoice, useCompareChoice } from "../compare-choice";
+import { laterExport } from "../exports-together";
 import { keepLog } from "../flat-cases";
 import { exportBaseName } from "../log-csv";
 import { loadedTraces, useTraces } from "../mine-traces";
@@ -46,7 +47,7 @@ function Options({ groups, leaveOut }: { groups: readonly CaseGroup[]; leaveOut?
 }
 
 /** Round LM-C66: two groups of cases side by side: how long they take, where the difference comes from, what each does. */
-export function CompareView({ data, filtered, part = filtered, filterWords, wholeId, busy = false, onFilterCases, onShowReport, onOpenOther, onTogether }: {
+export function CompareView({ data, filtered, part = filtered, filterWords, wholeId, busy = false, onFilterCases, onShowReport, onOpenOther, onTogether, onHold }: {
   data: MineraExport;
   /** The cases shown are a filtered part of the log. */
   filtered: boolean;
@@ -62,12 +63,17 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
   onOpenOther?: (file: File) => void;
   /** Round LM-C153: opens this log and the others of these names as one, or undefined where that cannot be done. */
   onTogether?: (names: readonly string[]) => (() => void) | undefined;
+  /** Round QV: holds the later of this log and the one of that name against the earlier: which of its cases are unusual; undefined where that cannot be done. */
+  onHold?: (name: string, later: "open" | "other") => { later: string; earlier: string; go: () => void } | undefined;
 }) {
   const load = useTraces(data), traces = loadedTraces(load), ready = load.status === "ready";
   const choice = useCompareChoice(), [working, setWorking] = useWorkingHours();
   const state = useComparison({ data, traces, ready, filtered: part, wholeId, choice });
   const { groupings, picked, result, overview, joined, together, logs, byFilter, canFilter, duration } = state, byLog = picked?.grouping.id === LOGS;
   const amount = useChosenAmount(state.flat?.amounts);
+  // Round QV: of two exports of one process: the later one's cases held against the earlier one.
+  const other = byLog && picked && !picked.every && picked.b ? [picked.a, picked.b].find(({ id }) => id !== "this") : byLog && picked?.every && picked.grouping.groups.length === 2 ? picked.grouping.groups.find(({ id }) => id !== "this") : undefined, besideName = onHold && (picked?.a.id === "this" || picked?.b?.id === "this" || picked?.every) ? other?.name.short : undefined;
+  const later = useMemo(() => besideName ? laterExport(besideName, wholeId) : null, [besideName, wholeId, state.flat]);
   if (!ready) return <TraceLoadNote load={load} cases={data.trace_count} />;
   const choose = (next: Partial<CompareChoice>) => setCompareChoice({ ...choice, ...next });
   // Several values are first shown side by side; one of them is then compared with the others.
@@ -86,6 +92,7 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
   const pickFrom = (next: Partial<CompareChoice>) => choose({ ...now, b: OTHERS, back: picked?.grouping.id, ...next });
   const backTo = !picked?.every && choice.back ? choice.back === LOGS ? logs : groupings?.find(({ id }) => id === choice.back) : null;
   const compared = !byLog || !picked ? [] : picked.every ? everyGroup(picked.grouping) : picked.b ? [picked.a, picked.b] : [], openTogether = compared.some(({ id }) => id === "this") ? onTogether?.(compared.filter(({ id }) => id !== "this").map(({ name }) => name.short)) : undefined;
+  const held = later && besideName ? onHold?.(besideName, later) : undefined;
   const own = groupings?.filter((item) => !item.column) ?? [], columns = groupings?.filter((item) => item.column) ?? [];
   const since = picked?.grouping.id === "start" && !picked.every && (picked.a.id === "since" || picked.a.id === "before") ? picked.a.name.words : null;
   const optionOf = (item: Grouping) => <option key={item.id} value={item.id}>{item.label}</option>;
@@ -128,6 +135,7 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
           {(result || overview) && <TableExport copy={false} label="the comparison" file={`${exportBaseName(data.dataset, false)} - comparison`}
             shows={result ? `${capital(result.names[0].words)} beside ${result.names[1].words}.` : `Every group side by side, told apart by “${overview!.label}”.`}
             tables={() => [...(result ? comparisonTables(result.compared, result.names, state.schedule !== null) : overviewTables(overview!.value, overview!.label, state.schedule !== null)), ...(state.since ? sinceTables(state.since.rows, state.since.table) : [])]} />}
+          {held && <button type="button" className="btn-ghost" disabled={busy} title={`Which cases of ${held.later} do what no case of ${held.earlier} does, take far longer, or go against the rules and targets set on it`} onClick={held.go}>What is unusual in {later === "open" ? "this one" : held.later}?</button>}
           {openTogether && <button type="button" className="btn-ghost" disabled={busy} title="Put these logs together in one, to see the process over all of their time. A case that is in several is read once, as the latest one has it" onClick={openTogether}>Open them as one log</button>}
           {onOpenOther && <label className={busy ? "btn-ghost compare-other disabled" : "btn-ghost compare-other"} title="Pick another log, such as last year's export of the same process. It opens in place of this one, and the two are compared here">
             Compare with another log…<input type="file" className="visually-hidden" accept={LOG_FILE_ACCEPT} multiple disabled={busy} onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; openOther(files); }} /></label>}
@@ -135,7 +143,7 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
       </section>
       {joined && picked?.b && <JoinedNote names={[picked.a.name.short, picked.b.name.short]} joined={joined} renamed={state.renamed} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />}
       {together && <section className="panel compare-logs reveal" aria-label="The logs">
-        <ul>{together.map((log, index) => <li key={index}><strong>{log.name}</strong>{log.span ? `: ${log.span}` : ""}{log.only.length ? `. Only here: ${listed(log.only)}` : ""}</li>)}</ul>
+        <ul>{together.map((log, index) => <li key={index}><strong>{log.name}</strong>{log.span ? `: ${log.span}` : ""}{log.only.length ? `. Only here: ${listed(log.only)}` : ""}{log.begunBefore > 0 ? `. ${counted(log.begunBefore)} of it began in an earlier one of these and ${log.begunBefore === 1 ? "is" : "are"} read on from there` : ""}</li>)}</ul>
         <SameSteps asked={sameStepQuestions(together)} renamed={state.renamed} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />
       </section>}
       {state.since && <SincePanel since={state.since} busy={busy} onFilterCases={onFilterCases} />}
@@ -185,14 +193,14 @@ function JoinedNote({ names, joined, renamed, same, onSame }: {
   /** Steps read as one under two names, and to change them. */
   same: readonly (readonly [string, string])[]; onSame: (same: readonly (readonly [string, string])[]) => void;
 }) {
-  const { spans, only, shared, startsLeftOut } = joined;
+  const { spans, only, shared, startsLeftOut, begunBefore } = joined, late = begunBefore[1] ? 1 : 0;
   return (
     <section className="panel compare-logs reveal" aria-label="The two logs">
       <ul>
         {names.map((name, side) => <li key={side}><strong>{name}</strong>{spans[side] ? `: ${spans[side]}` : ""}{only[side].length ? `. Only here: ${listed(only[side])}` : ""}</li>)}
       </ul>
       <SameSteps asked={only[0].length ? only[1].map((step) => ({ step, log: names[1], others: likeliestFirst(step, only[0]) })) : []} renamed={renamed} same={same} onSame={onSame} />
-      {shared > 0 && <p className="filters-hint">{counted(shared)} {shared === 1 ? "has its id" : "have their ids"} in both logs, and {shared === 1 ? "counts" : "count"} in each.</p>}
+      {shared > 0 && <p className="filters-hint">{counted(shared)} {shared === 1 ? "has its id" : "have their ids"} in both logs, and {shared === 1 ? "counts" : "count"} in each.{begunBefore[late] > 0 && ` ${begunBefore[late] === shared ? shared === 1 ? "It" : "They" : count(begunBefore[late])} began in ${names[1 - late]} and ${begunBefore[late] === 1 ? "is" : "are"} read on from there, with the steps ${names[late]} lacks.`}</p>}
       {startsLeftOut !== null && <p className="filters-hint">Only “{names[startsLeftOut]}” knows when steps started, so both are read by when steps ended.</p>}
       <p className="filters-hint">Cases still running where an export ends read shorter than they will be.</p>
     </section>

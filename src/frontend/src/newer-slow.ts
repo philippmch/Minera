@@ -7,7 +7,7 @@ import { RUNNING } from "./case-target";
 import { sharesApart } from "./compare";
 import { shownEndMarks } from "./end-marks";
 import { clearlyAbove } from "./far-longer";
-import { flatSpan } from "./flat-cases";
+import { flatSpan, type FlatCases } from "./flat-cases";
 import { leastGap } from "./least-gap";
 import type { LogClock } from "./log-clock";
 import type { NewerCase } from "./newer-events";
@@ -38,6 +38,8 @@ export interface NewerSlow {
   /** Of the newer cases that are over by now, and of the open log's: so many took longer. */ now: { far: number; over: number }; before: { far: number; over: number };
   /** Beside those: cases that had taken that long in the open log already. */ already: number;
   /** The most cases first; those with no more than "a little longer at many steps" are in none. */ reasons: NewerReason[];
+  /** Round QV: the open log's cases that were as slow (1) and those that were not (0), -1 for those it cannot be told of: all of them, and of each reason in turn; null where it cannot be asked of them. */
+  there: { all: Int8Array; reasons: (Int8Array | null)[] };
 }
 
 /** So many of the open log's cases must be over for what is usual to be known. */
@@ -46,6 +48,24 @@ const FEWEST = 40;
 const GO_ON = 0.8, SEEN = 20;
 /** One wait must make up so much of the time beyond the usual to be what made a case slow (as in slow-where.ts). */
 const MOST = 0.5;
+
+/** Round QV: which of the open log's cases were slow for the same reason, among those as slow (`all`). */
+function* slowThereSlices({ offsets, steps, ends }: FlatCases, seconds: Float64Array, median: number, measure: SpanMeasure, all: Int8Array, reason: NewerReason): Slices<Int8Array | null> {
+  if (reason.kind === "steps" || reason.kind === "rest") return null;
+  const { step } = reason;
+  const same = (index: number) => {
+    let times = 0;
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+      if (reason.kind === "through" || reason.kind === "again") { if (steps[at] === step && ++times > Number(reason.kind === "again")) return true; continue; }
+      if (at === offsets[index] || (reason.kind === "still" ? steps[at - 1] !== step : steps[at] !== step || !reason.after.includes(steps[at - 1]))) continue;
+      if (measure(ends[at - 1], ends[at]) - (reason.usual || 0) >= MOST * (seconds[index] - median)) return true;
+    }
+    return false;
+  };
+  const out = new Int8Array(all.length);
+  yield* inChunks(all.length, (start, stop) => { for (let index = start; index < stop; index++) out[index] = all[index] === 1 ? Number(same(index)) : all[index]; });
+  return out;
+}
 
 const middle = (values: readonly number[]): number => inOrder(Float64Array.from(values))[values.length >> 1];
 
@@ -94,8 +114,10 @@ export function* newerSlowSlices(newer: readonly NewerCase[], columns: readonly 
       if (stay - usual.get(last)! >= MOST * (seconds[place] - median)) { const there = still.get(last); if (there) there.push(place); else still.set(last, [place]); } else rest.push(place);
     }
   });
-  const far = sorted.length - firstAbove(sorted, limit), found: Omit<NewerSlow, "cases" | "reasons"> = { names, limit, median, open: opened.size, now, before: { far, over: over.length }, already };
-  if (!slow.length) return { ...found, cases: [], reasons: [] };
+  const far = sorted.length - firstAbove(sorted, limit), found: Omit<NewerSlow, "cases" | "reasons" | "there"> = { names, limit, median, open: opened.size, now, before: { far, over: over.length }, already };
+  const allThere = new Int8Array(traces.length).fill(-1);
+  yield* inChunks(over.length, (start, stop) => { for (let place = start; place < stop; place++) allThere[over[place]] = Number(tookThere(over[place]) > limit); });
+  if (!slow.length) return { ...found, cases: [], reasons: [], there: { all: allThere, reasons: [] } };
   const longest = (places: number[]) => places.sort((a, b) => seconds[b] - seconds[a]);
   const past = rest.length ? yield* reasonsOf(table, seconds, measure, rest, { limit, median, far: true, slow: longest(rest) }, { table: own, over }) : null;
   const reasons: NewerReason[] = [...still].map(([step, cases]) => ({ kind: "still", step, here: middle(cases.map((place) => stays.get(place)!)), usual: usual.get(step)!, cases: longest(cases) }));
@@ -109,7 +131,10 @@ export function* newerSlowSlices(newer: readonly NewerCase[], columns: readonly 
       stretch: reason?.kind === "still" ? { after: names[reason.step], step: "", seconds: stays.get(place)!, usual: reason.usual, who: null }
         : stretch && { after: names[stretch.after], step: names[stretch.step], seconds: stretch.seconds, usual: stretch.usual, who: stretch.who < 0 ? null : people!.spelled?.[stretch.who] ?? people!.names[stretch.who] } };
   });
-  return { ...found, cases, reasons: reasons.sort((a, b) => Number(a.kind === "steps") - Number(b.kind === "steps") || b.cases.length - a.cases.length) };
+  reasons.sort((a, b) => Number(a.kind === "steps") - Number(b.kind === "steps") || b.cases.length - a.cases.length);
+  const there: NewerSlow["there"] = { all: allThere, reasons: [] };
+  for (const reason of reasons) there.reasons.push(yield* slowThereSlices(own, old.seconds, median, measure, allThere, reason));
+  return { ...found, cases, reasons, there };
 }
 const firstAbove = (sorted: Float64Array, limit: number): number => { const at = sorted.findIndex((value) => value > limit); return at < 0 ? sorted.length : at; };
 

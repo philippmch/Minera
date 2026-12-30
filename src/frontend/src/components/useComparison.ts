@@ -9,6 +9,7 @@ import { startSidesSlices } from "../late-starts";
 import { errorsAmong } from "../chance";
 import { compareSlices, QUESTIONS, tooSoonToTell, type Comparison, type GroupName, type Pair } from "../compare";
 import { besideCell, CELL, useCell } from "../compared-cell";
+import { begunBesideSlices } from "../begun-beside";
 import { flatSpan, joinLogSlices, otherLogs, smallBeside, togetherSlices, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
 import { ownStepsSlices, type OwnSteps } from "../own-steps";
 import { phasesBesideSlices } from "../phase-beside";
@@ -52,9 +53,9 @@ export interface ComparisonState {
   /** Round LM-C67: this log and those opened before it, when there are any. */
   logs: Grouping | null;
   /** Two logs are what is compared: what is to be known about reading them as one. */
-  joined: (Pick<JoinedLogs, "shared" | "startsLeftOut" | "only"> & { spans: Pair<string | null> }) | null;
+  joined: (Pick<JoinedLogs, "shared" | "startsLeftOut" | "only"> & { spans: Pair<string | null>; /** Round QV: so many cases of each began in the other and are read on from there. */ begunBefore: Pair<number> }) | null;
   /** Round LM-C71: more than two logs side by side: the days each covers and the steps only it has. */
-  together: readonly { name: string; span: string | null; only: readonly string[]; lacks: readonly string[] }[] | null;
+  together: readonly { name: string; span: string | null; only: readonly string[]; lacks: readonly string[]; begunBefore: number }[] | null;
   /** Round LM-C152: what became of the cases since the earlier of two exports, where the later one holds its cases again; of more than two, the latest two. */
   since: SinceState | null;
   /** Round LM-C152: steps of the logs compared that seem to be one under an old and a new name. */
@@ -82,6 +83,12 @@ const overviewsOf = sharedSlices<{ value: { value: GroupOverview; label: string 
 
 /** Logs that overlap by less than this share of the earlier one's time follow each other: its last cases finish as the next begin. */
 const OVERLAP = 0.25;
+
+/** Round QV: the cases that began in the one log and go on in the other, read on from there; `begunBefore`: how many of each log's. */
+function* readOn(joined: JoinedLogs): Slices<JoinedLogs & { begunBefore: Pair<number> }> {
+  const { table, cases } = yield* begunBesideSlices(joined.table, [joined.sides.indexOf(2) < 0 ? joined.sides.length : joined.sides.indexOf(2), joined.sides.length]);
+  return { ...joined, table, begunBefore: [cases[0], cases[1]] };
+}
 
 /** "1 Jan 2024 to 31 Dec 2024": the days a log covers, on its own clock. */
 function spanOf({ table, clock }: { table: FlatCases; clock: LogClock }): string | null {
@@ -122,19 +129,19 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
   const logOf = (group: CaseGroup) => group.id === "this" ? { table: flat!, clock } : others[Number(group.id.slice(6))];
   // Both logs, or the whole one beside its filtered cases, are to be small for it to be done at once.
   const soon = small && (byLog ? others.every((log) => log.table.steps.length < SLICED_EVENTS) : !byFilter || smallBeside(whole));
-  const joined = useSliced(function* () { return byLog && picked && !picked.every ? yield* joinLogSlices(logOf(picked.a), logOf(picked.b!), choice.same) : null; }, [byLog, picked, choice.same], soon);
+  const joined = useSliced(function* () { return byLog && picked && !picked.every ? yield* readOn(yield* joinLogSlices(logOf(picked.a), logOf(picked.b!), choice.same)) : null; }, [byLog, picked, choice.same], soon);
   // Round LM-C71: all of them, the earliest first.
   const together = useSliced(function* () {
     if (!byLog || !picked?.every) return null;
     const logsShown = picked.grouping.groups.map((group) => ({ group, log: logOf(group) })).map((item) => ({ ...item, span: flatSpan(item.log.table) })).sort((a, b) => (a.span?.[0] ?? Infinity) - (b.span?.[0] ?? Infinity));
-    const all = yield* togetherSlices(logsShown.map(({ log }) => log), choice.same), size = all.table.ids.length, still = new Uint8Array(size), coming = new Float32Array(size);
+    const apart = yield* togetherSlices(logsShown.map(({ log }) => log), choice.same), on = yield* begunBesideSlices(apart.table, apart.until), all = { ...apart, table: on.table }, size = all.table.ids.length, still = new Uint8Array(size), coming = new Float32Array(size);
     for (let place = 0; place < logsShown.length; place++) { const from = place ? all.until[place - 1] : 0, { table: own } = logsShown[place].log; still.set(yield* runningCaseSlices(own), from); coming.set(yield* laterCaseSlices(own), from); }
     const held = targets.length ? yield* targetResultSlices(all.table, targets, measure, still, all.until.map((until, place) => ({ until, end: all.ends[place] }))) : [];
     const kept = ruled ? yield* ruleResultSlices(null, all.table, still, rules) : [];
     const groups = logsShown.map(({ group }, place): CaseGroup => ({ ...group, holds: (index) => index < all.until[place] && index >= (place ? all.until[place - 1] : 0) }));
     // Logs that follow each other are told as periods are: a later one whose cases still run reads short.
     const inOrder = logsShown.every(({ span }, place) => place === 0 || Boolean(span && logsShown[place - 1].span && span[0] >= logsShown[place - 1].span![1] - OVERLAP * (logsShown[place - 1].span![1] - logsShown[place - 1].span![0])));
-    return { value: yield* groupOverviewSlices(all.table, groups, measure, inOrder, { running: still, later: coming, targets: held, rules: kept, amount: chosenAmount(all.table.amounts, amountPicks) }), renamed: yield* renamedIn(all.table), logs: logsShown.map(({ group, log }, place) => ({ name: group.name.short, span: spanOf(log), only: all.only[place], lacks: all.lacks[place] })) };
+    return { value: yield* groupOverviewSlices(all.table, groups, measure, inOrder, { running: still, later: coming, targets: held, rules: kept, amount: chosenAmount(all.table.amounts, amountPicks) }), renamed: yield* renamedIn(all.table), logs: logsShown.map(({ group, log }, place) => ({ name: group.name.short, span: spanOf(log), only: all.only[place], lacks: all.lacks[place], begunBefore: on.cases[place] })) };
   }, [byLog, picked, choice.same, targets, rules, measure, amountPicks], soon);
   // Of both logs, or of the whole one beside its filtered cases, each against its own end.
   const resultsBeside = useSliced(function* (): Slices<{ targets: TargetResult[]; rules: RuleResult[]; running: Uint8Array | null } | null> {

@@ -2942,7 +2942,7 @@ export default function App() {
       {shownTab === "compare" && !crowded && (
         <main className="layout-log">
           <CompareView key={cacheGeneration.current} data={data} filtered={filtersActive} part={partShown} filterWords={filterWords} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onShowReport={() => selectView("report")}
-            onOpenOther={source ? (file) => { compareNext.current = true; comparedFrom.current = shownLogName(data.dataset); loadFile(file); } : undefined} onTogether={source ? openTogether : undefined} />
+            onOpenOther={source ? (file) => { compareNext.current = true; comparedFrom.current = shownLogName(data.dataset); loadFile(file); } : undefined} onTogether={source ? openTogether : undefined} onHold={source ? holdBeside : undefined} />
         </main>
       )}
       {shownTab === "tables" && (

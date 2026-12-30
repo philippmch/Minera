@@ -7,7 +7,7 @@ import { columnLabel, countTarget, MET, MISSED, targetHead, type CaseTarget, typ
 import type { SpanMeasure } from "./attribute-breakdown";
 import { stepsIn } from "./lean-cases";
 import { timeLike, type LogClock } from "./log-clock";
-import { continued, LIFECYCLE, WHO, type NewerCase } from "./newer-events";
+import { continued, LIFECYCLE, WHO, type NewerCase, type Oddity } from "./newer-events";
 import { begunCaseSlices } from "./open-cases";
 import { logCasesSlices, targetsOfLogSlices } from "./over-time";
 import type { SheetTable } from "./sheet-export";
@@ -23,6 +23,11 @@ export function columnsToKeep(rules: readonly CaseRule[], targets: readonly Case
     ...rules.flatMap(({ columns, when }) => [...columns ?? [], ...when ? [when.column] : []]), ...targets.flatMap(({ by, due }) => [...by ? [by.id] : [], ...due ? [due.id] : []])])];
 }
 
+/** Round QV: something a case did: a step, one behind another, or a step once more. */
+export type Deed = Oddity | { kind: "again"; step: string };
+/** What whoever breaks the rule does; null where a step is left out, or either of two may be the wrong one. */
+const ruleDeed = ({ kind, a, b }: CaseRule): Deed | null => kind === "before" || kind === "people" ? { kind: "step", step: b } : kind === "once" ? { kind: "again", step: a } : null;
+
 /** One rule or target and how the newer cases do. */
 export interface KeptNow {
   words: string; rule: boolean; /** The target is for a step to be reached, not for the end of the case. */ toStep: boolean;
@@ -31,6 +36,7 @@ export interface KeptNow {
   /** A step or column a rule names that no case has. */ missing: string | null;
   /** Of the open log's. */ before: TargetCount;
   /** Round QU: the newer cases that break it now or are over the time, and those that do not (of cases it can be told of). */ broke: string[]; held: string[];
+  /** Round QV: the open log's cases that broke it (1) and that kept it (0), -1 for the others; and the step with which a rule is broken, by whom is asked. */ there: Int8Array; deed: Deed | null;
 }
 export interface BrokenNow { id: string; /** The open log has it as well. */ known: boolean; what: { words: string; how: string }[]; last: string; }
 export interface NewerKept { each: KeptNow[]; broken: BrokenNow[]; /** Newer cases that broke or missed one in the open log already. */ already: number; }
@@ -72,7 +78,7 @@ export function* newerKeptSlices(newer: readonly NewerCase[], columns: readonly 
   if (fresh.length) { const late = yield* begunCaseSlices(fresh, activities), from = all.length - fresh.length; late.forEach((is, index) => { cut[from + index] = is; }); }
   const nowRules = yield* ruleResultSlices(all, after.table, after.running, rules, cut), nowTargets = yield* targetsOfLogSlices(after, targets, measure);
   const each: KeptNow[] = [], broken = new Map<number, BrokenNow["what"]>(), already = new Set<number>();
-  const hold = (head: string, target: CaseTarget | null, met: Int8Array, old: Int8Array, kept: TargetCount, how: (place: number) => string, waits: Uint8Array | null = null, missing: string | null = null) => {
+  const hold = (head: string, target: CaseTarget | null, met: Int8Array, old: Int8Array, kept: TargetCount, how: (place: number) => string, { waits = null, missing = null, deed = null }: { waits?: Uint8Array | null; missing?: string | null; deed?: Deed | null } = {}) => {
     const now: TargetCount = { met: 0, missed: 0 }, broke: string[] = [], held: string[] = [];
     let waiting = 0;
     for (const place of own) {
@@ -84,17 +90,18 @@ export function* newerKeptSlices(newer: readonly NewerCase[], columns: readonly 
       const what = broken.get(place), one = { words: head, how: how(place) };
       if (what) what.push(one); else broken.set(place, [one]);
     }
-    each.push({ words: head, rule: !target, toStep: !!(target?.span || target?.due?.step), waiting, now, before: kept, missing, broke, held });
+    const there = Int8Array.from(old, (state) => state === MISSED ? 1 : state === MET ? 0 : -1);
+    each.push({ words: head, there, deed, rule: !target, toStep: !!(target?.span || target?.due?.step), waiting, now, before: kept, missing, broke, held });
   };
   for (const [at, result] of nowRules.entries()) {
     const said = new Map<number, string>(), mine = new Set(own), old = oldRules[at];
     for (const { index, what } of breaches({ ...result, broken: result.broken.filter((place) => mine.has(place)) }, all, after.table, words)) said.set(index, what);
-    hold(ruleWords(result.rule), null, result.met, old.met, old.kept, (place) => said.get(place) ?? "", null, result.missing);
+    hold(ruleWords(result.rule), null, result.met, old.met, old.kept, (place) => said.get(place) ?? "", { missing: result.missing, deed: ruleDeed(result.rule) });
     yield;
   }
   for (const [at, { target, met, took, waits }] of nowTargets.entries()) {
     const old = oldTargets[at], there = old.met.map((state, place) => state === MISSED && old.waits[place] ? NOT_THERE : state);
-    hold(targetHead(target), target, met, old.met, countTarget({ met: there }), (place) => `${words(took[place])}${target.due ? " late" : ""}${waits[place] ? " so far" : ""}`, waits);
+    hold(targetHead(target), target, met, old.met, countTarget({ met: there }), (place) => `${words(took[place])}${target.due ? " late" : ""}${waits[place] ? " so far" : ""}`, { waits });
     yield;
   }
   const lasts = new Map(newer.map(({ steps }, index) => [own[index], steps[steps.length - 1]]));
