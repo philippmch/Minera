@@ -3,11 +3,17 @@
 // a case that had begun before the newer file did was unusual for that alone.
 import { guessCsvRoles } from "./csv-column-guess";
 import type { ParsedTable } from "./lookup-join";
+import { compareMedians, eventTimes, type SpanMeasure } from "./attribute-breakdown";
+import { stepsIn } from "./lean-cases";
+import { leastGap } from "./least-gap";
+import { inChunks, type Slices } from "./slices";
+import { ascending } from "./sorted";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
 import type { MineraExport, Trace } from "./types";
+import { element, EVENT, unpackedXes, valueOf, xesParts } from "./xes-text";
 
 export interface EventColumns { caseColumn?: string; activityColumn?: string; timestampColumn?: string; }
-export interface NewerCase { id: string; steps: string[]; }
+export interface NewerCase { id: string; steps: string[]; /** Round QP: when each was done (ms), NaN where that cannot be read. */ at: number[]; }
 
 /** Which columns hold the case, the step and its time: those of the open log where the file has them, else what the values say. */
 export function newerColumns({ names, rows }: ParsedTable, own?: EventColumns | null): EventColumns {
@@ -35,7 +41,28 @@ export function newerCases({ names, rows }: ParsedTable, { caseColumn, activityC
   }
   // A file with its newest rows on top has steps of one minute the wrong way round too.
   if (down > up) for (const events of cases.values()) events.reverse();
-  return [...cases].map(([key, events]) => ({ id: key, steps: (events.some(({ at }) => Number.isNaN(at)) ? events : events.sort((a, b) => a.at - b.at)).map((event) => event.step) }));
+  return [...cases].map(([key, events]) => caseOf(key, events));
+}
+function caseOf(id: string, events: { step: string; at: number }[]): NewerCase {
+  if (!events.some(({ at }) => Number.isNaN(at))) events.sort((a, b) => a.at - b.at);
+  return { id, steps: events.map(({ step }) => step), at: events.map(({ at }) => at) };
+}
+
+const TRACE = /<trace\b[^>]*>[\s\S]*?<\/trace>/g, NAME = element("concept:name"), TIME = element("time:timestamp");
+/** Round QP: the cases of an XES log, plain or packed, read a part at a time. */
+export async function newerXesCases(file: File, signal?: AbortSignal): Promise<NewerCase[]> {
+  const cases = new Map<string, { step: string; at: number }[]>();
+  for await (const part of xesParts(await unpackedXes(file))) {
+    signal?.throwIfAborted();
+    for (const trace of (await part.text()).match(TRACE) ?? []) {
+      const first = trace.search(/<event\b/), id = valueOf(first < 0 ? trace : trace.slice(0, first), NAME);
+      if (!id) continue;
+      let events = cases.get(id);
+      if (!events) cases.set(id, events = []);
+      for (const event of trace.match(EVENT) ?? []) { const step = valueOf(event, NAME); if (step) events.push({ step, at: parseStartTime(valueOf(event, TIME), false) }); }
+    }
+  }
+  return [...cases].filter(([, events]) => events.length).map(([id, events]) => caseOf(id, events));
 }
 
 /** A case of both: what the open log has of it, then what is new; steps both files have at the seam are counted once. */
@@ -54,6 +81,7 @@ export type Oddity = { kind: "step"; step: string } | { kind: "start"; step: str
 export interface NewerFound {
   cases: number; events: number;
   /** So many of them had begun in the open log. */ known: number;
+  /** Round QP: not one of their steps is a step of the open log. */ strange: boolean;
   odd: { id: string; oddities: Oddity[]; last: string }[];
   /** Each thing the open log never does, the most cases first. */ kinds: { oddity: Oddity; cases: number }[];
 }
@@ -65,9 +93,10 @@ export function newerOddities(newer: readonly NewerCase[], data: Pick<MineraExpo
   const before = new Map<string, string[]>();
   for (const trace of traces) if (wanted.has(trace.case_id)) before.set(trace.case_id, trace.events.map(({ activity }) => names[activity]));
   const odd: NewerFound["odd"] = [], kinds = new Map<string, { oddity: Oddity; cases: number }>();
-  let events = 0;
+  let events = 0, strange = newer.length > 0;
   for (const { id, steps: fresh } of newer) {
     events += fresh.length;
+    if (strange && fresh.some((step) => numbers.has(step))) strange = false;
     const old = before.get(id), { steps, from } = old ? continued(old, fresh) : { steps: fresh, from: 0 }, found = new Map<string, Oddity>();
     for (let at = from; at < steps.length; at++) {
       const own = numbers.get(steps[at]), last = at ? numbers.get(steps[at - 1]) : undefined;
@@ -81,8 +110,80 @@ export function newerOddities(newer: readonly NewerCase[], data: Pick<MineraExpo
     odd.push({ id, oddities: [...found.values()], last: steps[steps.length - 1] });
     for (const [key, oddity] of found) { const kind = kinds.get(key); if (kind) kind.cases++; else kinds.set(key, { oddity, cases: 1 }); }
   }
-  return { cases: newer.length, events, known: before.size, odd, kinds: [...kinds.values()].sort((a, b) => b.cases - a.cases) };
+  return { cases: newer.length, events, known: before.size, strange, odd, kinds: [...kinds.values()].sort((a, b) => b.cases - a.cases) };
 }
 
 /** "“Paid” straight after “Received”". */
 export const oddityWords = (oddity: Oddity): string => oddity.kind === "step" ? `“${oddity.step}”, a step this log does not have` : oddity.kind === "start" ? `begins with “${oddity.step}”` : `“${oddity.step}” straight after “${oddity.from}”`;
+
+/** Round QP: a wait that has become longer: how long “step” typically comes after “from” in the newer cases, and in the open log. */
+export interface LongerNow { from: string; step: string; times: number; now: number; before: number; }
+/** A case at a step for longer than nearly every case of the open log ever was before it went on. */
+export interface StillThere { id: string; step: string; seconds: number; usual: number; }
+export interface NewerTimes { longer: LongerNow[]; there: StillThere[]; /** When the newer file ends. */ until: number; /** Waits that could be held against the log's. */ waits: number; }
+
+/** Nearly every case goes on from a step within what this share of them took; cases stay for good at one that fewer than so many go on from, or that was seen less often. */
+const NEARLY_ALL = 0.95, GO_ON = 0.8, SEEN = 20;
+
+/**
+ * Which steps take longer in the newer events than in the open log, and which cases have been at one for unusually long when the file ends.
+ * What has become quicker is not told: a file of a week holds no wait of a month, whatever the process does.
+ */
+export function* newerTimesSlices(newer: readonly NewerCase[], data: Pick<MineraExport, "activities">, traces: readonly Trace[], measure: SpanMeasure): Slices<NewerTimes> {
+  const names = data.activities.map(({ name }) => name), numbers = new Map(names.map((name, index) => [name, index])), wanted = new Set(newer.map(({ id }) => id)), wide = names.length + 1;
+  // What the open log did between two steps, for the pairs the newer cases have, and how long cases stay at the steps they are at now.
+  const lasts = new Map<string, { step: number; at: number }>();
+  yield* inChunks(traces.length, (start, stop) => {
+    for (let index = start; index < stop; index++) if (wanted.has(traces[index].case_id)) {
+      const steps = stepsIn(traces[index]), at = eventTimes(traces[index]);
+      if (at.length) lasts.set(traces[index].case_id, { step: steps[at.length - 1], at: at[at.length - 1] });
+    }
+  });
+  const fresh = new Map<number, number[]>(), ends: { id: string; step: number; at: number }[] = [];
+  let until = -Infinity;
+  for (const { id, steps, at } of newer) {
+    let before = lasts.get(id) ?? null, moved = !before;
+    for (let place = 0; place < steps.length; place++) {
+      const step = numbers.get(steps[place]) ?? -1, time = at[place];
+      if (Number.isNaN(time) || before && !moved && time <= before.at) continue;
+      if (time > until) until = time;
+      if (before && before.step >= 0 && step >= 0) {
+        const wait = measure(before.at, time);
+        if (wait >= 0) { const key = before.step * wide + step, own = fresh.get(key); if (own) own.push(wait); else fresh.set(key, [wait]); }
+      }
+      before = { step, at: time }; moved = true;
+    }
+    if (before && moved && before.step >= 0) ends.push({ id, ...before });
+  }
+  const old = new Map([...fresh.keys()].map((key) => [key, [] as number[]])), at = new Map(ends.map(({ step }) => [step, { left: [] as number[], times: 0 }]));
+  yield* inChunks(traces.length, (start, stop) => {
+    for (let index = start; index < stop; index++) {
+      const steps = stepsIn(traces[index]), times = eventTimes(traces[index]);
+      for (let place = 0; place < times.length; place++) {
+        const own = at.get(steps[place]);
+        if (own) own.times++;
+        if (place + 1 >= times.length) continue;
+        const pair = old.get(steps[place] * wide + steps[place + 1]);
+        if (!own && !pair) continue;
+        const wait = measure(times[place], times[place + 1]);
+        if (wait >= 0) { pair?.push(wait); own?.left.push(wait); }
+      }
+    }
+  });
+  const longer: LongerNow[] = [], least = leastGap(traces);
+  let waits = 0;
+  for (const [key, own] of fresh) {
+    const before = old.get(key)!;
+    if (before.length) waits += own.length;
+    const all = new Float64Array(own.length + before.length);
+    all.set(own); all.set(before, own.length);
+    const apart = compareMedians(ascending(all), ascending(own), least, true, fresh.size);
+    if (apart && apart.median > apart.othersMedian) longer.push({ from: names[Math.floor(key / wide)], step: names[key % wide], times: own.length, now: apart.median, before: apart.othersMedian });
+    yield;
+  }
+  longer.sort((a, b) => (b.now - b.before) * b.times - (a.now - a.before) * a.times);
+  const usual = new Map<number, number>();
+  for (const [step, { left, times }] of at) if (left.length >= SEEN && left.length >= GO_ON * times) { const sorted = ascending(left); usual.set(step, sorted[Math.min(sorted.length - 1, Math.floor(NEARLY_ALL * sorted.length))]); }
+  const there = ends.flatMap(({ id, step, at: since }) => { const most = usual.get(step), seconds = measure(since, until); return most !== undefined && seconds > most && seconds - most >= least ? [{ id, step: names[step], seconds, usual: most }] : []; });
+  return { longer, there: there.sort((a, b) => b.seconds - b.usual - (a.seconds - a.usual)), until, waits };
+}

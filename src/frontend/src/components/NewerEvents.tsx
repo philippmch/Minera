@@ -2,50 +2,61 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CsvOptions } from "../api";
 import { readTable, type ParsedTable } from "../lookup-join";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { newerCases, newerColumns, newerOddities, oddityWords } from "../newer-events";
-import { shownLogName } from "../opened-log-file";
+import { newerCases, newerColumns, newerOddities, newerTimesSlices, newerXesCases, oddityWords, type NewerCase } from "../newer-events";
+import { openableLogFile, shownLogName } from "../opened-log-file";
+import { SLICED_EVENTS } from "../slices";
 import type { MineraExport } from "../types";
+import { useDurations } from "./CasesLike";
 import { TraceLoadNote } from "./TraceLoadNote";
+import { LOG_FILE_ACCEPT } from "./ui";
+import { useSliced } from "./useSliced";
 
 const number = (value: number) => value.toLocaleString("en-US");
-const PAGE = 25;
+const shortened = (text: string) => text.length > 60 ? `${text.slice(0, 57)}…` : text;
+const PAGE = 25, WAITING = 10, LINES = 6;
 
 /** Round QO: a later export held against the open log: which of its cases do what no case of the log does, and what that is. */
 export function NewerEvents({ data, columns, busy, onAdd }: { data: MineraExport; /** The columns the open log was read by. */ columns?: CsvOptions | null; busy: boolean; onAdd?: (files: File[]) => void }) {
   const load = useTraces(data), traces = loadedTraces(load), ready = load.status === "ready";
-  const [file, setFile] = useState<File | null>(null), [table, setTable] = useState<ParsedTable | null>(null), [error, setError] = useState<string | null>(null), [shown, setShown] = useState(PAGE);
+  const { measure, words, working } = useDurations(data, traces), [xes, setXes] = useState<NewerCase[] | null>(null);
+  const [file, setFile] = useState<File | null>(null), [table, setTable] = useState<ParsedTable | null>(null), [error, setError] = useState<string | null>(null), [shown, setShown] = useState(PAGE), [waiting, setWaiting] = useState(WAITING);
   const reading = useRef<AbortController | null>(null);
   useEffect(() => () => reading.current?.abort(), []);
   const read = async (next: File) => {
     reading.current?.abort();
     const controller = new AbortController();
     reading.current = controller;
-    setFile(next); setTable(null); setError(null); setShown(PAGE);
+    setFile(next); setTable(null); setXes(null); setError(null); setShown(PAGE); setWaiting(WAITING);
     try {
-      const found = await readTable(next.name, next, controller.signal);
+      // Round QP: a workbook, JSON or packed file as the start page reads it, and XES, as whoever opened one has the next one so.
+      const opened = await openableLogFile(next, controller.signal);
+      if (/\.xes(\.gz)?$/i.test(opened.name)) { const cases = await newerXesCases(opened, controller.signal); if (!controller.signal.aborted) setXes(cases); return; }
+      const found = await readTable(opened.name, opened, controller.signal);
       if (controller.signal.aborted) return;
       if (typeof found === "string") setError(`${next.name} ${found}.`); else if (!found.rows.length) setError(`${next.name} is too large to be read here.`); else setTable(found);
-    } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); }
+    } catch (cause) { if (!controller.signal.aborted) setError(`${next.name} cannot be read: ${cause instanceof Error ? cause.message : String(cause)}`); }
   };
   const roles = useMemo(() => table ? newerColumns(table, columns) : null, [table, columns]);
-  const found = useMemo(() => table && roles && ready ? newerOddities(newerCases(table, roles), data, traces) : null, [table, roles, ready, data, traces]);
+  const newer = useMemo(() => xes ?? (table && roles ? newerCases(table, roles) : null), [xes, table, roles]);
+  const found = useMemo(() => newer && ready ? newerOddities(newer, data, traces) : null, [newer, ready, data, traces]);
+  const times = useSliced(function* () { return newer && ready ? yield* newerTimesSlices(newer, data, traces, measure) : null; }, [newer, ready, data, traces, measure], data.event_count < SLICED_EVENTS && (found?.events ?? 0) < SLICED_EVENTS);
   const own = shownLogName(data.dataset);
   return <>
     <section className="panel">
       <div className="panel-head"><h2>Newer events against this log</h2><span className="panel-meta">{own}</span></div>
       <div className="another-file">
-        <p>Choose a later export of the same process, as CSV. Its cases are held against what the cases of {own} do: steps it does not have, and steps that never follow each other there. Cases that had begun before go on where {own} left them.</p>
-        <div className="query-actions"><label className={file ? "btn-ghost stream-file" : "btn-open stream-file"}><input type="file" accept=".csv,.tsv,.txt,text/csv" aria-label="A file of newer events" disabled={busy} onChange={(event) => { const next = event.target.files?.[0]; event.target.value = ""; if (next) void read(next); }} />Choose a file</label>{file && <span>{file.name}</span>}</div>
+        <p>Choose a later export of the same process. Its cases are held against what the cases of {own} do: steps it does not have, steps that never follow each other there, and what takes longer than it did. Cases that had begun before go on where {own} left them.</p>
+        <div className="query-actions"><label className={file ? "btn-ghost stream-file" : "btn-open stream-file"}><input type="file" accept={LOG_FILE_ACCEPT} aria-label="A file of newer events" disabled={busy} onChange={(event) => { const next = event.target.files?.[0]; event.target.value = ""; if (next) void read(next); }} />Choose a file</label>{file && <span>{file.name}</span>}</div>
         {error && <div className="error-banner" role="alert">{error}</div>}
-        {table && !ready && <TraceLoadNote load={load} cases={data.trace_count} />}
+        {newer && !ready && <TraceLoadNote load={load} cases={data.trace_count} />}
       </div>
     </section>
-    {found && roles && <section className="panel">
+    {found && <section className="panel">
       <div className="panel-head"><h2>What {own} never does</h2><span className="panel-meta">{number(found.cases)} cases · {number(found.events)} events</span></div>
       <div className="another-file">
-        {!found.cases ? <p className="error-banner" role="note">{file?.name} has no columns that could be the case and its step. Its header names {table!.names.slice(0, 8).join(", ")}.</p> : <>
+        {found.strange ? <><p className="error-banner" role="note">None of the steps in {file?.name} is a step of {own}{found.kinds.length > 0 && `: it has ${found.kinds.slice(0, 3).map(({ oddity }) => `“${shortened(oddity.step)}”`).join(", ")}`}. It may be of another process, or its steps are in another column.</p>{roles && <p>Read with case from “{shortened(roles.caseColumn ?? "")}” and step from “{shortened(roles.activityColumn ?? "")}”.</p>}</> : !found.cases ? <p className="error-banner" role="note">{table ? <>{file?.name} has no columns that could be the case and its step. Its header names {table.names.slice(0, 8).join(", ")}.</> : <>{file?.name} has no case with a step in it.</>}</p> : <>
           <p role="status">{found.odd.length ? <><strong>{number(found.odd.length)}</strong> of {number(found.cases)} cases {found.odd.length === 1 ? "does" : "do"} something no case of {own} does.</> : <>All {number(found.cases)} cases keep to what the cases of {own} do.</>}{found.known > 0 && ` ${number(found.known)} of them had begun there.`}</p>
-          <p>Read with case from “{roles.caseColumn}”, step from “{roles.activityColumn}”{roles.timestampColumn && ` and time from “${roles.timestampColumn}”`}.</p>
+          {roles && <p>Read with case from “{roles.caseColumn}”, step from “{roles.activityColumn}”{roles.timestampColumn && ` and time from “${roles.timestampColumn}”`}.</p>}
           {found.odd.length > 1 && <ul className="split-steps">{found.kinds.slice(0, 8).map(({ oddity, cases }) => <li key={oddityWords(oddity)}>{oddityWords(oddity)}: {number(cases)} {cases === 1 ? "case" : "cases"}</li>)}{found.kinds.length > 8 && <li>and {number(found.kinds.length - 8)} more</li>}</ul>}
           {found.odd.length > 0 && <div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Case</th><th>What is new about it</th><th>Last step</th></tr></thead><tbody>
             {found.odd.slice(0, shown).map(({ id, oddities, last }) => <tr key={id}><td>{id}</td><td>{oddities.slice(0, 3).map(oddityWords).join("; ")}{oddities.length > 3 && ` and ${oddities.length - 3} more`}</td><td>{last}</td></tr>)}
@@ -54,6 +65,22 @@ export function NewerEvents({ data, columns, busy, onAdd }: { data: MineraExport
             {found.odd.length > shown && <button type="button" className="btn-ghost" onClick={() => setShown(shown + 100)}>Show more</button>}
             {onAdd && file && <button type="button" className="btn-ghost" disabled={busy} onClick={() => onAdd([file])}>Open both as one log</button>}
           </div>
+        </>}
+      </div>
+    </section>}
+    {found && found.cases > 0 && !found.strange && <section className="panel">
+      <div className="panel-head"><h2>What takes longer than in {own}</h2>{working && <span className="panel-meta">In working hours</span>}</div>
+      <div className="another-file">
+        {!times ? <p role="status">Holding the times against those of {own}…</p> : <>
+          {times.longer.length ? <ul className="split-steps">{times.longer.slice(0, LINES).map(({ from, step, times: often, now, before }) => <li key={`${from}\u0000${step}`}>{from === step ? `“${step}” is done again` : `“${step}” comes`} typically <strong>{words(now)}</strong> after {from === step ? "the time before" : `“${from}”`}, in {own} {words(before)} ({number(often)} times).</li>)}{times.longer.length > LINES && <li>and {number(times.longer.length - LINES)} more steps</li>}</ul>
+            : <p role="status">{times.waits ? `No step typically comes later after the one before it than in ${own}.` : newer?.some(({ at }) => at.some((time) => !Number.isNaN(time))) && times.until === -Infinity ? `Every event of ${file?.name} is in ${own} already.` : `${file?.name} has no times to hold against those of ${own}.`}</p>}
+          {times.there.length > 0 && <>
+            <p><strong>{number(times.there.length)}</strong> {times.there.length === 1 ? "case has" : "cases have"} been at a step for longer than 95% of the cases of {own} ever were before they went on, when the file ends:</p>
+            <div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Case</th><th>Last step</th><th>There for</th><th>95% went on within</th></tr></thead><tbody>
+              {times.there.slice(0, waiting).map(({ id, step, seconds, usual }) => <tr key={id}><td>{id}</td><td>{step}</td><td>{words(seconds)}</td><td>{words(usual)}</td></tr>)}
+            </tbody></table></div>
+            {times.there.length > waiting && <div className="query-actions"><button type="button" className="btn-ghost" onClick={() => setWaiting(waiting + 100)}>Show more</button></div>}
+          </>}
         </>}
       </div>
     </section>}

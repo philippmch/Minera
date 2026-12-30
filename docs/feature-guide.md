@@ -607,12 +607,21 @@ An opened log shows the raw events first; the views are:
   resource and the handover-of-work network (how often a case passes from one
   resource to the next),
 - **Similar cases** — the cases most like one you pick, how long they took and how
-  they ended, of a running case what came next in them; below, search complete case
+  they ended, where this one lost its time beside them (which step came how much
+  later than it typically does, and who did it), and whether those of the same region,
+  product or amount take longer; a click compares with these alone. Of a running case:
+  what came next in the others and how long they stayed where it is now. The same in a
+  sentence or two stands at every case opened on the Event log, and Timing's slowest
+  cases say for each where it lost its time; below, search complete case
   activity sequences or individual event text, inspect cosine-ranked matches, and download full embedding vectors
   or match results as JSON. Token hashing works immediately; the local transformer
   below enables semantic search. Text attributes, event IDs, vector width and
   item limits are configurable. Upload a CSV or XES log to use this tab; opening
   a saved JSON export does not create the native log session it needs.
+- **Newer events against this log** (Transform) — a later export of the same process,
+  in any format the start page opens: steps this log does not have or never does in
+  that order, waits that have become longer, and cases that have been at a step for
+  longer than 95% of this log's cases ever were.
 
 A **Filters & miner settings** bar under the page header re-mines the original upload focused on the
 most frequent variants (top-N, a minimum frequency, or a cumulative coverage

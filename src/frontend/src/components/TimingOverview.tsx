@@ -1,6 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
 import { CardRows } from "./CardRows";
-import { CaseLink } from "./CaseLink";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { type DurationBucket, dayDuration, longDuration, caseDurationSlices, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type CaseDuration, type Measure, type WaitingStep } from "../timing-overview";
@@ -39,6 +38,7 @@ import { stepSpansSlices, stepSpansTable } from "../step-spans";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { useManyRounds } from "./PauseNotice";
 import { useWorkingHours, workingSchedule } from "../working-hours";
+import { SlowestCases } from "./SlowestCases";
 import { caseTargets, targetCasesWords, targetColumns, useCaseTargets, withSpanTarget, type CaseTarget, type TimeLimit } from "../case-target";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "../over-time";
 import { shownLogName } from "../opened-log-file";
@@ -375,9 +375,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
             emptyText={`Nothing stands out: the wait from “${w.from}” to “${w.to}” is about as long whichever steps came before, whoever did “${w.from}” and whatever values the cases carry.`} /></td></tr>}
         </Fragment>; })}</tbody></table></CardRows>
     </>}
-    {slowest.length > 0 && <details className="timing-slowest"><summary>{slowest.length === 1 ? "The slowest case" : `Slowest ${slowest.length} cases`}</summary>
-      <div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Case</th><th>Duration</th><th>Events</th></tr></thead><tbody>{slowest.map(c => <tr key={c.caseId}><td><CaseLink id={c.caseId} from="Timing's slowest cases" /></td><td title={`${Math.round(c.seconds)} s`}>{shown(c.seconds)}</td><td>{count(c.events)}</td></tr>)}</tbody></table></div>
-    </details>}
+    {slowest.length > 0 && <SlowestCases slowest={slowest} cases={cases} measure={measure} words={shown} />}
   </section>;
 }
 

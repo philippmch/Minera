@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–QO (2026-11-05 to 2026-12-30, cloud container)
+## Review-fix loop, rounds T–QP (2026-11-05 to 2026-12-30, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,49 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round QP, the hundred-sixty-sixth usability round: where a case lost its time beside the cases that went the same way, similar cases that also share a region or an amount, what now takes longer in a newer export
+(big logs/speed/memory line, on LM-C307 and QO). Frontend only.
+
+QO's first and third ideas. "Similar cases" and "Newer events" ended where the question starts: a case took 71.7 days and the others 30.7, but not why; a newer export had one unusual step, but nothing on the one that had doubled its time.
+
+| | before | now |
+|---|---|---|
+| Similar cases, a slow case | "this one took 71.7 days, longer than all of them" | also "Where it took longer": the two steps between which it lost the time, how long that was and how long it typically is, and "What made it longer" when a step was done again that hardly any of the others do |
+| a case still running | what came next in the others | also "It has been at …" since when, and how long the others stayed there |
+| the same way, another kind of case | nothing | "Those with Region “North”, as this one, typically take …", and "Only those that also share:" with a chip for each value, its count beside it; the whole answer follows |
+| a case opened on the Event log | its events | one sentence on top: how it compares with the cases of the same way and where its time went, with a link to Similar cases |
+| Timing's slowest cases | a table of ten | "Beside cases that went the same way": where each lost its time, and "6 of the 10 lost most of their time between …" where they share it |
+| Newer events against this log | CSV; what is unusual about the steps | any file the start page opens and XES; "What takes longer than in …" ("“Car repaired” now comes 17.7 days after “Repair approved”, 8.3 before"), and the cases that are at a step for longer than 95% ever were |
+| a file of another process, or one the log holds already | every case unusual; nothing to say | said as such |
+
+What changed:
+- **Beside the same way** (new case-beside.ts, components/CaseBeside.tsx, components/SlowestCases.tsx). `CasesAlike.kin` in like-case.ts holds every case of the very same way, or the most alike where fewer than 40 went it. `whereLonger` takes the wait that is furthest above the typical one of these cases, not the longest wait of the case.
+- **A shared value** (`kindsBesideSlices`): a value is told where the cases with it take clearly longer or shorter than the others by the statistics "In short" uses (`compareMedians`). Values that all or none of the cases have are not offered.
+- **Working hours**: every duration here follows the setting (new duration-words.ts).
+- **What takes longer** (`newerTimesSlices` in newer-events.ts): the wait before each step in the newer events against the same pair of steps in the open log, by the same statistics.
+
+Checked: in Chrome on claims, permits, a help desk, an emergency department, samples and returns; the newer file as CSV, Excel and XES with the same answer. 955,032 events: similar cases after 0.16 s, one shared value 0.3 to 0.5 s, the sentence at an opened case 0.4 to 0.6 s, the slowest cases 1.3 s, a newer file of 100,001 events 1.3 s. Longest page stop 0.09 s, but 0.4 s while that newer file is read. The whole frontend test run passes (16,489 of 16,489, with this round's own 14); after it only the width of one field in styles.css changed. No C++ changed.
+
+Known: on Timing "lost most of their time between …" is told only where at least three of the ten share it. A newer file is read in one go, as before; the Event log ordered by the longest cases first stops the page for 0.33 s on that log.
+
+Lessons:
+- "Longer than all of them" makes people ask where: name the two steps, and take the wait that is above the usual, not the longest one, which may be long for everybody.
+- A number on a button must be counted over all cases. A list capped for speed gave 6,768 for 53,155: move the work into slices instead of cutting it short.
+
+Ideas for QQ, biggest first:
+- Newer events: links from its cases to the Event log where the open log knows them; and a big newer file read in slices.
+- The slowest cases with where they lost their time are not in the report, nor is what sets a slow case apart in the Excel file of Timing.
+- Names of split steps on big logs from all cases, not the first 200.
+- The Event log's order by duration in slices (0.33 s, above).
+- "Case paths as a prefix tree", "Event streams with every method" and the acquisition form still speak of methods; they are for those who look for them by name.
+- A diagram for POWL (it shows its own graph).
+- The workload of each person where some cells are empty: the backend refuses it ("workload resource must be a string").
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample. A slow machine and a slow room do not share a line there.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
 
 Round QO, the hundred-sixty-fifth usability round: a copy of the log to share, the cases most like one of them, another file joined to the open log, newer events held against it
 (big logs/speed/memory line, on LM-C307 and QN). Frontend only.

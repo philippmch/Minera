@@ -26,7 +26,10 @@ export interface CasesAlike {
   /** The most alike first, of equals those nearest in time. */ cases: AlikeCase[];
   /** So many went exactly the same way (as far as it has come). */ same: number;
   /** Cases it was compared with: those that are over. */ over: number;
+  /** Round QP: the places of those that went the same way, also those not named; of the most alike where they are few. */ kin: number[];
 }
+/** From so many cases of the very same way on, what is shared is asked of these alone. */
+const ENOUGH_KIN = 40;
 
 /** For one row of steps, how many steps another has in common with it in the same order, after each of its own steps. */
 export class CommonSteps {
@@ -72,16 +75,17 @@ export class CommonSteps {
 const stepsOf = ({ offsets, steps }: FlatCases, index: number): Int32Array => steps.subarray(offsets[index], offsets[index + 1]);
 
 /** The cases of the log most like the one at `own`; only cases that are over, as nobody knows yet how the others end. */
-export function* alikeSlices({ table, running }: LogCases, own: number): Slices<CasesAlike> {
+/** `among` (round QP): only cases that share something else with it as well. */
+export function* alikeSlices({ table, running }: LogCases, own: number, among?: (index: number) => boolean): Slices<CasesAlike> {
   const { offsets, steps, ids } = table, going = running[own] === RUNNING, mine = stepsOf(table, own).slice(0, LONGEST), length = mine.length, common = new CommonSteps(mine);
   const { first } = yield* caseSpanSlices(table, calendarSeconds), known = new Map<string, readonly [number, number]>();
-  const found: AlikeCase[] = [], begun = first[own], apart = (index: number) => { const far = Math.abs(first[index] - begun); return Number.isNaN(far) ? Infinity : far; };
+  const found: AlikeCase[] = [], kin: number[] = [], begun = first[own], apart = (index: number) => { const far = Math.abs(first[index] - begun); return Number.isNaN(far) ? Infinity : far; };
   let over = 0, same = 0, least = LEAST_ALIKE;
   const order = (a: AlikeCase, b: AlikeCase) => b.alike - a.alike || apart(a.index) - apart(b.index) || a.index - b.index;
   const trim = () => { found.sort(order); if (found.length > MOST_ALIKE) { found.length = MOST_ALIKE; least = found[MOST_ALIKE - 1].alike; } };
   yield* inChunks(ids.length, (start, stop) => {
     for (let index = start; index < stop; index++) {
-      if (index === own || running[index] === RUNNING) continue;
+      if (index === own || running[index] === RUNNING || among && !among(index)) continue;
       const from = offsets[index], theirs = Math.min(LONGEST, offsets[index + 1] - from);
       if (!theirs) continue;
       over++;
@@ -100,12 +104,12 @@ export function* alikeSlices({ table, running }: LogCases, own: number): Slices<
         if (known.size < 200_000) known.set(key, as);
       }
       const [alike, upTo] = as;
-      if (alike === 1) same++;
+      if (alike === 1) { same++; kin.push(index); }
       if (alike >= least) { found.push({ index, alike, upTo }); if (found.length >= 4 * MOST_ALIKE) trim(); }
     }
   });
   trim();
-  return { own, running: going, cases: found, same, over };
+  return { own, running: going, cases: found, same, over, kin: same >= ENOUGH_KIN ? kin : found.map(({ index }) => index) };
 }
 
 export interface Ending { step: string; cases: number; }

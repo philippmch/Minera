@@ -55,6 +55,7 @@ import { shownLogName } from "../opened-log-file";
 import { xlsxBlob, type SheetTable } from "../sheet-export";
 import { caseTableHeaders, caseTableSlices, spanHeader, stepHeaders } from "../case-table";
 import { TableExport } from "./TableExport";
+import { CaseBeside } from "./CaseBeside";
 import { type CaseRequest, CasesLikeContext, ShowCaseOnChartContext, useCaseName } from "./CaseLink";
 import { isAddress } from "../case-names";
 import {
@@ -185,7 +186,10 @@ export function CaseRow({
   clock,
   initiallyOpen = false,
   worth,
+  among,
 }: {
+  /** Round QP: the cases shown, for an opened one to be held against those that went as it did, and when the log ends. */
+  among?: { traces: readonly Trace[]; logEnd: number | null };
   /** Round LM-C95: what the case is worth, and what that is ("Order value"). */
   worth?: { value: number | null; label: string; text: (value: number) => string };
   trace: Trace;
@@ -264,6 +268,7 @@ export function CaseRow({
       {open && (trace.attributes || same.length > 0) && (
         <div className="case-attrs">{inWords([...Object.entries(trace.attributes ?? {}), ...same.filter(([key]) => !trace.attributes || !(key in trace.attributes))])}</div>
       )}
+      {open && among && <CaseBeside data={data} traces={among.traces} id={trace.case_id} logEnd={among.logEnd} />}
       {open && (showOnChart || showAlike || address) && (
         <div className="case-actions">
           {showOnChart && <button type="button" className="btn-ghost" onClick={() => showOnChart(trace.case_id)} title="Mark this case on the dotted chart, among the other cases">Show on the dotted chart</button>}
@@ -881,6 +886,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
   }, [onApplyFilters, deferredQuery, load.status, appliedFilters, searchFilterFor]);
   // Round LM-C95: what each case is worth, on its row, to sort by and in the table (the amount Cases by attribute adds up).
   const small = useMemo(() => eventsOf(traces) < SLICED_EVENTS, [traces]);
+  const end = logSpan?.[1] ?? null, among = useMemo(() => load.status === "ready" && traces.length > 1 ? { traces, logEnd: end } : undefined, [load.status, traces, end]);
   const amounts = useSliced(() => load.status === "ready" ? amountsOfLogSlices(traces, activityNames) : known(null), [load.status, traces, activityNames], small), amount = useChosenAmount(amounts);
   const amountValues = amount?.values ?? null;
   const worths = useMemo(() => amountValues && new Map<unknown, number>(traces.map((trace, place) => [trace, amountValues[place]])), [amountValues, traces]);
@@ -1069,6 +1075,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
             startSource={startSource}
             clock={clock}
             initiallyOpen={pinned !== null}
+            among={among}
             worth={worths ? { value: Number.isNaN(worths.get(trace) ?? NaN) ? null : worths.get(trace)!, text: amountTextOf(amount!.label), label: `${amount!.label}${amountRead && `, ${amountRead}`}` } : undefined}
           />
         ))}

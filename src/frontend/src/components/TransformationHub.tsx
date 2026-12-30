@@ -51,7 +51,7 @@ export const AIMS: readonly { title: string; aims: readonly Aim[] }[] = [
     { title: "How cases unfold from the start", line: "Where their ways part, how many go each way and where they end.", opens: "structural", look: "paths" },
     { title: "Which cases waited, and when", line: "How many stood between two steps at any time, and which ones.", opens: "structural", look: "waiting" },
     { title: "Which event refers to which", line: "An invoice that names an order: which steps lead to which across cases, by a number they share.", opens: "related", relate: "links" },
-    { title: "Newer events against this log", line: "Last week’s export, say: which of its cases do what this log never does.", opens: "newer" },
+    { title: "Newer events against this log", line: "Last week’s export, say: which of its cases do what this log never does, and what now takes longer.", opens: "newer" },
     { title: "Steps that took far longer than usual", line: "Goes through the events one by one, of this log or of newer ones, and says of which case and step.", opens: "streaming", stream: "slow" },
   ] },
   { title: "Files of other programs", aims: [

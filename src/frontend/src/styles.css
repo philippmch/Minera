@@ -64,7 +64,7 @@
 .share-copy { margin: 0 24px; }.share-copy td { vertical-align: middle; }.share-copy td:nth-child(2), .share-copy td:nth-child(4) { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .share-copy td small { display: block; color: var(--muted); font-size: 11.5px; }.share-copy select { width: 260px; max-width: 100%; }.share-copy-count { color: var(--muted); align-self: center; }
 @media (max-width: 600px) { .share-copy { margin-inline: 12px; } }
-.cases-like { margin: 0 24px; }.cases-like-ask { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }.cases-like-ask .filters-field { flex: 0 1 320px; }.cases-like-own { overflow-wrap: anywhere; }.cases-like-facts { margin: 12px 0; padding-left: 20px; }.cases-like-facts li { margin: 4px 0; }
+.cases-like { margin: 0 24px; }.cases-like-ask { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }.cases-like-ask .filters-field { flex: 0 1 320px; }.cases-like-ask .filters-field input:not([type]) { width: 100%; }.cases-like-own { overflow-wrap: anywhere; }.cases-like-facts { margin: 12px 0; padding-left: 20px; }.cases-like-facts li { margin: 4px 0; }.cases-like-kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }.cases-like-kinds small { opacity: .7; }
 @media (max-width: 600px) { .cases-like { margin-inline: 12px; } }
 .another-file { margin: 0 24px 24px; }.split-steps { margin: 8px 24px; padding-left: 20px; }.split-steps li { margin: 4px 0; }.transformation-hub details.transformation-aims > summary { margin: 16px 0 12px; cursor: pointer; }
 .cases-like .query-actions, .another-file .query-table-wrap + .query-actions { margin-top: 12px; }
@@ -3299,6 +3299,7 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .dotted-marked line { stroke: var(--ink, #1a1a1a); stroke-width: 1.2; stroke-dasharray: 4 3; opacity: 0.7; }
 .dotted-marked circle { fill: var(--ink, #1a1a1a); stroke: #fff; stroke-width: 1; }
 .dotted-marked-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0; font-size: 13px; }
+.case-beside { margin: 4px 0 8px 28px; font-size: 13px; max-width: 92ch; }
 .case-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px 28px; }
 /* Round LM-C148: the page of a case that is named by its address. */
 a.btn-ghost { text-decoration: none; }
