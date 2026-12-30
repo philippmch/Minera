@@ -17502,6 +17502,46 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QI, the hundred-fifty-ninth usability round: Process models opens on a diagram of the process that says how many cases run through it, and a clearer model is one click away
+(big logs/speed/memory line, on LM-C301 and QH). Frontend only.
+
+QH's leads were looked at first. "In short" was read on 11 logs of 0.02 to 1.7 million events, and seven logs were made with a planted cause (a new carrier, a supplier's share in one month, a machine broken in May, a slow room, a new office, a slow person, nothing): every cause is named already, slow months and lasting changes included, and the log with nothing gets nothing. All 16 views were then gone through on 0.2 and 1.4 million events: quick, no errors. The one that was hard to read was Process models.
+
+| | before | now |
+|---|---|---|
+| what Process models shows first | the process tree: a staircase of →, ×, ↺ and τ without a figure | a diagram from start to end: how often each step is done, "15% skip" at a way around, "67% again" at a way back, a share at each branch |
+| how much of the log the model holds | not said | "Every case runs through this model from start to end." or "87% of the cases run through … The other 183 do something it leaves out, such as “T03 Adjust confirmation of receipt” …" |
+| a clearer model of the 1,434 receipt permits | IMf in the settings: only 713 of them run through it | "Main paths": six steps instead of 27, 1,251 run through it |
+| the same on 0.8 to 1.0 million events | the whole log mined again | 0.3 to 1.3 s |
+
+What changed:
+- **A process tree is a flow** (new flow-blocks.ts, flow-layout.ts, components/FlowDiagram.tsx). The silent steps are taken into what they stand for: a block that may be left out, or done again. The way most cases take stands on the middle line; where a case may end early the line goes to an end of its own ("1% end here"). "Process tree" beside "Diagram" shows the tree as before, and the choice stays while the page is open.
+- **The cases are run through it** (`runThrough`), by their paths and how many took each: 1 to 60 ms on every log tried. Nothing is counted where a step has two places in the model or the paths do not add up to the cases; then the steps have the log's own figures.
+- **Every path, Main paths, Most common** (new model-paths.ts, common-paths.ts), above the diagram of the Inductive Miner. The last two are IM's model of the most frequent paths that four in five and half of the cases take. They are mined from the paths in the answer on screen, by `/api/discover-inductive-input` with weighted variants, so the log is not read again. The diagram, the net, the downloads and "Check conformance with this model" are all of that model; the figures are of every case. A button is left out where it would change nothing, and all of them where each case has a path of its own.
+- **The black boxes of a Petri net are explained** in its legend ("moves on, no step done").
+- GraphPanel.tsx holds the dragging and zooming that the tree and the diagram share.
+
+Checked: 250 random trees against their languages written out (every word of up to five steps, and how often each step is done); no two steps overlap in 200 drawings; the Inductive model of each of eight logs holds every case, as it must. "Check conformance with this model" on receipt's Main paths aligns 1,251 of 1,434 cases at no cost, the number the page says. In Chrome: receipt, teleclaims, and factory, policies and warehouse logs of 0.8 to 1.0 million events. The whole frontend test run passes (16,247 of 16,247, on LM-C301), and on LM-C302 the test files near the change with this round's own 11. No C++ changed.
+
+Known: a saved analysis opened without its log has the diagram, but no buttons for the paths. Heuristics, Alpha and POWL models are drawn as before. A model of every path of a wandering log is large in any drawing (receipt: 27 steps, 66 diamonds).
+
+Lessons:
+- IMf's threshold cuts at every level of the tree, so the shares it leaves out multiply; the most frequent paths make a smaller model that more cases run through.
+- After QH, reading "In short" finds little. Go through a view as somebody who does not know process mining.
+
+Ideas for QJ, biggest first:
+- The Petri net below the diagram says little that the diagram does not: fold it there?
+- ProcessModel.tsx (models of an analysis that cannot be mined again) still draws the tree.
+- "Check conformance with this model" from Main paths: the answer leads with "51.7% fitness" and a paragraph on the search's costs; "87% of the cases do what the model says" would be the first thing to know.
+- The diagram in the Report and in Export (it draws the map only), and for POWL models.
+- Logs where each case has its own path get no simpler model; the paths of the most frequent steps only would be one (CommonStepsOffer does that for logs of too many steps).
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample.
+- A slow machine and a slow room do not share a line in "In short".
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round QH, the hundred-fifty-eighth usability round: "In short" names what made a month bad, and no longer opens with news that is none
 (big logs/speed/memory line, on LM-C301 and QG). Frontend only.
 

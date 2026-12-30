@@ -103,6 +103,8 @@ export interface WorkflowRun {value:WorkflowDiscovery;raw:string;report:string;t
  /** The response left the cases out (round LE): the result has no traces and no adapted source XES. The files
   * that hold them come from {@link completeWorkflowDiscovery} on demand. */
  casesLeftOut?:boolean;
+ /** What this run's model files are called, where the variant does not tell its model from another's (round QI). */
+ fileName?:string;
  /** The activity selector the user typed for this run, or undefined when discovery used the native default. */
  replayActivityKey?:string;}
 /** Checking a discovered model sends a replay selector only when the run used an explicit one: the native
@@ -147,4 +149,4 @@ export async function workflowReportBlob(run:WorkflowRun,signal?:AbortSignal):Pr
  if(!run.casesLeftOut)return new Blob([run.report],{type:'application/json'});
  const q=new URLSearchParams(run.query??'');return new Blob([workflowReportPrefix(q),await completeWorkflowDiscoveryBlob(run,signal),'}'],{type:'application/json'});
 }
-export function workflowModelFile(run:WorkflowRun,format:'pnml'|'bpmn'|'ptml'):File {const raw=run.value[format];if(!raw)throw new Error(run.value[(format+'_error')as 'pnml_error']??'This discovery result has no '+format+' export.');return new File([raw],`minera-${run.value.method}-${run.value.variant}.${format}`,{type:'application/xml'});}
+export function workflowModelFile(run:WorkflowRun,format:'pnml'|'bpmn'|'ptml'):File {const raw=run.value[format];if(!raw)throw new Error(run.value[(format+'_error')as 'pnml_error']??'This discovery result has no '+format+' export.');return new File([raw],`${run.fileName??`minera-${run.value.method}-${run.value.variant}`}.${format}`,{type:'application/xml'});}

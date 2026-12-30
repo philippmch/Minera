@@ -11,7 +11,8 @@ import { cellText } from "../transformation-workspace";
 import { computePetriLayout } from "../petri-layout";
 import { PetriNet } from "./PetriNet";
 import { DependencyGraph } from "./DependencyGraph";
-import { ProcessTree } from "./ProcessTree";
+import { modelFlow, throughWords, TreeModel } from "./FlowDiagram";
+import { modelPaths, type ModelPaths } from "../model-paths";
 import { computeTreeLayout } from "../tree-layout";
 import { PowlModel } from "./PowlModel";
 import { Advanced } from "./ui";
@@ -34,17 +35,21 @@ export function WorkflowDiscovery({ family, variant, data, available, mining, on
  // The variant card says "Mine": the selected variant is discovered as soon as the source is known, and again after the
  // analysis is re-mined (filters). A cancelled or failed run leaves the button for the next attempt.
  const autoStart=useRef(true);
- const refresh=async()=>{request.current?.abort();source.current?.abort();setPending(false);setSchema(null);setRun(null);setError(null);if(!available||mining)return;const controller=new AbortController();source.current=controller;try{const next=await requestLogQuerySchema(controller.signal);if(source.current===controller&&!controller.signal.aborted)setSchema(next);}catch(cause){if(source.current===controller&&!controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}};
+ const refresh=async()=>{request.current?.abort();source.current?.abort();setPending(false);setSchema(null);setCommon(null);setRun(null);setError(null);if(!available||mining)return;const controller=new AbortController();source.current=controller;try{const next=await requestLogQuerySchema(controller.signal);if(source.current===controller&&!controller.signal.aborted)setSchema(next);}catch(cause){if(source.current===controller&&!controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}};
  useEffect(()=>{autoStart.current=true;void refresh();return()=>{request.current?.abort();source.current?.abort();};},[available,mining]);
  useEffect(()=>{if(workflowAutoStarts({armed:autoStart.current,schema:schema!==null,run:run!==null,pending,mining,available})){autoStart.current=false;void start();}},[schema]);
  const change=<K extends keyof WorkflowForm>(key:K,value:WorkflowForm[K])=>setForm(old=>({...old,[key]:value}));
- const start=async()=>{if(!schema||pending||mining)return;const controller=new AbortController();request.current=controller;setPending(true);setError(null);try{const label=workflowRunLabel(family,form);const next=await runWorkflowDiscovery(family,form,schema,controller.signal);if(request.current===controller&&!controller.signal.aborted){sequence.current++;setRunLabel(label);setRun(next);}}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(plainDiscoveryError(cause instanceof Error?cause.message:String(cause)));}finally{if(request.current===controller){request.current=null;setPending(false);}}};
+ const start=async()=>{if(!schema||pending||mining)return;const controller=new AbortController();request.current=controller;setPending(true);setError(null);try{const label=workflowRunLabel(family,form);const next=await runWorkflowDiscovery(family,form,schema,controller.signal);if(request.current===controller&&!controller.signal.aborted){sequence.current++;setRunLabel(label);setCommon(null);setRun(next);}}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(plainDiscoveryError(cause instanceof Error?cause.message:String(cause)));}finally{if(request.current===controller){request.current=null;setPending(false);}}};
+ /** Round QI: the model of the log's common paths only, from what the run on screen says of every case. */
+ const [common,setCommon]=useState<{run:WorkflowRun;least:number;label:string}|null>(null);
+ const choosePaths=async(paths:ModelPaths)=>{if(!run||pending)return;if(paths.least===1){setCommon(null);return;}const controller=new AbortController();request.current=controller;setPending(true);setError(null);try{const next=await(await import('../common-paths')).commonPathsRun(run,paths,controller.signal);if(request.current===controller&&!controller.signal.aborted)setCommon({run:next,least:paths.least,label:paths.label});}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(plainDiscoveryError(cause instanceof Error?cause.message:String(cause)));}finally{if(request.current===controller){request.current=null;setPending(false);}}};
+ const offered=useMemo(()=>run?.value.method==='inductive'&&run.value.variant==='log'?modelPaths(run.value.result):[],[run]);
  // Results first; the discovery settings (variant, fields, thresholds) fold below them, open only when no
  // log source can be mined.
  return <>
   {pending&&<p role="status">Discovering… <button className="btn-ghost" onClick={()=>{request.current?.abort();request.current=null;setPending(false);}}>Cancel discovery request</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}{error?.includes(TOO_MANY_STEPS_HELP)&&<CommonStepsOffer data={data}/>}
   {run&&!pending&&run.value.variant!==form.variant&&<StaleRunNotice family={family} shown={run.value.variant} selected={form.variant} canDiscover={!!schema&&!mining} onDiscover={()=>void start()}/>}
-  {run&&<WorkflowInspection key={sequence.current} run={run} label={runLabel} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout}/>}
+  {run&&<WorkflowInspection key={sequence.current} run={common?.run??run} label={common?`${runLabel} · ${common.label.toLowerCase()}`:runLabel} paths={offered} least={common?.least??1} onPaths={paths=>void choosePaths(paths)} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout}/>}
   {!run&&!pending&&(savedView!==undefined?savedView&&<SavedNotice family={family} selected={form.variant} canDiscover={available} failed={error!==null}>{savedView}</SavedNotice>:<SavedWorkflow family={family} data={data}/>)}
   <Advanced title="Discovery settings" hint="Variant, attribute fields, thresholds and playout for this miner" className="workflow-discovery-settings" defaultOpen={!available}>
   <section className="panel workflow-discovery" aria-label="Configured workflow discovery"><div className="panel-head"><h2>{{alpha:'Alpha',heuristic:'Heuristic',inductive:'Inductive',powl:'POWL'}[family]} discovery</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div>
@@ -87,13 +92,14 @@ function StaleRunNotice({family,shown,selected,canDiscover,onDiscover}:{family:W
 function SavedNotice({family,selected,canDiscover,failed=false,children}:{family:WorkflowFamily;selected:WorkflowVariant;canDiscover:boolean;failed?:boolean;children:ReactNode}){const label=WORKFLOW_VARIANTS[family].find(([value])=>value===selected)?.[1]??selected;return <><p className="saved-model-notice" role="note">{failed?<>{label} found no model (see above). Below is the model mined with this analysis instead (its Filters &amp; miner settings).</>:<>No {label} run is shown yet. Below is the model mined with this analysis (its Filters &amp; miner settings), not a {label} discovery: {canDiscover?<>press “Discover selected workflow” to mine {label}.</>:<>open a CSV or XES source to mine {label}.</>}</>}</p>{children}</>;}
 function SavedWorkflow({family,data}:{family:WorkflowFamily;data:MineraExport}) {
  const net=family==='alpha'?data.petri_net:family==='heuristic'?data.heuristic_petri_net:family==='inductive'?data.inductive_petri_net:data.powl_petri_net;const layout=useMemo(()=>net?computePetriLayout(net,data):null,[net,data]);
- const tree=useMemo(()=>family==='inductive'&&data.process_tree?computeTreeLayout(data.process_tree,data):null,[family,data]);
- return <>{tree&&<ProcessTree layout={tree} title="Saved Inductive model · variant not recorded"/>}{family==='powl'&&data.powl&&<PowlModel model={data.powl} data={data} title="Saved POWL model · variant not recorded"/>}{family==='heuristic'&&data.heuristics_net&&<DependencyGraph data={data} title={`Saved heuristic model · ${data.heuristics_net.variant??'variant not recorded'}`}/>}{layout&&<PetriNet layout={layout} heading="Saved workflow model" title={family==='alpha'?'Alpha variant not recorded':family==='heuristic'?data.heuristics_net?.variant??'variant not recorded':'Saved '+family+' · variant not recorded'} disconnectedDescription="transitions with no incident arcs"/>}</>;
+ const tree=useMemo(()=>family==='inductive'&&data.process_tree?{layout:computeTreeLayout(data.process_tree,data),flow:modelFlow(data.process_tree,data)}:null,[family,data]);
+ return <>{tree&&<TreeModel tree={tree.layout} flow={tree.flow} title="Saved Inductive model · variant not recorded"/>}{family==='powl'&&data.powl&&<PowlModel model={data.powl} data={data} title="Saved POWL model · variant not recorded"/>}{family==='heuristic'&&data.heuristics_net&&<DependencyGraph data={data} title={`Saved heuristic model · ${data.heuristics_net.variant??'variant not recorded'}`}/>}{layout&&<PetriNet layout={layout} heading="Saved workflow model" title={family==='alpha'?'Alpha variant not recorded':family==='heuristic'?data.heuristics_net?.variant??'variant not recorded':'Saved '+family+' · variant not recorded'} disconnectedDescription="transitions with no incident arcs"/>}</>;
 }
-function WorkflowInspection({run,label,onUseModel,onOpenPlayout}:{run:WorkflowRun;label:string;onUseModel?:(file:File,sourceId:string,activityKey?:string)=>void;onOpenPlayout?:(file:File,activityKey?:string,options?:CsvOptions)=>void}) {
+function WorkflowInspection({run,label,paths,least,onPaths,onUseModel,onOpenPlayout}:{run:WorkflowRun;label:string;paths:ModelPaths[];least:number;onPaths:(paths:ModelPaths)=>void;onUseModel?:(file:File,sourceId:string,activityKey?:string)=>void;onOpenPlayout?:(file:File,activityKey?:string,options?:CsvOptions)=>void}) {
  const [selected,setSelected]=useState(run.value.method==='alpha'&&run.tables.alpha_places?'alpha_places':'transitions'),[page,setPage]=useState(0),[columnPage,setColumnPage]=useState(0);
  const model=workflowNet(run.value),layout=useMemo(()=>computePetriLayout(model,run.value.result),[model,run.value.result]),current=run.tables[selected]??run.tables.transitions;
  const treeLayout=useMemo(()=>run.value.result.process_tree?computeTreeLayout(run.value.result.process_tree,run.value.result):null,[run.value.result]);
+ const flow=useMemo(()=>run.value.result.process_tree?modelFlow(run.value.result.process_tree,run.value.result):null,[run.value.result]),through=flow&&throughWords(flow);
  const download=(raw:string,name:string,type='application/json')=>downloadQueryBlob(new Blob([raw],{type}),name),playout=()=>new File([run.value.playout_xes!],`minera-${run.value.method}-${run.value.variant}-playout.xes`,{type:'application/xml'});
  const columns=current.columns.slice(columnPage*8,(columnPage+1)*8);
  // Files that hold the cases come from the complete response, fetched when asked for (round LE).
@@ -108,8 +114,12 @@ function WorkflowInspection({run,label,onUseModel,onOpenPlayout}:{run:WorkflowRu
    {onUseModel&&<button className="button" disabled={!run.value.pnml} onClick={()=>onUseModel(workflowModelFile(run,'pnml'),run.value.source_id,workflowReplayKey(run))}>Check conformance with this model</button>}
    {(['pnml','bpmn','ptml']as const).filter(format=>format!=='ptml'||!!run.value.ptml).map(format=><button key={format} className="btn-ghost" disabled={!run.value[format]} onClick={()=>downloadQueryBlob(workflowModelFile(run,format),workflowModelFile(run,format).name)}>Download {format.toUpperCase()}</button>)}
   </div>
+  {(through||paths.length>0)&&<div className="model-through">
+   {paths.length>0&&<div className="map-mode" role="group" aria-label="Paths in the model">{paths.map(own=>{const on=own.least===least;return <button key={own.label} className={on?'mode-btn active':'mode-btn'} aria-pressed={on} title={own.title} onClick={()=>{if(!on)onPaths(own);}}>{own.label}</button>;})}</div>}
+   {through&&<p>{through}</p>}
+  </div>}
   {run.value.method==='heuristic'&&<DependencyGraph data={run.value.result} title={label}/>}
-  {treeLayout&&<ProcessTree layout={treeLayout} title={label}/>}
+  {treeLayout&&<TreeModel tree={treeLayout} flow={flow} title={label}/>}
   {run.value.result.powl&&<PowlModel model={run.value.result.powl} data={run.value.result} title={label}/>}
   <PetriNet layout={layout} heading="Discovered workflow" title={`${label} · as a workflow net`} disconnectedDescription="transitions with no incident arcs"/>
   <Advanced className="workflow-inspection-section" title="Discovery tables and files" hint="Every table, export and the raw response of this discovery run">

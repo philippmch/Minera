@@ -75,6 +75,9 @@ and tracks every family as complete, partial, or missing.
   with `--inductive-variant dfg` (CLI) or the `inductive_variant` form field.
   Select IMf explicitly with `--inductive-variant imf`; its noise threshold is
   not applied by the classic log or directly-follows variants.
+- The Inductive Miner's model is drawn as a **process diagram** with how often
+  each step is done, left out and repeated, and says how many cases run through
+  it; **Main paths** and **Most common** mine the frequent paths only.
 - Conformance checking of a log against **any** discovered model — every miner
   is translated to a workflow net (the Inductive Miner's process tree, the Alpha
   Miner's net directly, and the Heuristic Miner's dependency graph with its

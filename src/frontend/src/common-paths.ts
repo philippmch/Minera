@@ -1,0 +1,47 @@
+// Round QI: an Inductive model of the common paths only, in one click.
+//
+// The model of every path must allow whatever a single case ever did: that of 1,434 permits has 27 steps, 21 of which nearly
+// every case leaves out. IMf's threshold cuts rare turns at every level of the tree, and what is left ran through only 713 of these
+// cases. The paths that most cases take make a model of six steps, and 87% of the cases run through it. The cases' paths and how
+// many took each are in the answer that is on screen, so this needs no look at the log again.
+import { runInductiveInput, defaultInductiveInputForm, type InductiveNativeTreeNode } from "./inductive-input-workbench";
+import type { ModelPaths } from "./model-paths";
+import type { PetriNetModel, ProcessTreeNode, ProcessTreeOperator } from "./types";
+import { workflowTables, type WorkflowDiscovery, type WorkflowRun } from "./workflow-discovery";
+
+const OPERATORS: Partial<Record<InductiveNativeTreeNode["op"], ProcessTreeOperator>> = { TAU: "tau", SEQUENCE: "sequence", EXCLUSIVE: "exclusive", INCLUSIVE_CHOICE: "inclusive_or", PARALLEL: "parallel", INTERLEAVING: "interleaving", LOOP: "loop" };
+
+/** The model of some of a log's paths, as a run on that log: its steps are the log's, so everything about it is told of all cases. */
+export async function commonPathsRun(base: WorkflowRun, paths: ModelPaths, signal?: AbortSignal): Promise<WorkflowRun> {
+  const { result } = base.value, names = result.activities.map(({ name }) => name), ids = new Map(names.map((name, id) => [name, id]));
+  const form = { ...defaultInductiveInputForm(), shape: "variants" as const, format: "variants_json" as const };
+  const file = new File([JSON.stringify(paths.variants.map(({ activities, count }) => ({ activities: activities.map((id) => names[id]), count })))], "common-paths.json", { type: "application/json" });
+  const { value: found, raw, fields } = await runInductiveInput(file, form, signal);
+  if (!found.computed || !found.native_tree || !found.native_net) throw new Error(found.error?.message ?? found.conversion_context.error ?? "No model was found for these paths.");
+  const { activities, root } = found.native_tree, idOf = (name: string) => {
+    const id = ids.get(name);
+    if (id === undefined) throw new Error("The model of these paths has a step that the log has not.");
+    return id;
+  };
+  const node = ({ op, activity, children }: InductiveNativeTreeNode): ProcessTreeNode => {
+    if (op === "ACTIVITY") return { operator: "activity", activity: idOf(activities[activity]) };
+    const operator = OPERATORS[op];
+    if (!operator) throw new Error("The model of these paths cannot be shown.");
+    return children.length ? { operator, children: children.map(node) } : { operator };
+  };
+  const { place_count, source, sink, transitions } = found.native_net as unknown as Omit<PetriNetModel, "transitions"> & { transitions: (PetriNetModel["transitions"][number] & { activity_name: string | null })[] };
+  const net: PetriNetModel = { place_count, source, sink, transitions: transitions.map(({ activity_name, inputs, outputs }) => ({ activity: activity_name === null ? null : idOf(activity_name), inputs, outputs, reset_inputs: [], inhibitor_inputs: [] })) };
+  const value: WorkflowDiscovery = {
+    ...base.value, variant: "log", result: { ...result, process_tree: node(root), inductive_petri_net: net },
+    pnml: found.pnml, pnml_error: found.pnml_error, bpmn: found.bpmn, bpmn_error: found.bpmn_error, ptml: found.ptml, ptml_error: found.ptml_error,
+    source_xes: null, playout_xes: null, playout_error: null,
+  };
+  const configuration: [string, string][] = [...fields, ["paths_kept", String(paths.variants.length)], ["least_cases_per_path", String(paths.least)]];
+  const tables = workflowTables(value);
+  tables.configuration = { columns: ["parameter", "value"], count: configuration.length, rowAt: (i) => configuration[i] };
+  return {
+    value, raw, tables, fileName: `minera-inductive-${paths.label.toLowerCase().replaceAll(" ", "-")}`,
+    ...(base.replayActivityKey === undefined ? {} : { replayActivityKey: base.replayActivityKey }),
+    report: `{"family":"WORKFLOW_DISCOVERY_REPORT","request":${JSON.stringify({ parameters: Object.fromEntries(configuration) })},"response":${raw}}`,
+  };
+}

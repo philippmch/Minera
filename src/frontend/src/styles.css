@@ -1116,6 +1116,20 @@ main p, main li, main summary { overflow-wrap: break-word; }
   fill: var(--paper-raised);
 }
 
+/* ---- a model as a flow (round QI) ---- */
+.flow-line { fill: none; stroke: var(--ink); stroke-width: 1.2; opacity: 0.6; }
+.flow-line.back { stroke: var(--copper-deep); stroke-dasharray: 4 3; opacity: 0.8; }
+.flow-gate-box { fill: var(--paper-raised); stroke: var(--ink); stroke-width: 1.2; }
+.flow-gate-glyph { font-family: var(--font-ui); font-size: 14px; font-weight: 600; fill: var(--copper-deep); }
+.flow-start { fill: var(--copper); }
+.flow-end { fill: var(--paper-raised); stroke: var(--ink); stroke-width: 3; }
+.flow-label { font-family: var(--font-mono); font-size: 10.5px; fill: var(--copper-deep); }
+.flow-legend-gate { position: relative; width: 11px; height: 11px; display: inline-flex; align-items: center; justify-content: center; font-family: var(--font-ui); font-style: normal; font-size: 10px; font-weight: 600; color: var(--copper-deep); }
+.flow-legend-gate::before { content: ""; position: absolute; inset: 0; border: 1.2px solid var(--ink); transform: rotate(45deg); }
+.flow-legend-back { width: 18px; border-top: 1.5px dashed var(--copper-deep); }
+.model-through { margin: 18px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.model-through p { margin: 0; }
+
 .tree-legend {
   display: flex;
   flex-wrap: wrap;
@@ -1214,7 +1228,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
 }
 
 .petri-legend-place,
-.petri-legend-trans {
+.petri-legend-trans,
+.petri-legend-silent {
   display: inline-block;
   width: 12px;
   height: 12px;
@@ -1222,6 +1237,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
   background: var(--paper-raised);
 }
 .petri-legend-place { border-radius: 50%; }
+.petri-legend-silent { background: var(--ink); }
 
 /* ---- miner wizard ---- */
 

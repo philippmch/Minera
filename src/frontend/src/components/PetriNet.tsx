@@ -152,6 +152,7 @@ export function PetriNet({ layout: net, title, actions, decoration, annotations,
           <div className="tree-legend">
             <span><i className="petri-legend-place" /> place</span>
             <span><i className="petri-legend-trans" /> activity</span>
+            {layout.transitions.some(({ silent }) => silent) && <span title="The model goes on here without a step of the log: a way around, a way back, or where ways part and meet"><i className="petri-legend-silent" /> moves on, no step done</span>}
           </div>
           {actions}
           <button className="btn-ghost" aria-label="Zoom in" onClick={() => zoom(.72)}>+</button>

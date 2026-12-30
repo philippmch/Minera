@@ -207,7 +207,7 @@ export const VIEWS: readonly ViewSpec[] = [
   { id: "dotted", group: "overview", title: "Timeline", summary: "How much work there was in each week, every step as a dot in time, and work done in batches." },
   { id: "report", group: "overview", title: "Report", summary: "The main findings on one page, to print, save as PDF or open in Word." },
   { id: "dfg", group: "discover", title: "Process map", summary: "How cases go from step to step (the directly-follows graph), their paths and how often each step is done." },
-  { id: "model", group: "discover", title: "Process models", summary: "Mine Petri nets, trees, POWL, Declare and other models." },
+  { id: "model", group: "discover", title: "Process models", summary: "The process as a model: a flow diagram, Petri net, process tree, POWL or Declare." },
   { id: "timing", group: "discover", title: "Timing", summary: "How long cases take, where they wait, and what changed since when." },
   { id: "behavior", group: "discover", title: "Behavior", summary: "Average times between any two steps, cases with unusual ones, and which steps go together." },
   { id: "conformance", group: "check", title: "Conformance", summary: "Replay and align the log against the mined or an imported model." },
