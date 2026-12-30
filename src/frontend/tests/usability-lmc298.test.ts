@@ -89,7 +89,7 @@ describe("round LM-C298: date columns of callouts and of lost property", () => {
 });
 
 describe("round LM-C298: cases no person works on", () => {
-  const names = ["Applied", "Checked", "Approved", "Abandoned"], long = (seconds: number) => `${Math.round(seconds / 86_400)} days`;
+  const names = ["Applied", "Checked", "Approved", "Abandoned", "Approved by itself"], long = (seconds: number) => `${Math.round(seconds / 86_400)} days`;
   const of = (alone: number, took: number) => {
     const traces = Array.from({ length: 300 }, (_, id) => made(id, id % 5 ? [[0, 0, "Web Bot"], [1, 2, "Eva"], [2, 6, "Tom"]] : [[0, 0, "Web Bot"], [alone, took, "Web Bot"]], START + id * DAY));
     const work = wholly(systemWorkSlices(wholly(logCasesSlices(traces, names)), ["Web Bot"], false, UTC_CLOCK, calendarSeconds))!;
@@ -97,8 +97,10 @@ describe("round LM-C298: cases no person works on", () => {
   };
   it("are those that were given up, where they end so and wait long", () => {
     expect(of(3, 30)).toEqual({ endsAt: 3, said: "20% of the cases (60 of 300) go through without a person: they end with “Abandoned”." });
+    // Round RE: however soon they were given up.
+    expect(of(3, 1)).toEqual(of(3, 30));
     // Quick ones are what automation is for, and others that end as all do say nothing by it.
-    expect(of(3, 1)).toMatchObject({ endsAt: null, said: expect.stringContaining("typically in 1 days; the others take 6 days") });
+    expect(of(4, 1)).toMatchObject({ endsAt: null, said: expect.stringContaining("typically in 1 days; the others take 6 days") });
     expect(of(2, 30).endsAt).toBeNull();
   });
 });

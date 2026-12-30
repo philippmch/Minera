@@ -1,6 +1,7 @@
 import type { PerformanceSpectrumExport, Trace } from "./types";
 import { isNear, nearRange } from "./far-dates";
-import { eventInstants, instantAt } from "./log-clock";
+import { clockWall, eventInstants, instantAt, type LogClock } from "./log-clock";
+import { nextPeriod, periodStart, workLabel, workTicks, type WorkBucket } from "./work-over-time";
 
 // Client-side counterpart of the backend's performance spectrum: every time a
 // case performs the chosen activities as an uninterrupted run — ignoring
@@ -45,6 +46,23 @@ export function nearSpectrum(spectrum: Spectrum): { near: Spectrum; left: number
   if (!lines.length || lines.length === spectrum.lines.length) return null;
   grade(lines);
   return { near: { ...spectrum, lines, minTime: within[0], maxTime: within[1] }, left: spectrum.lines.length - lines.length };
+}
+
+/** Times that can be dates: from 1973 to 2286. Another adapter's scale is not read as one. */
+const FIRST_DATE = 1e11, LAST_DATE = 1e13, SHORT = 3 * 86_400_000, HOUR = 3_600_000;
+
+/**
+ * Round RE: when a spectrum's lines were, marked under it: its first and last day, and round times between them with where they
+ * stand (0 to 1). Lines grew slanted from one place on, and nothing said that this was September. Null where its times are no dates.
+ */
+export function spectrumDates({ minTime, maxTime }: Pick<Spectrum, "minTime" | "maxTime">, clock: LogClock, most = 12): { ends: [string, string]; marks: { at: number; label: string }[] } | null {
+  if (!(minTime >= FIRST_DATE && maxTime <= LAST_DATE && maxTime > minTime)) return null;
+  const first = clockWall(clock, minTime).getTime(), last = clockWall(clock, maxTime).getTime(), span = last - first;
+  const period = span < 3 * HOUR ? "minute" as const : span < SHORT ? "hour" as const : "day" as const, buckets: WorkBucket[] = [];
+  for (let start = periodStart(first, period); start <= last; start = nextPeriod(start, period)) buckets.push({ start } as WorkBucket);
+  const work = { buckets, period, first, last };
+  return { ends: [workLabel(work, buckets[0].start), workLabel(work, buckets[buckets.length - 1].start)],
+    marks: workTicks(work, most).map(({ index, label }) => ({ at: (buckets[index].start - first) / span, label })) };
 }
 
 /** Grades each line by duration tercile so slow occurrences stand out; fewer than three all read as the fastest class. */

@@ -241,11 +241,15 @@ function cutAt(durations: readonly CaseDuration[], sizes: readonly number[]): { 
   const start = Math.floor(min / step) * step, bins = Math.floor(high / step) - Math.floor(min / step) + 1, top = start + bins * step;
   return sorted[sorted.length - 1] >= top ? { step, start, bins, top } : null;
 }
-/** Bands of one width below the open one at most, and how much flatter the bands must be than the others for them to be taken; the part of the cases that may be over well within the first. */
-const CUT_BANDS = 9, FLATTER = 0.8, QUICK = 0.2, IN_FEW = 0.9;
+/**
+ * Round RE: twelve bands, and where two hold three in four: 2,387 of 2,600 account openings stood in "1 day – 1 week" and "1 week – 30 days",
+ * and nowhere that 142 of them run into the 30 days after which an application expires.
+ * Bands of one width below the open one at most, and how much flatter the bands must be than the others for them to be taken; the part of the cases that may be over well within the first.
+ */
+const CUT_BANDS = 12, FLATTER = 0.8, QUICK = 0.2, IN_FEW = 0.75;
 
 /**
- * The cut bands, where one of the `usual` ones holds more than half of the cases, or two nearly all, and they spread them better. Not where many
+ * The cut bands, where one of the `usual` ones holds more than half of the cases, or two three in four, and they spread them better. Not where many
  * cases are over in a small part of the first of them: 1,740 of 7,554 problems solved within the hour, most others in weeks.
  */
 function flatter(usual: readonly DurationBucket[], durations: readonly CaseDuration[], cut: () => DurationBucket[] | null): DurationBucket[] | null {
@@ -277,7 +281,12 @@ function farBand(bands: DurationBucket[], durations: readonly CaseDuration[], da
   const unit = [86400, 3600, 60, 1].find((size) => far >= 2 * size && !(dateOnly && size < 86400)), from = unit ? Math.floor(far / unit) * unit : 0;
   if (!(from > open.from)) return bands;
   const count = durations.reduce((sum, { seconds }) => sum + (seconds >= from ? 1 : 0), 0), name = stepLabel(from, unit);
-  return count === open.count ? bands : [...bands.slice(0, -1), { ...open, label: `${open.label.replace(/ or more$/, "")} – ${name}`, to: from, count: open.count - count }, { label: `${name} or more`, from, to: Infinity, count }];
+  if (count === open.count) {
+    // Round RE: nobody between: the open band begins at a round number, "15 days or more", not "14 days 22 h or more".
+    const whole = Math.ceil(open.from / unit!) * unit!, last = bands[bands.length - 2], round = stepLabel(whole, unit);
+    return whole === open.from ? bands : [...bands.slice(0, -2), { ...last, label: bandLabel(boundLabel(last.from, last.to - last.from, open.from), round), to: whole }, { ...open, label: `${round} or more`, from: whole }];
+  }
+  return [...bands.slice(0, -1), { ...open, label: `${open.label.replace(/ or more$/, "")} – ${name}`, to: from, count: open.count - count }, { label: `${name} or more`, from, to: Infinity, count }];
 }
 const FAR_AMONG = 100;
 

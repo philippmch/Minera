@@ -14,9 +14,9 @@ export interface FlowLabel { x: number; y: number; text: string; title: string; 
 export interface FlowEnd { x: number; y: number; kind: "start" | "end"; title: string; }
 export interface FlowLayout { steps: FlowStep[]; gates: FlowGate[]; lines: FlowLine[]; labels: FlowLabel[]; ends: FlowEnd[]; fit: ViewBox; }
 
-/** The corner of a diamond from its middle, the radius of a start or an end, the least space between two boxes and beside a way, and what a word beside a way takes. */
+/** The corner of a diamond from its middle, the radius of a start or an end, the least space between two boxes and beside a way, above and below what stands on a way back, and what a word beside a way takes. */
 export const GATE = 11, END = 11;
-const GAP = 26, LEAD = 24, SIDE = 22, LANE = 20, BOX_H = 42, LETTER = 6.1, ROUND = 9, PAD = 34;
+const GAP = 26, LEAD = 24, SIDE = 22, LANE = 20, BOX_H = 42, BACK = 30, LETTER = 6.1, ROUND = 9, PAD = 34;
 
 interface Way { points: [number, number][]; back: boolean; arrow: boolean; }
 /** A block drawn: how far it reaches to the left and right of its line, how tall it is, and what it is made of. */
@@ -71,7 +71,9 @@ export function flowLayout(flow: FlowBlock, activities: readonly ActivityStat[],
 
   /** Ways side by side between two diamonds, with one around them where they may be left out, or one back for doing them again. */
   const gated = (own: FlowBlock, lanes: readonly Drawn[], { glyph = "", skip = false, back = null, shares = [], axis }: { glyph?: string; skip?: boolean; back?: Drawn | null; shares?: readonly string[]; axis?: number }): Drawn => {
-    const all = empty(0), { came, skipped, again } = own.tally, tallied = counted && came > 0, top = 2 * GATE, lead = shares.length ? LEAD + 6 : LEAD, tallest = Math.max(...lanes.map(({ h }) => h)), bottom = top + 2 * lead + tallest;
+    const all = empty(0), { came, skipped, again } = own.tally, tallied = counted && came > 0, top = 2 * GATE, tallest = Math.max(...lanes.map(({ h }) => h));
+    // Round RE: what is done before a repeat has room on the way back, however short what is repeated is: "12% again" stood across "Documents requested again".
+    const lead = Math.max(shares.length ? LEAD + 6 : LEAD, back?.steps.length ? (back.h + 2 * BACK - top - tallest) / 2 : 0), bottom = top + 2 * lead + tallest;
     // The lanes stand around the line in the middle; one alone stands on it, and so does the one given as `axis`.
     const at: number[] = [];
     let x = 0;

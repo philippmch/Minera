@@ -17502,6 +17502,50 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RE, the hundred-eighty-first usability round: the drawings can be read (process diagram, network of people, Timing's picture), a log says when it is from, and an online portal is a system
+(big logs/speed/memory line, on RD, with LM-C318 merged). Frontend only.
+
+A walk through every view on 20 logs, looking at the pictures instead of the sentences: what stands over what, what is in sight first, and what a drawing leaves unsaid.
+
+| | before | now |
+|---|---|---|
+| Process diagram | "12% again" stands across "Documents requested again" (5 of 20 logs) | a step on a way back has its own room (none) |
+| Network of people | everybody on an oval, lines run through the boxes of others (about 114 on 16 logs), 45 numbers stand on a name | who is tied to most others stands in the middle, lines go around people (none), 6 numbers |
+| Timing's picture "Each case from step to step" | the first three steps of the most common path, no dates | the steps cases lose most time between and the next one, with months under it: visa's interviews wait longer from September on, seen at once. On a phone it is moved sideways instead of shrunk to 4 px letters |
+| How long cases take | accounts: 2,387 of 2,600 in two bands, "1 day – 1 week" and "1 week – 30 days" | twelve bands of 3 days; the 142 that run into the 30 days stand apart |
+| Figures above every view | "22 transitions" | "14 months, 6 Jan 2025 – 28 Feb 2026"; above the drawings in one low line, so the map is in sight |
+| "online portal", "web", "web shop", "scanner" | people; "None of the resources is named like a system" beside 14,025 events of a portal | systems |
+| Returns whose label expired, visas withdrawn | (would be) "7% go through without a person, typically in 3.8 days" | "they end with “Label expired”" |
+| The last view opened in the side list | half faded at the edge | in sight |
+
+What changed:
+- flow-layout.ts: `BACK`, the room above and below what stands on a way back.
+- model-graph.ts: boxes as wide as the longest name, `standAround` with up to three people inside (only where fewer ties then go over somebody), `tieBetween` bends a tie around others. The labels slide along the bent ties. Above 120 ties fewer bends are tried. edge-labels.ts: before a label overlaps, spots four and five lines away.
+- steps-to-draw.ts (new) with `waitingSteps`; `spectrumDates` in performance-spectrum.ts, null where times are no dates.
+- timing-overview.ts: `CUT_BANDS` 12 and `IN_FEW` 0.75. Kpis.tsx: `periodCovered` and `compact`; logs without times keep "transitions".
+- timing-overview.ts, `farBand`: where only the few far cases are over the last band, the open one begins at a round number.
+- system-work.ts: `COMES_IN_BY` (a bare "shop" is not one, a "Customer portal" is the customer), `GIVEN_UP` names the end of cases without a person however soon they were given up.
+
+Checked in Chrome: process diagrams, process maps and networks measured by a script that counts lines and words over boxes (`overlap.js`); every view's first screen on accounts, visa and others, phone and dark, no sideways scrolling of the page. On 955,032 events the log is open after 3.5 s (3.7 before), Timing's picture is there after 2.0 s (1.7 before) and Resources after 0.5 s. The whole frontend test run with LM-C318 merged: 3 of 16,881 failed. One was real (an open band called "14 days 22 h or more", now "15 days or more"), one an older test read while its rule was being changed, one out of its 5 s under load; all pass. After that only the open band's label changed, and the 2,375 tests near it pass. With the way back, the bands, the middle of the network, its bends, the label spots, the steps to draw or either rule on names switched off, a test of this round fails. No C++ changed.
+
+Lessons:
+- Look at the pictures. Dozens of rounds had read these views' sentences, and none had said that lines ran through people who had nothing to do with them.
+- What lies over what can be counted: a script over `getBBox` finds in a minute what a look at one log misses.
+- The first steps of a process are where least time is lost; a view that has to choose begins with where most is.
+- A new name for a system changes other sentences: "without a person" then covers cases that were given up.
+
+Ideas for RF, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- The folded expert forms, the pages under Reference API and "Complete … results" still speak of adapters, native responses and typed values; Relate logs, Event streams and Model files were not redone.
+- The Rules view is nearly empty where every case keeps one order; it could say so and what is kept.
+- "15% of the cases do a step more than once, most often “Video ident done”" stands in short below the cause that explains it.
+- The case list repeats "+00:00" in every row.
+- Returns: a step done on Mondays, Wednesdays and Fridays in one place comes back as "on a Saturday" of the step before.
+- A committee with fewer than 120 cases a log is still not told.
+- `CompareChoice.before` is not kept in a saved analysis.
+- Laboratory and hospital systems named by letters only ("LIS") and services ("SCHUFA-Dienst") still count as people; "Lis" is also a surname.
+- Six numbers on 16 logs still stand on a name in the network; a stronger test for kinds of cases with few cases or long tails.
+
 Round RD, the hundred-eightieth usability round: the tool pages begin with what somebody wants to do, and a file saved again since it was chosen is not told as a stopped server
 (big logs/speed/memory line, on RC, with LM-C317 merged). Frontend only.
 

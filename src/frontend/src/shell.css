@@ -232,6 +232,8 @@ input[type="file"]::file-selector-button:hover { background: var(--ink); color: 
 .sidebar-group > .sidebar-label { padding: 0 8px 4px; }
 
 .sidebar-item {
+  /* Round RE: clear of where the list fades out: the last view opened stood half faded. */
+  scroll-margin-block: 28px;
   display: block;
   width: 100%;
   text-align: left;

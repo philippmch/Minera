@@ -45,6 +45,7 @@
 .query-model { flex: 1 1 250px; min-width: 0; }
 .query-options .query-model input { width: 100%; }
 .query-actions .btn-open { cursor: pointer; }
+.query-actions + .query-actions { margin-top: 10px; }
 .query-table-wrap { width: 100%; overflow-x: auto; }
 .query-table-wrap table { min-width: 100%; width: max-content; }
 .query-table-wrap td { max-width: 380px; overflow-wrap: anywhere; }
@@ -462,6 +463,9 @@ body {
   margin-top: 2px;
 }
 
+/* Round RE: "6 Jan 2025 – 28 Feb 2026" on one line. */
+.kpi-label.dates, .kpis.compact .kpi-label.dates { font-family: inherit; font-size: 12px; letter-spacing: 0; text-transform: none; }
+
 /* A filtered log's figure against the unfiltered one (round LM-C2). */
 .kpi-compare {
   font-family: var(--font-mono);
@@ -478,6 +482,14 @@ body {
   .kpi-value { font-size: min(22px, calc(100cqi / (var(--kpi-chars, 1) * 0.62))); line-height: 28px; }
   .kpi-label { margin-top: 0; letter-spacing: 0.1em; }
   .kpi-compare { margin-top: 1px; }
+}
+/* Round RE: above the map and the timeline they take that little in a window of any height: half of the map lay below it. */
+@media (min-width: 901px) {
+  .kpis.compact .kpi { padding: 8px 16px 8px 0; }
+  .kpis.compact .kpi + .kpi { padding-left: 16px; }
+  .kpis.compact .kpi-value { font-size: min(22px, calc(100cqi / (var(--kpi-chars, 1) * 0.62))); line-height: 28px; }
+  .kpis.compact .kpi-label { margin-top: 0; letter-spacing: 0.06em; }
+  .kpis.compact .kpi-compare { margin-top: 1px; }
 }
 
 /* ---- layout ---- */
@@ -2584,6 +2596,12 @@ main p, main li, main summary { overflow-wrap: break-word; }
   width: 100%;
   height: auto;
 }
+/* Round RE: shrunk to a phone's width the step names and dates were 4 px high: there the picture is moved sideways, on its own. */
+@media screen and (max-width: 700px) {
+  .spectrum-wrap { overflow-x: auto; }
+  .spectrum-wrap svg { min-width: 860px; }
+  .spectrum-legend { position: sticky; left: 0; }
+}
 .spectrum-axis {
   stroke: var(--ink);
   stroke-width: 1;
@@ -2600,6 +2618,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
   stroke-linejoin: round;
   pointer-events: none;
 }
+.spectrum-date-line { stroke: var(--line); stroke-width: 1; }
+.spectrum-date { font-family: var(--font-mono); font-size: 11px; fill: var(--ink-45); }
 .spectrum-line {
   fill: none;
   stroke-width: 1;

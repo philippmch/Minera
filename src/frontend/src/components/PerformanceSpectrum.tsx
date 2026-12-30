@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { longDuration } from "../timing-overview";
 import { type MineraExport, numberFormat } from "../types";
-import { buildSpectrum, nearSpectrum, serverSpectrumToSpectrum } from "../performance-spectrum";
+import { buildSpectrum, nearSpectrum, serverSpectrumToSpectrum, spectrumDates } from "../performance-spectrum";
 import { loadedTraces, useTraces } from "../mine-traces";
+import { clockText, dataClock, type LogClock } from "../log-clock";
 import { TraceLoadNote } from "./TraceLoadNote";
 
 const WIDTH = 880;
@@ -10,10 +11,14 @@ const BAND_H = 96; // vertical distance between two pattern steps
 const PAD_X = 10;
 const PAD_Y = 26;
 const MAX_DRAWN_LINES = 2000;
+/** Room for the dates under the last step, and what a letter of them takes. */
+const DATES_H = 14, LETTER = 6.7;
 
 interface PerformanceSpectrumViewProps {
   data: MineraExport;
   nativeOnly?: boolean;
+  /** The clock of the log, where `data` holds only a result. */
+  clock?: LogClock;
   /** The pattern to start from (activity ids); empty by default. */
   initialPattern?: number[];
 }
@@ -24,7 +29,7 @@ interface PerformanceSpectrumViewProps {
 // averaged waiting time gives one number, the spectrum shows the flow times
 // evolving over the log's lifetime — batching as line bundles, overtaking as
 // crossings, slow cases as the flattest diagonals (colored by tercile).
-export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }: PerformanceSpectrumViewProps) {
+export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern,clock:own }: PerformanceSpectrumViewProps) {
   const activities = data.activities;
   // The pattern under construction: activity ids, in order. Starts as a
   // sensible two-step default so the view is never an empty form.
@@ -66,7 +71,8 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
 
   const span = Math.max(1, spectrum.maxTime - spectrum.minTime);
   const plotW = WIDTH - 2 * PAD_X;
-  const height = 2 * PAD_Y + BAND_H * Math.max(1, axisNames.length - 1);
+  const clock = own ?? dataClock(data, traces), dates = useMemo(() => spectrum.lines.length ? spectrumDates(spectrum, clock) : null, [spectrum, clock]);
+  const foot = 2 * PAD_Y + BAND_H * Math.max(1, axisNames.length - 1), height = foot + (dates ? DATES_H : 0);
   const x = (time: number) =>
     PAD_X + ((time - spectrum.minTime) / span) * plotW;
   const y = (step: number) => PAD_Y + step * BAND_H;
@@ -94,7 +100,7 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
         <p className="panel-meta spectrum-server-note">
           {nativeOnly?`Native spectrum (${spectrum.variant}) from this completed discovery. Change the pattern in the discovery controls.`:`Server spectrum (${spectrum.variant}); choose activities below for an interactive client-side spectrum.`}
           {spectrum.variant.includes("disconnected") && " Partial lines are labeled by their contiguous subpattern."}
-          {nativeOnly && " Returned timestamp values retain the selected adapter's scale."}
+          {nativeOnly && !dates && " Returned timestamp values retain the selected adapter's scale."}
         </p>
       )}
       {!nativeOnly&&<div className="spectrum-pattern">
@@ -160,6 +166,15 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
                 />
               </g>
             ))}
+            {dates && <g className="spectrum-dates">
+              {dates.marks.map(({ at, label }) => {
+                const middle = PAD_X + at * plotW, half = label.length * LETTER / 2 + 10;
+                return <g key={at}><line className="spectrum-date-line" x1={middle} x2={middle} y1={PAD_Y} y2={foot - PAD_Y + 5} />
+                  {middle - half > PAD_X + dates.ends[0].length * LETTER && middle + half < WIDTH - PAD_X - dates.ends[1].length * LETTER && <text className="spectrum-date" x={middle} y={foot - PAD_Y + 20} textAnchor="middle">{label}</text>}</g>;
+              })}
+              <text className="spectrum-date" x={PAD_X} y={foot - PAD_Y + 20}>{dates.ends[0]}</text>
+              <text className="spectrum-date" x={WIDTH - PAD_X} y={foot - PAD_Y + 20} textAnchor="end">{dates.ends[1]}</text>
+            </g>}
             {drawn.map((line, index) => (
               <polyline
                 key={index}
@@ -174,7 +189,7 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
                   })
                   .join(" ")}
               >
-                <title>{`${line.activityNames?.length ? `${line.activityNames.join(" → ")} · ` : ""}${nativeOnly?`span ${line.duration / 1000} native timestamp units`:`flow time ${longDuration(line.duration / 1000)}`}`}</title>
+                <title>{`${line.activityNames?.length ? `${line.activityNames.join(" → ")} · ` : ""}${nativeOnly && !dates ? `span ${line.duration / 1000} native timestamp units` : `flow time ${longDuration(line.duration / 1000)}`}${dates ? `, from ${clockText(clock, line.times[0], "minute")}${line.caseId ? ` · case ${line.caseId}` : ""}` : ""}`}</title>
               </polyline>
             ))}
             {/* Round LM-C14: the step names over the lines, on a halo, so a dense spectrum leaves them readable. */}

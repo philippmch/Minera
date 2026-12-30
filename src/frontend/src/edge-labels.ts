@@ -117,7 +117,8 @@ export function placeEdgeLabels(labels: readonly LabelSpot[], boxes: ReadonlyArr
         if (free(candidate)) { spot = candidate; break search; }
       }
     }
-    spot ??= {x: label.x, y: label.y};
+    // Round RE: between two boxes that stand close, above or below both.
+    spot ??= [4, -4, 5, -5].map((lines) => ({ x: label.x, y: label.y + lines * LINE_H })).find(free) ?? { x: label.x, y: label.y };
     taken.push(rect(spot.x, spot.y));
     placed.set(label.key, spot);
   }

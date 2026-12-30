@@ -1,5 +1,8 @@
 import { useMemo, type CSSProperties } from "react";
 import { longDuration } from "../timing-overview";
+import { clockDay, dataClock, logSpan as spanOf, type LogClock } from "../log-clock";
+import { dayWords } from "../case-groups";
+import { isMadeUp } from "../made-up-day";
 import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { keptUnfinishedSlices } from "../case-worth";
@@ -47,12 +50,24 @@ function share(part: number, whole: number) {
   return ` (${shown}%)`;
 }
 
+const DAY = 86_400_000;
+/**
+ * Round RE: the time a log covers, "14 months" over "6 Jan 2025 – 28 Feb 2026": a log opened without a word on when it is from.
+ * Whole days counted with the first and the last, months from ten weeks on, years from three. Null without times.
+ */
+export function periodCovered(clock: LogClock, span: readonly [number, number] | null | undefined): { long: string; days: string } | null {
+  if (!span || span[0] === span[1] || isMadeUp(span[0], span[1])) return null;
+  const from = clockDay(clock, span[0]), to = clockDay(clock, span[1]), days = Math.round((Date.parse(to) - Date.parse(from)) / DAY) + 1;
+  const [count, unit] = days < 70 ? [days, "day"] : days < 3 * 365 ? [Math.round(days / 30.44), "month"] : [Math.round(days / 365.25), "year"];
+  return { long: span[1] - span[0] < 1.5 * DAY ? longDuration((span[1] - span[0]) / 1000) : `${count} ${unit}s`, days: from === to ? dayWords(from) : `${dayWords(from).replace(from.slice(0, 4) === to.slice(0, 4) ? ` ${from.slice(0, 4)}` : /$^/, "")} – ${dayWords(to)}` };
+}
+
 /**
  * The overview figures. With `baseline` (the log is filtered) each count
  * also says what the whole log had, and the median case duration what it was
  * before filtering, so a filter's effect reads at a glance (round LM-C2).
  */
-export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpan, wholeId }: { data: MineraExport; baseline?: KpiBaseline; filtered?: boolean; logSpan?: readonly [number, number] | null; /** Names the log as opened, whose cases are kept beside the filtered ones. */ wholeId?: string }) {
+export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpan, wholeId, compact = false }: { data: MineraExport; baseline?: KpiBaseline; filtered?: boolean; logSpan?: readonly [number, number] | null; /** Names the log as opened, whose cases are kept beside the filtered ones. */ wholeId?: string; /** Round RE: in one low line, above a view that is a drawing. */ compact?: boolean }) {
   // Round LM-C40: with the cases at hand (the Event log, Timing and the dotted chart load them; this does not), a log
   // with a start column says its case durations from each case's first step start, as Timing does.
   const traces = loadedTraces(useTraces(data, false));
@@ -80,7 +95,14 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpa
   count("events", data.event_count, shownBaseline?.events);
   count("activities", data.activities.length, shownBaseline?.activities);
   count("variants", data.variants.length, shownBaseline?.variants);
-  count("transitions", data.edges.length, shownBaseline?.transitions);
+  // Round RE: when the log is from, in place of the pairs of steps: "22 transitions" stood over a map of "26 of 34" arrows. Far dates left out of
+  // `logSpan` (1900, 9999) are left out here too.
+  const own = spanOf(data, traces), near = own && logSpan ? [Math.max(own[0], logSpan[0]), Math.min(own[1], logSpan[1])] as const : own ?? logSpan;
+  const clock = dataClock(data), period = near && near[0] <= near[1] ? periodCovered(clock, near) : null;
+  if (period) {
+    const before = shownBaseline ? periodCovered(clock, logSpan) : null;
+    items.push([period.days, period.long, before && before.days !== period.days ? `of ${before.long}` : undefined, `The log's first event to its last${before && before.days !== period.days ? ` · the unfiltered log covers ${before.days}` : ""}`]);
+  } else count("transitions", data.edges.length, shownBaseline?.transitions);
   // How long a case takes, the figure most questions about a process start
   // from (round LM-C: it was computed with every log but shown nowhere).
   const duration = reached?.stats ?? fromStarts ?? data.performance?.case_duration;
@@ -94,11 +116,11 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined, logSpa
       `Mean ${longDuration(duration.mean)} · shortest ${longDuration(duration.min)} · longest ${longDuration(duration.max)}, over ${numberFormat.format(duration.count)} ${reached ? `cases that get to “${reached.name ?? end}”${reached.left ? `; the ${numberFormat.format(reached.left)} that leave off on the way are not counted` : ""}` : fromStarts ? "cases, from each case's first step start to its last event" : "cases with two or more timestamps"}${compared ? ` · the unfiltered log's median is ${longDuration(before)}` : ""}`]);
   }
   return (
-    <section className="kpis reveal" aria-label={shownBaseline ? "Log statistics, filtered" : "Log statistics"}>
+    <section className={compact ? "kpis compact reveal" : "kpis reveal"} aria-label={shownBaseline ? "Log statistics, filtered" : "Log statistics"}>
       {items.map(([label, value, compare, title]) => (
         <div className="kpi" key={label} title={title}>
           <div className="kpi-value" style={{ "--kpi-chars": value.length } as CSSProperties}>{value}</div>
-          <div className="kpi-label">{label}</div>
+          <div className={label === period?.days ? "kpi-label dates" : "kpi-label"}>{label}</div>
           {compare && <div className="kpi-compare">{compare}</div>}
         </div>
       ))}

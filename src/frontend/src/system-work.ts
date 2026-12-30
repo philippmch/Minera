@@ -42,6 +42,9 @@ const BESIDE_SOFTWARE = new Set(["integration", "integrations", "sync", "connect
 /** Nothing but the name of such software, or a form on the web: "SAP Consultant" and "Jira Admin" are people. */
 const softwareNamed = (words: readonly string[]): boolean => words.some((word) => SOFTWARE.has(word)) && words.every((word) => SOFTWARE.has(word) || BESIDE_SOFTWARE.has(word)) || /^(?:web|online) ?form$|^power automate$|^formulaire (?:web|en ligne)$/.test(words.join(" "));
 
+/** Round RE: where something comes in by itself, with nobody's name beside it: 14,025 steps of a visa office were by "online portal" and "none of the resources is named like a system". A "shop" may be one with people in it, and a "Customer portal" is the customer. */
+const COMES_IN_BY = /^(?:(?:web|online|internet|mobile|self service) )?(?:web|website|portal|app|scanner|kiosk)$|^(?:web|online) ?shop$|^online$/;
+
 /** What a thing called "Auto…" does by itself; "Auto Levante" and "Auto Claims" do not. */
 const AUTO_DOES = /^(?:check|approv|assign|clos|post|pay|match|rout|respon|repl|releas|reject|valid|verif|scor|decision|decide|process|book|bill|order|import|sync|escalat|forward|clear|complet|creat|updat|triag|pruf|buch)/;
 
@@ -51,7 +54,7 @@ export function systemNamed(name: string): boolean {
   // Round LM-C114: a "Payroll run" too. "Auto-approval" and "AUTO", but not an insurer's "Auto Claims".
   // Round LM-C115: and what decides by itself: "Motor de reglas", "Regelwerk", "Moteur de règles".
   // Round LM-C116: and "AutoCheck", "Auto Approve" and a laboratory's "LIMS".
-  return (words.some((word) => SYSTEM_WORDS.has(word)) || softwareNamed(words) || softwareNamed(name.toLowerCase().split(/[^\p{L}\d]+/u).filter((word) => /\p{L}/u.test(word))) || words.length > 1 && words[0] === "auto" && AUTO_DOES.test(words[1]) || /^(?:motor(?: de)? reglas|moteur(?: de)? regles|motore(?: di)? regole|business rules?|rules?|regel(?:werk|maschine|motor))$/.test(words.join(" ")) || /no-?reply|roboter|automat(?:ik|ion)|^auto(?:$|[-_])|^service[-_ ](?:account|user)|(?:^|[-_ ])(?:payroll|payment|dunning|batch|nightly|billing|invoice)[-_ ]?run$|zahllauf$|mahnlauf$|^merge[-_ ]?(?:queue|train)$/i.test(name.trim())) && !words.some((word) => PEOPLE_WORDS.has(word));
+  return (words.some((word) => SYSTEM_WORDS.has(word)) || softwareNamed(words) || COMES_IN_BY.test(words.join(" ")) || softwareNamed(name.toLowerCase().split(/[^\p{L}\d]+/u).filter((word) => /\p{L}/u.test(word))) || words.length > 1 && words[0] === "auto" && AUTO_DOES.test(words[1]) || /^(?:motor(?: de)? reglas|moteur(?: de)? regles|motore(?: di)? regole|business rules?|rules?|regel(?:werk|maschine|motor))$/.test(words.join(" ")) || /no-?reply|roboter|automat(?:ik|ion)|^auto(?:$|[-_])|^service[-_ ](?:account|user)|(?:^|[-_ ])(?:payroll|payment|dunning|batch|nightly|billing|invoice)[-_ ]?run$|zahllauf$|mahnlauf$|^merge[-_ ]?(?:queue|train)$/i.test(name.trim())) && !words.some((word) => PEOPLE_WORDS.has(word));
 }
 
 /** Round LM-C113: words for those a process is done for or with, and what their names say beside ("Customer portal", "Online-Kunde", "Applicant 1042"). */
@@ -206,6 +209,8 @@ const SYSTEM = 1, AWAY = 2;
 const ERRORS = 4, TOLD = 2;
 /** The part of the cases without a person that end with one step for it to be what they are, and of the others that do not. */
 const SAME_END = 0.95;
+/** Round RE: a step whose name says the case was given up, however soon: 488 returns whose label expired "go through without a person, typically in 3.8 days". A machine that turns down does its work. */
+const GIVEN_UP = /(?<!\p{L})(?:withdrawn|abandoned|cancell?ed|expired|lapsed|aborted|timed out|called off|zurückgezogen|storniert|abgebrochen|abgelaufen|verfallen|annulée?|abandonnée?|expirée?|cancelad[oa]|caducad[oa]|annullat[oa]|scadut[oa]|geannuleerd|ingetrokken|verlopen)(?!\p{L})/iu;
 /** Steps listed to pick from on Compare. */
 const LISTED = 8;
 const wide = (before: number, after: number) => Math.abs(after - before) >= 0.05;
@@ -251,7 +256,7 @@ function* countSystemWork({ table, running, later }: Pick<LogCases, "table" | "r
   const when = yield* casePeriodSlices(table, clock, measure, later);
   const most = lastOwn.reduce((best, own, step) => own > lastOwn[best] ? step : best, 0), endsAt = without && lastOwn[most] >= SAME_END * without && lastOthers[most] <= (1 - SAME_END) * (cases - without) ? most : null;
   const times = yield* timesApart(table, touched, measure);
-  const work: SystemWork = { system, people: person, outside, nobody, ...yield* waitedFor(table, running, (who) => who < 0 ? nobodyIs ? "system" : "nobody" : mask[who] === SYSTEM ? "system" : mask[who] ? "outside" : "people", measure, clock), touched, onlyStep, cases, without, one, running: open, unclear, endsAt: times && times[0] > times[1] ? endsAt : null, times, periods: null, change: null, stepChanges: [],
+  const work: SystemWork = { system, people: person, outside, nobody, ...yield* waitedFor(table, running, (who) => who < 0 ? nobodyIs ? "system" : "nobody" : mask[who] === SYSTEM ? "system" : mask[who] ? "outside" : "people", measure, clock), touched, onlyStep, cases, without, one, running: open, unclear, endsAt: times && times[0] > times[1] || endsAt !== null && GIVEN_UP.test(names[endsAt]) ? endsAt : null, times, periods: null, change: null, stepChanges: [],
     compared: own.filter(({ only }) => only > 0).sort((a, b) => b.only - a.only).slice(0, LISTED).map(({ step }) => step),
     steps: own.filter((item) => item.system + item.people + item.outside + item.nobody > 0).sort((a, b) => b.people - a.people || b.system - a.system || b.outside - a.outside || a.step - b.step) };
   if (!when) return work;
