@@ -2950,24 +2950,32 @@ fieldset.csv-picker-roles { border: 0; margin: 0; padding: 0; min-width: 0; }
 .declare-empty-families { margin-top: 10px; font-size: 12.5px; }
 
 /* Clustering opens on readable groups of similar cases (round KP). */
-.cluster-count { margin: 0 0 .6rem; }
-.cluster-count .filters-field { max-width: 9rem; }
+.cluster-count { margin: 0 0 .6rem; align-items: end; }
+.cluster-count .filters-field { max-width: 14rem; }
 .cluster-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: .8rem; margin: .4rem 0 1rem; }
 .cluster-cards > p { grid-column: 1 / -1; margin: 0; }
 .cluster-card { border: 1px solid var(--line); border-radius: .6rem; padding: .8rem; display: grid; gap: .55rem; align-content: start; min-width: 0; }
-.cluster-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
-.cluster-card-head h3 { margin: 0; font-size: 1rem; }
+.cluster-card-head h3 { margin: .1rem 0 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.cluster-size { margin: 0; font-size: .9rem; }
 .cluster-path { margin: 0; font-size: .8rem; overflow-wrap: anywhere; }
-.cluster-path span, .cluster-traits h4 { display: block; font: 11px var(--font-mono); text-transform: uppercase; color: var(--ink-70); margin: 0 0 .2rem; letter-spacing: .04em; }
-.cluster-traits ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
-.cluster-traits li { display: flex; flex-direction: column; font-size: .82rem; }
-.cluster-trait-label { font-weight: 600; overflow-wrap: anywhere; }
-.cluster-trait-share { opacity: .7; font-size: .76rem; }
+.cluster-path span { display: block; color: var(--ink-70); margin: 0 0 .15rem; }
+.cluster-traits { width: 100%; border-collapse: collapse; font-size: .84rem; }
+.cluster-traits thead th { font: 11px var(--font-mono); text-transform: uppercase; letter-spacing: .04em; color: var(--ink-70); text-align: left; padding: 0 0 .3rem; }
+.cluster-traits thead th + th, .cluster-traits td { text-align: right; padding-left: .7rem; white-space: nowrap; vertical-align: top; font-variant-numeric: tabular-nums; }
+.cluster-traits tbody th { font: 500 .84rem var(--font-ui); text-transform: none; letter-spacing: 0; color: var(--ink); text-align: left; overflow-wrap: anywhere; padding: .2rem 0 .35rem; }
+.cluster-traits td { padding-top: .2rem; }
+.cluster-traits td + td { color: var(--ink-70); }
+.cluster-trait-bar { display: block; position: relative; height: 5px; margin-top: .3rem; background: var(--line-soft, rgb(0 0 0 / .08)); border-radius: 2px; }
+.cluster-trait-bar i { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 2px; }
+.cluster-trait-bar b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
+.cluster-card-actions { display: flex; flex-wrap: wrap; align-self: end; }
+.cluster-card-actions .btn-ghost { font-size: 12px; padding: 3px 8px; margin: 0 -1px -1px 0; }
 .model-comparison { margin-top: 1.4rem; border-top: 1px solid var(--line-soft); padding-top: 1rem; display: grid; gap: .6rem; }
 .miner-step > .model-comparison:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
 .model-comparison-head { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; }
 .model-comparison-head h3 { margin: 0; font-size: 1rem; }
 .model-comparison-table tr.best td { font-weight: 600; }
+.model-comparison-words { display: block; font-weight: 400; font-size: .84rem; color: var(--ink-70); margin-top: .2rem; }
 .model-comparison-best { font: 11px var(--font-mono); text-transform: uppercase; color: var(--copper, var(--accent)); margin-left: .4rem; font-weight: 500; }
 /* Timing opens on case durations and the longest waits (round KP). */
 .timing-working-hours { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; margin: 0 0 .75rem; font-size: .86rem; }
@@ -3781,6 +3789,10 @@ a.btn-ghost { text-decoration: none; }
 }
 /* Its buttons take a second line sooner than the table grows past its box. */
 .resource-table .attribute-breakdown-actions { white-space: normal; min-width: 11rem; }
+/* Round QL: on a usual window they fit one line, and a name takes half the height. */
+@media (min-width: 1280px) { .resource-table .attribute-breakdown-actions { white-space: nowrap; min-width: 0; } }
+.social-network-ties { margin: 12px 16px 0; }
+.social-network-ties > summary { cursor: pointer; font-size: .9rem; }
 /* In half a window headings take a second line, and columns stand closer, before one of them is cut off. */
 @media (min-width: 601px) and (max-width: 1000px) {
   .card-rows > table > thead th { white-space: normal; vertical-align: bottom; }

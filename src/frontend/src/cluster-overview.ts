@@ -1,27 +1,11 @@
 // Plain-language reading of a case-profile clustering: what each group of
 // similar cases has in common and how it differs from the rest of the log.
+import { logDateOnly } from "./attribute-breakdown";
+import { dataClock } from "./log-clock";
+import { caseDurationSlices, dayDuration, longDuration, quantile, workingWords } from "./timing-overview";
+import { workingSchedule, type WorkingNow } from "./working-hours";
 import { inChunks, wholly, type Slices } from "./slices";
-import type { ProfileClusteringResult, Trace, MineraExport } from "./types";
-
-/** One way a group differs from the other cases. */
-export interface ClusterTrait {
-  /** Readable feature: an activity, "A → B", or "resource “Anne”". */
-  label: string;
-  /** Share of this group's cases with the feature, 0..1. */
-  here: number;
-  /** Share of all other cases with it, 0..1. */
-  elsewhere: number;
-}
-
-export interface ClusterSummary {
-  index: number;
-  size: number;
-  share: number;
-  /** Features far more common in this group than elsewhere. */
-  more: ClusterTrait[];
-  /** Features far rarer in this group than elsewhere. */
-  less: ClusterTrait[];
-}
+import type { Trace, MineraExport } from "./types";
 
 /**
  * Names a profile feature for people. Activity presence reads as the
@@ -52,49 +36,6 @@ export function clusterFeatureLabel(name: string, activityKey = "concept:name"):
   }
   return null;
 }
-
-/**
- * Summarises each cluster by the presence features that set it apart from
- * the other cases (a gap of at least `minimumGap`), strongest first.
- */
-export function summarizeClusters(result: ProfileClusteringResult & { centroids: number[][] }, activityKey = "concept:name", limit = 4, minimumGap = 0.15): ClusterSummary[] {
-  const sizes = result.clusters.map(c => c.length);
-  const total = sizes.reduce((a, b) => a + b, 0);
-  const labels = result.feature_names.map(name => clusterFeatureLabel(name, activityKey));
-  const overall = result.feature_names.map((_, j) =>
-    total ? result.centroids.reduce((sum, row, k) => sum + (row[j] ?? 0) * (sizes[k] ?? 0), 0) / total : 0);
-  return result.clusters.map((members, k) => {
-    const size = members.length, others = total - size;
-    const traits: (ClusterTrait & { gap: number })[] = [];
-    const shares = (j: number) => {
-      const here = result.centroids[k]?.[j] ?? 0;
-      return { here, elsewhere: others > 0 ? (overall[j] * total - here * size) / others : here };
-    };
-    // A CSV keeps its activity column as an attribute too ("activity is X"
-    // beside X): the copy says nothing the activity does not.
-    const activityShares = new Map<string, { here: number; elsewhere: number }>();
-    result.feature_names.forEach((name, j) => { if (name.startsWith(`event:${activityKey}@`)) activityShares.set(name.slice(activityKey.length + 7), shares(j)); });
-    labels.forEach((label, j) => {
-      if (label === null) return;
-      const { here, elsewhere } = shares(j);
-      if (!Number.isFinite(here) || !Number.isFinite(elsewhere) || here < -1e-9 || here > 1 + 1e-9) return;
-      const name = result.feature_names[j];
-      if (name.startsWith("event:") && !name.startsWith(`event:${activityKey}@`)) {
-        const same = activityShares.get(name.slice(name.indexOf("@") + 1));
-        if (same && Math.abs(same.here - here) < 1e-9 && Math.abs(same.elsewhere - elsewhere) < 1e-9) return;
-      }
-      traits.push({ label, here: clamp(here), elsewhere: clamp(elsewhere), gap: here - elsewhere });
-    });
-    const pick = (sign: 1 | -1) => traits.filter(t => sign * t.gap >= minimumGap)
-      .sort((a, b) => sign * (b.gap - a.gap) || a.label.localeCompare(b.label))
-      // An attribute both the case and its steps carry is one thing.
-      .filter(({ label }, at, all) => all.findIndex((other) => other.label === label) === at).slice(0, limit)
-      .map(({ label, here, elsewhere }) => ({ label, here, elsewhere }));
-    return { index: k, size, share: total ? size / total : 0, more: pick(1), less: pick(-1) };
-  });
-}
-
-function clamp(value: number): number { return Math.min(1, Math.max(0, value)); }
 
 /** The most common activity sequence among a cluster's cases, with its count. */
 export function commonPath(data: MineraExport, traces: readonly Trace[], caseIds: readonly string[]): { path: string; count: number } | null {
@@ -137,6 +78,25 @@ export function* commonPathSlices(data: Pick<MineraExport, "activities">, traces
     for (const entry of paths.values()) if (!best || entry.count > best.count) best = entry;
     return best && { path: best.trace.events.map((event) => data.activities[event.activity]?.name ?? "?").join(" → "), count: best.count };
   });
+}
+
+/** Round QL: how long the cases of each group typically take, and all others; null where no time tells. */
+export interface GroupTimes { of: ({ here: number; elsewhere: number | null } | null)[]; words: (seconds: number) => string; }
+export function* groupTimeSlices(data: MineraExport, traces: readonly Trace[], groups: readonly (readonly string[])[], working: WorkingNow): Slices<GroupTimes> {
+  const clock = dataClock(data, traces), dateOnly = logDateOnly(traces, clock), schedule = workingSchedule(working, clock);
+  yield;
+  const durations = yield* caseDurationSlices(traces, schedule?.measure), seconds = new Map(durations.map(({ caseId, seconds: own }) => [caseId, own]));
+  yield;
+  const typical = (own: number[]) => own.length ? quantile(own.sort((a, b) => a - b), 0.5) : null, of: GroupTimes["of"] = [];
+  for (const ids of groups) {
+    const inside = new Set(ids), here: number[] = [], elsewhere: number[] = [];
+    for (const [id, own] of seconds) (inside.has(id) ? here : elsewhere).push(own);
+    yield;
+    const own = typical(here);
+    of.push(own === null ? null : { here: own, elsewhere: typical(elsewhere) });
+    yield;
+  }
+  return { of: of.some((own) => own !== null && (own.here > 0 || (own.elsewhere ?? 0) > 0)) ? of : [], words: schedule ? workingWords(schedule.dayHours) : dateOnly ? dayDuration : longDuration };
 }
 
 /** A suggested number of groups: three, or fewer for a tiny log. */

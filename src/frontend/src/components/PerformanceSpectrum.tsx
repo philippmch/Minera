@@ -78,10 +78,10 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
   return (
     <section className="panel reveal">
       <div className="panel-head">
-        <h2>Performance Spectrum</h2>
+        <h2>Each case from step to step</h2>
         {spectrum.lines.length > 0 && (
           <span className="panel-meta">
-            {numberFormat.format(spectrum.lines.length)} occurrence
+            {numberFormat.format(spectrum.lines.length)} line
             {spectrum.lines.length === 1 ? "" : "s"}
             {spectrum.lines.length > MAX_DRAWN_LINES
               ? ` (${numberFormat.format(MAX_DRAWN_LINES)} of them drawn, spread over the whole time)`

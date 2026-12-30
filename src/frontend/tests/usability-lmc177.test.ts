@@ -1,12 +1,12 @@
 // Round LM-C177: cases that are only shorter because more of them are cancelled, which is told once, beside a filter as well; a value that is missing together with another column; and a column of how many tickets that is no case.
 import { describe, expect, it } from "vitest";
 import { attributeBreakdowns, durationStandOutTable, durationStandOuts, type DurationStandOut } from "../src/attribute-breakdown";
-import { summarizeClusters } from "../src/cluster-overview";
 import { causeSentence, combinedCauseSlices } from "../src/combined-causes";
 import { compareCases, comparisonSentences } from "../src/compare";
 import { guessCsvRoles } from "../src/csv-column-guess";
 import { endBehind, endedOtherwiseSlices, endedOtherwiseWords } from "../src/ended-otherwise";
 import { casesOfLogSlices } from "../src/flat-cases";
+import { groupTraits } from "../src/group-traits";
 import { UTC_CLOCK } from "../src/log-clock";
 import { plainText } from "../src/log-parts";
 import { outcomeStandOutSlices } from "../src/outcomes";
@@ -167,8 +167,8 @@ describe("round LM-C177: which column is the case", () => {
 
 describe("round LM-C177: what sets a group of cases apart", () => {
   it("reads as the filters do", () => {
-    const [first] = summarizeClusters({ family: "PROFILE_CLUSTERING", labels: [0, 0, 1, 1], clusters: [[0, 1], [2, 3]], inertia: 0, feature_names: ["trace:system@Salesforce", "event:channel@web"], centroids: [[1, 1], [0, 0]],
+    const [first] = groupTraits({ family: "PROFILE_CLUSTERING", labels: [0, 0, 1, 1], clusters: [[0, 1], [2, 3]], inertia: 0, feature_names: ["trace:system@Salesforce", "event:channel@web"], centroids: [[1, 1], [0, 0]],
       diagnostics: { computed: true, converged: true, trace_count: 4, feature_count: 2, cluster_count: 2, iterations: 1, message: "" } } as never);
-    expect(first.more.map(({ label }) => label)).toEqual(["channel “web”", "system “Salesforce”"]);
+    expect(first.traits.map(({ label }) => label)).toEqual(["channel “web”", "system “Salesforce”"]);
   });
 });

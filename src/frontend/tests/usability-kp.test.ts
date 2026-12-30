@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { clusterFeatureLabel, summarizeClusters, commonPath, suggestedClusterCount, isMissingNumberError } from "../src/cluster-overview";
+import { clusterFeatureLabel, commonPath, suggestedClusterCount, isMissingNumberError } from "../src/cluster-overview";
+import { groupTraits } from "../src/group-traits";
 import { clusterFileName } from "../src/components/ClusteringWorkspace";
 import { bestBalanced, comparisonOrder, qualityRow } from "../src/model-comparison";
 import { ModelComparison } from "../src/components/ModelComparison";
@@ -21,21 +22,17 @@ describe("groups of similar cases", () => {
     expect(clusterFeatureLabel("event:amount")).toBeNull();
     expect(clusterFeatureLabel("event:lifecycle:transition@complete", "lifecycle:transition")).toBe("complete");
   });
-  it("lists what is more common and rarer in each group against the other cases", () => {
+  it("lists what sets each group apart from the other cases", () => {
     const result = {
       family: "PROFILE_CLUSTERING" as const, labels: [0, 0, 0, 1], clusters: [[0, 1, 2], [3]], inertia: 0,
       feature_names: ["event:concept:name@A", "event:concept:name@B", "event:amount", "succession:concept:name@A#B"],
       centroids: [[1, 0, 50, 0], [1, 1, 2, 1]], diagnostics: { message: "ok" },
     } as never;
-    const [big, small] = summarizeClusters(result);
-    expect(big.size).toBe(3);
-    expect(big.share).toBe(0.75);
-    expect(big.more).toEqual([]);
-    expect(big.less.map(t => t.label)).toEqual(["A → B", "B"]);
-    expect(big.less[0]).toEqual({ label: "A → B", here: 0, elsewhere: 1 });
-    expect(small.more.map(t => t.label)).toEqual(["A → B", "B"]);
-    // A shared by every case sets no group apart; the numeric amount is not a share.
-    expect([...big.more, ...big.less, ...small.more, ...small.less].some(t => t.label === "A" || t.label.includes("amount"))).toBe(false);
+    const [big, small] = groupTraits(result);
+    // Round QL: that B follows A there is said by their having B at all; A shared by every case sets no group apart, and the numeric amount is not a share.
+    expect(big.traits.map(({ label, here, elsewhere }) => [label, here, elsewhere])).toEqual([["“B”", 0, 1]]);
+    expect(small.traits.map(({ label, here, elsewhere }) => [label, here, elsewhere])).toEqual([["“B”", 1, 0]]);
+    expect([big.name, small.name]).toEqual(["without “B”", "with “B”"]);
   });
   it("finds a group's most common path and suggests three groups", () => {
     const data = { activities: [{ name: "A" }, { name: "B" }] } as MineraExport;

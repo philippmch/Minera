@@ -248,7 +248,7 @@ describe("the readers of the cases", () => {
     expect(render(createElement(PerformanceSpectrumView, { data, initialPattern: [0, 1] }))).toContain("Loading the cases");
     await settle(data = lazy("7"), "ready");
     const loaded = render(createElement(PerformanceSpectrumView, { data, initialPattern: [0, 1] }));
-    expect(loaded).toContain("1 occurrence");
+    expect(loaded).toContain("1 line");
     expect(loaded).toContain("polyline");
     retainTraces(null);
     await settle(data = lazy("7"), "error");

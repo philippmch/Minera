@@ -20,13 +20,14 @@ export interface ModelGraphNodeLayout extends ModelGraphNode { x: number; y: num
 export interface ModelGraphEdgeLayout extends ModelGraphEdge { path: string; x: number; y: number; width: number; }
 
 /**
- * The weight that keeps a network readable: the strongest ties, about one and
- * a half per node (20 to 60), or 0 when the graph is small enough to show whole.
+ * The weight that keeps a network readable: the strongest ties, about one per
+ * node (20 to 40), or 0 when the graph is small enough to show whole.
  * A busy handover network (receipt.xes: 48 people, 286 ties) was a hairball.
  */
+export const MOST_TIES = 40;
 export function strongTieMinimum(graph: ModelGraph): number {
   const weights = graph.edges.map(edge => Math.abs(edge.value)).filter(value => Number.isFinite(value) && value > 0).sort((a, b) => b - a);
-  const keep = Math.max(20, Math.min(60, Math.round(graph.nodes.length * 1.5)));
+  const keep = Math.max(20, Math.min(MOST_TIES, graph.nodes.length));
   if (weights.length <= keep) return 0;
   // Round LM-C77: a figure that can be read ("0.567", not "0.567341624614"), at or below the weakest tie shown.
   const unit = 10 ** (Math.floor(Math.log10(weights[keep - 1])) - 2), floored = Number((Math.floor(weights[keep - 1] / unit + 1e-9) * unit).toPrecision(3));
@@ -37,6 +38,49 @@ export function strongTieMinimum(graph: ModelGraph): number {
 /** The room a person's box (190 by 76) takes on the network's oval, and the steps the oval is measured in. */
 const OVAL_ROOM = { w: 208, h: 92 };
 const OVAL_STEPS = 720;
+
+/** Up to so many people each is tried at every place. */
+const FEW_PEOPLE = 48, ROUNDS = 6;
+/**
+ * Round QL: the order in which people stand around the oval, so that those tied most stand near each other: each in turn goes
+ * where its ties are shortest. In the order of the log's names nearly every tie crossed the whole picture.
+ */
+function nearTheirTies<T extends { id: string }>(nodes: readonly T[], edges: readonly ModelGraphEdge[]): T[] {
+  const size = nodes.length, place = new Map(nodes.map(({ id }, at) => [id, at])), ties = Array.from({ length: size }, () => new Map<number, number>());
+  for (const { source, target, value } of edges) {
+    const a = place.get(source), b = place.get(target);
+    if (a === undefined || b === undefined || a === b) continue;
+    // By the root: one tie as strong as all others together would leave their order to chance.
+    ties[a].set(b, (ties[a].get(b) ?? 0) + Math.sqrt(Math.abs(value))); ties[b].set(a, (ties[b].get(a) ?? 0) + Math.sqrt(Math.abs(value)));
+  }
+  if (size < 4 || ties.every((own) => !own.size)) return [...nodes];
+  const order = nodes.map((_, at) => at), at = Int32Array.from(order), around = (a: number, b: number) => { const apart = Math.abs(at[a] - at[b]); return Math.min(apart, size - apart); };
+  const length = (node: number) => { let sum = 0; for (const [other, weight] of ties[node]) sum += weight * around(node, other); return sum; };
+  const put = (node: number, to: number) => { const from = order.indexOf(node); order.splice(from, 1); order.splice(to, 0, node); for (let place = Math.min(from, to); place <= Math.max(from, to); place++) at[order[place]] = place; };
+  const all = () => ties.reduce((sum, _, node) => sum + length(node), 0);
+  let least = all();
+  for (let round = 0; round < ROUNDS; round++) {
+    const before = least;
+    for (let node = 0; node < size; node++) {
+      if (size > FEW_PEOPLE) {
+        // Of many, two change places: only their own ties change with them.
+        for (let other = 0; other < node; other++) {
+          const own = length(node) + length(other), places = [at[node], at[other]], change = () => { [at[node], at[other]] = [at[other], at[node]]; };
+          change();
+          if (length(node) + length(other) >= own - 1e-9) { change(); continue; }
+          order[places[1]] = node; order[places[0]] = other;
+        }
+        continue;
+      }
+      let best = at[node];
+      for (let to = 0; to < size; to++) { put(node, to); const now = all(); if (now < least - 1e-9) { least = now; best = to; } }
+      put(node, best);
+    }
+    least = all();
+    if (least >= before - 1e-9) break;
+  }
+  return order.map((node) => nodes[node]);
+}
 
 export function modelGraphLayout(graph: ModelGraph, style: "flow" | "network", minimum = 0, focusId?: string, maxNodes = 120, maxEdges = 360) {
   const qualified = graph.edges.filter(edge => Number.isFinite(edge.value) && Math.abs(edge.value) >= minimum);
@@ -66,7 +110,7 @@ export function modelGraphLayout(graph: ModelGraph, style: "flow" | "network", m
     for (let step = 1; step <= OVAL_STEPS; ++step) { const a = turn(step - 1), b = turn(step); passed.push(passed[step - 1] + Math.max(Math.abs(b.x - a.x) / OVAL_ROOM.w, Math.abs(b.y - a.y) / OVAL_ROOM.h)); }
     const round = passed[OVAL_STEPS], size = nodes.length > 1 ? Math.max(1.6, nodes.length / round) : 0;
     let step = 0;
-    nodes.forEach((node, i) => {
+    nearTheirTies(nodes, edges).forEach((node, i) => {
       while (step < OVAL_STEPS && passed[step] < i * round / nodes.length) ++step;
       const at = turn(step);
       node.x = size * (OVAL_ROOM.w + at.x) + 160;

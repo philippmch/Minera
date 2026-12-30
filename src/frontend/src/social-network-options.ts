@@ -6,6 +6,10 @@ export const SOCIAL_NETWORK_VARIANTS: {id:OrganizationalSnaVariant;label:string}
   {id:"handover_pandas",label:"Handover of work · table"},{id:"working_together_pandas",label:"Working together · table"},
   {id:"subcontracting_pandas",label:"Subcontracting · table"},{id:"jointactivities_pandas",label:"Joint activities · table"},
 ];
+/** Round QL: what the lines between two people stand for, in words; the table variants keep the names of the literature. */
+export const NETWORK_LINES: Partial<Record<OrganizationalSnaVariant,string>> = {
+  handover:"Who passes work on to whom",working_together:"Who works on the same cases",subcontracting:"Who gets work back from whom",jointactivities:"Who does the same steps",
+};
 export interface SocialNetworkSettings {variant:OrganizationalSnaVariant;activity:string;resource:string;caseId:string;beta:string;gap:string;normalize:boolean;}
 export const DEFAULT_SOCIAL_NETWORK:SocialNetworkSettings = {variant:"handover",activity:"concept:name",resource:"org:resource",caseId:"case:concept:name",beta:"0",gap:"2",normalize:false};
 /** The resource key of the mined session: a CSV upload's resource column under its own header (pm4py's frame has no

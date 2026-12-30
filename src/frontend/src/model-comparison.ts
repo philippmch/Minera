@@ -32,6 +32,15 @@ export function bestBalanced(rows: readonly ModelQualityRow[]): string | null {
   return best?.id ?? null;
 }
 
+/** Round QL: what fitness and precision come to for one model, in a sentence: "Precision 16.7%" told most people nothing. */
+export function qualityWords({ fitness, precision }: Pick<ModelQualityRow, "fitness" | "precision">): string | null {
+  if (fitness === null) return null;
+  const holds = fitness >= 0.95 ? "Nearly everything the cases do fits it" : fitness >= 0.8 ? "Most of what the cases do fits it" : fitness >= 0.6 ? "Part of what the cases do does not fit it" : "Much of what the cases do does not fit it";
+  if (precision === null) return `${holds}.`;
+  const but = fitness >= 0.8;
+  return `${holds}, ${precision >= 0.8 ? "and it allows little else" : `${but ? "but" : "and"} it also allows ${precision >= 0.5 ? "some" : "much"} that no case did`}.`;
+}
+
 const NAMES: Record<string, string> = { alpha: "Alpha Miner", heuristic: "Heuristic Miner", inductive: "Inductive Miner", powl: "POWL", imported: "Imported model" };
 export function modelName(id: string): string { return NAMES[id] ?? id; }
 

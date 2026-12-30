@@ -7,7 +7,7 @@ import { oneLine } from "../display-label";
 const NETWORK_SCALE = 2.2;
 const shorten = (text: string, max: number) => text.length > max ? text.slice(0, max - 1) + "…" : text;
 
-export function ModelGraph({ graph, title, style = "flow", selected, onSelect, actions, minimumLabel = "Minimum absolute tie weight", minimumScale = 1 }: { graph: Graph; title: string; style?: "flow" | "network"; selected?: string; onSelect?: (id: string) => void; actions?: ReactNode; minimumLabel?: string; /** Round LM-C72: what the field shows for a weight of 1 (100: percent). */ minimumScale?: number }) {
+export function ModelGraph({ graph, title, style = "flow", selected, onSelect, actions, minimumLabel = "Minimum absolute tie weight", minimumScale = 1, heading: Heading = "h2" }: { /** Under a heading of its own. */ heading?: "h2" | "h3"; graph: Graph; title: string; style?: "flow" | "network"; selected?: string; onSelect?: (id: string) => void; actions?: ReactNode; minimumLabel?: string; /** Round LM-C72: what the field shows for a weight of 1 (100: percent). */ minimumScale?: number }) {
   // A network opens on its strongest ties; the minimum field shows the rest.
   const strong = useMemo(() => style === "network" ? strongTieMinimum(graph) : 0, [graph, style]);
   const [minimum, setMinimum] = useState(strong);
@@ -36,12 +36,12 @@ export function ModelGraph({ graph, title, style = "flow", selected, onSelect, a
   }, [layout.fit]);
   const zoom = (factor: number) => setView(current => { const w = Math.min(layout.fit.w*4, Math.max(100, current.w*factor)); const h = current.h*w/current.w; return { x: current.x+(current.w-w)/2, y: current.y+(current.h-h)/2, w, h }; });
   return <section className="panel model-graph-panel">
-    <div className="panel-head"><h2>{title}</h2><div className="model-graph-toolbar">
+    <div className="panel-head"><Heading>{title}</Heading><div className="model-graph-toolbar">
       <button className="btn-ghost" aria-label={`Zoom in ${title}`} onClick={() => zoom(0.8)}>+</button>
       <button className="btn-ghost" aria-label={`Zoom out ${title}`} onClick={() => zoom(1.25)}>−</button>
       <button className="btn-ghost" onClick={() => setView(layout.fit)}>Fit graph</button>{actions}
     </div></div>
-    <div className="model-graph-controls"><span className="panel-meta">{layout.nodes.length < layout.totalNodes ? `${layout.nodes.length} of ${layout.totalNodes}` : layout.totalNodes} nodes · {layout.edges.length < layout.totalEdges ? `${layout.edges.length} of ${layout.totalEdges}` : layout.totalEdges} arrows</span>
+    <div className="model-graph-controls"><span className="panel-meta">{layout.nodes.length < layout.totalNodes ? `${layout.nodes.length} of ${layout.totalNodes}` : layout.totalNodes} {style === "network" ? "people or teams" : "nodes"} · {layout.edges.length < layout.totalEdges ? `${layout.edges.length} of ${layout.totalEdges}` : layout.totalEdges} {style === "network" ? "ties" : "arrows"}</span>
       <label>{minimumLabel} <input type="number" min="0" step="any" value={Number((minimum * minimumScale).toPrecision(12))} onChange={event => { const value = Number(event.target.value) / minimumScale; setMinimum(Number.isFinite(value) && value >= 0 ? value : 0); }} /></label>
     </div>
     {strong > 0 && minimum === strong && <p className="model-graph-note">Showing the {layout.edges.length} strongest of {layout.totalEdges} ties. <button className="btn-ghost" onClick={() => setMinimum(0)}>Show every tie</button></p>}

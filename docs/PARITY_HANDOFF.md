@@ -17502,6 +17502,44 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QL, the hundred-sixty-second usability round: groups of similar cases have names, "In short" tells whose cases leave the usual way or take unusually long, the network of people can be read, a model's scores are a sentence
+(big logs/speed/memory line, on LM-C305 and QK). Frontend only.
+
+QK's first, second and fourth ideas. Clustering, Resources, Timing and Conformance were gone through as somebody who does not know process mining, on receipt, helpdesk, BPIC 2012, sepsis, claims, and two generated logs of 40,000 orders.
+
+| | before | now |
+|---|---|---|
+| a group on Clustering | "Group 2" with up to eight shares, "Wait" four times among them, and four large buttons | "With “Wait”", "1,088 cases, 24% of all. They typically take 40 days, about as long as the others.", what sets it apart, each thing once, as bars beside the others |
+| cases off the usual way or the usual time, on the first page | nothing | "12% of the cases do not go the usual way: 25% of those started since Q4 2012, 8.8% before.", with Conformance or Behavior and "Keep only those 527" |
+| the network of people | a ring in the order of the names, cut at its sides, above a table in which 13 of the first 14 rows were people tied to themselves | "Who works with whom", those tied most beside each other, the 40 strongest ties; work passed to oneself on request; the table folded |
+| "Precision 16.7%" | a figure | "Nearly everything the cases do fits it, but it also allows much that no case did." |
+| headings of Timing's last part | "Performance Spectrum", "occurrences" | "How long each case takes from step to step", "Each case as a line", "Draw the cases" |
+
+What changed:
+- **Names for groups** (new group-traits.ts, in place of `summarizeClusters`). A pair of steps that a step already implies, the other value of the same column and steps that always come together are said once; traits below 35% of the strongest are noise. Two groups with the same first trait get a second one ("Mostly with “A_FINALIZED” and “O_CANCELLED”"). `groupTimeSlices` tells how long the cases typically take. Where no step tells the groups apart, "Group them by their steps alone" is offered.
+- **"In short"** (new usual-lines.ts, components/useOddCases.ts). The main paths' model comes from the server in 5 to 55 ms, the cases are read against it in the page (`runThrough`), without the alignments. Its counts are those of Conformance on receipt (177), helpdesk (527), claims (195) and the loans of 2017 (6,656). A line is told only for 20 cases or more, 2% to 50% of all, and only where a value or a change stands out; what the lines above it say already is left out. Not of filtered cases, and not above 2 million events.
+- The order of people on the ring (`nearTheirTies`): each is tried at every place up to 48 people, above that two change places (120 people with 360 ties: under 0.1 s).
+
+Checked: in Chrome all four views and the Event log on the logs above, Clustering and the network at phone width, both links of the new lines and the way back. On LM-C304 the whole frontend test run passes but for a changed word and a test that ran into its 5 s under load (16,340 of 16,342, with this round's own 14); both pass since; on LM-C305 the 327 test files near the change pass. No C++ changed.
+
+Known: BPIC 2012 and the generated logs have no new line: many cases leave the main paths there, or few, but nobody in particular. On a phone the network is wider than the screen until "Fit graph".
+
+Lessons:
+- A share by itself is nothing to act on: tell it with whose it is or since when, or not at all.
+- What the views call a thing and what "In short" calls it must have the same count, or neither is believed.
+
+Ideas for QM, biggest first:
+- The report: Clustering's groups are nowhere in it; a section with each group's name, size and duration would be short.
+- "In short" is up to ten lines on a log like receipt: which of them would somebody miss? Shorter ones first, or the weakest left to the report.
+- The usual way of filtered cases ("Keep only 2012"): the lines are left out there; beside the whole log's main paths they would say something.
+- The diagram for POWL and in Export (it draws the map only). Logs where each case has its own path get no simpler model; the paths of the most frequent steps only would be one.
+- Compare, Tables and Rules were not gone through this time; "Fields and settings" of the network and "Clustering settings" still use words from the literature.
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample. A slow machine and a slow room do not share a line there.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round QK, the hundred-sixty-first usability round: Behavior opens on the cases that take far longer than usual, tangled models open on their main paths, and the report can say which cases go another way
 (big logs/speed/memory line, on LM-C304 and QJ). Frontend only.
 

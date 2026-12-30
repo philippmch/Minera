@@ -8,11 +8,13 @@ import { tooManySteps } from "../finding-help";
 import { known, SLICED_EVENTS } from "../slices";
 import { readStored, writeStored } from "../storage";
 import { VIEWS } from "../tools";
+import { oddLines } from "../usual-lines";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
 import type { FoundCases } from "../finding-cases";
 import type { MineraExport, Trace } from "../types";
 import { openAtPart } from "./PageSections";
 import { TooManySteps } from "./TooManySteps";
+import { useOddCases } from "./useOddCases";
 import { useReportFindings } from "./useReportFindings";
 import { useSliced } from "./useSliced";
 import { withUnits } from "../unit-words";
@@ -54,8 +56,10 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
   // Round PC: and each further line once it is found, below those before it: they came all at once, ten seconds and more after the first two.
   const lines = useRef<{ first: readonly SummaryItem[]; items: SummaryItem[] }>({ first, items: first });
   const before = useMemo(() => { if (lines.current.first !== first) lines.current = { first, items: first }; return each && beside !== undefined ? lines.current.items = inShortSoFar({ ...each, ...beside }, lines.current.items) : lines.current.items; }, [first, each, beside]);
+  // Round QL: whose cases leave the usual way or take unusually long. Of a filter's cases it is told how they differ from the rest.
+  const odd = useOddCases({ data, traces, wanted: said !== null && said !== false && !filtered, logEnd: logSpan?.[1] ?? null }), oddly = useMemo(() => said ? oddLines(odd, said.shown) : [], [odd, said]);
   const keep = onFilter && ((cases: FoundCases) => onFilter(cases.request(traces)));
-  if (said && !said.shown.length) return null;
+  if (said && !said.shown.length && !oddly.length) return null;
   return (
     <details className="panel in-short reveal" open={open} aria-label="In short" onToggle={(event) => {
       const now = event.currentTarget.open;
@@ -63,7 +67,7 @@ export function InShort({ data, traces, logSpan, allCases, filters = NONE, filte
     }}>
       <summary><h2>In short</h2></summary>
       {said ? <>
-        <Sentences items={said.shown} hold={setTargets} keep={keep} busy={busy} />
+        <Sentences items={[...said.shown, ...oddly]} hold={setTargets} keep={keep} busy={busy} />
         <p className="in-short-more"><a href="#/view/report">{said.more ? `${said.more} more in the report` : "The whole report"}</a></p>
       </> : few ? <>
         {few.length > 0 && <Sentences items={few} hold={setTargets} keep={keep} busy={busy} />}
