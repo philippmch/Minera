@@ -30,6 +30,7 @@ import { useComparison, type SinceState } from "./useComparison";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
 import { TargetControl } from "./TargetControl";
 import { WorkingHoursControl } from "./WorkingHoursControl";
+import { HeadName } from "./HeadName";
 import { PORTION, useRowsShown, WHOLE_LIST } from "./useRowsShown";
 import { withUnits } from "../unit-words";
 import { kindsToKeep } from "../value-by-log";
@@ -231,7 +232,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
     ...(compared.amount ? amountLines(compared.amount) : []),
   ];
   const widest = Math.max(0, ...compared.times.map((item) => Math.abs(item.perCase[0] - item.perCase[1]))) || 1;
-  const heads = <><th className="num compare-a">{names[0].short}</th><th className="num">{names[1].short}</th></>;
+  const heads = <><th className="num compare-a"><HeadName name={names[0].short} /></th><th className="num"><HeadName name={names[1].short} /></th></>;
   return (
     <>
       <section className="panel compare-short reveal" aria-label="In short">
@@ -262,7 +263,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
         row={(item) => <tr key={`${item.from}:${item.to}`}><td className="compare-label">{upper(timeWords(item, steps))}</td>{item.median.map((typical, side) => <td key={side} className={side ? "num" : "num compare-a"} title={`${count(item.times[side])} times`}>{spent(typical)}</td>)}</tr>} />}
       {timed && !eachTime(compared, given) && compared.times.length > 0 && <More title="Where the difference comes from" meta="time of an average case" rows={compared.times}
         intro={`What an average case spends ${compared.started ? "waiting between steps and working on them" : "between each two steps"}${working ? ", in working hours" : ""}, the largest difference first${compared.overlapping ? ". Steps that go on side by side are counted from the step each waits for, so these times overlap" : "; the differences add up to that of the average durations"}.`}
-        head={<tr><th>Time</th>{heads}<th className="num">Difference</th><th aria-label="Difference as a bar" /><th className="num" title={`Each time, typically: ${names[0].short}`}>Typical, {names[0].short}</th><th className="num" title={`Each time, typically: ${names[1].short}`}>Typical, {names[1].short}</th></tr>}
+        head={<tr><th>Time</th>{heads}<th className="num">Difference</th><th aria-label="Difference as a bar" /><th className="num" title={`Each time, typically: ${names[0].short}`}>Typical, <HeadName name={names[0].short} /></th><th className="num" title={`Each time, typically: ${names[1].short}`}>Typical, <HeadName name={names[1].short} /></th></tr>}
         row={(item) => {
           const gap = item.perCase[0] - item.perCase[1];
           return <tr key={`${item.from}:${item.to}`} className={item.notable ? undefined : "compare-chance"} title={item.notable ? undefined : "No more than chance would have it"}>
@@ -276,7 +277,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
         const open = mostlyOpen(compared), back = compared.phases.some(({ again }) => again[0] + again[1]), far = Math.max(1, ...compared.phases.map(({ perCase }) => Math.abs(perCase[0] - perCase[1])));
         return <More title="How long they are in each phase" meta={open ? "each time, where it is over" : "time of an average case"} rows={compared.phases}
           intro={`From the first step of a phase until the first of another one${working ? ", in working hours" : ""}.${open ? " Most of these cases still run: what they have spent so far does not compare." : " A case that never comes to a phase spends no time there."}`}
-          head={<tr><th>Phase</th>{!open && <>{heads}<th className="num">Difference</th><th aria-label="Difference as a bar" /></>}<th className="num">Typical, {names[0].short}</th><th className="num">Typical, {names[1].short}</th>{back && <><th className="num">Come back, {names[0].short}</th><th className="num">Come back, {names[1].short}</th></>}</tr>}
+          head={<tr><th>Phase</th>{!open && <>{heads}<th className="num">Difference</th><th aria-label="Difference as a bar" /></>}<th className="num">Typical, <HeadName name={names[0].short} /></th><th className="num">Typical, <HeadName name={names[1].short} /></th>{back && <><th className="num">Come back, <HeadName name={names[0].short} /></th><th className="num">Come back, <HeadName name={names[1].short} /></th></>}</tr>}
           row={({ name, perCase, median, cases, again, notable, notableAgain }) => { const gap = perCase[0] - perCase[1]; return <tr key={name} className={open || notable || notableAgain ? undefined : "compare-chance"} title={open || notable || notableAgain ? undefined : "No more than chance would have it"}>
             <td className="compare-label">{name}</td>{!open && <><td className="num compare-a">{spent(perCase[0])}</td><td className="num">{spent(perCase[1])}</td><td className="num">{hardlyAny(gap, typical) ? "0" : `${gap > 0 ? "+" : "−"}${duration(Math.abs(gap))}`}</td>
               <td className="compare-gap"><i className={gap > 0 ? "more" : "less"} style={{ width: `${50 * Math.abs(gap) / far}%` }} /></td></>}
@@ -326,7 +327,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
           <td className="compare-shares">{cases.map((own, side) => <i key={side} style={{ width: `${100 * own / ends.over[side]}%` }} />)}</td></tr>} />}
       <More title="What each does" meta="share of the cases with the step" rows={compared.steps.filter((item) => item.step !== given)}
         intro="The steps the two take most differently first."
-        head={<tr><th>Step</th>{heads}<th aria-label="Shares as bars" /><th className="num">More than once, {names[0].short}</th><th className="num">More than once, {names[1].short}</th></tr>}
+        head={<tr><th>Step</th>{heads}<th aria-label="Shares as bars" /><th className="num">More than once, <HeadName name={names[0].short} /></th><th className="num">More than once, <HeadName name={names[1].short} /></th></tr>}
         row={(item) => <tr key={item.step} className={item.notable || item.notableAgain ? undefined : "compare-chance"} title={item.notable || item.notableAgain ? undefined : "No more apart than chance would have them"}>
           <td className="compare-label">{steps[item.step]}</td><td className="num compare-a">{shareCell(item.cases[0], a.cases)}</td><td className="num">{shareCell(item.cases[1], b.cases)}</td>
           <td className="compare-shares"><i style={{ width: `${100 * item.cases[0] / a.cases}%` }} /><i style={{ width: `${100 * item.cases[1] / b.cases}%` }} /></td>

@@ -44,7 +44,7 @@ import { caseSpanSlices } from "../case-groups";
 import { caseTargets, targetCasesWords, targetColumns, useCaseTargets, withSpanTarget, type CaseTarget, type TimeLimit } from "../case-target";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "../over-time";
 import { shownLogName } from "../opened-log-file";
-import { lateBands, lateWhySlices, type LateBand, type LateWhy } from "../target-late";
+import { lateBands, lateCasesAt, lateWhySlices, type LateBand, type LateWhy } from "../target-late";
 import { TargetControl } from "./TargetControl";
 import { TargetResults } from "./TargetResults";
 import { WorkingHoursControl } from "./WorkingHoursControl";
@@ -326,6 +326,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       {endings && manyRounds === false && <CaseEndNotes fileBase={fileBase} endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} busy={busy} onFilter={onFilterCases} onDropSteps={onDropSteps}
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}
       {results && <TargetResults results={results} columns={cases?.table.columns} duration={shown} busy={busy} onKeepLate={onFilterCases ? keepLate : undefined}
+        onKeepThose={onFilterCases && ((result, those) => onFilterCases(lateCasesAt(those, cases!.table, result).map((index) => cases!.table.ids[index]), true, `${targetCasesWords(result.target, false)}, ${those.words}`))}
         late={late} onCompareLate={onCompareLate && ((target) => onCompareLate(target.id))} onKeepBand={onFilterCases && ((target, band) => onFilterCases(band.cases.map((index) => cases!.table.ids[index]), true, `cases ${target.due!.step ? `with “${target.due!.step}” ` : ""}${band.label}${band.label === "on the day" ? " of" : " for"} their ${target.due!.label}`))} />}
       {results && targets.length > 0 && <p className="filters-hint">Is there a later export? <NewerLink>Hold its cases to {targets.length === 1 ? "this target" : "these targets"}</NewerLink>.</p>}
       {cases && phaseStays && <PhaseTimes phases={phases} stays={phaseStays} cases={cases} duration={shown} working={Boolean(schedule)} busy={busy} fileBase={fileBase} onFilterCases={onFilterCases} onCondition={onCondition} onTable={onTable && ((phase) => onTable(PHASE_FIGURE + phase))} button={phasesButton} />}

@@ -14,8 +14,8 @@ import { compareSlices, gapWords, sharesApart, timeWords, type ComparisonText } 
 import type { FlatCases } from "./flat-cases";
 import { leastGap } from "./least-gap";
 import { shareOrAll, shareText } from "./share-words";
-import { inChunks, type Slices } from "./slices";
-import { gapOf, whoDidLines, type HandShare } from "./who-did";
+import { inChunks, wholly, type Slices } from "./slices";
+import { gapOf, whoDidParts, type HandShare } from "./who-did";
 import { bandLabel, bandWords } from "./number-bands";
 import { jumpOfSlices } from "./step-limits";
 
@@ -122,6 +122,8 @@ function valueMostOften({ target, met }: Pick<TargetResult, "met"> & { target?: 
   // Round LM-C287: for a few points as sure as what comes of cases (chance.ts): in 5 of 120 made-up logs somebody was named by luck, "With Kind “Theatre” 15% are late, with the others 21%".
   return found.filter(({ often }) => sharesApart(often.late, often.of, often.lateOthers, often.others, errorsAmong(looked))).sort((a, b) => b.weight - a.weight || Number(MADE.test(a.often.label)) - Number(MADE.test(b.often.label)))[0] ?? null;
 }
+/** Round QZ: which cases have the value or range told, for whoever keeps them. */
+const holding = new WeakMap<NonNullable<LateWhy["often"]>, (index: number) => boolean>();
 /** A value or a range whose cases are late more or less often, and how much that says. */
 interface Often { often: NonNullable<LateWhy["often"]>; weight: number; /** The column, and whether a case has it. */ id: string; holds: (index: number) => boolean; }
 
@@ -132,6 +134,7 @@ interface Often { often: NonNullable<LateWhy["often"]>; weight: number; /** The 
  */
 export function* mostOftenSlices(result: Parameters<typeof valueMostOften>[0], table: FlatCases, either = false): Slices<LateWhy["often"]> {
   const best = yield* sliceMostOften(result, table, either);
+  if (best) holding.set(best.often, best.holds);
   if (!best || best.often.late / best.often.of <= best.often.lateOthers / best.often.others) return best?.often ?? null;
   // Round LM-C288: burials in a coffin are to be held within ten days and urns within six weeks: "with “Erdbestattung” 16% are late, with the others 0%" left out that 38% are at one cemetery and 9% at the three others.
   yield;
@@ -139,7 +142,10 @@ export function* mostOftenSlices(result: Parameters<typeof valueMostOften>[0], t
   const among = yield* sliceMostOften({ ...result, met: result.met.map((state, index) => holds(index) ? state : OPEN) }, { ...table, columns, amounts }, false);
   if (!among) return often;
   const { late, of, lateOthers, others } = among.often, share = late / of, beside = lateOthers / others;
-  return late >= FEWEST && share - beside >= WITHIN_GAP && share >= WITHIN_TIMES * beside ? { ...often, within: among.often } : often;
+  if (late < FEWEST || share - beside < WITHIN_GAP || share < WITHIN_TIMES * beside) return often;
+  const both = { ...often, within: among.often };
+  holding.set(both, holds);
+  return both;
 }
 /** Round LM-C288: how far apart, and how many times as often, some of the cases late most often must be late for it to be said of them. */
 const WITHIN_GAP = 0.1, WITHIN_TIMES = 2;
@@ -261,20 +267,36 @@ function givenTime(table: FlatCases, id: string, sides: Uint8Array, measure: Spa
 const count = (value: number) => value.toLocaleString("en-US");
 
 /** `lateWhySlices` in sentences: who is late, where the time went, what they do that the others do not. */
-export function lateSentences(why: LateWhy, target: CaseTarget, duration: (seconds: number) => string): ComparisonText[][] {
-  const { names, often, times, given, waiting } = why, out: ComparisonText[][] = [], name = (step: number) => `“${names[step]}”`;
-  if (often) out.push(["Late most often: cases with ", { b: oftenWords(often) }, `, ${shareText(often.late, often.of)} of them; ${shareText(often.lateOthers, often.others)} of the others.`, ...withinText(often)]);
+export const lateSentences = (why: LateWhy, target: CaseTarget, duration: (seconds: number) => string): ComparisonText[][] => lateLines(why, target, duration).map(({ text }) => text);
+const NEARLY_ALL = 0.97;
+/** Round QZ: which of the late cases a sentence is about, and how many: "Marek does “Payout approved” in 98% of the late ones" named 41 cases nobody could get at. */
+export interface LateCases { count: number; /** What they have beside being late: "with country “PL”". */ words: string; holds: (index: number, at: Pick<FlatCases, "offsets" | "steps" | "people">) => boolean; /** Late as they are not there yet; else those that got there late, or either where null. */ waiting: boolean | null }
+export interface LateLine { text: ComparisonText[]; cases?: LateCases }
+export function lateLines(why: LateWhy, target: CaseTarget, duration: (seconds: number) => string): LateLine[] {
+  const { names, often, times, given, waiting } = why, out: LateLine[] = [], name = (step: number) => `“${names[step]}”`;
+  const having = often && holding.get(often);
+  if (often) out.push({ ...(having ? { cases: { count: often.late, words: `with ${oftenWords(often)}`, holds: having, waiting: null } } : {}), text: ["Late most often: cases with ", { b: oftenWords(often) }, `, ${shareText(often.late, often.of)} of them; ${shareText(often.lateOthers, often.others)} of the others.`, ...withinText(often)] });
   if (times.length) {
     const line: ComparisonText[] = ["The late ones take ", { b: `${duration(why.longer)} longer` }, target.span || target.due?.step ? " to get there, on average: " : " on average: "];
     times.forEach((time, index) => line.push(index === 0 ? "" : index === times.length - 1 ? " and " : ", ", `${gapWords([time.gap, 0], duration)} `, { b: timeWords(time, names) }));
-    out.push([...line.filter((run) => run !== ""), "."]);
+    out.push({ text: [...line.filter((run) => run !== ""), "."] });
   }
-  if (given) out.push(["They were ", { b: "given less time" }, `: typically ${duration(given.late)} from their start to the ${target.due!.label}, those in time ${duration(given.met)}.`]);
-  for (const step of why.steps) out.push([{ b: shareOrAll(step.late, why.late, true) }, ` of the late ones ${step.again ? "do" : "go through"} `, { b: name(step.step) }, `${step.again ? " more than once" : ""}, ${shareOrAll(step.met, why.met)} of those in time.`]);
+  if (given) out.push({ text: ["They were ", { b: "given less time" }, `: typically ${duration(given.late)} from their start to the ${target.due!.label}, those in time ${duration(given.met)}.`] });
+  const does = (step: number, times: number): LateCases["holds"] => (index, { offsets, steps }) => { let done = 0; for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step && ++done >= times) return true; return false; };
+  for (const step of why.steps) out.push({ cases: { count: step.late, words: `that ${step.again ? "do" : "go through"} ${name(step.step)}${step.again ? " more than once" : ""}`, holds: does(step.step, step.again ? 2 : 1), waiting: false }, text: [{ b: shareOrAll(step.late, why.late, true) }, ` of the late ones ${step.again ? "do" : "go through"} `, { b: name(step.step) }, `${step.again ? " more than once" : ""}, ${shareOrAll(step.met, why.met)} of those in time.`] });
   // Whose the late step is, of what they wait longest for first.
   const goal = target.span ? names.indexOf(target.span[1]) : target.due?.step ? names.indexOf(target.due.step) : -1;
-  out.push(...whoDidLines(why.hands, [why.late, why.met], names, "those in time", shareOrAll, often ? [[often.late, often.of - often.late]] : [], [...times.map(({ to }) => to), ...goal < 0 ? [] : [goal]], "the late ones", false).slice(0, HANDS));
-  if (waiting) out.push([{ b: count(waiting.cases) }, ` of the late ones ${waiting.cases === 1 ? "is" : "are"} not there yet${waiting.at ? `, ${waiting.at === waiting.cases ? "" : "most often "}waiting after ${name(waiting.step)}${waiting.at === waiting.cases ? "" : ` (${count(waiting.at)})`}` : ""}.`]);
+  out.push(...whoDidParts(why.hands, [why.late, why.met], names, "those in time", shareOrAll, often ? [[often.late, often.of - often.late]] : [], [...times.map(({ to }) => to), ...goal < 0 ? [] : [goal]], "the late ones", false).slice(0, HANDS).map(({ text, hand: { who, step, cases: [count] } }): LateLine => ({ text, cases: { count, words: `with ${name(step)} by ${who}`, waiting: false,
+    holds: (index, { offsets, steps, people }) => { for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step && people && people.of[at] >= 0 && (people.spelled ?? people.names)[people.of[at]] === who) return true; return false; } } })));
+  if (waiting) out.push({ cases: { count: waiting.cases, words: "not there yet", holds: () => true, waiting: true }, text: [{ b: count(waiting.cases) }, ` of the late ones ${waiting.cases === 1 ? "is" : "are"} not there yet${waiting.at ? `, ${waiting.at === waiting.cases ? "" : "most often "}waiting after ${name(waiting.step)}${waiting.at === waiting.cases ? "" : ` (${count(waiting.at)})`}` : ""}.`] });
+  // What is so of nearly all the late cases keeps hardly any others than the button for all of them does.
+  const all = why.late + (waiting?.cases ?? 0);
+  return out.map(({ text, cases }) => cases && cases.count > 0 && cases.count <= NEARLY_ALL * all ? { text, cases } : { text });
+}
+/** Round QZ: the places of the cases a sentence is about: read as it was found, up to the step the target is about. */
+export function lateCasesAt({ holds, waiting }: LateCases, table: FlatCases, result: TargetResult): number[] {
+  const { met, waits } = result, until = wholly(untilTarget(table, result)), out: number[] = [];
+  for (let index = 0; index < met.length; index++) if (met[index] === MISSED && (waiting === null || Boolean(waits[index]) === waiting) && holds(index, until)) out.push(index);
   return out;
 }
 

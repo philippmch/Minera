@@ -31,11 +31,13 @@ function language(tag: string): Language | null {
     const months = new Map<string, number>(), full = new Map<string, number>(), words = new Set<string>(), halves = new Map<string, number>();
     const whole = [format({ dateStyle: "full", timeStyle: "medium" }), format({ dateStyle: "long", timeStyle: "short" }), format({ dateStyle: "medium", timeStyle: "medium" }), format({ dateStyle: "short", timeStyle: "short" }), format({ year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" })];
     const names = [format({ month: "long" }), format({ month: "short" }), format({ day: "numeric", month: "long" }), format({ weekday: "short", day: "numeric", month: "short", year: "numeric" })];
+    // Round QZ: made once and not for each of the twelve months and nine ways: that alone was half of what a language takes.
+    const numbered = new Intl.DateTimeFormat("en-u-nu-latn", { month: "numeric", timeZone: "UTC", ...(tag === "fa" ? { calendar: "persian" } : {}) }), halved = format({ hour: "numeric", minute: "2-digit", hour12: true });
     for (let at = 0; at < 12; at++) {
-      const date = new Date(Date.UTC(2025, at, 15, 9));
+      const date = new Date(Date.UTC(2025, at, 15, 9)), month = Number(numbered.format(date));
       for (const each of [...whole, ...names]) {
         const parts = each.formatToParts(date), value = parts.find(({ type }) => type === "month")?.value ?? "", half = halfOf(parts.find(({ type }) => type === "dayPeriod")?.value ?? "");
-        const name = /\d/.test(plain(value)) ? "" : longest(wordsOf(value)), month = Number(new Intl.DateTimeFormat("en-u-nu-latn", { month: "numeric", timeZone: "UTC", ...(tag === "fa" ? { calendar: "persian" } : {}) }).format(date));
+        const name = /\d/.test(plain(value)) ? "" : longest(wordsOf(value));
         // Hebrew writes "in January" as one word, Japanese the day and its weekday: the words count as they stand.
         for (const word of wordsOf(each.format(date))) if (name.length > 1 && word.includes(name)) months.set(word, month); else if (word !== half) words.add(word);
         if (name.length < 2) continue;
@@ -45,7 +47,7 @@ function language(tag: string): Language | null {
     }
     for (const word of wordsOf(new Date(Date.UTC(2025, 0, 15, 9)).toLocaleString(tag, { timeZone: "UTC", hour12: false }))) if (!months.has(word)) words.add(word);
     for (let at = 0; at < 7; at++) for (const each of [whole[0], names[3]]) for (const word of wordsOf(each.format(new Date(Date.UTC(2025, 0, 6 + at, 9))))) if (!months.has(word)) words.add(word);
-    for (let hour = 0; hour < 24; hour++) for (const each of [format({ hour: "numeric", minute: "2-digit", hour12: true }), whole[1]]) {
+    for (let hour = 0; hour < 24; hour++) for (const each of [halved, whole[1]]) {
       const parts = each.formatToParts(new Date(Date.UTC(2025, 0, 6, hour))), half = halfOf(parts.find(({ type }) => type === "dayPeriod")?.value ?? ""), shown = Number(plain(parts.find(({ type }) => type === "hour")?.value ?? ""));
       if (half && Number.isFinite(shown)) halves.set(`${half} ${shown % 12}`, hour);
     }
@@ -113,6 +115,18 @@ function read(value: string, of: Language): string | null {
   return year >= 1900 && year < 2100 && at.getUTCMonth() === month - 1 && at.getUTCDate() === day ? `${year}-${two(month)}-${two(day)}${clock}` : null;
 }
 
+/**
+ * Round QZ: whether any language could read the value as a date, by its numbers alone: a day and a year, or all three, beside
+ * the clock. "CLM-2025-00123" cannot be one, but had the months of all sixty languages looked up, 0.7 s before a log opened.
+ */
+function numbersOfDate(value: string): boolean {
+  const text = plain(value), time = COLON.exec(text) ?? HOURS.exec(text), without = (found: RegExpExecArray | null) => found ? `${text.slice(0, found.index)} ${text.slice(found.index + found[0].length)}` : text;
+  return (time ? [without(time)] : [text, without(DOTTED.exec(text))]).some((left) => {
+    const numbers = left.match(/\d+/g) ?? [];
+    return (numbers.length === 2 || numbers.length === 3) && !numbers.some((each) => each.length === 3 || each.length > 4) && numbers.filter((each) => each.length === 4).length < 2;
+  });
+}
+
 export interface LocalDates { /** "Russian". */ language: string; read: (value: string) => string | null }
 const YEAR_OR_CLOCK = /(?:^|\D)(?:19\d\d|20\d\d|1[34]\d\d|25\d\d)(?!\d)|\d{1,2} ?[:h.] ?\d{2}/;
 
@@ -121,7 +135,7 @@ export function localDates(values: readonly string[]): LocalDates | null {
   const kinds = [...new Set(values.map((value) => value.trim()).filter(Boolean))].slice(0, 200);
   if (kinds.length < 2) return null;
   const like = kinds.filter((value) => { const text = plainDigits(value); return value.length <= 70 && /\p{L}/u.test(text) && YEAR_OR_CLOCK.test(text) && (text.match(/\d+/g) ?? []).length >= 2; }).length;
-  if (like < kinds.length * 0.95) return null;
+  if (like < kinds.length * 0.95 || kinds.filter(numbersOfDate).length < kinds.length * 0.95) return null;
   let best: { of: Language; count: number } | null = null;
   for (const tag of LANGUAGES) {
     const of = language(tag);

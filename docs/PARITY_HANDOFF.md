@@ -17502,6 +17502,45 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QZ, the hundred-seventy-sixth usability round: logs whose case numbers look like years open in half the time, the late cases a sentence on Timing is about can be kept, and Compare's tables head their columns with the files' names as written
+(big logs/speed/memory line, on QY). Frontend only.
+
+Philipp's direction again: a good experience on usual logs. Opening logs of 5,000 to 23,000 events, the page stood still for up to a second before the column picker or the first view, longer than the server took to mine them.
+
+| | before | now |
+|---|---|---|
+| Claims, 22,975 events: from the file picked to the first view | 2.19 s | 1.16 s |
+| Permits | 2.07 s | 0.99 s |
+| Desk tickets | 1.64 s | 1.1 s |
+| Payouts | 1.14 s | 1.0 s |
+| Until the column picker stands: claims, permits | 1.37, 1.16 s | 0.45, 0.38 s |
+| Longest stop of the page while it opens (claims) | 0.85 to 0.97 s | none of that kind |
+| All of "In short", claims | 4.5 s | 3.6 s |
+
+What changed:
+- local-dates.ts: a column like "CLM-2025-040000" or "BP-2024-0000" was tried as a date in all sixty languages, whose month names were made for that. `numbersOfDate` asks first whether the numbers alone could be a date: two or three beside the clock, none of three digits or more than four, one of four at most. A language that is needed takes half the time (two formatters were made anew for every month and hour).
+- sheet-layout.ts: `headsTable` asks the cheap question (any digit?) before the dear one, 170 ms an opening.
+- target-late.ts: `lateLines` gives with each sentence on why cases are late which cases it is about (`LateCases`), `lateCasesAt` finds them, read up to the target's step as the sentence was. On Timing "Marek does “Payout approved” in 98% of the late ones" has "Keep only those 41" at its end. Not where it is so of more than 97% of the late ones, as "Keep only those 347" above does that. `lateSentences` (report, newer events) says what it did.
+- who-did.ts: `whoDidParts`, the sentences with whom they are about.
+- HeadName.tsx: a file's name heads a column of Compare as it is written, without ".csv", and breaks after "_", "-" or "." ("PQ_NEW.CS V" stood there on a phone).
+
+Checked: buttons pressed on payouts, claims and permits (17 presses, 3 to 1,835 cases): the log then had exactly the number promised each time. On claims the script's time limit came before the last button of each run. In Chrome, desktop and phone width, all views of a 120,000-event log, a hiring workbook and 873,248 events: no page error, longest stop 213 ms. The dates of `import-local-dates`, `usability-lmc112`, `lmc113`, `lmc133`, `ou` and `ov` read as before. The whole frontend test run passes (16,718, this round's own sixteen among them). No C++ changed.
+
+Measured and left: helper threads for small logs too (from 2,000 or 10,000 events instead of 150,000) bring 10% at most. "Newer events against this log" on 873,248 and 84,256 events takes 1.2 s once the log has settled and 3.3 s right after opening, not the 11 s round QY noted. Process models there 2.1 s right after opening, then at once.
+
+Lessons:
+- Time the everyday log too: the big ones had been made fast round by round, and nobody had looked at what a log of 5,000 events waits for. prof3.js in the harness lists the page's own functions while a log opens.
+- A guess that tries everything (sixty languages) needs a cheap "cannot be" before it.
+- A button beside a sentence should do what the sentence says and something the button above it does not.
+
+Ideas for RA, biggest first:
+- "Keep only those" beside the sentences of Compare's "In short" as well (`comparisonSentences` in compare.ts gives text only; `lateLines` shows the way).
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- A stronger test for kinds of cases with few cases or long tails.
+- All of "In short" on a log of 20,000 events still takes 3.6 s after it opens; what comes last there and whether it could come first.
+- "Discovering… Cancel discovery request" on Process models in plainer words.
+- The rest of the list under round QW.
+
 Round QY, the hundred-seventy-fifth usability round: Compare of two exports with the earlier one's open cases read on to their end, the kinds of cases that got slower there with a button to keep them, who did the late step of a target, and what was found of a newer export kept
 (big logs/speed/memory line, on QX). Frontend only.
 

@@ -262,7 +262,7 @@ export function tableOfSheet(rows: Rows): { rows: string[][]; note: SheetLayoutN
 }
 
 /** A row that names the columns of a table: three words or more side by side, each once. */
-const headsTable = (row: readonly string[]) => { const at = filledAt(row), cells = at.map((column) => text(row, column).toLowerCase()); return at.length >= 3 && at[at.length - 1] - at[0] < at.length && cells.every((cell) => isName(cell) && !/\d/.test(cell)) && new Set(cells).size === cells.length; };
+const headsTable = (row: readonly string[]) => { const at = filledAt(row), cells = at.map((column) => text(row, column).toLowerCase()); return at.length >= 3 && at[at.length - 1] - at[0] < at.length && !cells.some((cell) => /\d/.test(cell)) && cells.every(isName) && new Set(cells).size === cells.length; };
 /** Whether the rows under a header are its data: a column of dates, numbers or codes, which the header has none of. */
 function holdsData(header: readonly string[], rows: Rows): boolean {
   return rows.length >= 3 && filledAt(header).some((column) => { const cells = rows.map((row) => text(row, column)).filter(Boolean); return cells.length >= rows.length * 0.5 && cells.filter((cell) => NUMBER.test(cell) || looksLikeDate(cell) || /\d/.test(cell) && !/\s/.test(cell)).length >= cells.length * 0.8; });
