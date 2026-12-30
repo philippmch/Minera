@@ -184,7 +184,8 @@ import { compareChoice, setCompareChoice, useCompareChoice } from "./compare-cho
 import { followAmountPicks } from "./case-amounts";
 import { CELL, pickCell, type PickedCell } from "./compared-cell";
 import { keepEarlierLog, otherLogs, wholeFlatCases } from "./flat-cases";
-import { exportsBeside, exportsTogether, fileBefore, keptExports } from "./exports-together";
+import { exportsBeside, exportsTogether, fileBefore, keptExports, laterExport } from "./exports-together";
+import { holdNewer } from "./components/NewerEvents";
 import { analysisBlob, analysisFileName, analysisLog, readAnalysisFile, type Analysis } from "./analysis-file";
 import { keepReportWords, reportWords } from "./report-words";
 import { keepWorkCalendar, setWorkingHours, shownCalendar, showWorkCalendar, workingHours } from "./working-hours";
@@ -1964,7 +1965,9 @@ export default function App() {
   const compareMonths = () => { setCompareChoice({ ...NO_CHOICE, by: "start", a: EVERY }); selectView("compare"); };
   // Its two groups under "How long they take" (case-groups.ts).
   const compareLate = (target: string) => { const own = target === "0" ? "" : target; setCompareChoice({ ...NO_CHOICE, by: "duration", a: `over${own}`, b: `within${own}` }); selectView("compare"); };
-  const comparesCarried = (carried: CarriedFilters) => source !== null && carried.from !== shownLogName(source.file.name) && !source.combined?.files.some((part) => shownLogName(part.name) === carried.from) && otherLogs(wholeId).some((log) => log.name === carried.from);
+  const comparesOther = (name: string) => source !== null && name !== shownLogName(source.file.name) && !source.combined?.files.some((part) => shownLogName(part.name) === name) && otherLogs(wholeId).some((log) => log.name === name);
+  const comparesCarried = (carried: CarriedFilters) => comparesOther(carried.from);
+  const [newerHeld, setNewerHeld] = useState(0);
   // Round LM-C153: the exports opened before that can be put together with this one, by name.
   const [filesBefore, setFilesBefore] = useState<ReadonlyMap<string, File>>(new Map());
   useEffect(() => {
@@ -1977,6 +1980,20 @@ export default function App() {
   const openTogether = (names: readonly string[]) => {
     const others = source && !source.sample && !source.narrowed ? exportsBeside(names, filesBefore, wholeId, source.combined) : null;
     return others && source ? () => loadFile(exportsTogether(fileBefore({ file: source.kept ?? source.file, ...keptApart(source.kept ?? source.file), ...keptTable(source.kept ?? source.file) }), others)) : undefined;
+  };
+  // Round QU: whoever opened a later export of a process asks first which of its cases are not as they used to be. That page
+  // stands on the earlier log, five clicks away: the earlier log opens again with it, or, where that is the open one, the page alone.
+  const holdBeside = (name: string, later: "open" | "other" | null) => {
+    const store = lastLogStore.current;
+    if (!source || !store || !later || !comparesOther(name) || !filesBefore.has(name) || source.sample || source.narrowed) return undefined;
+    const own = shownLogName(source.file.name);
+    if (later === "other") return { later: name, earlier: own, go: () => { holdNewer(filesBefore.get(name)!, own); setNewerHeld((held) => held + 1); selectView("transformation"); } };
+    return { later: own, earlier: name, go: () => void readEarlierLogs(store).then(async (logs) => {
+      const kept = logs.find((log) => shownLogName(log.name) === name), record = kept ? await takeEarlierLog(store, kept.id) : null;
+      if (!record) { setError(`${name} is no longer kept in this browser. Open its file again.`); return; }
+      holdNewer(source.file, name);
+      restoreLastLog({ ...record, route: "#/view/transformation" });
+    }) };
   };
   /** Round LM-C110: the cases that break a rule beside those that keep it. */
   const compareRule = (rule: CaseRule) => { setCompareChoice({ ...NO_CHOICE, by: RULES, a: brokenGroup(rule), b: keptGroup(rule) }); selectView("compare"); };
@@ -2002,7 +2019,7 @@ export default function App() {
     return null;
   }, [source, tab]);
   // Its cases are kept beside its file, and those of the earlier exports the browser still has come back to be compared.
-  const [casesKept, setCasesKept] = useState(0), [, setEarlierCases] = useState(0);
+  const [casesKept, setCasesKept] = useState(0), [earlierCases, setEarlierCases] = useState(0);
   useEffect(() => {
     const store = lastLogStore.current, own = lastLogSaved && otherLogs(undefined).find((log) => log.id === wholeId && !log.filtered);
     if (!store || !own || !source || filtersActive) return undefined;
@@ -2019,6 +2036,8 @@ export default function App() {
   // Names the log as opened (the file and how it was read): what is kept of it for its filtered views goes by it.
   const wholeId = useMemo(() => source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined, [source]);
   useEffect(() => showWorkCalendar(wholeId), [wholeId]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the logs held beside each other change with casesKept and earlierCases
+  const carriedLater = useMemo(() => carriedFilters ? laterExport(carriedFilters.from, wholeId) : null, [carriedFilters, wholeId, casesKept, earlierCases]);
   const showOverTime = (level: WorkSplitRequest["level"], key: string, value?: string) => { setSplitRequest({ level: level === "event" && key === OWNER_KEY ? "resource" : level, key: key === OWNER_KEY ? "" : key, value, serial: ++caseSerial.current }); selectView("dotted"); };
   // Round LM-C52: a person's or group's work on the Process map (a picked variant gives way to it).
   const showOnMap = (who: MapWho, value: string) => { setSelectedVariant(null); setMapFocus({ who, value, serial: ++caseSerial.current }); selectView("dfg"); };
@@ -2526,6 +2545,7 @@ export default function App() {
       {!emptied && (shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source?.baseline} filtered={Boolean(source && appliedFilters)} logSpan={source?.nearSpan ?? source?.span} wholeId={wholeId} />}
       {source && !mining && carriedFilters && !filtersActive && (hasSomethingCarried(carriedFilters) || comparesCarried(carriedFilters) && !comparingLogs) && (
         <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span} clock={source.clock} caseIds={wholeFlatCases(wholeId)?.ids}
+          onHold={holdBeside(carriedFilters.from, carriedLater)}
           onCompare={comparesCarried(carriedFilters) && !comparingLogs ? () => { setCompareChoice({ ...NO_CHOICE, by: LOGS }); selectView("compare"); } : undefined}
           onTogether={comparesCarried(carriedFilters) && !(source && holdsTableRows(source.file)) ? openTogether([carriedFilters.from]) : undefined}
           onApply={(filters) => {
@@ -2977,7 +2997,7 @@ export default function App() {
       {shownTab === "query" && <main className="layout-log"><QueryWorkspace key={cacheGeneration.current} data={data} sourceId={source?.source_id} sourceOptions={source ? {miningInputShape:source.shape,miningSelectors:source.selectors} : undefined} available={sourceAvailable} mining={mining} onKeepCases={source ? (ids,words)=>filterCases(ids,true,words) : undefined} onOpenFiltered={(file,options)=>options?loadFile(file,undefined,undefined,options):openCases(file)} /></main>}
       {shownTab === "anonymization" && <main className="layout-log"><AnonymizationWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenReleased={loadFile} columnNames={exportNames} /></main>}
       {shownTab === "clustering" && <main className="layout-log"><ClusteringWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenCluster={openCases} onCompareCases={compareCell} onFilterCases={source ? (ids, keep, text) => { filterCases(ids, keep, text); selectView("log"); } : undefined} /></main>}
-      {shownTab === "transformation" && <main className="layout-log"><TransformationHub key={cacheGeneration.current} columns={source?.options} onShowTables={() => selectView("tables")} onAddFiles={source ? addFiles : undefined} data={data} available={sourceAvailable} file={source?.file??null} sourceFormat={source?.format} mining={mining} onOpenTransformed={(file,attribute,options)=>holdsTableRows(file)?openCases(file):loadFile(file,attribute,options)} onUseModel={(file,sourceId,activityKey,inferLegacyBoundaries)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey,inferLegacyBoundaries});setTab("conformance");}} /></main>}
+      {shownTab === "transformation" && <main className="layout-log"><TransformationHub key={`${cacheGeneration.current}:${newerHeld}`} onOpenFile={(file) => loadFile(file)} columns={source?.options} onShowTables={() => selectView("tables")} onAddFiles={source ? addFiles : undefined} data={data} available={sourceAvailable} file={source?.file??null} sourceFormat={source?.format} mining={mining} onOpenTransformed={(file,attribute,options)=>holdsTableRows(file)?openCases(file):loadFile(file,attribute,options)} onUseModel={(file,sourceId,activityKey,inferLegacyBoundaries)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey,inferLegacyBoundaries});setTab("conformance");}} /></main>}
       {shownTab === "dfg" && mapOf !== "phases" && <MainStepsOffer data={data} />}
       {shownTab === "dfg" && (
         <main className="layout">

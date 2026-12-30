@@ -30,6 +30,7 @@ export interface KeptNow {
   /** Beside those: cases that have not got there yet and are over the time already. */ waiting: number;
   /** A step or column a rule names that no case has. */ missing: string | null;
   /** Of the open log's. */ before: TargetCount;
+  /** Round QU: the newer cases that break it now or are over the time, and those that do not (of cases it can be told of). */ broke: string[]; held: string[];
 }
 export interface BrokenNow { id: string; /** The open log has it as well. */ known: boolean; what: { words: string; how: string }[]; last: string; }
 export interface NewerKept { each: KeptNow[]; broken: BrokenNow[]; /** Newer cases that broke or missed one in the open log already. */ already: number; }
@@ -72,17 +73,18 @@ export function* newerKeptSlices(newer: readonly NewerCase[], columns: readonly 
   const nowRules = yield* ruleResultSlices(all, after.table, after.running, rules, cut), nowTargets = yield* targetsOfLogSlices(after, targets, measure);
   const each: KeptNow[] = [], broken = new Map<number, BrokenNow["what"]>(), already = new Set<number>();
   const hold = (head: string, target: CaseTarget | null, met: Int8Array, old: Int8Array, kept: TargetCount, how: (place: number) => string, waits: Uint8Array | null = null, missing: string | null = null) => {
-    const now: TargetCount = { met: 0, missed: 0 };
+    const now: TargetCount = { met: 0, missed: 0 }, broke: string[] = [], held: string[] = [];
     let waiting = 0;
     for (const place of own) {
       if (place < old.length && old[place] === MISSED) { already.add(place); continue; }
-      if (met[place] === MET) now.met++;
+      if (met[place] === MET) { now.met++; held.push(all[place].case_id); }
       if (met[place] !== MISSED) continue;
+      broke.push(all[place].case_id);
       if (waits?.[place]) waiting++; else now.missed++;
       const what = broken.get(place), one = { words: head, how: how(place) };
       if (what) what.push(one); else broken.set(place, [one]);
     }
-    each.push({ words: head, rule: !target, toStep: !!(target?.span || target?.due?.step), waiting, now, before: kept, missing });
+    each.push({ words: head, rule: !target, toStep: !!(target?.span || target?.due?.step), waiting, now, before: kept, missing, broke, held });
   };
   for (const [at, result] of nowRules.entries()) {
     const said = new Map<number, string>(), mine = new Set(own), old = oldRules[at];

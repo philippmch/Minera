@@ -1,7 +1,7 @@
 // Round LM-C153: exports of one process put together from the page. Quarter by quarter they could be set side by side on
 // Compare, but one log of all of them, each case once, came only of picking their files again, together, on the start page.
 import { combinedStandIn, type CombinedLog } from "./combined-log";
-import { otherLogs, wholeFlatCases, type FlatCases } from "./flat-cases";
+import { flatSpan, otherLogs, wholeFlatCases, type FlatCases } from "./flat-cases";
 import { readEarlierLogs, readKeptLog, type LastLogFile, type LastLogStore } from "./last-log";
 import { fileWithPick, shownLogName } from "./opened-log-file";
 import { SAMPLED_NOTE } from "./log-sample";
@@ -50,3 +50,17 @@ export function exportsBeside(names: readonly string[], kept: ReadonlyMap<string
 
 /** The files as one log, to open. */
 export const exportsTogether = (own: File, others: readonly File[]): File => combinedStandIn([...others, own]);
+
+/** Times this far apart (ms) are one: a workbook keeps the seconds the other file left out. */
+const SAME_TIME = 60_000;
+/**
+ * Round QU: which of the open log (`id`) and the one opened before as `name` is the later export of the process, whose cases can be held against
+ * the other one's; null where neither goes on where the other ends, or where their ids name other cases.
+ */
+export function laterExport(name: string, id: string | undefined): "open" | "other" | null {
+  const own = wholeFlatCases(id), other = otherLogs(id).find((log) => log.name === name && !log.filtered)?.table, spans = own && other ? [flatSpan(own), flatSpan(other)] : [];
+  const [mine, theirs] = spans;
+  if (!own || !other || !mine || !theirs || !sameIds(own, other)) return null;
+  const after = (a: readonly [number, number], b: readonly [number, number]) => a[1] > b[1] + SAME_TIME && a[0] >= b[0] - SAME_TIME;
+  return after(mine, theirs) ? "open" : after(theirs, mine) ? "other" : null;
+}

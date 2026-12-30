@@ -180,7 +180,7 @@ export interface NewerFound {
   /** So many of them had begun in the open log. */ known: number;
   /** Round QP: not one of their steps is a step of the open log. */ strange: boolean;
   odd: { id: string; /** Round QQ: the open log has it as well. */ known: boolean; oddities: Oddity[]; last: string }[];
-  /** Each thing the open log never does, the most cases first. */ kinds: { oddity: Oddity; cases: number }[];
+  /** Each thing the open log never does, the most cases first; Round QU: with the cases. */ kinds: { oddity: Oddity; cases: number; ids: string[] }[];
 }
 const keyOf = (oddity: Oddity) => JSON.stringify(oddity);
 
@@ -191,7 +191,7 @@ export function* newerOdditySlices(newer: readonly NewerCase[], data: Pick<Miner
   const names = data.activities.map(({ name }) => name), numbers = new Map(names.map((name, index) => [name, index])), follows = new Set(data.edges.map(({ source, target }) => `${source}>${target}`)), wanted = new Map(newer.map((each) => [each.id, each]));
   const before = new Map<string, string[]>();
   yield* inChunks(traces.length, (start, stop) => { for (let index = start; index < stop; index++) { const trace = traces[index]; if (wanted.has(trace.case_id)) before.set(trace.case_id, Array.from(stepsIn(trace), (step) => names[step])); } });
-  const odd: NewerFound["odd"] = [], kinds = new Map<string, { oddity: Oddity; cases: number }>();
+  const odd: NewerFound["odd"] = [], kinds = new Map<string, NewerFound["kinds"][number]>();
   let events = 0, strange = newer.length > 0;
   yield* inChunks(newer.length, (start, stop) => { for (const { id, steps: fresh } of newer.slice(start, stop)) {
     events += fresh.length;
@@ -207,7 +207,7 @@ export function* newerOdditySlices(newer: readonly NewerCase[], data: Pick<Miner
     }
     if (!found.size) continue;
     odd.push({ id, known: old !== undefined, oddities: [...found.values()], last: steps[steps.length - 1] });
-    for (const [key, oddity] of found) { const kind = kinds.get(key); if (kind) kind.cases++; else kinds.set(key, { oddity, cases: 1 }); }
+    for (const [key, oddity] of found) { const kind = kinds.get(key); if (kind) { kind.cases++; kind.ids.push(id); } else kinds.set(key, { oddity, cases: 1, ids: [id] }); }
   } });
   return { cases: newer.length, events, known: before.size, strange, odd, kinds: [...kinds.values()].sort((a, b) => b.cases - a.cases) };
 }

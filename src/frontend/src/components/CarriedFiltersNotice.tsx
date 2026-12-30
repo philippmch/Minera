@@ -9,7 +9,7 @@ import type { LogClock } from "../log-clock";
  * them this log does not have. Round LM-C76: also those of an earlier export
  * of the same process, with its targets and what was compared on it.
  */
-export function CarriedFiltersNotice({ carried, dataset, activities, resources, columns, span, clock, caseIds, onApply, onCompare, onTogether, onDismiss }: {
+export function CarriedFiltersNotice({ carried, dataset, activities, resources, columns, span, clock, caseIds, onApply, onHold, onCompare, onTogether, onDismiss }: {
   carried: CarriedFilters;
   dataset: string;
   activities: readonly string[];
@@ -21,6 +21,8 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   /** Round LM-C254: the ids of this log's cases, once they are loaded. */
   caseIds?: readonly string[] | null;
   onApply: (filters: CarriedFilters["filters"]) => void;
+  /** Round QU: holds the cases of the later export against the earlier one's: which do what none did there, which take far longer. */
+  onHold?: { later: string; earlier: string; go: () => void };
   /** Puts the two logs side by side, while the earlier one is still held by the page. */
   onCompare?: () => void;
   /** Round LM-C153: opens the two as one log, while the browser still has the earlier one's file. */
@@ -53,6 +55,7 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
           ? button(moved ? "Leave out the time frame" : "Apply them without the time frame", offer.withoutTimeFrame, `${as}, leaving out its time frame${shown}`)
           : !(offer.keepsNothing && moved) && button(more ? "Set this log up the same way" : onlyColumns ? added.length === 1 ? "Add the same column" : "Add the same columns" : "Apply the same filters", offer.filters, `${as}${shown}`)}
         {!offer.keepsNothing && moved}
+        {onHold && <button type="button" className="lifecycle-steps-action" onClick={onHold.go} title={`Which cases of ${onHold.later} do what no case of ${onHold.earlier} does, take far longer, or go against the rules and targets set on it`}>What is unusual in {onHold.later === dataset ? "this one" : onHold.later}?</button>}
         {onCompare && <button type="button" className="lifecycle-steps-action" onClick={onCompare} title={`Put ${dataset} and ${carried.from} side by side: their times, steps and targets`}>Compare the two</button>}
         {onTogether && <button type="button" className="lifecycle-steps-action" onClick={onTogether} title={`Put ${carried.from} and ${dataset} together in one log. A case that is in both is read once, as the later one has it`}>Open both as one log</button>}
         <button type="button" className="btn-ghost" onClick={onDismiss}>Not now</button>

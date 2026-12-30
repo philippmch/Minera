@@ -60,9 +60,9 @@ export const AIMS: readonly { title: string; aims: readonly Aim[] }[] = [
   ] },
 ];
 
-export function TransformationHub({data,available,mining,file=null,sourceFormat,columns,onOpenTransformed,onUseModel,initialAim=null,onAddFiles,onShowTables}:{/** Opens the log and these files as one. */onAddFiles?:(files:File[])=>void;/** Opens the view with tables of the cases by any two things. */onShowTables?:()=>void;data:MineraExport;sourceFormat?:"auto"|"table";/** The columns the open log was read by. */columns?:CsvOptions|null;available:boolean;mining:boolean;file?:File|null;/** Opens on one of them, by its title. */initialAim?:string|null;onOpenTransformed:(file:File,activityAttribute:string,importOptions?:CsvOptions)=>void;onUseModel?:(file:File,sourceId:string,activityKey?:string,inferLegacyBoundaries?:boolean)=>void}) {
+export function TransformationHub({data,available,mining,file=null,sourceFormat,columns,onOpenTransformed,onUseModel,initialAim=null,onAddFiles,onOpenFile,onShowTables}:{/** Opens a file as the start page does. */onOpenFile?:(file:File)=>void;/** Opens the log and these files as one. */onAddFiles?:(files:File[])=>void;/** Opens the view with tables of the cases by any two things. */onShowTables?:()=>void;data:MineraExport;sourceFormat?:"auto"|"table";/** The columns the open log was read by. */columns?:CsvOptions|null;available:boolean;mining:boolean;file?:File|null;/** Opens on one of them, by its title. */initialAim?:string|null;onOpenTransformed:(file:File,activityAttribute:string,importOptions?:CsvOptions)=>void;onUseModel?:(file:File,sourceId:string,activityKey?:string,inferLegacyBoundaries?:boolean)=>void}) {
   const all=[...AIMS.flatMap(({aims})=>aims),...WITH_EVERY_SETTING];
-  const [aim,setAim]=useState<Aim|null>(()=>all.find(({title,opens})=>initialAim?title===initialAim:opens==="newer"&&(newerEventsAsked()||hasNewerEvents(data)))??null);
+  const [aim,setAim]=useState<Aim|null>(()=>all.find(({title,opens})=>initialAim?title===initialAim:opens==="newer"&&(newerEventsAsked(data.dataset)||hasNewerEvents(data)))??null);
   useEffect(newerEventsOpened,[]);
   const [cubeFile,setCubeFile]=useState<File|null>(null);
   const choose=(next:Aim|null)=>{if(next?.opens==="tables"&&onShowTables){onShowTables();return;}setCubeFile(null);if(!next)forgetNewerEvents(data);setAim(next);window.scrollTo({top:0});};
@@ -83,7 +83,7 @@ export function TransformationHub({data,available,mining,file=null,sourceFormat,
     :aim.opens==="related"?<RelatedLogsWorkspace key={aim.title} heading={aim.relate==="links"?aim.title:undefined} initialMethod={aim.relate} file={file} sourceFormat={sourceFormat} available={available} mining={mining} dataset={data.dataset} onOpen={onOpenTransformed}/>
     :aim.opens==="streaming"?<StreamingWorkspace key={aim.title} heading={aim.stream==="other"?undefined:aim.title} initialTask={aim.stream} columns={columns} file={file} sourceFormat={sourceFormat} busy={mining} data={data} onOpen={onOpenTransformed}/>
     :aim.opens==="together"?<AnotherFile dataset={shownLogName(data.dataset)} busy={mining} onAdd={onAddFiles}/>
-    :aim.opens==="newer"?<NewerEvents data={data} columns={columns} busy={mining} onAdd={onAddFiles}/>
+    :aim.opens==="newer"?<NewerEvents data={data} columns={columns} busy={mining} onAdd={onAddFiles} onOpen={onOpenFile}/>
     :aim.opens==="cube"||aim.opens==="tables"?<ProcessCubeWorkspace initialFile={cubeFile} busy={mining} available={available} dataset={data.dataset} data={data}/>
     :aim.opens==="acquisition"?<SourceAcquisitionWorkspace busy={mining} onOpen={file=>onOpenTransformed(file,"concept:name")}/>
     :<ModelExchangeWorkspace available={available} busy={mining} onUseModel={onUseModel}/>}

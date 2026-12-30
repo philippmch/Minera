@@ -226,9 +226,24 @@ export function slowSharedSlices(cases: Pick<LogCases, "table" | "running">, fou
 }
 /** Those with the reason are held against the other cases that are over; of a wait, those that came to the step as well. */
 function* sharedOf({ table, running }: Pick<LogCases, "table" | "running">, reason: SlowReason, periods: CasePeriods | null): Slices<SlowShared | null> {
-  const { offsets, steps, columns, amounts } = table, size = table.ids.length, sides = new Float64Array(size).fill(NaN);
+  const { offsets, steps } = table, size = table.ids.length, sides = new Float64Array(size).fill(NaN);
   yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) if (running[index] !== RUNNING && (reason.kind !== "wait" || steps.subarray(offsets[index], offsets[index + 1]).includes(reason.step))) sides[index] = 0; });
   for (const index of reason.cases) sides[index] = 1;
+  const best = yield* sharedAmongSlices(table, sides, periods);
+  // The shop that is waited for is named already, and often stands in a column as well.
+  if (!best || reason.kind === "wait" && reason.who && best.name.trim().toLowerCase() === reason.who.name.trim().toLowerCase()) return null;
+  const { words, share, otherwise } = best;
+  return { words, share, otherwise };
+}
+
+/** Something else than a column that may be behind it: `of` says each case's place in `words`, below 0 for none. */
+export interface AlsoAsked { words: readonly string[]; of: Int32Array; }
+/**
+ * Round QU: what most cases of side 1 have and far fewer of side 0 do, further apart than chance among all that is looked at: a value of a column, an
+ * amount, a period, or one of `also`. Cases of neither side (NaN) are not asked. `name`: the value alone.
+ */
+export function* sharedAmongSlices({ ids, columns, amounts }: Pick<FlatCases, "ids" | "columns" | "amounts">, sides: Float64Array, periods: CasePeriods | null, also: AlsoAsked | null = null): Slices<SlowShared & { name: string } | null> {
+  const size = ids.length;
   const said: { words: string; name: string; held: [others: number, own: number]; of: [others: number, own: number] }[] = [];
   /** Counts the cases on both sides by what they have: a place among `many`, or below 0 for nothing. */
   function* count(many: number, placeOf: (index: number) => number, wordsOf: (place: number) => string | null, nameOf = wordsOf): Slices<void> {
@@ -236,6 +251,7 @@ function* sharedOf({ table, running }: Pick<LogCases, "table" | "running">, reas
     yield* inChunks(size, (start, stop) => { for (let index = start; index < stop; index++) { const side = sides[index], place = placeOf(index); if (Number.isNaN(side) || !(place >= 0)) continue; held[side][place]++; of[side]++; } });
     for (let place = 0; place < many; place++) { const words = wordsOf(place); if (words !== null) said.push({ words, name: nameOf(place) ?? "", held: [held[0][place], held[1][place]], of }); }
   }
+  if (also) yield* count(also.words.length, (index) => also.of[index], (place) => also.words[place]);
   for (const { label, values, of, tells, late } of kindColumns(columns, [])) if (tells && !late) yield* count(values.length, (index) => of[index] === NO_VALUE ? -1 : of[index], (place) => saysNothing(values[place]) ? null : `${label} “${values[place]}”`, (place) => values[place]);
   if (periods) yield* count(periods.periods.length, (index) => periods.of[index], (place) => periods.periods[place].name.words.replace(/^cases /, ""));
   for (const { label, last, added, running: soFar, against } of amounts?.columns ?? []) {
@@ -256,10 +272,9 @@ function* sharedOf({ table, running }: Pick<LogCases, "table" | "running">, reas
     const clear = (share - otherwise) / Math.sqrt(all * (1 - all) * (1 / ofOwn + 1 / ofOthers));
     if (clear > clearest) { best = one; clearest = clear; }
   }
-  // The shop that is waited for is named already, and often stands in a column as well.
-  if (!best || reason.kind === "wait" && reason.who && best.name.trim().toLowerCase() === reason.who.name.trim().toLowerCase()) return null;
-  const { words, held: [others, own], of: [ofOthers, ofOwn] } = best;
-  return { words, share: own / ofOwn, otherwise: others / ofOthers };
+  if (!best) return null;
+  const { words, name, held: [others, own], of: [ofOthers, ofOwn] } = best;
+  return { words, name, share: own / ofOwn, otherwise: others / ofOthers };
 }
 
 /** Round QR: two groups of cases by what makes their slow ones slow: consignee Nordmart's by the empties they return late, the others' by the crossing. */

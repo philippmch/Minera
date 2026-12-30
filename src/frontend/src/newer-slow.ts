@@ -6,13 +6,13 @@ import { caseSpanSlices } from "./case-groups";
 import { RUNNING } from "./case-target";
 import { sharesApart } from "./compare";
 import { shownEndMarks } from "./end-marks";
-import { farDateSlices } from "./far-dates";
 import { clearlyAbove } from "./far-longer";
-import { flatCaseSlices, flatSpan } from "./flat-cases";
+import { flatSpan } from "./flat-cases";
 import { leastGap } from "./least-gap";
 import type { LogClock } from "./log-clock";
 import type { NewerCase } from "./newer-events";
 import { newerJoinedSlices } from "./newer-kept";
+import { newerFlatSlices } from "./newer-shared";
 import { logCasesSlices } from "./over-time";
 import { shareText } from "./share-words";
 import type { SheetTable } from "./sheet-export";
@@ -72,10 +72,8 @@ export function* newerSlowSlices(newer: readonly NewerCase[], columns: readonly 
   const median = inOrder(Float64Array.from(over, (index) => old.seconds[index]))[over.length >> 1], sorted = inOrder(Float64Array.from(over, tookThere)), limit = clearlyAbove(sorted);
   if (limit === null || limit - median < leastGap(own)) return null;
   yield;
-  // Only the newer cases, each once, with what the open log has of them: reading all of both again took five seconds on 160,000 cases.
-  const { all, own: places, activities } = yield* newerJoinedSlices(newer, columns, data, traces, clock), at = [...new Set(places)], held = at.map((place) => all[place]);
-  yield;
-  const table = yield* flatCaseSlices(held, activities, (yield* farDateSlices(held))?.within), { names, offsets, steps, people } = table, spans = yield* caseSpanSlices(table, measure), seconds = Float64Array.from(spans.seconds);
+  const joined = yield* newerJoinedSlices(newer, columns, data, traces, clock), { all } = joined, { table, at } = yield* newerFlatSlices(joined);
+  const { names, offsets, steps, people } = table, spans = yield* caseSpanSlices(table, measure), seconds = Float64Array.from(spans.seconds);
   const until = Math.max(before.end, flatSpan(table)?.[1] ?? -Infinity);
   const now = { far: 0, over: 0 }, slow: number[] = [], still = new Map<number, number[]>(), stays = new Map<number, number>(), rest: number[] = [], opened = new Set<number>();
   let already = 0;

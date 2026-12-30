@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–QT (2026-11-05 to 2026-12-30, cloud container)
+## Review-fix loop, rounds T–QU (2026-11-05 to 2026-12-30, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,49 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round QU, the hundred-seventy-first usability round: what the unusual, slow and late cases of a newer export have in common, and that page from the notice that names an earlier export
+(big logs/speed/memory line, on QT and LM-C311). Frontend only.
+
+QT's first idea. "Newer events against this log" said that 17 payouts take far longer and left it to the reader to open them one by one to see that eleven of them go to Poland. And the page itself was five clicks away, on the earlier log, under Transform, while whoever opens the new export sees a notice that says "another export of this process".
+
+| | before | now |
+|---|---|---|
+| 17 slow newer payouts | "17 went through “Documents requested”" | also "Country “PL”: 65% of these, 11% of the other newer cases." |
+| 67 payouts approved without the balance check | "67 cases" | also "Marek did 90% of these, and “Payout approved” in 25% of the other newer cases." |
+| Desk tickets reassigned twice against a rule | "120 of the 353 cases … break it" | also "Category “Network”: 100% of these, 1% of those that keep it." |
+| Desk tickets that wait for a vendor | "9 have been at “Waiting for vendor” for typically 12.6 days" | also "Vendor “Kestrel”: 100% of these, 35% of the other newer cases." |
+| Opening a later export | "Compare the two", "Open both as one log" | also "What is unusual in this one?", which opens the earlier log with the new file held against it; from there "Open the newer file" leads back |
+| The same with the later export opened first | the same two | "What is unusual in payouts_new.csv?" on the earlier log |
+| Phone | the lists of new and broken cases ran off the screen | a block for each case, as the slow ones had |
+
+What changed:
+- **newer-shared.ts** (new): `tellingColumns` picks from 400 cases of the open log the columns that are read of the newer file as well (of at most 20 values, or numbers; 20 columns at most). `newerSharedSlices` asks of each list of at least five cases what they share, with the rule Timing has: a quarter of them, one and a half times the share of the others, beyond chance among all that is looked at. For a thing the open log never does it asks who did that step too.
+- slow-where.ts: `sharedAmongSlices` is the part of `sharedOf` that both use. In which month the cases began is not asked of newer ones: slow ones always began earlier.
+- `newerFlatSlices`: the newer cases laid out once, for the slow ones and for this.
+- **laterExport** (exports-together.ts): which of two exports is the later: it ends later and does not begin earlier, and the IDs name the same cases. `holdNewer` in NewerEvents.tsx hands the file over to the page; it is bound to the name of the log it is held against, so that a load that was stopped leaves nothing behind.
+- The Excel file has a sheet "What they share".
+
+Checked: in Chrome on payouts, claims, cultures, concrete, desk tickets, permits and 873,248 events with a newer file of 84,256; phone width and dark; the Excel file read. Counts written apart in Python give the same shares for the payouts and for who approved without the check. On 240 lists drawn at random from 700 cases nothing is told. 873,248 events: from the click on the notice to the whole page 5.2 s, the earlier log opened again included, with no page stop above 0.12 s; the page stops for at most 0.14 s where the file is chosen by hand. The whole frontend test run passes on LM-C311 (16,627 of 16,627, with this round's own nine). No C++ changed.
+
+Known: only one thing is named for each list, the clearest. Who did a step is asked only of what is new, not of the cases that break a rule. The notice names the export opened last; one opened before that is held against it from Transform.
+
+Lessons:
+- What a page can do is worth as much as the way to it. The notice knew both files and which is later, and offered everything but the question people have.
+- A server still running from an older build answers as if the change did not work: check what it serves before looking for a race. start.sh of the harness only ends servers whose program is called "ms" or "minera_server".
+
+Ideas for QV, biggest first:
+- Compare of two exports ("Since the earlier export") could lead to the newer cases that are unusual, and the report of the newer log could name them.
+- Newer events: the shares of the open log beside those of the newer cases (is Poland slower than it was, or only slow as ever?); who did the step in the cases that break a rule.
+- The answer for split steps carries counts for every case (C++), so that the log need not be fetched to name them.
+- "Case paths as a prefix tree", "Event streams with every method" and the acquisition form still speak of methods; they are for those who look for them by name.
+- A diagram for POWL (it shows its own graph).
+- The workload of each person where some cells are empty: the backend refuses it ("workload resource must be a string", log_to_features.cpp).
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample. A slow machine and a slow room do not share a line there.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
 
 Round QT, the hundred-seventieth usability round: which cases of a newer export take far longer than the open log's and why, any newer case step by step, the second reason of a slow case beside the first
 (big logs/speed/memory line, on QS). Frontend only.
