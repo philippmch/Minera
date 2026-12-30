@@ -51,7 +51,7 @@ describe("round LM-C248: of two people the one after whom the rare thing comes",
     cases.forEach((own, index) => { offsets[index + 1] = offsets[index] + own.length; });
     const table = { names: NAMES, offsets, steps: Int32Array.from(cases.flat().map(([step]) => step)), ids: cases.map((_, index) => `c${index}`), people: { names: PEOPLE, of: Int32Array.from(cases.flat().map(([, who]) => who)) }, columns: [] } as unknown as FlatCases;
     const told = wholly(handsNextSlices(table, new Uint8Array(cases.length), new Set())).map((item) => plainText(handsNextSentence(item, PEOPLE, NAMES))).filter((text) => text.includes("Scan again"));
-    expect(told).toHaveLength(1); expect(told[0]).toContain("more often"); expect(told[0]).toContain("CT-2 (25% of the times)");
+    expect(told).toHaveLength(1); expect(told[0]).toContain("more often"); expect(told[0]).toContain("CT-2 (25% of the cases)");
   });
 });
 

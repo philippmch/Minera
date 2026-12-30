@@ -53,7 +53,7 @@ import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeCasesWords, causeParts, causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { lateCasesWords, lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { extraStepCases, skippedStepSentence, type SkippedStep } from "./skipped-steps";
-import { cameOutSentence, cameToNothing, saidOutcomeSentence, withoutNextOfCases, withoutNextOfPeople, type CameOut, type SaidOutcome } from "./said-outcomes";
+import { cameOutSentence, cameToNothing, saidAsStopped, saidOutcomeSentence, withoutNextOfCases, withoutNextOfPeople, type CameOut, type SaidOutcome } from "./said-outcomes";
 import { ownDaysWords, slowHandsLines, slowOnlyThen, overlap, weekCasesWords, weekLines, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, rarelyApart, whereWords, type OutcomeStandOut } from "./outcomes";
 import { otherNumbersWords } from "./numbers-in-order";
@@ -504,6 +504,13 @@ const OF_PROCESS: ReadonlySet<ReportSectionId> = new Set(["map", "variants", "du
 /** Round LM-C274: what comes of a kind of cases, but for what only says that they are held up. */
 const outcomesOf = (f: ReportFindings) => withoutHeldOutcomes(f.outcomes ?? [], f.heldUp ?? []);
 const heldUpOf = (f: ReportFindings) => heldUpBeside(f.heldUp ?? [], f.standstills ?? []);
+/** Round LM-C306: that 36% of the roofers' tenders end with “Submission am” is that they are called off, which their Status "aufgehoben" says. */
+function withoutStops(f: ReportFindings): ReportFindings {
+  const overview = f.overview, board = overview?.value.board;
+  if (!overview || !board?.told.length || !f.said?.length) return f;
+  const told = board.told.filter(([value, end]) => { const { words, cases, over, others } = board.values[value]; return board.ends[end].step === null || !saidAsStopped(f.said!, words.replace(/^cases with /, ""), { cases: over, held: cases[end], others: others.over, othersHeld: others.cases[end] }); });
+  return told.length === board.told.length ? f : { ...f, overview: { ...overview, value: { ...overview.value, board: { ...board, told } } } };
+}
 /**
  * Round LM-C296: that Finance hold the welcome meeting before the access is there, and that since May the goals are agreed before the training is done, is
  * that the access and the training come late there and since then: told of the late step itself, which says why.
@@ -537,7 +544,7 @@ function withoutOwnParts(f: ReportFindings): ReportFindings {
 }
 
 function summaryItems(found: ReportFindings): SummaryItem[] {
-  const f = withoutOwnParts(withoutLateOrders(found)), { data, duration } = f, items: SummaryItem[] = [];
+  const f = withoutOwnParts(withoutStops(withoutLateOrders(found))), { data, duration } = f, items: SummaryItem[] = [];
   const tell = (at: ToldAt | null, ...lines: ReportText[][]) => { for (const text of lines) items.push({ at, text }); };
   // Round LM-C253: and which cases the line told last is about, so that they can be kept where it is read.
   const total = data.trace_count, of = (cases: FoundCases | undefined) => { if (cases) items[items.length - 1].cases = cases; };
@@ -829,7 +836,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C275: that donors recruited in the street "take less time" is that 44% of them cancel, 23% of the others: that stood in the report alone.
   const cancelled = value && value.median < value.othersMedian && !newlyLonger(value.label) ? telling.find((item) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return item.label === value.label && gap(item) >= SOONER_GAP && held / cases >= HALF_AS_MANY * othersHeld / others; }) : undefined;
   // Round LM-C275: that the certificates wait 14 days for "Metrolab", 3.9 for the others, stood right before that the cases of that provider take longer, most of it that wait. Of whoever has the cases in hand it stays: there it is the person that counts.
-  if (!then && slow && !newlyHolds && !team && value && value.key !== OWNER_KEY && lostAt && amongFirst && !newlyLonger(value.label) && holding.length === 1 && holding[0].people.length === 1 && sameName(holding[0].people[0].name, value.value) && (lostAt.direction === "before" ? lostAt.step : lostAt.neighbour) === holding[0].step) items.splice(handsAt, 1);
+  // Round LM-C306: nor that after a payment is passed on by one bank the next step comes later, right before that the cases of that bank take longer, most of it the wait from there.
+  if (!then && slow && !newlyHolds && !team && value && value.key !== OWNER_KEY && lostAt && amongFirst && !newlyLonger(value.label) && holding.length === 1 && holding[0].people.length === 1 && sameName(holding[0].people[0].name, value.value) && (lostAt.direction === "before" === !holding[0].after ? lostAt.step : lostAt.neighbour) === holding[0].step) items.splice(handsAt, 1);
   // Round QF: what one machine does at all its steps, before what a part of its cases shows of it.
   const [ownFirst, ownNext] = ownStepsTold(f), ownLine = ownFirst && !newlyLonger(ownFirst.label) && ownStandOutSentence(ownFirst, Boolean(f.started), activityNames, duration);
   if (ownLine) { tell({ view: "log", kind: ownFirst.found.mean >= FAR_LONGER * ownFirst.found.others && timeLost(ownFirst) >= FAR_LOST * (f.summary ? f.summary.mean * f.summary.count : 0) ? "longer" : "here" }, [...ownLine, ...(ownNext ? [` With ${ownNext.label} it is ${duration(ownNext.found.mean)}.`] : [])]); of(casesWithValue(ownFirst, total)); }
@@ -944,6 +952,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   for (const item of withoutNextOfPeople(withoutNextOfCases(f.said ?? [], combined, activityNames, f.outcomes ?? []), next ? [next] : [], activityNames).filter(({ column, on }, at, all) => all.findIndex((other) => other.column === column && other.on === on) === at).slice(0, 2)) {
     const [own, others] = [item.held / item.cases, item.othersHeld / item.others], apart = Math.abs(own - others), often = apart >= MANY_TIMES_GAP && own >= MANY_TIMES * others || cameToNothing(item.value) && apart >= NOTHING_GAP && own >= NOTHING_TIMES * others;
     tell({ view: "log", kind: apart >= FAR_APART ? "plain" : often ? "longer" : "here" }, saidOutcomeSentence(item));
+    // Round LM-C306: that a third of the roofers' tenders are called off was read, and could not be kept from there as every other line can.
+    const at = item.on === undefined ? -1 : activityNames.indexOf(item.on);
+    if (item.keep && (item.on === undefined || at >= 0)) of(casesWithValue({ key: item.key, label: item.label, ...item.keep }, total, item.on !== undefined && item.keep.level === "event" ? { index: at, name: item.on } : null));
   }
   tellPairs(pairs.filter(laidOut));
   // Round LM-C249: that 30% of the repairs closed without a test run are opened again, 5% of the others.

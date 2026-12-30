@@ -44,6 +44,7 @@ import { eventNumberSlices, numberLimitSlices, stepLimitSlices, type EventNumber
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { tellsWhenStarted } from "./when-started";
 import { repeatsStepsSlices } from "./done-flags";
+import { stepValues } from "./step-values";
 import { namesMonths } from "./period-values";
 import { zeroIsUnset } from "./zero-unset";
 import { marksSlices } from "./marked-steps";
@@ -1284,12 +1285,47 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   for (const entry of result) if (!entry.restates && entry.level === "event" && saysWay(entry.key)) entry.restates = "path";
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
     && restatesSpan(size, valueOf(entry), spanOf, 1000, false, isPrice(entry)))) entry.restates = "duration";
+  yield* saysTimeApartSlices(result.filter((entry) => !entry.restates && entry.numeric && entry.values.length > 0 && (entry.level === "case" || entry.perCase) && MEASURED_TIME.test(entry.key.replace(/_/g, " "))), traces, valueOf);
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
   // Round LM-C91: one value for every case tells no case from another ("payment_sequential": 1).
   // Round LM-C258: nor does a column hardly any case has a value in come first: 69 of 13,087 loan applications have a "step outcome".
   const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 4 : entry.restates || sameInEveryCase(entry, size) ? 3 : entry.cases < HARDLY_ANY * size ? 2.7 : entry.values[0].band || entry.datePeriod ? 1 : REMARKS.test(plainWords(entry.key).trim()) ? 2.5 : entry.perCase ? 0 : 2;
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
+}
+
+/** A time that was measured. Days are often known before ("Lead days" of a move: those booked at short notice are put off more often), so they stay a reason. */
+const MEASURED_TIME = /(?:^|[^\p{L}])(?:minutes?|mins?|seconds?|secs?|hours|hrs|sekunden|minuten|stunden|secondes|heures|segundos|minutos|horas)(?:$|[^\p{L}])/iu;
+/** Steps whose times are held against a number of each case, and the part of the cases read it must agree with. */
+const SPAN_STEPS = 16, SPAN_AGREES = 0.9;
+/**
+ * Round LM-C306: a city's ambulance calls carry INCIDENT_TRAVEL_TM_SECONDS_QY, the seconds from the assignment to the arrival, and "Cases
+ * with INCIDENT TRAVEL TM SECONDS QY under 635 … typically wait 14 minutes" was told as if it were a reason. A number called for a unit of
+ * time that is the time from one step of its case to another, with others between them or not, says how long that took.
+ */
+function* saysTimeApartSlices(entries: readonly AttributeBreakdown[], traces: readonly Trace[], valueOf: (entry: AttributeBreakdown) => (index: number) => string | null | undefined): Slices<void> {
+  if (!entries.length) return;
+  const stride = Math.max(1, Math.floor(traces.length / RESTATE_SAMPLE)), times = new Map<number, Float64Array>(), read = Math.ceil(traces.length / stride);
+  yield* inChunks(read, (from, to) => { for (let place = from; place < to; place++) {
+    const trace = traces[place * stride], own = stepsIn(trace), at = eventTimes(trace);
+    for (let index = 0; index < own.length; index++) { let of = times.get(own[index]); if (!of) times.set(own[index], of = new Float64Array(read).fill(NaN)); if (Number.isNaN(of[place])) of[place] = at[index]; }
+  } });
+  const steps = [...times.values()].map((of) => ({ of, held: of.reduce((sum, time) => sum + Number(!Number.isNaN(time)), 0) })).filter(({ held }) => held >= RESTATE_CASES).sort((a, b) => b.held - a.held).slice(0, SPAN_STEPS).map(({ of }) => of);
+  for (const entry of entries) {
+    yield;
+    const own = valueOf(entry), numbers = Float64Array.from({ length: read }, (_, place) => { const text = own(place * stride)?.trim(); return text ? numberOrClock(text) : NaN; });
+    entry.restates = steps.some((first) => steps.some((then) => first !== then && [1, 60, 3600].some((unit) => {
+      let both = 0, agree = 0;
+      for (let place = 0; place < read; place++) {
+        const time = (then[place] - first[place]) / (1000 * unit);
+        if (Number.isNaN(time) || Number.isNaN(numbers[place])) continue;
+        both++;
+        if (Math.abs(time - numbers[place]) <= 1) agree++;
+        else if (both === RESTATE_CASES && agree < SPAN_AGREES * both) return false;
+      }
+      return both >= RESTATE_CASES && agree >= SPAN_AGREES * both && restatesSpan(read, (place) => Number.isNaN(numbers[place]) ? null : String(numbers[place]), (place) => then[place] - first[place], 1000, true);
+    }))) ? "duration" : entry.restates;
+  }
 }
 
 /** Round LM-C227: more codes than this are those of cases or things, of which nothing is told one by one. */
@@ -3028,10 +3064,12 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     let base = all;
     // Round LM-C61: a list column's items share cases: read against all cases.
     // Round LM-C218: unless it knows a single value, on a step most cases do without it ("Blocked": yes): the others are those without.
+    // Round LM-C306: "ARM “Screen Failure”" is the step "SCREEN FAILURE" by another name, and how its cases end. The other arms are held against each other.
+    const steps = entry.numeric || entry.dates || entry.list || !(entry.level === "case" || entry.perCase) ? null : yield* stepValues(traces, entry.values, activities, caseValues(traces, entry));
     const alone = entry.level === "event" && entry.distinct === 1 && marks.get(entry.key)?.usualSteps === true;
-    if (!alone && (entry.level === "case" || entry.perCase) && !entry.more && !entry.list && entry.values.length > 0 && (entry.cases < all.length || entry.values.some((row) => saysNothing(row.value)))) {
+    if (!alone && (entry.level === "case" || entry.perCase) && !entry.more && !entry.list && entry.values.length > 0 && (entry.cases < all.length || entry.values.some((row) => saysNothing(row.value)) || steps?.size)) {
       // Round LM-C74: nor the cases whose value stands for none ("EMPTY"): every other value was told beside them.
-      const lists = entry.values.filter((row) => !saysNothing(row.value)).map((row) => rowDurations.get(row) ?? new Float64Array());
+      const lists = entry.values.filter((row) => !saysNothing(row.value) && !steps?.has(row.value)).map((row) => rowDurations.get(row) ?? new Float64Array());
       const size = lists.reduce((sum, list) => sum + list.length, 0);
       if (size < all.length) {
         const merged = new Float64Array(size);
@@ -3043,7 +3081,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     // Round OO: nor of one that changes within cases and that some have no value of (an assignee in a change history, there once it was changed).
     // Round OS: nor of one with more values than are listed (the batch a payment was settled in: the others were declined, and none of theirs was).
     if (!alone && base === all && entry.level === "event" && (!entry.perCase || entry.more) && !entry.list && entry.cases < traces.length && entry.values.filter((row) => !saysNothing(row.value)).length > 1) base = yield* casesHolding(traces, entry.key, durationsOf);
-    for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, rowDurations.get(row), row, base, `with ${withArticle(entry.key)}`);
+    for (const row of entry.values) if (!steps?.has(row.value)) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, rowDurations.get(row), row, base, `with ${withArticle(entry.key)}`);
   }
   // Each step of a column that changes within cases (which team did Approve), in one pass over the events.
   const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period && !entry.list).map((entry) => entry.key));

@@ -24,7 +24,7 @@ import type { FlatCases } from "./flat-cases";
 import type { Trace } from "./types";
 
 /** Of the cases with a value (`label`: "Company “Norda Bank”"), and of the others, how many have `value` in the column `column`. */
-export interface SaidOutcome extends OutcomeShares { label: string; key: string; column: string; value: string; more?: readonly { label: string; cases: number; held: number }[]; also?: readonly string[]; within?: OutcomeStandOut["within"]; /** Round PA: the step it is told of alone, whose times are counted then, not the cases (step-outcomes.ts). */ on?: string; /** Round PF: `value` is the step that comes next after it. */ next?: true; /** Round LM-C303: the value as a filter asks for it, on that step. */ keep?: StepOutcome["keep"]; }
+export interface SaidOutcome extends OutcomeShares { label: string; key: string; column: string; value: string; more?: readonly { label: string; cases: number; held: number }[]; also?: readonly string[]; within?: OutcomeStandOut["within"]; /** Round PA: the step it is told of alone, whose times are counted then, not the cases (step-outcomes.ts). */ on?: string; /** Round PF: `value` is the step that comes next after it. */ next?: true; /** Round LM-C303: the value as a filter asks for it, on that step. Round LM-C306: and of the cases with it, whose lines were the only ones without a Keep. */ keep?: StepOutcome["keep"]; }
 
 /** Columns asked at most, different values of one, the part of the cases that must have one, and findings told. */
 const MOST_COLUMNS = 3, MOST_VALUES = 12, GIVEN = 0.8, TOLD = 4;
@@ -140,9 +140,9 @@ export function* saidOutcomeSlices(traces: readonly Trace[], cases: Pick<LogCase
       columns = columns.filter(({ key }) => !same.has(key));
       items = [];
     }
-    for (const { label, key, step, cases, held: come, others, othersHeld, more, also, within } of items) {
+    for (const { label, key, level, row, step, cases, held: come, others, othersHeld, more, also, within } of items) {
       const shares = [come / cases, othersHeld / others], gap = Math.abs(shares[0] - shares[1]);
-      found.push({ item: { label, key, column: entry.key, value: rows[asked[step - width]].label, cases, held: come, others, othersHeld, ...(more ? { more: more.map(({ label, cases, held }) => ({ label, cases, held })) } : {}), ...(also ? { also } : {}), ...(within ? { within } : {}) }, weight: gap / Math.sqrt(Math.max(1e-6, shares[1] * (1 - shares[1])) + 0.01) });
+      found.push({ item: { label, key, column: entry.key, value: rows[asked[step - width]].label, cases, held: come, others, othersHeld, ...(more ? { more: more.map(({ label, cases, held }) => ({ label, cases, held })) } : {}), ...(also ? { also } : {}), ...(within ? { within } : {}), keep: { level, row } }, weight: gap / Math.sqrt(Math.max(1e-6, shares[1] * (1 - shares[1])) + 0.01) });
     }
   }
   // One line of each value: of the late ones and those closed "Untimely" the clearer.
@@ -176,16 +176,23 @@ const cancelledShares = (said: readonly SaidOutcome[]): ReadonlyMap<string, numb
   for (const item of said) if (item.on === undefined && NOT_THERE.test(item.value)) { add([item.label], item); if (item.within) add([item.label, item.within.label], item.within.there); }
   return shares;
 };
-/** What is said of a case that did not go on: only this explains steps it lacks. */
-const NOT_THERE = new RegExp(`(?:cancel|annul|storn|withdr|abandon|abgesagt|abgebrochen|ausgefallen|zurückgezogen|afgezegd|geannuleerd|inst[aä]lld|aflyst|avlyst|odwołan|iptal)|${DID_NOT_COME.source}`, "iu");
+/** What is said of a case that did not go on: only this explains steps it lacks. Round LM-C306: or of a tender nobody won. */
+const NOT_THERE = new RegExp(`(?:cancel|annul|storn|withdr|abandon|abgesagt|abgebrochen|ausgefallen|zurückgezogen|afgezegd|geannuleerd|inst[aä]lld|aflyst|avlyst|odwołan|iptal|^aufgehoben$|sans suite|infructueu|desiert|^unieważnion)|${DID_NOT_COME.source}`, "iu");
 const onlyLacks = (shares: ReadonlyMap<string, number>, labels: readonly string[], { cases, held, others, othersHeld }: OutcomeShares): boolean => {
   const share = shares.get([...labels].sort().join("\u0000"));
   return share !== undefined && held / cases < othersHeld / others && Math.abs(1 - held / cases - share) <= ALL_OF_THEM;
 };
+/** Round LM-C306: and that 36% of the roofers' tenders "end with “Submission am”" where 36% of them have Status "aufgehoben": where the others go on is where the case was called off. */
+const onlyStops = (shares: ReadonlyMap<string, number>, labels: readonly string[], { cases, held, others, othersHeld }: OutcomeShares): boolean => {
+  const share = shares.get([...labels].sort().join("\u0000"));
+  return share !== undefined && held / cases > othersHeld / others && Math.abs(held / cases - share) <= ALL_OF_THEM;
+};
+/** Whether it is told of the cases with a value (`label`: "Gewerk “Dachdecker”") that they were called off, so that where they end says no more. */
+export const saidAsStopped = (said: readonly SaidOutcome[], label: string, shares: OutcomeShares): boolean => onlyStops(cancelledShares(said), [label], shares);
 /** The steps cases with a value come to less often, without those that they lack as they were cancelled. */
 export function withoutCancelled<T extends OutcomeStandOut>(outcomes: readonly T[], said: readonly SaidOutcome[]): T[] {
   const shares = cancelledShares(said);
-  return shares.size ? outcomes.filter((item) => item.after !== undefined || item.before !== undefined || !onlyLacks(shares, [item.label], item)) : [...outcomes];
+  return shares.size ? outcomes.filter((item) => item.after !== undefined || item.before !== undefined || !onlyLacks(shares, [item.label], item) && !onlyStops(shares, [item.label], item)) : [...outcomes];
 }
 /** And so of two things together. */
 export function pairsWithoutCancelled(combined: readonly CombinedCause[], said: readonly SaidOutcome[]): CombinedCause[] {

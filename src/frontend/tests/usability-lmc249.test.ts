@@ -58,7 +58,7 @@ describe("round LM-C249: a step that is left out", () => {
   it("is told by who leaves it out, rather than that the next step comes sooner", () => {
     const { table } = wholly(logCasesSlices(careless(), NAMES)), people = table.people!.names;
     const told = wholly(handsNextSlices(table, new Uint8Array(table.ids.length), new Set())).map((item) => plainText(handsNextSentence(item, people, NAMES)));
-    expect(told).toContainEqual(expect.stringMatching(/^“Test run” is left out more often after “Repair done” by Brandt \(\d+% of the times\) than after the others/i));
+    expect(told).toContainEqual(expect.stringMatching(/^“Test run” is left out more often after “Repair done” by Brandt \(\d+% of the cases\) than after the others/i));
     expect(told.filter((text) => /“Order closed” comes next more often/.test(text))).toEqual([]);
   });
   it("stands in short, without the ends that only say the same", () => {

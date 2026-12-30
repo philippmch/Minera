@@ -118,7 +118,7 @@ describe("round LM-C195: \"In short\"", () => {
     const data = { dataset: "repairs.csv", trace_count: traces.length, event_count: done.flat().length, activities: NAMES.map((_, step) => of(step)), edges: [], traces, resources: { resources: [...doers].map(([name, count]) => ({ name, count, event_count: count })) },
       variants: [...paths].sort(([, a], [, b]) => b - a).map(([path, count]) => ({ activities: path.split(",").map(Number), count })) } as unknown as MineraExport;
     const lines = inShort(wholly(reportFindingSlices({ data, traces, working: { on: false, text: "" }, map: null, mapNote: null } as never))).shown.map(({ text }) => plainText(text));
-    const again = lines.findIndex((line) => /is done again later more often after R\. Cole \(3\d% of the times\)/.test(line)), work = lines.findIndex((line) => line.includes("takes the most work"));
+    const again = lines.findIndex((line) => /is done again later more often after R\. Cole \(3\d% of the cases\)/.test(line)), work = lines.findIndex((line) => line.includes("takes the most work"));
     expect(again).toBeGreaterThanOrEqual(0);
     if (work >= 0) expect(again).toBeLessThan(work);
   });

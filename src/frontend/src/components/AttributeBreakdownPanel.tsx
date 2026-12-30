@@ -539,7 +539,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       {slower && [false, true].map((single) => { const told = withoutNextOfCases(slower.said, slower.combined ?? [], activities, outcomes ?? []).filter(({ on }) => (on !== undefined) === single); return told.length > 0 && (
         <div key={String(single)} className="attribute-breakdown-standout attribute-breakdown-said">
           <p className="filters-hint">{single ? `What came of single steps${part ? " (among these cases)" : ""}` : `What came of the cases${part ? last ? " (among these cases)" : " (among these cases, those still running not counted)" : last ? " (those that still go on are counted as well)" : " (those still running are not counted)"}`}:</p>
-          <ul>{told.map((item) => <li key={`${item.on ?? ""}:${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{item.keep && item.on !== undefined && activities.includes(item.on) && standOutKeep({ key: item.key, label: item.label, ...item.keep }, item.keep.level === "event" ? activities.indexOf(item.on) : null)}</li>)}</ul>
+          <ul>{told.map((item) => <li key={`${item.on ?? ""}:${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{item.keep && (item.on === undefined || activities.includes(item.on)) && standOutKeep({ key: item.key, label: item.label, ...item.keep }, item.on !== undefined && item.keep.level === "event" ? activities.indexOf(item.on) : null)}</li>)}</ul>
         </div>
       ); })}
       {slower && slower.own.length > 0 && (

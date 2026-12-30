@@ -132,6 +132,8 @@ const LEFT = 0.5, BESIDE = 0.5, SURE = 3;
 const AGAIN = 4, SO_OFTEN = 0.85;
 /** Two steps this much alike (or each other's opposite) are one finding. */
 const ALIKE = 0.8;
+/** Round LM-C306: how many times as long something may take with another value at the same hours for the two to be told as one; of short times, within a minute. */
+const AS_LONG_THEN = 1.25, SAME_MINUTE = 60;
 /** Round LM-C223: the part of the cases that must come to one of two steps, and not to both, for the one to be told instead of the other. */
 const INSTEAD = 0.95;
 /** Round LM-C264: of the cases with a step, the part that may have had the other one before for either to come instead of the other; how much alike the hours of the two must be; how much more an afternoon must tell than its whole day; and how many times as often it must come. */
@@ -612,7 +614,28 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     if (length > (window.unit === "hour" ? HOURS : DAYS)[1]) return item;
     return { ...item, asked: { ...item.asked, does: other.does }, what: { kind: "step", step: other.step }, best: { ...item.best, window: { unit: window.unit, from, length }, cases: [rest, own], held: [heldNow[1], heldNow[0]] } };
   }
-  return [...ownDays, ...early, ...kept.map(byTheRarer).map((item): WeekFinding => {
+  /**
+   * Round LM-C306: calls of severity “7” wait 13 minutes for an ambulance between 16:00 and 20:00, 1 minute at other times, and calls of severity “8” do as well:
+   * two lines that differed by one figure. Values of one column with which the same takes about as long at the same hours are told as one.
+   */
+  const withValue = (who: number) => whoOrWhere(who).where, alikeThen = (one: Candidate, other: Candidate): boolean => {
+    if (one.what.kind !== "wait" && one.what.kind !== "work" || other.what.kind !== one.what.kind || one.office !== other.office || !others.has(one) || !others.has(other)) return false;
+    if (one.what.kind === "wait" && other.what.kind === "wait" ? one.what.from !== other.what.from || one.what.to !== other.what.to || [one, other].some(({ what }) => (what as { who: number }).who >= before && (what as { who: number }).who < marksFrom) : (one.what as { step: number }).step !== (other.what as { step: number }).step) return false;
+    const [mine, theirs] = [withValue(one.what.who), withValue((other.what as { who: number }).who)], { window } = one.best, { window: then } = other.best;
+    if (!mine || !theirs || mine.label !== theirs.label || mine.there !== theirs.there || window.unit !== then.unit || window.from !== then.from || window.length !== then.length || window.after !== then.after || window.before !== then.before) return false;
+    const typical = ({ seconds, asked: { places } }: Candidate, within: boolean) => median(seconds!.filter((_, place) => inside(window, places[place]) === within)), longest = (within: boolean) => [typical(one, within), typical(other, within)].sort((a, b) => a - b);
+    return [true, false].every((within) => { const [low, high] = longest(within); return high <= AS_LONG_THEN * low || high - low <= SAME_MINUTE; });
+  };
+  const further = new Map<Candidate, string[]>(), shown = kept.map(byTheRarer).filter((item, at, all) => {
+    const lead = all.slice(0, at).find((one) => alikeThen(one, item));
+    if (!lead) return true;
+    const [mine, theirs] = [others.get(lead)!, others.get(item)!];
+    further.set(lead, [...further.get(lead) ?? [], withValue((item.what as { who: number }).who)!.value]);
+    others.set(lead, [Math.min(mine[0], theirs[0]), Math.min(mine[1], theirs[1])]);
+    joinedTo(lead, item);
+    return false;
+  });
+  return [...ownDays, ...early, ...shown.map((item): WeekFinding => {
     const { best: { window, cases, held }, asked, asked: { places, cases: of }, seconds, what } = item, rest = others.get(item);
     const own = (_: number, place: number) => inside(window, places[place]), base = { window, cases, ids: Int32Array.from(new Set(of.filter(own))), ...(item.office ? { dayHours: office!.dayHours } : {}) };
     if (what.kind === "step" && (what.next || what.instead !== undefined)) return { ...base, ids: Int32Array.from(new Set(of.filter((_, place) => inside(window, places[place]) && asked.does[place]))), ...what, held };
@@ -620,9 +643,17 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     const sides = [seconds!.filter(own), seconds!.filter((_, place) => !inside(window, places[place]))];
     const told = what.kind === "work" ? { kind: what.kind, step: what.step } : what.kind === "wait" ? { kind: what.kind, from: what.from, to: what.to } : what;
     if (rest && what.kind === "wait" && what.who >= before && what.who < marksFrom) return { ...base, ...told, sent: { name: spelled(what.who - before), others: rest }, median: [median(sides[0]), median(sides[1])], mean: [mean(sides[0]), mean(sides[1])] } as WeekFinding;
-    const { by, where } = rest && what.kind !== "case" ? whoOrWhere(what.who) : {}, apart = by ? { by: { ...by, others: rest! } } : where ? { where: { ...where, others: rest! } } : {};
+    const { by, where } = rest && what.kind !== "case" ? whoOrWhere(what.who) : {}, apart = by ? { by: { ...by, others: rest! } } : where ? { where: { ...where, value: valuesTold([where.value, ...further.get(item) ?? []]), others: rest! } } : {};
     return { ...base, ...told, ...apart, median: [median(sides[0]), median(sides[1])], mean: [mean(sides[0]), mean(sides[1])] };
   })];
+
+  /** Another finding's times beside those of the first. */
+  function joinedTo(lead: Candidate, { seconds, asked, best }: Candidate): void {
+    const { places, does, cases, when } = lead.asked, own = cases.length;
+    lead.seconds = inARow(Float64Array, lead.seconds!, seconds!);
+    lead.asked = { places: inARow(Uint8Array, places, asked.places), does: inARow(Uint8Array, does, asked.does), cases: inARow(Int32Array, cases, asked.cases), when: (place) => place < own ? when(place) : asked.when(place - own) };
+    lead.best = { ...lead.best, cases: [lead.best.cases[0] + best.cases[0], lead.best.cases[1] + best.cases[1]] };
+  }
 
   /** Whether it is told by when another step was done. */
   function byStep({ what }: Candidate): boolean { return what.kind === "step" && what.at !== undefined; }
@@ -1157,6 +1188,15 @@ const restWords = ({ unit, after }: WeekWindow) => after !== undefined ? "at tha
 /** "Dr Blanc", "Destination “Memphis”": with whom a wait or a step takes longer then, "" with everybody. */
 export const whoseWords = ({ by, where, sent }: { by?: { name: string }; where?: { label: string; value: string }; sent?: { name: string } }): string => by ? by.name : sent ? sent.name : where ? `${where.label} “${where.value}”` : "";
 
+function inARow<T extends Float64Array | Uint8Array | Int32Array>(kind: new (length: number) => T, first: T, then: T): T {
+  const both = new kind(first.length + then.length);
+  both.set(first); both.set(then, first.length);
+  return both;
+}
+
+/** Values as whoseWords quotes them, several as `7” or “8`. */
+const valuesTold = (values: readonly string[]): string => values.length < 2 ? values[0] : `${values.slice(0, -1).join("”, “")}” or “${values[values.length - 1]}`;
+
 /** The finding as a sentence. */
 export function weekSentence(item: WeekFinding, names: readonly string[], shown: (seconds: number) => string): ComparisonText[] {
   const { dayHours } = item, duration = dayHours === undefined ? shown : (seconds: number) => workingDuration(seconds, dayHours);
@@ -1223,7 +1263,7 @@ export const withoutSaidOfDay = (combined: readonly CombinedCause[], week: reado
   // Round LM-C304: or two days beside each other.
   const ofADay = (cause: CombinedCause["causes"][number]) => cause.kind === "day" || cause.kind === "when" && cause.step === null && cause.window.unit === "day", day = causes.find(ofADay), other = causes.find((cause) => !ofADay(cause));
   if (!waits || !day || !other) return true;
-  const isIt = (item: WithWhom) => other.kind === "who" ? [item.by?.name, item.sent?.name].some((name) => name?.trim().toLowerCase() === other.name.trim().toLowerCase()) : (other.kind === "value" || other.kind === "on") && item.where?.label === other.key && `“${item.where.value}”` === other.words;
+  const isIt = (item: WithWhom) => other.kind === "who" ? [item.by?.name, item.sent?.name].some((name) => name?.trim().toLowerCase() === other.name.trim().toLowerCase()) : (other.kind === "value" || other.kind === "on") && item.where?.label === other.key && `“${item.where.value}”`.split(/(?<=”)(?:, | or )(?=“)/u).includes(other.words);
   return !week.some((item) => item.kind === "wait" && item.window.unit === "day" && item.from === waits.from && item.to === waits.to && isIt(item));
 });
 

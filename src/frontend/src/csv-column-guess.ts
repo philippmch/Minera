@@ -276,7 +276,7 @@ const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|(?:^|_)act_?cod(?
  * Round LM-C69: what a step is called in more languages ("Činnost", "İşlem", "Tevékenység", "作業", "活动"). In those the
  * column of who did it was taken for the step, as neither was known and names are the longer texts.
  */
-const STEP_WORD = /(^|[^a-z])(arbeitsgang|aktion|andamento|movimentacao|tramitacao|(?:proces|werk)?stap|processtap|proces?steg|procestrin|cinnost|ukon|krok|udalost|czynnosc|zdarzenie|islem|adim|asama|faaliyet|tevekenyseg|muvelet|lepes|esemeny|vaihe|tapahtuma|toimenpide|handelse|aktivitet|haendelse|attivita|evento|atividade|etapa|fase|etape|evenement|statut|statuto|estado|situacao|stato)([^a-z]|$)|действие|операция|этап|событие|作業|工程|処理(?!者)|活动|活動|操作(?!人|员|員|者)|步骤|步驟|环节|事件|활동|작업(?!자)|단계|ενεργεια|δραστηριοτητα|βημα|σταδιο|κατασταση|إجراء|نشاط|خطوة|مرحلة|حالة|פעולה|שלב|סטטוס|אירוע/;
+const STEP_WORD = /(^|[^a-z])(arbeitsgang|aktion|andamento|movimentacao|tramitacao|(?:proces|werk)?stap|processtap|proces?steg|procestrin|cinnost|ukon|krok|udalost|czynnosc|zdarzenie|islem|adim|asama|faaliyet|tevekenyseg|muvelet|lepes|esemeny|vaihe|tapahtuma|toimenpide|handelse|aktivitet|haendelse|attivita|evento|atividade|etapa|fase|etape|evenement|statut|statuto|estado|situacao|stato)([^a-z]|$)|действие|операция|этап|событие|作業(?!者|員|班)|工程(?!师|師|員)|処理(?!者)|活动|活動|操作(?!人|员|員|者)|步骤|步驟|环节|事件|활동|작업(?!자)|단계|ενεργεια|δραστηριοτητα|βημα|σταδιο|κατασταση|إجراء|نشاط|خطوة|مرحلة|حالة|פעולה|שלב|סטטוס|אירוע/;
 /** Round LM-C137: how far the work is, or whether it is done, where a column called "Bearbeitung" says that. */
 const WORK_STATE = /^\W*(ja|nein|offen|neu|laufend|lauft|aktiv|begonnen|gestartet|beendet|abgeschlossen|erledigt|fertig|wartet|wartend|zuruckgestellt|storniert|abgebrochen|manuell|automatisch|in (bearbeitung|arbeit|prufung)|nicht .*)\W*$/;
 /** Round LM-C69: and who did it. Round LM-C114: "Quittiert von", "Ändrad av", a "Rep Name". Round LM-C70: "Gewijzigd door", "Geändert von", "Modifié par", Maximo's "CHANGEBY". Round LM-C113: "Ausgeführt von", "Freigegeben von". Round LM-C115: "Referent", vTiger's "Whodid", "Кем изменено". Round LM-C245: Nuxeo's "principalName". */
@@ -438,6 +438,25 @@ function engineRoles(names: readonly string[], rows: readonly string[][]): CsvRo
   return of && told && filled(of) && filled(told) ? {caseColumn: of, activityColumn: told} : null;
 }
 
+/**
+ * Round LM-C306: a clinical study's tables have the same names everywhere (CDISC SDTM): USUBJID is the patient, and each
+ * other name begins with the two letters of its table: DSDECOD and DSSTDTC of the disposition, AEDECOD of the adverse
+ * events, LBTEST and LBDTC of the lab. It opened by DSCAT, two kinds of rows, instead of by what happened. A table of
+ * one row per patient (DM) holds no such step. Null for other tables.
+ */
+function clinicalRoles(names: readonly string[], rows: readonly string[][]): CsvRoleColumns | null {
+  const find = (name: string) => names.find((other) => other.trim().toLowerCase() === name), patient = find("usubjid");
+  if (!patient) return null;
+  const several = (name: string | undefined) => name !== undefined && new Set(rows.map((row) => (row[names.indexOf(name)] ?? "").trim()).filter(Boolean)).size > 1 ? name : undefined;
+  for (const name of names) {
+    const table = /^([a-z]{2})(?:st)?dtc$/i.exec(name.trim())?.[1].toLowerCase();
+    if (!table) continue;
+    const step = several(find(`${table}decod`)) ?? several(find(`${table}test`)) ?? several(find(`${table}trt`)) ?? several(find(`${table}term`)) ?? (table === "sv" ? several(find("visit")) : undefined);
+    if (step) return {caseColumn: patient, activityColumn: step, timestampColumn: find(`${table}stdtc`) ?? name};
+  }
+  return null;
+}
+
 /** Whose a case is, many of which one has. */
 const OWNER_ID = /customer|client|account|vendor|supplier|partner|company|kunde|lieferant|firma/;
 
@@ -473,7 +492,7 @@ export function withoutOther(roles: CsvRoleColumns, names: readonly string[], ro
   // Round OW: a shop's sales, by whose they are (sales-lines.ts).
   const sales = names.at(-1) === SALE_COLUMN ? salesColumns(names.slice(0, -1), rows.map(row => row.slice(0, -1))) : null;
   if (sales) return {caseColumn: sales.customer, activityColumn: SALE_COLUMN, timestampColumn: sales.date};
-  const engine = engineRoles(names, rows);
+  const engine = engineRoles(names, rows) ?? clinicalRoles(names, rows);
   if (engine) return {...roles, ...engine};
   if (roles.resourceColumn && (calledForItsKind(names, rows, roles.resourceColumn) || names.includes(roles.resourceColumn) && kindsOfTasks(rows, names.indexOf(roles.resourceColumn)))) { const {resourceColumn: _, ...rest} = roles; roles = rest; }
   const {lifecycleColumn: lifecycle, ...others} = roles, at = lifecycle === undefined ? -1 : names.indexOf(lifecycle);
@@ -1033,6 +1052,29 @@ function saysTheRest(column: ColumnProfile, columns: readonly ColumnProfile[], r
 function within(rows: readonly string[][], index: number, outer: number): boolean {
   const held = new Map<string, string>();
   return rows.every(row => { const id = row[index] ?? "", value = row[outer] ?? "", known = held.get(id); if (known === undefined) held.set(id, value); return known === undefined || known === value; });
+}
+
+/** What a tracking service calls the text beside its status. */
+const FINER = /(?:^|[^a-z])(?:message|description|desc|details?|text|event|sub[ _-]?status|status[ _-]?(?:message|detail|text)|beschreibung|meldung|descripcion|descrizione|libelle)$/;
+/** The part of the steps that must come right after the same status for it to be too coarse, and how many different texts a step may be told in. */
+const STAYS_SAME = 0.25, FINEST = 40;
+
+/**
+ * Round LM-C306: a parcel tracker's "status" is "in_transit" four times in a row, and the "message" beside it says what happened: "Picked up",
+ * "Arrived at Facility", "Departed Facility". Where a status comes again and again within its cases and each text beside it goes with one status,
+ * the text is the step. Null where the status tells as much.
+ */
+export function finerStep(names: readonly string[], rows: readonly string[][], step: string | undefined, caseColumn: string | undefined): string | null {
+  const at = step === undefined ? -1 : names.indexOf(step), of = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
+  if (at < 0 || of < 0 || rows.length < 20 || !/(?:^|[^a-z])(?:status|state|code|tag)$/.test(folded(names[at]).trim())) return null;
+  const kinds = (index: number) => new Set(rows.map(row => (row[index] ?? "").trim()).filter(Boolean)).size, coarse = kinds(at);
+  let pairs = 0, same = 0;
+  const lasts = new Map<string, readonly string[]>(), stays: [readonly string[], readonly string[]][] = [];
+  for (const row of rows) { const id = row[of] ?? "", last = lasts.get(id); if (last) { pairs++; if (last[at] === row[at]) { same++; stays.push([last, row]); } } lasts.set(id, row); }
+  if (coarse < 2 || !pairs || same < STAYS_SAME * pairs) return null;
+  return names.find((name, index) => index !== at && index !== of && FINER.test(folded(name).trim()) && !personNamed(name) && !oldValueColumn(name)
+    && kinds(index) <= Math.min(FINEST, rows.length / 5) && rows.filter(row => (row[index] ?? "").trim()).length >= rows.length * 0.95
+    && within(rows, index, at) && stays.filter(([last, row]) => last[index] !== row[index]).length >= stays.length / 2) ?? null;
 }
 
 /** Round LM-C88: the column whose words say only whether a row starts or ends its step, where another text could be the step. */

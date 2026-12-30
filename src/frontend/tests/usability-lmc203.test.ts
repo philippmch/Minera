@@ -110,7 +110,7 @@ describe("whose work comes back", () => {
       return { attributes: {}, rows: [["Filled", at, "Ott"], ["Painted", at + HOUR, painter], ...(again ? [["Painted over", at + 2 * HOUR, painter] as Row] : []), ["Put together", at + 3 * HOUR, "Ott"]] };
     }));
     const said = wholly(handsNextSlices(wholly(casesOfLogSlices(traces, names)), new Uint8Array(traces.length), new Set())).map((item) => plainText(handsNextSentence(item, ["Boehm", "Krug", "Yilmaz", "Ott"], names)));
-    expect(said).toContainEqual(expect.stringMatching(/^After “Painted” by Boehm \(\d+% of the times\), “Painted over” comes next more often than after the others \(\d+%\)\.$/u));
+    expect(said).toContainEqual(expect.stringMatching(/^After “Painted” by Boehm \(\d+% of the cases\), “Painted over” comes next more often than after the others \(\d+%\)\.$/u));
     expect(said.filter((line) => line.includes("less often"))).toEqual([]);
   });
 });

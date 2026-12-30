@@ -85,7 +85,7 @@ describe("round LM-C171: a step done again by what or who did it first", () => {
   it("says after whom, in words that say what is done again", () => {
     const { table, running } = cases(changes(() => 0, ({ who }) => who === "Bo" ? 0.45 : 0.05));
     const lines = wholly(handsNextSlices(table, running, new Set())).map((item) => plainText(handsNextSentence(item, PEOPLE, NAMES)));
-    expect(lines).toContainEqual(expect.stringMatching(/^“Put in” is done again (?:later|right away) more often after Bo \(\d+% of the times\) than after the others \(\d+%\)\.$/));
+    expect(lines).toContainEqual(expect.stringMatching(/^“Put in” is done again (?:later|right away) more often after Bo \(\d+% of the cases\) than after the others \(\d+%\)\.$/));
   });
 });
 

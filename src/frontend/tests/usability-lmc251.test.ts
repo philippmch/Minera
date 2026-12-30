@@ -120,7 +120,7 @@ describe("round LM-C251: said once, and by name", () => {
   });
   it("names the one other person", () => {
     const item = { step: 0, then: 0, later: true as const, people: [{ name: "ct-2", times: 25, of: 100 }], others: { times: 0, of: 90, name: "ct-1" } };
-    expect(plainText(handsNextSentence(item, ["CT-1", "CT-2"], ["CT scan"]))).toBe("“CT scan” is done again later more often after CT-2 (25% of the times) than after CT-1 (0%).");
+    expect(plainText(handsNextSentence(item, ["CT-1", "CT-2"], ["CT scan"]))).toBe("“CT scan” is done again later more often after CT-2 (25% of the cases) than after CT-1 (0%).");
     expect(plainText(handsNextSentence({ ...item, others: { times: 0, of: 90 } }, ["CT-1", "CT-2"], ["CT scan"]))).toContain("than after the others (0%).");
   });
   it("tells last that whoever gets further is turned down less often", () => {

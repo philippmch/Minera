@@ -40,7 +40,7 @@ describe("round LM-C175: words", () => {
   });
   it("tell whose step it is that another comes after", () => {
     const item = { step: 0, then: 1, people: [{ name: "wolff", times: 31, of: 100 }], others: { times: 4, of: 100 } } as never;
-    expect(plainText(handsNextSentence(item, ["Wolff"], ["Probefahrt", "Nacharbeit"]))).toBe("After “Probefahrt” by Wolff (31% of the times), “Nacharbeit” comes next more often than after the others (4%).");
+    expect(plainText(handsNextSentence(item, ["Wolff"], ["Probefahrt", "Nacharbeit"]))).toBe("After “Probefahrt” by Wolff (31% of the cases), “Nacharbeit” comes next more often than after the others (4%).");
   });
   it("name further ranges without a second preposition", () => {
     expect(furtherValues({ more: [{ label: "of 1,300 or more", held: 40, cases: 100 }] } as unknown as OutcomeStandOut)).toBe("; also with 1,300 or more (40%)");

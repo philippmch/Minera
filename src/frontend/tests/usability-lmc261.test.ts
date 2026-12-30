@@ -38,7 +38,7 @@ describe("round LM-C261: what comes later, while cases still run", () => {
       if (doer === "Falk" && decided < ends) { truth.falk++; if (refused) truth.refused++; }
       return made(index, [[0, start, "Post"], [1, opinion, doer], ...(refused ? [...(luck() < 0.5 ? [[5, decided - 5 * HOUR, "Office"]] as Step[] : []), [3, decided, "Office"]] : [[2, decided, "Office"], [4, decided + (100 + 40 * luck()) * DAY, "Clinic"]]) as Step[]], ends);
     }));
-    const told = has(findingsOf(STEPS, traces).told, /by Falk .*“Refused”/)[0], share = Number(/Falk \((\d+)% of the times\)/.exec(told)?.[1]);
+    const told = has(findingsOf(STEPS, traces).told, /by Falk .*“Refused”/)[0], share = Number(/Falk \((\d+)% of the cases\)/.exec(told)?.[1]);
     expect(Math.abs(share - 100 * truth.refused / truth.falk)).toBeLessThanOrEqual(2);
   });
 });

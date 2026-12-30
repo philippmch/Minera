@@ -595,12 +595,13 @@ const wide = (share: number, others: number) => share - others >= 0.05 && share 
 
 const listed = (parts: readonly ComparisonText[][]): ComparisonText[] => parts.flatMap((part, at) => at ? [at === parts.length - 1 ? " and " : ", ", ...part] : part);
 
-/** "After “Repair” by Marek (28% of the times), “Failed again” comes next more often than after the others (6%)."; "After “Create requisition” K. Brandt does “Send back” in 34% of the cases, the others who decide there in 9%." */
-export function handsNextSentence({ less, rather, later, own, skips, among, step, then, people, others }: HandsNext, resources: readonly string[], names: readonly string[]): ComparisonText[] {
+/** "After “Repair” by Marek (28% of the cases), “Failed again” comes next more often than after the others (6%)."; Round LM-C306: "of the times" said of the first
+ * time a case comes to a step alone was not what came of all the times ("In Progress" by one firm: 38% of the first times, 22% of all). "After “Create requisition” K. Brandt does “Send back” in 34% of the cases, the others who decide there in 9%." */
+export function handsNextSentence({ less, each, rather, later, own, skips, among, step, then, people, others }: HandsNext, resources: readonly string[], names: readonly string[]): ComparisonText[] {
   const shown = people.slice(0, NAMED), more = people.length - shown.length, spelled = (name: string) => resources.find((resource) => resource.trim().toLowerCase() === name) ?? name;
   const again = step === then, often = `${less ? "less" : "more"} often`, the = `${others.name === undefined ? "the others" : spelled(others.name)} (${shareText(others.times, others.of)}).`;
   const doers = listed([
-    ...shown.map(({ name, times, of }, at): ComparisonText[] => [{ b: spelled(name) }, ` (${shareText(times, of)}${at ? "" : " of the times"})`]),
+    ...shown.map(({ name, times, of }, at): ComparisonText[] => [{ b: spelled(name) }, ` (${shareText(times, of)}${at ? "" : each ? " of the times" : " of the cases"})`]),
     ...(more ? [[`${more} more`]] : []),
   ]);
   if (own) return [`After “${names[step]}” `, { b: spelled(people[0].name) }, " does ", { b: `“${names[then]}”` }, ` in ${shareText(people[0].times, people[0].of)} of the cases, the others who decide there in ${shareText(others.times, others.of)}.`];

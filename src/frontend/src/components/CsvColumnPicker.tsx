@@ -8,7 +8,7 @@ import {stepTablesText} from "../step-tables";
 import {LongNote} from "./LongNote";
 import {callTime, callWentTo, pieceBeside} from "../csv-call-legs";
 import {itemBeside} from "../csv-shifts-and-prospects";
-import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
+import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, finerStep, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn, startNamed} from "../step-durations";
@@ -173,6 +173,9 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   if (activityAt >= 0 && guessed.activityColumn && guessed.activityColumn !== named.activityColumn && (rowCodes(rows, activityAt) || tellsResults(rows, activityAt) || stepBeside(names, rows, named.activityColumn, picked.caseColumn) !== undefined || kindBeside(names, rows, activityAt, picked.caseColumn ? names.indexOf(picked.caseColumn) : -1) !== undefined || neverMoves(rows, activityAt, picked.caseColumn ? names.indexOf(picked.caseColumn) : -1))) picked.activityColumn = guessed.activityColumn;
   // Round LM-C66: steps written as codes go by the column that names them.
   picked.activityColumn = codeNameColumn(names, rows, picked.activityColumn, [...used]) ?? picked.activityColumn;
+  // Round LM-C306: "in_transit" four times in a row is what the message beside it says.
+  const finer = finerStep(names, rows, picked.activityColumn, picked.caseColumn ?? guessed.caseColumn);
+  if (finer !== null && !used.has(finer)) picked.activityColumn = finer;
   if (picked.activityColumn === undefined) delete picked.activityColumn;
   // Round LM-C82: ids Excel shortened look alike, so the status was taken for the case and the ids for the steps.
   if (picked.activityColumn && picked.caseColumn && !named.caseColumn && shortenedIds(names, rows).some(({column}) => column === picked.activityColumn)) [picked.caseColumn, picked.activityColumn] = [picked.activityColumn, picked.caseColumn];

@@ -143,7 +143,7 @@ describe("round LM-C286: whose work is objected to", () => {
       if (luck() < (who === "Peeters" ? 0.27 : 0.09)) { const at = sent + wait(8, luck) * DAY; steps.push({ step: 2, at, more: { Channel: pick(["Letter", "Web", "Desk"], luck) } }, { step: 3, at: at + wait(20, luck) * DAY }); } else steps.push({ step: 4, at: sent + wait(12, luck) * DAY });
       traces.push(trace(id, steps, { Zone: pick(["1", "2", "3"], luck) }));
     }
-    expect(report(NAMES, traces).join("\n")).toMatch(/After “Written” by Peeters \(2\d% of the times\), “(?:Objected|Decided)” comes later more often/);
+    expect(report(NAMES, traces).join("\n")).toMatch(/After “Written” by Peeters \(2\d% of the cases\), “(?:Objected|Decided)” comes later more often/);
   });
 });
 
