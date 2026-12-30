@@ -12,7 +12,7 @@ import { VIEWS } from "../tools";
 import type { OcelDiscoveryResult } from "../types";
 import { withUnits } from "../unit-words";
 
-const Runs = ({ text }: { text: OcelLine }) => <>{text.map((run, place) => typeof run === "string" ? withUnits(run) : <strong key={place}>{withUnits(run.b)}</strong>)}</>;
+export const Runs = ({ text }: { text: OcelLine }) => <>{text.map((run, place) => typeof run === "string" ? withUnits(run) : <strong key={place}>{withUnits(run.b)}</strong>)}</>;
 type Open = (type: string, then?: OcelOpenThen) => void;
 
 /** Round LM-C314: a line, and the way to what it is about: its cases by themselves in their type's log, or the view there with its figures. */

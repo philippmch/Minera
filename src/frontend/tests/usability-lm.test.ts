@@ -153,6 +153,6 @@ describe("preparing an object-centric log", () => {
     expect(html).toContain(">orders</label>");
     expect(html).not.toContain("Object types JSON list");
     const unknown = renderToStaticMarkup(createElement(OcelPreparationWorkspace, { file, busy: false, onOpen: () => {} }));
-    expect(unknown).toContain("Object types JSON list");
+    expect(unknown).toContain("Kinds of objects, one per line");
   });
 });

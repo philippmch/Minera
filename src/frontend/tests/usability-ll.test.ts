@@ -49,7 +49,7 @@ describe("one object type of an object-centric log as a classic log", () => {
   it("lists the object types in the flatten form", () => {
     const html = renderToStaticMarkup(createElement(OcelPreparationWorkspace, { file: new File(["{}"], "orders.jsonocel"), busy: false, objectTypes: ["Item", "Order"], onOpen: () => {} }));
     // The form opens on Filter; the flatten choice is a select once picked (checked in the browser), the list is passed.
-    expect(html).toContain("Flatten to a classic log");
+    expect(html).toContain("One kind of object as an event log");
   });
 
   it("names the object-centric log a log came from, with the way back", () => {

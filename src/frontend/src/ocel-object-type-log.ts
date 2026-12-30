@@ -1,4 +1,8 @@
-import { requestOcelFlatten } from "./api";
+import { requestOcelFlatten, requestOcelTypeText } from "./api";
+import { casesOfLogSlices, keepLog } from "./flat-cases";
+import { UTC_CLOCK } from "./log-clock";
+import { readFlatLog } from "./ocel-in-short";
+import { wholly } from "./slices";
 import { keptXesFile } from "./kept-uploads";
 
 /**
@@ -24,4 +28,10 @@ export function objectTypeLogName(source: string, type: string): string {
 export async function objectTypeLogFile(ocel: File, type: string): Promise<File> {
   const blob = await requestOcelFlatten(ocel, { object_type: type }, true);
   return keptXesFile(blob, objectTypeLogName(ocel.name, type));
+}
+
+/** Round RH: the objects of a kind of another object-centric log, kept as a log opened before is: Compare holds the open one against it. */
+export async function keepObjectTypeLog(ocel: File, type: string): Promise<void> {
+  const { traces, names } = readFlatLog(type, await requestOcelTypeText(ocel, type, new AbortController().signal)), name = objectTypeLogName(ocel.name, type);
+  keepLog({ id: `${ocel.name} ${ocel.size} ${ocel.lastModified}\u0000${name}`, name, table: wholly(casesOfLogSlices(traces, names)), clock: UTC_CLOCK, filtered: false });
 }

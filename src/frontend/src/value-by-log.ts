@@ -95,7 +95,7 @@ export function* valuesByLogSlices(table: FlatCases, sides: CaseSides, many: num
 export function valueByLogSentence({ column, value, at, gap: [there, otherwise], reasons }: ValueByLog, logs: readonly string[], follow: boolean, steps: readonly string[], duration: (seconds: number) => string, mean: number): ComparisonText[] {
   const words = (gap: number, than: string) => Math.abs(gap) < WIDE / 2 * mean ? `about as long as${than}` : `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"} than${than}`;
   const [now, before] = [words(there, " the others"), words(otherwise, "").replace(/ (?:as|than)$/, "")];
-  return [{ b: `${follow ? "Since" : "In"} ${logs[at]}` }, ` cases with ${column} `, { b: `“${value}”` }, ` take `, { b: now }, ` in the same log, ${before} ${follow ? "before" : "in the other logs"}.`, ...texts(reasonsText(reasons, steps, duration))];
+  return [{ b: `${follow ? "Since" : "In"} ${logs[at]}` }, ` cases with ${column} `, { b: `“${value}”` }, ` take `, { b: now }, ` in the same log, ${before} ${follow ? "before" : logs.length === 2 ? `in ${logs[1 - at]}` : "in the other logs"}.`, ...texts(reasonsText(reasons, steps, duration))];
 }
 
 /** Round QY: a kind of cases told of, as the open log has them: which those are, to look at them by themselves. */

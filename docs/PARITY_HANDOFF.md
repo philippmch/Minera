@@ -17502,6 +17502,51 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RH, the hundred-eighty-fourth usability round: two object-centric logs are compared in sentences, an order is looked up with everything that happened to it, and a part of a log is kept by ticking it
+(big logs/speed/memory line, on RG, with LM-C321 merged). Frontend only.
+
+What people ask of an object-centric log after its first page: what is different since last month, what about order 99012, and give me only this part. None of the three had an answer that could be read.
+
+| | before | now |
+|---|---|---|
+| Compare and simulate, another log | how well the two graphs fit each other, a fitness and lists of links | choose the file, and it says: "The packages of “later” typically take 4 days, the packages of “earlier” 2.1 days. On average they take 1.9 days longer: 1.8 days more between “send package” and “package delivered”." A table of the kinds, a few sentences for each, those that do not differ in one line. 1.3 s for two logs of 6,000 events, 4.9 s for two of 103,395 and 85,215 |
+| More about one kind | flatten both logs, open Compare, choose the file | "Compare them in full" opens the kind beside the kind of the other log; the way back leads to the page it was opened from |
+| One order | its kind's log, which knows nothing of its parcel | "Look up an object" on Objects and events: its id or a part of it; its steps and between them those of its items, parcels, invoices; a wait far longer than usual beside what is usual; every object named can be opened. 0.6 s, 1.9 s with 103,395 events |
+| Keep a part | JSON lists of names, timestamps to be typed, "Object neighborhood level (0-32)" | tick kinds of objects or steps with how many there are, choose days, a value, or write ids one per line, keep them or leave them out |
+| Two orders to keep | the two alone (10 events), or with customers and staff everything these ever did (1,100 events) | "Also what belongs to them": their items, parcels and invoices, 23 events |
+| Prepare after another model was shown | the kinds of objects were forgotten and had to be typed | they stay |
+| An id the log does not have | "KeyError: 'nope'" | "This log has no “nope”." |
+
+What changed:
+- ocel-compare.ts (new): `compareAll`, `compareKindSlices`: each kind's objects as the log they open as, held against each other the way Compare holds two exports (begun-beside, held pairs, chance). Steps only one log has are told once above. The sentences are those of case logs, in the kind's name.
+- ocel-object.ts (new): `foundObjects`, `objectStory`, `withWhatBelongs`. What shares a step with an object belongs to it, but for kinds that are in everything (`sharedObjectTypes`) and kinds with more than 24.
+- ocel-in-short-worker.ts and ocel-in-short-help.ts: both are worked out in the helper thread of "In short"; `compareOcelLogs`, `openOcelObjects`.
+- components/OcelCompare.tsx, OcelObjects.tsx, OcelKeepPart.tsx (new). The graphs' fit is folded below the comparison. OcelPreparationWorkspace.tsx: `EVERYDAY_FILTERS` first, the others under "With every setting"; "steps" and "days" are said to the server as an activity filter and a window of time whose last day counts whole.
+- value-by-log.ts: with two logs the other one is named ("about as long in january").
+
+Checked in Chrome on shop_orders.json cut in two with three changes planted (`cut_ocel.py`: deliveries 2 days longer, 30% of the orders not confirmed, a new step): exactly these are told, on desktop, phone and dark. Two files of the same name, kinds spelled another way, a case log and a JSON that is none as the other file, ids that are not there. No C++ changed. The whole frontend test run: 16,971 of 16,971, and 16,985 of 16,985 with LM-C321 merged; five older tests that named the former texts of these pages were corrected before. Fifteen rules of this round switched off one at a time: a test fails for each, for three of them only after the tests were sharpened.
+
+Lessons:
+- Kinds that are in everything (customers, staff) decide whether an answer about an object is of use: with them two orders bring 1,100 events along, without them 23.
+- A hidden file input widened the page to 1,914 px, as the workspace gives every input the full width. Measure `scrollWidth` after each new page.
+- The server reads a request's settings up to 8,192 characters, some 500 ids.
+
+Ideas for RI, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- The folded expert forms, the pages under Reference API and "Complete … results" still speak of adapters, native responses and typed values; Relate logs, Event streams and Model files were not redone. "Simulate a log" beside the new comparison is one of them.
+- Object-centric comparison: nothing is said of how kinds go together ("2.1 items a parcel, 1.4 before"), and it has no download; the page's question to an assistant does not know of it.
+- Keeping some objects with what belongs to them leaves customers and staff out of their events. The server could keep them there without all their other events.
+- More than some 500 ids at once are refused: the server could read them from the request's body.
+- "Looking for what else stands out…" of an object-centric log takes about 5 s for 12,000 events; the kinds could be read on two helper threads.
+- "15% of the cases do a step more than once, most often “Video ident done”" stands in short below the cause that explains it.
+- Process models: "Miner › Inductive Miner › IM · log recursion" above the picture.
+- A carrier or a scanner that did a step reads "Person 3" where no other column holds its name.
+- Returns: a step done on Mondays, Wednesdays and Fridays in one place comes back as "on a Saturday" of the step before.
+- A committee with fewer than 120 cases a log is still not told.
+- `CompareChoice.before` is not kept in a saved analysis.
+- Laboratory and hospital systems named by letters only ("LIS") and services ("SCHUFA-Dienst") still count as people; "Lis" is also a surname.
+- Six numbers on 16 logs still stand on a name in the network; a stronger test for kinds of cases with few cases or long tails.
+
 Round RG, the hundred-eighty-third usability round: a question about an object-centric log goes to an assistant with what Minera found, its pages stand in one row, and every view has one left edge
 (big logs/speed/memory line, on RF, with LM-C320 merged). Frontend, and one number format in C++.
 

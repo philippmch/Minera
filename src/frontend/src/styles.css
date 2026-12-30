@@ -3947,3 +3947,30 @@ a.btn-ghost { text-decoration: none; }
 :where(.panel > fieldset) { border: 0; margin: 0; padding: 12px 0; min-width: 0; }
 /* Round RG: the button below a column of fields begins where the fields begin. */
 :is(.ocel-preparation-workspace, .ocel-execution-workspace, .ocel-io-advanced) fieldset > .btn-open { align-self: flex-start; }
+/* Round RH: two object-centric logs held against each other, and one object with all that happened to it. */
+.ocel-compare { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.ocel-compare-logs { margin: 14px 0; padding: 0; list-style: none; line-height: 1.6; }
+.ocel-compare-kinds { margin-bottom: 14px; }
+.ocel-compare-kinds thead th[colspan] { text-align: right; }
+.ocel-compare .in-short-part { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
+.ocel-compare .link-button { font-size: 13px; font-weight: 400; }
+.ocel-objects-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
+.ocel-objects-ask input { flex: 0 1 420px; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); background: var(--paper-raised); color: var(--ink); font: 14px var(--font-mono); }
+.ocel-objects-found { margin: 0 0 14px; padding: 0; list-style: none; line-height: 1.9; }
+.ocel-object h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
+.ocel-object h3 .link-button { font-size: 13px; font-weight: 400; }
+.ocel-object-values { display: flex; flex-wrap: wrap; gap: 2px 20px; color: var(--ink-70); font-size: 14px; }
+.ocel-object-own { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 14px; }
+.ocel-object-steps td { vertical-align: top; }
+.ocel-object-steps td:nth-child(2) { font-weight: 600; }
+.ocel-object-steps tr.beside td:nth-child(2) { font-weight: 400; color: var(--ink-70); padding-left: 18px; }
+.ocel-object-steps small { color: var(--ink-70); }
+.ocel-object-far { color: var(--copper-deep); }
+.ocel-object-with { display: inline-flex; flex-wrap: wrap; gap: 0 10px; margin-right: 14px; }
+.ocel-object-with .link-button, .ocel-objects-found .link-button { font-size: inherit; text-decoration: none; }
+.ocel-object-with .link-button:hover, .ocel-objects-found .link-button:hover { text-decoration: underline; }
+.ocel-execution-workspace .ocel-compare input.visually-hidden { width: 1px; }
+.ocel-compare .compare-other { position: relative; }
+.ocel-preparation-workspace fieldset.ocel-type-choice { flex-direction: row; margin: 0; gap: 8px 20px; }
+.ocel-preparation-workspace .ocel-type-choice legend { padding: 0; }
+.ocel-preparation-workspace .ocel-type-choice input { margin-left: 0; }

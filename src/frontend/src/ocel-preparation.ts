@@ -10,11 +10,14 @@ import { isOcelJsonDocument } from "./app-logic";
 import { markObjectCentricFile } from "./json-table";
 import { ocelFileOf } from "./ocel-io";
 
-export const OCEL_PREPARATION_METHODS=[['filter','Filter events and objects'],['split','Split into parts'],['enrich','Add relations between objects'],['flatten','Flatten to a classic log']] as const;
+export const OCEL_PREPARATION_METHODS=[['filter','Keep a part of it'],['split','Split into parts'],['enrich','Add relations between objects'],['flatten','One kind of object as an event log']] as const;
 export type OcelPreparationMethod=typeof OCEL_PREPARATION_METHODS[number][0];
+/** Round RH: what people ask for first, in their words; "steps" and "days" are said to the server as an attribute's values and a window of time. */
+export const EVERYDAY_FILTERS=[['object_types','Kinds of objects'],['steps','Steps'],['days','A time frame'],['object_values','A value of the objects, such as a status'],['objects','Certain objects, by their ids']] as const;
+export const EVERYDAY=new Set<string>(EVERYDAY_FILTERS.map(([id])=>id));
 export const OCEL_FILTERS=[['object_types','Object types'],['object_values','Objects by a value, such as a status'],['event_attribute','Event attribute'],['event_attribute_exact','Event attribute membership (exact)'],['object_attribute','Object attribute'],['object_attribute_exact','Object attribute membership (exact)'],['objects','Object IDs'],['events','Event IDs'],['timestamp','Event timestamp window'],['timestamp_exact','Timestamp window (exact bounds)'],['activity_type_matching','Activity/type matching'],['activity_type_matching_exact','Activity/type matching (exact)'],['object_count','Object counts per event'],['object_count_exact','Object counts per event (exact thresholds)'],['start_events','Lifecycle starts by type'],['end_events','Lifecycle ends by type'],['activities_object_type','Activities connected to a type'],['cc_object','Component containing an object'],['cc_length','Component size'],['cc_object_type','Components with an object type'],['cc_activity','Components with an activity']] as const;
-export const PREPARATION_GRAPHS=[['object_interaction_graph','Interaction'],['object_descendants_graph','Descendants'],['object_inheritance_graph','Inheritance'],['object_cobirth_graph','Co-birth'],['object_codeath_graph','Co-death']] as const;
-export interface OcelFilterForm {variant:OcelFilterSelector;positive:boolean;key:string;values:string;names:string;level:string;from:string;to:string;type:string;id:string;activity:string;minimum:string;maximum:string;counts:string;allowed:string;columnKind:'auto'|'scalar'|'timestamp';timestampKey:string;fromJson:string;toJson:string;matchingActivityKey:string;matchingObjectTypeKey:string;temporaryColumnMode:'native'|'literal';temporaryColumn:string;temporarySeparatorMode:'native'|'literal';temporarySeparator:string;
+export const PREPARATION_GRAPHS=[['object_interaction_graph','Take part in the same step'],['object_descendants_graph','One begins in a later step of the other'],['object_inheritance_graph','One begins in the step that ends the other'],['object_cobirth_graph','Begin in the same step'],['object_codeath_graph','End in the same step']] as const;
+export interface OcelFilterForm {variant:OcelFilterSelector|'steps'|'days';positive:boolean;key:string;values:string;names:string;level:string;from:string;to:string;type:string;id:string;activity:string;minimum:string;maximum:string;counts:string;allowed:string;columnKind:'auto'|'scalar'|'timestamp';timestampKey:string;fromJson:string;toJson:string;matchingActivityKey:string;matchingObjectTypeKey:string;temporaryColumnMode:'native'|'literal';temporaryColumn:string;temporarySeparatorMode:'native'|'literal';temporarySeparator:string;
  /** "object_values" (round PY): the texts to keep, or limits for numbers, and which of an object's values counts. */
  chosen:readonly string[];atLeast:string;atMost:string;moment:'last'|'ever'|'first';}
 export const DEFAULT_OCEL_FILTER:OcelFilterForm={chosen:[],atLeast:'',atMost:'',moment:'last',variant:'object_types',positive:true,key:'',values:'[]',names:'[]',level:'1',from:'',to:'',type:'',id:'',activity:'',minimum:'0',maximum:'100',counts:'{}',allowed:'{}',columnKind:'auto',matchingActivityKey:'ocel:activity',matchingObjectTypeKey:'ocel:type',temporaryColumnMode:'native',temporaryColumn:'',temporarySeparatorMode:'native',temporarySeparator:'',timestampKey:'ocel:timestamp',fromJson:'{"type":"timestamp","value":"2026-01-01T00:00:00Z"}',toJson:'{"type":"timestamp","value":"2026-01-02T00:00:00Z"}'};
@@ -24,10 +27,10 @@ export interface OcelEnrichmentForm {mode:'native'|'selected';graphs:Record<type
 export function defaultOcelEnrichment():OcelEnrichmentForm {return {mode:'native',graphs:Object.fromEntries(PREPARATION_GRAPHS.map(([id])=>[id,true])) as OcelEnrichmentForm['graphs'],lifecycle:'native'};}
 export interface OcelFlattenForm {type:string;activity:string;timestamp:string;}
 export const DEFAULT_OCEL_FLATTEN:OcelFlattenForm={type:'',activity:'',timestamp:''};
-export const polarityFilters=new Set<OcelFilterSelector>(['event_attribute','event_attribute_exact','object_attribute_exact','object_attribute','object_types','objects','events','cc_object_type','object_values']);
-export const typeFilters=new Set<OcelFilterSelector>(['start_events','end_events','activities_object_type','cc_object_type']);
-export const attributeFilters=new Set<OcelFilterSelector>(['event_attribute','event_attribute_exact','object_attribute_exact','object_attribute']);
-export const listFilters=new Set<OcelFilterSelector>(['object_types','objects','events']);
+export const polarityFilters=new Set<OcelFilterForm['variant']>(['event_attribute','event_attribute_exact','object_attribute_exact','object_attribute','object_types','objects','events','cc_object_type','object_values','steps']);
+export const typeFilters=new Set<OcelFilterForm['variant']>(['start_events','end_events','activities_object_type','cc_object_type']);
+export const attributeFilters=new Set<OcelFilterForm['variant']>(['event_attribute','event_attribute_exact','object_attribute_exact','object_attribute']);
+export const listFilters=new Set<OcelFilterForm['variant']>(['object_types','objects','events']);
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const escape=(value:string)=>value.replaceAll('\\','\\\\').replaceAll(',','\\,').replaceAll(':','\\:').replaceAll(';','\\;').replaceAll('|','\\|');
 function parse(text:string,label:string):unknown {try{return parseNativeJson(text);}catch{throw new Error(`${label} must be valid JSON.`);}}
@@ -46,6 +49,9 @@ export function typedOcelFilterValues(text:string):string {
  }).join(',');
 }
 export function ocelPreparationFilterQuery(form:OcelFilterForm):string {
+ if(form.variant==='steps'){const steps=names(parse(form.names,'Steps'),'Steps');return new URLSearchParams({variant:'event_attribute',positive:String(form.positive),attribute_key:'ocel:activity',attribute_values:steps.map(step=>'s:'+escape(step)).join(',')}).toString();}
+ // The last day counts whole: a bare date is its first moment.
+ if(form.variant==='days'){const q=new URLSearchParams({variant:'timestamp'});if(form.from)q.set('from',form.from+'T00:00:00Z');if(form.to)q.set('to',form.to+'T23:59:59.999999Z');return q.toString();}
  const q=new URLSearchParams({variant:form.variant});const variant=form.variant;if(polarityFilters.has(variant))q.set('positive',String(form.positive));
  if(variant==='event_attribute_exact'||variant==='object_attribute_exact'){q.set('attribute_key',form.key);q.set('attribute_values_json',form.values);q.set('column_kind',form.columnKind);}
  else if(attributeFilters.has(variant)){q.set('attribute_key',form.key);const values=typedOcelFilterValues(form.values);if(values)q.set('attribute_values',values);}
@@ -72,6 +78,12 @@ export function ocelPreparationFilterQuery(form:OcelFilterForm):string {
  }
  if(variant==='activity_type_matching'){const allowed=parse(form.allowed,'Allowed activities');if(!record(allowed))throw new Error('Allowed activities must be a JSON object.');const entries=Object.keys(allowed).sort().map(key=>{required(key,'Allowed object type');const list=names(allowed[key],'Allowed activities');if(!list.length)throw new Error('Allowed activity lists must not be empty.');return escape(key)+':'+list.map(escape).join('|');});if(entries.length)q.set('allowed',entries.join(';'));}
  return q.toString();
+}
+/** What is still missing before a part can be kept, in words; null when all is said. */
+export function missingForPart(form:OcelFilterForm):string|null {
+ if(form.variant==='days')return !form.from&&!form.to?'Choose the first or the last day first.':form.from&&form.to&&form.from>form.to?'The first day is after the last one.':null;
+ const what=({object_types:'Tick at least one kind of object first.',steps:'Tick at least one step first.',objects:'Write at least one id first.'} as Record<string,string>)[form.variant];
+ if(!what)return null;const chosen=parse(form.names,'Names');return Array.isArray(chosen)&&!chosen.length?what:null;
 }
 export function ocelPreparationSplitQuery(form:OcelSplitForm):string {const q=new URLSearchParams({variant:form.variant});if(form.variant==='ancestors_descendants'){q.set('object_type',required(form.type,'Central object type'));if(form.maximum)q.set('max_objects',size(form.maximum,'Maximum central objects',true));}else if(form.degree){const degree=Number(form.degree);if(!form.degree.trim()||!Number.isFinite(degree)||degree<0||degree>1)throw new Error('Maximum degree centrality must be from 0 through 1.');q.set('max_degree_centrality',form.degree);}return q.toString();}
 export function ocelPreparationEnrichmentQuery(form:OcelEnrichmentForm):string {const options:OcelEnrichmentOptions={};if(form.mode==='selected')options.graphs=PREPARATION_GRAPHS.filter(([id])=>form.graphs[id]).map(([id])=>id);if(form.lifecycle!=='native')options.lifecycle_qualifiers=form.lifecycle==='true';return ocelEnrichmentQuery(options);}

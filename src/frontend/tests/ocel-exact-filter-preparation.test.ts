@@ -140,7 +140,7 @@ describe("existing OCEL preparation UI exact criteria (SSR only)", () => {
   it("keeps exact selectors in the existing preparation workspace", () => {
     const html = display(createElement(OcelPreparationWorkspace, {file: source(), busy: false, onOpen: vi.fn()}));
     for (const variant of exactVariants) expect(html).toContain('value="' + variant + '"');
-    expect(html).toContain("Prepare object-centric data");
+    expect(html).toContain("Prepare the log");
   });
   it("explains scalar versus timestamp membership and retains literal JSON in the editor", () => {
     const filter: OcelFilterForm = {...DEFAULT_OCEL_FILTER, variant: "event_attribute_exact", values: '[{"type":"integer","value":9007199254740993}]'};

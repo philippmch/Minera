@@ -2410,6 +2410,8 @@ export default function App() {
           onOpen={loadFile}
           onOpenObjectType={(log, type, then) => {
             if (!ocelFile) return;
+            // Round RH: beside the same objects of another log, which are kept by now.
+            if (then?.beside) { compareNext.current = true; comparedFrom.current = null; }
             objectTypeOpen.current = { log, parent: ocelFile, parentName: ocelDataset ?? ocelFile.name, type, ...(then ? { then } : {}) };
             loadFile(log);
           }}
