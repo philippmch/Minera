@@ -131,15 +131,16 @@ function* lateWaits({ table, running }: Pick<LogCases, "table" | "running">, whe
 function* waitsOf(values: readonly CaseTime[], { table, running }: Pick<LogCases, "table" | "running">, when: CasePeriods, measure: SpanMeasure): Slices<Waits[]> {
   const { offsets, steps, ends, starts, ids } = table, walk = yield* caseTimesWalk(table, measure), out = values.map((value): Waits => ({ value, holders: [], spent: [], began: [], stands: [], apart: 0, onward: { took: [], there: [] } }));
   const own = values.map((): number[] => []), direct = values.map((): number[] => []);
+  // Round QH: of each step the times that end and those that begin there: every event was held against each of a dozen of them, three times.
+  const coming = table.names.map((_, step) => values.flatMap(({ to }, one) => to === step ? [one] : [])), going = table.names.map((_, step) => values.flatMap(({ from }, one) => from === step ? [one] : []));
   yield* inChunks(ids.length, (lower, upper) => { for (let index = lower; index < upper; index++) {
     if (when.of[index] < 0) continue;
     for (let one = 0; one < values.length; one++) own[one].length = direct[one].length = 0;
-    walk(index, (from, to, seconds) => { for (let one = 0; one < values.length; one++) if (values[one].to === to && values[one].from === from) own[one].push(seconds); });
+    walk(index, (from, to, seconds) => { for (const one of coming[to]) if (values[one].from === from) own[one].push(seconds); });
     const begin = offsets[index], end = offsets[index + 1];
-    for (let at = begin; at < end; at++) for (let one = 0; one < values.length; one++) {
-      const { from, to } = values[one];
-      if (from !== null && at > begin && steps[at - 1] === from && ends[at] >= ends[at - 1]) { out[one].onward.took.push(measure(ends[at - 1], ends[at])); out[one].onward.there.push(Number(steps[at] === to)); }
-      if (steps[at] === to && (from === null || at > begin && steps[at - 1] === from)) direct[one].push(from === null ? starts?.[at] ?? NaN : ends[at - 1]);
+    for (let at = begin; at < end; at++) {
+      if (at > begin && ends[at] >= ends[at - 1]) for (const one of going[steps[at - 1]]) { out[one].onward.took.push(measure(ends[at - 1], ends[at])); out[one].onward.there.push(Number(steps[at] === values[one].to)); }
+      for (const one of coming[steps[at]]) { const { from } = values[one]; if (from === null || at > begin && steps[at - 1] === from) direct[one].push(from === null ? starts?.[at] ?? NaN : ends[at - 1]); }
     }
     for (let one = 0; one < values.length; one++) {
       const { holders, spent, began, stands } = out[one], times = own[one], stay = times.length === direct[one].length, add = (seconds: number, time: number, waits: number) => { if (!Number.isNaN(time)) { holders.push(index); spent.push(seconds); began.push(time); stands.push(waits); } };

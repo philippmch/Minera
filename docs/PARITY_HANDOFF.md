@@ -17502,6 +17502,43 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QH, the hundred-fifty-eighth usability round: "In short" names what made a month bad, and no longer opens with news that is none
+(big logs/speed/memory line, on LM-C301 and QG). Frontend only.
+
+Every view was gone through on logs of 0.1 to 1.6 million events (deliveries, a circuit board factory, building permits). The views were quick; the first lines of "In short" were not always worth reading.
+
+| | before | now |
+|---|---|---|
+| factory: a bad supplier's lot, used up in a few days of April and of July | two lines blame the boards PCB-108 and PCB-102 and the months, 7% against 2% | they are one line in "What changed" that names the lot; "In short" keeps the line on the lot itself |
+| 330,000 deliveries: the first line | "75% of the cases started in Feb 2025 were ones with weather “dry”, 68% of those before and after" | the paths; a line on the restaurant with a low rating has its place |
+| 300,000 permits: the first line | "Since Q1 2025 19% of the new constructions have Current Status “complete”, 55% before" | gone: they are not over yet, and as many of the earlier ones had come as far by then |
+| finding what changed on 1.3 million events, by itself (all of "In short" there is as quick as before) | 7.4 s | 6.8 s |
+
+What changed:
+- **Whose cases a bad month comes from** (new spell-causes.ts, `because` in share-spells.ts). For a month in which more cases did a step, did it again or ended somewhere, every column is asked for one value whose cases are all there is to it: without them no more than a quarter of the difference is left, and they do it at other times as well. Then "That comes from the cases with SupplierLot “L-0417”: 20% of them did, 2% of the others then." stands in place of what the other boards did, and the same lot in other months or other boards is not told again. Columns that change within cases, say what came of them or only say that it was done are not asked.
+- **It comes last in "In short"** where another line names that value already.
+- **A few more of one kind of cases for a while are told last** (`slightSpell`): under ten points, and moving the average time by less than a twentieth.
+- **A status that comes with a later step is not there yet** (`statusAsSoonSlices` in as-soon.ts). Earlier cases are read as if the file had been made as soon after them. The status such a case would have had is that of those which stayed at the same step; where none did, it was taken for complete already. Now a status which nearly all of its cases, and fewer than half of the others, reach with a step they had yet to do counts as not reached.
+- **Tables instead of holding every event against a dozen times** (`waitsOf` in waits-began.ts), and one array filled without an iterator (`pairSlices` in combined-causes.ts).
+
+Checked: the answers of every helper job on seven logs are as before but for "changes" of the permits and of the factory; six made logs in which nothing is related to anything get no line that names a value, as before; "In short" of the tickets, orders and warehouse logs reads word for word as before. The whole frontend test run passes (16,246 of 16,246, on LM-C301). No C++ changed.
+
+Known: the cause of a month is one value of one column; two bad lots in the same month are told as the month. Changes for good and slow months do not look for one.
+
+Lessons:
+- Read the first line of every log as somebody who knows the place would: the three wrong ones were each true as a figure.
+- The profile of the findings is flat by now (garbage collection, sorting, counting, each under a tenth): more speed has to come from asking less.
+
+Ideas for QI, biggest first:
+- "In short" of 1.3 to 1.6 million events is still complete only after 17 to 22 s. Which of the questions never told anything on the harness' logs, and could they be asked last, or of a sample first?
+- The same naming of a cause for slow months (slow-spells.ts) and for what changed for good (change-origins.ts names steps, not columns).
+- Two slow machines of a column share a line in "In short"; a slow machine and a slow room do not.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round QG, the hundred-fifty-seventh usability round: "In short" of a big log is complete sooner, and a slow machine no longer takes the place of what else makes cases wait
 (big logs/speed/memory line, on LM-C301 and QF). Frontend only.
 

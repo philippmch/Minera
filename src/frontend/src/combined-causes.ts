@@ -1209,7 +1209,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       if ([a, b].some(({ numbers }) => numbers && restatesSpan(size, (index) => Number.isNaN(numbers[index]) ? null : String(numbers[index]), (index) => ways[way!].waits[index], 1))) continue;
       if (kind !== undefined) {
         // Only the cases of that kind are held against each other, everywhere below.
-        const beside = kind + 1, { from, to, waits } = ways[way!], all = side, own = Int8Array.from(all, (place) => place === 0 ? 0 : place === beside ? 1 : -1), part = (which: (index: number) => boolean) => sortedBy(placesOf(way!), waits, which);
+        const beside = kind + 1, { from, to, waits } = ways[way!], all = side, own = all.map((place) => place === 0 ? 0 : place === beside ? 1 : -1), part = (which: (index: number) => boolean) => sortedBy(placesOf(way!), waits, which);
         const both = part((index) => own[index] === 0), rest = part((index) => own[index] === 1), usual = middle(rest), asked = own.map((place, index) => place < 0 || Number.isNaN(waits[index]) ? -1 : Number(place === 0));
         if (both.length < FEWEST || surelyLonger(both, rest, logOf) < SURE_OF_FEW * errors || !compareMedians(merged(both, rest), both, read.least) || !far(middle(both), usual, WITHIN_KIND, read.least)) continue;
         const worst = worstWeeks(read, own, (index) => waits[index] > WITHIN_KIND * usual, (index) => !Number.isNaN(waits[index]), 0.25), calm = part((index) => own[index] === 0 && !worst.has(read.weeks[index]));

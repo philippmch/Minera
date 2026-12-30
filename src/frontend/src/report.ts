@@ -579,7 +579,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
     // Round LM-C158: that a step is behind, and since when, says why cases wait longer for it.
     behind = grows && ` and “${activityNames[grows.step]}”`, news = (f.changes ? changesInBrief(f.periods, f.changes.spells?.length ? { ...f.changes, spells: f.changes.spells.filter((spell) => !f.standstills?.some((item) => behindStandstill(item, spell))) } : f.changes, activityNames, duration) : []).filter(({ first, text }) => !(first && behind && text.some((run) => (typeof run === "string" ? run : run.b).includes(behind))));
   // Round LM-C139: not what the news says already ("more cases with Trade “Damp” go through “Survey”").
-  const newly = news.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
+  // Round QH: nor does a month in which more was done with one supplier's lot say what that lot does.
+  const newly = news.filter(({ because }) => !because).map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
   // Round LM-C161: that 16% of one model's repairs fail their test is said of one technician's repairs of it, 45%.
   const combined = f.combined ?? [], partly = (step: number, part: Parameters<typeof saysPartOf>[2]) => combined.some((item) => saysPartOf(item, step, part));
   // Round LM-C162: nor that cases of one hall take longer, or one surgeon's operations, where it is those of low priority, or the hernias.
@@ -648,7 +649,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C274: what a kind of cases waits for now is still to be helped.
   for (const item of heldUpOf(f)) { tell({ view: "timing", kind: item.ids.length >= MANY_HELD ? "news" : "longer", part: HELD_UP_PART }, heldUpSentence(item, activityNames, duration)); of(casesAt(item.ids, heldUpCases(item, activityNames), total)); }
   for (const item of newStepsBesides(f.newSteps ?? [], f.changes).slice(0, 1)) if (!newly.some((line) => line.includes(`“${activityNames[item.step]}”`))) { tell({ view: "timing", kind: "news", part: NEW_PART }, newStepSentence(item, activityNames, f.clock)); of(casesAt(item.ids, newStepCases(item, activityNames), total)); }
-  const tellNews = (told: typeof news) => { for (const { text, cases } of told) { tell(CHANGED, text); if (cases) of("group" in cases ? casesOfGroup(cases.group, total) : casesAt(cases.places, cases.words, total)); } };
+  const causedBy: { item: SummaryItem; label: string }[] = [];
+  const tellNews = (told: typeof news) => { for (const { text, cases, because, slight } of told) { tell(slight ? { ...CHANGED, kind: "slight" } : CHANGED, text); if (because) causedBy.push({ item: items[items.length - 1], label: because.replace(/^cases with /, "") }); if (cases) of("group" in cases ? casesOfGroup(cases.group, total) : casesAt(cases.places, cases.words, total)); } };
   tellNews(news.filter(({ first }) => first));
   const alone = f.systems && f.systems.work.without > 0 ? withoutPersonSentence(f.systems.work, duration, activityNames) : null;
   // Round LM-C176: one case in fifty is for the report.
@@ -1023,6 +1025,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
     const label = f.repeats!.by!.label, known = newly.some((line) => line.includes(`do “${f.repeats!.step}” more than once`)) || items.some((item) => item !== repeated && item.at && item.text.some((run) => (typeof run === "string" ? run : run.b).includes(label)));
     repeated.at = { ...repeated.at, kind: known ? "slight" : "plain" };
   }
+  // Round QH: where a line says what that lot does, the month in which more was done with it comes last.
+  for (const { item, label } of causedBy) if (items.some((other) => other !== item && other.at && other.at.kind !== "slight" && !causedBy.some((one) => one.item === other) && plainText(other.text).includes(label))) item.at = { ...item.at!, kind: "slight" };
   // Round LM-C271: that no two projects take the same path, or how long goes by from one entry to the next, is nothing a time sheet is opened for.
   // Round LM-C272: nor in the report, where all of it still stood.
   return (f.booked?.noProcess ? items.filter(({ at }) => !at || SHEET_KINDS.has(at.kind)) : items).map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));

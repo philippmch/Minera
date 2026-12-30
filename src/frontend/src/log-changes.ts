@@ -18,7 +18,7 @@ import { helped, type HelpWanted } from "./finding-help";
 import { leaverSlices, type Leavers } from "./how-far";
 import { originsOf, targetOriginsSlices, withOriginsSlices, type Cause, type ToldCause } from "./change-origins";
 import { amountCell, amountKey, chosenAmount, furtherAmounts, type ChosenAmount } from "./case-amounts";
-import { partGroupingSlices } from "./case-groups";
+import { partGroupingSlices, type Grouping } from "./case-groups";
 import { RUNNING, type TargetResult } from "./case-target";
 import { inBrief, inFull, texts, type ComparisonText, type Told } from "./compare";
 import { changeTold, sinceName, timeOf, type GroupOverview } from "./group-overview";
@@ -134,11 +134,11 @@ function* statusColumnsSlices(columns: readonly LogPart[], table: LogCases["tabl
 
 /** The parts of the log a change may be in; those of its columns; and which of them are ranges of an amount. */
 function* changeParts(traces: readonly Trace[], { table, running }: LogCases, breakdowns: readonly AttributeBreakdown[], { of, periods }: CasePeriods, amount: ChosenAmount | null) {
-  const parts = yield* withSameWorkSlices(yield* logPartSlices(yield* partGroupingSlices(traces, table, breakdowns), traces.length), table, of, periods.length, running);
+  const groupings = yield* partGroupingSlices(traces, table, breakdowns), parts = yield* withSameWorkSlices(yield* logPartSlices(groupings, traces.length), table, of, periods.length, running);
   // Round LM-C106: every column that is an amount by its name, the one picked first; `ofAmount`: the parts that are ranges of one.
   const amounts = amount ? [...(amount.difference ? [] : [amount]), ...furtherAmounts(table.amounts, amount)] : [], ofAmount = ({ by }: { by: string }) => amounts.some(({ id }) => id.includes(by)) || Boolean(amount?.id.includes(by));
   // Of what a case does its columns are asked: a step or a person stands for what is done there itself.
-  return { parts, columns: parts.filter((part) => part.column), amounts, ofAmount };
+  return { parts, columns: parts.filter((part) => part.column), amounts, ofAmount, groupings };
 }
 
 /** Round OB: what was found, and since when more or fewer cases keep the targets, with what that comes from. */
@@ -215,7 +215,7 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   // A step comes to be taken by a case, a person to work on it: what it is of is a column's to say.
   // Round LM-C131: a log of four years is shown by its quarters; what a bad March was is only seen by month.
   const months = /^cases started in (?:Q\d )?\d{4}$/.test(when.periods[0].name.words) ? yield* casePeriodSlices(cases.table, clock, measure, cases.later, true) : null;
-  yield* findSpells(found, cases, columns, columns.filter((part) => !ofAmount(part)), months ?? when, clock, measure, cutAtStart, periods, leavers);
+  yield* findSpells(found, cases, columns, columns.filter((part) => !ofAmount(part)), months ?? when, clock, measure, cutAtStart, periods, leavers, all.groupings);
   if (only) found.only = only;
   else if (periods?.change && !found.whole[0]?.gone) {
     const besides = yield* changeBesidesSlices(periods, held, columns.filter((part) => !ofAmount(part) && !saysOutcome(part.by.replace(/^(?:case|event):/, ""))), ended);
@@ -386,9 +386,9 @@ const A_MONTH = 31 * 86_400_000;
 /** From this part of a slow spell on, what cases did then is all there is to it. */
 const ALL_OF_IT = 0.75;
 /** Round LM-C130: what was otherwise for some months and passed again: how many cases came, how long they took and what of that is holidays, and what they did. */
-function* findSpells(found: LogChanges, cases: LogCases, columns: readonly LogPart[], kinds: readonly LogPart[], when: CasePeriods, clock: LogClock, measure: SpanMeasure, cutAtStart: readonly string[], whole: GroupOverview | null, leavers: Leavers | null): Slices<void> {
+function* findSpells(found: LogChanges, cases: LogCases, columns: readonly LogPart[], kinds: readonly LogPart[], when: CasePeriods, clock: LogClock, measure: SpanMeasure, cutAtStart: readonly string[], whole: GroupOverview | null, leavers: Leavers | null, groupings: readonly Grouping[]): Slices<void> {
   const took = leavers ? { ...when, seconds: when.seconds.map((seconds, index) => leavers.left[index] ? NaN : seconds) } : when, timed = leavers ? { ...took, of: when.of.map((at, index) => leavers.left[index] ? -1 : at) } : when;
-  const passed = yield* shareSpellSlices(cases, columns, kinds, took, new Set(cutAtStart), [...found.steps, ...found.ends ?? [], ...found.kinds]), slow = (yield* slowSpellSlices(cases, columns, timed, measure)).filter((spell) => !beginsChange(spell, found, whole));
+  const passed = yield* shareSpellSlices(cases, columns, kinds, took, new Set(cutAtStart), [...found.steps, ...found.ends ?? [], ...found.kinds], groupings), slow = (yield* slowSpellSlices(cases, columns, timed, measure)).filter((spell) => !beginsChange(spell, found, whole));
   let calendar: WorkCalendar | null = null;
   const daysOff = function* (): Slices<readonly string[]> { return (calendar ??= yield* workCalendarSlices(cases.table, clock)).daysOff; };
   const busy = yield* busySpellSlices(when, daysOff, kinds);
@@ -417,6 +417,9 @@ export interface PassedSpell {
   /** What its bars show. */
   what: string;
   periods: readonly { name: string; cases: number; value: number; held?: number; usable: boolean; within: boolean }[];
+  /** Round QH: whose cases it comes from (share-spells.ts), as "cases with SupplierLot “L-0417”"; and that it is of little weight. */
+  because?: string;
+  slight?: boolean;
 }
 /** Those that say how many cases came and how long they took are told before what changed for good, the others (what the cases did or were) after it. */
 export const passedSpells = (changes: LogChanges, names: readonly string[], duration: (seconds: number) => string): readonly PassedSpell[] => allPassed(changes, names, duration, true);
@@ -424,8 +427,17 @@ export const passedShares = (changes: LogChanges, names: readonly string[], dura
 const allPassed = ({ busy, spells, passed }: LogChanges, names: readonly string[], duration: (seconds: number) => string, first: boolean): PassedSpell[] => [
   ...(first && busy || []).map((spell): PassedSpell => ({ ...said(busySpellTold(spell)), cases: busySpellCases(spell), from: spell.from, behind: spell.behind, figure: "cases", of: spell.cases, values: spell.mean, what: "Cases started", periods: spell.periods.map((row) => ({ ...row, value: row.cases })) })),
   ...(first && spells || []).map((spell): PassedSpell => ({ ...said(slowSpellTold(spell, names, duration)), cases: slowSpellCases(spell), from: spell.from, behind: spell.behind, figure: "time", of: spell.cases, values: spell.mean, what: `Average duration of the ${spell.group?.name.words ?? "cases"}, by when they started`, periods: spell.periods.map((row) => ({ ...row, value: row.mean })) })),
-  ...(passed ?? []).filter(({ slows }) => first === (slows !== undefined)).map((spell): PassedSpell => ({ ...said(shareSpellTold(spell, names, duration)), cases: shareSpellCases(spell, names), from: spell.from, behind: spell.behind, figure: "share", of: spell.cases, values: [spell.held[0] / spell.cases[0], spell.held[1] / spell.cases[1]], what: "Share of the cases that did, by when they started", periods: spell.periods.map((row) => ({ ...row, value: row.cases ? row.held / row.cases : 0 })) })),
+  ...(passed ?? []).filter(({ slows }) => first === (slows !== undefined)).map((spell): PassedSpell => ({ ...said(shareSpellTold(spell, names, duration)), cases: shareSpellCases(spell, names), from: spell.from, behind: spell.behind, figure: "share", of: spell.cases, values: [spell.held[0] / spell.cases[0], spell.held[1] / spell.cases[1]], what: "Share of the cases that did, by when they started", periods: spell.periods.map((row) => ({ ...row, value: row.cases ? row.held / row.cases : 0 })), ...(spell.because ? { because: spell.because.group.name.words } : {}), slight: slightSpell(spell) })),
 ];
+/**
+ * Round QH: "75% of the cases started in Feb 2025 were ones with weather “dry”, 68% of those before and after" was the first thing said of 330,000 deliveries, before
+ * that one version of the app has four times as many cancelled. A few more of one kind of cases for a while, which hardly moves the average, are told last.
+ */
+const slightSpell = ({ deed, cases, held, takes, slows }: ShareSpell): boolean => {
+  const gap = Math.abs(held[1] / cases[1] - held[0] / cases[0]);
+  return deed.kind === "of" && slows === undefined && gap < FEW_MORE && (!takes || gap * Math.abs(takes[0] - takes[1]) < HARDLY * Math.min(...takes));
+};
+const FEW_MORE = 0.1, HARDLY = 0.05;
 
 const said = (told: Told) => ({ told, text: inFull(told) });
 
@@ -538,7 +550,7 @@ export function wholeChangeTold(periods: GroupOverview | null | undefined, chang
 /** How much more or less often cases do something from which on that is news beside two steps that changed places. */
 const FAR_APART = 0.2;
 /** A line of what changed in short, and whether it is told before what cases do otherwise (as `passedSpells` and `passedShares` are). */
-export interface BriefChange { first: boolean; text: ComparisonText[]; /** Round LM-C253: the cases it is told of, by their places in the log or as a part of it, and in words. */ cases?: { places: ArrayLike<number>; words: string } | { group: CaseGroup } }
+export interface BriefChange { first: boolean; text: ComparisonText[]; /** Round LM-C253: the cases it is told of, by their places in the log or as a part of it, and in words. */ cases?: { places: ArrayLike<number>; words: string } | { group: CaseGroup }; /** Round QH: of a passed spell (PassedSpell). */ because?: string; slight?: boolean }
 
 /**
  * Round LM-C136: what changed, in short: each change with what it comes from, once. "Cases take longer: that comes from
@@ -547,7 +559,7 @@ export interface BriefChange { first: boolean; text: ComparisonText[]; /** Round
  */
 export function changesInBrief(periods: GroupOverview | null | undefined, changes: LogChanges, names: readonly string[], duration: (seconds: number) => string): BriefChange[] {
   const out: BriefChange[] = [], within = new Set<ShareChange>(), named = new Set<CaseDeed>(), all = [...shareChanges(changes), ...limitMoves(changes)];
-  const tell = (first: boolean, told: Told | null, cases?: BriefChange["cases"]) => { if (told) out.push({ first, text: inBrief(told), ...(cases ? { cases } : {}) }); };
+  const tell = (first: boolean, told: Told | null, cases?: BriefChange["cases"], passed?: Pick<PassedSpell, "because" | "slight">) => { if (told) out.push({ first, text: inBrief(told), ...(cases ? { cases } : {}), ...(passed?.because ? { because: passed.because } : {}), ...(passed?.slight ? { slight: true } : {}) }); };
   // Round LM-C253: those "What changed" keeps with its buttons.
   const partOf = (group: CaseGroup | null) => group ? { group } : undefined, sharedBy = (share: ShareChange) => share.behind.length ? { places: share.behind, words: shareChangeCases(share, names) } : partOf(share.group);
   // How many cases do what a change of these cases comes from, where that began with it.
@@ -580,7 +592,7 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   // Round LM-C140: a review now stands before every denial, and those with one take longer: that denied cases do is the same change.
   const stepNamed = ({ ofStep, origins }: PartChange) => Boolean(ofStep && origins?.length && origins.every(({ deed }) => all.some((share) => !share.group && share.deed === deed && share.takes)));
   for (const part of changes.parts) if (part !== main && !stepNamed(part)) tell(true, partTold(part), partOf(part.group));
-  for (const { told, behind, cases } of passedSpells(changes, names, duration)) tell(true, told, { places: behind, words: cases });
+  for (const spell of passedSpells(changes, names, duration)) tell(true, spell.told, { places: spell.behind, words: spell.cases }, spell);
   // The first two in short; "What changed" has them all.
   for (const change of furtherTimes(periods, changes).filter((other) => other !== wait).slice(0, 2)) tell(true, valueChangeTold(change, names, duration), timedOf(change));
   // Round LM-C250: refunded before the parcel is opened, hardly any case is sent an exchange: "What changed" has both.
@@ -591,7 +603,7 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   const otherSide = (share: ShareChange) => share.group !== null && ups.includes(share) && ups.slice(0, ups.indexOf(share)).some((other) => other.group?.id === share.group!.id && Math.abs(other.at - share.at) <= 1 && rises(other) !== rises(share));
   for (const share of shareChanges(changes)) if (!within.has(share) && !besideOrder(share) && !otherSide(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration), sharedBy(share));
   for (const change of changes.amounts) tell(false, valueChangeTold(change, names, duration), partOf(change.group));
-  for (const { told, behind, cases } of passedShares(changes, names, duration)) tell(false, told, { places: behind, words: cases });
+  for (const spell of passedShares(changes, names, duration)) tell(false, spell.told, { places: spell.behind, words: spell.cases }, spell);
   return out;
 }
 

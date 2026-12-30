@@ -129,16 +129,27 @@ export function* timeHoldsSlices(gap: number, table: FlatCases, side: SideOf, en
 /** The last step of each case, -1 for none. */
 const lastOf = ({ offsets, steps }: FlatCases, index: number): number => offsets[index] < offsets[index + 1] ? steps[offsets[index + 1] - 1] : -1;
 
-/** Cases of before the change that stand at a step, at least, for what their status is to be known. */
-const KNOWN = 10;
+/** Cases of before the change that stand at a step, at least, for what their status is to be known; and the part of a status' cases that do a step, and of the others at most, for it to come with that step. */
+const KNOWN = 10, COMES_WITH = 0.98, BY_OTHERS = 0.5;
 /**
  * What a status would have been had it been written down as soon ("Open" of what is closed by now): how many of the cases from before the
  * change that stand at the same step have it. `has`: which cases do in the file.
+ * Round QH: where none stands there for good, a status that comes with a later step is not there yet. Of a city's permits none stays at "Filed", as
+ * each gets a step with its last status, and those that had been filed only by then were taken for complete already: "since Q1 2025 19% of
+ * the new constructions have Current Status “complete”, 55% before" was the first thing said, and as many of the earlier ones had come as far by then.
  */
 export function* statusAsSoonSlices(has: Uint8Array, table: FlatCases, { table: short, cut }: AsSoon, side: SideOf): Slices<Float64Array> {
-  const size = has.length, stand = new Float64Array(table.names.length), held = new Float64Array(table.names.length), would = new Float64Array(size);
-  yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) { const last = lastOf(table, index); if (last >= 0 && side(index) === BEFORE) { stand[last]++; held[last] += has[index]; } } });
-  yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) { const last = cut[index] ? lastOf(short, index) : -1; would[index] = last >= 0 && stand[last] >= KNOWN ? held[last] / stand[last] : has[index]; } });
+  const size = has.length, width = table.names.length, stand = new Float64Array(width), held = new Float64Array(width), would = new Float64Array(size), did = [new Float64Array(width), new Float64Array(width)], of = [0, 0], seen = new Int32Array(width).fill(-1);
+  yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) {
+    const last = lastOf(table, index);
+    if (last < 0 || side(index) !== BEFORE) continue;
+    stand[last]++; held[last] += has[index];
+    of[has[index]]++;
+    for (let at = table.offsets[index]; at < table.offsets[index + 1]; at++) if (seen[table.steps[at]] !== index) { seen[table.steps[at]] = index; did[has[index]][table.steps[at]]++; }
+  } });
+  const needed = of[1] >= KNOWN ? [...stand.keys()].filter((step) => did[1][step] >= COMES_WITH * of[1] && did[0][step] <= BY_OTHERS * of[0]) : [];
+  const notYet = (index: number) => needed.some((step) => { for (let at = short.offsets[index]; at < short.offsets[index + 1]; at++) if (short.steps[at] === step) return false; return true; });
+  yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) { const last = cut[index] ? lastOf(short, index) : -1; would[index] = last < 0 ? has[index] : stand[last] >= KNOWN ? held[last] / stand[last] : has[index] && notYet(index) ? 0 : has[index]; } });
   return would;
 }
 
