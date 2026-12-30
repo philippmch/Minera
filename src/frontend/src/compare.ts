@@ -20,6 +20,7 @@ import { beyondLuck, errorsAmong } from "./chance";
 import { endBehind } from "./ended-otherwise";
 import { NO_VALUE } from "./case-columns";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
+import type { SlowBeside } from "./slow-where";
 import type { FlatCases } from "./flat-cases";
 import type { WithinTime } from "./late-starts";
 import { leastGap, leastGapBeside } from "./least-gap";
@@ -146,6 +147,8 @@ export interface Comparison {
   amount?: { label: string; groups: Pair<AmountFigures>; apart: boolean };
   /** Round LM-C237: how long the cases of each are in the phases of the process, where some are set. */
   phases?: readonly PhaseBeside[];
+  /** Round QR: what makes the slow cases of each slow. */
+  slow?: SlowBeside;
   /** Round QE: of a value of single steps (a machine, a person): what it takes at its own steps beside the same ones with others (own-steps.ts). */
   ownSteps?: OwnSteps;
   /** Round QD: the durations are only apart as cases of more steps are likelier to come to what the first group is told by (as-many-steps.ts); "partly": among cases of as many they still are, but no more than chance would have them. */
@@ -1030,6 +1033,8 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
       { header: `Typical, ${one} (${unit})`, kind: "hours" }, { header: `Typical, ${two} (${unit})`, kind: "hours" }, { header: `Times, ${one}`, kind: "count" }, { header: `Times, ${two}`, kind: "count" }],
       rows: compared.times.map((time) => [time.from === null ? "(the step itself)" : names[time.from], names[time.to], ...(open ? [] : [hours(time.perCase[0]), hours(time.perCase[1]), hours(time.perCase[0] - time.perCase[1]), time.notable ? "yes" : "no"]),
         hours(time.median[0]), hours(time.median[1]), time.times[0], time.times[1]]) },
+    ...(compared.slow ? [{ name: "Slowest cases compared", columns: [{ header: "What made them slow" }, ...[one, two].flatMap((name) => [{ header: `Slow cases, ${name}`, kind: "count" as const }, { header: `Share of the slow ones, ${name}`, kind: "percent" as const }]), { header: "Beyond chance" }],
+      rows: compared.slow.rows.map(({ words, cases, notable }) => [words, ...cases.flatMap((own, side) => [own, own / compared.slow!.slow[side]]), notable ? "yes" : "no"]) }] : []),
     ...(compared.ownSteps ? [ownStepsTable([{ of: [group[0].short], found: compared.ownSteps }], ["Cases"], names, unit)] : []),
     ...(compared.numbers?.length ? [{ name: "Numbers", columns: [{ header: "Number" }, { header: "Compared" }, ...[one, two].flatMap((name) => [{ header: `Cases with one, ${name}`, kind: "count" as const }, { header: `Typical, ${name}` }]), { header: "Beyond chance" }],
       rows: compared.numbers.map(({ name, per, mean, cases, figures, notable }) => [numberInSheet({ name, per }), mean ? "average" : "median", ...cases.flatMap((own, side) => [own, Number(figures[side].toPrecision(6))]), notable ? "yes" : "no"]) }] : []),

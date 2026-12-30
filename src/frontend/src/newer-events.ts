@@ -4,6 +4,7 @@
 import { csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { guessCsvRoles } from "./csv-column-guess";
 import { completeRecordsEnd } from "./csv-date-time";
+import { columnLabel } from "./case-target";
 import { fieldsAt, headedTable, type ParsedTable } from "./lookup-join";
 import { compareMedians, eventTimes, type SpanMeasure } from "./attribute-breakdown";
 import { stepsIn } from "./lean-cases";
@@ -15,36 +16,50 @@ import { dayFirstColumn, parseStartTime } from "./step-durations";
 import type { MineraExport, Trace } from "./types";
 import { element, EVENT, unpackedXes, valueOf, xesParts } from "./xes-text";
 
-export interface EventColumns { caseColumn?: string; activityColumn?: string; timestampColumn?: string; }
-export interface NewerCase { id: string; steps: string[]; /** Round QP: when each was done (ms), NaN where that cannot be read. */ at: number[]; }
+export interface EventColumns { caseColumn?: string; activityColumn?: string; timestampColumn?: string; resourceColumn?: string; lifecycleColumn?: string; }
+export interface NewerCase { id: string; steps: string[]; /** Round QP: when each was done (ms), NaN where that cannot be read. */ at: number[]; /** Round QR: what each says in the columns asked for beside these, in their order. */ more?: (readonly string[])[]; }
 
 /** Which columns hold the case, the step and its time: those of the open log where the file has them, else what the values say. */
 export function newerColumns({ names, rows }: ParsedTable, own?: EventColumns | null): EventColumns {
   const same = own?.caseColumn && own.activityColumn && [own.caseColumn, own.activityColumn, own.timestampColumn].every((name) => !name || names.includes(name));
   if (same) return own!;
-  const { caseColumn, activityColumn, timestampColumn } = guessCsvRoles(names, rows.slice(0, 200));
-  return { caseColumn, activityColumn, timestampColumn };
+  const { caseColumn, activityColumn, timestampColumn, resourceColumn, lifecycleColumn } = guessCsvRoles(names, rows.slice(0, 200));
+  return { caseColumn, activityColumn, timestampColumn, resourceColumn, lifecycleColumn };
 }
 
+/** Round QR: beside the columns' ids ("case:Site", "event:Amount"), who did a step and whether it was started or done. */
+export const WHO = "who", LIFECYCLE = "lifecycle";
+/** Which column of the file each of these is, -1 for none: one of the case may be written "case:Site" or "Site". */
+const placesOf = (more: readonly string[], names: readonly string[], roles: EventColumns): number[] => more.map((id) => {
+  if (id === WHO) return names.indexOf(roles.resourceColumn ?? "");
+  if (id === LIFECYCLE) return names.indexOf(roles.lifecycleColumn ?? "");
+  const label = columnLabel(id), whole = names.indexOf(`case:${label}`), own = names.indexOf(label);
+  return id.startsWith("case:") && whole >= 0 || own < 0 ? whole : own;
+});
+
+interface Happened { step: string; at: number; more?: readonly string[]; }
 /** The rows of a table of events gathered by their case, each with its steps in the order of their times (of the rows where a time cannot be read). */
 class GatheredCases {
-  private cases = new Map<string, { step: string; at: number }[]>();
+  private cases = new Map<string, Happened[]>();
   private words = new Map<string, string>();
   private up = 0;
   private down = 0;
   private last = NaN;
   constructor(private dayFirst: boolean) {}
-  add(id: string | undefined, step: string | undefined, time: string | undefined): void {
+  add(id: string | undefined, step: string | undefined, time: string | undefined, more?: readonly string[]): void {
     const key = id?.trim(), done = step?.trim();
     if (!key || !done) return;
     let events = this.cases.get(key);
     if (!events) this.cases.set(ownText(key), events = []);
-    let word = this.words.get(done);
-    if (word === undefined) this.words.set(word = ownText(done), word);
     const at = time === undefined ? NaN : parseStartTime(time, this.dayFirst);
     if (at > this.last) this.up++; else if (at < this.last) this.down++;
     this.last = at;
-    events.push({ step: word, at });
+    events.push(more ? { step: this.word(done), at, more: more.map((text) => text && this.word(text)) } : { step: this.word(done), at });
+  }
+  private word(text: string): string {
+    let word = this.words.get(text);
+    if (word === undefined) this.words.set(word = ownText(text), word);
+    return word;
   }
   *all(): Slices<NewerCase[]> {
     const found = [...this.cases], out: NewerCase[] = [];
@@ -74,9 +89,9 @@ export interface NewerTable { names: string[]; roles: EventColumns; cases: Newer
  * Round QQ: the cases of a table file read a piece at a time, or why there are none. Read whole and split into every cell, a file
  * of 480,000 rows held the page for a second, and one above 64 MB was refused.
  */
-export async function newerTableCases(file: File, own?: EventColumns | null, signal?: AbortSignal): Promise<NewerTable | string> {
+export async function newerTableCases(file: File, own?: EventColumns | null, signal?: AbortSignal, more: readonly string[] = []): Promise<NewerTable | string> {
   const table = await headedTable(file), turn = turnTaker(signal);
-  let names: string[] = [], delimiter = ",", roles: EventColumns | null = null, wanted: number[] = [], places: number[] = [], gathered: GatheredCases | null = null, carry = "", rows = 0;
+  let names: string[] = [], delimiter = ",", roles: EventColumns | null = null, wanted: number[] = [], places: number[] = [], besides: number[] = [], gathered: GatheredCases | null = null, carry = "", rows = 0;
   const take = async (text: string) => {
     let records = csvRecords(text, false, Number.POSITIVE_INFINITY);
     if (!roles) {
@@ -86,8 +101,10 @@ export async function newerTableCases(file: File, own?: EventColumns | null, sig
       const head = records.slice(1, HEAD_ROWS + 1).map((record) => csvHeaderNames(record, delimiter));
       roles = newerColumns({ name: file.name, names, rows: head }, own);
       const columns = [roles.caseColumn, roles.activityColumn, roles.timestampColumn].map((name) => name ? names.indexOf(name) : -1);
-      wanted = [...new Set(columns.filter((column) => column >= 0))].sort((a, b) => a - b);
+      const beside = placesOf(more, names, roles);
+      wanted = [...new Set([...columns, ...beside].filter((column) => column >= 0))].sort((a, b) => a - b);
       places = columns.map((column) => wanted.indexOf(column));
+      besides = beside.map((column) => wanted.indexOf(column));
       gathered = new GatheredCases(columns[2] >= 0 && dayFirstColumn(head.map((row) => row[columns[2]] ?? "")));
       records = records.slice(1);
     }
@@ -95,7 +112,7 @@ export async function newerTableCases(file: File, own?: EventColumns | null, sig
     if (places[0] < 0 || places[1] < 0) return;
     for (let at = 0; at < records.length; at++) {
       const cells = fieldsAt(records[at], delimiter, wanted);
-      gathered!.add(cells[places[0]], cells[places[1]], places[2] < 0 ? undefined : cells[places[2]]);
+      gathered!.add(cells[places[0]], cells[places[1]], places[2] < 0 ? undefined : cells[places[2]], more.length ? besides.map((place) => cells[place]?.trim() ?? "") : undefined);
       if (at % 512 === 511) await turn();
     }
   };
@@ -114,23 +131,24 @@ export async function newerTableCases(file: File, own?: EventColumns | null, sig
 }
 /** Characters read at once. */
 const PIECE = 1 << 20;
-function caseOf(id: string, events: { step: string; at: number }[]): NewerCase {
+function caseOf(id: string, events: Happened[]): NewerCase {
   if (!events.some(({ at }) => Number.isNaN(at))) events.sort((a, b) => a.at - b.at);
-  return { id, steps: events.map(({ step }) => step), at: events.map(({ at }) => at) };
+  return { id, steps: events.map(({ step }) => step), at: events.map(({ at }) => at), ...(events[0]?.more ? { more: events.map(({ more }) => more!) } : {}) };
 }
 
 const TRACE = /<trace\b[^>]*>[\s\S]*?<\/trace>/g, NAME = element("concept:name"), TIME = element("time:timestamp");
 /** Round QP: the cases of an XES log, plain or packed, read a part at a time. */
-export async function newerXesCases(file: File, signal?: AbortSignal): Promise<NewerCase[]> {
-  const cases = new Map<string, { step: string; at: number }[]>();
+export async function newerXesCases(file: File, signal?: AbortSignal, more: readonly string[] = []): Promise<NewerCase[]> {
+  const cases = new Map<string, Happened[]>(), keys = more.map((id) => element(id === WHO ? "org:resource" : id === LIFECYCLE ? "lifecycle:transition" : columnLabel(id)));
   for await (const part of xesParts(await unpackedXes(file))) {
     signal?.throwIfAborted();
     for (const trace of (await part.text()).match(TRACE) ?? []) {
-      const first = trace.search(/<event\b/), id = valueOf(first < 0 ? trace : trace.slice(0, first), NAME);
+      const first = trace.search(/<event\b/), head = first < 0 ? trace : trace.slice(0, first), id = valueOf(head, NAME);
       if (!id) continue;
       let events = cases.get(id);
       if (!events) cases.set(id, events = []);
-      for (const event of trace.match(EVENT) ?? []) { const step = valueOf(event, NAME); if (step) events.push({ step, at: parseStartTime(valueOf(event, TIME), false) }); }
+      const ofCase = keys.map((key) => valueOf(head, key).trim());
+      for (const event of trace.match(EVENT) ?? []) { const step = valueOf(event, NAME); if (step) events.push({ step, at: parseStartTime(valueOf(event, TIME), false), ...(more.length ? { more: keys.map((key, at) => valueOf(event, key).trim() || ofCase[at]) } : {}) }); }
     }
   }
   return [...cases].filter(([, events]) => events.length).map(([id, events]) => caseOf(id, events));
@@ -195,9 +213,10 @@ export function* newerOdditySlices(newer: readonly NewerCase[], data: Pick<Miner
 }
 
 /** Round QQ: the cases with something new as a sheet, and those at a step for unusually long. */
-export function newerTables({ odd }: Pick<NewerFound, "odd">, there: readonly StillThere[], own: string): SheetTable[] {
+export function newerTables({ odd }: Pick<NewerFound, "odd">, there: readonly StillThere[], own: string, kept: readonly SheetTable[] = []): SheetTable[] {
   const words = (known: boolean) => known ? "yes" : "no";
   return [
+    ...kept,
     ...odd.length ? [{ name: "New about them", columns: [{ header: "Case" }, { header: "What is new about it" }, { header: "Last step" }, { header: `Begun in ${own}` }], rows: odd.map(({ id, oddities, last, known }) => [id, oddities.map(oddityWords).join("; "), last, words(known)]) }] : [],
     ...there.length ? [{ name: "Long at a step", columns: [{ header: "Case" }, { header: "Last step" }, { header: "There for (hours)", kind: "hours" as const }, { header: "95% went on within (hours)", kind: "hours" as const }, { header: `Begun in ${own}` }], rows: there.map(({ id, step, seconds, usual, known }) => [id, step, seconds / 3600, usual / 3600, words(known)]) }] : [],
   ];

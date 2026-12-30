@@ -25,6 +25,7 @@ import { sinceExportSlices, sinceHead, sinceRows, type SinceRow } from "../since
 import { known, sharedSlices, SLICED_EVENTS, type Slices } from "../slices";
 import type { MineraExport, Trace } from "../types";
 import type { WorkingSchedule } from "../working-hours";
+import { slowBesideSlices } from "../slow-where";
 import { useGroupings } from "./useGroupings";
 import { useSliced } from "./useSliced";
 
@@ -198,7 +199,11 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
       if (byDay && begun?.soon) return tooSoonToTell(whole, begun.soon);
       // Round QD: whoever came by a machine at any step is a case of many steps: only what is there among cases alike in that is told.
       const alike = aside ? null : yield* alikeSidesSlices(traces, table.names.length, sides.sides, picked!.a, picked!.b);
-      if (!alike) return whole;
+      if (!alike) {
+        // Round QR: picked by how long they take, one group has all the slow cases.
+        const slow = held.running && (aside || picked!.grouping.id !== "duration") ? yield* slowBesideSlices({ table: own.table, running: held.running }, sides.sides, measure, aside ? null : picked!.a.given ?? null) : null;
+        return slow ? { ...whole, slow } : whole;
+      }
       const again = yield* compareSlices(own.table, alike, measure, [], amount, own.by, held.rules, held.running, own.missing), phased = again && (yield* phasesBesideSlices(own.table, alike, held.running, phases, measure));
       return stillThere(whole, phased ? { ...again, phases: phased } : again);
     };

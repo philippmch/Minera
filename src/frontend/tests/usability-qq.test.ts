@@ -9,7 +9,7 @@ import { SlowWhere } from "../src/components/SlowestCases";
 import { newerCases, newerOddities, newerTableCases, newerTables, newerTimesSlices, xesSteps, type NewerTable } from "../src/newer-events";
 import { logCasesSlices } from "../src/over-time";
 import { inSlices, wholly } from "../src/slices";
-import { mostSlowWords, reasonWords, slowCaseSlices, slowCaseTable, slowWhoWords } from "../src/slow-where";
+import { mostSlowWords, reasonWords, slowCaseSlices, slowCaseTable, slowSharedWords } from "../src/slow-where";
 import { renamedLog, splitNamesOfLog } from "../src/split-names";
 import type { MineraExport, Trace } from "../src/types";
 import { SHEET_WORDS } from "../src/workbook-cover";
@@ -42,7 +42,7 @@ describe("why the slowest cases take so long", () => {
     expect(first).toMatchObject({ kind: "wait", step: 2, after: [1] });
     expect(first.cases).toHaveLength(12);
     expect(reasonWords(first, STEPS)).toBe("The wait for “Estimate”");
-    expect(slowWhoWords(first)).toMatch(/^Kern: 100%, otherwise 2\d%$/);
+    expect(slowSharedWords(first, null)).toEqual([expect.stringMatching(/^waited for Kern: 100%, otherwise 2\d%$/)]);
   });
   it("names the step the others went through, and gives every slow case to one reason", () => {
     const through = slow.reasons.find(({ kind }) => kind === "through" || kind === "again")!;

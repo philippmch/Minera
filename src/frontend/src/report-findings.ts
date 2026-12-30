@@ -2,7 +2,7 @@
 // slices (slices.ts) so a big log's report does not hold the page.
 
 import { caseSpanSlices } from "./case-groups";
-import { slowCaseSlices, slowCaseTable } from "./slow-where";
+import { slowCaseSlices, slowCaseTable, slowSharedSlices } from "./slow-where";
 import { daysGroupSlices } from "./days-group";
 import { handsGroupsSlices } from "./hands-group";
 import { sheetWithUnits } from "./unit-words";
@@ -391,10 +391,11 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const early = ahead && !(request.rules ?? []).some(({ kind, a, b }) => kind === "before" && b === ahead.result.rule.b && a === ahead.result.rule.a) ? { ...ahead, often: brokenMostOften(ahead.result, traces, cases.table) } : null;
   // Round QQ: what made the slowest cases slow; not of a log most cases leave on the way, whose slow ones are those that stay.
   const slowCases = noProcess(traces) || casesLast(endings) || endings.stopped?.along ? null : yield* slowCaseSlices(cases, (yield* caseSpanSlices(cases.table, measure)).seconds, measure);
+  const slowShared = slowCases ? yield* slowSharedSlices(cases, slowCases, yield* casePeriodSlices(cases.table, clock, measure, cases.later)) : [];
   const longTails = noProcess(traces) ? [] : yield* longTailSlices(traces, cases, breakdowns, measure, schedule?.dayHours ?? null);
   const readings = noProcess(traces) ? [] : yield* readingSlices(traces, cases, breakdowns);
   const found = {
-    rules, ownApprovals, early, longTails, readings, slowCases, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+    rules, ownApprovals, early, longTails, readings, slowCases, slowShared, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, itsDays, shortBefore, standing, comesNext,
   };
   return { found, changes: function* () { return withoutHeldUp(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, heldUp); } };

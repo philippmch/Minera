@@ -18,6 +18,7 @@ import { likeliestFirst, sameStepQuestions, type StepQuestion } from "../same-st
 import { shownLogName } from "../opened-log-file";
 import { pathWords, shareCell, shareText } from "../report";
 import { sinceTables } from "../since-export";
+import { slowBesideIntro } from "../slow-where";
 import type { MineraExport } from "../types";
 import { useWorkingHours } from "../working-hours";
 import { GroupOverviewPanel } from "./GroupOverviewPanel";
@@ -267,6 +268,12 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
             {median.map((own, side) => <td key={side} className="num" title={`${count(cases[side])} of ${counted(side ? b.cases : a.cases)} come to it`}>{time(own)}</td>)}
             {back && again.map((own, side) => <td key={`back${side}`} className="num" title={`${count(own)} of the ${count(cases[side])} that come to it`}>{own ? shareCell(own, cases[side]) : "–"}</td>)}</tr>; }} />;
       })()}
+      {/* Round QR: an average hides that the slow cases of each may be slow for another reason. */}
+      {compared.slow && <More title="Why their slowest cases take so long" meta="share of the slow cases of each" rows={compared.slow.rows} apart={(item) => item.notable} intro={slowBesideIntro(compared.slow, names, duration)}
+        head={<tr><th>What made them slow</th>{heads}<th aria-label="Shares as bars" /></tr>}
+        row={({ words, cases, notable }) => { const { slow } = compared.slow!; return <tr key={words} className={notable ? undefined : "compare-chance"} title={notable ? undefined : "No more apart than chance would have them"}>
+          <td className="compare-label">{words}</td>{cases.map((own, side) => <td key={side} className={side ? "num" : "num compare-a"} title={`${count(own)} of ${counted(slow[side])}`}>{shareCell(own, slow[side])}</td>)}
+          <td className="compare-shares">{cases.map((own, side) => <i key={side} style={{ width: `${100 * own / slow[side]}%` }} />)}</td></tr>; }} />}
       {/* Round LM-C110: which of the two keeps to the rules set. */}
       <More title="How they keep the rules" meta="share of the cases that break each" rows={compared.rules}
         intro={`Of the cases each rule is for.${rulesLeft ? " Rules about the same values twice are left out here: they need the documents of every case, which are not kept beside the log shown." : ""}`}

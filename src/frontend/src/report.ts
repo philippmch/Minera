@@ -94,7 +94,7 @@ import { valueChangeSentence, valueText, type ValueChange } from "./value-change
 import { changePicture, endsPicture, mapPicture, periodsPicture, type ReportPicture } from "./report-pictures";
 import { namedWithUnit } from "./unit-words";
 
-import { afterWords, mostSlowWords, reasonWords, slowIntro, slowWhoWords, type SlowCases } from "./slow-where";
+import { afterWords, mostSlowWords, reasonWords, slowBesideIntro, slowIntro, slowSharedWords, type SlowCases, type SlowShared } from "./slow-where";
 export { shareText };
 
 /** A run of text; `b` in bold. */
@@ -265,6 +265,8 @@ export interface ReportFindings {
   /** Round LM-C236: how long cases are in each of the phases the steps were put into. */
   /** Round QQ: what made the slowest cases slow (slow-where.ts). */
   slowCases?: SlowCases | null;
+  /** Round QR: and what the cases with each of its reasons share. */
+  slowShared?: readonly (SlowShared | null)[];
   phases?: { stays: PhaseStays; phases: readonly Phase[]; ids: readonly string[] } | null;
   tied?: TiedUp | null;
   /** And what the cases of each period of `work` are worth. */
@@ -1222,14 +1224,14 @@ export function summaryBlocks(items: readonly SummaryItem[], opened: readonly Su
 
 /** The sections a log has something to say in, in the order of REPORT_SECTIONS. */
 /** Round QQ: what made the slowest cases slow. */
-function slowBlocks({ slowCases: slow, data, duration }: ReportFindings): ReportBlock[] {
+function slowBlocks({ slowCases: slow, slowShared, data, duration }: ReportFindings): ReportBlock[] {
   if (!slow) return [];
-  const names = data.activities.map((activity) => activity.name), who = slow.reasons.some((reason) => slowWhoWords(reason));
+  const names = data.activities.map((activity) => activity.name), shared = slow.reasons.map((reason, place) => { const words = slowSharedWords(reason, slowShared?.[place]).join("; "); return words.charAt(0).toUpperCase() + words.slice(1); }), common = shared.some(Boolean);
   return [
     { kind: "subheading", text: "Why the slowest cases take so long" },
     { kind: "text", small: true, text: [slowIntro(slow, duration)] },
-    { kind: "table", columns: [{ header: "What made them slow" }, { header: "Slow cases", right: true }, { header: "After" }, { header: "Their wait", right: true }, { header: "Usual wait", right: true }, ...who ? [{ header: "Waiting above all for" }] : []],
-      rows: slow.reasons.map((reason) => [reasonWords(reason, names), `${count(reason.cases.length)} (${shareText(reason.cases.length, slow.slow.length)})`, ...reason.kind === "wait" ? [afterWords(reason, names), duration(reason.here), duration(reason.usual)] : ["", "", ""], ...who ? [slowWhoWords(reason)] : []]) },
+    { kind: "table", columns: [{ header: "What made them slow" }, { header: "Slow cases", right: true }, { header: "After" }, { header: "Their wait", right: true }, { header: "Usual wait", right: true }, ...common ? [{ header: "What many of them share" }] : []],
+      rows: slow.reasons.map((reason, place) => [reasonWords(reason, names), `${count(reason.cases.length)} (${shareText(reason.cases.length, slow.slow.length)})`, ...reason.kind === "wait" ? [afterWords(reason, names), duration(reason.here), duration(reason.usual)] : ["", "", ""], ...common ? [shared[place]] : []]) },
   ];
 }
 
@@ -1514,6 +1516,11 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       { kind: "subheading" as const, text: "How long each step is waited for" },
       { kind: "text" as const, small: true, text: [`${eachTimeWhy(compared, names, given)}What each time typically took where it is over, the widest difference first.`] },
       { kind: "table" as const, columns: [{ header: "Time" }, ...heads], rows: each.map((item) => [upper(timeWords(item, steps)), spent(item.median[0]), spent(item.median[1])]) },
+    ] : []),
+    ...(compared.slow?.rows.some(({ notable }) => notable) ? [
+      { kind: "subheading" as const, text: "Why their slowest cases take so long" },
+      { kind: "text" as const, small: true, text: [slowBesideIntro(compared.slow, names, duration)] },
+      { kind: "table" as const, columns: [{ header: "What made them slow" }, ...heads], rows: compared.slow.rows.slice(0, ROWS).map(({ words, cases }) => [words, ...cases.map((own, side) => shareCell(own, compared.slow!.slow[side]))]) },
     ] : []),
     ...(kinds.length ? [
       { kind: "subheading" as const, text: "What kind of cases they are" },

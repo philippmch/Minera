@@ -17502,6 +17502,48 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QR, the hundred-sixty-eighth usability round: what many of the slowest cases with one reason share, two groups' reasons for slow cases side by side, newer events against the open log's rules and targets
+(big logs/speed/memory line, on LM-C309 and QQ). Frontend only.
+
+QQ's first three ideas. Timing said that 300 of 544 slow containers had waited for the empty to come back, and left open whose they were (nine in ten one consignee's). Compare said how much longer the cases of a group take, not whether their slow ones are slow for another reason. Newer events were held against what the open log's cases do, not against what its owner had set for them.
+
+| | before | now |
+|---|---|---|
+| Timing, "Why the slowest cases take so long" | whom they waited for | "What many of them share": also the value of a column, the month they started in or an amount, with its share among the other cases: "Consignee “Nordmart”: 89%, otherwise 12%" |
+| the same for a log whose slowest tenth takes 20 to 25% longer than half of all | left out | told (container.csv had nothing) |
+| the report, "How long cases take" | whom they waited for | the same column |
+| Compare | nothing on the slow cases | "Why their slowest cases take so long": the share of each group's slow cases for each reason, the widest difference first, those no more apart than chance behind "Show all"; also in the report and as the sheet "Slowest cases compared" |
+| Newer events against this log, rules or targets set | not asked | "The rules and targets of …": for each how many of the newer cases go against it and how many of the open log's did, those over their time that are not there yet, and the cases that did not before, with what they did; the sheet "Rules and targets not kept" |
+| the same, none set | | one sentence with links to Rules and Timing |
+
+What changed:
+- **What they share** (`slowSharedSlices` in slow-where.ts): of the cases with one reason at least a quarter have the value and at least one and a half times the share the other cases have, further apart than chance among all that were looked at (`sharesApart`). A value that is the person waited for is not said twice. `CLEARLY` is 1.2 instead of 1.25.
+- **Two groups** (`slowBesideSlices`): the slowest tenth of all cases compared, where each group has at least 12 of them. Not where the groups are picked by how long they take.
+- **Rules and targets** (new newer-kept.ts): the newer file is read with the columns the rules and targets name, who did a step and its lifecycle. A case the open log has goes on where it left it, and all cases of both are asked as Rules and Timing ask them, so that a second invoice with the number of an old one is found. A case that broke the rule in the open log already is counted apart. A rule set after the file was chosen is asked as soon as one comes back.
+- A file that begins long after the open log ends has cases begun before it: a step they lack is no breach (`begunCaseSlices` of the cases only that file has).
+
+Checked: in Chrome on fifteen logs, phone width and dark; Excel files and the report opened. The numbers for rules and targets on claims, a help desk and building permits, split at a day with the weeks after it as the newer file, are those of a count written apart in Python (kept_gen.py): 10 of 77, 284 of 284, 120 of 353, 11 of 202, 18 of 96 and the targets' 148 of 188, 211 of 998, 21 of 211. 955,032 events: every view settles within 4 s with no page stop above 0.21 s; what the slow cases share 0.6 s after Timing opens, the section on Compare 0.9 s, a newer file of 29,256 rows with two rules and a target 5 s, no stop above 0.14 s. The whole frontend test run passes (16,536 of 16,536, with this round's own 8), before LM-C309; with it 9,956 of 9,956 near the change. No C++ changed.
+
+Known: targets count a case as over its time and not there yet only while it still runs, as Timing does. Shares of the open log stand beside those of the newer cases without a word on chance: a file of a few weeks holds other cases than a year does.
+
+Lessons:
+- A reason is half an answer: "they waited for the empty" makes people ask whose. Look in the columns before they have to.
+- Say of a newer file what is new: 213 claims had missed their target before, and stood in front of those that miss it now.
+- Read the report's text by locator (`getByText`), not from `innerText`: its page is a shadow root.
+
+Ideas for QS, biggest first:
+- Where fewer than a tenth of the cases are far slower than the rest, which are all alike, Timing says nothing of them: the limit of the slowest tenth is then an ordinary time. Ask from which case on they are slow, not only at a tenth.
+- Newer events: links from Rules and from a target on Timing ("hold a newer export against these").
+- The answer for split steps carries counts for every case (C++), so that the log need not be fetched to name them.
+- "Case paths as a prefix tree", "Event streams with every method" and the acquisition form still speak of methods; they are for those who look for them by name.
+- A diagram for POWL (it shows its own graph).
+- The workload of each person where some cells are empty: the backend refuses it ("workload resource must be a string", log_to_features.cpp).
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample. A slow machine and a slow room do not share a line there.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round QQ, the hundred-sixty-seventh usability round: why the slowest cases take so long, newer events as big files with links to their cases, names of split steps from every case
 (big logs/speed/memory line, on LM-C308 and QP). Frontend only.
 

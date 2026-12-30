@@ -24,7 +24,7 @@ const NONE: readonly string[] = [];
 /** How the log's durations are counted (in working hours, where the switch is on) and said. */
 export function useDurations(data: MineraExport, traces: readonly Trace[]) {
   const [working] = useWorkingHours(), clock = useMemo(() => dataClock(data, traces), [data, traces]);
-  return useMemo(() => { const schedule = workingSchedule(working, clock); return { clock, working: schedule !== null, measure: schedule?.measure ?? calendarSeconds, words: durationWords(traces, clock, schedule) }; }, [working, clock, traces]);
+  return useMemo(() => { const schedule = workingSchedule(working, clock); return { clock, schedule, working: schedule !== null, measure: schedule?.measure ?? calendarSeconds, words: durationWords(traces, clock, schedule) }; }, [working, clock, traces]);
 }
 
 /** Round QO: the cases most like one of them, how long they took and how they ended. */

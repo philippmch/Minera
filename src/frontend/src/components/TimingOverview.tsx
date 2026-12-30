@@ -39,7 +39,7 @@ import { CaseEndNotes } from "./OpenCasesNote";
 import { useManyRounds } from "./PauseNotice";
 import { useWorkingHours, workingSchedule } from "../working-hours";
 import { SlowestCases, SlowWhere } from "./SlowestCases";
-import { slowCaseSlices, slowCaseTable } from "../slow-where";
+import { slowCaseSlices, slowCaseTable, slowSharedSlices } from "../slow-where";
 import { caseSpanSlices } from "../case-groups";
 import { caseTargets, targetCasesWords, targetColumns, useCaseTargets, withSpanTarget, type CaseTarget, type TimeLimit } from "../case-target";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "../over-time";
@@ -223,6 +223,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   const slowest = useMemo(() => slowestCases(durations), [durations]);
   // Round QQ: and what made the slowest tenth of them slow.
   const slowWhere = useSliced(function* () { return !cases || !endings || noProcess(traces) || casesLast(endings) || endings.stopped?.along ? null : yield* slowCaseSlices(cases, (yield* caseSpanSlices(cases.table, measure)).seconds, measure); }, [cases, endings, traces, measure], small);
+  // Round QR: and which kind of cases it was, for each reason.
+  const slowShared = useSliced(function* () { return cases && slowWhere ? yield* slowSharedSlices(cases, slowWhere, yield* casePeriodSlices(cases.table, clock, measure, cases.later)) : null; }, [cases, slowWhere, clock, measure], small);
   const caseWaits = useSliced(() => schedule && !startSource ? traceWaitSlices(data, traces, measure, Infinity) : known(null), [data, traces, startSource, schedule, measure], small);
   const serverWaits = useMemo(() => waitingSteps(data, Infinity), [data]);
   const everyWait: readonly WaitingStep[] = startSource ? steps?.waits ?? NO_WAITS : schedule ? caseWaits ?? NO_WAITS : serverWaits;
@@ -380,7 +382,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
             emptyText={`Nothing stands out: the wait from “${w.from}” to “${w.to}” is about as long whichever steps came before, whoever did “${w.from}” and whatever values the cases carry.`} /></td></tr>}
         </Fragment>; })}</tbody></table></CardRows>
     </>}
-    {slowWhere && cases && <SlowWhere found={slowWhere} cases={cases} names={activityNames} words={shown} busy={busy} onFilterCases={onFilterCases} />}
+    {slowWhere && cases && <SlowWhere found={slowWhere} shared={slowShared} cases={cases} names={activityNames} words={shown} busy={busy} onFilterCases={onFilterCases} />}
     {slowest.length > 0 && <SlowestCases slowest={slowest} cases={cases} measure={measure} words={shown} />}
   </section>;
 }

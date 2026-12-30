@@ -3022,6 +3022,8 @@ fieldset.csv-picker-roles { border: 0; margin: 0; padding: 0; min-width: 0; }
 .timing-overview h3 { margin: 1rem 0 .3rem; font-size: 1rem; }
 .timing-slowest { margin-top: .8rem; }
 .timing-slow-where .timing-slow-after { display: block; font-weight: 400; color: var(--ink-70); }
+.timing-slow-where .timing-slow-shared { display: block; }
+.newer-kept { display: block; }
 .timing-slowest > summary { cursor: pointer; font-weight: 600; }
 .timing-controls { display: flex; flex-wrap: wrap; gap: .8rem; align-items: flex-end; margin-bottom: .6rem; }
 .timing-controls label, .timing-steps label { display: flex; flex-direction: column; gap: .25rem; font-size: .78rem; }
