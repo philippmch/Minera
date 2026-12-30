@@ -32,7 +32,7 @@ import { farDateSlices, mainSpanSlices } from "./far-dates";
 import { ACROSS_GAP, computeLayout, edgeKey, type Fold, type GraphLayout, SLIDE_FOLD } from "./layout";
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
-import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, longWaitSlices, numberSlices, outcomeSlices, saidSlices, weekToldSlices, type FindingsAsked } from "./log-findings";
+import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, longWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, weekToldSlices, type FindingsAsked } from "./log-findings";
 import { caseEndingSlices, caseEndWordSlices, howFarTable, mostStop, reachedEnd, type CaseEndings } from "./open-cases";
 import { lateOutcomeTable } from "./late-outcomes";
 import { extraStepTable, skippedStepSlices, skippedStepTable } from "./skipped-steps";
@@ -57,6 +57,7 @@ import { bucketsPicture, workPicture, type ReportPicture } from "./report-pictur
 import { oneOwnerLog, ownerEndSlices } from "./owner-cases";
 import { bookedSheets, bookedSlices, hoursColumn, noProcess } from "./booked-hours";
 import { resourceWorkSlices } from "./resource-work";
+import { ownStandOutTable } from "./own-standouts";
 import { resourceWaitSlices } from "./resource-waits";
 import type { SheetTable } from "./sheet-export";
 import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
@@ -239,7 +240,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const first: ReportFindings = {
     data, clock, dateOnly, duration, fromStarts, summary, buckets, bucketsPicture: durationsPicture, map: null, mapNote: null, filters: [], allCases: request.allCases ?? null,
     workingHours: schedule ? workingHoursWords(request.working) : null, span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far,
-    repeats: null, stepDurations, stays, waits, answers, spans, tied, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, ...overTime(work), booked,
+    repeats: null, stepDurations, stays, waits, answers, spans, tied, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, started: table.starts !== null, ...overTime(work), booked,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(table.amounts!, amount), plan, share: amountPerQuantity(table.amounts, amount), ...(plan?.far.cases.length ? { furthest: { id: table.ids[plan.far.cases[0]], ...caseAgainstPlan(table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
   };
   tell({ ...first, complete: ["waits"] });
@@ -287,7 +288,7 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
   const measure = schedule?.measure ?? calendarSeconds;
   // Round NA: what the Event log found already.
   const find = {
-    longer: () => longerCaseSlices(asked), through: () => longerThroughSlices(asked), waits: () => longerWaitSlices(asked), steps: () => longerStepSlices(asked), outcomes: () => outcomeSlices(asked), said: () => saidSlices(asked), combined: () => combinedSlices(asked), numbers: () => numberSlices(asked),
+    longer: () => longerCaseSlices(asked), through: () => longerThroughSlices(asked), waits: () => longerWaitSlices(asked), steps: () => longerStepSlices(asked), outcomes: () => outcomeSlices(asked), said: () => saidSlices(asked), combined: () => combinedSlices(asked), numbers: () => numberSlices(asked), own: () => ownValueSlices(asked),
     late: () => longWaitSlices(asked, cases, clock, schedule?.dayHours ?? null),
     skipped: () => helped("skipped", asked, function* () { return yield* skippedStepSlices(yield* countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), yield* casePeriodSlices(cases.table, clock, measure, cases.later)); }, clock),
     week: () => weekToldSlices(asked, cases, clock, schedule?.dayHours ?? null),
@@ -306,16 +307,16 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
 /** What the helpers and the page find of what cases differ by, each finding as its own function gives it. */
 interface Differences {
   standstills: NonNullable<ReportFindings["standstills"]>; newSteps: NonNullable<ReportFindings["newSteps"]>; longer: Found<typeof longerCaseSlices>; through: Found<typeof longerThroughSlices>; waits: Found<typeof longerWaitSlices>; steps: Found<typeof longerStepSlices>;
-  outcomes: Found<typeof outcomeSlices>; said: Found<typeof saidSlices>; combined: Found<typeof combinedSlices>; numbers: Found<typeof numberSlices>; late: Found<typeof longWaitSlices>; skipped: Found<typeof skippedStepSlices>;
+  outcomes: Found<typeof outcomeSlices>; said: Found<typeof saidSlices>; combined: Found<typeof combinedSlices>; numbers: Found<typeof numberSlices>; own: Found<typeof ownValueSlices>; late: Found<typeof longWaitSlices>; skipped: Found<typeof skippedStepSlices>;
   week: Found<typeof weekToldSlices>; queues: Found<typeof queueWaitSlices>; growing: Found<typeof growingWaitSlices>; people: ReportFindings["resourceWork"]; hands: ReportFindings["resourceWaits"]; changes: LogChanges;
 }
 type Found<Find extends (...given: never[]) => Slices<unknown>> = ReturnType<Find> extends Slices<infer T> ? T : never;
 const NOTHING_DIFFERS = { longer: [], byStep: [], waitingLonger: [] } satisfies Partial<ReportFindings>;
 
 /** Those found so far as the report has them; what is told only beside another one once that is found too. */
-const differencesOf = ({ standstills, newSteps, longer, through, waits, steps, outcomes, said, combined, numbers, late, skipped, week, queues, growing }: Partial<Differences>, activities: readonly string[]) => ({
+const differencesOf = ({ standstills, newSteps, longer, through, waits, steps, outcomes, said, combined, numbers, own, late, skipped, week, queues, growing }: Partial<Differences>, activities: readonly string[]) => ({
   ...(standstills && { standstills }), ...(newSteps && { newSteps }), ...(longer && { longer }), ...(through && longer && { byStep: withoutOnesOfValues(through, longer) }), ...(waits && combined && { waitingLonger: withoutSentOn(waits, combined, activities) }),
-  ...(steps && { stepsLonger: steps }), ...(numbers && { numbers }), ...(outcomes && { outcomes }), ...(said && { said }), ...(combined && outcomes && week && { combined: withoutSaidOfDay(withoutSaidAfter(combined, outcomes), week) }),
+  ...(steps && { stepsLonger: steps }), ...(numbers && { numbers }), ...(own && { atOwnSteps: own }), ...(outcomes && { outcomes }), ...(said && { said }), ...(combined && outcomes && week && { combined: withoutSaidOfDay(withoutSaidAfter(combined, outcomes), week) }),
   ...(late && { lateOutcomes: late }), ...(skipped && { skippedSteps: skipped }), ...(week && { weekTimes: week }), ...(queues && { queues }), ...(growing && { growing }),
 });
 
@@ -477,6 +478,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     if (findings.byStep.length) tables.push(inUnit(stepStandOutTable(findings.byStep)));
     if (findings.waitingLonger.length) tables.push(inUnit(waitStandOutTable(findings.waitingLonger, activities)));
     if (findings.stepsLonger?.length) tables.push(inUnit(stepDurationStandOutTable(findings.stepsLonger, activities)));
+    if (findings.atOwnSteps?.length) tables.push(inUnit(ownStandOutTable(findings.atOwnSteps, activities)));
     if (findings.numbers?.length) tables.push(numberStandOutTable(findings.numbers));
     tables.push(...tables.splice(from).map(sheetWithUnits));
   }

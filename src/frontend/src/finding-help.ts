@@ -26,7 +26,7 @@ import { measuredBy, workingHours, workingSchedule, type WorkingNow } from "./wo
 export type CasesJob = "snapshots" | "repeats" | "looks" | "unordered" | "bursts" | "rounds";
 /** Findings a helper can work out (`cases`: nothing yet, but what the others begin with); each with what it says in log-findings.ts, week-times.ts, late-outcomes.ts, skipped-steps.ts, resource-work.ts and resource-waits.ts. */
 /** Round OV: "columns1" and "columns2" are the halves of "columns". Round PD: "ends" is no finding, but which cases still run or stopped early, which nearly all others and the page begin with. */
-export type FindingJob = "cases" | "ends" | "columns" | "columns1" | "columns2" | "longer" | "through" | "waits" | "outcomes" | "said" | "combined" | "numbers" | "steps" | "week" | "late" | "skipped" | "queues" | "growing" | "people" | "hands" | "changes" | CasesJob;
+export type FindingJob = "cases" | "ends" | "columns" | "columns1" | "columns2" | "longer" | "through" | "waits" | "outcomes" | "said" | "combined" | "numbers" | "own" | "steps" | "week" | "late" | "skipped" | "queues" | "growing" | "people" | "hands" | "changes" | CasesJob;
 
 /** What a finding depends on besides the cases, as it can be sent. */
 export interface FindingSettings {
@@ -97,21 +97,21 @@ const HALVED = 300_000, HALVES: readonly FindingJob[] = ["columns1", "columns2"]
  * What each helper does first; one without work takes the other's. Round PC: what takes long comes before what is soon found, so that
  * all of them end together: "numbers" was begun last of all, and the page and the other helper waited up to 5 s for it. The first two are lines of "In short" on most logs.
  */
-const LONG_FIRST: readonly FindingJob[] = ["longer", "outcomes", "numbers", "combined", "queues", "week", "steps", "said", "late", "people", "hands", "growing", "through", "skipped"];
+const LONG_FIRST: readonly FindingJob[] = ["longer", "outcomes", "numbers", "combined", "queues", "own", "week", "steps", "said", "late", "people", "hands", "growing", "through", "skipped"];
 const FIRST: readonly (readonly FindingJob[])[] = [["columns2", "ends", "cases", ...BY_CASES, "columns", "columns1", ...LONG_FIRST], ["columns", "columns1", "columns2", "ends", "changes", "combined", "waits", ...LONG_FIRST, ...BY_CASES], ["ends", "changes", "week", ...LONG_FIRST, ...BY_CASES]];
 /**
  * Round OB: what is found whatever is said of the log: with a step marked as an end or other working hours all
  * was found anew, also what cannot come out otherwise. Every finding goes by the steps' names, the log's span, its clock and the amounts picked.
  */
 export const WHATEVER: Partial<Record<FindingJob, readonly ("hours" | "endMarks")[]>> = {
-  cases: ["hours", "endMarks"], people: ["hours", "endMarks"], columns: ["endMarks"], columns1: ["endMarks"], columns2: ["endMarks"], waits: ["endMarks"], queues: ["endMarks"], growing: ["endMarks"], numbers: ["endMarks"],
+  cases: ["hours", "endMarks"], people: ["hours", "endMarks"], columns: ["endMarks"], columns1: ["endMarks"], columns2: ["endMarks"], waits: ["endMarks"], queues: ["endMarks"], growing: ["endMarks"], numbers: ["endMarks"], own: ["endMarks"],
 };
 /** What the answer to a question depends on, as a text; the clock apart. */
 const goesBy = ({ names, logSpan, hours, endMarks, stillOpen, picks, who }: FindingSettings, job: FindingJob): string =>
   JSON.stringify([names, logSpan, job === "ends" || picks, job === "hands" && (who ?? null), WHATEVER[job]?.includes("hours") || hours, WHATEVER[job]?.includes("endMarks") || [endMarks, openKey(stillOpen)]]);
 const countedAlike = ({ hours, picks }: Pick<FindingSettings, "hours" | "picks">) => JSON.stringify([hours, picks]);
 /** What begins at once, and what goes by the columns and begins once they are counted. */
-const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "growing", "people", "hands", "skipped"], AFTER_COLUMNS: readonly FindingJob[] = ["changes", "outcomes", "said", "combined", "longer", "waits", "numbers"];
+const AHEAD: readonly FindingJob[] = ["through", "week", "steps", "late", "queues", "growing", "people", "hands", "skipped"], AFTER_COLUMNS: readonly FindingJob[] = ["changes", "outcomes", "said", "combined", "longer", "waits", "numbers", "own"];
 /** Those that go by the columns, or are found sooner with them. */
 const WITH_COLUMNS: readonly FindingJob[] = [...AFTER_COLUMNS, "steps"];
 /** Round PC: those that need no table of the cases, nor which of them still run: a helper does them while the page is at that. */

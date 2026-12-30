@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–QD (2026-11-05 to 2026-12-29, cloud container)
+## Review-fix loop, rounds T–QF (2026-11-05 to 2026-12-30, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,46 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round QF, the hundred-fifty-sixth usability round: "In short" says in one line what a slow machine does
+(big logs/speed/memory line, on LM-C300 and QE). Frontend only.
+
+This round took up QE's first three ideas. QE had taught Compare to look at all steps of a machine together; whoever only opened the log still read about it by halves, or not at all.
+
+| 24 made logs with a machine 2.2 times as slow (12 where what follows its steps waits, 12 where its own steps come late) | before | now |
+|---|---|---|
+| named in "In short" | 20 | 23 |
+| as one line that says what it does | 0 | 23 |
+| as two or three lines about parts of it | 12 | 0 |
+| 33 made logs in which nothing is related to anything: values told of | | 0 |
+
+What changed:
+- **One line for one machine** (own-standouts.ts, "own" among the findings). "Cases with Machine “M03” on “Goods shipped” take longer: typically 27.2 days, the others 17.5 days" is now "After a step with Machine “M03” the next one is done 9.5 days later on average, after the same steps with others 5 days later." Asked of every column whose values change from step to step, but for who did it (Resources and "whom cases wait for" tell that) and columns that say how far a case has come. In "In short" it takes the place of the lines about the same value; in Cases by attribute and the report it stands first, and "Cases take longer with Machine “M03” on …", up to five times, is left out there. The waits by step stay, with their figures.
+- **It is the machine, and not its cases** (`longCases` in own-steps.ts). Where a region is slow, so are the machines only that region has. The other steps of the same cases have to take as usual, or what is left has to be beyond chance.
+- **Every case may come to it.** Compare has no group for a value all cases have; here three machines and twelve steps a case are no hindrance.
+- **An aisle, and not each of its shelves**: a value nine tenths of whose steps are of one told before it is the same thing. In a warehouse log of a million events the slow aisle is told for the first time: "“Kommissionieren” with Gang “G07” takes 7.5 minutes on average, with others 3 minutes."
+- **Nearly all of it at one step**: then the sentence is about that step only, in Compare as well.
+- **A sheet "At their own steps"** in the workbooks of Compare (one group, and side by side) and of the report.
+- Limits past which something is forgotten (`KNOWN_…`, `MOST_…`): some twenty were looked at. Past them they say nothing or look again; none gives a wrong answer as `KNOWN_SETS` did.
+
+Checked: finding it takes 0.1 to 0.7 s on logs of up to 1.7 million events, on a helper thread where there is one; "In short" of 1.3 million events is complete as soon as before (23 to 26 s after opening). Looked at in Chrome with 36,000 and 1.3 million events. The whole frontend test run passes (16,222 of 16,222). No C++ changed.
+
+Known: in 2 of 12 made logs with a slow region that has three machines of its own, one of these is named (800 cases each, a few dozen of them in the region): their steps are slower than the region's others by luck. The one planted machine not told is in a log of 800 cases as well (9.5 days, others 5.6: not beyond chance).
+
+Lessons:
+- What one view has learnt, look for in the others: Compare knew it since yesterday, and the first page did not.
+- A line that takes the place of others has to be let in wherever these were: the first bar was higher than theirs, and on 1.3 million events the old lines stayed.
+- gen_plant.py's `mown` puts the ends of a slow machine's steps past the end of the log, which then looks as if everything had become quicker in its last months: not a finding of the app's, but one of the script.
+
+Ideas for QG, biggest first:
+- "In short" of 1.3 million events is complete only after 23 s; its first lines stand after 2. See what the last ones wait for.
+- The waits by step in Cases by attribute still name the slow machine up to five times, so that no other value is left among them: ask for the next ones instead.
+- Two slow machines of a column share a line in "In short"; a slow machine and a slow room do not.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
 
 Round QE, the hundred-fifty-fifth usability round: Compare finds the slow machine, no longer loses cases of big logs, and marks hardly anything by luck
 (big logs/speed/memory line, on LM-C299 and QD). Frontend only.

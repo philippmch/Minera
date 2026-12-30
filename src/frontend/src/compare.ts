@@ -33,7 +33,7 @@ import { stepTimesSlices } from "./rounds";
 import type { SheetColumnKind, SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
 import { farApart, farGaps, howFarSlices, type FarApart, type HowFar } from "./how-far";
-import { ownStepsSentence, type OwnSteps } from "./own-steps";
+import { ownStepsSentence, ownStepsTable, type OwnSteps } from "./own-steps";
 import { phasesOfGap, type PhaseBeside } from "./phase-beside";
 import { shareText } from "./share-words";
 import { inChunks, wholly, type Slices } from "./slices";
@@ -1030,6 +1030,7 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
       { header: `Typical, ${one} (${unit})`, kind: "hours" }, { header: `Typical, ${two} (${unit})`, kind: "hours" }, { header: `Times, ${one}`, kind: "count" }, { header: `Times, ${two}`, kind: "count" }],
       rows: compared.times.map((time) => [time.from === null ? "(the step itself)" : names[time.from], names[time.to], ...(open ? [] : [hours(time.perCase[0]), hours(time.perCase[1]), hours(time.perCase[0] - time.perCase[1]), time.notable ? "yes" : "no"]),
         hours(time.median[0]), hours(time.median[1]), time.times[0], time.times[1]]) },
+    ...(compared.ownSteps ? [ownStepsTable([{ of: [group[0].short], found: compared.ownSteps }], ["Cases"], names, unit)] : []),
     ...(compared.numbers?.length ? [{ name: "Numbers", columns: [{ header: "Number" }, { header: "Compared" }, ...[one, two].flatMap((name) => [{ header: `Cases with one, ${name}`, kind: "count" as const }, { header: `Typical, ${name}` }]), { header: "Beyond chance" }],
       rows: compared.numbers.map(({ name, per, mean, cases, figures, notable }) => [numberInSheet({ name, per }), mean ? "average" : "median", ...cases.flatMap((own, side) => [own, Number(figures[side].toPrecision(6))]), notable ? "yes" : "no"]) }] : []),
     ...(compared.kinds.length ? [{ name: "Kinds of cases", columns: [{ header: "Column" }, { header: "Value" }, { header: `Cases, ${one}`, kind: "count" as const }, { header: `Cases, ${two}`, kind: "count" as const }, { header: `Share, ${one}`, kind: "percent" as const }, { header: `Share, ${two}`, kind: "percent" as const }, { header: "Beyond chance" }],

@@ -19,6 +19,7 @@ import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
 import { saidOutcomeSlices, type SaidOutcome } from "./said-outcomes";
 import { countedCasesSlices, logCasesSlices, type LogCases } from "./over-time";
 import { stepDurationStandOutSlices, type StepDurationStandOut } from "./path-reasons";
+import { ownStandOutSlices, type OwnStandOut } from "./own-standouts";
 import { turnedOrderSlices } from "./turned-orders";
 import { stepTimesSlices } from "./rounds";
 import { numberStandOutSlices, type NumberStandOut } from "./numbers-by-value";
@@ -47,7 +48,7 @@ const endingsOf = ({ traces, activities, logSpan, measure }: FindingsAsked) => c
 /** Round NH: by a helper thread, where the log has one and it goes by the same columns (`own` where that does not matter). */
 const byHelper = <T>(job: FindingJob, asked: FindingsAsked, own: () => Slices<T>, anyColumns = false): Slices<T> => anyColumns || areUsualColumns(asked.traces, asked.breakdowns, asked.measure) ? helped(job, asked, own) : own();
 
-const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepStandOut[]>(), comes = sharedSlices<OutcomeStandOut[]>(), said = sharedSlices<SaidOutcome[]>(), waiting = sharedSlices<WaitStandOut[]>(), steps = sharedSlices<StepDurationStandOut[]>(), combined = sharedSlices<CombinedCause[]>(), numbers = sharedSlices<NumberStandOut[]>(), late = sharedSlices<LateOutcome[]>();
+const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepStandOut[]>(), comes = sharedSlices<OutcomeStandOut[]>(), said = sharedSlices<SaidOutcome[]>(), waiting = sharedSlices<WaitStandOut[]>(), steps = sharedSlices<StepDurationStandOut[]>(), combined = sharedSlices<CombinedCause[]>(), numbers = sharedSlices<NumberStandOut[]>(), late = sharedSlices<LateOutcome[]>(), atOwn = sharedSlices<OwnStandOut[]>();
 
 /** The values whose cases take longer or shorter. */
 export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[]> => longer(asked.traces, keyOf(asked),
@@ -129,6 +130,10 @@ export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> =
     const found = yield* waitStandOutSlices(asked.traces, asked.breakdowns, asked.activities, days.size ? 2 * TOLD : TOLD, asked.measure), forTheDay = ({ step, direction, neighbour }: WaitStandOut) => direction === "before" ? days.has(step) : neighbour !== null && days.has(neighbour);
     return !days.size ? found : found.filter((item) => !forTheDay(item)).slice(0, TOLD).map(({ further, ...item }) => { const left = further?.filter((other) => !forTheDay(other)); return left?.length ? { ...item, further: left } : item; });
   }));
+
+/** Round QF: the values (a machine, a room) at whose own steps it takes longer or shorter, whichever steps they are. */
+export const ownValueSlices = (asked: FindingsAsked): Slices<OwnStandOut[]> => atOwn(asked.traces, keyOf({ ...asked, logSpan: null }, null),
+  () => byHelper("own", asked, function* () { return yield* ownStandOutSlices((yield* logCasesSlices(asked.traces, asked.activities, null)).table, asked.traces, asked.breakdowns, asked.measure ?? calendarSeconds); }));
 
 /** Whether all but the times a finding is told of are of the one who is slow at some hours or days: of two robots, the other one is the quicker. */
 const othersOf = ({ cases: [inside, outside] }: WeekFinding, { name, others }: StepDurationStandOut["reason"]) => name === "org:resource" && Math.abs(inside + outside - others) <= 0.02 * others;

@@ -19,7 +19,7 @@ import { caseEndingSlices } from "./open-cases";
 import { lateOutcomeSlices } from "./late-outcomes";
 import { logClock, sameClock, type LogClock } from "./log-clock";
 import { changesToSend, logChangeSlices } from "./log-changes";
-import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, saidSlices, type FindingsAsked } from "./log-findings";
+import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, type FindingsAsked } from "./log-findings";
 import { casePeriodSlices } from "./log-parts";
 import { burstSlices } from "./log-pauses";
 import { roundSlices } from "./log-rounds";
@@ -57,6 +57,7 @@ const jobs: Record<FindingJob, (prepared: Prepared) => Slices<unknown>> = {
   said: (prepared) => byColumns(prepared, saidSlices),
   combined: (prepared) => byColumns(prepared, combinedSlices),
   numbers: (prepared) => byColumns(prepared, numberSlices),
+  own: (prepared) => byColumns(prepared, ownValueSlices),
   changes: (prepared) => byColumns(prepared, function* ({ traces, breakdowns, activities, logSpan }) {
     const { clock, schedule, picks } = prepared, measure = prepared.asked.measure ?? calendarSeconds, cases = yield* casesOf(prepared);
     const endings = yield* caseEndingSlices(traces, activities, logSpan ?? null, schedule?.measure), periods = yield* periodOverviewSlices(cases, clock, measure);

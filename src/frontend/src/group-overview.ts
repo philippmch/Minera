@@ -26,7 +26,7 @@ import { shareText } from "./share-words";
 import type { Trace } from "./types";
 import { inChunks, wholly, type Slices } from "./slices";
 import { partedTimesWalk, type TimePart } from "./step-spans";
-import { groupOwnSteps, ownStepsSlices, type OwnSteps } from "./own-steps";
+import { groupOwnSteps, ownStepsSlices, ownStepsTable, type OwnSteps } from "./own-steps";
 import { middleOf } from "./timing-overview";
 import { underWaySlices } from "./under-way";
 import { ascending } from "./sorted";
@@ -634,6 +634,7 @@ export function overviewTables(overview: GroupOverview, label: string, working =
       rows: [...rows.flatMap((row) => row.far ? [{ name: row.name.short, far: row.far as FarCounts, apart: row.far.apart as FarApart | null }] : []), { name: "All cases", far: overview.far.all, apart: null }].flatMap(({ name, far, apart }) => overview.far!.steps.map((step, at) => [name, names[step], far.came[at], far.came[at] / Math.max(1, far.of[at]), far.left[at], far.left[at] / Math.max(1, far.past[at]), apart ? apart.left[at] ? "yes" : "no" : ""])) }] : []),
     { name: "Where the time goes", columns: [{ header: "From" }, { header: "To" }, { header: `All cases${overview.far?.ended ? " that get to the end" : ""} (${unit})`, kind: "hours" }, ...distinct.map((head) => ({ header: `${head} (${unit})`, kind: "hours" as const }))],
       rows: times.map((time, index) => [time.from === null ? "(the step itself)" : names[time.from], names[time.to], hours(time.perCase), ...rows.map((row) => hours(row.perCase[index]))]) },
+    ...(overview.ownSteps?.length ? [ownStepsTable(overview.ownSteps.map(({ name, found }) => ({ of: [name.short], found })), [label], names, unit)] : []),
     ...(overview.board ? endBoardTables(overview.board) : []),
     ...(overview.ends.length ? [{ name: "Ends by group", columns: [{ header: label }, { header: "Ends with" }, { header: "Cases", kind: "count" as const }, { header: "Share of those over", kind: "percent" as const }, { header: "Beyond chance" }],
       rows: overview.ends.flatMap((step, place) => [...rows.map((row) => [row.name.short, names[step], row.ends.cases[place], row.ends.over ? row.ends.cases[place] / row.ends.over : null, row.ends.apart[place] ? "yes" : "no"]),

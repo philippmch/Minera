@@ -9,11 +9,12 @@ import {
   attributeBreakdownSlices, attributeBreakdowns, breakdownTable, caseValues, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, sameInEveryCase, standOutSlices, wholeCases, wholeLogCounts,
   wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutTable, waitStandOutTable, withoutOnesOfValues, furtherWaitWords, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   renamedCounts, type WholeLogCounts, type WholeShares, stepStartKey, OWNER_KEY,
+  logStartSource,
 } from "../attribute-breakdown";
 import { NO_VALUE_GROUP } from "../case-groups";
 import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, withoutWaitParts, type CombinedCause } from "../combined-causes";
 import { tooManySteps, type WhoElse } from "../finding-help";
-import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, saidSlices, reachByValueSlices } from "../log-findings";
+import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, reachByValueSlices } from "../log-findings";
 import { amountPerQuantity, numberLine, numberStandOutTable } from "../numbers-by-value";
 import { sameWords } from "../step-pace";
 import { paceSentence, stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
@@ -42,6 +43,7 @@ import { eventsOf } from "../lean-cases";
 import { bandLimits } from "../number-bands";
 import type { StepsWith } from "../steps-only";
 import { type OnFilterSteps, StepsOnlyButton, StepsOnlyChoice } from "./StepsOnly";
+import { ownStandOutSentence, withoutOwnLonger } from "../own-standouts";
 import { namedWithUnit, sheetWithUnits, withUnits } from "../unit-words";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -204,7 +206,9 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const asked = useMemo(() => counted && !tooManySteps({ activities }) && { traces, breakdowns: findingColumns(traces, counted, measure), activities, logSpan, measure }, [traces, counted, activities, logSpan, measure]);
   const slower = useSliced(function* () {
     if (!asked) return null;
-    return { items: yield* longerCaseSlices(asked), steps: yield* longerThroughSlices(asked),
+    const items = yield* longerCaseSlices(asked);
+    // Round QF: and the machine or room at whose own steps it takes longer, whichever steps they are.
+    return { items, own: yield* ownValueSlices(asked), started: logStartSource(traces) !== null, steps: yield* longerThroughSlices(asked),
       // Round LM-C117: and what comes of them.
       outcomes: yield* outcomeSlices(asked),
       // Round OX: and what a column says came of them.
@@ -212,7 +216,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       // Round LM-C161: and where a value is missing, or two things come together.
       combined: yield* combinedSlices(asked) };
   }, [asked], false);
-  const longer = useMemo(() => slower && withoutLongerParts(slower.items, slower.combined ?? []), [slower]);
+  const longer = useMemo(() => slower && withoutOwnLonger(withoutLongerParts(slower.items, slower.combined ?? []), slower.own), [slower]);
   const byStep = useMemo(() => slower && withoutOnesOfValues(slower.steps ?? [], slower.items), [slower]);
   const outcomes = slower?.outcomes ?? null, combined = slower?.combined ? pairsWithNewsFirst(withoutSaidAfter(slower.combined, outcomes ?? [])) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
@@ -538,6 +542,12 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
           <ul>{told.map((item) => <li key={`${item.on ?? ""}:${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}</li>)}</ul>
         </div>
       ); })}
+      {slower && slower.own.length > 0 && (
+        <div className="attribute-breakdown-standout attribute-breakdown-own-steps">
+          <p className="filters-hint">At all steps with a value together it takes notably longer or shorter{part ? " (among these cases)" : ""}:</p>
+          <ul>{slower.own.map((item) => { const line = ownStandOutSentence(item, slower.started, activities, inWords); return line && <li key={item.label}>{line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{standOutKeep(item, null)}</li>; })}</ul>
+        </div>
+      )}
       {longer && longer.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-durations">
           <p className="filters-hint">Cases take notably longer or shorter with{part ? " (among these cases)" : ""}:</p>

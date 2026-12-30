@@ -29,8 +29,9 @@ import { answersNote } from "./asked-after";
 import type { DaysGroup } from "./days-group";
 import { type HandsGroup, handsGroupWords, isHandsGroup } from "./hands-group";
 import { groupsCovering, pathsOnce, stepRounds, type StepRun, stepRuns } from "./step-runs";
-import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
+import type { AttributeValueRow, DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { furtherWaitWords, waitWords } from "./attribute-breakdown";
+import { ownStandOutSentence, timeLost, withoutOwnLonger, type OwnStandOut } from "./own-standouts";
 import { whereLongerWords, type PlacedTimes } from "./where-longer";
 import { againIds, casesAt, casesOfGroup, casesOfStep, casesWithIds, casesWithValue, type FoundCases } from "./finding-cases";
 import { longerWaitText } from "./times-spared";
@@ -169,6 +170,9 @@ export interface ReportFindings {
   waitingLonger: readonly WaitStandOut[];
   /** Round LM-C77: on a log with step starts, the values with which steps themselves take longer or shorter. */
   stepsLonger?: readonly StepDurationStandOut[];
+  /** Round QF: the values at whose own steps it takes longer or shorter, whichever steps they are (own-standouts.ts), and whether the log knows when steps start. */
+  atOwnSteps?: readonly OwnStandOut[];
+  started?: boolean;
   /** Round LM-C200: the values whose cases or steps carry higher or lower numbers (waste, a rating, costs). */
   numbers?: readonly NumberStandOut[];
   /** Round LM-C117: the values whose cases go more or less often through a step, those they end with first. */
@@ -505,8 +509,28 @@ function withoutLateOrders(f: ReportFindings): ReportFindings {
   return { ...f, ...(f.changes ? { changes: { ...f.changes, order } } : {}), ...(f.outcomes ? { outcomes: f.outcomes.filter((item) => item.before === undefined || !late.some((plan) => oneOf(plan, item.step, item.before!) && label(plan) === item.label)) } : {}) };
 }
 
+/**
+ * Round QF: "Cases with Machine “M03” on “Goods shipped” take longer" and "Cases with Machine “M03” on “Ticket assigned” typically wait" for what is one thing:
+ * after its steps the next one comes twice as late, whichever they are. Told of the values that hold much of the time, two of a column at most, in the place of those lines.
+ */
+function ownStepsTold(f: ReportFindings): OwnStandOut[] {
+  const all = f.summary ? f.summary.mean * f.summary.count : 0, worked = f.stepDurations.reduce((sum, { total }) => sum + total, 0);
+  // Of what the work itself takes, as of anybody who is slower at it: hours of picking are little beside days of waiting for the lorry.
+  const much = (item: OwnStandOut) => timeLost(item) >= (item.found.mean >= FAR_LONGER * item.found.others ? ROOM_LOST : WAIT_LOST) * all || item.found.way === "work" && item.found.mean >= FAR_LONGER * item.found.others && timeLost(item) >= WORK_LOST * worked;
+  const slow = (f.atOwnSteps ?? []).filter((item) => timeLost(item) > 0 && much(item)), [first] = slow;
+  return first ? slow.filter(({ key, found }) => key === first.key && found.way === first.found.way).slice(0, 2) : [];
+}
+/** Those lines left out. */
+function withoutOwnParts(f: ReportFindings): ReportFindings {
+  const told = ownStepsTold(f);
+  if (!told.length) return f;
+  const its = ({ key, value, row }: { key: string; value: string; row?: AttributeValueRow }) => told.some((own) => own.key === key && (own.value === value || row?.values?.every((one) => told.some((other) => other.value === one))));
+  return { ...f, longer: f.longer.filter((item) => item.median < item.othersMedian || !its(item)), waitingLonger: f.waitingLonger.filter((item) => item.median < item.othersMedian || !its(item)),
+    ...(f.stepsLonger ? { stepsLonger: f.stepsLonger.filter(({ reason }) => !(reason.kind === "value" && reason.median > reason.othersMedian && its({ key: reason.name, value: reason.value }))) } : {}) };
+}
+
 function summaryItems(found: ReportFindings): SummaryItem[] {
-  const f = withoutLateOrders(found), { data, duration } = f, items: SummaryItem[] = [];
+  const f = withoutOwnParts(withoutLateOrders(found)), { data, duration } = f, items: SummaryItem[] = [];
   const tell = (at: ToldAt | null, ...lines: ReportText[][]) => { for (const text of lines) items.push({ at, text }); };
   // Round LM-C253: and which cases the line told last is about, so that they can be kept where it is read.
   const total = data.trace_count, of = (cases: FoundCases | undefined) => { if (cases) items[items.length - 1].cases = cases; };
@@ -797,6 +821,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const cancelled = value && value.median < value.othersMedian && !newlyLonger(value.label) ? telling.find((item) => { const { held, cases, othersHeld, others } = outcomeCounts(item); return item.label === value.label && gap(item) >= SOONER_GAP && held / cases >= HALF_AS_MANY * othersHeld / others; }) : undefined;
   // Round LM-C275: that the certificates wait 14 days for "Metrolab", 3.9 for the others, stood right before that the cases of that provider take longer, most of it that wait. Of whoever has the cases in hand it stays: there it is the person that counts.
   if (!then && slow && !newlyHolds && !team && value && value.key !== OWNER_KEY && lostAt && amongFirst && !newlyLonger(value.label) && holding.length === 1 && holding[0].people.length === 1 && sameName(holding[0].people[0].name, value.value) && (lostAt.direction === "before" ? lostAt.step : lostAt.neighbour) === holding[0].step) items.splice(handsAt, 1);
+  // Round QF: what one machine does at all its steps, before what a part of its cases shows of it.
+  const [ownFirst, ownNext] = ownStepsTold(f), ownLine = ownFirst && !newlyLonger(ownFirst.label) && ownStandOutSentence(ownFirst, Boolean(f.started), activityNames, duration);
+  if (ownLine) { tell({ view: "log", kind: ownFirst.found.mean >= FAR_LONGER * ownFirst.found.others && timeLost(ownFirst) >= FAR_LOST * (f.summary ? f.summary.mean * f.summary.count : 0) ? "longer" : "here" }, [...ownLine, ...(ownNext ? [` With ${ownNext.label} it is ${duration(ownNext.found.mean)}.`] : [])]); of(casesWithValue(ownFirst, total)); }
   if (value) { tell(amongFirst && !newlyLonger(value.label) ? { view: "log", kind: cancelled ? "slight" : opens ? "longer" : "here" } : null, [
     "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${goesRound ? ` They ${roundsDeed(goesRound)}.` : value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${goesRound || f.oneWay ? "" : lostAt ? ` Most of that is the wait ${waitFor(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}`,
   ]); of(casesWithValue(value, total, stepAt(value.step))); }
@@ -1213,7 +1240,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     [{ b: label }, `: typically ${duration(median)} (${cases}), the others ${others} (${count(otherCount)})${ends ? `, ${endedOtherwiseWords(ends)}` : ""}${numbers ? `; ${otherNumbersWords(numbers, duration)}` : ""}.${within ? ` ${whereLongerWords(within, duration)}.` : ""}`];
   const differences: ReportBlock[] = [];
   const cases = [
-    ...withoutLongerParts(f.longer, f.combined ?? []).map((item) => compared(item.reached ? `${item.label}, of those that get to the end` : item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within, item.numbers, item.ends)),
+    ...withoutOwnLonger(withoutLongerParts(f.longer, f.combined ?? []), f.atOwnSteps ?? []).map((item) => compared(item.reached ? `${item.label}, of those that get to the end` : item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within, item.numbers, item.ends)),
     ...f.byStep.map((item) => compared(upper(item.label), item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others)),
   ];
   const limits = f.outcomes?.filter(({ limit }) => limit) ?? [], outcomes = withoutPairs(outcomesOf(f), f.combined ?? []).filter(({ limit }) => !limit);
@@ -1247,6 +1274,8 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (f.growing?.length) differences.push({ kind: "text", text: ["Ever more cases wait for some steps:"] }, { kind: "list", items: f.growing.map((item) => growingSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
   if (f.queues?.length) differences.push({ kind: "text", text: ["Some steps keep cases waiting because many wait for them at once:"] }, { kind: "list", items: f.queues.map((item) => [...queueSentence(item, data.activities.map((activity) => activity.name), duration), ` ${queueMostWords(item, f.clock)}`]) });
   if (f.weekTimes?.length) differences.push({ kind: "text", text: ["At some times of the day, the week or the month it goes otherwise:"] }, { kind: "list", items: weekLines(f.weekTimes, data.activities.map((activity) => activity.name), duration) });
+  const ownLines = (f.atOwnSteps ?? []).map((item) => ownStandOutSentence(item, Boolean(f.started), data.activities.map((activity) => activity.name), duration)).filter((line) => line !== null);
+  if (ownLines.length) differences.push({ kind: "text", text: ["At all steps with a value together it takes notably longer or shorter:"] }, { kind: "list", items: ownLines });
   if (cases.length) differences.push({ kind: "text", text: ["Cases take notably longer or shorter with:"] }, { kind: "list", items: cases });
   const waiting = withoutWaitParts(f.waitingLonger, f.combined ?? []);
   if (waiting.length) differences.push({ kind: "text", text: ["Cases wait notably longer or shorter with:"] }, { kind: "list", items: waiting.map((item) => [
