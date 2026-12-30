@@ -27,7 +27,10 @@ const namesSomebody = (value: string, column: CopyColumn): boolean => /\p{L}{2}/
  * The names of the log that `texts` say, each with what is said instead of it. Systems and outsiders ("SAP", "Customer") and
  * whatever is also a step or a value of a plain column ("Finance" as the department) keep theirs.
  */
-export function* namesSaid(texts: readonly string[], traces: readonly Trace[], activityNames: readonly string[], profile: CopyProfile, marks: SystemMarks): Slices<NameKey[]> {
+export const namesSaid = (texts: readonly string[], traces: readonly Trace[], activityNames: readonly string[], profile: CopyProfile, marks: SystemMarks): Slices<NameKey[]> => namesSaidIn(texts, [{ traces, names: activityNames, profile }], marks);
+export interface NamedLog { traces: readonly Trace[]; names: readonly string[]; profile: CopyProfile }
+/** Round RG: the same for several logs one text speaks of, the types of an object-centric one: who packs the parcels and picks the items has one number. */
+export function* namesSaidIn(texts: readonly string[], logs: readonly NamedLog[], marks: SystemMarks): Slices<NameKey[]> {
   const said = new Map<string, number>();
   let at = 0;
   for (const text of texts) {
@@ -38,8 +41,8 @@ export function* namesSaid(texts: readonly string[], traces: readonly Trace[], a
     }
     yield;
   }
-  const plain = new Set(activityNames.map(bare));
-  for (const column of profile.columns) if (column.kind === "group" || column.kind === "number" || column.kind === "date") {
+  const plain = new Set(logs.flatMap(({ names }) => names.map(bare)));
+  for (const { profile } of logs) for (const column of profile.columns) if (column.kind === "group" || column.kind === "number" || column.kind === "date") {
     plain.add(bare(column.name));
     for (const value of profile.casesWith.get(column.id)?.keys() ?? []) plain.add(bare(value));
   }
@@ -50,26 +53,32 @@ export function* namesSaid(texts: readonly string[], traces: readonly Trace[], a
     if (!own) looked.set(column, own = new Set());
     if (own.has(value)) return;
     if (own.size < 200_000) own.add(value);
-    const name = bare(value);
-    if (!name || !said.has(name) || found.has(name) || plain.has(name) || !namesSomebody(value, column)) return;
-    if (column.kind === "people" && doerOf(value, marks) !== "person") return;
-    found.set(name, column);
-  };
-  const columns = profile.columns.filter(naming), byRole = (role: CopyColumn["role"]) => columns.filter((column) => column.role === role);
-  const resource = byRole("resource")[0], ofCase = byRole("of case"), ofEvent = byRole("event"), cases = byRole("case")[0];
-  yield* inChunks(traces.length, (from, to) => { for (let c = from; c < to; c++) {
-    const trace = traces[c];
-    if (cases) look(trace.case_id, cases);
-    for (const column of ofCase) look(trace.attributes?.[column.key], column);
-    if (resource || ofEvent.length) for (const event of trace.events) {
-      if (resource) look(event.resource, resource);
-      if (event.attributes) for (const column of ofEvent) look(event.attributes[column.key], column);
+    // Round RG: "Kessler; Tamm" are two suppliers, each with the number they have where they stand alone.
+    for (const one of value.includes("; ") ? value.split("; ") : [value]) {
+      const name = bare(one), before = found.get(name);
+      if (!name || !said.has(name) || plain.has(name) || !namesSomebody(one, column)) continue;
+      if (column.kind === "people" && doerOf(one, marks) !== "person") continue;
+      // "Supplier 1", not "Items supplier 1", where both columns name them.
+      if (!before || before.kind === column.kind && before.role !== "resource" && column.name.length < before.name.length) found.set(name, column);
     }
-  } });
+  };
+  for (const { traces, profile } of logs) {
+    const columns = profile.columns.filter(naming), byRole = (role: CopyColumn["role"]) => columns.filter((column) => column.role === role);
+    const resource = byRole("resource")[0], ofCase = byRole("of case"), ofEvent = byRole("event"), cases = byRole("case")[0];
+    yield* inChunks(traces.length, (from, to) => { for (let c = from; c < to; c++) {
+      const trace = traces[c];
+      if (cases) look(trace.case_id, cases);
+      for (const column of ofCase) look(trace.attributes?.[column.key], column);
+      if (resource || ofEvent.length) for (const event of trace.events) {
+        if (resource) look(event.resource, resource);
+        if (event.attributes) for (const column of ofEvent) look(event.attributes[column.key], column);
+      }
+    } });
+  }
   const numbers = new Map<string, number>();
   // "GLX" hands parcels over and is the case's carrier too: "Carrier 1" says more than "Person 3".
   const wordOf = (name: string, column: CopyColumn) => {
-    const other = column.role === "resource" && !ONE_PERSON.test(name) ? profile.columns.find((own) => (own.role === "of case" || own.role === "event") && profile.casesWith.get(own.id)?.has(name)) : undefined;
+    const other = column.role === "resource" && !ONE_PERSON.test(name) ? logs.flatMap(({ profile }) => profile.columns.filter((own) => (own.role === "of case" || own.role === "event") && profile.casesWith.get(own.id)?.has(name)))[0] : undefined;
     return other ? aliasWord({ ...other, kind: "many" }) : aliasWord(column);
   };
   return [...found].sort(([a], [b]) => said.get(a)! - said.get(b)!).map(([name, column]) => {

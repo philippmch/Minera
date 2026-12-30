@@ -17502,6 +17502,55 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RG, the hundred-eighty-third usability round: a question about an object-centric log goes to an assistant with what Minera found, its pages stand in one row, and every view has one left edge
+(big logs/speed/memory line, on RF, with LM-C320 merged). Frontend, and one number format in C++.
+
+The question page of case logs was redone in RF; the one of object-centric logs still sent a list of events cut off after 10,000 characters, or counts. It stood folded at the very bottom, where nobody looked.
+
+| | before | now |
+|---|---|---|
+| Ask a model on an object-centric log | below everything, raw prompt and settings, events cut off or counts alone | a page of its own, "Ask a model", beside Process: a question (five are offered), one button. The report's text, how each kind of object goes from step to step, what is known of it and values that change go along (shop orders: 10,000 to 12,000 characters, ready 5 to 7 s after opening) |
+| An object named in the question ("Why did order o-99012 take so long?") | nothing known of it | goes along with every step, and so do its items, parcel and invoice, because an order is late for a parcel's sake |
+| Names in it | sent as they are | "Person 1", "Supplier 1"; one name for the same person in all kinds of objects; "Kessler; Tamm" are two suppliers |
+| Pages of the object-centric workspace | two rows: "Object-centric process models", "Objects & events overview", "Prepare object-centric data", … | one row: Process, Objects and events, Ask a model, Prepare, Compare and simulate, Import and export |
+| What stands below a heading | begins 0, 12, 22 or 24 px right of it, by view | begins where the heading begins, on every view and all 43 tool pages; buttons below a column of fields too (they stood in the middle) |
+| "In short" of an object-centric log | speaks of kinds of objects that only ever have one step, such as customers who place orders | those are left out |
+| Amounts of a flattened object-centric log | 644.48000000000002 | 644.48, the same number read back |
+| "employees role: Sales" in it | "Person 2" | stays "Sales": a role, team or region with few values is a group. Holds for Anonymize too |
+| Salary expectation in a log of applicants | "201,645,000 in all" | not added up, like a salary |
+| Query and Ask a model of a workbook | "hiring.xlsx.csv" | "hiring.xlsx" |
+
+What changed:
+- components/AskPanel.tsx (new): the question, the button, names and the conversation, shared by AskLog.tsx (case logs) and OcelAsk.tsx (new). A page hands it `known` and `compose`.
+- ocel-ask.ts (new): `ocelKnown`, `objectsNamed` (three named objects at most, six beside them, of a kind only where three or fewer share steps), `ocelAsked`. Worked out in the helper thread of "In short" (ocel-in-short-worker.ts, `openOcelQuestions`), which reads the kinds' logs once and answers one question after the other.
+- names-apart.ts: `namesSaidIn` for several logs. ask-log.ts: titles for its parts. ocel-report.ts: `ocelName`.
+- OcelWorkspaceHub.tsx: `HUB_TABS`. "Export or explain", "Ask a model about it" opens the new page with the picture.
+- styles.css: the 24 px paddings of single kinds of panels are gone; a panel's content brings none of its own.
+- ocel_transform.cpp: decimal attributes with 15 to 17 digits, the fewest that read back to the same number.
+- share-copy.ts: `TRAIT`. case-amounts.ts: `PAY_SAID`.
+
+Checked in Chrome: the question page on shop_orders.json and on a simulated log, desktop, phone and dark, with a picture sent to it; every page of the workspace; the views of a case log, desktop and phone; all 43 tool pages by a script that measures the left edges (`centred.js`). The fixture replay: 2,673 unchanged. The OCEL and flattening test programs in C++ pass with the new minera_review_rg_tests; the rest of ctest is left to CI. The whole frontend test run: 1 of 16,932 failed, an older test that expected the former names of the pages; corrected. With LM-C320 merged the 15,908 tests that reach either change pass. Ten rules of this round switched off one at a time: a test fails for each.
+
+Lessons:
+- After one page is redone, look for its twin: object-centric logs have their own page for nearly everything.
+- An answer about an object lies with its neighbours: the order alone does not say that its parcel failed twice.
+- Paddings set per kind of panel drift apart with every new panel. One rule on the panel, none on its parts.
+- A harness's server binary ages: the one packed in QT did not know a parameter LM-C313 added, and "In short" failed for it alone. The one in round-rg is new.
+
+Ideas for RH, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- The folded expert forms, the pages under Reference API and "Complete … results" still speak of adapters, native responses and typed values; Relate logs, Event streams and Model files were not redone.
+- Object-centric Prepare: "Object neighborhood level (0-32)" stands in sight in the plain filter form and says nothing to who reads it first; Compare still says "OCEL" and "Normative OCEL or native graph JSON".
+- "Looking for what else stands out…" of an object-centric log takes about 5 s for 12,000 events; the kinds could be read on two helper threads.
+- "15% of the cases do a step more than once, most often “Video ident done”" stands in short below the cause that explains it.
+- Process models: "Miner › Inductive Miner › IM · log recursion" above the picture.
+- A carrier or a scanner that did a step reads "Person 3" where no other column holds its name.
+- Returns: a step done on Mondays, Wednesdays and Fridays in one place comes back as "on a Saturday" of the step before.
+- A committee with fewer than 120 cases a log is still not told.
+- `CompareChoice.before` is not kept in a saved analysis.
+- Laboratory and hospital systems named by letters only ("LIS") and services ("SCHUFA-Dienst") still count as people; "Lis" is also a surname.
+- Six numbers on 16 logs still stand on a name in the network; a stronger test for kinds of cases with few cases or long tails.
+
 Round RF, the hundred-eighty-second usability round: a question about the log goes to an assistant with what Minera found, the Rules view says what every case keeps, and the Timeline's picture of the steps is there from the start
 (big logs/speed/memory line, on RE, with LM-C319 merged). Frontend only.
 

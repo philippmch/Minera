@@ -57,6 +57,8 @@ const CONTACT = /e-?mail|phone|telefon|telefono|mobil|handy|(?<![a-z])(?:fax|iba
 /** Whom a case is about or comes from. */
 const PARTY = /customer|client|kunde|patient|applicant|antragsteller|supplier|vendor|lieferant|creditor|debtor|debitor|kreditor|company|firma|employer|insured|policy ?holder|versicherte|student|citizen|tenant|mieter|caller|requester|requestor|contact|partner|(?:first|last|full|sur|user|vor|nach)[ _-]?name|^name$/i;
 const KIND_OF = /group|gruppe|type|typ(?![a-z])|kind|art(?![a-z])|class|klasse|category|kategorie|segment|status|since|seit|satisf|rating|country|land(?![a-z])|region/i;
+/** Round RG: what somebody is, not who: "employees role" holds "Sales" and "Warehouse", which read "Person 2" and "Person 4". */
+const TRAIT = / (?:role|rolle|level|grade|team|department|dept|abteilung|region|country|site|office|shift)s?$/i, MOST_TRAITS = 40;
 const spaced = (name: string) => name.replace(/^case:/, "").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim();
 const looksReachable = (value: string) => /^\S+@\S+\.\w+$/.test(value) || /^https?:\/\//i.test(value) || /^\+\d[\d ()/-]{6,}$/.test(value) || /^[A-Z]{2}\d{2}[ \dA-Z]{11,30}$/.test(value) && /\d{8}/.test(value.replace(/ /g, ""));
 
@@ -129,7 +131,7 @@ function kindOf(name: string, values: readonly string[], full: boolean, long: nu
   if (share((value) => looksLikeDate(value)) > 0.9) return "date";
   if (CONTACT.test(said) && !KIND_OF.test(said) && (full || few > 12) || long > 0.5) return "contact";
   // "Autohaus Kern" repairs the car and is named again as the case's shop: one name, one number.
-  if (values.filter((value) => people.has(value)).length * 2 >= few && few > 1 || personNamed(said)) return "people";
+  if (values.filter((value) => people.has(value)).length * 2 >= few && few > 1 || personNamed(said) && !(TRAIT.test(said) && !full && few <= MOST_TRAITS)) return "people";
   if (PARTY.test(said) && !KIND_OF.test(said)) return share((value) => NUMBER.test(value)) > 0.9 && !/ (?:id|no|nr|number|nummer)$/i.test(said) ? "number" : "many";
   if (share((value) => NUMBER.test(value) && !/^0\d/.test(value)) === 1 && !/(?:^| )(?:id|no|nr|number|nummer|code|zip|plz|postcode)$/i.test(said)) return "number";
   return full || few > 50 && few * 4 > cases ? "many" : "group";

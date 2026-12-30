@@ -15,6 +15,9 @@ const number = (value: number) => numberFormat.format(value);
 /** Waits listed at most, and activities of a graph up to which it can be read on a page. */
 const MOST_WAITS = 12, MOST_STEPS = 40;
 
+/** A log's name without its ending. */
+export const ocelName = (file: File): string => file.name.replace(/\.gz$/i, "").replace(/\.(?:jsonocel|xmlocel|sqlite|json|xml|csv)$/i, "");
+
 /** The graph of the log's main flows; null where it has more steps than a page can show, or another model is held. */
 export function ocelFlowPicture(result: OcelDiscoveryResult): ReportPicture | null {
   if (result.variant !== "ocdfg") return null;

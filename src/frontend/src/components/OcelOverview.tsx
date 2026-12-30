@@ -14,13 +14,8 @@ function TypeName({ type, colors }: { type: string; colors: Map<string, string> 
   return <span className="ocel-type-name"><i aria-hidden="true" style={{ background: colors.get(type) }} />{type}</span>;
 }
 
-/**
- * What an object-centric log holds, in plain words: its object types and
- * what each goes through, the activities and the objects they involve, and
- * where objects wait. Read from the object-centric DFG the app discovers on
- * open; when another model is shown, the DFG is fetched for the overview.
- */
-export function OcelOverview({ result, file, onOpen }: { result: OcelDiscoveryResult; file: File | null; onOpen?: (log: File) => void }) {
+/** The overview, whatever model is shown: from the object-centric DFG, which is fetched when another one is. */
+export function useOcelOverview(result: OcelDiscoveryResult, file: File | null) {
   const [own, setOwn] = useState<{ file: File; result: OcelDiscoveryResult } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const needsOwn = result.variant !== "ocdfg";
@@ -35,6 +30,17 @@ export function OcelOverview({ result, file, onOpen }: { result: OcelDiscoveryRe
   }, [needsOwn, file, own]);
   const source = needsOwn ? (own?.file === file ? own.result : null) : result;
   const overview = useMemo(() => ocelOverview(source), [source]);
+  return { overview, source, error };
+}
+
+/**
+ * What an object-centric log holds, in plain words: its object types and
+ * what each goes through, the activities and the objects they involve, and
+ * where objects wait. Read from the object-centric DFG the app discovers on
+ * open; when another model is shown, the DFG is fetched for the overview.
+ */
+export function OcelOverview({ result, file, onOpen }: { result: OcelDiscoveryResult; file: File | null; onOpen?: (log: File) => void }) {
+  const { overview, source, error } = useOcelOverview(result, file);
   const colors = useMemo(() => objectTypeColors(overview?.types.map(t => t.type) ?? []), [overview]);
   const [allActivities, setAllActivities] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);

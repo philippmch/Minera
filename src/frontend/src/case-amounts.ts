@@ -105,6 +105,7 @@ const WEIGHED = /(?:^|[^a-z])(?:kg|t|to|tonnes?|tons?|lbs?|weight|gewicht|poids|
 const ALONE = /^(?:eur|usd|gbp|chf|pln|sek|nok|dkk|czk|huf|brl|jpy|inr|cny|aud|cad|gross|net|brutto|netto|bruto|neto|brut|soll|haben)$/u;
 /** Round LM-C111: what somebody earns a year is no amount of a case: 3,600 applicants' salaries add up to nothing. What is paid out ("Net salary", "Salary paid") is. */
 const PAY = /^(?:salary|salaries|wage|jahresgehalt|gehalt|salaire|salario|salaris|salário|ordenado|sueldo|stipendio|wynagrodzenie|\p{L}*lohn|lön|månadslön|lønn|løn|wages|earnings?)$/u, PAID_OUT = /^(?:net|gross|netto|brutto|paid|monthly)$/u;
+const PAY_SAID = /^(?:expectations?|expected|asked|requested|wished|desired|offer|offered|range|band)$/u;
 const QUANTITY = /^(?:quantity|quantities|qty|units|pieces|pcs|weight|volume|hours|effort|\p{L}*(?:menge|stückzahl|gewicht|stunden|aufwand)|anzahl|quantité|cantidad|aantal|quantità)$/u;
 /** Adding these up says nothing: a measurement or a questionnaire's score (round LM-C99), one unit's price, a share, an average, a limit, a number that names something. */
 const NO_SUM = /^(?:hourly|daily|weekly|monthly|per|pro|each|unit|rate|rates|ratio|percent|percentage|pct|%|prozent|avg|average|mean|median|scores?|ratings?|punktzahl|temp|temperatures?|temperatur|pressure|druck|humidity|feuchte|speed|geschwindigkeit|voltage|spannung|ph|pulse|puls|bpm|bmi|spo|phq|gad|mmse|moca|gcs|sofa|nps|csat|min|max|minimum|maximum|limit|threshold|target|exchange|discount|interest|tax|vat|mwst|ust|steuersatz|index|factor|mileage|odometer|kilometerstand|laufleistung|kilométrage|kilometraje|chilometraggio|einzelpreis|stückpreis|einheitspreis|durchschnitt\p{L}*)$/u;
@@ -227,7 +228,9 @@ export function amountKind(label: string): Kind | null {
   const own = wordsOf(label.replace(/[([].*$/u, "")), end = own[own.length - 1] ?? "";
   // Round LM-C180: "Cost centre" was added up to 6,193,800; it is written "Centre de coûts" and "Centro de coste", too.
   if (NAMES.test(end) || /^cent(?:re|er|ro)$/u.test(own[0] ?? "") || /#\s*$/u.test(label)) return null;
-  if (PAY.test(end) && !own.some((word) => PAID_OUT.test(word))) return null;
+  // Round RG: "Salary expectation" was added up to 201,645,000: what somebody asks for or is offered is pay, too.
+  const paid = PAY_SAID.test(end) ? own[own.length - 2] ?? "" : end;
+  if (PAY.test(paid) && !own.some((word) => PAID_OUT.test(word))) return null;
   // "Total time in phase Payment (days)" is how long, not how much; "Hours" and "Effort" are.
   const long = own.some((word) => /^(?:time|duration|zeit|dauer)$/u.test(word));
   if (long && (/[([](?:days?|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s|tagen?|stunden|std|minuten|sekunden)[)\]]\s*$/iu.test(label) || !own.some((word) => MONEY.test(word) && !/^(?:totals?|sum|summe)$/u.test(word)))) return null;

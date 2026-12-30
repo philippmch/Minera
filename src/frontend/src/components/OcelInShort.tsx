@@ -4,7 +4,7 @@ import { objectTypeColors } from "../object-type-colors";
 import type { OcelBetween, OcelInShort as Found, OcelLine, OcelTypeLine } from "../ocel-in-short";
 import { AT_ONCE_STEPS, askOcelInShort, stepsToRead, toldBefore, typesToTell, type OcelOpenThen } from "../ocel-in-short-help";
 import type { OcelOverview } from "../ocel-overview";
-import { ocelFlowPicture, ocelReport } from "../ocel-report";
+import { ocelFlowPicture, ocelName, ocelReport } from "../ocel-report";
 import { reportDocx } from "../report-docx";
 import { pictureBytes } from "../report-pictures";
 import { printReport } from "../report-print";
@@ -50,7 +50,7 @@ export function OcelInShort({ file, result, overview, busy, pending = null, onOp
   if (!mine || !mine.types.length) return null;
   const now = found?.file === file ? found : null, between = now?.said.between ?? [], types = now?.said.types ?? [];
   if (now?.done && !between.length && !types.length && !now.failed) return null;
-  const name = mine.file.name.replace(/\.gz$/i, "").replace(/\.(?:jsonocel|xmlocel|sqlite|json|xml|csv)$/i, "");
+  const name = ocelName(mine.file);
   const report = () => ocelReport({ name, overview: mine.overview, found: now!.said, picture: ocelFlowPicture(mine.result), written: new Date() });
   const save = async () => {
     setWriting({ file: mine.file });

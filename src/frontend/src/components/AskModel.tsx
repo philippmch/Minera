@@ -1,3 +1,4 @@
+import { shownLogName } from "../opened-log-file";
 import {ProviderCallControls} from "./ProviderCallControls";
 import {defaultProviderCallForms,providerCallOverrides,providerCallConfigured,llmDownloadRequest,ProviderCallRequestGate,type ProviderCallForm} from "../provider-call-config";
 import {defaultKnowledgeEditor,knowledgeEditorRequest,isExactKnowledgeEnvelope,exactKnowledgeMetadata,exactKnowledgeArtifacts,exactKnowledgeProviderText,type ExactKnowledgeEnvelope,type KnowledgeEditor,type ExactKnowledgeRequest} from "../exact-knowledge";
@@ -58,7 +59,7 @@ export function PromptChat({data,mining,available=false,ocelFile=null,dataset,vi
   const endpoint=status?.providers.find(item=>item.id===provider)?.base_url;
   const label=LLM_PROVIDERS.find(item=>item.id===provider)!.label;
   return <section className="panel ask-model-panel">
-    <div className="panel-head"><h2>Ask a model</h2><span className="panel-meta">{data?.dataset??dataset??ocelFile?.name}</span></div>
+    <div className="panel-head"><h2>Ask a model</h2><span className="panel-meta">{shownLogName(data?.dataset??dataset??ocelFile?.name??"")}</span></div>
     <p className="ask-model-intro">Ask a question about {data||ocelFile?"this log":"your process"}: Minera adds what the model needs to know about it (activities, paths, counts) and shows you the whole prompt before anything is sent.</p>
     {offline&&<p className="ask-model-note" role="note">No language model is connected to Minera, so it cannot send the prompt itself. Build the prompt and copy it into ChatGPT, Claude or Gemini, or connect a model (“Connect a language-model runtime” at the bottom).</p>}
     {visualization&&<p className="ask-model-intro">Rendered {visualization.title} from {visualization.dataset} · {visualization.width} × {visualization.height} pixels. The attachment captures the selected view and its displayed detail.</p>}

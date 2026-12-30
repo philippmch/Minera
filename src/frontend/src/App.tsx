@@ -499,7 +499,6 @@ export default function App() {
   useEffect(() => {if (!stoppingMine || mining) return undefined; return watchMineProgress(null, progress => {if (!progress?.running || !progress.canceling) setStoppingMine(false);});}, [stoppingMine, mining]);
   const [visualizationDraft,setVisualizationDraft]=useState<{generation:number;draft:VisualizationDraft}|null>(null);
   const [discoveryModelDraft,setDiscoveryModelDraft]=useState<{generation:number;file:File;sourceId:string;activityKey?:string;inferLegacyBoundaries?:boolean;method?:string}|null>(null);
-  const ocelQuestions=useRef<HTMLDetailsElement|null>(null);
   // The CSV upload behind the current view, kept so filters can re-mine it.
   // null when the data came from a pre-mined JSON export (not re-minable).
   const [source, setSource] = useState<ActiveMiningSourceDescriptor & {
@@ -2393,10 +2392,10 @@ export default function App() {
   if (!data && ocelResult) {
     return shell(
       <>
-        <PageHeader eyebrow="Object-centric log" title={ocelDataset ?? "Object-centric log"} summary="Discover object-centric models, explore objects and ask a model about the log." actions={exportToggle} />
+        <PageHeader eyebrow="Object-centric log" title={ocelDataset ?? "Object-centric log"} summary="What each kind of object goes through, where objects wait for each other, and what stands out." actions={exportToggle} />
         {error && <div className="error-banner" role="alert">{error}</div>}
         {ocelResultHasNoObjects(ocelResult.result) && <div className="empty-state" role="status"><strong>This object-centric log has no objects.</strong> Object-centric models are built from the objects each event refers to, so there is nothing to discover. Check that the file lists its objects and that each event's relationships name them.</div>}
-        {exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+ocelResult.variant} dataset={ocelDataset??"object-centric log"} busy={mining} onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});if(ocelQuestions.current)ocelQuestions.current.open=true;ocelQuestions.current?.scrollIntoView?.({behavior:"smooth",block:"start"});}} />}
+        {exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+ocelResult.variant} dataset={ocelDataset??"object-centric log"} busy={mining} onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setExportOpen(false);}} />}
       </>,
       <main className="layout-log">
         <OcelWorkspaceHub
@@ -2404,6 +2403,9 @@ export default function App() {
           file={ocelFile}
           busy={mining}
           onDiscover={changeOcelModel}
+          name={ocelDataset ?? undefined}
+          question={<PromptChat key={cacheGeneration.current+":"+(visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft.id:"")} mining={mining} available={ocelFile!==null} ocelFile={ocelFile} dataset={ocelDataset??undefined} visualization={visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft:null} />}
+          asking={visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft.id:null}
           onOpen={loadFile}
           onOpenObjectType={(log, type, then) => {
             if (!ocelFile) return;
@@ -2411,7 +2413,6 @@ export default function App() {
             loadFile(log);
           }}
         />
-        <details ref={ocelQuestions} className="ocel-model-question"><summary>Ask a model about this object-centric log</summary><PromptChat key={cacheGeneration.current+":"+(visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft.id:"")} mining={mining} available={ocelFile!==null} ocelFile={ocelFile} dataset={ocelDataset??undefined} visualization={visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft:null} /></details>
       </main>,
       ocelWorkspace,
     );

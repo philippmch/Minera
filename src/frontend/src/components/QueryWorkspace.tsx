@@ -15,6 +15,7 @@ import {QueryTimeStarter} from "./QueryTimeStarter";
 import {keptXesFile} from "../kept-uploads";
 import {madeLogFile} from "../download";
 import {exportBaseName} from "../log-csv";
+import {shownLogName} from "../opened-log-file";
 import {CaseLink} from "./CaseLink";
 import {TableExport} from "./TableExport";
 import {sessionQueryRoles,queryRoles,starterQuestions,casesWithActivitySql,longCasesSql,readableCell,queryLogName,quoteName,withColumn,casesFoundSql,caseIdsFoundSql} from "../query-starters";
@@ -61,7 +62,7 @@ export function QueryWorkspace({data,sourceId,dataset,sourceOptions,available,mi
  const shownColumns=result?result.columns.map((column,index)=>({column,index})).filter(item=>item.column!==result.event_index_column):[];
  const sourceIndex=queryDraft.exact?exactSuccess?.value.result?.value?.can_filter===true:result?.columns.includes(result.event_index_column)&&result.can_filter;
  return <><section className="panel query-workspace">
-  <div className="panel-head"><h2>Ask the log</h2><span className="panel-meta">{dataset??data?.dataset??""}</span></div>
+  <div className="panel-head"><h2>Ask the log</h2><span className="panel-meta">{shownLogName(dataset??data?.dataset??"")}</span></div>
   <p className="query-intro">Ask one of the questions, or say which cases you want to see. What you find can be kept on every view or opened as a log of its own.</p>
   {!available&&<p className="model-empty">Open and mine CSV, XES or a native EventTable to query it. Saved exports do not provide an active query source.</p>}
   <fieldset className="query-fields" disabled={disabled}>

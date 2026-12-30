@@ -11,8 +11,10 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <iomanip>
 #include <iterator>
@@ -1233,10 +1235,16 @@ void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Ta
       if (std::isinf(*value))
         return EventAttribute{source.key, *value < 0 ? "-inf" : "inf",
                               AttributeKind::kFloat};
-      std::ostringstream text;
-      text << std::setprecision(std::numeric_limits<double>::max_digits10)
-           << *value;
-      return EventAttribute{source.key, text.str(), AttributeKind::kFloat};
+      // Round RG: as few digits as read back to the same number: a price of
+      // 644.48 stood as 644.48000000000002 in the log its orders open as.
+      char written[40];
+      for (int digits = std::numeric_limits<double>::digits10;
+           digits <= std::numeric_limits<double>::max_digits10; ++digits) {
+        *std::to_chars(written, written + sizeof(written) - 1, *value,
+                       std::chars_format::general, digits).ptr = '\0';
+        if (std::strtod(written, nullptr) == *value) break;
+      }
+      return EventAttribute{source.key, written, AttributeKind::kFloat};
     }
     return EventAttribute{source.key, std::get<std::string>(source.value),
                           AttributeKind::kString};

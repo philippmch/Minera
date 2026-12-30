@@ -1188,7 +1188,7 @@ loaded native data. CSV/XES logs provide one case, directly-follows graphs,
 variants, event streams, attribute statistics, case features, DECLARE, log
 skeletons, temporal profiles and Petri nets. Original OCEL files provide events
 and objects, object features and object-centric directly-follows graphs through
-**Ask a model about this object-centric log**.
+the **Ask a model** page of the object-centric workspace, under **With every setting**.
 
 Inspect the result, select **Use built context**, enter a question and preview
 the prompt. Both the native context and the reviewed prompt/response can be
@@ -1669,7 +1669,7 @@ feature ledger.
 
 ### OCEL preparation
 
-With an OCEL JSON source open, choose **Prepare object-centric data**:
+With an OCEL JSON source open, open the **Prepare** page:
 
 - **Filter OCEL** exposes all fifteen native filters: event/object attributes,
   object types/IDs, event IDs, timestamp windows, activity/type matching, object
@@ -1725,7 +1725,7 @@ continue in the feature ledger.
 
 ### OCEL comparison and simulation
 
-Choose **Compare & simulate OCEL** with an object-centric source open.
+Open the **Compare and simulate** page with an object-centric source open.
 
 - **Conformance comparison** supports event-to-object-type (ETOT), object-centric
   directly-follows (OCDFG) and object-type relations (OTG). Compare the current

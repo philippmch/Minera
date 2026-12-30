@@ -28,15 +28,15 @@ export function questionsToAsk({ slow, people, filtered }: { slow: boolean; peop
 }
 
 /** Which step comes right after which, the most common first. */
-export function followsText(data: Pick<MineraExport, "activities" | "edges">): string | null {
+export function followsText(data: Pick<MineraExport, "activities" | "edges">, title = "Which step comes right after which"): string | null {
   const name = (id: number) => data.activities[id]?.name, own = data.edges.filter(({ source, target }) => name(source) !== undefined && name(target) !== undefined).sort((a, b) => b.count - a.count);
   if (!own.length) return null;
   const more = own.length - MOST_FOLLOWS;
-  return `## Which step comes right after which\n\n${own.slice(0, MOST_FOLLOWS).map(({ source, target, count: times }) => `- ${name(source)} → ${name(target)}: ${count(times)} times`).join("\n")}${more > 0 ? `\n\n${count(more)} rarer ones are left out.` : ""}`;
+  return `## ${title}\n\n${own.slice(0, MOST_FOLLOWS).map(({ source, target, count: times }) => `- ${name(source)} → ${name(target)}: ${count(times)} times`).join("\n")}${more > 0 ? `\n\n${count(more)} rarer ones are left out.` : ""}`;
 }
 
 /** What the log's columns hold: their most common values, for how many cases each. Of what names somebody or was typed freely only how much there is. */
-export function columnsText({ columns, casesWith }: CopyProfile): string | null {
+export function columnsText({ columns, casesWith }: CopyProfile, title = "The columns of the log", intro = "Beside the case, the step, its time and who did it:"): string | null {
   const own = columns.filter(({ role, kind }) => (role === "event" || role === "of case") && kind !== "empty");
   if (!own.length) return null;
   const lines = own.slice(0, MOST_COLUMNS).map((column) => {
@@ -48,7 +48,7 @@ export function columnsText({ columns, casesWith }: CopyProfile): string | null 
     return `- ${column.name}: ${column.kind === "number" ? "a number" : column.kind === "date" ? "a date" : column.kind === "people" ? "who" : how}${column.kind === "number" || column.kind === "date" ? `, such as ${short(column.example)}` : column.kind === "people" ? `, ${how}` : ""}`;
   });
   if (own.length > MOST_COLUMNS) lines.push(`- and ${count(own.length - MOST_COLUMNS)} more columns`);
-  return `## The columns of the log\n\nBeside the case, the step, its time and who did it:\n\n${lines.join("\n")}`;
+  return `## ${title}\n\n${intro}\n\n${lines.join("\n")}`;
 }
 
 /** A number is a case where it is long enough or called one: "14 days" does not name case 14. */
@@ -72,7 +72,7 @@ export function* casesNamed(question: string, traces: readonly Trace[]): Slices<
 }
 
 /** Every event of a case, in a table: when, what, who, and what else the log says of it. `leave` holds the columns that say more than they should. */
-export function caseText(trace: Trace, activityNames: readonly string[], leave: ReadonlySet<string> = new Set()): string {
+export function caseText(trace: Trace, activityNames: readonly string[], leave: ReadonlySet<string> = new Set(), title = `Case ${trace.case_id}, which the question names`): string {
   const events = trace.events.slice(0, MOST_EVENTS), attributes = Object.entries(trace.attributes ?? {}).filter(([key, value]) => value && !leave.has(key));
   const keys = [...new Set(events.flatMap((event) => Object.entries(event.attributes ?? {}).filter(([key, value]) => value && !leave.has(key)).map(([key]) => key)))];
   const valueOf = (event: Trace["events"][number], key: string) => event.attributes?.[key] ?? "";
@@ -82,7 +82,7 @@ export function caseText(trace: Trace, activityNames: readonly string[], leave: 
   const who = events.some(({ resource }) => resource), phase = events.some(({ lifecycle }) => lifecycle);
   const rows = events.map((event) => [event.timestamp, activityNames[event.activity] ?? "?", ...(phase ? [event.lifecycle ?? ""] : []), ...(who ? [event.resource ?? ""] : []), ...changing.map((key) => valueOf(event, key))]);
   const head = ["When", "Step", ...(phase ? ["State"] : []), ...(who ? ["Who"] : []), ...changing];
-  return `## Case ${trace.case_id}, which the question names\n\n${about.length ? `${about.join("; ")}\n\n` : ""}${[head, head.map(() => "---"), ...rows].map((row) => `| ${row.map(cell).join(" | ")} |`).join("\n")}${trace.events.length > MOST_EVENTS ? `\n\n${count(trace.events.length - MOST_EVENTS)} later events are left out.` : ""}`;
+  return `## ${title}\n\n${about.length ? `${about.join("; ")}\n\n` : ""}${[head, head.map(() => "---"), ...rows].map((row) => `| ${row.map(cell).join(" | ")} |`).join("\n")}${trace.events.length > MOST_EVENTS ? `\n\n${count(trace.events.length - MOST_EVENTS)} later events are left out.` : ""}`;
 }
 
 /**
@@ -98,11 +98,11 @@ export function partsThatFit(parts: readonly string[], most = MOST_TOLD): { told
 
 export interface Asked { question: string; answer: string }
 /** The whole text for a chat: who asks, what is known, what was said before, the question last. */
-export function promptText({ question, about, parts, renamed, before = [] }: { question: string; about: string; parts: readonly string[]; /** Names read "Person 1". */ renamed: boolean; before?: readonly Asked[] }): string {
+export function promptText({ question, about, parts, renamed, before = [], objects = false }: { /** The log is an object-centric one. */ objects?: boolean; question: string; about: string; parts: readonly string[]; /** Names read "Person 1". */ renamed: boolean; before?: readonly Asked[] }): string {
   const { told, left } = partsThatFit(parts);
   return [
-    "You help somebody understand how work goes in their organisation. Below is what the process mining program Minera found in an event log: every case (an order, a claim, a ticket) goes through steps, and each step has a time.",
-    `- The figures were worked out from all the cases named under “The log”. Rely on them, name the ones you use, and do not make up others.\n- “Typically” is the median. A dash or an empty cell means that the log does not say.\n- Tell what the figures show apart from what you conclude. What goes together need not be the cause.\n- Where they do not answer the question, say so, and say what to look at next in the log or whom to ask.${renamed ? "\n- Names were replaced by “Person 1”, “Person 2” and so on, also where it is a team or a company. Use these as they are." : ""}\n- Write in plain words, in the language of the question.`,
+    `You help somebody understand how work goes in their organisation. Below is what the process mining program Minera found in an ${objects ? "object-centric event log: every step has a time and one or more objects of several kinds (an order, its items, the parcel they leave in), and each object goes through steps of its own" : "event log: every case (an order, a claim, a ticket) goes through steps, and each step has a time"}.`,
+    `- The figures were worked out from all the ${objects ? "objects" : "cases"} named under “The log”. Rely on them, name the ones you use, and do not make up others.\n- “Typically” is the median. A dash or an empty cell means that the log does not say.\n- Tell what the figures show apart from what you conclude. What goes together need not be the cause.\n- Where they do not answer the question, say so, and say what to look at next in the log or whom to ask.${renamed ? "\n- Names were replaced by numbers (“Person 1”, “Customer 2”), also those of teams and companies. Use these as they are." : ""}\n- Write in plain words, in the language of the question.`,
     `# The log\n\n${about}`,
     ...told,
     ...(left.length ? [`Left out here, as there was no room: ${left.map((title) => `“${title}”`).join(", ")}.`] : []),
