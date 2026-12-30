@@ -220,5 +220,5 @@ export function partChangeTold({ group, since, mean, half, others, reasons, orig
   if (without) return { head: [`${sinceWords(since)} `, { b: `${without[0]} ${group.name.words}` }, ` ${without[1]}, so they take ${duration(-gap)} less: ${duration(mean[1])} on average, ${duration(mean[0])} before.`],
     rest: texts(who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(who) };
   return { head: [`${sinceWords(since)} `, { b: group.name.words }, ended ? " that get to the end take " : " take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"}` }, `: ${duration(mean[1])} on average, ${duration(mean[0])} before.${half === undefined ? "" : halfWords(half, duration)}`],
-    rest: texts(where, causes, who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(mainlyFrom(causes, where, origins, reasons, gap) || who) };
+    rest: texts(where, causes, who, ` The other cases take ${before === after ? `${after} as before` : `${after}, ${before} before`}.`), why: texts(mainlyFrom(causes, where, origins, reasons, gap, (at) => reasons![at]) || who) };
 }

@@ -3,7 +3,7 @@
 // comes of them), and each took half a minute's work on 860,000 events: a report opened from the Event log began it all
 // again.
 
-import { areUsualColumns, caseSpan, durationStandOutSlices, logStartSource, rowReachSlices, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type AttributeValueRow, type DurationStandOut, type RowReach, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
+import { areUsualColumns, caseSpan, durationStandOutSlices, logStartSource, monthsOfStart, rowReachSlices, stepStandOutSlices, waitStandOutSlices, type AttributeBreakdown, type AttributeValueRow, type DurationStandOut, type RowReach, type StepStandOut, type WaitStandOut } from "./attribute-breakdown";
 import { itsDaySlices } from "./before-date";
 import { calendarSeconds } from "./calendar-seconds";
 import { combinedCauseSlices, type CombinedCause } from "./combined-causes";
@@ -58,12 +58,17 @@ export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[
     return yield* endedOtherwiseSlices(found, asked.breakdowns, () => logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.traces, (index) => { const span = caseSpan(asked.traces[index], source); return span ? measure(span.first, span.last) : NaN; });
   }));
 
-/** Round LM-C282: "Cases with Performance date in November take longer" is that they were booked longer ahead: until that day all of them wait. */
+/**
+ * Round LM-C300: nor that those with an “Expiry date” in October and November do: blood keeps for 42 days, so they were given from late August on, and that
+ * cases take longer since July is told of the months they started in.
+ * Round LM-C282: "Cases with Performance date in November take longer" is that they were booked longer ahead: until that day all of them wait.
+ */
 function* withoutItsDate(asked: FindingsAsked, found: DurationStandOut[]): Slices<DurationStandOut[]> {
-  const dates = new Set(asked.breakdowns.filter((entry) => entry.dates).map(({ key }) => key));
-  if (!found.some(({ key }) => dates.has(key))) return found;
+  const dates = new Set(asked.breakdowns.filter((entry) => entry.dates).map(({ key }) => key)), named = found.filter(({ key }) => dates.has(key));
+  if (!named.length) return found;
+  const starts = new Set(asked.breakdowns.filter((entry) => entry.dates && named.some(({ key, level }) => key === entry.key && level === entry.level) && monthsOfStart(asked.traces, entry)).map(({ key }) => key));
   const { table } = yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), days = yield* itsDaySlices(table, logClock(asked.traces), asked.measure ?? calendarSeconds);
-  return found.filter(({ key }) => !(dates.has(key) && days.some(({ label }) => label === key)));
+  return found.filter(({ key }) => !(dates.has(key) && (starts.has(key) || days.some(({ label }) => label === key))));
 }
 
 /** Round LM-C166: how many of the cases with each value of a column get to the end, in a log cases leave off in all along the way (`rowReachSlices`); null elsewhere. */

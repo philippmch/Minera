@@ -1,0 +1,155 @@
+// Round LM-C300: whose cases are left lying, though most of them wait no longer than the others.
+//
+// A landlord has thirty days to protect a tenant's deposit. In one branch a quarter of them waited five weeks and more, in the
+// others one in fifty; the rest of that branch's took a week like everybody's, so by their typical wait ("7.5 days, the others
+// 6 days") nothing was wrong there. How long cases typically wait says who is slow; what is forgotten now and then shows only in
+// how many wait longer than a round time hardly any of the other cases do.
+import { saysNothing, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { columnGrouping } from "./case-groups";
+import { saysOutcome } from "./case-columns";
+import { RUNNING } from "./case-target";
+import { errorsAmong } from "./chance";
+import { sharesApart, type ComparisonText } from "./compare";
+import { roundTimes, type RoundTime } from "./late-outcomes";
+import { FEWEST } from "./log-parts";
+import { numbersOf } from "./number-list";
+import type { LogCases } from "./over-time";
+import { labelOf, type OutcomeStandOut } from "./outcomes";
+import { paidForSteps } from "./paid-for";
+import { onlyOtherMonths, startPeriods } from "./same-months";
+import { shareText } from "./share-words";
+import { inChunks, type Slices } from "./slices";
+import { quantile } from "./timing-overview";
+import { ascending } from "./sorted";
+import type { Trace } from "./types";
+
+/** Of the cases with the value (`cases`) `held` take longer than `cut` from one step to the other; of the others `othersHeld`. `ids`: those, by their places. */
+export interface LongTail extends Pick<OutcomeStandOut, "key" | "level" | "row" | "label"> { from: number; to: number; cut: RoundTime; cases: number; held: number; others: number; othersHeld: number; ids: Int32Array; }
+
+/** Pairs of steps, and columns, looked at; findings told. */
+const MOST_PAIRS = 12, MOST_COLUMNS = 30, TOLD = 2;
+/** Cases left lying at least; the share of the value's cases that are, and how many times that of the others, who hardly ever are. */
+const HOLDERS = 10, MANY = 0.1, TIMES = 4, HARDLY = 0.05;
+/**
+ * What is slower all in all is late more often as well, and that is told of it already (waitStandOuts): with the others' waits
+ * made as long as its own typically are, so many times as many of its cases must be late still.
+ */
+const BEYOND_SLOWER = 3;
+/** A step that comes between the two, and after both in fewer cases than this part of those, is a way round and no work beside them. */
+const BESIDE = 0.1;
+/** The step before that so many of the cases come from; and the part of those that go on from it that must come to the step for one still there to be waiting for it. */
+const FROM = 0.5, GOES_THERE = 0.8;
+
+export function* longTailSlices(traces: readonly Trace[], { table, running, end }: Pick<LogCases, "table" | "running" | "end">, breakdowns: readonly AttributeBreakdown[], measure: SpanMeasure, dayHours: number | null = null): Slices<LongTail[]> {
+  const { names, offsets, steps, ends } = table, size = table.ids.length, count = names.length;
+  if (size < 2 * FEWEST || count < 2 || count > 200) return [];
+  const columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !saysOutcome(entry.key) && !paidForSteps(traces, entry)).slice(0, MOST_COLUMNS);
+  if (!columns.length) return [];
+  // The step most cases come from to each step the first time.
+  const seen = new Int32Array(count).fill(-1), came = new Int32Array(count * count), first = new Int32Array(count);
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+    if (seen[steps[at]] === index) continue;
+    seen[steps[at]] = index;
+    if (at > offsets[index] && steps[at - 1] !== steps[at]) { came[steps[at - 1] * count + steps[at]]++; first[steps[at]]++; }
+  } });
+  const pairs: { from: number; to: number; cases: number }[] = [];
+  for (let to = 0; to < count; to++) for (let from = 0; from < count; from++) { const cases = came[from * count + to]; if (cases >= 2 * FEWEST && cases >= FROM * first[to]) pairs.push({ from, to, cases }); }
+  pairs.sort((a, b) => b.cases - a.cases).splice(MOST_PAIRS);
+  if (!pairs.length) return [];
+
+  const placed: { entry: AttributeBreakdown; of: Int16Array; rows: number }[] = [];
+  for (const entry of columns) {
+    yield;
+    const grouping = columnGrouping(traces, entry), values = entry.values.filter((row) => row.cases < size), rows = values.length;
+    if (!grouping?.placesOf || !rows) continue;
+    // As in turned-orders.ts: the values that are not listed are among the others, cases without a value are not.
+    const of = new Int16Array(size).fill(-1), told = values.map(({ value }) => !saysNothing(value));
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+      let row = rows, without = false;
+      grouping.placesOf!(index, (at) => { if (at >= rows) without = true; else if (row === rows) row = at; });
+      if (!without && (row === rows || told[row])) of[index] = row;
+    } });
+    placed.push({ entry: { ...entry, values }, of, rows });
+  }
+  const times = roundTimes(dayHours), bands = times.length + 1, errors = errorsAmong(Math.max(1, pairs.length * placed.reduce((sum, { rows }) => sum + rows, 0) * 3));
+  const months = startPeriods(numbersOf(Float64Array, size, (_, index) => offsets[index] < offsets[index + 1] ? ends[offsets[index]] : NaN));
+  const found: (LongTail & { beyond: number })[] = [];
+  for (const { from, to } of pairs) {
+    // How long each case took, NaN where it did not do both, went a longer way round, or cannot be told yet.
+    const took = new Float64Array(size).fill(NaN), between = new Int32Array(count), after = new Int32Array(count);
+    const span = (index: number): [number, number] => {
+      let start = -1, until = -1;
+      for (let at = offsets[index]; at < offsets[index + 1] && until < 0; at++) if (steps[at] === to && start >= 0) until = at; else if (steps[at] === to) return [-1, -1]; else if (steps[at] === from) start = at;
+      return [start, until];
+    };
+    yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) {
+      const [start, until] = span(index);
+      if (start < 0 || until < 0) continue;
+      for (let at = start + 1; at < offsets[index + 1]; at++) if (at < until) between[steps[at]]++; else if (at > until) after[steps[at]]++;
+    } });
+    const beside = (step: number) => after[step] > 0 && after[step] >= BESIDE * between[step];
+    let left = 0, arrived = 0;
+    yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) {
+      const [start, until] = span(index);
+      if (until >= 0) arrived++;
+      if (until >= 0 || start >= 0 && start < offsets[index + 1] - 1) left++;
+    } });
+    const waits = arrived >= GOES_THERE * left;
+    yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) {
+      const [start, until] = span(index);
+      if (start < 0 || until < 0 && !(waits && running[index] === RUNNING)) continue;
+      let round = false;
+      for (let at = start + 1; at < (until < 0 ? offsets[index + 1] : until); at++) if (!beside(steps[at])) round = true;
+      if (round || Number.isNaN(ends[start])) continue;
+      if (until >= 0) { if (ends[until] >= ends[start]) took[index] = measure(ends[start], ends[until]); }
+      // One that still waits is known to be late only once it is.
+      else took[index] = -Math.max(0, measure(ends[start], end));
+    } });
+    const band = Uint8Array.from(took, (value) => { let place = 0; const waited = Math.abs(value); while (place < times.length && waited > times[place].seconds) place++; return place; });
+    for (const { entry, of, rows } of placed) {
+      yield;
+      const done = new Float64Array((rows + 1) * bands), open = new Float64Array((rows + 1) * bands);
+      for (let index = 0; index < size; index++) if (of[index] >= 0 && !Number.isNaN(took[index])) (took[index] < 0 || Object.is(took[index], -0) ? open : done)[of[index] * bands + band[index]]++;
+      for (let row = 0; row < rows; row++) {
+        let best: { cut: number; cases: number; held: number; others: number; othersHeld: number; beyond: number } | null = null;
+        // From the longest time down: those that took longer than it.
+        let held = 0, allHeld = 0;
+        const total = (own: number | null) => { let sum = 0; for (let other = 0; other <= rows; other++) if (own === null || other === own) for (let at = 0; at < bands; at++) sum += done[other * bands + at]; return sum; };
+        const ownDone = total(row), allDone = total(null);
+        let ownOpen = 0, allOpen = 0;
+        for (let cut = times.length - 1; cut >= 0; cut--) {
+          held += done[row * bands + cut + 1] + open[row * bands + cut + 1]; ownOpen += open[row * bands + cut + 1];
+          for (let other = 0; other <= rows; other++) { allHeld += done[other * bands + cut + 1] + open[other * bands + cut + 1]; allOpen += open[other * bands + cut + 1]; }
+          const cases = ownDone + ownOpen, others = allDone + allOpen - cases, othersHeld = allHeld - held, share = held / cases, beside = othersHeld / others;
+          if (cases < FEWEST || others < FEWEST || held < HOLDERS || share < MANY || beside > HARDLY || share < TIMES * beside || !sharesApart(held, cases, othersHeld, others, errors)) continue;
+          const beyond = (share - beside) / Math.sqrt((share * (1 - share) + 1 / cases) / cases + (beside * (1 - beside) + 1 / others) / others);
+          if (!best || beyond > 1.05 * best.beyond) best = { cut, cases, held, others, othersHeld, beyond };
+        }
+        if (!best) continue;
+        const own: number[] = [], rest: number[] = [];
+        for (let index = 0; index < size; index++) if (of[index] >= 0 && took[index] >= 0) (of[index] === row ? own : rest).push(took[index]);
+        const { cut, ...counts } = best, slower = own.length && rest.length ? Math.max(1, quantile(ascending(own), 0.5) / quantile(ascending(rest), 0.5)) : 1;
+        // Where half of the others wait no time at all, nothing says how much slower these are.
+        if (!Number.isFinite(slower) || best.held / best.cases < BEYOND_SLOWER * rest.filter((value) => value * slower > times[cut].seconds).length / rest.length) continue;
+        const late = new Uint8Array(size), holds = Int8Array.from(of, (at) => at < 0 ? -1 : Number(at === row));
+        for (let index = 0; index < size; index++) { if (Number.isNaN(took[index])) holds[index] = -1; else if (band[index] > cut) late[index] = 1; }
+        if (onlyOtherMonths(late, holds, months)) continue;
+        const value = { key: entry.key, level: entry.level, row: entry.values[row] };
+        found.push({ ...value, label: labelOf({ column: { entry }, row }), from, to, cut: times[cut], ...counts, ids: Int32Array.from(late.keys()).filter((index) => late[index] === 1 && holds[index] === 1) });
+      }
+    }
+  }
+  const out: LongTail[] = [];
+  for (const { beyond: _, ...item } of found.sort((a, b) => b.beyond - a.beyond)) {
+    if (out.length === TOLD) break;
+    // One reason for each wait, and of a wait and the next one the same cases are late for only the clearest.
+    if (!out.some((other) => other.to === item.to || other.key === item.key && other.row === item.row)) out.push(item);
+  }
+  return out;
+}
+
+export const longTailCases = ({ from, to, cut, label }: LongTail, names: readonly string[]): string => `cases with ${label} that took more than ${cut.words} from “${names[from]}” to “${names[to]}”`;
+
+/** "26% of the cases with Branch “Leith” take more than 30 days from “Deposit paid” to “Deposit protected”, 2% of the others." */
+export const longTailSentence = ({ label, from, to, cut, cases, held, others, othersHeld }: LongTail, names: readonly string[]): ComparisonText[] =>
+  [`${shareText(held, cases)} of the cases with `, { b: label }, ` take more than ${cut.words} from “${names[from]}” to “${names[to]}”, ${othersHeld ? shareText(othersHeld, others) : "none"} of the others.`];

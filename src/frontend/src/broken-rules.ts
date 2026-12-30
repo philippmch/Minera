@@ -7,6 +7,7 @@ import type { ChosenAmount } from "./case-amounts";
 import { NO_VALUE } from "./case-columns";
 import { caseSpanSlices, everyGroup, startGroupingSlices } from "./case-groups";
 import { LATER, personOfBoth, ruleWords, WITHOUT, caseText, type RuleResult } from "./case-rules";
+import type { EarlyFinding } from "./rule-suggestions";
 import { MET, MISSED, type TargetCount } from "./case-target";
 import { errorsAmong, logFactorial } from "./chance";
 import type { FlatCases } from "./flat-cases";
@@ -217,8 +218,17 @@ export function ruleSentence({ rule, kept, missing }: RuleResult): ComparisonTex
 export function ownApprovalSentence({ rule, kept }: RuleResult, often: OftenBroken | null): ComparisonText[] {
   const all = kept.met + kept.missed;
   return ["In ", { b: `${count(kept.missed)} of ${count(all)} cases (${smallShare(kept.missed, all)})` }, ` the same person did “${rule.a}” and “${rule.b}”`,
-    ...(often && often.broken >= 0.5 * kept.missed ? [often.broken === kept.missed ? ", all of them with " : `, ${count(often.broken)} of them with `, { b: `${often.label} “${often.value}”` }] : []), "."];
+    ...mostOfThem(kept.missed, often), "."];
 }
+
+/** Round LM-C300: "In 45 of 2,600 cases (1.7%) “Payment sent” came before “Approved”, 30 of them with Department “Marketing”." */
+export function earlySentence({ result: { rule, kept }, never }: EarlyFinding, often: OftenBroken | null): ComparisonText[] {
+  const all = kept.met + kept.missed;
+  return ["In ", { b: `${count(kept.missed)} of ${count(all)} cases (${smallShare(kept.missed, all)})` }, ` “${rule.b}” came ${never >= kept.missed ? "without" : "before"} “${rule.a}”${never && never < kept.missed ? ` or without it` : ""}`, ...mostOfThem(kept.missed, often), "."];
+}
+
+const mostOfThem = (broken: number, often: OftenBroken | null): ComparisonText[] =>
+  often && often.broken >= 0.5 * broken ? [often.broken === broken ? ", all of them with " : `, ${count(often.broken)} of them with `, { b: `${often.label} “${often.value}”` }] : [];
 
 /** The rules with their counts, and every case that breaks one, for a workbook. */
 export function ruleTables(results: readonly RuleResult[], traces: readonly Trace[], table: FlatCases, clock: LogClock, duration: (seconds: number) => string, amount: ChosenAmount | null = null): SheetTable[] {

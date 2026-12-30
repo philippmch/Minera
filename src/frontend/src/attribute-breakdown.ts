@@ -1265,8 +1265,8 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
 /** Round LM-C227: more codes than this are those of cases or things, of which nothing is told one by one. */
 const CODES_READ = 200;
 
-/** Round LM-C180: "Minutes to connect", "Days booked", "Age": 35, 45 or 55 minutes are less than 70, and not each a kind of its own. */
-const SPAN_NAMED = /(?:^|[^\p{L}])(?:minutes?|mins|hours|days|nights|weeks|months|years|age|alter|minuten|stunden|tage|nächte|wochen|monate|jahre|jours|nuits|heures|semaines|mois|âge|días|noches|horas|edad)(?:$|[^\p{L}])/iu;
+/** Round LM-C180: "Minutes to connect", "Days booked", "Age": 35, 45 or 55 minutes are less than 70, and not each a kind of its own. Round LM-C300: "connection_min", "Notice (hrs)" as well. */
+const SPAN_NAMED = /(?:^|[^\p{L}])(?:minutes?|mins?|seconds?|secs?|hrs|wks|yrs|sekunden|hours|days|nights|weeks|months|years|age|alter|minuten|stunden|tage|nächte|wochen|monate|jahre|jours|nuits|heures|semaines|mois|âge|días|noches|horas|edad)(?:$|[^\p{L}])/iu;
 /**
  * Round LM-C143: whether a few different numbers say how much and not which one: runs of 100, 250, 1,000, 5,000 or 20,000
  * copies. Each was a value by itself, so that every second run of 5,000 or more came back from inspection was told as
@@ -2960,14 +2960,16 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
   return wholly(durationStandOutSlices(traces, breakdowns, activities, limit, measure));
 }
 
+/** Round LM-C208: whether the months of a date column (one date a case) only say when the cases started. */
+export function monthsOfStart(traces: readonly Trace[], entry: AttributeBreakdown): boolean {
+  if (!entry.dates || !(entry.level === "case" || entry.perCase) || !entry.values.length) return false;
+  const source = logStartSource(traces), place = new Map(entry.values.flatMap(({ period }, at) => (period?.members ?? []).map((value): [string, number] => [value, at]))), valueOf = caseValues(traces, entry);
+  return tellsWhenStarted(traces.length, (index) => place.get(valueOf(index) ?? "") ?? -1, (index) => caseSpan(traces[index], source)?.first ?? NaN);
+}
+
 /** Round LM-C33: `durationStandOuts` in slices (see slices.ts). */
 export function* durationStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar, running?: () => Slices<ReadonlySet<string>>, leftOff?: () => Slices<ReadonlySet<string> | null>): Slices<DurationStandOut[]> {
   // Round LM-C206: what a case was billed follows from what was done in it, which its steps tell. How long a high bill waits to be paid is told by the waits.
-  const source = logStartSource(traces), monthsOfStart = (entry: AttributeBreakdown): boolean => {
-    if (!entry.dates || !(entry.level === "case" || entry.perCase) || !entry.values.length) return false;
-    const place = new Map(entry.values.flatMap(({ period }, at) => (period?.members ?? []).map((value): [string, number] => [value, at]))), valueOf = caseValues(traces, entry);
-    return tellsWhenStarted(traces.length, (index) => place.get(valueOf(index) ?? "") ?? -1, (index) => caseSpan(traces[index], source)?.first ?? NaN);
-  };
   const breakdowns = withoutInTime(tellingColumns(columns), traces.length).filter((entry) => !givenAtTheEnd(traces, entry) && !paidForSteps(traces, entry));
   const marks = yield* marksSlices(traces, breakdowns);
   const durationsOf = yield* caseDurations(traces, measure);
@@ -3050,7 +3052,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   const left = leftOff && found.some((item) => item.step === null) ? yield* leftOff() : null;
   if (left) yield* leaveOutLeavers(traces, found, breakdowns, left, durationsOf);
   // Round LM-C208: a deadline, a start and an end in December are one thing, that these cases came then: the date that says it of the most cases tells it.
-  const saidBy = new Map(breakdowns.filter((entry) => entry.dates && found.some((item) => item.step === null && item.key === entry.key && item.level === entry.level) && monthsOfStart(entry))
+  const saidBy = new Map(breakdowns.filter((entry) => entry.dates && found.some((item) => item.step === null && item.key === entry.key && item.level === entry.level) && monthsOfStart(traces, entry))
     .map((entry) => [`${entry.level}:${entry.key}`, found.reduce((sum, item) => item.step === null && item.key === entry.key && item.level === entry.level ? sum + item.cases : sum, 0)]));
   if (saidBy.size > 1) {
     const [most] = [...saidBy].sort((a, b) => b[1] - a[1])[0];

@@ -11,8 +11,11 @@ import type { FarDates } from "./far-dates";
 import { roughly } from "./amount-text";
 import { againstWords, amountKind, amountText, amountTextOf, type AgainstPlan, type AmountFigures, type otherSide } from "./case-amounts";
 import { targetCasesWords, targetDoes, targetGoal, targetHead, targetHolds, targetLimit, type CaseTarget, type TargetSetting, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
-import { brokenSentences, ownApprovalSentence, ruleSentence, smallShare, type BrokenOverTime, type OftenBroken } from "./broken-rules";
+import { brokenSentences, earlySentence, ownApprovalSentence, ruleSentence, smallShare, type BrokenOverTime, type OftenBroken } from "./broken-rules";
 import { brokenWords, ruleWords, type RuleResult } from "./case-rules";
+import type { EarlyFinding } from "./rule-suggestions";
+import { plainText } from "./log-parts";
+import { longTailCases, longTailSentence, type LongTail } from "./long-tails";
 import { computeLayout } from "./layout";
 import { phaseFigures, phaseGraph, type Phase, type PhaseStays } from "./phases";
 import { lateSentences, lateWithText, type LateWhy } from "./target-late";
@@ -202,6 +205,10 @@ export interface ReportFindings {
   ownerEnds?: ReadonlyMap<string, OwnerEnds> | null;
   /** Round LM-C156: the cases in which somebody approved what they had done themselves, and where that is most of them. */
   ownApprovals?: { result: RuleResult; often: OftenBroken | null } | null;
+  /** Round LM-C300: whose cases are left lying longer than hardly any others are (long-tails.ts). */
+  longTails?: readonly LongTail[];
+  /** Round LM-C300: cases that went ahead before the approval came. */
+  early?: (EarlyFinding & { often: OftenBroken | null }) | null;
   /** Round LM-C114: whom the finished cases wait for. */
   resourceWaits?: ResourceWaits | null;
   /** Round LM-C214: the teams that those are whom a step waits for longer. */
@@ -469,6 +476,9 @@ function howFarSentence({ finished, total, usual }: StoppedCases, along: readonl
 
 const quoted = (names: readonly string[], join: string) => names.map((name) => `“${name}”`).join(` ${join} `);
 
+/** Round LM-C300: whether going on otherwise without a step is that the approval came after what it was for, which is told by itself. */
+const byEarly = (f: ReportFindings, { to, then }: SkippedStep): boolean => Boolean(f.early && f.data.activities[to]?.name === f.early.result.rule.b && f.data.activities[then]?.name === f.early.result.rule.a);
+
 /** Whether the cases that come to a step nearly always end with it. */
 function endsThere({ variants }: MineraExport, step: number): boolean {
   let come = 0, end = 0;
@@ -628,6 +638,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   for (const item of f.overdue ?? []) if (item.ids.length < total && !dues.some((due) => due?.label === item.label && due.step === item.step)) { tell({ view: "timing", kind: "held", part: OVERDUE_PART }, overdueSentence(item)); of(casesAt(item.ids, overdueCases(item), total)); }
   if (f.leftOut) tell({ view: "log", kind: "held" }, leftOutOverdueText(f.leftOut));
   for (const { result } of (f.rules ?? []).filter(({ result: { kept } }) => kept.missed).slice(0, 3)) { tell({ view: "rules", kind: "held" }, ruleSentence(result)!); of(casesAt(result.broken, brokenWords(result.rule), total)); }
+  // Unless whose cases do so is told already (turned-orders.ts).
+  if (f.early && !(turned && activityNames[turned.step] === f.early.result.rule.b && activityNames[turned.before!] === f.early.result.rule.a)) { tell({ view: "rules", kind: "held" }, earlySentence(f.early, f.early.often)); of(casesAt(f.early.result.broken, brokenWords(f.early.result.rule), total)); }
   if (f.ownApprovals) { tell({ view: "rules", kind: "held" }, ownApprovalSentence(f.ownApprovals.result, f.ownApprovals.often)); of(casesAt(f.ownApprovals.result.broken, brokenWords(f.ownApprovals.result.rule), total)); }
   tellNews(news.filter(({ first }) => !first));
   if (stand) tell({ view: "timing", kind: "wait", part: "Where the unfinished cases are" }, stand);
@@ -893,13 +905,14 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C251: that one technician stands before a closed door four times as often as the others stood in the report alone, below which step takes the most work.
   if (third && !ending) tellOutcome(third, !onlyTheirs(third) && timesAsOften(third) ? "longer" : "here");
   // Round OX: one bank answers late seven times as often, which is no step; of each column the clearest.
-  for (const item of withoutNextOfCases(f.said ?? [], combined, activityNames).filter(({ column, on }, at, all) => all.findIndex((other) => other.column === column && other.on === on) === at).slice(0, 2)) {
+  for (const item of withoutNextOfCases(f.said ?? [], combined, activityNames, f.outcomes ?? []).filter(({ column, on }, at, all) => all.findIndex((other) => other.column === column && other.on === on) === at).slice(0, 2)) {
     const [own, others] = [item.held / item.cases, item.othersHeld / item.others], apart = Math.abs(own - others), often = apart >= MANY_TIMES_GAP && own >= MANY_TIMES * others || cameToNothing(item.value) && apart >= NOTHING_GAP && own >= NOTHING_TIMES * others;
     tell({ view: "log", kind: apart >= FAR_APART ? "plain" : often ? "longer" : "here" }, saidOutcomeSentence(item));
   }
   tellPairs(pairs.filter(laidOut));
   // Round LM-C249: that 30% of the repairs closed without a test run are opened again, 5% of the others.
-  if (skipped) { tell({ view: "rules", kind: "plain" }, skippedStepSentence(skipped, activityNames)); of(casesAt(skipped.ids, `cases without “${activityNames[skipped.step]}”${skipped.branch ? "" : ` before “${activityNames[skipped.to]}”`}`, total)); }
+  // Round LM-C300: nor that those without a second approval "go on to “Approved by manager”", of the cases paid before the first one.
+  if (skipped && !byEarly(f, skipped)) { tell({ view: "rules", kind: "plain" }, skippedStepSentence(skipped, activityNames)); of(casesAt(skipped.ids, `cases without “${activityNames[skipped.step]}”${skipped.branch ? "" : ` before “${activityNames[skipped.to]}”`}`, total)); }
   // Round LM-C138: and whose cases take two steps the other way round.
   // Round LM-C192: that half of the orders for services have their invoice before the goods receipt, and none of the others, was not among the log's first lines.
   // Round LM-C264: but after what comes of leaving a step out: that some pay before they are confirmed is how they book, that others never pay loses the hotel their stay.
@@ -936,6 +949,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   if (when && when !== then && !daysTold.includes(when) && !sameWait && !saidOfWhen(when) && !otherSideOfWhen(when) && !(when.kind === "step" && when.window.unit === "day" && when.window.length === 1 && partly(when.step, { day: (when.window.from + 1) % 7 }))) { tell({ view: "timing", part: WEEK_PART, ...(longestThen || when === nightly || restsEarly(when) || oftenThen(when) ? { kind: "longer" } as const : {}) }, weekSentence(when, activityNames, duration)); ofWeek(when); }
   const early = f.weekTimes?.find((item) => item !== when && item !== then && restsEarly(item));
   if (early) { tell({ view: "timing", part: WEEK_PART, kind: "longer" }, weekSentence(early, activityNames, duration)); ofWeek(early); }
+  // Round LM-C300: a quarter of one branch's deposits lie for over a month, though its cases typically wait no longer than the others.
+  const [lying] = tailsUntold(f, activityNames, duration, [...newly, ...items.map((item) => plainText(item.text))]);
+  if (lying) { tell({ view: "timing", kind: "longer" }, longTailSentence(lying, activityNames)); of(casesAt(lying.ids, longTailCases(lying, activityNames), total)); }
   // Round LM-C102: the steps tell more than the columns where they part the cases further.
   if (step && (!value || apart(step) > apart(value))) tell(null, [
     step.kind === "again" ? "Cases with " : step.kind === "ends" ? "Cases " : "Cases going ", { b: step.label },
@@ -979,6 +995,15 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C272: nor in the report, where all of it still stood.
   return (f.booked?.noProcess ? items.filter(({ at }) => !at || SHEET_KINDS.has(at.kind)) : items).map(({ text: [run, ...rest], ...item }) => ({ ...item, text: [typeof run === "string" ? upper(run) : { b: upper(run.b) }, ...rest] }));
 }
+
+/** Round LM-C300: the cases left lying of which nothing else says why: that a quarter of Pune's tickets wait over two hours for somebody is that nobody is there at night. */
+const tailsUntold = (f: ReportFindings, names: readonly string[], duration: (seconds: number) => string, lines: readonly string[]): readonly LongTail[] => {
+  if (!f.longTails?.length) return [];
+  const told = [...lines, ...[...(f.combined ?? []).map((item) => causeSentence(item, names, duration)), ...(f.weekTimes ? weekLines(f.weekTimes, names, duration) : []), ...heldUpOf(f).map((item) => heldUpSentence(item, names, duration))].map((text) => plainText(text))];
+  // Nor what those are told as that are still there: "22 cases with Area “East” are still at “Notice requested”, typically for 42 days now".
+  const held = heldUpOf(f);
+  return f.longTails.filter(({ label, from, to }) => !held.some((item) => item.label === label && item.step === from) && !told.some((line) => line.includes(label) && line.includes(`“${names[to]}”`)));
+};
 
 /** Round LM-C262: the numbers that stand out, without how often a round's steps are done by someone of whom it is told what comes next there each time: whoever finds nobody at home delivers less. */
 const toldNumbers = ({ numbers = [], resourceWaits, data }: ReportFindings): readonly NumberStandOut[] => {
@@ -1201,11 +1226,11 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     const { cases, others: rest } = outcomeCounts(item), names = data.activities.map((activity) => activity.name);
     return [{ b: item.label }, `: ${share} of the ${counted(cases, "case")}${outcomeAmong(item, names)} ${outcomeDeed(item, names)}, ${others} of the ${count(rest)} others${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}.${item.within ? ` ${whereWords(item)}` : ""}`];
   }) });
-  const ofCases = f.said?.filter(({ on }) => on === undefined) ?? [], ofSteps = withoutNextOfCases(f.said ?? [], f.combined ?? [], data.activities.map((activity) => activity.name)).filter(({ on }) => on !== undefined);
+  const ofCases = f.said?.filter(({ on }) => on === undefined) ?? [], ofSteps = withoutNextOfCases(f.said ?? [], f.combined ?? [], data.activities.map((activity) => activity.name), f.outcomes ?? []).filter(({ on }) => on !== undefined);
   if (ofCases.length) differences.push({ kind: "text", text: [`What came of the cases (${stillCounted(f)}):`] }, { kind: "list", items: ofCases.map(saidOutcomeSentence) });
   if (ofSteps.length) differences.push({ kind: "text", text: ["What came of single steps:"] }, { kind: "list", items: ofSteps.map(saidOutcomeSentence) });
   if (f.combined?.length) differences.push({ kind: "text", text: [`${combinedHead(f.combined)}:`] }, { kind: "list", items: f.combined.map((item) => causeSentence(item, data.activities.map((activity) => activity.name), duration)) });
-  for (const [head, items] of [["Cases that leave a step out go on otherwise than those of the same kind that do it:", f.skippedSteps?.filter(({ extra }) => !extra)], ["Cases that take a step only some do go on otherwise than those of the same kind without it:", f.skippedSteps?.filter(({ extra }) => extra)]] as const)
+  for (const [head, items] of [["Cases that leave a step out go on otherwise than those of the same kind that do it:", f.skippedSteps?.filter((item) => !item.extra && !byEarly(f, item))], ["Cases that take a step only some do go on otherwise than those of the same kind without it:", f.skippedSteps?.filter(({ extra }) => extra)]] as const)
     if (items?.length) differences.push({ kind: "text", text: [head] }, { kind: "list", items: items.map((item) => skippedStepSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.standstills?.length) differences.push({ kind: "text", text: ["Steps nobody did for some time, while cases waited for them:"] }, { kind: "list", items: f.standstills.map((item) => standstillSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
@@ -1227,6 +1252,8 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (waiting.length) differences.push({ kind: "text", text: ["Cases wait notably longer or shorter with:"] }, { kind: "list", items: waiting.map((item) => [
     { b: item.label }, `, ${waitWords(item, data.activities.map((activity) => activity.name))}: typically ${duration(item.median)} (${counted(item.cases, "case")}), the others ${duration(item.othersMedian)} (${count(item.others)})${item.numbers ? `; ${otherNumbersWords(item.numbers, duration)}` : ""}.${item.further ? ` Also ${item.median > item.othersMedian ? "longer" : "shorter"} ${furtherWaitWords(item, data.activities.map((activity) => activity.name), duration)}.` : ""}${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`,
   ]) });
+  const lying = f.longTails?.length ? tailsUntold(f, data.activities.map((activity) => activity.name), duration, summaryItems({ ...f, longTails: [] }).map((item) => plainText(item.text))) : [];
+  if (lying.length) differences.push({ kind: "text", text: ["Some cases wait far longer, though most like them wait no longer than the others:"] }, { kind: "list", items: lying.map((item) => longTailSentence(item, data.activities.map((activity) => activity.name))) });
   // Round LM-C143: who is slow at some hours or days only is told of with those, above.
   const stepsLonger = f.stepsLonger?.filter(({ when }) => !when || !f.weekTimes?.length) ?? [];
   if (stepsLonger.length) differences.push({ kind: "text", text: ["Steps take notably longer or shorter with:"] }, { kind: "list", items: stepsLonger.map(({ step, reason, too, numbers }) => reason.pace ? paceSentence({ step, reason, too }, data.activities.map((activity) => activity.name), duration) : [

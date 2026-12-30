@@ -890,11 +890,15 @@ export function originTimes(origins: readonly ChangeOrigin[] | undefined, gap: n
  * Round LM-C285: what a change comes from in short: what cases do more often (`causes`) or where their time goes (`where`). Of a language whose callers are rung
  * back a day later, "8.5 hours of that come from more cases doing “no_answer” more than once" was said, of 1.2 days, and not the wait for the call.
  */
-export function mainlyFrom(causes: string, where: string, origins: readonly ChangeOrigin[] | undefined, reasons: readonly { gap: number }[] | undefined, gap: number): string {
+export function mainlyFrom(causes: string, where: string, origins: readonly ChangeOrigin[] | undefined, reasons: readonly { gap: number }[] | undefined, gap: number, timeOfReason?: (reason: number) => { from: number | null; to: number | null }): string {
   const of = (origins ?? []).reduce((sum, origin) => sum + origin.of, 0), waits = reasons?.length ? reasons[0].gap / gap : 0;
-  return where && (!causes || of < HALF_OF_IT && waits > of) ? where : causes;
+  // Round LM-C300: "15 hours more between “Receipt attached” and “Approved by manager” and 11 hours more between “Receipt missing” and “Receipt attached”"
+  // is that 28% of the reports go through “Receipt missing” since then, 10% before: the waits are those of the step more cases go through.
+  const [origin] = origins ?? [], itsOwn = timeOfReason && origin && origin.deed.kind === "through" && of >= A_THIRD
+    && (reasons ?? []).some((_, at) => { const { from, to } = timeOfReason(at), { step } = origin.deed as { step: number }; return from === step || to === step; });
+  return where && (!causes || !itsOwn && of < HALF_OF_IT && waits > of) ? where : causes;
 }
-const HALF_OF_IT = 0.5;
+const HALF_OF_IT = 0.5, A_THIRD = 0.33;
 
 /**
  * Round LM-C139: cases that take less time because fewer of them come to a step, or more are lost on the way, did not become

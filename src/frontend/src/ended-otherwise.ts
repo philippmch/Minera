@@ -21,6 +21,9 @@ const FEWEST = 5, COVERED = 0.5;
 /** What is left at most of the difference among cases with the same end, or where that may be chance (by standard errors), and the part of it one end must account for. */
 const LEFT = 0.3, LEFT_BY_CHANCE = 0.5, CHANCE = 3, ACCOUNTS = 0.5;
 
+/** Times a step is done in a case that are told apart: that often, or more. */
+const MOST_TIMES = 4;
+
 /** Of each end the cases of either side and the sum of their durations' places in the order of all: whether those only differ as one side ends otherwise more often, and by which end (its place in the lists). */
 export function endBehind(own: { cases: ArrayLike<number>; sum: ArrayLike<number> }, others: { cases: ArrayLike<number>; sum: ArrayLike<number> }): number | null {
   const size = own.cases.length, total = (list: ArrayLike<number>) => { let sum = 0; for (let at = 0; at < size; at++) sum += list[at]; return sum; };
@@ -42,23 +45,41 @@ export function endBehind(own: { cases: ArrayLike<number>; sum: ArrayLike<number
 }
 
 /** Each of `items` that differs by nothing but how its cases end with that end. Durations are compared by their order: one case of a year is no reason. */
-export function* endedOtherwiseSlices(items: readonly DurationStandOut[], breakdowns: readonly AttributeBreakdown[], cases: () => Slices<Pick<LogCases, "table" | "running">>, traces: Parameters<typeof caseValues>[0], tookOf: (index: number) => number): Slices<DurationStandOut[]> {
+export function* endedOtherwiseSlices(given: readonly DurationStandOut[], breakdowns: readonly AttributeBreakdown[], cases: () => Slices<Pick<LogCases, "table" | "running">>, traces: Parameters<typeof caseValues>[0], tookOf: (index: number) => number): Slices<DurationStandOut[]> {
   // Round PF: and of what a step was done with, beside the other cases with the step: suppliers' changes refused as the old contract still runs are "quicker" as they are cancelled then.
-  const asked = items.map((item) => item.reached ? undefined : breakdowns.find((entry) => entry.key === item.key && entry.level === item.level && !entry.list && (item.step !== null || entry.level === "case" || entry.perCase)));
-  if (!asked.some(Boolean)) return [...items];
+  const asked = given.map((item) => item.reached ? undefined : breakdowns.find((entry) => entry.key === item.key && entry.level === item.level && !entry.list && (item.step !== null || entry.level === "case" || entry.perCase)));
+  if (!asked.some(Boolean)) return [...given];
   const { table: { offsets, steps, names }, running } = yield* cases(), size = traces.length;
   const last = new Int32Array(size).fill(-1), ended = new Int32Array(names.length), took = new Float64Array(size).fill(NaN);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (running[index] !== RUNNING && offsets[index] < offsets[index + 1]) { last[index] = steps[offsets[index + 1] - 1]; ended[last[index]]++; took[index] = tookOf(index); } });
-  const over = ended.reduce((sum, count) => sum + count, 0), place = new Int32Array(names.length).fill(-1), ends = names.map((_, step) => step).filter((step) => ended[step] >= AN_END * over);
-  if (ends.length < 2) return [...items];
-  ends.forEach((step, at) => { place[step] = at; });
-  yield;
   // The place of each case's duration among all of them, that of equal ones the middle of theirs.
   const sorted = took.filter((value) => !Number.isNaN(value)).sort(), rank = new Float64Array(size);
   const upTo = (value: number, equal: boolean) => { let low = 0, high = sorted.length; while (low < high) { const middle = (low + high) >> 1; if (equal ? sorted[middle] <= value : sorted[middle] < value) low = middle + 1; else high = middle; } return low; };
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) rank[index] = (upTo(took[index], true) + upTo(took[index], false)) / 2; });
+  // Round LM-C300: a bag loaded at Paris, Frankfurt or Amsterdam took longer than the others, each on a line of its own: they are where bags are loaded
+  // a second time. Where the value is read on a step, cases that do the step as many times are held against each other.
+  const onlyMoreTimes = new Set<DurationStandOut>();
+  for (const [at, item] of given.entries()) {
+    if (!asked[at] || item.step === null) continue;
+    const holds = rowTest(item.row), valueOf = onItsStep(traces, item), sides = [0, 1].map(() => ({ cases: new Float64Array(MOST_TIMES), sum: new Float64Array(MOST_TIMES) }));
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+      const value = last[index] < 0 || Number.isNaN(took[index]) ? undefined : valueOf(index);
+      if (value === undefined) continue;
+      let times = 0;
+      for (let own = offsets[index]; own < offsets[index + 1]; own++) if (steps[own] === item.step) times++;
+      const side = sides[holds(value) ? 0 : 1], place = Math.min(times, MOST_TIMES) - 1;
+      if (place >= 0) { side.cases[place]++; side.sum[place] += rank[index]; }
+    } });
+    if (endBehind(sides[0], sides[1]) !== null) onlyMoreTimes.add(item);
+  }
+  const items = given.filter((item) => !onlyMoreTimes.has(item));
+  const over = ended.reduce((sum, count) => sum + count, 0), place = new Int32Array(names.length).fill(-1), ends = names.map((_, step) => step).filter((step) => ended[step] >= AN_END * over);
+  if (ends.length < 2) return [...items];
+  ends.forEach((step, at) => { place[step] = at; });
+  yield;
   const out: DurationStandOut[] = [];
-  for (const [at, item] of items.entries()) {
+  for (const [at, item] of given.entries()) {
+    if (onlyMoreTimes.has(item)) continue;
     const entry = asked[at];
     if (!entry) { out.push(item); continue; }
     const holds = rowTest(item.row), valueOf = item.step === null ? caseValues(traces, entry) : onItsStep(traces, item), sides = [0, 1].map(() => ({ cases: new Float64Array(ends.length), sum: new Float64Array(ends.length) })), all = [0, 0];

@@ -157,8 +157,11 @@ export function cameOutSentence({ column, cases, values }: CameOut): ComparisonT
 }
 
 /** Round PF: without what comes next where the cases say it already: that 37% of those moved out of "ICU-2" are readmitted to intensive care, which mostly is their very next step. */
-export const withoutNextOfCases = (said: readonly SaidOutcome[], combined: readonly CombinedCause[], names: readonly string[]): SaidOutcome[] => said.filter((item) => !item.next || !combined.some(({ causes: [cause, other], comes }) =>
-  comes && !other && cause.kind === "on" && names[comes.step] === item.value && names[cause.step] === item.on && item.label === `${cause.key} ${cause.words}`));
+export const withoutNextOfCases = (said: readonly SaidOutcome[], combined: readonly CombinedCause[], names: readonly string[], outcomes: readonly OutcomeStandOut[] = []): SaidOutcome[] => said.filter((item) => !item.next || !combined.some(({ causes: [cause, other], comes }) =>
+  comes && !other && cause.kind === "on" && names[comes.step] === item.value && names[cause.step] === item.on && item.label === `${cause.key} ${cause.words}`)
+  // Round LM-C300: that 20% of the bags with transfer "CDG" are mishandled once unloaded, and that "Mishandled" comes next in 21% of the times after "Unloaded" with airport "CDG".
+  && !outcomes.some(({ after, step, twin, label }) => after && names[after.step] === item.on && [step, twin].some((own) => own !== undefined && names[own] === item.value) && quotedValue(label) !== null && quotedValue(label) === quotedValue(item.label)));
+const quotedValue = (label: string): string | null => /“[^”]*”$/u.exec(label)?.[0].toLowerCase() ?? null;
 
 /** "; also by “Anna” (12%)": further values, or people. */
 const stepValues = (item: SaidOutcome): string => item.key === "org:resource" ? (item.more ?? []).map(({ label, cases, held }, at) => `${at ? ", " : "; also by "}${label} (${shareText(held, cases)})`).join("") : furtherValues(item);

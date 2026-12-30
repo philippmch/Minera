@@ -32,6 +32,11 @@ const MOST = 8, MOST_ORDER = 4;
 const APPROVAL = /approv|authori[sz]|releas|sign(?:ed|ing|ature)?(?:[ _-]?off)?(?![\p{L}])|countersign|review|check|verif|validat|audit|genehmig|freigab|freigegeb|freigeb|bewillig|geprüft|prüfung|aprob|autoriz|aprov|approuv|valid[ée]|approvat|autorizz|goedkeur|goedgekeur|gecontroleer|godkän|godkend|godkjen|attest|zatwierdz|schvál|onay|承認|批准|审批|審批/iu;
 const PAYMENT = /(?<!\p{L})(?:pay|paid|payment|payout|disburs|refund)|zahl(?:t|ung|en)(?!\p{L})|überw[ie]+s|erstatt|paiement|pay[ée](?!\p{L})|rembours|pagad|(?<!\p{L})pago|pagament|betaal|betaling|betald|utbetal|zaplac|płatno|ödeme|支払|付款|支付/iu;
 const FINAL = /ship|dispatch|deliver|send|sent|clos|issue|publish|deploy|post(?:ed|ing)?(?!\p{L})|versand|versend|geliefert|gebucht|abgeschl|ausgestellt|livr|envoy|envi|verzond|verstuur|geboekt/iu;
+/** What is not to begin before somebody allowed it: work, a purchase, a change to a system. */
+const BEGUN = /(?<!\p{L})(?:work(?:ed|ing)?(?!flow)|implement|execut|install|deploy|purchase|order(?:ed| placed| sent)|start(?:ed)?(?!\p{L})|begun|began|travel|trip|contract|bestell|umsetz|umgesetzt|durchgef|ausgef|begonnen|beginn|commande|travaux|réalis|pedido|compra|ejecu|execu|ordin|eseg|besteld|uitgevoerd|gestart)/iu;
+/** A step by which something was allowed ("Approved for payment"), not one that asks for it or turns it down ("Sent for approval", "Not yet approved"). */
+const ALLOWED = /approv|authori[sz]|genehmig|freigab|freigegeb|bewillig|aprob|autoriz|aprov|approuv|approvat|autorizz|goedgekeur|godkän[dt]|godkend|godkjent|zatwierdz|schvál|onaylan|承認|批准|审批|審批/iu;
+const NOT_YET = /request|submi|pending|await|wait|ask|need|requir|reject|refus|declin|denied|withdr|cancel|revok|dis-?appro|unappro|(?<!\p{L})(?:not|no|non|nicht|for|to|zur|zum|para|pour|per|ter)(?:\P{L}+\p{L}{1,3})?\P{L}+(?:approv|authori|genehm|freigab|freigeg|bewill|aprob|aprov|autori|goedk|godk)|beantrag|angeforder|angefragt|abgelehn|verweiger|ausstehend|solicit|demand|rechaz|rejeit|refusé|rifiut|afgewezen|avslag|odrzuc|zamít/iu;
 const SYSTEM = /^(?:system|sys|auto|automatic|automated|batch|bot|robot|rpa|job|scheduler|workflow|api|service|nobody|none|unknown|n\/?a|-)(?![\p{L}])/iu;
 
 /** Nobody of the house: "never by the same person" is no rule for a robot, nor for the customer. */
@@ -82,6 +87,50 @@ function* findOwnApprovals(traces: readonly Trace[], table: FlatCases, running: 
   const found = (yield* peopleSlices(traces, table, yield* wholeCases(table, cut))).find(({ rule, broken, chance = 0 }) => APPROVAL.test(rule.b) && broken.length >= OWN
     && Math.abs(broken.length - chance) >= NOT_CHANCE * Math.sqrt(chance) && (broken.length >= TIMES_CHANCE * chance || broken.length <= chance / TIMES_CHANCE));
   return found ? (yield* ruleResultSlices(traces, table, running, [found.rule], cut))[0] ?? null : null;
+}
+
+/** Cases that went on before they were allowed to, for it to be told; and the share of the cases up to which it is the exception. */
+const EARLY = 5, MOSTLY = 0.1;
+/** Round LM-C300: cases that came to a step before the approval it takes, or without one. */
+export interface EarlyFinding { result: RuleResult; /** Of the cases, those the approval never came for. */ never: number; }
+/**
+ * Round LM-C300: one emergency change in ten was worked on before it was approved, and 45 of 2,600 expense reports were
+ * paid first and approved later: too few for turned-orders.ts, which asks how the cases with a value go, and only who opened
+ * Rules was told. It is the first thing an auditor looks for. A case another approval came in time for is not among them.
+ */
+export const earlySlices = (traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[] = NONE_CUT): Slices<EarlyFinding | null> =>
+  earlyFindings(table, [running, cut.length ? cut : NONE_CUT], () => findEarly(traces, table, running, cut));
+const earlyFindings = sharedSlices<EarlyFinding | null>();
+const allows = (name: string) => ALLOWED.test(name) && !NOT_YET.test(name);
+/** Sent back, or asked for again: that comes before the approval as a rule. */
+const GONE_BACK = /(?<!\p{L})back(?!\p{L})|return|resubmi|remind|zurück|retour|devol|terug/iu;
+const tooLate = (name: string) => ALLOWED.test(name) || GONE_BACK.test(name) || NOT_YET.test(name) ? 0 : PAYMENT.test(name) ? 3 : BEGUN.test(name) ? 2 : FINAL.test(name) ? 1 : 0;
+function* findEarly(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[]): Slices<EarlyFinding | null> {
+  const { names } = table, size = table.ids.length;
+  if (size < FEWEST_CASES || !names.some(allows)) return null;
+  const { ids, first, place, whole } = yield* wholeCases(table, cut), width = ids.length;
+  const granting = ids.map((_, at) => at).filter((at) => allows(names[ids[at]])), found: { a: number; b: number; weight: number; late: number; never: number }[] = [];
+  for (let b = 0; b < width; b++) {
+    const weight = tooLate(names[ids[b]]);
+    if (!weight) continue;
+    for (const a of granting) {
+      let kept = 0, late = 0, never = 0, otherwise = 0;
+      yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+        const row = index * width, own = first[row + b], allowed = first[row + a];
+        if (!whole[index] || Number.isNaN(own)) continue;
+        if (allowed <= own) { kept++; continue; }
+        if (Number.isNaN(allowed)) never++; else late++;
+        if (granting.some((other) => first[row + other] <= own)) otherwise++;
+      } });
+      const early = late + never;
+      if (early >= EARLY && early <= MOSTLY * (kept + early) && otherwise <= 0.2 * early) found.push({ a, b, weight, late, never });
+    }
+  }
+  // The approval that did come, only later, says more than one that never came; and of what went ahead what was done first.
+  const [best] = found.sort((x, y) => y.weight - x.weight || y.late - x.late || place[x.b] - place[y.b]);
+  if (!best) return null;
+  const [result] = yield* ruleResultSlices(traces, table, running, [{ kind: "before", a: names[ids[best.a]], b: names[ids[best.b]] }], cut);
+  return result?.kept.missed ? { result, never: Math.min(best.never, result.kept.missed) } : null;
 }
 
 interface Steps {
@@ -160,7 +209,7 @@ function* orderSlices({ names, ids: cases }: FlatCases, { ids, first, place, who
     // Round LM-C138: what goes out or is paid before it is approved is looked for even where it is one case in twelve. Where
     // the approval never comes, the cases were refused more likely.
     if (a === b || withB[b] < FEWEST_CASES || broken < 1 || broken > (checked && (paid || FINAL.test(second)) && later[a * width + b] >= 0.8 * broken ? 2 : 1) * EXCEPTIONS * withB[b]) continue;
-    pairs.push({ a, b, weight: (checked ? 4 : 0) + (paid ? 3 : FINAL.test(second) ? 2 : 0) + place[b] + place[a] / 2 });
+    pairs.push({ a, b, weight: (checked ? 4 : 0) + (paid ? 3 : FINAL.test(second) || checked && BEGUN.test(second) ? 2 : 0) + place[b] + place[a] / 2 });
   }
   const found: Found[] = [];
   for (const { a, b, weight } of pairs.sort((x, y) => y.weight - x.weight).slice(0, 60)) {

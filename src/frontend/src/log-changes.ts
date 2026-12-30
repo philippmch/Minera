@@ -531,7 +531,7 @@ export function wholeChangeTold(periods: GroupOverview | null | undefined, chang
   if (dated) return { ...line!, rest: [...line!.rest, ` ${step === null ? "It" : `From “${names[step]}” it`} typically takes ${duration(dated.median[1])} `, { b: `since ${dated.since.since ?? dated.since.short}` }, `, ${duration(dated.median[0])} before.`, ...texts(hands), ...spared] };
   const beyond = line && changes && !from && !mainPart(periods, changes) ? changes.besides?.beyond : undefined;
   if (beyond) return { ...line!, rest: [...line!.rest, " Without the ", { b: beyond.group.name.words }, ", what is left of that is no more than chance.", ...texts(hands)] };
-  const why = line && mainlyFrom(from || "", plainText(line.why), changes?.whole, change?.reasons, change ? change.mean[1] - change.mean[0] : 0);
+  const why = line && mainlyFrom(from || "", plainText(line.why), changes?.whole, change?.reasons, change ? change.mean[1] - change.mean[0] : 0, change ? (at) => timeOf(periods!, change.reasons[at].time) : undefined);
   return line && { ...line, rest: [...line.rest, ...texts(from, hands), ...spared], why: [...why ? [why] : texts(hands), ...spared] };
 }
 
