@@ -53,7 +53,7 @@ export const partsFew = (held: number, cases: number, othersHeld: number, others
 const digits = (value: number) => String(Math.abs(value)).replace(".", "").replace(/^0+|0+$/g, "").length;
 
 /** The number a limit is said by, above `low` (the largest number below it) and up to `high`. "Over 1,000" is from 1,000.01 on. */
-function limitBetween(low: number, high: number, whole: boolean): number {
+export function limitBetween(low: number, high: number, whole: boolean): number {
   const round = roundest(low, high, high) ?? high, next = Number((low + (whole ? 1 : 0.01)).toPrecision(12));
   return digits(low) < digits(round) && next > low && next <= high ? next : round;
 }

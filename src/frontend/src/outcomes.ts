@@ -97,6 +97,8 @@ const RARER_STEP = 1.1;
 const ENDS = 0.02;
 /** A value whose cases (nearly) all go through a step the others (nearly) never do decides it: that is how the process is laid out. */
 const ALWAYS = 0.98, NEVER = 0.02;
+/** Round LM-C301: the part of a value's cases that must have one and the same value of another column to lie within it. */
+const WITHIN = 0.98;
 /** How much more often a value's cases may still run than the others': what comes of them is not known yet. */
 const RUNNING = 0.1;
 /** Round LM-C201: how far apart two shares must stay with all cases that still run on the other side. */
@@ -386,7 +388,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     if (told.some((other) => [other, ...more.get(other) ?? []].some(({ column, row }) => column === item.column && row === item.row))) continue;
     const twin = told.find((other) => sameCases(other, item));
     if (twin) { const list = also.get(twin) ?? []; if (list.length < 3 && !list.includes(labelOf(item))) also.set(twin, [...list, labelOf(item)]); continue; }
-    if (!byMonth(item) && stands(item) && !byItsKind(item) && !byItsSize(item) && !(yield* byWhatIsMissing(item))) {
+    if (!byMonth(item) && stands(item) && !byItsKind(item) && !withinAWider(item) && !byItsSize(item) && !(yield* byWhatIsMissing(item))) {
       told.push(item); withAlike(item);
       // That those of level 3 are discharged more often is that those of 4 and 5 leave, told after it.
       for (const other of told.filter((other) => other !== item && other.column === item.column)) if (standsWithout(other, other) === false) { told.splice(told.indexOf(other), 1); more.delete(other); further.delete(other); also.delete(other); }
@@ -900,6 +902,25 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (isKind(kind) && decides.get(kind)?.has(step) && cells.reduce((sum, [others, own, theirs, ours]) => { const share = (theirs + ours) / (others + own); return share <= NEVER || share >= ALWAYS ? sum + own : sum; }, 0) >= BESIDE_KIND * cases) return true;
       if (both.reduce((sum, [, own]) => sum + own, 0) < BESIDE_KIND * cases) return false;
       return both.reduce((sum, [others, own, theirs, ours]) => sum + (ours / own - theirs / others) * own * others / (own + others), 0) / weighed * Math.sign(gap) < LEFT_KIND * Math.abs(gap);
+    });
+  }
+  /**
+   * Round LM-C301: whether a value only lies within a wider one of another column whose other cases do it as often: "100% of the cases with Contract name “MSA - Halcyon”
+   * do “Sent to counterparty” more than once, 12% of the others" is that all of the MSAs do, whoever they are with.
+   */
+  function withinAWider({ column, row, step, held, cases }: Found): boolean {
+    if (column.entry.values[row].band || column.entry.list) return false;
+    const gap = held / cases - (column.allHeld[step] - held) / (column.all - cases);
+    return read.some((kind) => {
+      if (kind === column || kind.entry.list || kind.entry.values.some(({ band }) => band) || kind.entry.distinct >= column.entry.distinct || kind.cases.length < 2) return false;
+      const inside = new Int32Array(kind.cases.length);
+      let known = 0;
+      for (let index = 0; index < size; index++) if (column.of[index] === row && kind.of[index] >= 0) { inside[kind.of[index]]++; known++; }
+      const wide = inside.indexOf(Math.max(...inside)), others = kind.cases[wide] - inside[wide];
+      if (known < WITHIN * cases || inside[wide] < WITHIN * known || others < fewest) return false;
+      let own = 0;
+      for (let index = 0; index < size; index++) if (column.of[index] === row && kind.of[index] === wide) for (let at = from[index]; at < from[index + 1]; at++) if (did[at] === step) { own++; break; }
+      return ((kind.held[wide * asked.length + step] - own) / others - (column.allHeld[step] - held) / (column.all - cases)) * Math.sign(gap) >= (1 - LEFT_KIND) * Math.abs(gap);
     });
   }
   /**

@@ -91,6 +91,8 @@ function* findOwnApprovals(traces: readonly Trace[], table: FlatCases, running: 
 
 /** Cases that went on before they were allowed to, for it to be told; and the share of the cases up to which it is the exception. */
 const EARLY = 5, MOSTLY = 0.1;
+/** Round LM-C301: the part of the cases with one approval that have the other as well, from which on it is given beside it and not in its place. */
+const BESIDE = 0.8;
 /** Round LM-C300: cases that came to a step before the approval it takes, or without one. */
 export interface EarlyFinding { result: RuleResult; /** Of the cases, those the approval never came for. */ never: number; }
 /**
@@ -101,26 +103,39 @@ export interface EarlyFinding { result: RuleResult; /** Of the cases, those the 
 export const earlySlices = (traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[] = NONE_CUT): Slices<EarlyFinding | null> =>
   earlyFindings(table, [running, cut.length ? cut : NONE_CUT], () => findEarly(traces, table, running, cut));
 const earlyFindings = sharedSlices<EarlyFinding | null>();
+/** Whether an approval is for that very step by its name: "Approved for payment" allows "Payment sent", whoever else is asked as well. */
+const forStep = (approval: string, step: string) => { const words = new Set(step.toLowerCase().match(/\p{L}{5,}/gu)); return (approval.toLowerCase().match(/\p{L}{5,}/gu) ?? []).some((word) => words.has(word)); };
 const allows = (name: string) => ALLOWED.test(name) && !NOT_YET.test(name);
 /** Sent back, or asked for again: that comes before the approval as a rule. */
 const GONE_BACK = /(?<!\p{L})back(?!\p{L})|return|resubmi|remind|zurück|retour|devol|terug/iu;
-const tooLate = (name: string) => ALLOWED.test(name) || GONE_BACK.test(name) || NOT_YET.test(name) ? 0 : PAYMENT.test(name) ? 3 : BEGUN.test(name) ? 2 : FINAL.test(name) ? 1 : 0;
+/** Round LM-C301: a contract signed before the lawyers approved it. Not "Sent for signature", nor "Signed off", which is an approval itself. */
+const SIGNED = /(?<!\p{L})(?:(?:counter|e-?)?signed(?! ?-?off)|unterschrieben|unterzeichnet|signée?|firmad[oa]|firmat[oa]|assinad[oa]|ondertekend|undertecknat|underskrevet|podpisan[oey]?)(?!\p{L})/iu;
+const tooLate = (name: string) => ALLOWED.test(name) || GONE_BACK.test(name) || NOT_YET.test(name) ? 0 : PAYMENT.test(name) ? 3 : SIGNED.test(name) || BEGUN.test(name) ? 2 : FINAL.test(name) ? 1 : 0;
 function* findEarly(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[]): Slices<EarlyFinding | null> {
   const { names } = table, size = table.ids.length;
   if (size < FEWEST_CASES || !names.some(allows)) return null;
   const { ids, first, place, whole } = yield* wholeCases(table, cut), width = ids.length;
   const granting = ids.map((_, at) => at).filter((at) => allows(names[ids[at]])), found: { a: number; b: number; weight: number; late: number; never: number }[] = [];
+  // Round LM-C301: an approval that comes beside another one as a rule does not stand for it: of contracts signed before the lawyers approved them half had been approved by finance.
+  const together = granting.map(() => new Int32Array(granting.length)), each = new Int32Array(granting.length);
+  if (granting.length > 1) yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) granting.forEach((one, at) => {
+    if (Number.isNaN(first[index * width + one])) return;
+    each[at]++;
+    granting.forEach((other, beside) => { if (!Number.isNaN(first[index * width + other])) together[at][beside]++; });
+  }); });
+  const insteadOf = granting.map((_, at) => (step: string) => granting.filter((one, other) => other !== at && (together[other][at] < BESIDE * each[other] || forStep(names[ids[one]], step))));
   for (let b = 0; b < width; b++) {
     const weight = tooLate(names[ids[b]]);
     if (!weight) continue;
-    for (const a of granting) {
+    for (const [at, a] of granting.entries()) {
       let kept = 0, late = 0, never = 0, otherwise = 0;
+      const instead = insteadOf[at](names[ids[b]]);
       yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
         const row = index * width, own = first[row + b], allowed = first[row + a];
         if (!whole[index] || Number.isNaN(own)) continue;
         if (allowed <= own) { kept++; continue; }
         if (Number.isNaN(allowed)) never++; else late++;
-        if (granting.some((other) => first[row + other] <= own)) otherwise++;
+        if (instead.some((other) => first[row + other] <= own)) otherwise++;
       } });
       const early = late + never;
       if (early >= EARLY && early <= MOSTLY * (kept + early) && otherwise <= 0.2 * early) found.push({ a, b, weight, late, never });

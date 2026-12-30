@@ -129,7 +129,14 @@ function* readCases(traces: readonly Trace[], names: readonly string[]): Slices<
   const flat = yield* flatCaseSlices(traces, names, far?.within);
   rememberRows(flat, traces);
   const turned = yield* turnedDownSlices(traces);
-  return { ...flat, ...(turned ? { turned } : {}), columns: yield* caseColumnSlices(traces), gaps: yield* caseGapSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat)), amounts: yield* amountsOfLogSlices(traces, names) };
+  return { ...flat, ...(turned ? { turned } : {}), columns: yield* caseColumnSlices(traces), gaps: yield* caseGapSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat), lastTimes(flat)), amounts: yield* amountsOfLogSlices(traces, names) };
+}
+
+/** The last time of each case (ms), NaN without one. */
+function lastTimes({ offsets, ends, ids }: FlatCases): Float64Array {
+  const lasts = new Float64Array(ids.length).fill(NaN);
+  for (let index = 0; index < lasts.length; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (!(ends[at] <= lasts[index]) && !Number.isNaN(ends[at])) lasts[index] = ends[at];
+  return lasts;
 }
 
 /** The first time of each case (ms), NaN without one. */

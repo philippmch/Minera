@@ -15,6 +15,7 @@ import { columnsOf, leanLog, namedColumns, type LeanCases, type LeanColumn } fro
 import { codedColumn } from "./event-codes";
 import { cameWithAStep, stepItCameWith } from "./given-late";
 import { inChunks, type Slices } from "./slices";
+import { repeatsStepsSlices } from "./done-flags";
 import type { Trace } from "./types";
 
 export interface CaseColumn {
@@ -242,6 +243,8 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     const level = id.startsWith("case:") ? "case" : "event";
     if (!column.tells) continue;
     if (namesVariants(traces, level, column.label)) column.tells = false;
+    // Round LM-C301: "Is Closed Won" says again who came to "Closed won".
+    else if (yield* repeatsStepsSlices(traces, column.label, column.values.length, (index) => column.of[index] === NO_VALUE ? null : column.values[column.of[index]])) column.tells = false;
     else if (holdsCodes(column.label, column.values)) column.tells = ![...columns].some(([other, words]) => other.startsWith(`${level}:`) && words.tells && holdsWords(words.values) && sameCases(column, words));
   }
   return columns;

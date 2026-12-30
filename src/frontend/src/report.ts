@@ -15,6 +15,7 @@ import { brokenSentences, earlySentence, ownApprovalSentence, ruleSentence, smal
 import { brokenWords, ruleWords, type RuleResult } from "./case-rules";
 import type { EarlyFinding } from "./rule-suggestions";
 import { plainText } from "./log-parts";
+import { readingCases, readingSentence, type Reading } from "./readings";
 import { longTailCases, longTailSentence, type LongTail } from "./long-tails";
 import { computeLayout } from "./layout";
 import { phaseFigures, phaseGraph, type Phase, type PhaseStays } from "./phases";
@@ -211,6 +212,8 @@ export interface ReportFindings {
   ownApprovals?: { result: RuleResult; often: OftenBroken | null } | null;
   /** Round LM-C300: whose cases are left lying longer than hardly any others are (long-tails.ts). */
   longTails?: readonly LongTail[];
+  /** Round LM-C301: what comes of readings that went over a limit on the way (readings.ts). */
+  readings?: readonly Reading[];
   /** Round LM-C300: cases that went ahead before the approval came. */
   early?: (EarlyFinding & { often: OftenBroken | null }) | null;
   /** Round LM-C114: whom the finished cases wait for. */
@@ -945,6 +948,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C264: but after what comes of leaving a step out: that some pay before they are confirmed is how they book, that others never pay loses the hotel their stay.
   // Round LM-C250: not again where it is said since when they do.
   if (turned && !newly.some((line) => line.includes(turned.label) && line.includes(`“${activityNames[turned.step]}” before “${activityNames[turned.before!]}”`))) { const [share, others] = outcomeShares(turned, true); tell({ view: "rules", ...(gap(turned) >= FAR_APART ? { kind: "plain" } as const : {}) }, [`${share} of the cases with `, { b: turned.label }, `${outcomeAmong(turned, activityNames)} ${outcomeDeed(turned, activityNames)}, ${others} of the others.`]); of(casesWithValue(turned, total)); }
+  // Round LM-C301: that nearly all pallets that got warmer than 8 degrees on the way are turned down, beside what else ends that way.
+  for (const item of f.readings ?? []) { tell({ view: "log" }, readingSentence(item, activityNames)); of(casesAt(item.ids, readingCases(item, activityNames), total)); }
   // Round LM-C161: what is collected on a Friday comes late: said already with whose it is.
   const late = f.lateOutcomes?.find(({ then: comes, value: said }) => said || !combined.some(({ causes, comes: own }) => own && !own.again && [own.step, own.twin].includes(comes) && causes.some(({ kind }) => kind === "day")));
   if (late) { // Round LM-C261: "14%, otherwise 8%" took the last line there was from what is reported in the evening waiting 15 hours, 2.5 at other times.
@@ -1260,6 +1265,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   for (const [head, items] of [["Cases that leave a step out go on otherwise than those of the same kind that do it:", f.skippedSteps?.filter((item) => !item.extra && !byEarly(f, item))], ["Cases that take a step only some do go on otherwise than those of the same kind without it:", f.skippedSteps?.filter(({ extra }) => extra)]] as const)
     if (items?.length) differences.push({ kind: "text", text: [head] }, { kind: "list", items: items.map((item) => skippedStepSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
+  if (f.readings?.length) differences.push({ kind: "text", text: ["What comes of cases by what was read on the way:"] }, { kind: "list", items: f.readings.map((item) => readingSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.standstills?.length) differences.push({ kind: "text", text: ["Steps nobody did for some time, while cases waited for them:"] }, { kind: "list", items: f.standstills.map((item) => standstillSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
   const begun = newStepsBesides(f.newSteps ?? [], f.changes);
   if (begun.length) differences.push({ kind: "text", text: ["Steps that came in while the log went on:"] }, { kind: "list", items: begun.map((item) => newStepSentence(item, data.activities.map((activity) => activity.name), f.clock)) });

@@ -42,6 +42,7 @@ import { bandLabel, bandLimits, bandWords, joinedBandLabel, keepsRange, numberBa
 import { eventNumberSlices, numberLimitSlices, stepLimitSlices, type EventNumbers, type StepLimit } from "./step-limits";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { tellsWhenStarted } from "./when-started";
+import { repeatsStepsSlices } from "./done-flags";
 import { namesMonths } from "./period-values";
 import { zeroIsUnset } from "./zero-unset";
 import { marksSlices } from "./marked-steps";
@@ -139,6 +140,7 @@ export interface AttributeBreakdown {
    * goes up and down with the case's own duration is that duration ("duration"). Nothing is told of either.
    * Round LM-C218: nor of the ticket's number that starts over each day and each case is named after ("case").
    * Round LM-C227: nor of the variant a process mining tool wrote down ("path"), nor of a number whose word stands in another column ("code").
+   * Round LM-C301: nor of a yes or no to whether a step was done, or of the stage a case has come to ("path" as well, done-flags.ts).
    */
   restates?: "step" | "duration" | "case" | "path" | "code";
   /** Round LM-C227: the column with the words of a "code". */
@@ -1248,6 +1250,8 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const own = value(index); if (!own) continue; const cases = casesOf.get(own); if (cases) cases.push(index); else casesOf.set(own, [index]); } });
     if (yield* tellsHowFarSlices([...casesOf.values()], (index) => stepsIn(traces[index]))) entry.howFar = true;
   }
+  // Round LM-C301: nor a yes or no to what a step says already ("Is Closed Won"), nor the stage a case has come to.
+  for (const entry of result) if (!entry.restates && !entry.dates && !entry.list && (entry.level === "case" || entry.perCase) && (yield* repeatsStepsSlices(traces, entry.key, entry.distinct, valueOf(entry)))) entry.restates = "path";
   // Round LM-C92: a step's time on hold is part of how long its case took.
   // Round LM-C239: and the waits between its steps are all of it; how often a step was done so far says which way it went.
   for (const entry of result) if (!entry.restates && (entry.level === "case" ? holdsTime(entry.key) : timeBetweenSteps(entry.key))) entry.restates = "duration";

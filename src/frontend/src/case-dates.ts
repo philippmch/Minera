@@ -11,6 +11,7 @@ import { cellAt, eventsIn, leanLog } from "./lean-cases";
 import { plannedColumnName } from "./csv-column-guess";
 import { SEEN_UNTIL } from "./step-durations";
 import { inChunks, type Slices } from "./slices";
+import { ascending } from "./sorted";
 import type { Trace } from "./types";
 
 export interface CaseDate {
@@ -35,6 +36,10 @@ const SAMPLED = 400;
 const MOVED = 0.4;
 /** So many different ones are kept, however often they come back. */
 const MANY_DATES = 20_000;
+/** Round LM-C301: when a record was last touched ("Last Modified Date") is nothing cases are to be done by, though it lies ahead of all of them. */
+const TOUCHED = /(?:^|[^a-z])(?:last[ _-]?)?(?:modified|updated|changed|edited|touched|exported|synced|modification|geändert|aktualisiert|änderung|modifié|mise à jour|modificado|actualizado|gewijzigd|bijgewerkt)(?:[^a-z]|$)/i;
+/** The part of the cases with a date it is their last step's for, by a column with times within a minute, and how many must have one. */
+const ITS_END = 0.98, FEWEST_ENDED = 20;
 const ZONED = /\d:\d\d.*(?:Z|[+-]\d\d:?\d\d)$/;
 
 const filled = (value: string | null | undefined): value is string => value !== null && value !== undefined && value !== "";
@@ -43,7 +48,7 @@ const filled = (value: string | null | undefined): value is string => value !== 
  * The columns that hold one date a case that lies ahead of it: named as a deadline, or neither when the case began nor
  * mostly before that. A date put off counts as it was at the case's last row that has one.
  */
-export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, firsts: ArrayLike<number>): Slices<CaseDates> {
+export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, firsts: ArrayLike<number>, /** When each case's last step was done. */ lasts?: ArrayLike<number>): Slices<CaseDates> {
   const size = traces.length, seen = new Map<string, { level: "case" | "event"; key: string; filled: number; dates: number }>();
   const see = (level: "case" | "event", key: string, value: string | null | undefined) => {
     if (!filled(value)) return;
@@ -64,7 +69,7 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
   for (const [id, { level, key, filled: cells, dates }] of seen) {
     if (key === SEEN_UNTIL) continue;
     const begins = startDateName(key) && plannedColumnName(key), named = !begins && deadlineName(key);
-    if (dates < 0.9 * cells || (!named && !begins && startDateName(key))) continue;
+    if (dates < 0.9 * cells || (!named && !begins && (startDateName(key) || TOUCHED.test(key)))) continue;
     yield;
     const texts: (string | null)[] = new Array(size).fill(null);
     let dated = 0, moved = 0;
@@ -104,10 +109,27 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
         if (time < firsts[index]) before++;
       }
     });
+    // Round LM-C301: a deal's "Close Date" is when it was won or lost, which nobody knew before: "“Contract sent” waits for the “Close Date” of each case".
+    if (lasts && !named && !begins && known >= FEWEST_ENDED && (yield* itsLastStep(at, firsts, lasts, days, clock)) >= ITS_END * known) continue;
     // A birth date or the day a contract began is nothing cases are to be done by.
     if (known && (begins || 2 * before <= known)) found.set(id, { label: key, at, named, begins, days });
   }
   return new Map([...found].sort(([, a], [, b]) => Number(b.named) - Number(a.named)));
+}
+
+/** How many cases have the time of their last step in a column; of days alone only cases that took more than one say so, and all count where most do. */
+function* itsLastStep(at: Float64Array, firsts: ArrayLike<number>, lasts: ArrayLike<number>, days: boolean, clock: LogClock): Slices<number> {
+  const dayOf = (time: number) => Math.floor(clockWall(clock, time).getTime() / 86_400_000);
+  let same = 0, longer = 0;
+  yield* inChunks(at.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      if (Number.isNaN(at[index]) || Number.isNaN(lasts[index])) continue;
+      if (!days) { if (Math.abs(at[index] - lasts[index]) < 60_000) same++; continue; }
+      const day = dayOf(at[index]);
+      if (day === dayOf(lasts[index])) { same++; if (dayOf(firsts[index]) !== day) longer++; }
+    }
+  });
+  return days && 2 * longer < same ? 0 : same;
 }
 
 /** Whether a moment is the last millisecond of a day where the log was written, as a date alone is read. */
@@ -142,9 +164,11 @@ const KEPT_BEFORE = 0.9, DROPS = 10, FEWEST_BEFORE = 20;
  * Round LM-C287: the step a date is for by when it is done, where its name says of none: the one nearest to the date that nearly all cases come to
  * before it and hardly any right after it. Theses are handed in in the last weeks before their "Fecha límite" and graded two weeks later: "33% of the
  * cases finish by their Fecha límite" held the office to the students' date. Only asked where most cases end after the date.
+ * Round LM-C301: and nearer to the date than to the beginning: an expert's report ordered two days after an application is not what its "Frist" five
+ * weeks later is for ("100% of the cases get to “Gutachten beauftragt” by their Frist", where half the decisions came late).
  */
 export function stepBeforeDate({ at }: CaseDate, { names, offsets, steps, ends }: { names: readonly string[]; offsets: ArrayLike<number>; steps: ArrayLike<number>; ends: ArrayLike<number> }): string | null {
-  const left = names.map((): number[] => []);
+  const left = names.map((): number[] => []), whole: number[] = [];
   let dated = 0;
   for (let index = 0; index < at.length; index++) {
     if (Number.isNaN(at[index])) continue;
@@ -152,14 +176,18 @@ export function stepBeforeDate({ at }: CaseDate, { names, offsets, steps, ends }
     // The last time a case does a step, as a target by a date counts it.
     const last = new Map<number, number>();
     for (let place = offsets[index]; place < offsets[index + 1]; place++) if (!Number.isNaN(ends[place])) last.set(steps[place], Math.max(last.get(steps[place]) ?? -Infinity, ends[place]));
+    let first = Infinity;
+    for (let place = offsets[index]; place < offsets[index + 1]; place++) if (ends[place] < first) first = ends[place];
+    if (at[index] > first) whole.push(at[index] - first);
     for (const [step, time] of last) left[step].push(at[index] - time);
   }
+  const half = whole.length ? ascending(whole)[whole.length >> 1] / 2 : 0;
   let best: { step: number; typical: number } | null = null;
   for (const [step, own] of left.entries()) {
     const before = own.filter((time) => time >= 0).sort((a, b) => a - b);
     if (2 * own.length < dated || before.length < FEWEST_BEFORE || before.length < KEPT_BEFORE * own.length) continue;
     const typical = before[before.length >> 1], after = own.filter((time) => time < 0 && time >= -typical).length;
-    if (before.length / 2 >= DROPS * after && (!best || typical < best.typical)) best = { step, typical };
+    if (typical <= half && before.length / 2 >= DROPS * after && (!best || typical < best.typical)) best = { step, typical };
   }
   return best && names[best.step];
 }
