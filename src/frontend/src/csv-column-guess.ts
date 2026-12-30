@@ -1433,7 +1433,7 @@ export function doerBeside(names: readonly string[], rows: readonly string[][], 
 const WORKS_ON = /^(?:(?:used|cnc|production)[ _-]?)?(?:machine|maschine|macchina|maquina|workstation|work[ _-]?(?:station|cent(?:er|re))|arbeitsplatz|arbeitsstation|anlage|equipment|station|bench)(?:[ _-]?(?:id|no|nr|name|code|number|nummer))?\.?$/;
 
 /** Round LM-C315: "Robot" of an automation's queue: it does the work, also where most cases are done in one go. */
-const ROBOT = /^(?:ro)?bot(?:[ _.-]?(?:name|id))?$/;
+const ROBOT = /^(?:(?:ro)?bot|(?:job[ _-]?|build[ _-]?)?(?:runner|build[ _-]?agent))(?:[ _.-]?(?:name|id))?$/;
 /**
  * Round LM-C167: a workshop's list names the machine of each step and nobody who works at it. Read as any other column it
  * left Resources empty, and that the rework comes from one machine with one material was not found, as only a resource is
@@ -1455,6 +1455,17 @@ export function machineBeside(names: readonly string[], rows: readonly string[][
     }
     return filled >= rows.length * 0.5 && all.size <= filled * 0.5 && [...at.values()].some(values => values.size > 1) && (ROBOT.test(folded(name).trim()) || !caseLevelDate(rows, caseIndex, index));
   }) ?? null;
+}
+
+/**
+ * Round LM-C316: "actor" is who pushed the change, the same for all jobs of a run, and "runner_name" the machine that did each: whoever
+ * stands on every row of a case gives way to the robot or runner that changes from step to step.
+ */
+export function runnerBeside(names: readonly string[], rows: readonly string[][], roles: CsvRoleColumns): string | null {
+  const {resourceColumn, ...others} = roles, at = names.indexOf(resourceColumn ?? ""), caseIndex = names.indexOf(roles.caseColumn ?? "");
+  if (at < 0 || caseIndex < 0 || !caseLevelDate(rows, caseIndex, at)) return null;
+  const found = machineBeside(names, rows, others);
+  return found && found !== resourceColumn && ROBOT.test(folded(found).trim()) && !caseLevelDate(rows, caseIndex, names.indexOf(found)) ? found : null;
 }
 
 /** A header that only says there is a name, and one that says it is somebody's on a computer. */

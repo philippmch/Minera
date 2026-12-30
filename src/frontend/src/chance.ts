@@ -50,8 +50,11 @@ export function logFactorial(n: number): number {
 /**
  * Round LM-C185: whether two shares of few cases lie further apart than luck has it, as surely as `errors` standard errors
  * are of many (Fisher's exact test). Of twelve cases the errors themselves are too rough a measure.
+ * Round LM-C316: whole ones. The times a step was done count for less where they are of the same cases, and of "30.04 of 68.1" there are no factorials:
+ * it was never beyond luck that 44% of the grocery stores' inspections end with "Fail", 16% of the others'.
  */
-export function beyondLuck(held: number, cases: number, rest: number, others: number, errors = LEAST): boolean {
+export function beyondLuck(heldOf: number, ofHeld: number, restOf: number, ofRest: number, errors = LEAST): boolean {
+  const [held, cases, rest, others] = [heldOf, ofHeld, restOf, ofRest].map(Math.round);
   const all = held + rest, ways = (does: number) => logFactorial(cases) - logFactorial(does) - logFactorial(cases - does) + logFactorial(others) - logFactorial(all - does) - logFactorial(others - all + does), every = logFactorial(cases + others) - logFactorial(all) - logFactorial(cases + others - all);
   const more = held * others > rest * cases, end = more ? Math.min(cases, all) : Math.max(0, all - others);
   let luck = 0;

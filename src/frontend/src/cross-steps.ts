@@ -121,7 +121,7 @@ export function* stepFigureSlices({ table, measure, working }: TableFacts, { cas
   const work = () => each((index) => { const start = begun(index); return Number.isNaN(start) ? NaN : measure(start, ends[index]); });
   if (figureColumns(show) === "numbers") {
     const column = ofSteps(table.amounts).find(({ id }) => `added ${id}` === asked.of), values = column && (yield* stepNumberSlices(table, column.id.slice("event:".length)));
-    return values ? columnFigure(show, column.label, values, "step", currenciesNote(table.amounts!)) : null;
+    return values ? columnFigure(show, column.label, values, "step", currenciesNote(table.amounts!, column)) : null;
   }
   if (show === VALUE_FIGURE) return yield* valueFigureSlices(dimensions, asked, size, "step");
   switch (show) {

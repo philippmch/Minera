@@ -16,6 +16,7 @@ import { lateOutcomeSlices, type LateOutcome } from "./late-outcomes";
 import { causesWithoutWaits, mayBeWaits, weekWithoutWaits } from "./late-reasons";
 import { casePeriodSlices } from "./log-parts";
 import { caseEndingSlices, casesLast, leftOffIds, runningIds, unfinishedIds } from "./open-cases";
+import { laidOutByName } from "./named-by-value";
 import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
 import { saidOutcomeSlices, type SaidOutcome } from "./said-outcomes";
 import { countedCasesSlices, logCasesSlices, type LogCases } from "./over-time";
@@ -86,7 +87,9 @@ export const longerThroughSlices = (asked: FindingsAsked): Slices<StepStandOut[]
 /** What comes of the cases with a value. */
 export const outcomeSlices = (asked: FindingsAsked): Slices<OutcomeStandOut[]> => comes(asked.traces, keyOf({ ...asked, measure: undefined }),
   () => byHelper("outcomes", asked, function* () {
-    const cases = yield* countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), turned = yield* turnedOrderSlices(asked.traces, cases, asked.breakdowns), found = yield* outcomeStandOutSlices(asked.traces, cases, asked.breakdowns);
+    const cases = yield* countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), turned = yield* turnedOrderSlices(asked.traces, cases, asked.breakdowns), valuesOf = new Map(asked.breakdowns.map((entry) => [entry.key, entry.values.map(({ value }) => value)])),
+      // Round LM-C316: that bills from the House are received in the Senate, and none of the others.
+      found = (yield* outcomeStandOutSlices(asked.traces, cases, asked.breakdowns)).filter((item) => item.limit || !laidOutByName(asked.activities[item.step], valuesOf.get(item.key) ?? [], item.held / item.cases, item.othersHeld / item.others));
     // The limits first, then whose cases take steps the other way round, then what else they come to.
     return turned.length ? [...found.filter(({ limit }) => limit), ...turned, ...found.filter(({ limit }) => !limit)] : found;
   }));

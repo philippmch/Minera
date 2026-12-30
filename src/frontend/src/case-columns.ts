@@ -49,7 +49,7 @@ export const CHANGING = 0.1;
 /** Round LM-C296: the part of the cases from which on a column of the events is no one value a case. */
 const ONE_VALUE = 0.01;
 
-const OUTCOME = /(^|[^a-z])(outcome|result|resultat|résultat|uitkomst|utfall|udfald|ergebnis|esito|risultato|resultado|wynik|status|state|stato|statut|estado|conclusion|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)|(^|[^a-z])(defects?|errors?|failure|fault|scrap|reject(ion)?|stop|termination|hang ?up|fehler|ausschuss)[ _]?(codes?|reasons?|types?|causes?|grund|art)([^a-z]|$)/i;
+const OUTCOME = /(^|[^a-z])(outcomes?|results?|resultat|résultat|uitkomst|utfall|udfald|ergebnis|esito|risultato|resultado|wynik|status|state|stato|statut|estado|conclusion|decision|entscheid(ung)?|verdict|disposition|resolution|final)([^a-z]|$)|(^|[^a-z])(defects?|errors?|failure|fault|scrap|reject(ion)?|stop|termination|hang ?up|fehler|ausschuss)[ _]?(codes?|reasons?|types?|causes?|grund|art)([^a-z]|$)/i;
 /**
  * Round LM-C291: what was decided or how it stands, as other languages say it: "Resolución", "Décision", "Besluit", "Situação". As a kind of case it made
  * "Since August cases with Resolución “Concedida” make up 71% of all, 83% before" of applications that were only not decided yet.
@@ -85,7 +85,7 @@ const BILLED = /(^|[^\p{L}])(bill|billed|charged|facturé|facturado|gefactureerd
 const IN_TIME = /(^|[^\p{L}])(sla (met|missed|breach(ed)?|made|kept|violat(ed|ion)|status)|(made|met|missed|breached|within|in|out of) (the )?sla|on ?time|in time|timely|(is |was )?(late|overdue|delayed)|p[üu]nktlich|termintreu|fristgerecht|versp[äa]tet|en retard|a tiempo|te laat|in ritardo)([^\p{L}]|$)/iu;
 const ABOUT_IT = /(^|[^\p{L}])(reasons?|causes?|codes?|days?|hours?|minutes?|by|fees?|dates?|at|since|grund|gr[üu]nde|tage|raison|motivo)([^\p{L}]|$)/iu;
 /** Round LM-C285: "Outcome", "Test result", "Ergebnis": what came of a case, not how far it has come by now, as a status may say. */
-const HOW_IT_ENDED = /(^|[^\p{L}])(outcome|result|resultat|résultat|uitkomst|utfall|udfald|ergebnis|esito|risultato|resultado|wynik|conclusion|verdict|disposition)([^\p{L}]|$)/iu;
+const HOW_IT_ENDED = /(^|[^\p{L}])(outcomes?|results?|resultat|résultat|uitkomst|utfall|udfald|ergebnis|esito|risultato|resultado|wynik|conclusion|verdict|disposition)([^\p{L}]|$)/iu;
 /** Round LM-C291: and what was decided ("Decision", "Resolución", "Besluit"). */
 const DECISION = /(^|[^a-z])(decisions?|resolutions?|resolucion|decisione|decisao|decyzja|rozstrzygniecie|besluit|beslissing|beslut|beslutning|afgorelse|avgorande|avgjorelse|paatos|karar|rozhodnuti|vysledek|eredmeny|rezultat|bescheid|entscheid(?:ung)?|dictamen|veredicto)([^a-z]|$)/;
 export const saysHowItEnded = (label: string): boolean => (HOW_IT_ENDED.test(spaced(label)) || DECISION.test(unaccented(spaced(label)))) && !ABOUT_IT.test(spaced(label));

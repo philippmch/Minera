@@ -143,10 +143,20 @@ export function* stepOutcomeSlices(traces: readonly Trace[], { names }: Pick<Fla
       came[event] = value; given[step]++; held[step * MOST_VALUES + value]++;
       if (seen[step] !== index) { seen[step] = index; within[step]++; }
     } });
-    const kept = yield* clearestSlices(log, { ...counts, values: Math.min(values.length, MOST_VALUES), wrong: (_, value) => WENT_WRONG.test(values[value]) }, function* () {
-      for (const entry of onceOf(column) ? [null] : [...columns, null]) yield entry ? () => readerOf(traces, entry, starts) : () => byWhom(traces, starts);
-    });
-    told.push(...(yield* atTheirLimits(log, came, kept)).map((line): StepOutcome => ({ ...toTell(line), column: column.key, value: values[line.item.value].slice(column.key.length + 1).replace(/^“|”$/gu, "") })));
+    const asked = onceOf(column) ? [null] : [...columns, null];
+    let kept: Kept[] = [];
+    // Round LM-C316: "0% of the times “Practical” is done with Score under 60 its Result is “Pass”, 100% of the other times": the number is the result, and stood in the place of the centre where most fail.
+    for (let turn = 0; turn < 3; turn++) {
+      const found = yield* clearestSlices(log, { ...counts, values: Math.min(values.length, MOST_VALUES), wrong: (_, value) => WENT_WRONG.test(values[value]) }, function* () {
+        for (const entry of asked) yield entry ? () => readerOf(traces, entry, starts) : () => byWhom(traces, starts);
+      });
+      kept = yield* atTheirLimits(log, came, found);
+      const same = kept.flatMap(({ limit, item }) => limit && decides(limit) ? [item.reason.entry] : []);
+      if (!same.length) break;
+      asked.splice(0, asked.length, ...asked.filter((entry) => !entry || !same.includes(entry)));
+      kept = [];
+    }
+    told.push(...kept.map((line): StepOutcome => ({ ...toTell(line), column: column.key, value: values[line.item.value].slice(column.key.length + 1).replace(/^“|”$/gu, "") })));
   }
   const outcomes = told.slice(0, TOLD);
   // The attempts of a payment, 1 to 4: how it goes on differs from one to the next, as with all that is counted.
@@ -165,6 +175,8 @@ export function* stepOutcomeSlices(traces: readonly Trace[], { names }: Pick<Fla
   return [...outcomes, ...(yield* atTheirLimits(log, counts.came, further)).map((line): StepOutcome => ({ ...toTell(line), next: true, column: "", value: names[thens[line.item.step][line.item.value]] }))];
 }
 
+/** Round LM-C316: whether a limit parts the times as the result does. */
+const decides = ({ cases, held, others, othersHeld }: NonNullable<Kept["limit"]>): boolean => { const [own, beside] = [held / cases, othersHeld / others]; return Math.min(own, beside) <= NEVER && Math.max(own, beside) >= 1 - NEVER; };
 /** Of how often a range's times come to an outcome beyond the others', how much more often those of a limit must, and where it stands for several ranges; and the part of the outcomes that must still lie there. */
 const CLOSER = 1.15, FOR_SEVERAL = 0.75, STILL_THOSE = 0.6;
 /**

@@ -51,6 +51,7 @@ import { behindStandstill, standstillCases, standstillSentence, type Standstill 
 import { queueCasesWords, queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
 import type { RepeatsOf } from "./repeats-by-kind";
 import { resultsSentence, resultsWords, type ResultsBy } from "./results-by";
+import { badResultCases, resultKind, resultsByStep, stepResultsSentence, type StepResults } from "./step-results";
 import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeCasesWords, causeParts, causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { lateCasesWords, lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
@@ -166,6 +167,8 @@ export interface ReportFindings {
   repeats: { cases: number; step: string; stepCases: number; /** Round LM-C253: a step has a row for its start and one for its end, and rows cannot be counted for steps. */ twoRows?: true; /** Round LM-C252: whose cases (nearly) all of those are. */ by?: RepeatsOf | null } | null;
   /** Round LM-C315: with whom or what more of the results are bad, in a log of nothing but results. */
   results?: readonly ResultsBy[];
+  /** Round LM-C316: how often each step comes out well, where a column beside it says so. */
+  stepResults?: StepResults | null;
   stepDurations: readonly StepDuration[];
   stays: readonly StepStay[] | null;
   waits: readonly (WaitingStep | StepWait)[];
@@ -747,6 +750,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
     tell({ view: "dfg", kind: top.activities.length <= 2 && f.oneWay !== null ? "minor" : "path", part: "Variants" }, [{ b: "Every case takes the same path" }, "."]);
     if (f.cameOut) tell({ view: "log", kind: "end" }, cameOutSentence(f.cameOut));
   }
+  // Round LM-C316: how many come through at the first go, and where the others fail: what a test line, a build server and an approval are looked at for.
+  // Of the cases kept for a bad result, "None of the cases go well at every step" is what was asked for; which step it is stands in the table.
+  if (f.stepResults && f.stepResults.bad.length < f.stepResults.cases) { const { bad, cases } = f.stepResults; tell({ view: "log", kind: bad.length >= SOME_FAIL * cases ? "end" : "here", strong: true }, stepResultsSentence(f.stepResults, activityNames)); of(casesAt(bad, badResultCases(f.stepResults), total)); }
   // Round LM-C135: a step done twice in one case of a hundred is news for the report alone. Round LM-C139: so is one that all cases take two or three times.
   if (f.repeats && f.repeats.cases > 0) { tell({ view: "dfg", ...(f.repeats.cases < 0.05 * data.trace_count || f.repeats.cases > 0.9 * data.trace_count ? { kind: "minor" } as const : {}) }, [
     { b: shareText(f.repeats.cases, data.trace_count) }, ` of the cases do a step more than once, most often “${f.repeats.step}” (${counted(f.repeats.stepCases, "case")}${f.repeats.by ? ", " : ")."}`,
@@ -833,7 +839,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const rightAfter = (one: number, other: number) => data.variants.some(({ activities }) => activities.some((step, at) => step === one && activities[at + 1] === other));
   // Round LM-C261: nor what the news says of them already, with since when.
   const newlyAfter = (step: number, name: string) => Boolean(f.changes?.steps.some(({ after }) => after && after.step === step && sameName(after.name, name)));
-  const next = f.resourceWaits?.next.filter((item) => !toldOfThen(f.combined, item) && !(item.people.length === 1 && newlyAfter(item.step, item.people[0].name)) && !(skipped?.mostly && item.people.every(({ name }) => (skipped.mostly!.by ? skipped.mostly!.label.trim().toLowerCase() === name : skipped.mostly!.label.toLowerCase().endsWith(` “${name.toLowerCase()}”`))) && (item.step === skipped.to && item.then === skipped.then || item.step === skipped.from && [skipped.to, skipped.step].includes(item.then)))).find((item) => { const { step, people: [first], others, then } = item; return Math.abs(first.times / first.of - others.times / others.of) >= 0.1 && !combined.some(({ comes }) => comes && [comes.step, comes.twin].includes(then) && partly(then, { name: first.name }))
+  const next = f.resourceWaits?.next.filter((item) => !toldOfThen(f.combined, item) && !(item.people.length === 1 && followsResult(f.said, activityNames[item.step], item.people[0].name, item.people[0].times / item.people[0].of, item.others.times / item.others.of)) && !(item.people.length === 1 && newlyAfter(item.step, item.people[0].name)) && !(skipped?.mostly && item.people.every(({ name }) => (skipped.mostly!.by ? skipped.mostly!.label.trim().toLowerCase() === name : skipped.mostly!.label.toLowerCase().endsWith(` “${name.toLowerCase()}”`))) && (item.step === skipped.to && item.then === skipped.then || item.step === skipped.from && [skipped.to, skipped.step].includes(item.then)))).find((item) => { const { step, people: [first], others, then } = item; return Math.abs(first.times / first.of - others.times / others.of) >= 0.1 && !combined.some(({ comes }) => comes && [comes.step, comes.twin].includes(then) && partly(then, { name: first.name }))
     // Round LM-C168: of whoever has their cases from start to end it is said what comes of these. Round LM-C262: but not of what somebody does many times a case.
     && (item.each || !(f.outcomes ?? []).some(({ row, step: comes, twin }) => ([comes, twin].includes(then) || rightAfter(step, comes)) && sameName(row.value, first.name))); });
   // Round LM-C195: 30% of one technician's test runs are done again, 5% of the others': that stood below which step takes the most work, and so in the report alone.
@@ -974,7 +980,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const pairKind = (item: CombinedCause) => againOfNews(item) ? "slight" : onceMore(item) || goesWithout(item) || laidOut(item) ? "here" : farApart(item.comes!) ? "plain" : pairManyTimes(item) ? "longer" : "here";
   // Round LM-C274: nor that 31% of the calls with Menu “Other” and Topic “Billing” are answered more than once, where 41% of them are transferred, to be answered again.
   const saidOfPair = ({ causes, comes }: CombinedCause) => causes.length === 2 && comes !== undefined && Boolean(comes.again) && combined.some((other) => other.comes && !other.comes.again && other.comes.held * comes.cases >= comes.held * other.comes.cases && other.causes.length === 2 && JSON.stringify(other.causes) === JSON.stringify(causes));
-  const tellPairs = (pairs: readonly CombinedCause[]) => { for (const item of pairs) { tell({ view: "log", kind: !item.comes || endPairs.includes(item) ? "plain" : pairKind(item) }, causeSentence(item, activityNames, duration)); of(casesAt(item.ids, causeCasesWords(item, activityNames), total, item.causes.length === 2 ? (traces) => causeParts(item, traces) : undefined)); } }, pairs = combined.filter((pair) => !leftSooner(pair) && !saidAsOutcome(pair) && !saidOfPair(pair));
+  const saidByResult = ({ causes: [cause, other], comes }: CombinedCause) => !other && comes !== undefined && !comes.again && (cause.kind === "on" || cause.kind === "who") && followsResult(f.said, activityNames[cause.step], cause.kind === "on" ? `${cause.key} ${cause.words}` : cause.name, comes.held / comes.cases, comes.othersHeld / comes.others);
+  const tellPairs = (pairs: readonly CombinedCause[]) => { for (const item of pairs) { tell({ view: "log", kind: !item.comes || endPairs.includes(item) ? "plain" : pairKind(item) }, causeSentence(item, activityNames, duration)); of(casesAt(item.ids, causeCasesWords(item, activityNames), total, item.causes.length === 2 ? (traces) => causeParts(item, traces) : undefined)); } }, pairs = combined.filter((pair) => !saidByResult(pair) && !leftSooner(pair) && !saidAsOutcome(pair) && !saidOfPair(pair));
   const placed = (item: OutcomeStandOut) => item === cancelled ? "longer" : onlyTheirs(item) ? gap(item) >= FAR_APART && !nightly ? "longer" : "here" : gap(item) >= FAR_APART ? "plain" : timesAsOften(item) ? "longer" : "here";
   // Round PF: 14% of a mailing's readers click on a link in one program, 6% in the others, which is no ten points: told where there is room.
   // Round LM-C289: what is so many times as often is no slight thing: that the volunteers' samples are sent back in 31%, 3% of the others, was told last of all.
@@ -1136,6 +1143,8 @@ function comesInstead({ variants }: Pick<MineraExport, "variants">, step: number
   return lacking > 0 && there >= INSTEAD * lacking;
 }
 const INSTEAD = 0.8;
+/** Round LM-C316: the part of the cases with a bad result from which on it stands with how the process goes. */
+const SOME_FAIL = 0.02;
 /** The part of the cases at most that comes to a step such cases go without. */
 const GOES_WITHOUT = 0.02;
 /** Round LM-C182: and from which on nearly all of them go through it. */
@@ -1452,6 +1461,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
       columns: [{ header: "Step" }, { header: "Events", right: true }, { header: "Share", right: true }, { header: "Cases start with it", right: true }, { header: "Cases end with it", right: true }, ...(rework ? [{ header: "Cases repeating it", right: true }] : [])],
       rows: steps.map((step) => [step.name, count(step.count), shareCell(step.count, data.event_count), count(step.start_count), count(step.end_count), ...(rework ? [count(step.rework_cases ?? 0)] : [])]) },
     ...(activities.length > steps.length ? [{ kind: "text" as const, small: true, text: [`The ${steps.length} most frequent of ${count(activities.length)} steps.`] }] : []),
+    ...(f.stepResults ? stepResultBlocks(f.stepResults, data.activities.map((activity) => activity.name)) : []),
   ] : []);
 
   const people = [...(data.resources?.resources ?? [])].sort((a, b) => b.event_count - a.event_count);
@@ -1495,6 +1505,24 @@ function bookedBlocks(booked: Booked): ReportBlock[] {
       rows: gaps.filter(({ weeks }) => weeks.length).slice(0, SHEET_LINES).map(({ name, weeks }) => [name, count(weeks.length), gapWords(weeks)]) }, small("Weeks in which most of the others have entries: a holiday, or not written down.")] : []),
   ];
 }
+
+/** Round LM-C316: how each step comes out: how often it goes wrong, and how many cases have it right at the first go. */
+function stepResultBlocks(results: StepResults, names: readonly string[]): ReportBlock[] {
+  const rows = resultsByStep(results), shown = rows.slice(0, 2 * ROWS);
+  return [{ kind: "subheading", text: `How each step comes out, by its ${results.column}` },
+    { kind: "table", columns: [{ header: "Step" }, { header: "Times", right: true }, { header: "Bad", right: true }, { header: "Share", right: true }, { header: "Right at the first go", right: true }, { header: "Most often" }],
+      rows: shown.map((item) => [names[item.step], count(item.times), count(item.bad), shareCell(item.bad, item.times), shareCell(item.cases - item.firstBad, item.cases), item.worst ?? ""]) },
+    ...(rows.length > shown.length ? [{ kind: "text" as const, small: true, text: [`The ${shown.length} of ${count(rows.length)} steps that go wrong most often.`] }] : [])];
+}
+
+/** Round LM-C316: how far apart two shares are at most that are one finding, counted by times and by cases. */
+const ONE_FINDING = 0.04;
+/**
+ * Round LM-C316: "31% of the times “Functional Test” is done with Fixture “FX-3” its Result is “FAIL”" and "32% of the cases with Fixture “FX-3” on “Functional Test” go through
+ * “Rework”" is one thing: what fails goes there. The result says why, so what follows on it is not told beside it.
+ */
+const followsResult = (said: ReportFindings["said"], step: string | undefined, label: string, held: number, others: number): boolean => Boolean(said?.some((item) =>
+  item.on !== undefined && item.on === step && !item.next && resultKind(item.value) === "bad" && item.label.toLowerCase() === label.toLowerCase() && [held, 1 - held].some((share, less) => Math.abs(item.held / item.cases - share) <= ONE_FINDING && Math.abs(item.othersHeld / item.others - (less ? 1 - others : others)) <= ONE_FINDING)));
 
 /** Round LM-C180: whether it is told of one, and only of some hours or days: Dev's samples have to be prepared again where they were prepared at night, not "more often after Dev". */
 const toldOfThen = (combined: ReportFindings["combined"], { step, then, people }: HandsNext): boolean => people.length === 1 && Boolean(combined?.some(({ causes, comes }) =>

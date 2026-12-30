@@ -54,6 +54,7 @@ import { amountPerQuantity, numberStandOutTable } from "./numbers-by-value";
 import { stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
 import { resultsBySlices } from "./results-by";
+import { stepResultSlices, stepResultsTable } from "./step-results";
 import { repeatsBySlices } from "./repeats-by-kind";
 import { repeatedSteps, reportMapNote } from "./report";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withCommonVariants, withPaths } from "./process-map-detail";
@@ -270,7 +271,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   // Round NK: they see to whom the cases wait for as well, which the page then need not do between the two.
   const byPeople = peopleFindings(request, cases, measure, asked);
   const known = {
-    ...first, cameOut: cameOut(breakdowns, traces.length), oneOwner: oneOwnerLog(data.resources, traces), ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
+    ...first, stepResults: yield* stepResultSlices(traces, activities.length, breakdowns), cameOut: cameOut(breakdowns, traces.length), oneOwner: oneOwnerLog(data.resources, traces), ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
     repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
   };
   // Round PC: "In short" said its first two lines and then, for ten seconds or more, that it was looking for the others, most of which were found by then.
@@ -439,7 +440,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
   const source = logStartSource(traces), column = source?.kind === "column" ? source : null;
   const inUnit = (table: SheetTable) => working ? inWorkingHours(table) : table;
   const tied = findings.tied && findings.amount ? { label: findings.amount.label, tied: findings.tied } : undefined;
-  if (sections.has("steps")) tables.push(activityTable(data));
+  if (sections.has("steps")) { tables.push(activityTable(data)); if (findings.stepResults) tables.push(stepResultsTable(findings.stepResults, activities)); }
   if (sections.has("map")) tables.push(working || column
     ? pathTable(data, column ? yield* startPathWaitSlices(traces, column, measure) : yield* pathWaitSlices(traces, measure), column ? `${working ? "working hours" : "hours"}, to the next step's start` : undefined)
     : pathTable(data));

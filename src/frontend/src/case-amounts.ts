@@ -53,6 +53,8 @@ export interface AmountColumn {
   sides?: AmountSides;
   /** A balance after each booking: a sum already, not one to add up. */
   running?: boolean;
+  /** Round LM-C316: the units a quantity is counted in, where a column beside it names several. */
+  units?: readonly string[];
   /** Round LM-C242: each event's number is what its column says, with no other column to tell its side. */
   alone?: true;
   /** Where the number differs along the way and several steps carry one. */
@@ -121,13 +123,14 @@ const UNIT_NAME = /^(?:eun|bun|oun|uom|um|me|meins|erfme|meinh|vrkme|bstme|gmein
   UNIT = /^(?:st|stk|stück|pc|pcs|pce|pieces?|ea|each|un|szt|kg|kgs|g|gr|mg|t|to|tons?|lbs?|oz|l|ltr|lt|ml|hl|gal|m|cm|mm|km|m²|m³|m2|m3|qm|cbm|cdm|ft|pal|pallets?|car|kar|ktn|krt|ctn|cartons?|cs|cases?|box|bx|boxes|bag|bt|bottles?|rol|rolls?|set|sets|pak|pack|pa|h|hr|hrs|std|min|dz|doz|kwh)$/iu,
   COUNTED = /^(?:quantity|quantities|qty|units|\p{L}*(?:menge|stückzahl)|anzahl|quantité|cantidad|aantal|quantità)$/u;
 /** Whether a log's quantities are in several units, by the rows looked at: a second one on one row of fifty at least. */
-function severalUnits(rows: readonly Record<string, string | null | undefined>[]): boolean {
-  return Object.keys(rows[0] ?? {}).some((key) => {
-    if (!UNIT_NAME.test(key.replace(/[._]+/g, " ").trim())) return false;
-    const often = new Map<string, number>();
-    for (const row of rows) { const value = row[key]?.trim().toLowerCase(); if (value) often.set(value, (often.get(value) ?? 0) + 1); }
-    return often.size > 1 && often.size <= 20 && [...often.keys()].filter((value) => UNIT.test(value)).length >= 0.75 * often.size && [...often.values()].sort((a, b) => b - a)[1] >= 0.02 * rows.length;
-  });
+function severalUnits(rows: readonly Record<string, string | null | undefined>[]): string[] | null {
+  for (const key of Object.keys(rows[0] ?? {})) {
+    if (!UNIT_NAME.test(key.replace(/[._]+/g, " ").trim())) continue;
+    const often = new Map<string, number>(), written = new Map<string, string>();
+    for (const row of rows) { const text = row[key]?.trim(), value = text?.toLowerCase(); if (value) { often.set(value, (often.get(value) ?? 0) + 1); written.set(value, text!); } }
+    if (often.size > 1 && often.size <= 20 && [...often.keys()].filter((value) => UNIT.test(value)).length >= 0.75 * often.size && [...often.values()].sort((a, b) => b - a)[1] >= 0.02 * rows.length) return [...often].sort((a, b) => b[1] - a[1]).map(([value]) => written.get(value)!);
+  }
+  return null;
 }
 
 /** Two columns that are one amount's sides, the first above nothing: the word that differs between their names. */
@@ -434,7 +437,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     // "total cost"; a total of the case so far does not fall, and one put right stays near.
     const swings = own.some((word) => FLOWS.test(word)) && !own.some((word) => STANDING.test(word) && !TOTAL.test(word)) && rises >= 0.1 * pairs && falls >= 0.1 * pairs && near - same < 0.5 * (rises + falls);
     const comes = charged || swings || !own.some((word) => STANDING.test(word)) && (flips >= 0.25 * pairs && flips > 0 || same < 0.5 * pairs && (flows || near < 0.5 * pairs) && (flows || cells >= 0.8 * events || again >= 0.5 * pairs));
-    const likely = kind && !(kind === 1 && inUnits && own.some((word) => COUNTED.test(word))) ? varies && comes ? "added" as const : "last" as const : null, label = labelOf(key);
+    const units = kind === 1 && inUnits && own.some((word) => COUNTED.test(word)) ? inUnits : null, likely = kind && !units ? varies && comes ? "added" as const : "last" as const : null, label = labelOf(key);
     let sides: AmountSides | undefined;
     if (kind && (names || Math.min(above, below) >= A_SIDE * cells && below > 0 && above > 0)) {
       // An amount that stands on every row, and as a refund on the last ones: the last of each side.
@@ -452,7 +455,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
       let at = 0;
       yield* each((value, index, activity) => { atSteps!.cases[at] = index; atSteps!.steps[at] = place.get(activity)!; atSteps!.values[at++] = value; });
     }
-    found.push({ kind, column: { id, label, last, added: varies ? sums : null, ...(running ? { running } : {}), ...(alone ? { alone } : {}), likely: !likely && kind ? null : opposed || names && !sums ? "in" : sides ? "added" : likely, ...(sides ? { sides } : {}), ...(atSteps ? { steps: atSteps } : {}) } });
+    found.push({ kind, column: { id, label, last, added: varies ? sums : null, ...(running ? { running } : {}), ...(units ? { units } : {}), ...(alone ? { alone } : {}), likely: !likely && kind ? null : opposed || names && !sums ? "in" : sides ? "added" : likely, ...(sides ? { sides } : {}), ...(atSteps ? { steps: atSteps } : {}) } });
   }
   const currencies = new Set<string>();
   for (const { level, key } of money.values()) {
@@ -716,3 +719,6 @@ export function againstWords({ planned, actual }: Pick<AgainstPlan, "planned" | 
   const gap = actual - planned, share = 100 * Math.abs(gap) / Math.abs(planned);
   return Math.abs(gap) < 1e-9 * Math.abs(planned) || !gap ? "as much" : `${!planned ? amountText(Math.abs(gap)) : share < 1 ? "under 1%" : share >= 1000 ? `${amountText(Math.abs(actual / planned))} times as` : `${Math.round(share)}%`} ${gap > 0 ? "more" : "less"}`.replace("times as more", "times as much");
 }
+
+/** Round LM-C316: "in PC, KG and L", of a quantity whose units a column beside it names. */
+export const unitsText = (units: readonly string[]): string => units.length > 4 ? `${units.slice(0, 4).join(", ")} and ${units.length - 4} more units` : `${units.slice(0, -1).join(", ")} and ${units[units.length - 1]}`;

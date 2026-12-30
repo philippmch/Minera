@@ -174,6 +174,13 @@ function calledBeside(names: readonly string[], rows: readonly string[][], at: n
   });
 }
 
+/** Round LM-C316: "Approved" at the manager's, the budget's and the CFO's step: as many different steps as decisions ("Submitted", "Resubmitted", "Created"), and every case went from "Approved" to "Approved". */
+function sameAtSeveral(rows: readonly string[][], at: number, stepAt: number): boolean {
+  const steps = new Map<string, Set<string>>();
+  for (const row of rows) { const said = (row[at] ?? "").trim(); if (said && WENT_SO.test(said)) (steps.get(said) ?? steps.set(said, new Set()).get(said)!).add((row[stepAt] ?? "").trim()); }
+  return [...steps.values()].some(({ size }) => size > 1);
+}
+
 /** The column that tells the steps better than `activity`, which is empty or says what was decided at them; undefined where `activity` will do. */
 export function stepBeside(names: readonly string[], rows: readonly string[][], activity: string | undefined, caseColumn: string | undefined): string | undefined {
   const at = activity === undefined ? -1 : names.indexOf(activity), caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
@@ -206,7 +213,7 @@ export function stepBeside(names: readonly string[], rows: readonly string[][], 
     if (index === at || index === caseIndex || !STEP.test(folded(name)) || OF_THE_STEP.test(folded(name))) return false;
     const steps = told(index), filled = rows.filter((row) => (row[index] ?? "").trim() !== "").length;
     // Texts of their own that come back from case to case, more of them than decisions, and moving on where those stay the same.
-    return filled >= rows.length * 0.9 && steps.size > decisions && steps.size <= Math.max(3, rows.length * 0.3) && ![...steps].every((step) => /^[\d.,\s-]+$/.test(step)) && changes(rows, index, caseIndex) > own;
+    return filled >= rows.length * 0.9 && (steps.size > decisions || steps.size > 2 && sameAtSeveral(rows, at, index)) && steps.size <= Math.max(3, rows.length * 0.3) && ![...steps].every((step) => /^[\d.,\s-]+$/.test(step)) && changes(rows, index, caseIndex) > own;
   });
   // Round LM-C291: "Decision" ("Approved" four times over) beside the "Role" that gave it, "Result" beside the workflow's "Node".
   return beside ?? (rows.every((row) => WENT_SO.test((row[at] ?? "").trim())) ? decidedAt(names, rows, at, caseIndex) : undefined);

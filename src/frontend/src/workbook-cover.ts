@@ -21,6 +21,7 @@ export const SHEET_WORDS: Readonly<Record<string, string>> = {
   "Unusual times": "Between which steps cases take far longer or shorter than the average, and the case furthest off",
   "Cases with unusual times": "Every case that takes far longer or shorter between two steps, with its time and the average",
   Activities: "Every step: how often it is done, in how many cases it comes first or last, and in how many it is done again",
+  "How steps come out": "How often each step came to a good or a bad result, and how many cases had a good one at the first go",
   Paths: "Every arrow of the process map: which step directly follows which, how often, and how long the wait between them is",
   Variants: "Every way through the process, the most common first, with its cases and how long they take",
   Cases: "Every case: when it began and ended, how long it took, how it ends and what the log's columns say of it",

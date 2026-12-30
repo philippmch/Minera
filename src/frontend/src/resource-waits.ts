@@ -11,6 +11,7 @@ import type { ComparisonText } from "./compare";
 import { helped, type HelpWanted } from "./finding-help";
 import type { ItsDay } from "./before-date";
 import type { FlatCases } from "./flat-cases";
+import { laidOutByName } from "./named-by-value";
 import { handsNextSlices, type HandsNext } from "./hands-next";
 import { kindSkipSlices } from "./kind-skips";
 import { handsOverSlices } from "./hands-over";
@@ -244,7 +245,7 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
   }
   const later = yield* handsOverSlices({ table, running }, measure, apart, total);
   // Round LM-C255: that a step meant for some cases comes less often after one person's work is that they leave it out there.
-  const leftOut = yield* kindSkipSlices(table, running, apart), next = yield* handsNextSlices(table, running, apart, systems);
+  const leftOut = yield* kindSkipSlices(table, running, apart), next = (yield* handsNextSlices(table, running, apart, systems)).filter(({ then, people: [first], others }) => !laidOutByName(table.names[then], table.people?.names ?? [], first.times / first.of, others.times / others.of));
   return { total, nobody, worked, of, ...(larger.length ? { larger: larger.sort((a, b) => b.weight - a.weight).slice(0, LARGER_TOLD).map(({ weight: _, ...item }) => item) } : {}), next: [...leftOut, ...next.filter(({ then, skips, people }) => !leftOut.some((item) => (then === item.skips || skips === item.skips) && people.some(({ name }) => name === item.people[0].name)))], slow: [...slow.map(({ weight, ...item }) => ({ ...item, lost: weight / total })), ...later].sort((a, b) => b.lost - a.lost).slice(0, STEPS_TOLD) };
 }
 

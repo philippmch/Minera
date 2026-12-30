@@ -8,7 +8,7 @@ import {stepTablesText} from "../step-tables";
 import {LongNote} from "./LongNote";
 import {callTime, callWentTo, pieceBeside} from "../csv-call-legs";
 import {itemBeside} from "../csv-shifts-and-prospects";
-import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, finerStep, partOfStep, reasonOfStep, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
+import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, finerStep, partOfStep, reasonOfStep, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, runnerBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, looksLikeTimeOfDay, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn, startNamed} from "../step-durations";
@@ -50,6 +50,7 @@ import {tripsText} from "../trips";
 import {bookingsText} from "../bookings";
 import {KIND_TIME, kindTimesText, withoutKindTimes} from "../kinds-time";
 import {KIND_STEP, kindCodesText, withoutKindCodes} from "../kind-codes";
+import {notDoneText} from "../steps-not-done";
 import {limitsText} from "../sla-kept";
 import {codeWordsText, withoutCodeWords} from "../code-words";
 import {figuresOnlyText, neverSaysWhenText, noWayText, oneDayEachText} from "../figures-only";
@@ -236,7 +237,7 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   const went = callWentTo(names, rows, picked.caseColumn, picked.activityColumn);
   if (went) { picked.activityColumn = went.place; if (went.agent && picked.resourceColumn === undefined || picked.resourceColumn === went.place) picked.resourceColumn = went.agent; }
   // Round LM-C117: whom a request is about ("Employee") gives way to who did its steps ("Action By").
-  picked.resourceColumn = doerBeside(names, rows, picked) ?? picked.resourceColumn ?? nameBeside(names, rows, picked) ?? machineBeside(names, rows, picked) ?? undefined;
+  picked.resourceColumn = runnerBeside(names, rows, picked) ?? doerBeside(names, rows, picked) ?? picked.resourceColumn ?? nameBeside(names, rows, picked) ?? machineBeside(names, rows, picked) ?? undefined;
   // Round LM-C210: nor is it the customer a case is of.
   if (picked.resourceColumn === undefined || ofItsCustomers(names, rows, picked)) delete picked.resourceColumn;
   // Round LM-C97: a ledger's "Vorgang" ("Zahlung verbucht") beside its "Beleg" ("RE-3000") is what happened, not to what.
@@ -854,6 +855,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {mailDomainsText(file) && <p className="filters-hint">{mailDomainsText(file)}</p>}
     {blankStepsText(file) && <p className="filters-hint">{blankStepsText(file)}</p>}
     {repliesText(file) && <p className="filters-hint">{repliesText(file)}</p>}
+    {notDoneText(file) && <p className="filters-hint">{notDoneText(file)}</p>}
     {(tripsText(file) ?? bookingsText(file) ?? kindTimesText(file) ?? kindCodesText(file) ?? codeWordsText(file) ?? limitsText(file)) && <p className="filters-hint">{tripsText(file) ?? bookingsText(file) ?? kindTimesText(file) ?? kindCodesText(file) ?? codeWordsText(file) ?? limitsText(file)}</p>}
     {salesLinesText(file) && <p className="filters-hint">{salesLinesText(file)}</p>}
     {oldDatesText(file) && <p className="filters-hint">{oldDatesText(file)}</p>}

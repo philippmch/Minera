@@ -1,4 +1,4 @@
-import { amountOptions, chosenAmount, pickAmount, useAmountPicks, type AmountHow, type CaseAmounts, type ChosenAmount } from "../case-amounts";
+import { amountOptions, chosenAmount, pickAmount, unitsText, useAmountPicks, type AmountHow, type CaseAmounts, type ChosenAmount } from "../case-amounts";
 
 export { useAmountPicks };
 
@@ -11,6 +11,7 @@ export function useChosenAmount(amounts: CaseAmounts | null | undefined): Chosen
 export function AmountSelect({ amounts, amount }: { amounts: CaseAmounts | null | undefined; amount: ChosenAmount | null }) {
   if (!amounts?.columns.length) return null;
   const options = amountOptions(amounts), several = amounts.currencies.length > 1;
+  const units = amount && amounts.columns.find((column) => column.id === amount.id)?.units;
   const steps = amount && amounts.columns.find((column) => column.id === amount.id)?.steps?.names;
   return (
     <div className="amount-pick">
@@ -27,6 +28,7 @@ export function AmountSelect({ amounts, amount }: { amounts: CaseAmounts | null 
           <option value="">every step</option>
           {steps.map((step) => <option key={step} value={step}>{step}</option>)}
         </select></label>}
+      {units && <span className="filters-hint">{" "}It is in {unitsText(units)}: the numbers are added up as written, whatever their unit. Filter to one of them for a sum that says something.</span>}
       {several && <span className="filters-hint">{" "}The log holds {listed(amounts.currencies)}: {amount ? "their amounts are added up as written, whatever the currency." : "filter to one of them before adding up its amounts."}</span>}
     </div>
   );

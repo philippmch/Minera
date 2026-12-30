@@ -11,7 +11,7 @@
 
 import { PHASE_FIGURE, phaseStaySlices, type Phase } from "./phases";
 import type { SpanMeasure } from "./attribute-breakdown";
-import { amountCell, amountOptions, amountReading, amountShort, amountText, otherOptions, readingBy, type CaseAmounts, type ChosenAmount } from "./case-amounts";
+import { amountCell, amountOptions, amountReading, amountShort, amountText, otherOptions, readingBy, unitsText, type AmountColumn, type CaseAmounts, type ChosenAmount } from "./case-amounts";
 import { dayWords, everyGroup, HANDS, RULES, type CaseGroup, type CaseSpans, type Grouping } from "./case-groups";
 import { ruleKey, ruleWords, type RuleResult } from "./case-rules";
 import { stepsBetween } from "./case-table";
@@ -307,7 +307,8 @@ export function columnFigure(show: string, label: string, values: Float64Array, 
   return { id: show, label: title, title, how: show === "sum" ? "total" : show === "avg" ? "average" : "middle", kind: "amount", values, named: true,
     ...(show === "mid" || note ? { note: [show === "mid" ? `Half of the ${unit}s of a cell with a number there have this much at most.` : "", note].filter(Boolean).join(" ") } : {}) };
 }
-export const currenciesNote = (amounts: CaseAmounts): string => amounts.currencies.length > 1 ? `The log holds ${amounts.currencies.length} currencies; amounts are taken as written, whatever theirs is.` : "";
+/** Round LM-C316: nor are kilograms and pieces one sum. */
+export const currenciesNote = (amounts: CaseAmounts, column?: Pick<AmountColumn, "units" | "label">): string => column?.units ? `“${column.label}” is in ${unitsText(column.units)}; the numbers are taken as written, whatever their unit is.` : amounts.currencies.length > 1 ? `The log holds ${amounts.currencies.length} currencies; amounts are taken as written, whatever theirs is.` : "";
 
 /** The share of the cases (steps) with one value of `dimension`; one no case of these has is none of them. */
 export function* valueFigureSlices(dimensions: readonly Dimension[], { of, value }: FigureSpec, size: number, unit: "case" | "step"): Slices<Figure | null> {
@@ -358,7 +359,7 @@ export function* figureSlices(facts: TableFacts, asked: FigureSpec, dimensions: 
     if (other && read) return columnFigure(show, other.column.label, read, "case", other.column.bySteps ? `“${other.column.label}” is ${other.how === "added" ? "all of a case added up" : "the last one of each case"}.` : "");
     if (!amounts || !reading) return null;
     const how = amountReading(amounts, reading);
-    return columnFigure(show, reading.label, reading.values, "case", [how && `“${reading.label}” is ${how}.`, currenciesNote(amounts)].filter(Boolean).join(" "));
+    return columnFigure(show, reading.label, reading.values, "case", [how && `“${reading.label}” is ${how}.`, currenciesNote(amounts, reading.column)].filter(Boolean).join(" "));
   }
   if (show === VALUE_FIGURE) return yield* valueFigureSlices(dimensions, asked, size, "case");
   const kept = (met: ArrayLike<number>, counted: number) => Float64Array.from({ length: size }, (_, index) => met[index] === MET || met[index] === MISSED ? Number(met[index] === counted) : NaN);

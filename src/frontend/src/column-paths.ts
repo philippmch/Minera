@@ -9,6 +9,8 @@ import {jsonTableNote} from "./json-table";
 const SEGMENT = /^[\p{L}_$@][\p{L}\p{N}_$@-]*$/u;
 /** Parts of a path that only hold others, and say nothing about them. */
 const HOLDER = /^(?:_?source|address|adresse|attributes?|attrs?|body|content|contents|custom_?fields?|data|details?|document|embedded|_embedded|entity|event|extensions?|extra|fields?|info|item|meta|metadata|node|object|params?|parameters|payload|props|properties|record|resource|resources|result|root|summary|totals?|values?|\$?date|\$oid)$/i;
+/** Two words of which the second says so: "DynamicProperties", "SpecificContent". */
+const BAG = /^\p{Lu}\p{Ll}+(?:Properties|Content|Fields|Attributes)$/u;
 /** Names the readers take for a role of their own: a column must not come by one through being shortened. */
 const TAKEN = /^(?:case[ _]?id|activity|timestamp|start[ _]?timestamp|end[ _]?timestamp|resource|lifecycle|cost|variant)$/i;
 
@@ -23,7 +25,8 @@ function pathOf(name: string, json: boolean): string[] | null {
   const parts = name.split(".");
   if (parts.length < 2 || !parts.every((part) => SEGMENT.test(part))) return null;
   // R writes "Order.Date" for "Order Date": only names as programs give them are paths in a table that was no JSON.
-  return json || parts.every((part) => !/^\p{Lu}/u.test(part)) ? parts : null;
+  // Round LM-C316: but for a robot's "DynamicProperties.Amount" and an audit's "SpecificContent.Item", whose first part only holds others.
+  return json || BAG.test(parts[0]) || parts.every((part) => !/^\p{Lu}/u.test(part)) ? parts : null;
 }
 
 /**
@@ -35,7 +38,7 @@ export function shortColumnNames(names: readonly string[], json = false): string
   const held = names.map((name) => {
     const prefix = name.startsWith("case:") ? "case:" : "", path = pathOf(name.slice(prefix.length), json);
     if (!path) return null;
-    const last = path[path.length - 1], over = path.slice(0, -1), telling = over.filter((part) => !HOLDER.test(part));
+    const last = path[path.length - 1], over = path.slice(0, -1), telling = over.filter((part) => !HOLDER.test(part) && !BAG.test(part));
     const steps = [last, ...telling.map((_, at) => [...telling.slice(-1 - at), last].join(" ")), [...over, last].join(" ")];
     return { prefix, ways: steps.filter((way, at) => steps.indexOf(way) === at && !TAKEN.test(way) && (at > 0 || wordsIn(last) > 1 && !PLAIN.test(last) || !telling.length)) };
   });
