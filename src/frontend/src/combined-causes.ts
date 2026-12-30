@@ -44,7 +44,7 @@ import type { LogCases } from "./over-time";
 import type { OutcomeStandOut } from "./outcomes";
 import { onlyOtherMonths, startPeriods } from "./same-months";
 import { shareOfCases } from "./share-words";
-import { cellAt } from "./lean-cases";
+import { cellAt, cellIn, stepsIn } from "./lean-cases";
 import { hours as hoursCell, type SheetTable } from "./sheet-export";
 import { inChunks, type Slices } from "./slices";
 import { inOrder, orderOf } from "./sorted";
@@ -659,27 +659,36 @@ function* changingSlices(traces: readonly Trace[], breakdowns: readonly Attribut
   const size = traces.length, facets: Facet[] = [];
   const columns = tellingColumns(breakdowns).filter((entry) => entry.level === "event" && !entry.perCase && !entry.dates && !entry.list && !saysOutcome(entry.key) && entry.key !== OWNER_KEY && entry.distinct > 1 && entry.distinct <= MOST_VALUES && entry.values.length > 1 && entry.values.every(({ band, period }) => !band && !period));
   for (const { key, values } of columns.slice(0, MOST_CHANGING)) {
-    const labels = new Map(values.filter(({ value }) => !saysNothing(value)).map(({ value, label }) => [value, label])), codes = new Map<string, number>(), at = new Map<number, Int32Array>(), counts = new Map<number, Map<number, number>>(), seen = new Int32Array(names.length);
-    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (const { activity, attributes } of traces[index].events) {
-      if (seen[activity] === index + 1) continue;
-      const value = attributes?.[key];
-      if (!value || saysNothing(value)) continue;
-      seen[activity] = index + 1;
-      const code = codes.get(value) ?? codes.set(value, codes.size).get(value)!, own = at.get(activity) ?? at.set(activity, new Int32Array(size).fill(-1)).get(activity)!, count = counts.get(activity) ?? counts.set(activity, new Map()).get(activity)!;
-      own[index] = code;
-      count.set(code, (count.get(code) ?? 0) + 1);
+    const labels = new Map(values.filter(({ value }) => !saysNothing(value)).map(({ value, label }) => [value, label])), codes = new Map<string, number>(), nothing = new Set<string>(), at = new Map<number, Int32Array>(), counts = new Map<number, Map<number, number>>(), seen = new Int32Array(names.length);
+    // Round QG: no event is made for one value of it, and what is counted at a step is found by its number.
+    const own = new Array<{ codes: Int32Array; count: Map<number, number> } | undefined>(names.length);
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+      const trace = traces[index], acts = stepsIn(trace);
+      for (let place = 0; place < acts.length; place++) {
+        const activity = acts[place];
+        if (seen[activity] === index + 1) continue;
+        const value = cellIn(trace, place, key);
+        if (!value) continue;
+        let code = codes.get(value);
+        if (code === undefined) { if (nothing.has(value)) continue; if (saysNothing(value)) { nothing.add(value); continue; } codes.set(value, code = codes.size); }
+        seen[activity] = index + 1;
+        let here = own[activity];
+        if (!here) { own[activity] = here = { codes: new Int32Array(size).fill(-1), count: new Map() }; at.set(activity, here.codes); counts.set(activity, here.count); }
+        here.codes[index] = code;
+        here.count.set(code, (here.count.get(code) ?? 0) + 1);
+      }
     } });
     const listed = [...codes.keys()], places = [...counts].map(([step, count]) => ({ step, busy: [...count].filter(([code, cases]) => cases >= FEWEST && labels.has(listed[code])).sort(([, a], [, b]) => b - a).slice(0, 20), cases: [...count.values()].reduce((sum, cases) => sum + cases, 0) }))
-      .filter(({ busy }) => busy.length > 1).sort((a, b) => b.cases - a.cases).slice(0, MOST_PLACES), own: Facet[] = [];
+      .filter(({ busy }) => busy.length > 1).sort((a, b) => b.cases - a.cases).slice(0, MOST_PLACES), told: Facet[] = [];
     for (const { step, busy } of places) {
       yield;
       const bin = binsOf(listed.length, busy.map(([code]) => code)), of = numbersOf(Int16Array, at.get(step)!, (code) => code < 0 ? -1 : bin[code]), where = new Int32Array(size).fill(-1), who = new Int32Array(size).fill(-1);
       for (let index = 0; index < size; index++) for (let place = offsets[index]; place < offsets[index + 1]; place++) if (steps[place] === step) { where[index] = place; who[index] = people?.of[place] ?? -1; break; }
       const facet: Facet = { of, bins: busy.length + 1, at: where, step, picks: busy.map(([code], place) => ({ from: place, to: place, cause: { kind: "on", key, words: `“${labels.get(listed[code])}”`, step } })) };
       // Each one's own bench, the same room at two steps, a column that says for these cases what another does already.
-      if (!tellsAlike(of, who) && ![...own, ...facets, ...known].some((other) => tellsAlike(of, other.of))) own.push(facet);
+      if (!tellsAlike(of, who) && ![...told, ...facets, ...known].some((other) => tellsAlike(of, other.of))) told.push(facet);
     }
-    facets.push(...own);
+    facets.push(...told);
   }
   return facets;
 }
@@ -723,19 +732,19 @@ function* momentFacetSlices(table: LogCases["table"], { size, steps, over }: Rea
   return facets;
 }
 
-/** Whether what one says of the cases follows from what the other does, in nearly all of them. */
+/** Whether what one says of the cases follows from what the other does, in nearly all of them. Round QG: counted in one table: with a Map for each value of the other this took a fifth of all the search. */
 function tellsAlike(of: ArrayLike<number>, other: ArrayLike<number>): boolean {
-  const both = new Map<number, Map<number, number>>();
-  let cases = 0, same = 0, beside = 0;
+  let width = 0, rows = 0, cases = 0, same = 0, beside = 0;
+  for (let index = 0; index < of.length; index++) { if (of[index] >= width) width = of[index] + 1; if (other[index] >= rows) rows = other[index] + 1; }
+  const both = new Uint32Array(width * rows);
   for (let index = 0; index < of.length; index++) {
     if (of[index] < 0) continue;
     cases++;
     if (other[index] < 0) continue;
     beside++;
-    const own = both.get(other[index]) ?? both.set(other[index], new Map()).get(other[index])!;
-    own.set(of[index], (own.get(of[index]) ?? 0) + 1);
+    both[other[index] * width + of[index]]++;
   }
-  for (const own of both.values()) same += Math.max(...own.values());
+  for (let row = 0; row < both.length; row += width) { let most = 0; for (let at = row; at < row + width; at++) if (both[at] > most) most = both[at]; same += most; }
   return beside >= 0.95 * cases && same >= 0.95 * beside;
 }
 

@@ -10,6 +10,7 @@ import { combinedCauseSlices, type CombinedCause } from "./combined-causes";
 import { setDaySlices } from "./set-days";
 import { shownEndMarks } from "./end-marks";
 import { endedOtherwiseSlices } from "./ended-otherwise";
+import { casesOfLogSlices } from "./flat-cases";
 import { helped, type FindingJob } from "./finding-help";
 import { lateOutcomeSlices, type LateOutcome } from "./late-outcomes";
 import { causesWithoutWaits, mayBeWaits, weekWithoutWaits } from "./late-reasons";
@@ -19,7 +20,7 @@ import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
 import { saidOutcomeSlices, type SaidOutcome } from "./said-outcomes";
 import { countedCasesSlices, logCasesSlices, type LogCases } from "./over-time";
 import { stepDurationStandOutSlices, type StepDurationStandOut } from "./path-reasons";
-import { ownStandOutSlices, type OwnStandOut } from "./own-standouts";
+import { isOwnLonger, ownStandOutSlices, type OwnStandOut } from "./own-standouts";
 import { turnedOrderSlices } from "./turned-orders";
 import { stepTimesSlices } from "./rounds";
 import { numberStandOutSlices, type NumberStandOut } from "./numbers-by-value";
@@ -124,16 +125,18 @@ export const numberSlices = (asked: FindingsAsked): Slices<NumberStandOut[]> => 
 /** The values whose cases wait longer or shorter at a step: whichever steps are marked as an end. */
 export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> => waiting(asked.traces, keyOf({ ...asked, logSpan: null }, null),
   () => byHelper("waits", asked, function* () {
-    const { table } = yield* logCasesSlices(asked.traces, asked.activities, null), clock = logClock(asked.traces), measure = asked.measure ?? calendarSeconds;
+    // Round QG: the cases alone: which of them still run, which a helper found out here for a second while another one did, is not asked.
+    const table = yield* casesOfLogSlices(asked.traces, asked.activities), clock = logClock(asked.traces), measure = asked.measure ?? calendarSeconds;
     // Round LM-C282: whose papers are corrected late waits less for the same day of the jury: "from “Note saisie” to “Validée par le jury”: typically 13 days, the others 24 days".
     const days = new Set([...(yield* setDaySlices(table, clock, measure)).flatMap(({ step, beside }) => [step, ...beside]), ...(yield* itsDaySlices(table, clock, measure)).map(({ step }) => step)]);
-    const found = yield* waitStandOutSlices(asked.traces, asked.breakdowns, asked.activities, days.size ? 2 * TOLD : TOLD, asked.measure), forTheDay = ({ step, direction, neighbour }: WaitStandOut) => direction === "before" ? days.has(step) : neighbour !== null && days.has(neighbour);
+    const found = yield* waitStandOutSlices(asked.traces, asked.breakdowns, asked.activities, days.size ? 2 * TOLD : TOLD, asked.measure,
+      function* () { const own = yield* ownValueSlices(asked); return (item) => item.onStep && isOwnLonger(item, own); }), forTheDay = ({ step, direction, neighbour }: WaitStandOut) => direction === "before" ? days.has(step) : neighbour !== null && days.has(neighbour);
     return !days.size ? found : found.filter((item) => !forTheDay(item)).slice(0, TOLD).map(({ further, ...item }) => { const left = further?.filter((other) => !forTheDay(other)); return left?.length ? { ...item, further: left } : item; });
   }));
 
 /** Round QF: the values (a machine, a room) at whose own steps it takes longer or shorter, whichever steps they are. */
 export const ownValueSlices = (asked: FindingsAsked): Slices<OwnStandOut[]> => atOwn(asked.traces, keyOf({ ...asked, logSpan: null }, null),
-  () => byHelper("own", asked, function* () { return yield* ownStandOutSlices((yield* logCasesSlices(asked.traces, asked.activities, null)).table, asked.traces, asked.breakdowns, asked.measure ?? calendarSeconds); }));
+  () => byHelper("own", asked, function* () { return yield* ownStandOutSlices(yield* casesOfLogSlices(asked.traces, asked.activities), asked.traces, asked.breakdowns, asked.measure ?? calendarSeconds); }));
 
 /** Whether all but the times a finding is told of are of the one who is slow at some hours or days: of two robots, the other one is the quicker. */
 const othersOf = ({ cases: [inside, outside] }: WeekFinding, { name, others }: StepDurationStandOut["reason"]) => name === "org:resource" && Math.abs(inside + outside - others) <= 0.02 * others;

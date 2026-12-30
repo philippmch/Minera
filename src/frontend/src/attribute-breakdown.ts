@@ -4083,7 +4083,7 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
 }
 
 /** Round LM-C33: `waitStandOuts` in slices (see slices.ts). */
-export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<WaitStandOut[]> {
+export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar, /** Round QG: which waits on a step are told elsewhere already; asked only where there are such. */ toldElsewhere?: () => Slices<(item: WaitStandOut) => boolean>): Slices<WaitStandOut[]> {
   const least = leastGap(traces);
   const breakdowns = withoutInTime(tellingColumns(columns), traces.length), marks = yield* marksSlices(traces, breakdowns);
   // Round LM-C218: which etch a lot was held at is read on the step, not of the lot (marked-steps.ts).
@@ -4284,11 +4284,15 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const allOfItem = (item: WaitStandOut) => item.onStep ? allOnStep(item.key, item.step, item.direction) : amongValued.get(valuedId(item, item.step, item.neighbour)) ?? wayOf(item)?.all ?? allOf(item.direction === "before" ? allBefore : allAfter, item.step);
   const at = ({ step, direction, neighbour }: WaitStandOut) => `${step}:${direction}${neighbour === null ? "" : `:${neighbour}`}`;
   // Each case has one value of a column there (its value, or the step's value the first time): none share.
-  const told = (yield* withoutNarrower(traces, withoutEchoes(least, sameCasesOnce(withoutPrices(traces, found.filter((item) => !complement(item)), perCase, at), at), (item) => `${item.level}:${item.key}\u0000${at(item)}${item.row.item ? `\u0000${item.value}` : ""}`, parts,
-    allOfItem, () => true), perCase, (item) => item.onStep ? null : at(item), parts, allOfItem))
-    .sort(byGap).slice(0, STANDING_MOST);
+  const standOut = (yield* withoutNarrower(traces, withoutEchoes(least, sameCasesOnce(withoutPrices(traces, found.filter((item) => !complement(item)), perCase, at), at), (item) => `${item.level}:${item.key}\u0000${at(item)}${item.row.item ? `\u0000${item.value}` : ""}`, parts,
+    allOfItem, () => true), perCase, (item) => item.onStep ? null : at(item), parts, allOfItem)).sort(byGap);
+  // Round QG: a slow machine took all five lines, one for each step it does, below the line that says so of all its steps: the next ones are asked for in
+  // their place. What only stands in for it is left out with it first.
+  const elsewhere = toldElsewhere && standOut.some(({ onStep, median, othersMedian }) => onStep && median > othersMedian) ? yield* toldElsewhere() : () => false;
+  let others = 0;
+  const told = standOut.filter((item) => others < STANDING_MOST && (elsewhere(item) || ++others));
   const timesOf = (item: WaitStandOut): TimesOfCases => wayOf(item)?.noted ?? (item.direction === "after" ? allAfter : allBefore).get(item.step)!;
-  const apartFrom = yield* withoutStandIns(traces, told, perCase, (item) => ({ id: at(item), onStep: item.onStep }), timesOf);
+  const apartFrom = (yield* withoutStandIns(traces, told, perCase, (item) => ({ id: at(item), onStep: item.onStep }), timesOf)).filter((item) => !elsewhere(item));
   // Round LM-C141: ranges of a number beside each other that wait about as long for a step are one.
   const ranged = ({ step, neighbour }: WaitStandOut) => `${step}:${neighbour ?? ""}`;
   const partOf = (item: WaitStandOut) => parts.get(item) ?? new Float64Array();

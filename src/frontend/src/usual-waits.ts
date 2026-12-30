@@ -6,7 +6,7 @@
 import { NO_VALUE, saysOutcome } from "./case-columns";
 import { beyondLuck } from "./chance";
 import type { FlatCases } from "./flat-cases";
-import { numberList, placeList } from "./number-list";
+import { numberList, numbersOf, placeList } from "./number-list";
 import { inChunks, type Slices } from "./slices";
 import { ascending, placed } from "./sorted";
 import { stalledCaseSlices } from "./standstills";
@@ -28,10 +28,46 @@ const FEWEST = 30, MOST_VALUES = 12, FAR_LONGER = 2;
  * no longer there than the cases with the same value of a column usually are, where those wait far longer than the others.
  * Round LM-C251: and those that wait for a step nobody has done since they came to it (`stalled`, where asked for, gets these).
  */
-export function* stillUsualSlices(table: FlatCases, stopped: readonly { index: number; step: number; waited: number }[], stalled?: Set<number>): Slices<Set<number>> {
-  const still = yield* asTheirKindSlices(table, stopped);
-  for (const index of [...yield* stalledCaseSlices(table, stopped), ...yield* waitLongerSlices(table, stopped.filter(({ index }) => !still.has(index)))]) { still.add(index); stalled?.add(index); }
-  return still;
+export function* stillUsualSlices(table: FlatCases, stopped: readonly Stopped[], stalled?: Set<number>): Slices<Set<number>> {
+  let known = askedLast.get(table);
+  if (!known || known.waited.length !== stopped.length || !stopped.every(({ index, step, waited }, place) => known!.cases[place] === index && known!.steps[place] === step && known!.waited[place] === waited)) {
+    const comings = comingsOf(table, stopped), still = yield* asTheirKindSlices(table, stopped, comings);
+    const waiting = [...yield* stalledCaseSlices(table, stopped), ...yield* waitLongerSlices(table, stopped.filter(({ index }) => !still.has(index)), comings)];
+    for (const index of waiting) still.add(index);
+    askedLast.set(table, known = { cases: numbersOf(Int32Array, stopped, ({ index }) => index), steps: numbersOf(Int32Array, stopped, ({ step }) => step), waited: numbersOf(Float64Array, stopped, ({ waited }) => waited), still, stalled: waiting });
+  }
+  if (stalled) for (const index of known.stalled) stalled.add(index);
+  return new Set(known.still);
+}
+
+/** A case (its place in the table) that has been at a step for `waited` ms when the log ends. */
+interface Stopped { index: number; step: number; waited: number; }
+/** Round QG: what was asked of a table last, and its answer: the cases' ends ask it of the same cases right after which of them still run. */
+const askedLast = new WeakMap<object, { cases: Int32Array; steps: Int32Array; waited: Float64Array; still: ReadonlySet<number>; stalled: readonly number[] }>();
+
+/** Each time a case went on from a step: which case, when it had come there, and how long until it went on (ms). */
+interface Comings { cases: Int32Array; when: Float64Array; waits: Float64Array; }
+/** Round QG: these of the steps cases stopped at, gathered in one go through the log, once something asks for them: both questions about them went through it by themselves. */
+function comingsOf({ names, offsets, steps, ends }: FlatCases, stopped: readonly Stopped[]): () => Slices<(step: number) => Comings> {
+  let lists: ({ cases: ReturnType<typeof placeList>; when: ReturnType<typeof numberList>; waits: ReturnType<typeof numberList> } | null)[] | null = null;
+  return function* () {
+    if (!lists) {
+      const asked = new Set(stopped.map(({ step }) => step));
+      // Round NW: by step in a list: a Map was asked for every event of the log.
+      const own = lists = names.map((_, step) => asked.has(step) ? { cases: placeList(), when: numberList(), waits: numberList() } : null);
+      yield* inChunks(offsets.length - 1, (from, to) => { for (let index = from; index < to; index++) {
+        let before = -1;
+        for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+          if (Number.isNaN(ends[at])) continue;
+          const list = before >= 0 && ends[at] >= ends[before] ? own[steps[before]] : null;
+          if (list) { list.cases.push(index); list.when.push(ends[before]); list.waits.push(ends[at] - ends[before]); }
+          before = at;
+        }
+      } });
+    }
+    const found = lists;
+    return (step) => { const { cases, when, waits } = found[step]!; return { cases: cases.all(), when: when.all(), waits: waits.all() }; };
+  };
 }
 
 /** How long ago, in usual waits, a case must have come to a step for what became of it to be known; such cases at least, and cases that wait there to be told from those of before. */
@@ -46,38 +82,29 @@ const MORE_LEFT = 3, SURE = 4;
  * late, those there now still wait; and so do they where far more are there than were ever left behind. Where cases have always been given
  * up at that step, they are.
  */
-function* waitLongerSlices({ offsets, steps, ends, names, ids }: FlatCases, stopped: readonly { index: number; step: number; waited: number }[]): Slices<number[]> {
+function* waitLongerSlices({ offsets, ends }: FlatCases, stopped: readonly Stopped[], comings: ReturnType<typeof comingsOf>): Slices<number[]> {
   if (!stopped.length) return [];
-  const asked = new Map<number, { index: number; waited: number }[]>();
+  const asked = new Map<number, Stopped[]>(), out: number[] = [];
   for (const item of stopped) { const own = asked.get(item.step); if (own) own.push(item); else asked.set(item.step, [item]); }
-  const lists = names.map((_, step) => asked.has(step) ? { when: numberList(), took: numberList() } : null), stands = new Map(stopped.map((item) => [item.index, item]));
-  // Each time a case came to one of these steps, and how long until it went on; Infinity where it is taken for stopped there.
-  yield* inChunks(ids.length, (from, to) => { for (let index = from; index < to; index++) {
-    let before = -1;
-    for (let at = offsets[index]; at < offsets[index + 1]; at++) {
-      if (Number.isNaN(ends[at])) continue;
-      const own = before >= 0 && ends[at] >= ends[before] ? lists[steps[before]] : null;
-      if (own) { own.when.push(ends[before]); own.took.push(ends[at] - ends[before]); }
-      before = at;
-    }
-    const stand = stands.get(index), own = stand && lists[stand.step];
-    if (own && before >= 0) { own.when.push(ends[before]); own.took.push(Infinity); }
-  } });
-  const out: number[] = [];
+  const comingsAt = yield* comings();
   for (const [step, theirs] of asked) {
     yield;
-    const when = lists[step]!.when.all(), took = lists[step]!.took.all(), waits = took.filter((wait) => wait !== Infinity);
+    const { when, waits } = comingsAt(step);
     if (waits.length < OF_THEM) continue;
-    const usual = usualWait(waits), first = theirs[0], end = lists[step]!.when.all().reduce((most, time) => Math.max(most, time), -Infinity), logEnd = Math.max(end, whenOf(first.index) + first.waited), long = logEnd - LONG_AGO * usual;
-    let before = 0, left = 0, since = 0, there = 0;
-    const late: number[] = [];
-    for (let at = 0; at < when.length; at++) {
-      if (when[at] < long) { before++; if (took[at] === Infinity) left++; else if (took[at] > usual) late.push(took[at]); }
-      else if (when[at] <= logEnd - usual) { since++; if (took[at] === Infinity) there++; }
-    }
+    // When those taken for stopped there came to it.
+    const stand = theirs.flatMap(({ index }) => { let last = offsets[index + 1] - 1; while (last >= offsets[index] && Number.isNaN(ends[last])) last--; return last < offsets[index] ? [] : [ends[last]]; });
+    const usual = usualWait(waits), first = theirs[0];
+    let logEnd = whenOf(first.index) + first.waited, before = 0, left = 0, since = 0, there = 0;
+    for (let at = 0; at < when.length; at++) if (when[at] > logEnd) logEnd = when[at];
+    for (const time of stand) if (time > logEnd) logEnd = time;
+    const long = logEnd - LONG_AGO * usual, over = logEnd - usual, late: number[] = [];
+    for (let at = 0; at < when.length; at++) if (when[at] < long) { before++; if (waits[at] > usual) late.push(waits[at]); } else if (when[at] <= over) since++;
+    for (const time of stand) if (time < long) { before++; left++; } else if (time <= over) { since++; there++; }
     if (before < OF_THEM) continue;
-    const more = there >= MORE_WAIT && there * before >= MORE_LEFT * left * since && beyondLuck(there, since, left, before, SURE);
-    for (const { index, waited } of theirs) if (waited <= LONG_AGO * usual && (more || late.reduce((sum, wait) => sum + Number(wait > waited), 0) > left)) out.push(index);
+    const more = there >= MORE_WAIT && there * before >= MORE_LEFT * left * since && beyondLuck(there, since, left, before, SURE), longest = ascending(late);
+    // Of the late ones that went on in the end, more waited longer than this than were ever left behind.
+    const wentOn = (waited: number) => left < longest.length && longest[longest.length - 1 - left] > waited;
+    for (const { index, waited } of theirs) if (waited <= LONG_AGO * usual && (more || wentOn(waited))) out.push(index);
   }
   return out;
 
@@ -87,30 +114,15 @@ function* waitLongerSlices({ offsets, steps, ends, names, ids }: FlatCases, stop
 /** Round PD: by table, what cases of a kind usually wait at a step ("step/kind/value"; "step" alone: too few waits there to tell), null where no longer than the others. The cases' ends ask it of the same steps right after which of them still run. */
 const usualOfKind = new WeakMap<object, Map<string, number | null>>();
 
-function* asTheirKindSlices(table: FlatCases, stopped: readonly { index: number; step: number; waited: number }[]): Slices<Set<number>> {
-  const { names, offsets, steps, ends, columns } = table;
+function* asTheirKindSlices(table: FlatCases, stopped: readonly Stopped[], comings: ReturnType<typeof comingsOf>): Slices<Set<number>> {
+  const { columns } = table;
   const kinds = [...columns?.values() ?? []].filter(({ tells, label, values }) => tells && values.length <= MOST_VALUES && !saysOutcome(label)), still = new Set<number>();
   if (!stopped.length || !kinds.length) return still;
   let known = usualOfKind.get(table);
   if (!known) usualOfKind.set(table, known = new Map());
   // Round OP: the cases of each step together: they were all looked through for every step, half a minute where cases stop at tens of thousands.
-  const asked = new Map<number, { index: number; waited: number }[]>();
+  const asked = new Map<number, Stopped[]>();
   for (const item of stopped) { const found = asked.get(item.step); if (found) found.push(item); else asked.set(item.step, [item]); }
-  let gathered: ({ cases: ReturnType<typeof placeList>; waits: ReturnType<typeof numberList> } | null)[] | null = null;
-  const gather = function* () {
-    // Round NW: by step in a list: a Map was asked for every event of the log.
-    const lists = gathered = Array.from({ length: names.length }, (_, step) => asked.has(step) ? { cases: placeList(), waits: numberList() } : null);
-    yield* inChunks(offsets.length - 1, (from, to) => { for (let index = from; index < to; index++) {
-      let before = -1;
-      for (let at = offsets[index]; at < offsets[index + 1]; at++) {
-        if (Number.isNaN(ends[at])) continue;
-        const own = before >= 0 && ends[at] >= ends[before] ? lists[steps[before]] : null;
-        if (own) { own.cases.push(index); own.waits.push(ends[at] - ends[before]); }
-        before = at;
-      }
-    } });
-    return lists;
-  };
   const typical = (waits: Float64Array) => placed(waits, Math.ceil(0.5 * waits.length) - 1);
   for (const [step, stand] of asked) {
     if (known.has(String(step))) continue;
@@ -124,9 +136,9 @@ function* asTheirKindSlices(table: FlatCases, stopped: readonly { index: number;
         let usual = known.get(key);
         if (usual === undefined) {
           if (!at) {
-            const own = (gathered ?? (yield* gather()))[step]!;
-            if (own.waits.length < 2 * FEWEST) { known.set(String(step), null); break; }
-            at = { cases: own.cases.all(), waits: own.waits.all(), room: new Float64Array(own.waits.length) };
+            const { cases, waits } = (yield* comings())(step);
+            if (waits.length < 2 * FEWEST) { known.set(String(step), null); break; }
+            at = { cases, waits, room: new Float64Array(waits.length) };
           }
           // Round OZ: before each one, not only after one that waits longer: the page stood still for 0.4 s, twice.
           yield;

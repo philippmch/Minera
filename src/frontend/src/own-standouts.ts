@@ -77,7 +77,11 @@ export function* ownStandOutSlices(table: FlatCases, traces: readonly Trace[], c
 
 /** Of whose cases take longer, those of a value at whose own steps it takes longer: "Cases with Machine “M03” on “Documents requested” take longer" five times, by the step it did, is that. */
 export const withoutOwnLonger = (items: readonly DurationStandOut[], own: readonly OwnStandOut[]): DurationStandOut[] =>
-  items.filter((item) => !(item.median > item.othersMedian && own.some((one) => timeLost(one) > 0 && one.key === item.key && one.value === item.value)));
+  items.filter((item) => !isOwnLonger(item, own));
+
+/** Whether a value that takes longer, or waits longer at one step, is one at whose own steps it takes longer. */
+export const isOwnLonger = (item: Pick<DurationStandOut, "key" | "value" | "median" | "othersMedian">, own: readonly OwnStandOut[]): boolean =>
+  item.median > item.othersMedian && own.some((one) => timeLost(one) > 0 && one.key === item.key && one.value === item.value);
 
 /** "After a step with Machine “M03” the next one comes 8.5 days later on average, after the same steps with others 4.1 days later." */
 export const ownStandOutSentence = ({ label, found }: OwnStandOut, started: boolean, names: readonly string[], duration: (seconds: number) => string): ReportText[] | null =>

@@ -16,7 +16,7 @@ import { enoughFor, errorsOfFew, FEWEST, UNFINISHED, type CasePeriods } from "./
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
 import { plainName } from "./system-work";
-import { ascending, shareRanks } from "./sorted";
+import { ascending, orderOf, shareRanks } from "./sorted";
 import { caseTimesWalk } from "./step-spans";
 import type { SpanMeasure } from "./attribute-breakdown";
 import { middleOf } from "./timing-overview";
@@ -267,7 +267,7 @@ function* sinceItBegan(waits: Waits, change: ValueChange | null, { table }: Pick
   }
   /** Of the cases that still wait: how long so far in `spent`, what that counts as in `ranks`, and the part of such cases that come to this step in the end. */
   function* openWaitSlices(): Slices<Float64Array> {
-    const over = ascending(timed.map((place) => spent[place])), parts = new Float64Array(all).fill(1), order = Array.from(waits.onward.took.keys()).sort((a, b) => waits.onward.took[a] - waits.onward.took[b]);
+    const over = ascending(timed.map((place) => spent[place])), parts = new Float64Array(all).fill(1), order = orderOf(waits.onward.took);
     yield;
     // How many of the longest times were to this step, from the longest on.
     const there = new Float64Array(order.length + 1), least = Math.min(order.length, Math.max(5, Math.ceil(0.05 * order.length)));

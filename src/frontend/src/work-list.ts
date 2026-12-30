@@ -13,7 +13,7 @@ import type { FlatCases } from "./flat-cases";
 import { timeLike } from "./log-clock";
 import { hours, wallClockMs, type SheetCell, type SheetColumn, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, SLICE_CASES, type Slices } from "./slices";
-import { placeList, type Places } from "./number-list";
+import { numbersOf, placeList, type Places } from "./number-list";
 import { orderOf } from "./sorted";
 import { middleOf } from "./timing-overview";
 import { firstStamp } from "./lean-cases";
@@ -120,7 +120,7 @@ export function* nextStepSlices(table: FlatCases, standing: ReadonlyMap<string, 
 
   function* whoDoes(step: number): Slices<(index: number) => string[]> {
     if (!people) return () => [];
-    const times: { index: number; at: number }[] = [];
+    const cases = placeList(), events = placeList();
     let same = 0, before = 0;
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
       // Round LM-C254: the last one known, a customer's own step between the two being nobody's.
@@ -128,18 +128,20 @@ export function* nextStepSlices(table: FlatCases, standing: ReadonlyMap<string, 
       for (let event = offsets[index]; event < offsets[index + 1]; event++) {
         const who = people.of[event];
         if (who < 0) continue;
-        if (steps[event] === step) { times.push({ index, at: event }); if (last >= 0) { before++; if (last === who) same++; } }
+        if (steps[event] === step) { cases.push(index); events.push(event); if (last >= 0) { before++; if (last === who) same++; } }
         last = who;
       }
     } });
-    if (times.length < SEEN) return () => [];
+    if (cases.length < SEEN) return () => [];
     yield;
     const spelled = people.spelled ?? people.names;
     // Where whoever did the step before goes on with the case, it is theirs.
     if (before >= SEEN && same >= SAME_PERSON * before) return (index) => { for (let event = offsets[index + 1] - 1; event >= offsets[index]; event--) if (people.of[event] >= 0) return [spelled[people.of[event]]]; return []; };
-    const lately = [...times].sort((a, b) => ends[a.at] - ends[b.at]).slice(-Math.max(SEEN * NAMED, Math.ceil(LATELY * times.length)));
+    // Round QG: as numbers: each time was an object of its own, sorted by a call for every two of them.
+    const caseOf = cases.all(), eventOf = events.all(), timed = numbersOf(Int32Array, eventOf.length, (_, place) => place).filter((place) => !Number.isNaN(ends[eventOf[place]]));
+    const order = orderOf(numbersOf(Float64Array, timed, (place) => ends[eventOf[place]])), lately = numbersOf(Int32Array, order.subarray(-Math.max(SEEN * NAMED, Math.ceil(LATELY * eventOf.length))), (at) => timed[at]);
     yield;
-    const like = yield* likeOnesSlices(table, lately.map(({ index }) => index), lately.map((time) => people.of[time.at]));
+    const like = yield* likeOnesSlices(table, numbersOf(Int32Array, lately, (place) => caseOf[place]), numbersOf(Int32Array, lately, (place) => people.of[eventOf[place]]));
     return (index) => {
       const counts = like(index), all = sum(counts), named: string[] = [];
       let share = 0;

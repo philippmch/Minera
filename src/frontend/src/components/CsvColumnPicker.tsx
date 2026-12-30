@@ -368,7 +368,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   const [preview, setPreview] = useState<CsvPreview | null>(null), [picked, setPicked] = useState<Partial<Record<CsvPickerRole, string>>>({});
   // Round LM-C295: the file whose columns have been guessed; until then the choices are empty and nothing of them is said.
   const [guessedFor, setGuessedFor] = useState<File | null>(null), ready = guessedFor === file, [moreRoles, setMoreRoles] = useState(false);
-  const [split, setSplit] = useState<DateTimeColumns | null>(null), [joining, setJoining] = useState<string | null>(null);
+  const [split, setSplit] = useState<DateTimeColumns | null>(null), [joining, setJoining] = useState<string | null>(null), [readying, setReadying] = useState(false);
   // Round LM-C39: the sampled rows, to say which column Timing reads as each step's start.
   // Round LM-C133: whether the rows of one step are read together; undefined: where they are the items of an order.
   const [linesTogether, setLinesTogether] = useState<boolean>();
@@ -707,11 +707,14 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     if (!("options" in outcome) || namesProblem) return;
     if (asIs) {onOpenFile(file, outcome.options); return;}
     setJoining(null);
+    // Round QG: the steps of 300,000 building permits take 2 s to write, and the button looked as if it had not been pressed.
+    setReadying(true);
     try {
       const table = await prepared(outcome);
       onOpenFile(table.file, table.options);
     }
     catch (cause) {ahead.current = null; setAsked(true); setJoining(cause instanceof Error ? cause.message : String(cause));}
+    finally {setReadying(false);}
   };
   // Round LM-C295: the columns chosen first; numbered ones keep their places, as they are named there.
   const shownColumns = numbered ? preview.names.map((_, at) => at) : columnsToCheck(preview.names, name => {
@@ -846,7 +849,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {preview.rows.length > 0 && <div className="table-scroll"><table className="csv-picker-preview"><thead><tr>{shownColumns.map(index => {const name = preview.names[index], role = roleOf(name); return <th key={index}>{numbered ? <input className="csv-column-name" aria-label={`Name of ${name}`} placeholder={name} value={columnNames[name] ?? ""} onChange={event => setColumnNames(current => ({...current, [name]: event.target.value}))} /> : name}{role ? <em> · {role.label}</em> : caseWith.includes(name) ? <em> · Case</em> : stepsFromDates && stepColumns.includes(name) ? <em> · {unitOf(name)?.start ? `${unitOf(name)!.start === name ? "Start" : "End"} of ${unitOf(name)!.name}` : "Step"}</em> : Object.values(usedBy).includes(name) ? <em> · Resource of {units.filter(unit => usedBy[unit.column] === name).map(unit => unit.name).join(", ")}</em> : join && name === join.second ? <em> · {join.only !== undefined ? "Activity (new value)" : "Activity (joined)"}</em> : stepsFromStatuses && statusColumns.includes(name) ? <em> · Step</em> : took?.column === name ? <em> · Step duration</em> : startOf(name) && <em> · Step start</em>}</th>;})}</tr></thead>
       <tbody>{preview.rows.map((row, index) => <tr key={index}>{shownColumns.map(column => <td key={column} title={(row[column] ?? "").length > 30 ? row[column] : undefined}>{row[column] ?? ""}</td>)}</tr>)}</tbody></table></div>}
     <div className="query-actions">
-      <button ref={openButton} className="btn-open" disabled={disabled || bare || "missing" in outcome || !!namesProblem} onClick={() => void open()}>Open log with these columns</button>
+      <button ref={openButton} className="btn-open" disabled={disabled || readying || bare || "missing" in outcome || !!namesProblem} onClick={() => void open()}>Open log with these columns</button>
       {onCancel && <button className="btn-ghost" onClick={onCancel}>Cancel</button>}
       {"missing" in outcome && <span role="status">{outcome.missing}</span>}
       {stepAt >= 0 && (measures(sampleRows, stepAt, picked.activityColumn!)
@@ -861,6 +864,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       {join && <span role="status">{activityJoinText(join, history)}{join.carry && otherFields.length > 0 ? ` ${carriedFieldsText(otherFields, join.only ?? "")}` : ""}</span>}
       {startColumn && <span role="status">{startTimestampText(startColumn, picked.timestampColumn!)}</span>}
       {endColumn && <span role="status">{endTimestampText(picked.timestampColumn!, endColumn)}</span>}
+      {readying && <span role="status">Getting the table ready to open…</span>}
       {joining && <span role="alert">{joining}</span>}
     </div>
   </section>;

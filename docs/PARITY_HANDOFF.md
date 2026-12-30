@@ -17502,6 +17502,42 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QG, the hundred-fifty-seventh usability round: "In short" of a big log is complete sooner, and a slow machine no longer takes the place of what else makes cases wait
+(big logs/speed/memory line, on LM-C301 and QF). Frontend only.
+
+This round took up QF's first two ideas, and one thing seen on the way.
+
+| | before | now |
+|---|---|---|
+| 1.3 million events, 260,000 cases: all of "In short" after picking the file (before and now in turn, twice) | 20.3 and 20.0 s | 17.8 and 17.2 s |
+| its first lines | 5.3 and 5.4 s | 5.6 and 5.3 s |
+| 6 made logs with a slow machine, a slow channel and a slow priority: lines on the machine among the five waits of Cases by attribute | 3 each | 0 |
+| the same on 1.3 million events with a slow machine only | 5 | 0 |
+
+What changed:
+- **The waits by step do not name a slow machine again** (`toldElsewhere` in `waitStandOutSlices`, `isOwnLonger` in own-standouts.ts). "After a step with Machine “M03” the next one is done 27.4 days later" stood above up to five lines "Machine “M03” on “Order checked” …", one a step. They are left out where that line is told, and the next ones are asked for in their place. They go only after what stands in for the machine (its shelves, its shift) has been left out because of it. A log without such a line is told as before.
+- **Which cases still run is not worked out twice at once** (`longerWaitSlices`, `ownValueSlices`): the helper that looks for the waits did so for a second only to have the cases, while the other one was at the same question.
+- **What cases that stand still are asked about** (usual-waits.ts): the times cases went on from a step are gathered once for both questions, the late ones are counted in order instead of each with each, and the answer is kept, as the cases' ends ask the same right after.
+- **Numbers instead of objects and comparators** (combined-causes.ts, held-up.ts, waits-began.ts, work-list.ts): "held up" took the page's own thread 1.4 s on 1.3 million events.
+- **Open says that it is at work** (CsvColumnPicker.tsx). A table of 300,000 permits with a date for each step took two to four seconds after "Open log with these columns" with nothing to show for it. The button is off meanwhile and "Getting the table ready to open…" stands beside it.
+
+Checked: the answers of every helper job on 12 logs of up to 1.7 million events were the same as before the waits were changed; with all changes "In short" and the report of 18 logs read word for word as before. In Chrome: the time with 1.3 million events, the status with the permits, Cases by attribute with 15,000 cases. The whole frontend test run passes (16,239 of 16,239, with LM-C301). No C++ changed.
+
+Known: the step at which the slow machine costs most is no longer in Cases by attribute, unless nearly all of it lies there (then the line names it). The highest memory of the page is as before (2.8 GB).
+
+Lessons:
+- Look at both helpers' timelines side by side: work done twice at once shows there and in no profile.
+- Times in Chrome differ by two seconds between hours of the same day: only runs in turn can be compared.
+
+Ideas for QH, biggest first:
+- "In short" of 1.3 million events is still complete only after 17 s: "changes" 5.5 s, "ends" 2.5, "waits" 2.6, "combined" 2.0; the looks at repeated and unordered rows (1.8 s) come before the findings; `pairSlices` in combined-causes.ts is 4 of 5.3 s on the permits.
+- Two slow machines of a column share a line in "In short"; a slow machine and a slow room do not.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round QF, the hundred-fifty-sixth usability round: "In short" says in one line what a slow machine does
 (big logs/speed/memory line, on LM-C300 and QE). Frontend only.
 

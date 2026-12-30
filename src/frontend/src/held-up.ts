@@ -9,13 +9,14 @@ import { kindColumns, NO_VALUE } from "./case-columns";
 import { beyondLuck, errorsAmong } from "./chance";
 import type { ComparisonText } from "./compare";
 import type { LogChanges } from "./log-changes";
+import { numberList, numbersOf, placeList } from "./number-list";
 import type { OutcomeStandOut } from "./outcomes";
 import type { LogCases } from "./over-time";
 import type { PartChange } from "./part-changes";
 import type { ShareChange } from "./share-changes";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
-import { ascending } from "./sorted";
+import { ascending, orderOf } from "./sorted";
 import type { Standstill } from "./standstills";
 
 export interface HeldUp {
@@ -63,7 +64,7 @@ export function* heldUpSlices({ table, running, end }: LogCases, measure: SpanMe
   if (!asked.length) return [];
   asked.forEach((step, place) => { row[step] = place; });
   // Each time a case came to one of these steps, and how long it was until it went on (-1 while it has not).
-  const came = asked.map(() => ({ cases: [] as number[], when: [] as number[], took: [] as number[] }));
+  const came = asked.map(() => ({ cases: placeList(), when: numberList(), took: numberList() }));
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let place = offsets[index]; place < offsets[index + 1]; place++) {
     const own = row[steps[place]];
     if (own < 0 || Number.isNaN(ends[place])) continue;
@@ -76,14 +77,15 @@ export function* heldUpSlices({ table, running, end }: LogCases, measure: SpanMe
   const found: (HeldUp & { weight: number; errors: (errors: number) => boolean })[] = [];
   let looked = 0;
   for (const [place, step] of asked.entries()) {
-    const { cases, when, took } = came[place], visits = cases.length;
-    // The finished waits, shortest first: a value's are left out of them for what is usual with the others.
-    const over = Uint32Array.from(took.keys()).filter((visit) => took[visit] >= 0).sort((a, b) => took[a] - took[b]);
+    yield;
+    const cases = came[place].cases.all(), when = came[place].when.all(), took = came[place].took.all(), visits = cases.length;
+    // The finished waits, shortest first: a value's are left out of them for what is usual with the others. Round QG: by sorted.ts, each kind's values put in their order once: the page was at it for 1.4 s on 1.3 million events.
+    const done = numbersOf(Int32Array, visits, (_, visit) => visit).filter((visit) => took[visit] >= 0), order = orderOf(numbersOf(Float64Array, done, (visit) => took[visit])), over = numbersOf(Int32Array, order, (at) => done[at]);
     for (const { label, values, of } of kinds) {
       yield;
       // The column's visits value by value, and how many of each value's are over.
       const ends = new Int32Array(values.length + 1), finished = new Int32Array(values.length);
-      let filled = 0;
+      let filled = 0, valueOver: Int32Array | null = null;
       for (let visit = 0; visit < visits; visit++) { const own = of[cases[visit]]; if (own === NO_VALUE) continue; ends[own + 1]++; if (took[visit] >= 0) { finished[own]++; filled++; } }
       for (let value = 0; value < values.length; value++) ends[value + 1] += ends[value];
       const next = ends.slice(), sorted = new Uint32Array(ends[values.length]);
@@ -93,8 +95,9 @@ export function* heldUpSlices({ table, running, end }: LogCases, measure: SpanMe
         if (saysNothing(values[value]) || mine.length - finished[value] < FEWEST || theirs < FEWEST_WAITS) continue;
         yield;
         let usual = 0, nearly = 0;
+        valueOver ??= numbersOf(Int32Array, over, (visit) => of[cases[visit]]);
         for (let at = 0, seen = 0, half = Math.ceil(0.5 * theirs), most = Math.ceil(NEARLY_ALL * theirs); at < over.length; at++) {
-          const own = of[cases[over[at]]];
+          const own = valueOver[at];
           if (own === value || own === NO_VALUE) continue;
           seen++;
           if (seen === half) usual = took[over[at]];
