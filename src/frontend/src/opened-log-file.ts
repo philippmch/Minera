@@ -56,6 +56,7 @@ import { keepBookings } from "./bookings";
 import { keepKindTimes } from "./kinds-time";
 import { keepKindCodes } from "./kind-codes";
 import { keepNotDone } from "./steps-not-done";
+import { keepBedMoves } from "./bed-moves";
 import { keepCodeWords } from "./code-words";
 import { keepLimits } from "./sla-kept";
 import { keepBlankSteps } from "./csv-blank-steps";
@@ -773,6 +774,7 @@ export function keepSourceNotes(from: File, to: File): File {
   keepKindTimes(from, to);
   keepKindCodes(from, to);
   keepNotDone(from, to);
+  keepBedMoves(from, to);
   keepCodeWords(from, to);
   keepLimits(from, to);
   keepBlankSteps(from, to);
@@ -843,6 +845,7 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepKindTimes(from, to);
   keepKindCodes(from, to);
   keepNotDone(from, to);
+  keepBedMoves(from, to);
   keepCodeWords(from, to);
   keepLimits(from, to);
   keepBlankSteps(from, to);

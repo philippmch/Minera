@@ -37,6 +37,9 @@ function pathOf(name: string, json: boolean): string[] | null {
 export function shortColumnNames(names: readonly string[], json = false): string[] {
   const held = names.map((name) => {
     const prefix = name.startsWith("case:") ? "case:" : "", path = pathOf(name.slice(prefix.length), json);
+    // Round LM-C319: Disco writes "(case) Region" for what it keeps of the whole case.
+    const ofCase = path ? undefined : /^\(case\) (\S.*)$/iu.exec(name)?.[1];
+    if (ofCase && !TAKEN.test(ofCase)) return { prefix: "", ways: [ofCase] };
     if (!path) return null;
     // Round LM-C317: "properties.$browser" is how Mixpanel and PostHog mark what they add themselves: "browser".
     const last = path[path.length - 1].replace(/^\$(?=\p{L})/u, ""), over = path.slice(0, -1), telling = over.filter((part) => !HOLDER.test(part) && !BAG.test(part));
@@ -63,7 +66,7 @@ export function shortColumnNames(names: readonly string[], json = false): string
 /** The table with the short names in its header, and what each column is called now; null where none is a path. */
 export async function fileWithShortNames(file: File, delimiter: string): Promise<{ file: File; named: ReadonlyMap<string, string> } | null> {
   const header = csvHeaderLine(await file.slice(0, 1 << 16).text());
-  if (!header?.includes(".")) return null;
+  if (!header || !/\.|\(case\) /iu.test(header)) return null;
   const names = csvHeaderNames(header, delimiter), short = shortColumnNames(names, !!jsonTableNote(file));
   if (short.every((name, index) => name === names[index])) return null;
   return { file: await fileWithHeader(file, delimiter, short), named: new Map(names.map((name, index) => [name, short[index]])) };

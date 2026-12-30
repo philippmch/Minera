@@ -116,7 +116,8 @@ export function* farAheadSlices({ table, running, later, end }: LogCases, plans:
     if (strongest) { const { days, below } = strongest; found.push({ ...strongest, ids: Int32Array.from(Array.from(ahead.keys()).filter((index) => ahead[index] >= 0 && ahead[index] < days === below)) }); }
   }
   const errors = errorsAmong(looked);
-  return found.sort((a, b) => b.weight - a.weight).filter(({ held, cases, othersHeld, others }) => beyondLuck(held, cases, othersHeld, others, errors)).slice(0, MOST_TOLD).map(({ weight: _, ...item }) => item);
+  // Round LM-C319: leave asked for shortly before its first day is as near to its last one: the step is told of with the date that says more.
+  return found.sort((a, b) => b.weight - a.weight).filter(({ held, cases, othersHeld, others }) => beyondLuck(held, cases, othersHeld, others, errors)).filter((item, at, all) => item.late || !all.slice(0, at).some((other) => !other.late && other.step === item.step && other.below === item.below)).slice(0, MOST_TOLD).map(({ weight: _, ...item }) => item);
 }
 
 /**

@@ -1871,9 +1871,12 @@ function dueTexts(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key
   return { texts, dayFirst: dayFirstDates(texts) };
 }
 
-/** Whether slashed dates are day first: some first number is past 12 (31/12/2024). */
+/**
+ * Whether slashed dates are day first: some first number is past 12 (31/12/2024). Round LM-C319: or dates with dashes, "13-03-2025" as Dutch,
+ * Danish and Indian systems write it: such due dates were read month first, or not at all.
+ */
 export const dayFirstDates = (texts: readonly (string | null)[]): boolean =>
-  texts.some((text) => { const match = text ? /^(?:\p{L}{2,12}\.?,? )?(\d{1,2})\/\d{1,2}\//u.exec(text.trim()) : null; return match !== null && Number(match[1]) > 12; });
+  texts.some((text) => { const match = text ? /^(?:\p{L}{2,12}\.?,? )?(\d{1,2})(?:\/\d{1,2}\/|-\d{1,2}-\d{4}(?!\d))/u.exec(text.trim()) : null; return match !== null && Number(match[1]) > 12; });
 
 /** Round LM-C23: the last time (ms) the case reached a step, or NaN. */
 function stepTime(trace: Trace, step: number): number {

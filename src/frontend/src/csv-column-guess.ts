@@ -22,6 +22,8 @@ import {lentOut} from "./csv-lent-out";
 import {stepBeside} from "./csv-step-beside";
 import {prospectBeside, shiftColumns} from "./csv-shifts-and-prospects";
 import {sampleEndColumn} from "./step-durations";
+import {BED_STEP} from "./bed-moves";
+import {inOwnLanguage} from "./own-language";
 
 const MONTH_NAME = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
 const CLOCK = "(?:[ T,]+\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?(?:\\s*[ap]\\.?m\\.?)?)?";
@@ -632,6 +634,8 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
   const native = (candidates: string[]) => candidates.find(name => names.includes(name));
   guess.caseColumn ??= native(["case_id"]) ?? toldSubject(names, rows);
   guess.activityColumn ??= native(["activity", "concept:name"]);
+  // Round LM-C319: the wards patients went to, put together from two columns (bed-moves.ts).
+  if (names.includes(BED_STEP)) guess.activityColumn = BED_STEP;
   guess.timestampColumn ??= native(["timestamp", "time:timestamp"]);
   guess.resourceColumn ??= native(["resource", "org:resource"].filter(name => !names.includes(name) || !calledForItsKind(names, rows, name)));
   const columns = profile(names, rows);
@@ -960,6 +964,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     const stage = columns.find(column => column.name === guess.activityColumn)!, caseIndex = names.indexOf(guess.caseColumn);
     guess.activityColumn = notDates().find(column => JOB_NAME.test(folded(column.name).trim()) && column.filled >= stage.filled && column.distinct > stage.distinct && column.distinct <= column.filled * 0.5 && within(rows, column.index, stage.index) && !caseLevelDate(rows, caseIndex, column.index))?.name ?? guess.activityColumn;
   }
+  if (guess.activityColumn) guess.activityColumn = inOwnLanguage(names, rows, guess.activityColumn) ?? guess.activityColumn;
   if (!guess.resourceColumn) {
     // Only a column named like a person or role: a department or a product column looks the same by its values.
     // Round LM-C197: "Con perito" with "sì" and "no" says whether there was one, not who.

@@ -9,6 +9,7 @@ import "./csv-step-texts";
 import "./json-lines";
 import "./mail-domains";
 import "./csv-blank-steps";
+import "./bed-moves";
 import "./sales-lines";
 import "./kinds-time";
 import "./code-words";

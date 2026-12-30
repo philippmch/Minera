@@ -4,7 +4,7 @@
 // their day, were in no figure and on no list, though they are the ones somebody can call about today; and of the grants "275 are late" did
 // not say that 48 of them have no answer yet. Told are how many, by how much, and whose they mostly are, with the cases to keep and to
 // work through.
-import { stepBeforeDate, stepOfDate } from "./case-dates";
+import { broughtBack, stepBeforeDate, stepOfDate } from "./case-dates";
 import { caseTargets, countTarget, MET, MISSED, MOST_TARGETS, NO_TARGET, OPEN, targetLateness, withDueTarget, type CaseTarget, type TargetCount, type TargetResult, type TargetSetting } from "./case-target";
 import { caseValues, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { saysHowItEnded } from "./case-columns";
@@ -39,7 +39,8 @@ const FEWEST = 5, AT_MOST = 0.25;
 export interface OwnDate { target: CaseTarget; kept: TargetCount; lateness: number; set: readonly TargetSetting[]; result: TargetResult; /** Round LM-C286: the value whose cases are late most often, or least. */ often: LateWhy["often"] }
 /** Round LM-C136: the log names a deadline of each case ("Decide by") and no target is set by it: how many keep it, and the targets with it. */
 export function* ownDateSlices(cases: LogCases, settings: readonly TargetSetting[], measure: SpanMeasure): Slices<OwnDate | null> {
-  const [first] = [...cases.table.dates ?? []].filter(([, { named }]) => named);
+  // Round LM-C319: or the time a hire "Stops at"; of a day alone on-plan.ts tells how late things come back.
+  const dates = [...cases.table.dates ?? []], first = dates.find(([, { named }]) => named) ?? dates.find(([, { label, days }]) => !days && broughtBack(label, cases.table.names) !== null);
   if (!first || settings.some(({ due }) => due) || settings.length >= MOST_TARGETS) return null;
   const named = stepOfDate(first[1], cases.table), heldTo = function* (step: string | null) {
     const set = withDueTarget(settings.length ? settings : [NO_TARGET], first[0], step), [result] = yield* targetsOfLogSlices(cases, caseTargets(set.slice(-1), null), measure);

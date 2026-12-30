@@ -12,6 +12,8 @@ const WRITTEN: Readonly<Record<string, string>> = { kwh: "kWh", mwh: "MWh", kw: 
 const UNIT = "km|kg|cm|mm|ml|mg|kb|mb|gb|tb|°f|lbs?|kwh|mwh|kw|mw|km/h|mph|m/s|secs?|hrs|m2|m3|°c|k€|k\\$|eur|euros?|usd|gbp|chf|sek|nok|dkk|pln|czk|huf|jpy|cny|inr|aud|cad|nzd|brl|mxn|zar|sgd|hkd|m²|m³|%|pct|percent|prozent|€|£|\\$";
 const BRACKETED = `${UNIT}|m|g|t|l|h|hrs?|hours?|mins?|minutes?|sec|seconds?|days?|weeks?|months?|years?|std|stunden|minuten|tagen?|jours?|heures?|tons?|tonnes?|pcs|pieces|stk|stück`;
 const CURRENCY = /^(?:eur|usd|gbp|chf|sek|nok|dkk|pln|czk|huf|jpy|cny|inr|aud|cad|nzd|brl|mxn|zar|sgd|hkd)$/iu;
+/** Round LM-C319: "Qty NOK" counts the parts that are not OK: "typically 186.5 NOK a case" made kroner of them. */
+const COUNTS = /(?:^|[^\p{L}])(?:qty|quantity|pieces|pcs|parts|units|items|count|menge|anzahl|stück|aantal|quantité|cantidad)$/iu, noMoney = (name: string, unit: string | undefined) => unit !== undefined && CURRENCY.test(unit) && COUNTS.test(name.trim());
 const NUMBER = "[-−]?\\d[\\d,]*(?:\\.\\d+)?";
 /** A name (not the number of "40% of 12 cases"), its unit, and a range of numbers after it. A name is needed: of a column that is called "km" the cases are those "with km of 40 or more". */
 const RANGE = new RegExp(`([\\p{L}\\p{N}]+)(?:(?:[ _.-]+(?:in )?|\\b(?=[%€£$]))(${UNIT})|_([mglth])| ?[([](?:in )?(${BRACKETED})[)\\]])( (?:of|in|under|over|up to|(?:not )?(?:at least|at most|between))) (${NUMBER})(?:( – | and )(${NUMBER}))?(?![\\d%])`, "giu");
@@ -42,7 +44,7 @@ function unitsBeside(text: string): string {
   if (!/ (?:of|in|under|over|up to|at least|at most|between) [-−]?\d/u.test(text)) return text;
   return text.replace(RANGE, (all: string, name: string, plain: string | undefined, one: string | undefined, bracketed: string | undefined, how: string, from: string, between: string | undefined, to: string | undefined) => {
     const unit = (plain ?? one ?? bracketed)!, ranged = /between$/iu.test(how);
-    if (NO_NAME.test(name) || how.trim().toLowerCase() === "in" && to === undefined || ranged && between !== " and ") return all;
+    if (NO_NAME.test(name) || noMoney(name, unit) || how.trim().toLowerCase() === "in" && to === undefined || ranged && between !== " and ") return all;
     // Of 40 and 3 more of something else.
     if (!ranged && between === " and ") return `${name}${how} ${beside(from, undefined, unit)} and ${to}`;
     return `${name}${how} ${beside(from, to, unit, between)}`;
@@ -55,13 +57,13 @@ function unitsBeside(text: string): string {
  */
 export function namedWithUnit(label: string): { name: string; say: (number: string) => string } {
   const [, name, plain, one, bracketed] = NAMED.exec(label) ?? [], unit = plain ?? one ?? bracketed;
-  return unit === undefined || NO_NAME.test(name) ? { name: spaced(label), say: (number) => number } : { name: spaced(name), say: (number) => number === "–" ? number : beside(number, undefined, unit) };
+  return unit === undefined || NO_NAME.test(name) || noMoney(name, unit) ? { name: spaced(label), say: (number) => number } : { name: spaced(name), say: (number) => number === "–" ? number : beside(number, undefined, unit) };
 }
 
 /** Round LM-C202: the unit a column's name ends with, as it is written: "kg" of "Batch size (kg)". */
 export function unitOf(label: string): string | undefined {
   const [, name, plain, one, bracketed] = NAMED.exec(label) ?? [], unit = plain ?? one ?? bracketed;
-  return unit === undefined || NO_NAME.test(name) ? undefined : WRITTEN[unit.toLowerCase()] ?? (CURRENCY.test(unit) ? unit.toUpperCase() : unit);
+  return unit === undefined || NO_NAME.test(name) || noMoney(name, unit) ? undefined : WRITTEN[unit.toLowerCase()] ?? (CURRENCY.test(unit) ? unit.toUpperCase() : unit);
 }
 
 /** Round LM-C197: a sheet of findings written as the page writes them: "distance of 40 km or more" in its cells. */

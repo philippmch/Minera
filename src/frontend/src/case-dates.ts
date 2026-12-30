@@ -218,12 +218,23 @@ export function stepBeforeDate({ at }: CaseDate, { names, offsets, steps, ends }
 const DONE_STEP = /(?:^|\s)(?:done|completed|closed|finished|erledigt|abgeschlossen|fertiggestellt|beendet|terminée?|clôturée?|completad[oa]|cerrad[oa]|terminad[oa]|completat[oa]|chius[oa]|afgerond|afgesloten|voltooid)$/iu, DATE_WORDS = /^(?:date|datum|fecha|data)\s+|\s+(?:date|datum|on|at|am|time)$/giu, UNDONE = /(?:^|\s)(?:not|nicht|non|no|niet)\s/iu;
 /** Of the cases with a date so many come to that step, and for so many of these it is the last one. */
 const COME_TO = 0.75, MOSTLY_OVER = 0.8, GO_ON = 5;
+/** Until when something is hired out, and the step it comes back with. */
+const HIRED_TO = /^(?:(?:rental|hire|booking|loan|lease) )?(?:stops?|ends?|until|due)(?: (?:at|on|date|time))?$/i, BACK = /^(?:returned|brought back|dropped off|checked in|zurückgegeben|zurück)$/iu;
+/** The step something comes back with that was to be back by this date; null for any other date. */
+export function broughtBack(label: string, names: readonly string[]): number | null {
+  if (!HIRED_TO.test(label.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[_\s]+/gu, " ").trim())) return null;
+  const back = names.flatMap((name, step) => BACK.test(name.trim()) ? [step] : []);
+  return back.length === 1 ? back[0] : null;
+}
 /** The step a date is most likely for by its name ("Promised delivery": when the order ships), if half its cases reach one; null: the end of the case. */
 export function stepOfDate({ label, at }: Pick<CaseDate, "label" | "at">, table: { names: readonly string[]; offsets: ArrayLike<number>; steps: ArrayLike<number> }): string | null {
   const matching = stepsNamedLike(label, table.names), { reached, dated } = casesAt(at, table, (step) => Boolean(matching?.[step]));
   let best = -1;
   reached.forEach((cases, step) => { if (cases > 0 && 2 * cases >= dated && (best < 0 || cases > reached[best])) best = step; });
   if (best >= 0) return table.names[best];
+  // Round LM-C319: what was hired out is to be back by the day the hire "Stops at"; that it is paid for days later is not late.
+  const back = broughtBack(label, table.names);
+  if (back !== null && 2 * casesAt(at, table, (step) => step === back).reached[back] >= dated) return table.names[back];
   // Round LM-C318: a repair done in time and called back a month later was one that did not finish by its target date: 160 late, where it was 114.
   const done = table.names.map((name) => { const words = name.replace(/[_\s]+/gu, " ").trim().replace(DATE_WORDS, ""); return DONE_STEP.test(words) && !UNDONE.test(words); });
   if (done.filter(Boolean).length !== 1) return null;

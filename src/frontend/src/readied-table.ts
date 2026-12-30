@@ -20,8 +20,9 @@ import {fileInTieOrder, keepTieOrder} from "./csv-row-order";
 import {fileWithoutRowsAhead} from "./csv-rows-ahead";
 import {fileWithStepMarks, fileWithStepsTogether, keepsEveryEvent, keepStepsTogether, lifecycleWords, startsAndEnds, stepsReadTogether} from "./csv-step-marks";
 import {keepLeftOutColumns} from "./opened-log-file";
+import {fileWithoutEnclosing} from "./enclosing-steps";
 import {jsonTableNote} from "./json-table";
-import {sampleStartColumn} from "./step-durations";
+import {sampleEndColumn, sampleStartColumn} from "./step-durations";
 import {fileWithLivedSteps, tellsWholeLives} from "./step-lifecycle";
 
 export interface TableToOpen {
@@ -173,6 +174,19 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
       asPicked = picked;
       if (miningOptions?.caseColumn) keepStepsTogether(ended, {...stepsReadTogether(ended)!, roles: Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const).flatMap(role => miningOptions![role] ? [[role, miningOptions![role]!]] : []))});
       picked = file = keepLeftOutColumns(file, ended);
+      if (choice) rememberJoinedFile(picked, choice);
+    }
+  }
+  // Round LM-C319: the run that only encloses the others of its trace is no step of it.
+  if (joinSteps && id && step && time && !lifecycle && !keepsEveryEvent(picked) && !stepsReadTogether(picked)) {
+    const over = begun ? null : sampleEndColumn(names, rows, time, id), start = begun ?? (over ? time : null);
+    const parts = start ? await fileWithoutEnclosing(file, delimiter, {id, step, time, start, end: over ?? time}, rows, picked) : null;
+    if (!live()) return null;
+    if (parts) {
+      const choice = joinedFileChoice(picked);
+      asPicked = picked;
+      if (miningOptions?.caseColumn) keepStepsTogether(parts, {...stepsReadTogether(parts)!, roles: Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const).flatMap(role => miningOptions![role] ? [[role, miningOptions![role]!]] : []))});
+      picked = file = keepLeftOutColumns(file, parts);
       if (choice) rememberJoinedFile(picked, choice);
     }
   }

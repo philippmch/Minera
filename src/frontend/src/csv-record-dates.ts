@@ -29,6 +29,12 @@ export function madeFirst(names: readonly string[], rows: readonly (readonly str
 }
 
 const BEGINS = /^(?:start|begin|beginn|started)$/, ENDS = /^(?:end|ende|finish|ended)$/, DONE = /^(?:work|actual|real|ist|tatsachlich|effective)$/;
+/**
+ * Round LM-C319: of what is hired out, "Starts at" and "Stops at" are what was agreed where the row has "Picked up at" and "Returned at" too: every order
+ * went "Starts → Picked up → Returned → Stops", and that two in five scaffolds come back late could only be read from the order of these steps.
+ */
+const AGREED_FROM = /^(?:starts?|begins?|from|(?:start|begin) of (?:hire|rental)|(?:hire|rental|booking|loan) (?:starts?|begins?|from))$/, AGREED_TO = /^(?:stops?|ends?|until|to|due|(?:end) of (?:hire|rental)|(?:hire|rental|booking|loan) (?:stops?|ends?|until|to))$/;
+const FETCHED = /^(?:(?:actual )?(?:picked up|pick up|pickup|collected|collection|checked out|handed over|handed out|delivered|dispatched))$/, BROUGHT_BACK = /^(?:(?:actual )?(?:returned|return|brought back|checked in|dropped off|collected back))$/;
 /** "Start date" and "End date" are the plan where the row has "Work start" or "Actual start" as well; tells how many dates that many rows have are no steps for it. */
 export function plannedBesideDone(rows: readonly (readonly string[])[], dates: MilestoneDate[]): number {
   const none = [BEGINS, ENDS].flatMap((word) => {
@@ -36,6 +42,9 @@ export function plannedBesideDone(rows: readonly (readonly string[])[], dates: M
     const own = named.find(({ words }) => words.length === 1 && word.test(words[0])), done = named.some(({ words }) => words.length === 2 && words.some((one) => DONE.test(one)) && words.some((one) => word.test(one)));
     return own && done ? [own.date] : [];
   });
+  const said = dates.filter((date) => date.step && !date.notes).map((date) => ({ date, words: wordsOf(date.name).join(" ") })), like = (words: RegExp) => said.find((item) => words.test(item.words))?.date;
+  const [from, to] = [AGREED_FROM, AGREED_TO].map(like);
+  if (from && to && like(FETCHED) && like(BROUGHT_BACK)) none.push(...[from, to].filter((date) => !none.includes(date)));
   for (const date of none) { date.step = false; date.why = "plan"; }
   return none.filter((date) => date.filled >= rows.length * 0.2).length;
 }
