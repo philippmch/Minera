@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { HELD_BESIDE, timeWords, type ComparisonText } from "../compare";
 import { smallShare } from "../broken-rules";
 import { ruleKey, ruleWords } from "../case-rules";
@@ -27,7 +27,7 @@ const FarCells = ({ far }: { far: FarCounts & Partial<Pick<NonNullable<OverviewR
   return <td key={at} className={far.apart?.left[at] ? more ? "num compare-more" : "num compare-less" : "num"} title={`${count(came)} of ${count(far.of[at])} cases come to it; ${count(far.left[at])} go no further`}>{far.of[at] ? shareCell(came, far.of[at]) : "–"}{far.left[at] > 0 && <small>{far.apart?.left[at] ? <b>{shareCell(far.left[at], far.past[at])} leave off</b> : <>{shareCell(far.left[at], far.past[at])} leave off</>}</small>}</td>; })}</>;
 
 /** Round LM-C67: every group of a grouping side by side: how long its cases take and what that time is made up of. */
-export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, changes, duration, working, onPick, onPickOf, onPart }: {
+export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, changes, duration, working, actions, onPick, onPickOf, onPart }: {
   overview: GroupOverview;
   /** What the groups tell apart ("Region"). */
   label: string;
@@ -39,6 +39,8 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
   changes?: readonly ShareChange[] | null;
   duration: (seconds: number) => string;
   working: boolean;
+  /** Round QY: what can be done about the sentences. */
+  actions?: ReactNode;
   /** Compare one group with the other cases. */
   onPick: (id: string) => void;
   /** Round LM-C124: compare a group of another grouping (by its id) with the other cases. */
@@ -62,6 +64,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
       <section className="panel compare-short reveal" aria-label="Side by side">
         <div className="panel-head"><h2>Side by side</h2><span className="panel-meta">{count(rows.length)} groups by {byStart ? "when they started" : byEnd ? "how they end" : label}</span></div>
         <ul className="compare-sentences">{sentences.map((text, index) => <li key={index}><Runs text={text} /></li>)}</ul>
+        {actions}
         {overview.more > 0 && <p className="filters-hint">The {count(rows.length)} with the most cases; {count(overview.more)} more are left out.</p>}
         {overview.far?.ended && <p className="filters-hint">How long they take is of the cases that get to the end: one that leaves off early was not quick.</p>}
         {overview.beside && <p className="filters-hint">{overview.beside}</p>}

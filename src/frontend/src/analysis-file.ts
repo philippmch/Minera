@@ -18,6 +18,7 @@ import type { ReportWords } from "./report-words";
 import { bytesOfFile } from "./pack";
 import { zipBlob } from "./sheet-export";
 import { readEndMarks } from "./end-marks";
+import { readHeld, type HeldBeside } from "./held-beside";
 import { readSystemMarks, type SystemMarks } from "./system-work";
 import { readCalendar, type KeptCalendar, type WorkingSetting } from "./working-hours";
 import { archiveEntries, extractEntry } from "./zip-archive";
@@ -54,6 +55,8 @@ export interface AnalysisSetup {
   calendar?: KeptCalendar;
   compare: CompareChoice | null;
   report: ReportWords | null;
+  /** Round QY: which of its cases are unusual beside the export before it, where that was asked. */
+  unusual?: HeldBeside | null;
   /** Round LM-C75: the sheet, table or list of the file that was open. */
   pick?: FilePick;
   /** Round LM-C75: how the log was put together, in words ("This log was put together from 4 tables…"). */
@@ -130,7 +133,7 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | 
     ...(path?.startsWith(BEFORE) && said !== undefined ? { before: { path, text: said, ...(back !== undefined ? { back } : {}), ...(typeof apart.pause === "number" && apart.pause >= 0 ? { pause: apart.pause } : {}), ...(partPick ? { pick: partPick } : {}) } } : {}),
     log: value.log, dataset: text(value.dataset) ?? value.log, xesActivityAttribute: text(value.xesActivityAttribute),
     xesOptions: options<CsvOptions>(value.xesOptions), miningOptions: options<MineOptions>(value.miningOptions), filters: options<FilterOptions & MinerOptions>(value.filters) ?? null,
-    route: restorableRoute(text(value.route)), targets: readTargets(value.targets), rules: readRules(value.rules), tables: readTables(value.tables), phases: readPhases(value.phases), systems: readSystemMarks(value.systems), ends: readEndMarks(value.ends), workingHours: hours, compare: readCompare(value.compare), report: words,
+    route: restorableRoute(text(value.route)), targets: readTargets(value.targets), rules: readRules(value.rules), tables: readTables(value.tables), phases: readPhases(value.phases), systems: readSystemMarks(value.systems), ends: readEndMarks(value.ends), workingHours: hours, compare: readCompare(value.compare), report: words, unusual: readHeld(value.unusual),
   };
 }
 

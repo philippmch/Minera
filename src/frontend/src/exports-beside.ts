@@ -19,7 +19,7 @@ import { underWaySlices } from "./under-way";
 /** Cases that must be left of either export, and the share of them. */
 export const LEFT = 30, KEPT = 0.15;
 /** Where they are held to the same time, the share of an export's cases that must have had it. */
-const HAVING = 0.25;
+export const HAVING = 0.25;
 /** Where the shares to be left out are no further apart than this, both exports are off by as much, and all their cases count. */
 export const ALIKE = 0.02;
 

@@ -114,7 +114,8 @@ describe("a table of flights, a number and a day each", () => {
     expect(line(11_082)).toContain("11,082 rows have no date in any of them and are left out.");
     expect(line(1)).toContain("1 row has no date in any of them and is left out.");
     expect(line()).not.toContain("left out");
-  });
+  // Round QY: three seconds by itself, over five with other runs beside it.
+  }, 20_000);
 
   it("whose cases have several rows each says the same of the rows without a date", async () => {
     const own: MilestonePlan = { caseColumn: "Flight", steps: ["Left", "Landed"], dayFirst: false, stepName: "Activity", timeName: "Timestamp" }, next = random(5), at = (row: number, hour: number) => new Date(Date.UTC(2024, 0, 1, hour, row)).toISOString().slice(0, 16).replace("T", " ");

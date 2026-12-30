@@ -81,7 +81,7 @@ function printReport(report: Report) {
 }
 
 /** Round LM-C65: the log's main findings as one document, to print, send or edit further. */
-export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, busy = false, filtered = false, wholeId, titleBefore = null, onShowTables, rowsOverdue, checks = null }: {
+export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, onKeepCases, busy = false, filtered = false, wholeId, titleBefore = null, onShowTables, rowsOverdue, checks = null }: {
   data: MineraExport;
   /** The process map as its view shows it. */
   layout: GraphLayout | null;
@@ -100,6 +100,8 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   stoppedFiltered?: boolean;
   /** Keep only the events of a time frame (leaves out dates far from all the others). */
   onKeepPeriod?: (from: string, to: string, mode: TimeFilterMode) => void;
+  /** Round QY: filters the log to these cases; `text` names them. */
+  onKeepCases?: (ids: string[], keep: boolean, text: string) => void;
   busy?: boolean;
   /** Opens the Tables view, where a table of one's own is made and added to the report. */
   onShowTables?: () => void;
@@ -198,6 +200,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
               <input type="checkbox" checked={viewMap} onChange={() => setViewMap(!viewMap)} /> Map as set on the Process map view</label>}
           </fieldset>
         )}
+        {held && held.ids.length > 0 && onKeepCases && <p className="filters-hint"><strong>{held.ids.length.toLocaleString("en-US")} {held.ids.length === 1 ? "case" : "cases"}</strong> of this log {held.ids.length === 1 ? "is" : "are"} unusual beside {held.against}. <button type="button" className="link-button" disabled={busy} onClick={() => onKeepCases([...held.ids], true, `cases unusual beside ${held.against}`)} title="Filter the log to these cases, on every view">Keep only {held.ids.length === 1 ? "this case" : "these cases"}</button></p>}
         {sections && !own && onShowTables && <p className="filters-hint">A table of your own, such as cases by month and region, can go into the report too: make it in <button type="button" className="link-button" onClick={onShowTables}>Tables</button> and choose “Keep it in the report” there.</p>}
         <div className="query-actions">
           <button type="button" className="btn-open" disabled={unready || Boolean(state?.busy)} onClick={() => void write("docx")} title="A Word document (.docx) with headings, tables and charts, to edit or paste from">{state?.busy === "docx" ? "Writing…" : "Download for Word"}</button>

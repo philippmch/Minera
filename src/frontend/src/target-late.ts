@@ -15,6 +15,7 @@ import type { FlatCases } from "./flat-cases";
 import { leastGap } from "./least-gap";
 import { shareOrAll, shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
+import { gapOf, whoDidLines, type HandShare } from "./who-did";
 import { bandLabel, bandWords } from "./number-bands";
 import { jumpOfSlices } from "./step-limits";
 
@@ -22,6 +23,8 @@ import { jumpOfSlices } from "./step-limits";
 const FEWEST = 5;
 /** Times, steps told at most. */
 const TIMES = 3, STEPS = 2;
+/** Round QY: people told at most. */
+const HANDS = 1;
 
 export interface LateWhy {
   names: readonly string[];
@@ -37,6 +40,8 @@ export interface LateWhy {
   met: number;
   /** Of a target by a date: typical seconds from the case's start to it, where the late cases had notably less. */
   given: { late: number; met: number } | null;
+  /** Round QY: who does steps on the way there in far more of the late cases than of those in time: "Marek does “Payout approved” in 90% of the late ones". */
+  hands: readonly HandShare[];
   /** Late cases that have not got there yet, and the step most of them wait at. */
   waiting: { cases: number; step: number; at: number } | null;
 }
@@ -46,7 +51,7 @@ function* untilTarget(table: FlatCases, { target, met }: TargetResult): Slices<F
   const { names, offsets, steps, ends, starts } = table, { span, due } = target;
   if (!span && !due?.step) return table;
   const from = span ? names.indexOf(span[0]) : -1, to = names.indexOf(span ? span[1] : due!.step!), size = table.ids.length;
-  const kept = { offsets: new Int32Array(size + 1), steps: new Int32Array(steps.length), ends: new Float64Array(steps.length), starts: starts ? new Float64Array(steps.length) : null };
+  const kept = { offsets: new Int32Array(size + 1), steps: new Int32Array(steps.length), ends: new Float64Array(steps.length), starts: starts ? new Float64Array(steps.length) : null, of: table.people && new Int32Array(steps.length) };
   let place = 0;
   yield* inChunks(size, (lower, upper) => {
     for (let index = lower; index < upper; index++) {
@@ -67,6 +72,7 @@ function* untilTarget(table: FlatCases, { target, met }: TargetResult): Slices<F
           kept.steps[place] = steps[at]; kept.ends[place] = end;
           // The time runs from the end of the first step: how long that one took is not part of it.
           if (kept.starts) kept.starts[place] = begun ? starts![at] : NaN;
+          if (kept.of) kept.of[place] = table.people!.of[at];
           place++;
           begun = true;
           done = span !== null && steps[at] === to && end === last && end >= first && kept.offsets[index] < place - 1;
@@ -75,7 +81,7 @@ function* untilTarget(table: FlatCases, { target, met }: TargetResult): Slices<F
       kept.offsets[index + 1] = place;
     }
   });
-  return { names, ids: table.ids, offsets: kept.offsets, steps: kept.steps.subarray(0, place), ends: kept.ends.subarray(0, place), starts: kept.starts && kept.starts.subarray(0, place) };
+  return { names, ids: table.ids, offsets: kept.offsets, steps: kept.steps.subarray(0, place), ends: kept.ends.subarray(0, place), starts: kept.starts && kept.starts.subarray(0, place), ...(kept.of ? { people: { ...table.people!, of: kept.of.subarray(0, place) } } : {}) };
 }
 
 /** Round LM-C74: a column that tells whether the case was late ("SLA breached", "On time") is the outcome, not what brought it about. */
@@ -196,7 +202,7 @@ export function* lateWhySlices(table: FlatCases, result: TargetResult, measure: 
   }
   if (late + waiting < FEWEST) return null;
   const step = lastStep.indexOf(Math.max(...lastStep));
-  const why = { names: table.names, often: yield* mostOftenSlices(result, table), longer: 0, times: [], steps: [], late, met: inTime, given: null, waiting: waiting ? { cases: waiting, step, at: lastStep[step] } : null };
+  const why = { names: table.names, often: yield* mostOftenSlices(result, table), longer: 0, times: [], steps: [], late, met: inTime, given: null, hands: [], waiting: waiting ? { cases: waiting, step, at: lastStep[step] } : null };
   if (late < FEWEST || inTime < FEWEST) return why;
   yield;
   const compared = yield* compareSlices(yield* untilTarget(table, result), sides, measure);
@@ -216,7 +222,22 @@ export function* lateWhySlices(table: FlatCases, result: TargetResult, measure: 
   const told: { step: number; again: boolean; late: number; met: number }[] = [];
   for (const { step: at, again, late: of, met: ofMet } of steps) if (told.length < STEPS && !told.some((other) => other.step === at || !again && !other.again && Math.abs(other.late - of) <= SAME * late && Math.abs(other.met - ofMet) <= SAME * inTime)) told.push({ step: at, again, late: of, met: ofMet });
   yield;
-  return { ...why, longer: times.length ? longer : 0, times, steps: told, given: target.due ? givenTime(table, target.due.id, sides, measure) : null };
+  return { ...why, longer: times.length ? longer : 0, times, steps: told, hands: handsLate(compared.hands, why.often, table), given: target.due ? givenTime(table, target.due.id, sides, measure) : null };
+}
+
+/** Nearly all of what somebody does is of the cases of one value; and how much more often than those theirs must be late to be told beside it. */
+const ONE_KIND = 0.9, LATER = 1.25;
+/** Without those who are only there as they do the cases late most often: the staff of the one region, each of whom has a part of its late cases. */
+function handsLate(hands: readonly HandShare[], often: LateWhy["often"], { offsets, steps, columns, people }: FlatCases): HandShare[] {
+  const column = often && !often.range ? [...columns?.values() ?? []].find(({ label, values }) => label === often.label && values.includes(often.value)) : undefined, value = column?.values.indexOf(often!.value);
+  return hands.filter((hand) => {
+    if (!hand.notable || gapOf(hand) <= 0 || !column || !people) return hand.notable;
+    if (hand.cases[0] / (hand.cases[0] + hand.cases[1]) >= LATER * often!.late / often!.of) return true;
+    const who = (people.spelled ?? people.names).indexOf(hand.who);
+    let of = 0, all = 0;
+    for (let index = 0; index + 1 < offsets.length; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === hand.step && people.of[at] === who) { all++; if (column.of[index] === value) of++; break; }
+    return of < ONE_KIND * all;
+  });
 }
 
 /** How long the late cases had from their start to their date, and the others, where the late ones had notably less. */
@@ -250,6 +271,9 @@ export function lateSentences(why: LateWhy, target: CaseTarget, duration: (secon
   }
   if (given) out.push(["They were ", { b: "given less time" }, `: typically ${duration(given.late)} from their start to the ${target.due!.label}, those in time ${duration(given.met)}.`]);
   for (const step of why.steps) out.push([{ b: shareOrAll(step.late, why.late, true) }, ` of the late ones ${step.again ? "do" : "go through"} `, { b: name(step.step) }, `${step.again ? " more than once" : ""}, ${shareOrAll(step.met, why.met)} of those in time.`]);
+  // Whose the late step is, of what they wait longest for first.
+  const goal = target.span ? names.indexOf(target.span[1]) : target.due?.step ? names.indexOf(target.due.step) : -1;
+  out.push(...whoDidLines(why.hands, [why.late, why.met], names, "those in time", shareOrAll, often ? [[often.late, often.of - often.late]] : [], [...times.map(({ to }) => to), ...goal < 0 ? [] : [goal]], "the late ones", false).slice(0, HANDS));
   if (waiting) out.push([{ b: count(waiting.cases) }, ` of the late ones ${waiting.cases === 1 ? "is" : "are"} not there yet${waiting.at ? `, ${waiting.at === waiting.cases ? "" : "most often "}waiting after ${name(waiting.step)}${waiting.at === waiting.cases ? "" : ` (${count(waiting.at)})`}` : ""}.`]);
   return out;
 }

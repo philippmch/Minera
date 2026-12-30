@@ -17502,6 +17502,46 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QY, the hundred-seventy-fifth usability round: Compare of two exports with the earlier one's open cases read on to their end, the kinds of cases that got slower there with a button to keep them, who did the late step of a target, and what was found of a newer export kept
+(big logs/speed/memory line, on QX). Frontend only.
+
+QX's first four ideas. "Compare the two" held an export of six weeks beside one of eight months only by how many cases were over within half the usual time, and said mostly that "how long cases take does not compare".
+
+| | before | now |
+|---|---|---|
+| Payouts, two exports | only "Within X days ...", durations not compared | 14.4 and 14.5 days, 142 and 3,057 cases held side by side |
+| Concrete lots | the same | 28.7 and 28.8 days |
+| Desk tickets | few cases held | 2.3 and 2.4 days, 503 and 2,894 cases |
+| Payouts to Poland, "Money sent" 9 days later since August (put in) | nothing | "Since pq_new.csv cases with country “PL” take 13.1 days longer than the others in the same log, 3.4 days longer before. They spend 8.5 days more between “Payout approved” and “Money sent”.", with "Keep the cases with country “PL”" |
+| A target missed because of one person | which cases, and where the time goes | also "Marek does “Payout approved” in 98% of the late ones, in none of those in time." |
+| Orders, 873,248 and 84,256 events | 138,204 and 6,596 cases held, after 2.3 s | 146,308 and 6,300, after 2.8 s, no page stop above 0.2 s |
+
+What changed:
+- every-beside.ts: `heldPairSlices` is what Compare holds of two logs. Where the later one goes on from the earlier (`pairBesideSlices`, in either order) each case counts in the one it began in and is read on; any other two, and one too short, as before (`exportSidesSlices`). Targets are asked of the cases as they are read on, and only of those that had the time.
+- `within`: where only a part of the later export's cases had the time all need, also how many of all had come to the end by then: "But of all that had 14.6 days 42% had come to “Money sent” by then, 51% of ...". Only where the durations are not told apart and the shares are.
+- `stillWaitingSlices`: where hardly a case is left behind at a step, one waiting up to twice the usual time still runs. Without it "9% of those that are over end with “Checked”" was told of cases held up by the very change.
+- value-by-log.ts: `pairKindsSlices` and `kindsToKeep`; Excel sheet "Kinds of cases by log" also for two logs; the buttons stand under "In short", for two logs and for every log.
+- target-late.ts, who-did.ts: `hands`, one line at most, on Timing and in the report. Staff who only do the cases of the kind that is late most often are left out. "Newer events against this log" asks the same of a missed target (`targetDeed`).
+- held-beside.ts: what was found of a newer export is kept in the browser by its name (ten logs, up to some 30,000 case ids each) and in "Save analysis" (`unusual`); forgotten with the log. The Report has "95 cases of this log are unusual beside pq_old.csv. Keep only these cases", as the notice with that button is gone after a reload.
+
+Checked: simulated processes in six kinds of exports, 30 to 60 of each, opened in both orders. Without a change no pair was told apart; 3 days more are found in 30 of 30 with 45 or 60 days in the later export, in 21 of 30 with 30 days and in nearly all of the others by the line on all that had the time; a carrier 6 days slower is named in 28 to 30 of 30, with 30 days in a third; a kind of case is named wrongly in at most 1 of 30. In Chrome on seven pairs, phone width, a reload, a saved analysis opened elsewhere, the orders, and all 18 views: no page error. The whole frontend test run passes (16,685, this round's own fourteen among them) but for one of round OR that ran out of its 5 seconds under four runs at once (3 by itself; it has 20 now); after LM-C313 landed, the 3,200 tests near either round's changes again. No C++ changed.
+
+Known: of 14 to 23 cases of a kind 5 days more are not told; durations there vary by as much. Two exports whose ids are new each time are held as in round QW.
+
+Looked at and left: targets by period. Compare by start date leaves out the last weeks where only quick cases are over, and says so.
+
+Lessons:
+- A sentence on what the others never do can be the clearest finding: "none of those in time" was held back by a guard meant for groups picked by person. A guard belongs to the group it was made for.
+- The report stands in a shadow root: a check script that reads `document.body.innerText` sees none of it.
+
+Ideas for QZ, biggest first:
+- A stronger test for kinds of cases with few cases or long tails (the line on a kind needs 15 cases and a clear gap).
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- A line on a late step to those cases: a button that keeps the late ones that person did.
+- On a phone the names of two logs break within a word in Compare's table heads ("PQ_NEW.CS V").
+- "Newer events against this log" on a big log takes 11 s with 84,256 newer events beside 873,248.
+- The rest of the list under round QW.
+
 Round QX, the hundred-seventy-fourth usability round: more than two exports held side by side by the cases that had the same chance in each, whose cases take longer since which of them, and targets held to the time each case has had
 (big logs/speed/memory line, on QW). Frontend only.
 

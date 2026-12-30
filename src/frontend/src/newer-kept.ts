@@ -28,6 +28,9 @@ export type Deed = Oddity | { kind: "again"; step: string };
 /** What whoever breaks the rule does; null where a step is left out, or either of two may be the wrong one. */
 const ruleDeed = ({ kind, a, b }: CaseRule): Deed | null => kind === "before" || kind === "people" ? { kind: "step", step: b } : kind === "once" ? { kind: "again", step: a } : null;
 
+/** Round QY: the step a target is for, by whom it is asked where it came late; null where that is the whole case. */
+const targetDeed = ({ span, due }: CaseTarget): Deed | null => { const step = span?.[1] ?? due?.step; return step ? { kind: "step", step } : null; };
+
 /** One rule or target and how the newer cases do. */
 export interface KeptNow {
   words: string; rule: boolean; /** The target is for a step to be reached, not for the end of the case. */ toStep: boolean;
@@ -101,7 +104,7 @@ export function* newerKeptSlices(newer: readonly NewerCase[], columns: readonly 
   }
   for (const [at, { target, met, took, waits }] of nowTargets.entries()) {
     const old = oldTargets[at], there = old.met.map((state, place) => state === MISSED && old.waits[place] ? NOT_THERE : state);
-    hold(targetHead(target), target, met, old.met, countTarget({ met: there }), (place) => `${words(took[place])}${target.due ? " late" : ""}${waits[place] ? " so far" : ""}`, { waits });
+    hold(targetHead(target), target, met, old.met, countTarget({ met: there }), (place) => `${words(took[place])}${target.due ? " late" : ""}${waits[place] ? " so far" : ""}`, { waits, deed: targetDeed(target) });
     yield;
   }
   const lasts = new Map(newer.map(({ steps }, index) => [own[index], steps[steps.length - 1]]));

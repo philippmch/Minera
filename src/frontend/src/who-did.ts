@@ -24,7 +24,7 @@ const MORE_ROUNDS = 1.2;
 /** The part of the widest difference another step of the same person must have to be named instead. */
 const NEARLY = 0.6;
 
-const gapOf = ({ cases, of }: Pick<HandShare, "cases" | "of">) => cases[0] / of[0] - cases[1] / of[1];
+export const gapOf = ({ cases, of }: Pick<HandShare, "cases" | "of">) => cases[0] / of[0] - cases[1] / of[1];
 
 interface Doer { cases: [number, number]; times: [number, number]; last: number; }
 /** Who does each step in the cases of side 1 and of side 2, the widest difference first; steps that one alone does are left out. */
@@ -75,21 +75,21 @@ export const handSteps = (steps: readonly number[], names: readonly string[]): s
 /**
  * "R. Quist does “Claim approved” and “Claim closed” in 45% of them, in 13% of the other cases." Those who do more of the
  * first group's: who does less of it follows. `waited`: the steps the first group waits longer for, the longest first: of all
- * a person does in these cases that one is named. `said`: the numbers of cases told already, by a column that names a team, say.
+ * a person does in these cases that one is named. `bySide` (round QY): cases may have been picked by who works on them, which the late ones of a target are not. `said`: the numbers of cases told already, by a column that names a team, say.
  */
-export function whoDidLines(hands: readonly HandShare[], cases: Pair<number>, names: readonly string[], others: string, share: (part: number, whole: number) => string, said: readonly Pair<number>[] = [], waited: readonly number[] = []): ComparisonText[][] {
+export function whoDidLines(hands: readonly HandShare[], cases: Pair<number>, names: readonly string[], others: string, share: (part: number, whole: number) => string, said: readonly Pair<number>[] = [], waited: readonly number[] = [], them = "them", bySide = true): ComparisonText[][] {
   const alike = (x: Pair<number>, y: Pair<number>) => x.every((count, side) => Math.abs(count - y[side]) <= 0.05 * Math.max(count, y[side]) + 1);
   const clearly = (item: HandShare) => gapOf(item) >= APART || item.cases[0] / item.of[0] >= TIMES_AS_OFTEN * item.cases[1] / item.of[1];
   const weight = (item: HandShare) => gapOf(item) * item.of[0];
   // What all of the one and none of the others are is what they were picked by.
   // Round LM-C158: "Amy does “Solved by first level” in 100% of those that come to it" was told of a twentieth of the cases.
   // Round LM-C168: nor whose cases are left with those of one owner left out: nobody works on cases of both sides.
-  if (hands.every(({ cases: [here, there] }) => !here || !there)) return [];
-  const more = hands.filter((own) => own.notable && !own.own && own.of[0] >= COME * cases[0] && gapOf(own) > 0 && gapOf(own) < 1 && clearly(own) && !said.some((counts) => alike(counts, own.cases))).sort((a, b) => weight(b) - weight(a));
+  if (bySide && hands.every(({ cases: [here, there] }) => !here || !there)) return [];
+  const more = hands.filter((own) => own.notable && !own.own && own.of[0] >= COME * cases[0] && gapOf(own) > 0 && (!bySide || gapOf(own) < 1) && clearly(own) && !said.some((counts) => alike(counts, own.cases))).sort((a, b) => weight(b) - weight(a));
   return [...new Set(more.map(({ who }) => who))].slice(0, TOLD).map((who) => {
     const own = more.filter((item) => item.who === who), lead = waited.flatMap((step) => own.filter((item) => item.step === step && weight(item) >= NEARLY * weight(own[0])))[0] ?? own[0];
     const same = [lead, ...own.filter((item) => item !== lead && alike(lead.cases, item.cases))], items = same.slice(0, same.length > STEPS_NAMED + 1 ? 1 : STEPS_NAMED);
     const [first] = items, all = first.of.every((count, side) => count >= NEARLY_ALL * cases[side]), steps = items.map(({ step }) => `“${names[step]}”`);
-    return [{ b: first.who }, ` does ${items.length < 2 && same.length > 1 ? `${steps[0]} and ${same.length - 1} other steps` : steps.join(", ").replace(/, (“[^“]*”)$/, " and $1")} in `, { b: share(first.cases[0], first.of[0]) }, ` of ${all ? "them" : `those that come to ${same.length > 1 ? "that" : "it"}`}, in ${share(first.cases[1], first.of[1])} of ${others}.`];
+    return [{ b: first.who }, ` does ${items.length < 2 && same.length > 1 ? `${steps[0]} and ${same.length - 1} other steps` : steps.join(", ").replace(/, (“[^“]*”)$/, " and $1")} in `, { b: share(first.cases[0], first.of[0]) }, ` of ${all ? them : `those that come to ${same.length > 1 ? "that" : "it"}`}, in ${share(first.cases[1], first.of[1])} of ${others}.`];
   });
 }

@@ -44,6 +44,7 @@ import { middleOf } from "./timing-overview";
 import { whoDidLines, whoDidSlices, type HandShare } from "./who-did";
 import { ascending, inOrder, orderOf } from "./sorted";
 import { namedWithUnit, unitOf } from "./unit-words";
+import { valueByLogSentence, valueByLogTable, type KindsByLog } from "./value-by-log";
 
 /** Which group a case belongs to: 1 the first, 2 the second, 0 neither. */
 export type CaseSides = Uint8Array;
@@ -151,6 +152,10 @@ export interface Comparison {
   slow?: SlowBeside;
   /** Round QE: of a value of single steps (a machine, a person): what it takes at its own steps beside the same ones with others (own-steps.ts). */
   ownSteps?: OwnSteps;
+  /** Round QY: of two exports: how many of all their cases were over within the time the later one's had, where few of those had the time all need. */
+  within?: WithinTime;
+  /** Round QY: of two logs: the kinds of cases that take longer or shorter than the others in one of them only (value-by-log.ts). */
+  byLog?: KindsByLog;
   /** Round QD: the durations are only apart as cases of more steps are likelier to come to what the first group is told by (as-many-steps.ts); "partly": among cases of as many they still are, but no more than chance would have them. */
   asManySteps?: "wholly" | "partly";
   /** Round QW: how many cases each group has, where only those of them that had the same chance are held side by side (exports-beside.ts). */
@@ -820,6 +825,11 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   // Round QE: a machine after which everything waits twice as long, though its cases take hardly longer, as they come to others as well.
   const own = compared.ownSteps && ownStepsSentence(compared.ownSteps, group[0].words, group[1].words === THE_OTHERS ? null : group[1].words, compared.started, names, duration);
   if (own) out.push(own);
+  if (compared.within && !open && !compared.durationsApart && !compared.meansApart) {
+    const { seconds, over, of, step } = compared.within;
+    if (Math.min(...of) >= FEWEST && sharesApart(over[0], of[0], over[1], of[1], errorsAmong(QUESTIONS))) out.push([`But of all that had ${duration(seconds)} `, { b: share(over[0], of[0]) }, ` ${step === null ? "were over" : `had come to “${names[step]}”`} by then, ${share(over[1], of[1])} of ${others}.`]);
+  }
+  if (compared.byLog) { const { found, logs, follow } = compared.byLog; out.push(...found.map((one) => valueByLogSentence(one, logs, follow, names, duration, Math.min(a.mean, b.mean)))); }
   // Round LM-C237: who goes back to a phase had more to be done over.
   for (const { name, cases, again } of phases.filter(({ notableAgain }) => notableAgain).sort((x, y) => Math.abs(y.again[0] / y.cases[0] - y.again[1] / y.cases[1]) - Math.abs(x.again[0] / x.cases[0] - x.again[1] / x.cases[1])).slice(0, 1))
     out.push([{ b: share(again[0], cases[0]) }, " of them come back to the phase ", { b: `“${name}”` }, `, ${share(again[1], cases[1])} of ${others}.`]);
@@ -1048,6 +1058,7 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
     ...(compared.ownSteps ? [ownStepsTable([{ of: [group[0].short], found: compared.ownSteps }], ["Cases"], names, unit)] : []),
     ...(compared.numbers?.length ? [{ name: "Numbers", columns: [{ header: "Number" }, { header: "Compared" }, ...[one, two].flatMap((name) => [{ header: `Cases with one, ${name}`, kind: "count" as const }, { header: `Typical, ${name}` }]), { header: "Beyond chance" }],
       rows: compared.numbers.map(({ name, per, mean, cases, figures, notable }) => [numberInSheet({ name, per }), mean ? "average" : "median", ...cases.flatMap((own, side) => [own, Number(figures[side].toPrecision(6))]), notable ? "yes" : "no"]) }] : []),
+    ...(compared.byLog ? [valueByLogTable(compared.byLog.found, compared.byLog.logs, unit)] : []),
     ...(compared.kinds.length ? [{ name: "Kinds of cases", columns: [{ header: "Column" }, { header: "Value" }, { header: `Cases, ${one}`, kind: "count" as const }, { header: `Cases, ${two}`, kind: "count" as const }, { header: `Share, ${one}`, kind: "percent" as const }, { header: `Share, ${two}`, kind: "percent" as const }, { header: "Beyond chance" }],
       rows: compared.kinds.map(({ label, value, cases, of, notable }) => [label, value, cases[0], cases[1], cases[0] / of[0], cases[1] / of[1], notable ? "yes" : "no"]) }] : []),
     ...(compared.hands.length ? [{ name: "Who does the steps", columns: [{ header: "Step" }, { header: "Who" }, ...[one, two].flatMap((name) => [{ header: `Cases with the step, ${name}`, kind: "count" as const }, { header: `Done by them, ${name}`, kind: "count" as const }, { header: `Share, ${name}`, kind: "percent" as const }]), { header: "Beyond chance" }],

@@ -124,9 +124,9 @@ function* whoDid({ names, offsets, steps, people }: Pick<FlatCases, "names" | "o
 }
 
 /** Behind what they share: "Country “PL”" ": 65% of these, 14% of the other newer cases"; or behind who did it. `step`: what that is; `beside`: whom they are held against. */
-export const shareRest = ({ share, otherwise, by }: NewerShare, step?: string, beside = "the other newer cases"): string => {
+export const shareRest = ({ share, otherwise, by }: NewerShare, step?: string, beside = "the other newer cases", these = "these"): string => {
   const own = shareText(share, 1), others = `${otherwise > 0 ? shareText(otherwise, 1) : "none"} of ${beside}`;
-  return by ? ` did ${own} of these, and ${step ? `“${step}”` : "that step"} in ${others}` : `: ${own} of these, ${others}`;
+  return by ? ` did ${own} of ${these}, and ${step ? `“${step}”` : "that step"} in ${others}` : `: ${own} of ${these}, ${others}`;
 };
 
 /** Round QV: behind that: "It was so before: 66% and 10% in old.csv." */

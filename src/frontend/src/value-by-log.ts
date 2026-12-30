@@ -24,6 +24,9 @@ export interface ValueByLog {
   /** At what they spend more or less than the others there. */ reasons: readonly { from: number | null; to: number; gap: number }[];
 }
 
+/** Round QY: what was found of two logs, `logs` their names in the order of the figures; `follow`: the second is the later one. */
+export interface KindsByLog { found: readonly ValueByLog[]; logs: readonly string[]; follow: boolean; }
+
 /** Cases with the value, and without it, on either side at least; values of a column at most. */
 const FEWEST = 15, MOST_VALUES = 60;
 /** Told at most. */
@@ -93,6 +96,20 @@ export function valueByLogSentence({ column, value, at, gap: [there, otherwise],
   const words = (gap: number, than: string) => Math.abs(gap) < WIDE / 2 * mean ? `about as long as${than}` : `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "less"} than${than}`;
   const [now, before] = [words(there, " the others"), words(otherwise, "").replace(/ (?:as|than)$/, "")];
   return [{ b: `${follow ? "Since" : "In"} ${logs[at]}` }, ` cases with ${column} `, { b: `“${value}”` }, ` take `, { b: now }, ` in the same log, ${before} ${follow ? "before" : "in the other logs"}.`, ...texts(reasonsText(reasons, steps, duration))];
+}
+
+/** Round QY: a kind of cases told of, as the open log has them: which those are, to look at them by themselves. */
+export interface KindToKeep { words: string; ids: () => string[]; }
+/** Those of `found` that the log named `open` has where they take longer or shorter; none where that is an earlier log than the one it is so since. */
+export function kindsToKeep({ found, logs, follow }: KindsByLog, open: string | undefined, table: Pick<FlatCases, "ids" | "columns">): KindToKeep[] {
+  const own = open === undefined ? -1 : logs.indexOf(open);
+  return own < 0 ? [] : found.flatMap(({ column, value, at }) => {
+    if (follow ? own < at : own !== at) return [];
+    const those = [...table.columns?.values() ?? []].find(({ label, values }) => label === column && values.includes(value));
+    if (!those) return [];
+    const number = those.values.indexOf(value);
+    return [{ words: `cases with ${column} “${value}”`, ids: () => table.ids.filter((_, index) => those.of[index] === number) }];
+  });
 }
 
 export const VALUES_BY_LOG = "Kinds of cases by log";

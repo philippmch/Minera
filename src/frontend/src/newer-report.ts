@@ -29,10 +29,10 @@ export const plainText = (said: Said): string => said.map((run) => typeof run ==
 export const partsOf = (own: string) => ({ odd: `What ${own} never does`, kept: `The rules and targets of ${own}`, longer: `What takes longer than in ${own}`, slow: "Whole cases", times: "From step to step" });
 
 /** What many of the cases a line speaks of have in common, and whether they had before, behind that line. */
-export function sharedSaid(share: NewerShare | null | undefined, own: string, step?: string, beside?: string): Said {
+export function sharedSaid(share: NewerShare | null | undefined, own: string, step?: string, beside?: string, these?: string): Said {
   if (!share) return [];
   const before = beforeWords(share, own);
-  return [" ", bold(start(share.words)), `${shareRest(share, step, beside)}.${before && ` ${before}.`}`];
+  return [" ", bold(start(share.words)), `${shareRest(share, step, beside, these)}.${before && ` ${before}.`}`];
 }
 
 export const oddHead = ({ odd, cases, known }: NewerFound, own: string): Said => [
@@ -53,7 +53,9 @@ export function keptSaid({ words, rule, toStep, waiting, now, before, missing, d
     : now.missed ? [...now.met ? [bold(now.missed), ` of the ${number(told)} cases`] : one ? ["the one case"] : ["all ", bold(told), " cases"], ` ${now.met || !one ? which : which.replace("that are", "that is")} ${rule ? one ? "breaks it" : "break it" : one ? "was late" : "were late"} (${shareText(now.missed, told)}${beside ? `, ${beside}` : ""})${waiting ? ", and " : "."}`]
       : [`${told === 1 ? `the one case ${which.replace("that are", "that is")} ${rule ? "keeps it" : "was in time"}` : `all ${number(told)} cases ${which} ${rule ? "keep it" : "were in time"}`}${before.missed > 0 ? ` (${beside} ${rule ? "broke it" : "were late"})` : ""}${waiting ? ", but " : "."}`];
   const still: Said = waiting ? [bold(waiting), ` ${told > 0 && now.missed ? "more " : waiting === 1 ? "case " : "cases "}${waiting === 1 ? "is" : "are"} not there yet and over the time.`] : [];
-  return [`${words}: `, ...kept, ...still, ...sharedSaid(share, own, deed?.step, rule ? "those that keep it" : "those in time")];
+  return [`${words}: `, ...kept, ...still, ...sharedSaid(share, own, deed?.step, rule ? "those that keep it" : "those in time",
+    // Round QY: whoever is not there yet has not had it done by anybody.
+    share?.by && waiting ? "those that got there late" : undefined)];
 }
 
 export function slowHead(found: NewerSlow, own: string, words: NewerAll["words"]): Said {

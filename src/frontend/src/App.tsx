@@ -186,7 +186,7 @@ import { CELL, pickCell, type PickedCell } from "./compared-cell";
 import { keepEarlierLog, otherLogs, wholeFlatCases } from "./flat-cases";
 import { exportsBeside, exportsTogether, fileBefore, keptExports, laterExport } from "./exports-together";
 import { holdNewer } from "./components/NewerEvents";
-import { heldBeside } from "./held-beside";
+import { forgetHeld, heldBeside, setHeld } from "./held-beside";
 import { analysisBlob, analysisFileName, analysisLog, readAnalysisFile, type Analysis } from "./analysis-file";
 import { keepReportWords, reportWords } from "./report-words";
 import { keepWorkCalendar, setWorkingHours, shownCalendar, showWorkCalendar, workingHours } from "./working-hours";
@@ -1322,6 +1322,7 @@ export default function App() {
     if (analysis.workingHours) setWorkingHours(analysis.workingHours);
     if (analysis.calendar) keepWorkCalendar(analysis.calendar);
     if (analysis.report) keepReportWords(exportBaseName(analysis.dataset, false), analysis.report);
+    if (analysis.unusual) setHeld(analysis.dataset, analysis.unusual);
     // Round LM-C76: the next export of the process is offered this one's setup, on this computer too.
     if (analysis.columns) keepLogSetup({log: analysis.dataset, columns: analysis.columns, steps: [], chosen: analysis.chosen, filters: analysis.filters, compare: analysis.compare});
     restoreLastLog({...record, compare: analysis.compare});
@@ -1334,7 +1335,7 @@ export default function App() {
     try {
       downloadBlob(await analysisBlob({
         file: source.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: source.openOptions,
-        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), tables: ownTablesOf(dataset), phases: phasesOf(dataset), systems: systemMarksOf(dataset), ends: endMarksOf(dataset), workingHours: workingHours(), calendar: shownCalendar(), compare: compareChoice().by === CELL ? null : compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept), ...keptZones(source.kept),
+        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), rules: caseRulesOf(dataset), tables: ownTablesOf(dataset), phases: phasesOf(dataset), systems: systemMarksOf(dataset), ends: endMarksOf(dataset), workingHours: workingHours(), calendar: shownCalendar(), compare: compareChoice().by === CELL ? null : compareChoice(), report: reportWords(base), unusual: heldBeside(dataset, source.totalCases ?? data.trace_count), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept), ...keptTable(source.kept), ...keptZones(source.kept),
         ...setupColumns(dataset),
       }), analysisFileName(base));
     } catch (cause) {
@@ -1344,7 +1345,7 @@ export default function App() {
     }
   };
   const forgetReopenable = () => {
-    if (reopenable) forgetLogSetup(shownLogName(reopenable.file.name));
+    if (reopenable) { forgetLogSetup(shownLogName(reopenable.file.name)); forgetHeld(reopenable.file.name); }
     setReopenable(null);
     if (lastLogStore.current) void forgetLastLog(lastLogStore.current);
   };
@@ -1355,7 +1356,7 @@ export default function App() {
   };
   const forgetEarlier = (id: string) => {
     const forgotten = earlierLogs.find((log) => log.id === id);
-    if (forgotten) forgetLogSetup(shownLogName(forgotten.name));
+    if (forgotten) { forgetLogSetup(shownLogName(forgotten.name)); forgetHeld(forgotten.name); }
     setEarlierLogs((logs) => logs.filter((log) => log.id !== id));
     if (lastLogStore.current) void forgetEarlierLog(lastLogStore.current, id);
   };
@@ -2935,7 +2936,7 @@ export default function App() {
           {/* Round LM-C65: the map as the Process map view draws it now. */}
           <ReportView key={cacheGeneration.current} data={data} rowsOverdue={rowsLeftOut.overdue} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
             viewNote={reportMapNote(mapPaths, mapActivities, data.activities)} fonts={fontsReady} filters={filterWords} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
-            logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} onShowTables={() => selectView("tables")} checks={reportChecks} />
+            logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} onKeepCases={source ? filterCases : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} onShowTables={() => selectView("tables")} checks={reportChecks} />
         </main>
       )}
       {shownTab === "rules" && !crowded && (
