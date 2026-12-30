@@ -115,7 +115,7 @@ export function OrganizationalWorkspace({data, available, mining}: {data: Minera
       <div className="panel-head"><h2>Organizational analysis workbench</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div>
       <p>Discover roles, profile resources, inspect group diagnostics and analyze an attribute network. Each analysis keeps its completed native result and submitted settings independently.</p>
       <p>{currentSource ? `Source ${currentSource.source_id} · ${currentSource.case_count} cases · ${currentSource.event_count} events` : mining ? "The log is being mined. Organizational analysis resumes when the new source is ready." : available ? "Resolve the current cached log before running analysis." : "Start the native backend and mine a log to use organizational analysis."}</p>
-      <button className="btn-ghost" disabled={!available || mining || resolving} onClick={() => void resolveSource()}>Reload source</button>
+      <button className="btn-ghost" disabled={!available || mining || resolving} onClick={() => void resolveSource()}>Read the log again</button>
       {resolving && <p role="status">Resolving organizational source…</p>}
       {sourceError && <p className="error-banner" role="alert">{sourceError}</p>}
     </section>
@@ -139,8 +139,8 @@ export function OrganizationalWorkspace({data, available, mining}: {data: Minera
 function OrganizationalField({control, value, onChange}: {control: OrganizationalControl; value: string; onChange: (value: string) => void}) {
   return <label className="filters-field"><span>{control.label}</span>
     {control.kind === "enum" || control.kind === "boolean" ? <select value={value} onChange={event => onChange(event.target.value)}>
-      <option value="">Native default</option>{(control.kind === "boolean" ? ["true", "false"] : control.choices ?? []).map(option => <option key={option} value={option}>{control.kind === "boolean" ? option === "true" ? "On" : "Off" : option}</option>)}
-    </select> : control.kind === "json" ? <textarea rows={5} value={value} placeholder={'Native group attribute, or {"Team": ["resource"]}'} onChange={event => onChange(event.target.value)} /> : <input value={value} placeholder="Native default" onChange={event => onChange(event.target.value)} />}
+      <option value="">Default</option>{(control.kind === "boolean" ? ["true", "false"] : control.choices ?? []).map(option => <option key={option} value={option}>{control.kind === "boolean" ? option === "true" ? "On" : "Off" : option}</option>)}
+    </select> : control.kind === "json" ? <textarea rows={5} value={value} placeholder={'Native group attribute, or {"Team": ["resource"]}'} onChange={event => onChange(event.target.value)} /> : <input value={value} placeholder="Default" onChange={event => onChange(event.target.value)} />}
   </label>;
 }
 /** What to do about a refusal that names a server parameter. */
@@ -155,8 +155,8 @@ export function organizationalErrorText(message: string): string {
   return message;
 }
 function FamilyGuide({family, form}: {family: OrganizationalFamily; form: OrganizationalWorkbenchForm}) {
-  if (family === "roles") return <p>LOG and PANDAS use the native selected attributes and merge roles when similarity is strictly greater than the threshold. Resource counts describe native role membership; merged counts can differ from event frequency. Blank settings use native defaults.</p>;
-  if (family === "network") return <p>Choose the attributes that identify source nodes, target nodes, relations and edge labels. Performance contains every returned link duration in seconds; an empty list is retained. Weekly business-hour slots use seconds from the start of the week, for example 28800:43200,46800:61200. Blank settings use native defaults.</p>;
+  if (family === "roles") return <p>LOG and PANDAS use the native selected attributes and merge roles when similarity is strictly greater than the threshold. Resource counts describe native role membership; merged counts can differ from event frequency. Blank settings use the defaults.</p>;
+  if (family === "network") return <p>Choose the attributes that identify source nodes, target nodes, relations and edge labels. Performance contains every returned link duration in seconds; an empty list is retained. Weekly business-hour slots use seconds from the start of the week, for example 28800:43200,46800:61200. Blank settings use the defaults.</p>;
   if (family === "diagnostics") return <p>Use a group attribute, or enter exact resource membership as a JSON object. Groups may overlap. Blank JSON uses the native group-attribute mode; an explicit empty object or empty member array is submitted as entered. Focus, stake, coverage and member contributions remain separate native maps.</p>;
   const metric = form.fields.resource_profiles_metric || "distinct_activities";
   const guidance: Record<string, string> = {

@@ -43,7 +43,7 @@ describe("original discovery public family", () => {
   expect(path).toBe("/api/discovery-workbench"); expect(body.get("operation")).toBe(operation); expect(body.get("source_format")).toBe("raw_log"); expect(body.get("source_shape")).toBe("original"); expect(body.get("source_file")).toBeInstanceOf(File);
   for (const hidden of ["source_id", "rng_json", "parameters_json", "construction_copies_json"]) expect(body.has(hidden)).toBe(false);
  });
- it("keeps exact option presence, native defaults, empty selectors and full numeric tokens", () => {
+ it("keeps exact option presence, the defaults, empty selectors and full numeric tokens", () => {
   const form = defaultOriginalDiscoveryForm("mine_genetic"); form.options.supplied = false; expect(originalDiscoveryControls(form).some(item => item.name === "options_json")).toBe(false);
   let raw = '{"seed":18446744073709551615,"mutation_rate":-0.0}'; raw = originalDiscoveryEditMember(raw, "case_id_key", ["case_id_key"], '" "'); expect(raw).toContain("18446744073709551615"); expect(raw).toContain('"mutation_rate":-0.0'); expect(raw).toContain('"case_id_key":" "'); raw = originalDiscoveryEditMember(raw, "seed", ["seed"]); expect(raw).not.toContain("seed"); expect(() => originalDiscoveryEditMember("{}", "source_id", [])).toThrow(/member/);
   const ilp = options("ILPMinerOptions"); ilp.artificial_start_activity = ""; ilp.artificial_end_activity = ""; ilp.causal_relation = [["A", "B"], ["A", "B"], [{native_bytes: "hex-v1", data: "ff00"}, " "]]; expect(isOriginalDiscoveryOptions(ilp, "ILPMinerOptions")).toBe(true);

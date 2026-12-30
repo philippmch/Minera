@@ -52,7 +52,7 @@ describe("single-run native Monte Carlo workspace",()=>{
   const raw=normal.replace('"start":1000000','"start":1000000.000000001');
   const value=parse(raw),tables=simulationTables(value);expect(await ocelPreparedCsv(tables.places_intervals).text()).toContain("1000000.000000001");expect(nativeJson(value)).toContain("1000000.000000001");
  });
- it("serializes every existing typed override and preserves its native defaults",()=>{
+ it("serializes every existing typed override and preserves its the defaults",()=>{
   const inputs=defaultSimulationInputs();Object.assign(inputs.options,{process_tree_variant:"transition_bordered",start:-2,force_distribution:"uniform",token_replay_variant:"backwards",diagnostic_interval:17,small_scale_factor:8,max_thread_execution_time:3,enable_diagnostics:false,default_resources_per_place:0});
   inputs.initial="1,0";inputs.final="0,1";inputs.weights="-1,-2";inputs.resources='{"0":0,"1":8}';inputs.durations='[{"distribution":"uniform","value_seconds":2,"secondary_seconds":3},{"distribution":"gamma","value_seconds":2,"secondary_seconds":-1,"tertiary_seconds":4}]';inputs.stochasticMap="[]";
   const q=new URLSearchParams(monteCarloQuery(simulationOptions(inputs)));expect(q.get("monte_carlo_transition_weights")).toBe("-1,-2");expect(q.get("monte_carlo_transition_durations")).toBe("uniform:2;3,gamma:2;-1;4");expect(q.get("monte_carlo_resources_per_place")).toBe("0=0,1=8");expect(q.get("monte_carlo_provided_stochastic_map")).toBe("empty");expect(q.get("monte_carlo_enable_diagnostics")).toBe("false");expect(q.get("process_tree_variant")).toBe("transition_bordered");

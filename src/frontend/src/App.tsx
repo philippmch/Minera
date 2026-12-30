@@ -3059,8 +3059,8 @@ export default function App() {
           <DfgVariants data={data} />
           <CorrelationMining data={data} />
           <EventuallyFollows data={data} />
-          <Advanced className="dfg-discovery-section" title="Configure DFG discovery" hint="Statistical and causal DFG variants on the current source"><DfgDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/></Advanced>
-          <Advanced className="dfg-dataframe-section" title="Dataframe DFG" hint="Table-backed graph, partial order and concurrency views with every option"><DfgDataframe key={cacheGeneration.current} available={sourceAvailable} mining={mining} /></Advanced>
+          <Advanced className="dfg-discovery-section" title="Count the map another way" hint="How often, how long and how surely one step follows another, with your own settings"><DfgDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/></Advanced>
+          <Advanced className="dfg-dataframe-section" title="The map as a table" hint="Which steps follow each other, come in no order or overlap, with all settings"><DfgDataframe key={cacheGeneration.current} available={sourceAvailable} mining={mining} /></Advanced>
         </main>
       )}
     </LogShownContext.Provider>,

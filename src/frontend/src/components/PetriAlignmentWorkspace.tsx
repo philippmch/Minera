@@ -54,11 +54,11 @@ export function PetriAlignmentWorkspace({file, source = null}: {file: File | nul
   const control = ([key, label, kind]: typeof PETRI_ALIGNMENT_CONTROLS[number]) => <label className="filters-field" key={key}>
     <span>{label}</span>
     {kind === "boolean" ? <select value={form.alignmentFields[key] ?? ""} onChange={event => setAlignment(key, event.target.value)}>
-      <option value="">Native default</option><option value="true">On</option><option value="false">Off</option>
+      <option value="">Default</option><option value="true">On</option><option value="false">Off</option>
     </select> : kind === "profile" ? <select value={form.alignmentFields[key] ?? ""} onChange={event => setAlignment(key, event.target.value)}>
-      <option value="">Native default</option><option value="legacy">Legacy</option><option value="standard">Standard</option>
-    </select> : kind === "map" || kind === "array" ? <textarea rows={3} value={form.alignmentFields[key] ?? ""} placeholder={kind === "map" ? "Native default, or {}" : "Native default, or []"} onChange={event => setAlignment(key, event.target.value)} />
-      : <input value={form.alignmentFields[key] ?? ""} placeholder="Native default" onChange={event => setAlignment(key, event.target.value)} />}
+      <option value="">Default</option><option value="legacy">Legacy</option><option value="standard">Standard</option>
+    </select> : kind === "map" || kind === "array" ? <textarea rows={3} value={form.alignmentFields[key] ?? ""} placeholder={kind === "map" ? "Default, or {}" : "Default, or []"} onChange={event => setAlignment(key, event.target.value)} />
+      : <input value={form.alignmentFields[key] ?? ""} placeholder="Default" onChange={event => setAlignment(key, event.target.value)} />}
   </label>;
   return <>
     <section className="panel" aria-label="Independent Petri alignment">
@@ -85,18 +85,18 @@ export function PetriAlignmentWorkspace({file, source = null}: {file: File | nul
           </label>)}
           {isXes ? <>
             <label className="filters-field"><span>XES importer</span><select value={form.importFields.xes_variant ?? ""} onChange={event => setImport("xes_variant", event.target.value)}>
-              <option value="">Native default</option>{PETRI_ALIGNMENT_XES_VARIANTS.map(value => <option key={value} value={value}>{value}</option>)}
+              <option value="">Default</option>{PETRI_ALIGNMENT_XES_VARIANTS.map(value => <option key={value} value={value}>{value}</option>)}
             </select></label>
             {TOKEN_REPLAY_XES_BOOLEAN_CONTROLS.map(([key, label]) => <label className="filters-field" key={key}><span>{label}</span><select value={form.importFields[key] ?? ""} onChange={event => setImport(key, event.target.value)}>
-              <option value="">Native default</option><option value="true">On</option><option value="false">Off</option>
+              <option value="">Default</option><option value="true">On</option><option value="false">Off</option>
             </select></label>)}
           </> : <label className="filters-field"><span>CSV delimiter</span><select value={form.importFields.delimiter ?? ""} onChange={event => setImport("delimiter", event.target.value)}>
-            <option value="">Native default (tab for TSV)</option><option value=",">Comma</option><option value=";">Semicolon</option><option value={"\t"}>Tab</option><option value="|">Pipe</option>
+            <option value="">Default (tab for TSV)</option><option value=",">Comma</option><option value=";">Semicolon</option><option value={"\t"}>Tab</option><option value="|">Pipe</option>
           </select></label>}
         </div></details>}
         <div className="query-options">{activeControls.filter(([,, kind]) => !["map", "array", "marking"].includes(kind)).map(control)}</div>
         <details><summary>Alignment cost maps and marking overrides</summary><div className="query-options">{activeControls.filter(([,, kind]) => ["map", "array", "marking"].includes(kind)).map(control)}</div></details>
-        <p>Flat inputs retain original row order and columns; the case attribute can regroup events. Grouped logs retain trace boundaries. Blank settings use native defaults. Explicit empty cost objects and arrays are submitted as entered. Marking positions follow the PNML place order shown in the result.</p>
+        <p>Flat inputs retain original row order and columns; the case attribute can regroup events. Grouped logs retain trace boundaries. Blank settings use the defaults. Explicit empty cost objects and arrays are submitted as entered. Marking positions follow the PNML place order shown in the result.</p>
         {form.variant.startsWith("generator_") && <p>Generator search returns the optimal alternatives permitted by the chosen limit. Every returned alternative remains available in the complete tables and downloads.</p>}
         </details>
         <button className="btn-open" disabled={!log || !model} onClick={() => void execute()}>Run independent Petri alignment</button>

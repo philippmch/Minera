@@ -54,11 +54,11 @@ export function SimulationWorkspace({ models, live, dataset, onOpenLog, onOpenUn
     <div className="panel-head"><h2>Monte Carlo Petri-net simulation</h2><span className="panel-meta">One run · complete diagnostics and generated log</span><span className="panel-meta">{shownLogName(dataset)}</span></div>
     <p>Simulate the active workflow, then inspect visible case durations, scheduler times, resource intervals and every generated event. XES and diagnostics come from the same native run.</p>
     {!live && <p>Open a CSV or XES source to run a simulation.</p>}
-    <button className="btn-ghost" disabled={!live || pending} onClick={() => void refresh()}>Reload source</button>
-    {schema && <p>Source {schema.source_id} · {schema.case_count} cases · {schema.event_count} events</p>}
+    <button className="btn-ghost" disabled={!live || pending} onClick={() => void refresh()}>Read the log again</button>
+    {schema && <p>{schema.case_count?.toLocaleString("en-US") ?? "–"} cases, {schema.event_count?.toLocaleString("en-US") ?? "–"} events</p>}
     <fieldset disabled={disabled}><div className="align-settings-grid">
       <label>Simulation workflow model<select value={miner} onChange={event => { setMiner(event.target.value); option("process_tree_variant", undefined); }}>{models.map(model => <option key={model}>{model}</option>)}</select></label>
-      {miner === "inductive" && <label>Simulation process-tree conversion<select value={inputs.options.process_tree_variant ?? "native"} onChange={event => option("process_tree_variant", event.target.value === "native" ? undefined : event.target.value as MonteCarloOptions["process_tree_variant"])}><option value="native">Native default</option><option value="standard">Standard</option><option value="transition_bordered">Transition bordered</option></select></label>}
+      {miner === "inductive" && <label>Simulation process-tree conversion<select value={inputs.options.process_tree_variant ?? "native"} onChange={event => option("process_tree_variant", event.target.value === "native" ? undefined : event.target.value as MonteCarloOptions["process_tree_variant"])}><option value="native">Default</option><option value="standard">Standard</option><option value="transition_bordered">Transition bordered</option></select></label>}
       {([['simulations','Simulated cases',1],['max_steps','Maximum firings per case',0],['seed','Simulation seed',0],['case_arrival_seconds','Case arrival interval (s)',0],['start','First arrival epoch (s)',undefined],['default_duration_seconds','Fallback duration (s)',0],['default_resources_per_place','Default resources per place',0]] as const).map(([key,label,min]) => <label key={key}>{label}<input type="number" min={min} step="any" value={inputs.options[key] ?? ""} onChange={event => number(key,event.target.value)} /></label>)}
       <label>Simulation activity field<input value={inputs.options.activity_key ?? ""} placeholder="concept:name" onChange={event => option("activity_key", event.target.value || undefined)} /></label>
       <label>Simulation timestamp field<input value={inputs.options.timestamp_key ?? ""} placeholder="time:timestamp" onChange={event => option("timestamp_key", event.target.value || undefined)} /></label>
@@ -80,7 +80,7 @@ export function SimulationWorkspace({ models, live, dataset, onOpenLog, onOpenUn
     <details><summary>Native compatibility settings</summary><p>The current virtual scheduler records and validates these settings; they do not alter its timing or enforce a wall-clock deadline.</p><div className="align-settings-grid">
       {([['diagnostic_interval','Simulation diagnostic interval'],['small_scale_factor','Simulation scale factor'],['max_thread_execution_time','Simulation execution setting (s)']] as const).map(([key,label]) => <label key={key}>{label}<input type="number" min={0} step="any" value={inputs.options[key] ?? ""} onChange={event => number(key,event.target.value)} /></label>)}
     </div></details>
-    <button className="btn-open" onClick={() => void start()}>Run native simulation</button></fieldset>
+    <button className="btn-open" onClick={() => void start()}>Run the simulation</button></fieldset>
     {pending && <p role="status">Simulating… <button className="btn-ghost" onClick={() => { request.current?.abort(); request.current = null; setPending(false); }}>Cancel simulation request</button></p>}
     {error && <div className="error-banner" role="alert">{error}</div>}
     {run && <SimulationInspection key={resultSequence.current} run={run} onOpenLog={onOpenLog} onOpenUnderlying={onOpenUnderlying} />}

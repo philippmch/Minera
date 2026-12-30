@@ -32,7 +32,7 @@ describe("log preparation workflows",()=>{
     expect(isPreparationRun(envelope(fixed,[{...output(),xes_error:"refused"}]))).toBe(false);
     expect(()=>preparedXes(refused)).toThrow(/XES export is unavailable: XES cannot represent/);
   });
-  it("serializes all six case utilities with exact activity lists and native defaults",()=>{
+  it("serializes all six case utilities with exact activity lists and the defaults",()=>{
     expect(UTILITY_METHODS).toHaveLength(6);
     const forms=[DEFAULT_UTILITY,{...DEFAULT_UTILITY,variant:"fixed_prefixes" as const,length:"0"},{...DEFAULT_UTILITY,variant:"all_prefixes" as const},{...DEFAULT_UTILITY,variant:"until_activity" as const,activity:" A,α "},{...DEFAULT_UTILITY,variant:"to_activities" as const,activities:'["A,α","B 東京"]'},{...DEFAULT_UTILITY,variant:"feature_selection" as const,minimum:"0",mandatory:{mode:"list" as const,text:'["native_id","A,α"]'}}];
     for(const form of forms)expect(utilityOptions(form).variant).toBe(form.variant);

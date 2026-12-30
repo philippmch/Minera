@@ -20,7 +20,7 @@ export const MINING_SOURCE_SELECTORS = [["case_id_key", "Case identifier", "case
 export type MiningInputFormat = typeof MINING_INPUT_FORMATS[number];
 export type MiningInputShape = typeof MINING_INPUT_SHAPES[number];
 export type MiningSourceSelector = typeof MINING_SOURCE_SELECTORS[number][0];
-/** Upload candidates retain omitted native defaults; they are not canonical response tables. */
+/** Upload candidates retain omitted defaults; they are not canonical response tables. */
 export interface MiningInputCell {first_class_role?: unknown; null?: unknown; kind?: unknown; value?: unknown; typed_value?: unknown;}
 export interface MiningInputTable {columns: string[]; rows: (MiningInputCell | null)[][]; dtypes?: string[]; index?: unknown; categorical_dtypes?: unknown[]; attributes?: MiningInputCell[]; metadata?: Record<string, unknown>;}
 export interface MiningInputOptions {miningInputFormat?: MiningInputFormat; miningInputShape?: MiningInputShape; miningSelectors?: Partial<Record<MiningSourceSelector, string>>; miningImportFields?: Record<string, string>; miningRequestId?: string;}

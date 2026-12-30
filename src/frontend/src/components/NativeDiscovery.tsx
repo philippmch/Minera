@@ -26,7 +26,7 @@ export function NativeDiscovery({family,data,available,mining,onUseModel}:{famil
   const matrix=model?.result.family==="GENETIC"?model.result.matrix:null;
   const i=(key:keyof typeof ilp,value:string)=>setIlp(form=>({...form,[key]:value}));const g=(key:keyof typeof genetic,value:string)=>setGenetic(form=>({...form,[key]:value}));
   const settings=<>
-      <div className="query-setup"><button className="btn-ghost" disabled={!available||mining||pending} onClick={()=>void refresh()}>Reload source</button>{schema&&<p>Source: {schema.case_count} cases · {schema.event_count} events</p>}</div>
+      <div className="query-setup"><button className="btn-ghost" disabled={!available||mining||pending} onClick={()=>void refresh()}>Read the log again</button>{schema&&<p>Source: {schema.case_count} cases · {schema.event_count} events</p>}</div>
       <fieldset className="query-fields" disabled={disabled}><div className="query-options">
         <label className="filters-field"><span>Activity field (empty uses imported activity)</span><input value={family==="ilp"?ilp.activity:genetic.activity} onChange={e=>family==="ilp"?i("activity",e.target.value):g("activity",e.target.value)} /></label>
         {family==="ilp"?<>

@@ -368,6 +368,17 @@ export function behindStandstill({ step, ids, waited, usual }: Standstill, { rea
   return 2 * both >= ids.length || 2 * both * (waited - usual) >= (mean[1] - mean[0]) * cases[1];
 }
 
+/**
+ * Round RC: what changed, without the months that were such a pause. "In short" left them out already, and Timing and the report said on one page that
+ * cases with Risk “Medium” started in August took 4.9 days longer by the wait for the review, and that the one who does the reviews was away then.
+ */
+export function withoutStandstillSpells<C extends { spells?: readonly Parameters<typeof behindStandstill>[1][] } | null | undefined>(changes: C, standstills: readonly Standstill[] | undefined): C {
+  const spells = changes?.spells?.filter((spell) => !standstills?.some((item) => behindStandstill(item, spell)));
+  if (!spells || spells.length === changes!.spells!.length) return changes;
+  const { spells: _, ...rest } = changes!;
+  return { ...rest, ...(spells.length ? { spells } : {}) } as C;
+}
+
 /** The cases that waited, as a filter names them. */
 export const standstillCases = ({ where, last, next, still, ...item }: Standstill, names: readonly string[], clock: LogClock): string => `cases ${where ? `with ${where} ` : ""}${still ? `that wait for “${stepOf(item, names)}”, not done since ${dayWords(clockDay(clock, last))}` : `that waited for “${stepOf(item, names)}” ${daysBetween(clock, last, next)}`}`;
 

@@ -203,16 +203,16 @@ describe("dataframe DFG source gating", () => {
     const cases: { available?: boolean }[] = [{}, { available: false }];
     for (const props of cases) {
       const html = renderToStaticMarkup(createElement(DfgDataframe, props));
-      expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Run dataframe DFG<\/button>/);
+      expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Work out the table<\/button>/);
       expect(html).toContain(DFG_DATAFRAME_UNAVAILABLE_HINT.replace(/'/g, "&#x27;"));
     }
   });
 
   it("enables the run button without the hint on a live source", async () => {
     const html = renderToStaticMarkup(createElement(DfgDataframe, { available: true }));
-    expect(html).toMatch(/<button type="button" class="button">Run dataframe DFG<\/button>/);
+    expect(html).toMatch(/<button type="button" class="button">Work out the table<\/button>/);
     expect(html).not.toContain(DFG_DATAFRAME_UNAVAILABLE_HINT);
     const mining = renderToStaticMarkup(createElement(DfgDataframe, { available: true, mining: true }));
-    expect(mining).toMatch(/<button[^>]*disabled=""[^>]*>Run dataframe DFG<\/button>/);
+    expect(mining).toMatch(/<button[^>]*disabled=""[^>]*>Work out the table<\/button>/);
   });
 });

@@ -550,7 +550,7 @@ describe("DFG and edit-distance contracts", () => {
 });
 
 describe("process-tree alignment contract", () => {
-  it("omits native defaults and prunes variant-specific controls", () => {
+  it("omits the defaults and prunes variant-specific controls", () => {
     expect(processTreeAlignmentQuery({})).toBe("");
     const params = new URLSearchParams(processTreeAlignmentQuery({
       variant: "APPROXIMATED_ORIGINAL", max_states: 0, max_time_ms: 0,
@@ -1536,7 +1536,7 @@ describe("mineFormEntries", () => {
       logSkeletonConstraints: ["equivalence", "always_after", "always_before", "never_together", "directly_follows", "activ_freq"],
     })).toEqual([]);
     // An explicit empty selection is preserved for conformance; omission keeps
-    // the native default constraint families.
+    // the default constraint families.
     expect(mineFormEntries({ logSkeletonConstraints: [] })).toEqual([
       ["log_skeleton_constraints", ""],
     ]);

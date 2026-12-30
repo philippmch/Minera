@@ -204,7 +204,7 @@ describe("Footprints request options", () => {
     ]);
   });
 
-  it("keeps native defaults quiet and rejects incompatible selectors", () => {
+  it("keeps the defaults quiet and rejects incompatible selectors", () => {
     expect(mineFormEntries({
       footprintsDiscoveryVariants: ["entire_event_log", "dfg", "process_tree", "powl"],
       footprintsModel: "process_tree",

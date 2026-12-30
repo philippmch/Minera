@@ -234,7 +234,7 @@ describe("review AA1 input and source fixes", () => {
     field.placeholder = "";
     syncPlaceholderTitle(field as unknown as HTMLInputElement);
     expect(field.title).toBe("");
-    const own = input("native default", "Own explanation");
+    const own = input("default", "Own explanation");
     syncPlaceholderTitle(own as unknown as HTMLInputElement);
     expect(own.title).toBe("Own explanation");
   });

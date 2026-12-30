@@ -105,7 +105,7 @@ export interface WorkflowRun {value:WorkflowDiscovery;raw:string;report:string;t
  casesLeftOut?:boolean;
  /** What this run's model files are called, where the variant does not tell its model from another's (round QI). */
  fileName?:string;
- /** The activity selector the user typed for this run, or undefined when discovery used the native default. */
+ /** The activity selector the user typed for this run, or undefined when discovery used the default. */
  replayActivityKey?:string;}
 /** Checking a discovered model sends a replay selector only when the run used an explicit one: the native
  * default (reported as concept:name) is not an attribute of CSV-sourced logs, so naming it fails the check. */

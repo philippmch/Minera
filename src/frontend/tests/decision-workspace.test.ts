@@ -16,7 +16,7 @@ describe('native encoded decisions and guarded model workspace',()=>{
  it('rejects source/marking omissions and invalid native rows',()=>{
   let s=parse();s.underlying_pnml='';expect(validDecisionWorkspace(s)).toBe(false);s=parse();s.source_id='';expect(validDecisionWorkspace(s)).toBe(false);s=parse();s.result.family='DECISION_TABLES';expect(validDecisionWorkspace(s)).toBe(false);const t=parse(tables);if(t.result.family==='DECISION_TABLES')t.result.tables[0].rows[0].target=999;expect(validDecisionWorkspace(t)).toBe(false);
  });
- it('keeps native defaults omitted and binds source/model/envelope explicitly',()=>{
+ it('keeps the defaults omitted and binds source/model/envelope explicitly',()=>{
   const f=defaultDecisionForm('alpha'),q=decisionQuery(f,schema());expect(Object.fromEntries(q)).toEqual({miner:'alpha',source_id:schema().source_id,include_workspace:'true',preview_rows:'200'});
  });
  it('serializes every native tree, context and diagnostics option for guarded output',()=>{

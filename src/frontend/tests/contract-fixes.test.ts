@@ -18,7 +18,7 @@ const jsonResponse = (value: unknown, status = 200) =>
   vi.fn(async () => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } }));
 
 describe("OCEL playout reference binding", () => {
-  // The server's native default binding is OcpnEventBinding::kReference,
+  // The server's default binding is OcpnEventBinding::kReference,
   // emitted as "reference" (ocel_playout.cpp).
   const reference = { ...ocpn, event_binding: "reference" };
   it("accepts the server's native-default reference binding", async () => {

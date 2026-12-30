@@ -57,7 +57,7 @@ describe("OCPN inductive discovery controls", () => {
       expect(options).not.toHaveProperty("ocpn_disable_fallthroughs");
     }
   });
-  it.each(["ocpn", "causal_net"] as const)("preserves native defaults and explicit flags before %s playout discovery", model => {
+  it.each(["ocpn", "causal_net"] as const)("preserves the defaults and explicit flags before %s playout discovery", model => {
     const form = defaultOcelPlayout(); form.model = model;
     expect(ocelExecutionPlayoutQuery(form)).not.toContain("ocpn_disable_");
     for (const value of [true, false]) {
@@ -72,7 +72,7 @@ describe("OCPN inductive discovery controls", () => {
     expect(html).toContain('aria-label="OCEL discovery: Disable strict sequence cut"');
     expect(html).toContain('aria-label="OCEL discovery: Disable fallthroughs"');
     expect(html).toContain('value="native" selected=""');
-    expect(html).toContain("Native default (enabled)");
+    expect(html).toContain("Default (enabled)");
     const other = renderToStaticMarkup(createElement(OcelExplorer, {result: {...discovery, variant: "etot"}, busy: false, onDiscover: () => {}}));
     expect(other).not.toContain("Disable fallthroughs");
   });

@@ -295,12 +295,12 @@ export function DfgDataframe({ available = false, mining = false }: { available?
   return (
     <section className="panel dfg-dataframe-panel reveal">
       <div className="panel-head">
-        <h2>Dataframe DFG</h2>
-        <span className="panel-meta">table-backed graph, partial order, and concurrency views</span>
+        <h2>The map as a table</h2>
+        <span className="panel-meta">directly-follows graph, partial order and overlapping steps</span>
       </div>
       <div className="filters-row dfg-dataframe-controls">
         <label className="filters-field">
-          <span>Operation</span>
+          <span>What to list</span>
           <select value={operation} onChange={(event) => setOperation(event.target.value as DfgDataframeOperation)}>
             <option value="graph">graph</option>
             <option value="partial_order">partial order</option>
@@ -314,7 +314,7 @@ export function DfgDataframe({ available = false, mining = false }: { available?
           </select>
         </label>
         <label className="filters-field">
-          <span>Measure</span>
+          <span>What to measure</span>
           <select disabled={!active.graph} value={measure} onChange={(event) => setMeasure(event.target.value as DfgDataframeMeasure)}>
             <option value="frequency">frequency</option><option value="performance">performance</option>
             <option value="both">frequency + performance</option><option value="cost">cost</option>
@@ -322,41 +322,41 @@ export function DfgDataframe({ available = false, mining = false }: { available?
         </label>
       </div>
       <div className="filters-row dfg-dataframe-controls">
-        <label className="filters-field"><span>Activity attribute</span><input value={activityAttribute} onChange={(event) => setActivityAttribute(event.target.value)} /></label>
-        <label className="filters-field"><span>Target activity attribute <small>(optional)</small></span><input disabled={!active.graph} value={targetActivityAttribute} onChange={(event) => setTargetActivityAttribute(event.target.value)} /></label>
-        <label className="filters-field"><span>Timestamp attribute</span><input value={timestampAttribute} onChange={(event) => setTimestampAttribute(event.target.value)} /></label>
-        <label className="filters-field"><span>Start timestamp <small>(optional)</small></span><input value={startTimestampAttribute} onChange={(event) => setStartTimestampAttribute(event.target.value)} /></label>
-        <label className="filters-field"><span>Case-id attribute</span><input value={caseIdAttribute} onChange={(event) => setCaseIdAttribute(event.target.value)} /></label>
+        <label className="filters-field"><span>Column with the activity</span><input value={activityAttribute} onChange={(event) => setActivityAttribute(event.target.value)} /></label>
+        <label className="filters-field"><span>Column with the step it goes to <small>(optional)</small></span><input disabled={!active.graph} value={targetActivityAttribute} onChange={(event) => setTargetActivityAttribute(event.target.value)} /></label>
+        <label className="filters-field"><span>Column with the time</span><input value={timestampAttribute} onChange={(event) => setTimestampAttribute(event.target.value)} /></label>
+        <label className="filters-field"><span>Column with the start time <small>(optional)</small></span><input value={startTimestampAttribute} onChange={(event) => setStartTimestampAttribute(event.target.value)} /></label>
+        <label className="filters-field"><span>Column with the case</span><input value={caseIdAttribute} onChange={(event) => setCaseIdAttribute(event.target.value)} /></label>
       </div>
       <div className="filters-row dfg-dataframe-controls">
-        <label className="filters-field"><span>Window</span><input type="number" min={0} step={1} disabled={!active.graph} value={window} onChange={(event) => setWindow(event.target.value)} /></label>
-        <label className="filters-field"><span>Performance aggregation</span><select disabled={!active.performance} value={performanceAggregation} onChange={(event) => setPerformanceAggregation(event.target.value as NonNullable<DfgDataframeOptions["performance_aggregation"]>)}>
+        <label className="filters-field"><span>Steps ahead to look</span><input type="number" min={0} step={1} disabled={!active.graph} value={window} onChange={(event) => setWindow(event.target.value)} /></label>
+        <label className="filters-field"><span>Times between steps as</span><select disabled={!active.performance} value={performanceAggregation} onChange={(event) => setPerformanceAggregation(event.target.value as NonNullable<DfgDataframeOptions["performance_aggregation"]>)}>
           {(["mean", "median", "min", "max", "stdev", "sum", "raw_values", "all"] as const).map((name) => <option key={name} value={name}>{name.replaceAll("_", " ")}</option>)}
         </select></label>
-        <label className="filters-field"><span>Cost attribute</span><input disabled={!active.graph || measure !== "cost"} value={costAttribute} onChange={(event) => setCostAttribute(event.target.value)} /></label>
+        <label className="filters-field"><span>Column with the cost</span><input disabled={!active.graph || measure !== "cost"} value={costAttribute} onChange={(event) => setCostAttribute(event.target.value)} /></label>
       </div>
       <div className="filters-row dfg-dataframe-controls">
-        <label className="filters-field"><span>Business-time mode</span><label className="checkbox-field"><input type="checkbox" checked={businessHours} onChange={(event) => setBusinessHours(event.target.checked)} /> use business hours</label></label>
-        <label className="filters-field"><span>Business schedule</span><select disabled={!businessHours} value={businessSchedule} onChange={(event) => setBusinessSchedule(event.target.value as BusinessSchedule)}>
-          <option value="default">default weekly schedule</option><option value="none">none (empty schedule)</option><option value="custom">custom slots</option>
+        <label className="filters-field"><span>Business hours</span><label className="checkbox-field"><input type="checkbox" checked={businessHours} onChange={(event) => setBusinessHours(event.target.checked)} /> count business hours only</label></label>
+        <label className="filters-field"><span>Which business hours</span><select disabled={!businessHours} value={businessSchedule} onChange={(event) => setBusinessSchedule(event.target.value as BusinessSchedule)}>
+          <option value="default">Monday to Friday</option><option value="none">none, no time counts</option><option value="custom">my own</option>
         </select></label>
-        <label className="filters-field filters-field-wide"><span>Business-hour slots <small>(weekly seconds, start-end)</small></span><input disabled={!businessHours || businessSchedule !== "custom"} placeholder="25200-61200,111600-147600" value={businessHourSlots} onChange={(event) => setBusinessHourSlots(event.target.value)} /></label>
+        <label className="filters-field filters-field-wide"><span>My business hours <small>(seconds since Monday 00:00, start-end)</small></span><input disabled={!businessHours || businessSchedule !== "custom"} placeholder="25200-61200,111600-147600" value={businessHourSlots} onChange={(event) => setBusinessHourSlots(event.target.value)} /></label>
       </div>
       <div className="filters-row dfg-dataframe-controls">
-        <label className="filters-field"><span>Ordering</span><label className="checkbox-field"><input type="checkbox" checked={sortCaseIdRequired} onChange={(event) => setSortCaseIdRequired(event.target.checked)} /> sort by case id</label><label className="checkbox-field"><input type="checkbox" checked={sortTimestampAlongCaseId} onChange={(event) => setSortTimestampAlongCaseId(event.target.checked)} /> sort timestamp within case</label></label>
-        <label className="filters-field"><span>Column reduction</span><label className="checkbox-field"><input type="checkbox" checked={reduceColumns} onChange={(event) => setReduceColumns(event.target.checked)} /> retain reduced table behavior</label></label>
-        <label className="filters-field"><span>Frequency retention</span><label className="checkbox-field"><input type="checkbox" disabled={!active.graph} checked={keepOncePerCase} onChange={(event) => setKeepOncePerCase(event.target.checked)} /> keep each edge once per case</label></label>
-        <label className="filters-field"><span>Workcalendar token <small>(compatibility only)</small></span><input value={workcalendar} onChange={(event) => setWorkcalendar(event.target.value)} /><small>Preserved for callers; holiday/calendar effects are not applied.</small></label>
+        <label className="filters-field"><span>Order of the events</span><label className="checkbox-field"><input type="checkbox" checked={sortCaseIdRequired} onChange={(event) => setSortCaseIdRequired(event.target.checked)} /> sort by case</label><label className="checkbox-field"><input type="checkbox" checked={sortTimestampAlongCaseId} onChange={(event) => setSortTimestampAlongCaseId(event.target.checked)} /> sort by time within a case</label></label>
+        <label className="filters-field"><span>Columns</span><label className="checkbox-field"><input type="checkbox" checked={reduceColumns} onChange={(event) => setReduceColumns(event.target.checked)} /> only the columns that are needed</label></label>
+        <label className="filters-field"><span>Counting</span><label className="checkbox-field"><input type="checkbox" disabled={!active.graph} checked={keepOncePerCase} onChange={(event) => setKeepOncePerCase(event.target.checked)} /> each pair once per case</label></label>
+        <label className="filters-field"><span>Calendar name <small>(kept, but not used)</small></span><input value={workcalendar} onChange={(event) => setWorkcalendar(event.target.value)} /><small>Preserved for callers; holiday/calendar effects are not applied.</small></label>
       </div>
       <div className="filters-row dfg-dataframe-controls">
-        {active.partial && <label className="filters-field"><span>Event index attribute</span><input value={eventIndexAttribute} onChange={(event) => setEventIndexAttribute(event.target.value)} /></label>}
-        <label className="filters-field"><span>Max-start column</span><input disabled={!active.concurrent} value={maxStartColumn} onChange={(event) => setMaxStartColumn(event.target.value)} /></label>
-        <label className="filters-field"><span>Min-complete column</span><input disabled={!active.concurrent} value={minCompleteColumn} onChange={(event) => setMinCompleteColumn(event.target.value)} /></label>
-        <label className="filters-field"><span>Overlap column</span><input disabled={!active.concurrent} value={overlapColumn} onChange={(event) => setOverlapColumn(event.target.value)} /></label>
-        <label className="filters-field"><span>Pair options</span>{active.partial && <label className="checkbox-field"><input type="checkbox" checked={keepFirstFollowing} onChange={(event) => setKeepFirstFollowing(event.target.checked)} /> keep first following pair</label>}{active.concurrent && <label className="checkbox-field"><input type="checkbox" checked={strict} onChange={(event) => setStrict(event.target.checked)} /> strict overlap</label>}</label>
+        {active.partial && <label className="filters-field"><span>Column with the event number</span><input value={eventIndexAttribute} onChange={(event) => setEventIndexAttribute(event.target.value)} /></label>}
+        <label className="filters-field"><span>Name for the later start</span><input disabled={!active.concurrent} value={maxStartColumn} onChange={(event) => setMaxStartColumn(event.target.value)} /></label>
+        <label className="filters-field"><span>Name for the earlier end</span><input disabled={!active.concurrent} value={minCompleteColumn} onChange={(event) => setMinCompleteColumn(event.target.value)} /></label>
+        <label className="filters-field"><span>Name for the overlap</span><input disabled={!active.concurrent} value={overlapColumn} onChange={(event) => setOverlapColumn(event.target.value)} /></label>
+        {(active.partial || active.concurrent) && <label className="filters-field"><span>Pairs</span>{active.partial && <label className="checkbox-field"><input type="checkbox" checked={keepFirstFollowing} onChange={(event) => setKeepFirstFollowing(event.target.checked)} /> only the first step that follows</label>}{active.concurrent && <label className="checkbox-field"><input type="checkbox" checked={strict} onChange={(event) => setStrict(event.target.checked)} /> only steps that truly overlap</label>}</label>}
       </div>
       <div className="dfg-dataframe-actions">
-        <button type="button" className="button" disabled={!dfgDataframeRunnable(available, mining, busy)} onClick={() => void run()}>{busy ? "Running…" : "Run dataframe DFG"}</button>
+        <button type="button" className="button" disabled={!dfgDataframeRunnable(available, mining, busy)} onClick={() => void run()}>{busy ? "Running…" : "Work out the table"}</button>
         {!available && <p className="panel-meta dfg-dataframe-hint">{DFG_DATAFRAME_UNAVAILABLE_HINT}</p>}
         {error && <p className="error-banner" role="alert">{error}</p>}
       </div>

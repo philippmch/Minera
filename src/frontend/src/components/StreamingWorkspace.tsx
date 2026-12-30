@@ -135,7 +135,7 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
   const [threshold, setThreshold] = useState(1);
   const declareModel=run?.result.family==="STREAMING_DECLARE"?run.result.model:null;
   const scalar = (key: "caseColumn" | "activityColumn" | "timestampColumn" | "startColumn" | "zeta" | "maxInvisible", label: string) =>
-    <label className="filters-field" key={key}><span>{label} (empty uses native default)</span>
+    <label className="filters-field" key={key}><span>{label} (leave empty for the default)</span>
       <input value={form[key]} onChange={event => change(key, event.target.value)} /></label>;
   const jsonField = (key: "activities" | "starts" | "ends" | "sequence" | "parallel" | "profile", label: string, help: string) =>
     <label className="filters-field" key={key}><span>{label}</span>
@@ -232,7 +232,7 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
           <details><summary>Live CSV and XES import settings</summary><div className="query-options">
             <label className="filters-field"><span>Live CSV delimiter</span><select value={imports.delimiter} onChange={event=>importField("delimiter",event.target.value)}><option value=",">Comma</option><option value=";">Semicolon</option><option value={"\t"}>Tab</option><option value="|">Pipe</option></select></label>
             <label className="query-check"><input type="checkbox" checked={imports.trim} onChange={event=>importField("trim",event.target.checked)}/>Trim CSV fields</label><label className="query-check"><input type="checkbox" checked={imports.header} onChange={event=>importField("header",event.target.checked)}/>CSV has header</label><label className="query-check"><input type="checkbox" checked={imports.caseAliases} onChange={event=>importField("caseAliases",event.target.checked)}/>Allow CSV case-ID aliases</label>
-            {([['resource','Live CSV resource column'],['lifecycle','Live CSV lifecycle column']] as const).map(([key,label])=><label className="filters-field" key={key}><span>{label} (empty uses native default)</span><input value={imports[key]} onChange={event=>importField(key,event.target.value)}/></label>)}
+            {([['resource','Live CSV resource column'],['lifecycle','Live CSV lifecycle column']] as const).map(([key,label])=><label className="filters-field" key={key}><span>{label} (leave empty for the default)</span><input value={imports[key]} onChange={event=>importField(key,event.target.value)}/></label>)}
             <label className="filters-field"><span>Live XES parser</span><select value={imports.xesVariant} onChange={event=>importField("xesVariant",event.target.value as LiveImportForm["xesVariant"])}>{LIVE_XES_VARIANTS.map(variant=><option value={variant} key={variant}>{variant}</option>)}</select></label>
             {([['xesCase','Live XES case attribute'],['xesActivity','Live XES activity attribute'],['xesTimestamp','Live XES timestamp attribute'],['xesResource','Live XES resource attribute'],['xesLifecycle','Live XES lifecycle attribute']] as const).map(([key,label])=><label className="filters-field" key={key}><span>{label}</span><input value={imports[key]} onChange={event=>importField(key,event.target.value)}/></label>)}
           </div></details><button className="btn-open" disabled={(form.method==="tbr"||form.method==="declare")&&!model} onClick={create}>Create server stream session</button>

@@ -86,7 +86,7 @@ export type WeekFinding = { window: WeekWindow; /** Cases, or times waited, insi
   /** Round LM-C156: a step done on a few days of the week only, though what comes before it is done on any: how long is typically waited for it, and the part of all the cases' time that goes by so. */
   /** Round LM-C157: or on a few days of the month: `dates`, from and to which, where they go by the date and not by the month's end (`window`). */
   /** Round LM-C159: or only by one of those who do it (`by`), or with one value of a column (`where`): the truck of one depot leaves on Tuesdays. The share is of those cases' time then. */
-  | { kind: "days"; step: number; days: readonly number[]; dates?: readonly [first: number, last: number]; typical: number; share: number; by?: { name: string }; where?: { label: string; value: string } }
+  | { kind: "days"; step: number; days: readonly number[]; dates?: readonly [first: number, last: number]; typical: number; share: number; by?: { name: string }; where?: { label: string; value: string }; /** Round RC: `share` is of the time of the cases that come to it, which are a part of the log only. */ theirs?: true }
   /** Round LM-C171: by when they came to another step (`at`), not by when they started; the same one: that they do it more than once. */
   | { kind: "step"; step: number; at?: number; twin?: number; /** Round LM-C182: every case that comes to it ends with it. */ last?: true; /** Round LM-C262: counted is each time they did `at`, and `step` comes right after it. */ next?: true; /** Round LM-C264: this step was done instead of that other one, by when either was: counted is each time. */ instead?: number; held: readonly [number, number] });
 
@@ -101,7 +101,7 @@ const MOST_KINDS = 12, TAKE_MORE = 1.1;
 /** Round LM-C272: the parts of the day a value's times are looked at in, how many times as long they must be in one, and the values asked about for it. */
 const DAY_PARTS = 8, FAR_LONGER = 2, MOST_AT_HOURS = 6;
 /** The longest windows looked at, and the shortest one of hours. */
-const HOURS = [2, 12] as const, DAYS = [1, 3] as const, MONTH_DAYS = [1, 10] as const;
+const NEARLY_ALL_DAY = 0.7, HOURS = [2, 12] as const, DAYS = [1, 3] as const, MONTH_DAYS = [1, 10] as const;
 /** How many places each has. */
 const PLACES = { hour: 24, day: 7, month: 31 } as const;
 /** How many months must show it, this many times inside and else, and the share of those that may not differ the other way. */
@@ -166,6 +166,8 @@ const ON_FEW = 0.85;
 const OWN_TOLD = 2, TWO_DAYS = 2, BEFORE_THREE = 0.75, LONGER_THAN_OTHERS = 1.2;
 /** What is typically waited for it at least (seconds, on the calendar), and the part of all the cases' time. */
 const WAITED = 0.75 * 86_400, HOLDS = 0.05;
+/** Round RC: a committee that meets on Tuesdays decides one case in ten: of the time of all cases that is next to nothing, of theirs it is a third. The part of their own time for it to be told of them, and of all there is. */
+const HOLDS_THEIRS = 0.15, OF_ALL = 0.01;
 
 /** Round LM-C288: how many times the longest gap between those days may typically be waited for them to be the reason. */
 const OWN_GAPS = 3;
@@ -284,8 +286,9 @@ function bestOfCounts(all: Float64Array, held: Float64Array, unit: WeekWindow["u
       if (more && share < beside || !sharesApart(ownHeld, own, total - ownHeld, cases - own, errors)) continue;
       const weight = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(own * (cases - own) / cases);
       // Round LM-C261: day and evening shift are one finding: it is told of the fewer, "30% of the cases painted between 18:00 and 22:00".
-      const same = best !== null && Math.abs(weight - best.weight) <= 1e-9 * best.weight;
-      if (!best || (same ? own < best.cases[0] : weight > best.weight)) best = { window: { unit, from, length }, weight, cases: [own, cases - own], held: [ownHeld, total - ownHeld] };
+      // Round RC: but "6% of the cases with “Video ident done” between 6:00 and 18:00 do it more than once, 21% of the others" hid that it is the evening's: told of those that do it more, unless they are nearly all.
+      const same = best !== null && Math.abs(weight - best.weight) <= 1e-9 * best.weight, oftener = (inside: number, held: number) => held * cases > total * inside && inside < NEARLY_ALL_DAY * cases;
+      if (!best || (same ? oftener(own, ownHeld) !== oftener(best.cases[0], best.held[0]) ? oftener(own, ownHeld) : own < best.cases[0] : weight > best.weight)) best = { window: { unit, from, length }, weight, cases: [own, cases - own], held: [ownHeld, total - ownHeld] };
     }
   }
   return best;
@@ -863,7 +866,7 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
     if (!own.length) return [];
     const byStep = new Map<number, { item: Own; dates: Map<number, number>; months: Set<number>; before: number; waited: Numbers; real: Numbers; cases: Places; time: number; last: number; others: [sum: number, count: number] }[]>();
     for (const item of own) byStep.set(item.step, [...byStep.get(item.step) ?? [], { item, dates: new Map(), months: new Set(), before: 0, waited: numberList(), real: numberList(), cases: placeList(), time: 0, last: -1, others: [0, 0] }]);
-    const each = [...byStep.values()].flat(), apart = each.filter(({ item }) => item.who >= 0);
+    const each = [...byStep.values()].flat(), apart = each;
     let time = 0;
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
       let whole = 0;
@@ -886,15 +889,15 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
       for (const own of apart) if (own.last === index) own.time += whole;
     } });
     const found = each.flatMap(({ item: { step, who, days, dates, window, held, all }, dates: done, months, before, waited, real, cases, time: theirs, others }) => {
-      const waits = waited.all(), sum = waits.reduce((sum, value) => sum + value, 0), three = days.length > TWO_DAYS, share = sum / (who < 0 ? time : theirs), monthly = window.unit === "month", whose = who < 0 ? {} : whoOrWhere(who);
+      const waits = waited.all(), sum = waits.reduce((sum, value) => sum + value, 0), three = days.length > TWO_DAYS, few = who < 0 && sum < HOLDS * time && sum >= OF_ALL * time && sum >= HOLDS_THEIRS * theirs, share = sum / (who < 0 && !few ? time : theirs), monthly = window.unit === "month", whose = who < 0 ? {} : whoOrWhere(who);
       if (monthly ? months.size < DATED_MONTHS || months.size < MOST_MONTHS * (Math.max(...months) - Math.min(...months) + 1) : done.size < DATES || onFewDates([...done.values()])) return [];
       // Who works three days a week keeps nobody waiting where the others do the rest.
       if (three && who >= 0 && !(others[1] >= FEWEST && sum / waits.length >= LONGER_THAN_OTHERS * others[0] / others[1])) return [];
       if (waits.length < FEWEST || before > (three ? BEFORE_THREE : BEFORE_THEM) * waits.length || !(median(real.all()) >= WAITED) || !(share >= HOLDS)) return [];
       // Round LM-C288: a reminder goes out 31 days after the bill, or on the Monday after: "done on Mondays, Thursdays and Fridays only: cases typically wait 31 days for it" laid at the days what is three of the 31.
       if (!monthly && median(real.all()) > OWN_GAPS * longestGap(days) * 86_400) return [];
-      const told: WeekFinding & { kind: "days" } = { kind: "days", window, cases: [held, all - held], ids: who < 0 ? new Int32Array(0) : Int32Array.from(new Set(cases.all())), step, days, ...(dates ? { dates } : {}), typical: median(waits), share, ...whose };
-      return [{ told, sort: who < 0 ? null : sortOf(who), all: share * (who < 0 ? time : theirs) }];
+      const told: WeekFinding & { kind: "days" } = { kind: "days", window, cases: [held, all - held], ids: who < 0 && !few ? new Int32Array(0) : Int32Array.from(new Set(cases.all())), step, days, ...(dates ? { dates } : {}), typical: median(waits), share, ...whose, ...(few ? { theirs: true } : {}) };
+      return [{ told, sort: who < 0 ? null : sortOf(who), all: sum }];
     }).sort((a, b) => b.all - a.all);
     // Told apart one way for each step: the depot in Kassel has a carrier of its own, whose truck leaves on the same Tuesdays.
     return found.filter(({ told: { step }, sort }) => found.find(({ told }) => told.step === step)!.sort === sort).slice(0, OWN_TOLD).map(({ told }) => told);
@@ -1210,7 +1213,7 @@ export function weekSentence(item: WeekFinding, names: readonly string[], shown:
     if (item.kind === "wait") return [`From “${names[item.from]}” to “${names[item.to]}” it typically takes `, { b: duration(long) }, ...(by || []), ` where “${names[item.from]}” is `, { b: when }, `, ${duration(short)} ${rest}${beside}.`];
     return [`“${names[item.step]}” typically takes `, { b: duration(long) }, ...(by || []), " ", { b: when }, `, ${duration(short)} ${rest}${beside}.`];
   }
-  if (item.kind === "days") return [...(!whoseWords(item) ? [`“${names[item.step]}” is done `] : item.by ? [{ b: whoseWords(item) }, ` does “${names[item.step]}” `] : ["With ", { b: whoseWords(item) }, `, “${names[item.step]}” is done `]), { b: `${ownDaysWords(item)} only` }, whoseWords(item) ? ": those cases typically wait " : ": cases typically wait ", { b: duration(item.typical) }, ` for it, ${shareText(item.share, 1)} of all ${whoseWords(item) ? "their" : "the"} time between steps.`];
+  if (item.kind === "days") return [...(!whoseWords(item) ? [`“${names[item.step]}” is done `] : item.by ? [{ b: whoseWords(item) }, ` does “${names[item.step]}” `] : ["With ", { b: whoseWords(item) }, `, “${names[item.step]}” is done `]), { b: `${ownDaysWords(item)} only` }, whoseWords(item) ? ": those cases typically wait " : item.theirs ? ": the cases that come to it typically wait " : ": cases typically wait ", { b: duration(item.typical) }, ` for it, ${shareText(item.share, 1)} of all ${whoseWords(item) || item.theirs ? "their" : "the"} time between steps.`];
   if (item.kind === "case") return ["Cases that start ", { b: when }, " typically take ", { b: duration(item.median[0]) }, `, the others ${duration(item.median[1])}.`];
   if (item.instead !== undefined) return [{ b: `“${names[item.step]}” comes instead of “${names[item.instead]}”` }, ` ${shareText(item.held[0], item.cases[0])} of the times `, { b: when }, `, ${shareText(item.held[1], item.cases[1])} at other times.`];
   if (item.next) return [`After “${names[item.at!]}” `, { b: when }, ", ", { b: `“${names[item.step]}” comes next` }, ` in ${shareText(item.held[0], item.cases[0])} of the times, otherwise in ${item.held[1] ? shareText(item.held[1], item.cases[1]) : "none"}.`];

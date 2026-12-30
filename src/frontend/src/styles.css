@@ -2182,6 +2182,12 @@ main p, main li, main summary { overflow-wrap: break-word; }
   color: var(--ink);
   font: inherit;
 }
+/* Round RC: a tick box stands before its words, not alone in the middle above them. */
+.align-settings-grid label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; gap: 8px; align-self: center; }
+.align-settings-grid input[type="checkbox"] { width: auto; min-width: 0; flex: 0 0 auto; margin: 0; }
+.checkbox-field { display: flex; align-items: center; gap: 8px; }
+.dfg-dataframe-controls + .dfg-dataframe-controls { margin-top: 12px; }
+.checkbox-field input[type="checkbox"], .filters-field .checkbox-field input[type="checkbox"] { width: auto; min-width: 0; flex: 0 0 auto; margin: 0; }
 .align-settings-grid label.disabled { opacity: 0.45; }
 .align-settings-grid > div > small { display: block; margin-top: 4px; font-size: 11px; color: var(--ink-70); }
 .align-settings-grid input:disabled { opacity: 0.55; cursor: not-allowed; }

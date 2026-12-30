@@ -3,7 +3,7 @@ import type { CaseGroup } from "../case-groups";
 import { doerCasesWords } from "../change-doers";
 import type { ComparisonText, Told } from "../compare";
 import type { GroupOverview } from "../group-overview";
-import { anyChange, furtherTimes, limitMoves, passedShares, passedSpells, shareChanges, wholeChangeTold, type LogChanges, type PassedSpell } from "../log-changes";
+import { anyChange, furtherTimes, limitMoves, passedShares, passedSpells, toldShares, wholeChangeTold, type LogChanges, type PassedSpell } from "../log-changes";
 import { partChangeTold } from "../part-changes";
 import { shareChangeCases, shareChangeTold, type ShareChange } from "../share-changes";
 import { shareText } from "../share-words";
@@ -63,7 +63,7 @@ export function WhatChanged({ periods, changes, names, ids, duration, busy, onFi
         keepPart(part.group)))}
       {changes && spells(passedSpells(changes, names, duration), "spell")}
       {changes && furtherTimes(periods, changes).map((change, place) => value(`time:${place}`, change))}
-      {changes && shareChanges(changes).map((share, place) => shared(`share:${place}`, share))}
+      {changes && toldShares(changes).map((share, place) => shared(`share:${place}`, share))}
       {changes?.amounts.map((change, place) => value(`amount:${place}`, change))}
       {changes && spells(passedShares(changes, names, duration), "passed")}
     </ul>

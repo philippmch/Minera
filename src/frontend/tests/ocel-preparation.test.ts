@@ -13,7 +13,7 @@ const upload=new File(['{"ocel:events":{},"ocel:objects":{}}'],'source-東京.js
 const mock=(raw:string,ok=true)=>vi.fn(async(_url:string,_init:RequestInit)=>({ok,status:ok?200:400,text:async()=>raw}));
 afterEach(()=>vi.unstubAllGlobals());
 describe('native OCEL preparation workflows',()=>{
- it('exposes sixteen convenience and five exact filter selectors and preserves native default versus no enrichment graphs',()=>{
+ it('exposes sixteen convenience and five exact filter selectors and preserves default versus no enrichment graphs',()=>{
   expect(OCEL_FILTERS).toHaveLength(21);expect(ocelEnrichmentQuery({})).toBe('');expect(ocelEnrichmentQuery({graphs:[]})).toBe('graphs=none');const form=defaultOcelEnrichment();expect(ocelPreparationEnrichmentQuery(form)).toBe('');form.mode='selected';for(const key of Object.keys(form.graphs) as (keyof typeof form.graphs)[])form.graphs[key]=false;form.lifecycle='false';expect(ocelPreparationEnrichmentQuery(form)).toBe('graphs=none&lifecycle_qualifiers=false');
  });
  it('transports exact typed scalar values, delimiters and int64 boundaries',()=>{

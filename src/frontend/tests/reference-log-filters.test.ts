@@ -23,7 +23,7 @@ async function field(body: FormData, key: string) {const value = body.get(key); 
 export function referenceFilterRun(value = envelope()): ReferenceLogFilterRun {const raw = nativeJson(value); return {value, raw, responseBytes: nativeStringBytes(raw), sourceFile: source(), fields: []};}
 
 describe("literal reference-log filter controls", () => {
-  it("sends only the criteria for each operation and keeps native defaults distinct from explicit empty keys", () => {
+  it("sends only the criteria for each operation and keeps the defaults distinct from explicit empty keys", () => {
     for (const operation of REFERENCE_LOG_FILTER_OPERATIONS) {
       const form = defaultReferenceLogFilterForm(operation), fields = Object.fromEntries(referenceLogFilterFields(form));
       expect(fields.operation).toBe(operation); expect(fields).not.toHaveProperty("activity_key");

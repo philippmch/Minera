@@ -17502,6 +17502,45 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RC, the hundred-seventy-ninth usability round: Timing and the report tell one cause once, a step done on one weekday that only some cases come to is named, and the settings speak plain words
+(big logs/speed/memory line, on RB, with LM-C316 merged). Frontend only.
+
+RB's third and seventh idea, and what a walk through all views showed on a log made for it: 2,600 business account openings in which one person does all compliance reviews and is away in August, partners' papers are asked for again since September, the committee meets on Tuesdays, and the video idents of one provider fail in the evening.
+
+| | before | now |
+|---|---|---|
+| Accounts, the reviews nobody did in August | on Timing and in the report twice: the pause, and "cases with Risk “Medium” started in August took 4.9 days longer" | the pause only |
+| Accounts, "“Committee decision” is done on Tuesdays only" | said nowhere: under 5% of all the time | "the cases that come to it typically wait 5.2 days for it, 35% of all their time between steps", with "Keep only those 234" |
+| "6% of the cases with “Video ident done” between 6:00 and 18:00 do it more than once, 21% of the others" | told of the day | told of the evening: "21% … between 18:00 and 6:00 do it more than once, 6% of the others" |
+| The same in short, right below that a third of one provider's evening idents fail | two to three lines more | none: again is what comes of a failed one |
+| Permits, fewer go through a step and fewer do it twice | both on Timing and in the report | the first; Excel has both |
+| Settings of the map, timing, behavior, rules and workflow | "Native default", "Reload source", "Source 13 · 2600 cases", `frequency_triples` | "Default", "Read the log again", "2,600 cases, 17,315 events", "Three steps in a row (frequency_triples)" |
+| Their tick boxes | alone in the middle above their words | before their words |
+
+What changed:
+- week-times.ts: `theirs` on a finding of days: a step that holds up under 5% of all the time, but 15% of the time of the cases that come to it (and 1% of all), is told of those cases. At least 120 of them, as before. `bestOfCounts`: of a window and the rest of the day that say the same, the one where it happens more often is told, unless that is 70% of the cases.
+- standstills.ts: `withoutStandstillSpells`, now used by "In short", Timing and the report alike. Timing says nothing of longer months until it is known whether a step stood still.
+- log-changes.ts: `toldShares` is `shareChanges` without what is done "more than once" where more or fewer going through that step is told.
+- report.ts: `againForThat` and `againAfterPair`: what is done again is not told where a joined cause leads to a step that four in five of the repeats have in between (`againThrough`).
+- The words "native default" are gone from the whole app; the names a setting has in files and requests stand in brackets behind its words. styles.css: tick boxes in `.align-settings-grid` and `.checkbox-field`.
+
+Checked: "In short" and Resources of eight logs (accounts, repairs, solar, two of claims, civic requests, payables) read again line by line. "Keep only those 234" pressed wide and on a phone in dark: 234 cases are left. No sideways scrolling on the phone. On 955,032 events, with the test run beside it, the log is open after 4.1 s, and the log, Timing and the report settle within 2.4 s, longest stop 0.34 s. The whole frontend test run on the final code with LM-C316 merged: 16,808 of 16,808, this round's own ten among them. With the limit for a part of the cases, the choice between day and evening, or either rule on what is done again switched off, its test fails. No C++ changed.
+
+Lessons:
+- A rule that one view has against telling a thing twice belongs in a function that all views call: "In short" had left the months of a pause out for rounds, Timing and the report still said both.
+- Of two halves of a day that say the same, the smaller one is not the one a reader looks for; the one where it goes wrong is.
+- Look at the folds too, not only read their text: the tick boxes had stood above their labels for as long as there are folds.
+
+Ideas for RD, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- The other expert pages (Original workspaces, model exchange, object-centric tools, "Complete … results" with paths such as `/result/performance_spectrum`) still speak of adapters, native responses and typed values.
+- "15% of the cases do a step more than once, most often “Video ident done” (353 cases, 83% of them with Provider “IDQuick”)" stands in short below the cause that explains it.
+- Returns: a step done on Mondays, Wednesdays and Fridays in one place comes back as "on a Saturday" of the step before.
+- A committee with fewer than 120 cases a log is still not told.
+- "Enquiry received" by the website counts as a person where a column mixes staff and "web".
+- `CompareChoice.before` is not kept in a saved analysis.
+- A stronger test for kinds of cases with few cases or long tails; the rest of the list under round QW.
+
 Round RB, the hundred-seventy-eighth usability round: "In short" tells one cause once, a slow person who is the only one for their cases is named, and the cases of a sentence on Resources can be kept from there
 (big logs/speed/memory line, on RA, with LM-C315 merged). Frontend only.
 

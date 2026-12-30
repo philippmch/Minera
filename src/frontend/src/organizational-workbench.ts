@@ -76,7 +76,7 @@ export const ORGANIZATIONAL_RESOURCE_FIELDS: Record<OrganizationalFamily, readon
   diagnostics: ["local_diagnostics_resource_attribute"],
   network: ["network_analysis_source_node_attribute", "network_analysis_target_node_attribute"],
 };
-/** A form whose resource fields start at the session's resource key when it is not the native default
+/** A form whose resource fields start at the session's resource key when it is not the default
  * org:resource (a CSV resource column under another header: pm4py's frame then has no org:resource).
  * A field the user edited away from the previous session key stays. */
 export function withSessionResourceKey(form: OrganizationalWorkbenchForm, resourceKey: string | undefined, previousKey?: string, family: OrganizationalFamily = "roles"): OrganizationalWorkbenchForm {

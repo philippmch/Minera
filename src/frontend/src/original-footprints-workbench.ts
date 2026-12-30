@@ -99,7 +99,7 @@ export function originalFootprintsFields(form: OriginalFootprintsForm, sourceNam
   return fields;
 }
 export function originalFootprintsRoleHelp(operation: OriginalFootprintsOperation, role: OriginalFootprintsRole): string {
-  if (role === "model") return "Independent normative Footprint with all sixteen native storage fields; omitted members retain native defaults.";
+  if (role === "model") return "Independent normative Footprint with all sixteen native storage fields; omitted members retain the defaults.";
   if (role === "observed") return originalFootprintsObservedVector(operation) ? "Ordered original Footprint[]; vector order and duplicate trace keys remain distinct from native set contents." : "Independent observed Footprint; no activity registry, consistency inference or model discovery.";
   if (role === "source") return "Independent original source; import mode uses the actual selected adapter, and raw_log uses the full raw EventLog constructor. Diagnostics consumes an explicitly prepared EventLog.";
   if (role === "tree") return "Independent PTML or exact process-tree constructor JSON; no cached tree or graph activity IDs.";

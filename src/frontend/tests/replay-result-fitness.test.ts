@@ -10,7 +10,7 @@ function value(): ReplayResultFitnessValue {
 }
 describe("precomputed replay-result fitness", () => {
   afterEach(()=>vi.unstubAllGlobals());
-  it("preserves the original request and omits the native default variant", () => {
+  it("preserves the original request and omits the default variant", () => {
     const form=defaultReplayResultFitnessForm(); form.json='[ {"missing":9007199254740993,"consumed":"340282366920938463463374607431768211456"} ]';
     expect(replayResultFitnessRequest(form)).toEqual({input_kind:"token",input_json:form.json});
   });

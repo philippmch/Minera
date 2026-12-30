@@ -620,11 +620,9 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   const besideOrder = ({ deed, group, at, cases, held }: ShareChange) => deed.kind !== "order" && deed.kind !== "of" && group !== null && Math.abs(held[1] / cases[1] - held[0] / cases[0]) < FAR_APART && Boolean(changes.order?.some((order) => order.group?.id === group.id && Math.abs(order.at - at) <= 1));
   // More brokers make the cases longer, and more of them hand in papers: what follows from a cause named already is no news of its own.
   // Round LM-C296: since July more of the cats are put down, and fewer adopted: one change, told by what they do now, and "What changed" has the other side.
-  const ups = shareChanges(changes).filter(({ deed }) => deed.kind !== "of" && deed.kind !== "order"), rises = ({ held, cases }: ShareChange) => held[1] / cases[1] > held[0] / cases[0];
+  const ups = shareChanges(changes).filter(({ deed }) => deed.kind !== "of" && deed.kind !== "order");
   const otherSide = (share: ShareChange) => share.group !== null && ups.includes(share) && ups.slice(0, ups.indexOf(share)).some((other) => other.group?.id === share.group!.id && Math.abs(other.at - share.at) <= 1 && rises(other) !== rises(share));
-  // Round RB: since September 23% of the permits go through “Documents requested”, 34% before; that 7% do so more than once, 14% before, is the same fall, and took a second line.
-  const onceMore = (share: ShareChange) => share.deed.kind === "again" && all.some((other) => other.deed.kind === "through" && other.deed.step === (share.deed as { step: number }).step && other.group?.id === share.group?.id && Math.abs(other.at - share.at) <= 1 && rises(other) === rises(share));
-  for (const share of shareChanges(changes)) if (!within.has(share) && !besideOrder(share) && !otherSide(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration), sharedBy(share), onceMore(share) ? { slight: true } : undefined);
+  for (const share of shareChanges(changes)) if (!within.has(share) && !besideOrder(share) && !otherSide(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration), sharedBy(share), onceMore(share, all) ? { slight: true } : undefined);
   for (const change of changes.amounts) tell(false, valueChangeTold(change, names, duration), partOf(change.group));
   for (const spell of passedShares(changes, names, duration)) tell(false, spell.told, { places: spell.behind, words: spell.cases }, spell);
   return out;
@@ -635,6 +633,12 @@ export const limitMoves = ({ steps }: LogChanges): readonly ShareChange[] => ste
 
 /** The other findings told as a share of the cases, in the order they are told: which cases come, what they keep and what they do. */
 export const shareChanges = ({ kinds, targets, steps, alone, order, ends, onward }: LogChanges): readonly ShareChange[] => [...kinds, ...targets, ...(alone ? [alone] : []), ...order ?? [], ...ends ?? [], ...onward ?? [], ...steps.filter(({ limit }) => !limit)];
+
+const rises = ({ held, cases }: ShareChange) => held[1] / cases[1] > held[0] / cases[0];
+/** Round RB: since September 23% of the permits go through “Documents requested”, 34% before; that 7% do so more than once, 14% before, is the same fall, and took a second line. */
+const onceMore = (share: ShareChange, all: readonly ShareChange[]): boolean => share.deed.kind === "again" && all.some((other) => other.deed.kind === "through" && other.deed.step === (share.deed as { step: number }).step && other.group?.id === share.group?.id && Math.abs(other.at - share.at) <= 1 && rises(other) === rises(share));
+/** Round RC: nor is it told a second time by Timing and the report; the Excel file has every one. */
+export const toldShares = (changes: LogChanges): readonly ShareChange[] => { const all = shareChanges(changes); return all.filter((share) => !onceMore(share, [...all, ...limitMoves(changes)])); };
 
 /** Round LM-C104: the changed times that the cases' own longer or shorter durations do not name already. */
 export function furtherTimes(periods: GroupOverview | null | undefined, { parts, times }: LogChanges): readonly ValueChange[] {
