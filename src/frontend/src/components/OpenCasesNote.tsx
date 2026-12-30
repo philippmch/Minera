@@ -18,14 +18,14 @@ function Side({ side, end, when }: { side: CutSide; end: boolean; when: string }
   const one = side.ids.length === 1;
   const steps = side.steps.slice(0, SHOWN_STEPS);
   const more = side.steps.length - steps.length;
-  const { unended = [], openRows = 0 } = side, there = unended.reduce((sum, { cases }) => sum + cases, 0);
+  const { unended = [], openRows = 0, seen = false } = side, there = unended.reduce((sum, { cases }) => sum + cases, 0);
   const usual = side.usual.slice(0, 3).map((name) => `“${cutName(name)}”`).join(", ") + (side.usual.length > 3 ? ` and ${side.usual.length - 3} more` : "");
   return (
     <>
-      <strong>{numberFormat.format(side.ids.length)} case{one ? " was" : "s were"} probably {end ? "still running when the log ends" : "already running when the log begins"}</strong> ({when}):{" "}
+      <strong>{numberFormat.format(side.ids.length)} case{one ? " was" : "s were"}{seen && !steps.length ? "" : " probably"} {end ? "still running when the log ends" : "already running when the log begins"}</strong> ({when}):{" "}
       {openRows > 0 && <>{openRows === side.ids.length ? one ? "it has" : "they have" : `${numberFormat.format(openRows)} of them ${openRows === 1 ? "has" : "have"}`} steps in the file that nobody has done yet.{(there > 0 || steps.length > 0) && " "}</>}
       {there > 0 && <>
-        {there === side.ids.length ? one ? "its" : "their" : `${openRows > 0 ? "Of" : "of"} ${numberFormat.format(there)} the`} last step has started and not ended:{" "}
+        {there === side.ids.length ? one ? "its" : "their" : `${openRows > 0 ? "Of" : "of"} ${numberFormat.format(there)} the`} {seen ? `last state is one that others go on from, and the file shows ${there === 1 ? "it" : "them"} in it up to its end` : "last step has started and not ended"}:{" "}
         {unended.slice(0, SHOWN_STEPS).map(({ activity, name, cases }, index) => <span key={activity} title={name}>{index > 0 ? ", " : ""}“{cutName(name)}” ({numberFormat.format(cases)})</span>)}
         {unended.length > SHOWN_STEPS ? ` and ${unended.length - SHOWN_STEPS} more step${unended.length === SHOWN_STEPS + 1 ? "" : "s"}` : ""}.{steps.length > 0 && " "}
       </>}
@@ -95,7 +95,7 @@ export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false
   );
   return (
     <FoldingNote open={unfolded} className="open-cases-note reveal" label="Cases cut short by the log's time frame"
-      short={<><strong>{[...(open.end ? [`${runningWords(open.end.ids.length)} still running when the log ends`] : []), ...(open.start ? [`${runningWords(open.start.ids.length)} already running when it begins`] : [])].join(", ")}</strong>
+      short={<><strong>{[...(open.end ? [open.end.seen ? `${numberFormat.format(open.end.ids.length)} case${open.end.ids.length === 1 ? " is" : "s are"} not over when the file last shows ${open.end.ids.length === 1 ? "it" : "them"}` : `${runningWords(open.end.ids.length)} still running when the log ends`] : []), ...(open.start ? [`${runningWords(open.start.ids.length)} already running when it begins`] : [])].join(", ")}</strong>
         <WithoutThem one={one} typical={open.allMedian !== null && open.othersMedian !== null && movesTheMedian(open.allMedian, open.othersMedian) ? [shown(open.allMedian), shown(open.othersMedian)] : null} /></>}
       actions={<>
         {onFilter && <button type="button" className="lifecycle-steps-action" disabled={busy} onClick={() => onFilter(open.ids, false, text)}

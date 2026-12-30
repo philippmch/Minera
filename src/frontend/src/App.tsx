@@ -38,6 +38,7 @@ import {ReadingsApart} from "./read-apart";
 import {fileWithStepTexts, stepTexts, stepTextsText} from "./csv-step-texts";
 import {fileWithNumberedSteps, numberedStepsText} from "./csv-numbered-steps";
 import {fileWithStepsDown, stepsAcrossText} from "./csv-across";
+import {fileWithStepsUntil, stepsUntilText} from "./days-until";
 import {openEndsText} from "./csv-open-ends";
 import {firstStagesText} from "./csv-first-stages";
 import {fileWithNamesApart, fileWithRepeatedColumnsJoined, type RepeatedColumn} from "./csv-repeated";
@@ -165,6 +166,7 @@ import { KeepWholeCases } from "./components/KeepWholeCases";
 import { carrySystemMarks, NO_PERSON, setSystemMarks, systemMarksOf } from "./system-work";
 import { stillOpenIn } from "./overdue-rows";
 import { showStillOpen } from "./still-open";
+import { watchedIn } from "./watched-until";
 import { carryEndMarks, endMarksOf, followEndMarks, setEndMarks, showEndMarksOf } from "./end-marks";
 import { carryCaseRules, caseRulesOf, followRules, setCaseRules, type CaseRule } from "./case-rules";
 import { carryCaseTargets, caseTargetsOf, followTargets, setCaseTargets } from "./case-target";
@@ -992,7 +994,9 @@ export default function App() {
       // Round LM-C82: "Step 1, Date 1, Step 2, Date 2" on one row are events of their own.
       const steps = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart.current.once(file, fileWithNumberedSteps, sample, file.size > 1 << 16)
         // Round LM-C90: a column for each day or week, a whole way in one cell, a case in each column.
-        ?? await readApart.current.once(file, fileWithStepsDown, sample, file.size > 1 << 16);
+        ?? await readApart.current.once(file, fileWithStepsDown, sample, file.size > 1 << 16)
+        // Round LM-C310: how long until each thing happened, and whether it did, a row for each patient.
+        ?? await readApart.current.once(file, fileWithStepsUntil, sample, file.size > 1 << 16);
       if (!accepts()) return;
       if (steps) {
         file = opened = keepLeftOutColumns(file, steps);
@@ -1154,7 +1158,7 @@ export default function App() {
         const columns = restored ? null : header ? csvHeaderNames(header, usedDelimiter ?? ",") : analysis ? attributeNames(analysis) : null;
         // Round LM-C299: before anything is worked out from its cases, which of them have steps in the file that nobody has done yet.
         const untimed = analysis?.trace_summary?.untimed_rows, spanNow = analysis ? logSpan(analysis) : null, clockNow = analysis ? dataClock(analysis) : undefined;
-        const stillOpen = untimed && !untimed.events && untimed.missing > 0 && spanNow && clockNow ? await stillOpenIn(file, options.delimiter ?? ",", options, clockNow, spanNow[1]) : null;
+        const stillOpen = untimed && !untimed.events && untimed.missing > 0 && spanNow && clockNow ? await stillOpenIn(file, options.delimiter ?? ",", options, clockNow, spanNow[1]) : spanNow ? await watchedIn(file, options.delimiter ?? ",", options, spanNow[1]) : null;
         if (!accepts()) return;
         const chosen = chosenColumns(miningOptions, joinedFileChoice(picked));
         rememberUnnamedZone(descriptor.source_id, noZone);
@@ -2627,8 +2631,8 @@ export default function App() {
         {firstStagesText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{firstStagesText(source.file)}</p></div>
         )}
-        {stepsAcrossText(source.file) && (
-          <div className="lifecycle-steps-notice" role="status"><p>{stepsAcrossText(source.file)}</p></div>
+        {(stepsAcrossText(source.file) ?? stepsUntilText(source.file)) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{stepsAcrossText(source.file) ?? stepsUntilText(source.file)}</p></div>
         )}
         {hl7Note(source.file) && <div className="lifecycle-steps-notice" role="status"><p>{hl7NoteText(hl7Note(source.file)!)}</p></div>}
         {xesStepWordsText(source.file) && <div className="lifecycle-steps-notice" role="status"><p>{xesStepWordsText(source.file)}</p></div>}

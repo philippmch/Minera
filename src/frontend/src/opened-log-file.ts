@@ -30,6 +30,7 @@ import { fileWithoutPadding } from "./csv-padded";
 import { keepRowOrder } from "./csv-row-order";
 import { keepNumberedSteps } from "./csv-numbered-steps";
 import { keepStepsAcross } from "./csv-across";
+import { keepStepsUntil } from "./days-until";
 import { keepOpenEnds } from "./csv-open-ends";
 import { keepFirstStages } from "./csv-first-stages";
 import { keepJsonCells } from "./csv-json-cells";
@@ -743,6 +744,7 @@ export function keepSourceNotes(from: File, to: File): File {
   keepJsonTableNote(from, to);
   keepNumberedSteps(from, to);
   keepStepsAcross(from, to);
+  keepStepsUntil(from, to);
   keepOpenEnds(from, to);
   keepFirstStages(from, to);
   keepJsonCells(from, to);
@@ -806,6 +808,7 @@ export function keepLeftOutColumns(from: File, to: File): File {
   // Round LM-C82: and the numbered steps read as rows.
   keepNumberedSteps(from, to);
   keepStepsAcross(from, to);
+  keepStepsUntil(from, to);
   keepOpenEnds(from, to);
   keepFirstStages(from, to);
   keepJsonCells(from, to);

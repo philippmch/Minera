@@ -8,6 +8,15 @@ import { amountNamed, caseNamed, looksLikeDate, personNamed, subjectNamed, surel
 
 const NUMBER = /^[-+]?\d+(?:[.,]\d+)?(?:e[-+]?\d+)?$/i, BROKEN = /[.,]\d/;
 const ROWS = 20;
+/** Round LM-C310: what somebody is, and never what was done: "sex", taken for the step of an outbreak's patients. */
+const TRAIT = /^(?:sex|gender|geschlecht|sexe|sexo|sesso|geslacht|kon|age(?: ?group)?|alter|race|ethnicity|blood ?(?:type|group))$/i, YES_NO = /^(?:y|n|yes|no|ja|nein|oui|non|s[ií]|true|false|0|1)$/i;
+/** What is said of a list of people with a day each and nothing done: no way through anything. `step`: what was taken for it. */
+export function oneDayEachText(names: readonly string[], rows: readonly (readonly string[])[], roles: { caseColumn?: string; activityColumn?: string }): string | null {
+  const values = (name: string | undefined) => { const at = names.indexOf(name ?? ""); return at < 0 ? [] : rows.map((row) => (row[at] ?? "").trim()).filter(Boolean); };
+  const own = values(roles.caseColumn), step = values(roles.activityColumn);
+  if (rows.length < ROWS || own.length < rows.length * 0.95 || new Set(own).size < own.length || !TRAIT.test(roles.activityColumn ?? "") && !(step.length > 0 && step.every((value) => YES_NO.test(value)))) return null;
+  return `Each row of this file is somebody or something of its own (“${roles.caseColumn}”) with one time at most, and no column says what was done then (“${roles.activityColumn}” does not). A log needs two steps or more of a case: other date columns, or rows of the same case. If a column does say what happened, choose it below.`;
+}
 
 /** What is said of a table whose columns are figures alone; null for any other. `untimed`: it has no column of times. */
 export function figuresOnlyText(names: readonly string[], rows: readonly (readonly string[])[], untimed: boolean): string | null {

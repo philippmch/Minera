@@ -10,11 +10,11 @@
 // from whoever began it.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { looksLikeDate, personNamed, surelyStep } from "./csv-column-guess";
-import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
+import { fileRewrittenInPieces, forEachPieceOf, unixTimeUnit } from "./csv-date-time";
 
 /** The columns added, and what the second says. */
 export const CONVERSATION_COLUMN = "Conversation", MESSAGE_COLUMN = "Message or reply";
-export const FIRST_MESSAGE = "First message", REPLY = "Reply", FOLLOW_UP = "Follow-up";
+export const FIRST_MESSAGE = "First message", REPLY = "Reply", FOLLOW_UP = "Follow-up", COMMENT = "Comment";
 
 const plain = (name: string) => name.replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z\d]+/g, " ").trim();
 const ANSWERS = /^(?:in )?(?:repl(?:y|ied|ies)|response|respond(?:s|ed)?|answer(?:s|ed)?) to(?: |$)/, PARENT = /^parent(?: (?:comment|message|post|tweet|mail|email|reply|entry|note))?(?: (?:id|no|nr|key|uuid))?$/;
@@ -26,19 +26,31 @@ const ROWS = 10;
 /** Of the messages that answer one, the share whose other message the table has. */
 const IN_TABLE = 0.2;
 
-export interface ReplyColumns { own: string; answers: string; date: string; writer?: string }
+/** `thread`: round LM-C310, the column of what is talked about, where each message names that too (Reddit's "link_id" beside "parent_id"). */
+export interface ReplyColumns { own: string; answers: string; date: string; writer?: string; thread?: string }
+/** Reddit says of which kind each id is: "t1_" a comment, "t3_" what was posted. */
+const bareId = (id: string) => id.replace(/^t\d_/, "");
 
 /** The columns of a table of messages that answer each other, or null for any other table. */
 export function replyColumns(names: readonly string[], rows: readonly (readonly string[])[]): ReplyColumns | null {
-  if (rows.length < ROWS || names.includes(CONVERSATION_COLUMN) || names.some((name) => surelyStep(name) || TOGETHER.test(plain(name)))) return null;
+  if (rows.length < ROWS || names.includes(CONVERSATION_COLUMN) || names.some((name) => surelyStep(name))) return null;
+  const threads = names.flatMap((name, at) => TOGETHER.test(plain(name)) ? [at] : []);
+  if (threads.length > 1) return null;
   const cells = (at: number) => rows.map((row) => (row[at] ?? "").trim()).filter(Boolean), text = names.some((name) => TEXT.test(plain(name)));
   if (!text) return null;
   const own = names.findIndex((name, at) => OWN_ID.test(plain(name)) && cells(at).length === rows.length && new Set(cells(at)).size === rows.length);
-  const answers = names.findIndex((name, at) => at !== own && (ANSWERS.test(plain(name)) || PARENT.test(plain(name))) && !/user|author|name|count|status$/.test(plain(name)) && cells(at).length > 0 && cells(at).length < rows.length && cells(at).every((value) => !/\s/.test(value)));
-  const date = names.findIndex((_, at) => { const filled = cells(at); return filled.length === rows.length && filled.every(looksLikeDate); });
+  const answers = names.findIndex((name, at) => at !== own && (ANSWERS.test(plain(name)) || PARENT.test(plain(name))) && !/user|author|name|count|status$/.test(plain(name)) && cells(at).length > 0 && (threads.length > 0 || cells(at).length < rows.length) && cells(at).every((value) => !/\s/.test(value)));
+  const date = names.findIndex((_, at) => { const filled = cells(at); return filled.length === rows.length && (filled.every(looksLikeDate) || /(?:^| )(?:created|time|timestamp|date|utc|published)(?: |$)/.test(plain(names[at])) && unixTimeUnit(rows as string[][], at) !== null); });
   if (own < 0 || answers < 0 || date < 0) return null;
+  // What a ticket's comments hang below is no matter; where a message can answer another one of its thread, that tells more than its text.
+  // A message and the one it answers are in one thread, or the column names something else.
+  const [thread] = threads;
+  if (thread !== undefined) {
+    const about = new Map(rows.map((row) => [bareId((row[own] ?? "").trim()), (row[thread] ?? "").trim()])), pairs = rows.flatMap((row) => { const other = about.get(bareId((row[answers] ?? "").trim())); return other === undefined ? [] : [other === (row[thread] ?? "").trim()]; });
+    if (thread === answers || cells(thread).length < rows.length || !pairs.length || !pairs.every(Boolean)) return null;
+  }
   const writers = names.flatMap((name, at) => at !== own && at !== answers && (WRITER.test(plain(name)) || personNamed(name)) && cells(at).length >= rows.length * 0.8 ? [name] : []);
-  return { own: names[own], answers: names[answers], date: names[date], ...(writers.length ? { writer: writers.find((name) => WRITER.test(plain(name))) ?? writers[0] } : {}) };
+  return { own: names[own], answers: names[answers], date: names[date], ...(thread === undefined ? {} : { thread: names[thread] }), ...(writers.length ? { writer: writers.find((name) => WRITER.test(plain(name))) ?? writers[0] } : {}) };
 }
 
 /** For each message the first of its conversation: the one it answers, the one that answered, and so on; one the table lacks too. */
@@ -69,13 +81,15 @@ export async function fileWithConversations(file: File, sample: string, truncate
   const lines = csvDataRows(sample, truncated, 400), delimiter = delimiterForHeader(file.name, header, lines) ?? ",", names = csvHeaderNames(header, delimiter);
   const found = replyColumns(names, lines.map((line) => csvHeaderNames(line, delimiter)));
   if (!found) return null;
-  const own = names.indexOf(found.own), to = names.indexOf(found.answers), by = found.writer === undefined ? -1 : names.indexOf(found.writer);
-  const answers = new Map<string, string>(), writers = new Map<string, string>();
+  const own = names.indexOf(found.own), to = names.indexOf(found.answers), by = found.writer === undefined ? -1 : names.indexOf(found.writer), about = found.thread === undefined ? -1 : names.indexOf(found.thread), plainId = about < 0 ? (id: string) => id.trim() : (id: string) => bareId(id.trim());
+  const answers = new Map<string, string>(), writers = new Map<string, string>(), threads = new Set<string>();
   await forEachPieceOf(file, (text) => {
     for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) {
-      const values = csvHeaderNames(record, delimiter), id = (values[own] ?? "").trim();
+      const values = csvHeaderNames(record, delimiter), id = plainId(values[own] ?? "");
       if (!id) continue;
-      answers.set(id, (values[to] ?? "").trim());
+      const other = plainId(values[to] ?? "");
+      answers.set(id, about >= 0 && other === plainId(values[about] ?? "") ? "" : other);
+      if (about >= 0) threads.add((values[about] ?? "").trim());
       if (by >= 0) writers.set(id, (values[by] ?? "").trim());
     }
   });
@@ -84,16 +98,21 @@ export async function fileWithConversations(file: File, sample: string, truncate
   if (known < replies * IN_TABLE || known < 1) return null;
   const first = firstMessages(answers), conversations = new Set(first.values()).size;
   const said = (id: string): string => {
+    if (about >= 0) {
+      const other = answers.get(id), before = other && answers.get(other), who = writers.get(id);
+      return !other ? COMMENT : who && before && writers.get(before) === who ? FOLLOW_UP : REPLY;
+    }
     const begun = first.get(id);
     if (begun === undefined || begun === id) return FIRST_MESSAGE;
     const who = writers.get(begun);
     return who && writers.get(id) === who ? FOLLOW_UP : REPLY;
   };
   const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, at) => {
-    const values = csvHeaderNames(record, delimiter), id = (values[own] ?? "").trim();
-    return record + delimiter.repeat(Math.max(1, names.length - values.length + 1)) + (at === 0 ? [CONVERSATION_COLUMN, MESSAGE_COLUMN] : [first.get(id) ?? id, said(id)]).map((value) => cell(value, delimiter)).join(delimiter);
+    const values = csvHeaderNames(record, delimiter), id = plainId(values[own] ?? "");
+    return record + delimiter.repeat(Math.max(1, names.length - values.length + 1)) + (at === 0 ? [CONVERSATION_COLUMN, MESSAGE_COLUMN] : [about < 0 ? first.get(id) ?? id : (values[about] ?? "").trim(), said(id)]).map((value) => cell(value, delimiter)).join(delimiter);
   }).join("\n") + "\n");
-  read.set(written, `“${found.answers}” says which message each one answers, so a case is a conversation (${conversations.toLocaleString("en-US")} of them), called by its first message: “${CONVERSATION_COLUMN}”. The steps are “${FIRST_MESSAGE}”, “${REPLY}”${by >= 0 ? ` and “${FOLLOW_UP}”, a later message of whoever began it` : ""}.`);
+  read.set(written, about >= 0 ? `“${found.answers}” says which message each one answers, so the steps are “${COMMENT}”, for one that answers none, “${REPLY}”${by >= 0 ? ` and “${FOLLOW_UP}”, where somebody answers a reply to their own` : ""}. A case is all that was written below one “${found.thread}” (${threads.size.toLocaleString("en-US")} of them).`
+    : `“${found.answers}” says which message each one answers, so a case is a conversation (${conversations.toLocaleString("en-US")} of them), called by its first message: “${CONVERSATION_COLUMN}”. The steps are “${FIRST_MESSAGE}”, “${REPLY}”${by >= 0 ? ` and “${FOLLOW_UP}”, a later message of whoever began it` : ""}.`);
   return written;
 }
 

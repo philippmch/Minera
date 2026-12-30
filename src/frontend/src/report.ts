@@ -1033,7 +1033,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
     ` take ${longerWord(step.median, step.othersMedian)}: typically ${duration(step.median)}, the others ${duration(step.othersMedian)}.`,
   ]);
   const running = f.endings?.open?.end?.ids.length ?? 0, stopped = f.endings?.stopped?.ids.length ?? 0;
-  if (running && !mostStop(f.endings?.stopped) && !casesLast(f.endings)) tell(null, [{ b: counted(running, "case") }, ` ${running === 1 ? "was" : "were"} probably still running when the log ends, so ${running === 1 ? "its duration reads" : "their durations read"} short.`]);
+  // Round LM-C310: "half the cases finish within 31 days" of accounts most of which are still active says little: how long those took that are over does.
+  const open = f.endings?.open, seen = open?.end?.seen, over = open && open.othersMedian && open.allMedian !== null && 2 * running > open.total && duration(open.othersMedian) !== duration(open.allMedian) ? duration(open.othersMedian) : null;
+  if (running && !mostStop(f.endings?.stopped) && !casesLast(f.endings)) tell(null, [{ b: counted(running, "case") }, ` ${seen ? running === 1 ? "is" : "are" : running === 1 ? "was" : "were"} ${seen ? "not over when the file last shows them" : "probably still running when the log ends"}, so ${running === 1 ? "its duration reads" : "their durations read"} short${over ? ": those that are over typically took " : "."}`, ...(over ? [{ b: over }, "."] : [])]);
   if (!along && mostStop(f.endings?.stopped)) {
     // Round LM-C87: where most cases leave off, how many get to the end is the finding.
     const { finished, total, usual, steps } = f.endings!.stopped!;
@@ -1222,7 +1224,22 @@ export function summaryBlocks(items: readonly SummaryItem[], opened: readonly Su
   const whole: ReportBlock[] = [{ kind: "list", items: items.map(({ text }) => text) }];
   if (items.length <= SHORT_ENOUGH) return whole;
   const written = ({ text }: SummaryItem) => JSON.stringify(text), shown = new Set(opened.map(written)), first = items.filter((item) => item.at === null || shown.has(written(item))), rest = items.filter((item) => !first.includes(item));
-  return rest.length < WORTH_A_LIST ? whole : [{ kind: "list", items: first.map(({ text }) => text) }, { kind: "subheading", text: "Also found" }, { kind: "list", items: rest.map(({ text }) => text) }];
+  return rest.length < WORTH_A_LIST ? whole : [{ kind: "list", items: first.map(({ text }) => text) }, ...alsoFound(rest)];
+}
+
+/**
+ * Round LM-C310: below it stood 40 lines on what changed, how long cases take and which way they go, all mixed. Each has a heading of its own
+ * where there are many; what only a line or two is about stays with the last.
+ */
+const FOR_HEADINGS = 10, UNDER_ONE = 3;
+const IN_TIME = /^Since |^In (?:\p{Lu}\p{L}{2} )?\d{4}|^Cases .* started in |^\S+ of the cases started in | is new since | has not come since /u, LONG = /\btypically (?:wait|spend|take)|\btakes? (?:much )?(?:longer|less time|more than)|^Cases spend|\bdurations? read|\bwaits? /u;
+function alsoFound(items: readonly SummaryItem[]): ReportBlock[] {
+  const groups: [heading: string, items: SummaryItem[]][] = [["How long cases take", []], ["What changed over time", []], ["Which way cases go", []]];
+  for (const item of items) { const text = plainText(item.text); groups[IN_TIME.test(text) ? 1 : LONG.test(text) || item.at?.view === "timing" && !/ go on to | comes instead /.test(text) ? 0 : 2][1].push(item); }
+  const list = (own: readonly SummaryItem[]): ReportBlock => ({ kind: "list", items: own.map(({ text }) => text) }), told = groups.filter(([, own]) => own.length >= UNDER_ONE);
+  if (items.length < FOR_HEADINGS || told.length < 2) return [{ kind: "subheading", text: "Also found" }, list(items)];
+  const few = items.filter((item) => !told.some(([, own]) => own.includes(item)));
+  return told.flatMap(([heading, own], at) => [{ kind: "subheading", text: `Also found: ${heading.charAt(0).toLowerCase()}${heading.slice(1)}` }, list(at === told.length - 1 ? [...own, ...few] : own)]);
 }
 
 /** The sections a log has something to say in, in the order of REPORT_SECTIONS. */

@@ -27,10 +27,11 @@ describe("round LM-C90: a column for each day or week", () => {
   it("gives each state a row on the first day it is seen", async () => {
     const read = await down(board), rows = await table(read!);
     expect(rows).toEqual([
-      ["Order", "Customer", "Status", "Date"],
-      ["SO-1", "Acme", "Ordered", "2025-03-03"], ["SO-1", "Acme", "Picking", "2025-03-05"], ["SO-1", "Acme", "Shipped", "2025-03-06"],
-      ["SO-2", "Globex", "Ordered", "2025-03-04"],
-      ["SO-3", "Acme", "Ordered", "2025-03-03"], ["SO-3", "Acme", "Picking", "2025-03-04"], ["SO-3", "Acme", "Ordered", "2025-03-05"],
+      // Round LM-C310: and until when the last one was seen, where that is later.
+      ["Order", "Customer", "Status", "Date", "seen until"],
+      ["SO-1", "Acme", "Ordered", "2025-03-03", ""], ["SO-1", "Acme", "Picking", "2025-03-05", ""], ["SO-1", "Acme", "Shipped", "2025-03-06", ""],
+      ["SO-2", "Globex", "Ordered", "2025-03-04", "2025-03-06"],
+      ["SO-3", "Acme", "Ordered", "2025-03-03", ""], ["SO-3", "Acme", "Picking", "2025-03-04", ""], ["SO-3", "Acme", "Ordered", "2025-03-05", ""],
     ]);
     expect(guessCsvRoles(rows[0], rows.slice(1))).toMatchObject({ caseColumn: "Order", activityColumn: "Status", timestampColumn: "Date" });
     expect(stepsAcrossText(read)).toContain("a column for each day (4 from 2025-03-03 to 2025-03-06)");
@@ -38,7 +39,7 @@ describe("round LM-C90: a column for each day or week", () => {
 
   it("reads calendar weeks without a year as those of the year the file was saved, and on into the next", async () => {
     const read = await down([["Bauteil", "KW 51", "KW 52", "KW 1", "KW 2"], ["B-1", "offen", "in Arbeit", "in Arbeit", "fertig"], ["B-2", "offen", "offen", "geprüft", "fertig"]], ";");
-    expect((await table(read!, ";")).slice(1, 4)).toEqual([["B-1", "offen", "2025-12-15"], ["B-1", "in Arbeit", "2025-12-22"], ["B-1", "fertig", "2026-01-05"]]);
+    expect((await table(read!, ";")).slice(1, 4)).toEqual([["B-1", "offen", "2025-12-15", ""], ["B-1", "in Arbeit", "2025-12-22", ""], ["B-1", "fertig", "2026-01-05", ""]]);
     expect(stepsAcrossText(read)).toContain("2025 is taken");
   });
 

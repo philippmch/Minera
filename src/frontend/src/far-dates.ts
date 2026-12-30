@@ -6,6 +6,7 @@
 // left out.
 
 import { eventTimes } from "./attribute-breakdown";
+import { MADE_UP_DAY } from "./made-up-day";
 import { inChunks, sharedSlices, type Slices, wholly } from "./slices";
 import type { Trace } from "./types";
 
@@ -46,7 +47,8 @@ function* findFarDates(traces: readonly Trace[]): Slices<FarDates | null> {
     }
   });
   const range = total >= FEWEST ? closeStretches(stretches, total) : null;
-  if (!range) return null;
+  // Round LM-C310: rows counted from a start of their own are watched for as long as each was: nobody mistyped a date.
+  if (!range || traces.length > 0 && eventTimes(traces[0])[0] === Date.parse(MADE_UP_DAY)) return null;
   const cases: string[] = [], days = new Map<number, number>();
   let first = Infinity, last = -Infinity, events = 0;
   yield* inChunks(traces.length, (from, to) => {

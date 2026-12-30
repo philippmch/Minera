@@ -30,7 +30,7 @@ import { inChunks, onceThere, sharedSlices, type Slices } from "./slices";
 import { casesOfTable } from "./step-columns";
 import { readStored, writeStored } from "./storage";
 import { unendedSlices } from "./open-steps";
-import { shownStillOpen } from "./still-open";
+import { allComplete, shownStillOpen } from "./still-open";
 import { OPEN_WAIT_SHARE, stillUsualSlices, usualWait } from "./usual-waits";
 import type { WorkingSchedule } from "./working-hours";
 import { ascending, inOrder, orderOf } from "./sorted";
@@ -432,6 +432,7 @@ const markRunningOf = sharedSlices<{ running: Uint8Array; stalled: ReadonlySet<n
 
 function* markRunning(table: FlatCases, end: number | null = null): Slices<{ running: Uint8Array; stalled: ReadonlySet<number> }> {
   const { lastStep, lastTime, ending, withStep, usual, waits, logEnd } = yield* lastStepsOf(table, end), size = lastStep.length, count = ending.length, running = new Uint8Array(size), within = new Float64Array(count).fill(NaN);
+  if (allComplete()) return { running, stalled: new Set() };
   for (let step = 0; step < count; step++) {
     if (!ending[step] || usual[step] || !waits[step].length) continue;
     within[step] = usualWait(waits[step]);

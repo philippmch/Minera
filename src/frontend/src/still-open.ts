@@ -13,10 +13,14 @@ export interface StillOpen {
   end: number;
   /** How many of the rows a column says are not done. */
   rows?: number;
+  /** Round LM-C310: they are open as the file sees them in their last state up to its end (watched-until.ts), not for a row of theirs. */
+  seen?: boolean;
+  /** Round LM-C310: none of the log's cases is unfinished, begun earlier or stopped early: they are what a timetable says. */
+  complete?: boolean;
 }
 
 /** What tells two such lists apart: they are of one log. */
-export const openKey = (open: StillOpen | null | undefined): string => open ? [open.end, open.ids.length, open.ids[0], open.ids[open.ids.length - 1]].join("\u0000") : "";
+export const openKey = (open: StillOpen | null | undefined): string => open ? [open.end, open.ids.length, open.ids[0], open.ids[open.ids.length - 1], open.seen, open.complete].join("\u0000") : "";
 
 let shown: StillOpen | null = null, byId: ReadonlyMap<string, number | null> = new Map();
 /** Says which cases of the log on the screen are open; before anything is worked out from its cases. */
@@ -27,6 +31,8 @@ export function showStillOpen(open: StillOpen | null): void {
   byId = new Map(open?.ids.map((id, at) => [id, open.until[at]]));
 }
 export const shownStillOpen = (): StillOpen | null => shown;
+/** Round LM-C310: whether none of the cases of the log on the screen is unfinished. */
+export const allComplete = (): boolean => shown?.complete === true;
 
 /** 1 for each of these cases that has an open step after its last one, which was at `last` (ms); null where none has. `end`: when their log ends. */
 export function openByRows(ids: readonly string[], last: (index: number) => number, end: number): Uint8Array | null {

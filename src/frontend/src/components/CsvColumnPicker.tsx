@@ -25,6 +25,7 @@ import {stepClocksText} from "../csv-step-clocks";
 import {fileInRowOrder, positionColumn, ROW_ORDER} from "../csv-row-order";
 import {numberedStepsText} from "../csv-numbered-steps";
 import {stepsAcrossText} from "../csv-across";
+import {stepsUntilText} from "../days-until";
 import {fileWithOpenEnds, hasOpenEnds} from "../csv-open-ends";
 import {jsonCellsText} from "../csv-json-cells";
 import {unknownMarksText} from "../csv-unknown-marks";
@@ -46,7 +47,7 @@ import {mailDomainsText} from "../mail-domains";
 import {salesLinesText} from "../sales-lines";
 import {repliesText} from "../reply-threads";
 import {tripsText} from "../trips";
-import {figuresOnlyText} from "../figures-only";
+import {figuresOnlyText, oneDayEachText} from "../figures-only";
 import {blankStepsText} from "../csv-blank-steps";
 import {statusRowsText} from "../csv-status-rows";
 import {relativeTimesText} from "../csv-relative-times";
@@ -525,7 +526,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
           if (later !== undefined) roles.resourceColumn = later;
         }
       }
-      const bare = result && !initial && byFile === undefined && !inStatus && !(table?.caseColumn || table?.likely) && !history && !told && !tripsText(file) ? figuresOnlyText(result.names, rows, noTimes(result.names, rows)) : null;
+      const bare = result && !initial && byFile === undefined && !inStatus && !(table?.caseColumn || table?.likely) && !history && !told && !tripsText(file) ? figuresOnlyText(result.names, rows, noTimes(result.names, rows)) ?? oneDayEachText(result.names, rows, roles) : null;
       setFigures(bare);
       if (bare) for (const role of ["caseColumn", "activityColumn", "resourceColumn", "lifecycleColumn"] as const) delete roles[role];
       setPicked(roles);
@@ -795,7 +796,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {jsonCellsText(file) && <p className="filters-hint">{jsonCellsText(file)}</p>}
     {stepTextsText(file) && <p className="filters-hint">{stepTextsText(file)}</p>}
     {numberedStepsText(file) && <p className="filters-hint">{numberedStepsText(file)}</p>}
-    {stepsAcrossText(file) && <p className="filters-hint">{stepsAcrossText(file)}</p>}
+    {(stepsAcrossText(file) ?? stepsUntilText(file)) && <p className="filters-hint">{stepsAcrossText(file) ?? stepsUntilText(file)}</p>}
     {shortened.length > 0 && <p className="miner-card-error" role="alert">{shortenedIdsText(shortened)}</p>}
     {mendedNote(file) && <p className="filters-hint">{mendedText(mendedNote(file)!)}</p>}
     {readAmounts(file).length > 0 && <p className="filters-hint">{amountsText(readAmounts(file))}</p>}

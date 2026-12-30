@@ -5,6 +5,7 @@
 // two cases with the steps "C" and "O", OpenProject's with the persons as steps, and a Moodle course's log as three cases
 // at the day the course began. What happened to an order stands in the papers that name it, two tables further on, and what
 // happened to a ticket in numbered kinds of notes.
+import { MADE_UP_DAY } from "./made-up-day";
 import { ASSIGNED, asStep, CUSTOMER, FROM_CUSTOMER, INTERNAL, Log, moment, REPLY, Tables, type Get, type Reader } from "./program-tables";
 import type { Slices } from "./slices";
 
@@ -95,7 +96,76 @@ function moodleStep(event: string): string {
   return component === "core" && name.startsWith("course_module_") ? `Course module ${said}` : part ? `${part} ${said}` : asStep(said);
 }
 
+const KIND_OF_ROUTE: Record<string, string> = { 0: "Tram", 1: "Subway", 2: "Rail", 3: "Bus", 4: "Ferry", 5: "Cable tram", 6: "Aerial lift", 7: "Funicular", 11: "Trolleybus", 12: "Monorail" };
+/** What is said of each trip whatever the timetable; by them one is known again (watched-until.ts). */
+export const TIMETABLE_COLUMNS = ["Route", "Service id"];
+/** "25:10:00" in seconds: a timetable goes on counting past midnight. NaN for an empty cell. */
+const timetableSeconds = (value: string): number => { const said = /^\s*(\d{1,2}):(\d\d)(?::(\d\d))?\s*$/.exec(value); return said ? Number(said[1]) * 3600 + Number(said[2]) * 60 + Number(said[3] ?? 0) : NaN; };
+const DAY_MS = 86_400_000, WEEK_FROM_SUNDAY = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const gtfsDay = (value: string): number => /^\d{8}$/.test(value.trim()) ? Date.UTC(Number(value.slice(0, 4)), Number(value.slice(4, 6)) - 1, Number(value.slice(6, 8))) : NaN;
+/** Two stops of one name further apart than this (about a kilometre) are two places: the four "86 St" of New York. */
+const FAR_APART = 0.01;
+
+/**
+ * Round LM-C310: a timetable as transport companies publish it (GTFS): which stop each trip calls at, when. Its zip opened by the
+ * two lines that say on which holidays a service does not run.
+ */
+function* timetable(tables: Tables, log: Log): Slices<void> {
+  // The first day each service runs: of its weekdays, or added by itself.
+  const first = new Map<string, number>(), off = new Set<string>();
+  yield* tables.each("calendar_dates", (get) => { if (get("exception_type") === "2") off.add(`${get("service_id")} ${gtfsDay(get("date"))}`); });
+  yield* tables.each("calendar", (get) => {
+    const service = get("service_id"), from = gtfsDay(get("start_date")), to = gtfsDay(get("end_date"));
+    for (let day = from; day <= to && day < from + 400 * DAY_MS; day += DAY_MS) if (get(WEEK_FROM_SUNDAY[new Date(day).getUTCDay()]) === "1" && !off.has(`${service} ${day}`)) { first.set(service, day); break; }
+  });
+  yield* tables.each("calendar_dates", (get) => { const day = gtfsDay(get("date")), service = get("service_id"); if (get("exception_type") === "1" && !((first.get(service) ?? Infinity) <= day)) first.set(service, day); });
+  const operators = yield* tables.names("agency", "agency_id", "agency_name"), routes = new Map<string, readonly [name: string, long: string, kind: string, operator: string]>();
+  yield* tables.each("routes", (get) => routes.set(get("route_id"), [get("route_short_name") || get("route_long_name") || get("route_id"), get("route_short_name") ? get("route_long_name") : "", KIND_OF_ROUTE[get("route_type")] ?? "", operators.get(get("agency_id")) ?? ""]));
+  const places = new Map<string, Array<{ name: string; lat: number; lon: number }>>(), stops = new Map<string, string>();
+  yield* tables.each("stops", (get) => {
+    const name = get("stop_name").trim() || get("stop_id"), lat = Number(get("stop_lat")), lon = Number(get("stop_lon")), known = places.get(name) ?? [];
+    let place = known.find((one) => !(Math.abs(one.lat - lat) > FAR_APART || Math.abs(one.lon - lon) > FAR_APART));
+    if (!place) known.push(place = { name: known.length ? `${name} (${get("parent_station") || get("stop_id")})` : name, lat, lon });
+    places.set(name, known);
+    stops.set(get("stop_id"), place.name);
+  });
+  const day = new Map<string, number>();
+  yield* tables.each("trips", (get) => {
+    const route = routes.get(get("route_id")), service = first.get(get("service_id"));
+    if (service !== undefined) day.set(get("trip_id"), service);
+    log.open(get("trip_id"), "", [route?.[0] ?? get("route_id"), route?.[1], get("trip_headsign"), get("direction_id"), get("service_id"), route?.[2], route?.[3]]);
+  });
+  let calls: Array<{ order: number; stop: string; from: number; to: number }> = [], trip = "";
+  /** A trip's stops; those between two with a time are said to be served evenly. */
+  const written = () => {
+    calls.sort((a, b) => a.order - b.order);
+    let before = -1;
+    calls.forEach((call, at) => {
+      if (!Number.isNaN(call.to)) { before = at; return; }
+      const after = calls.findIndex(({ from }, place) => place > at && !Number.isNaN(from));
+      if (before >= 0 && after > 0) call.from = call.to = Math.round(calls[before].to + (calls[after].from - calls[before].to) * (at - before) / (after - before));
+      if (!Number.isNaN(call.to)) before = at;
+    });
+    const base = day.get(trip) ?? Date.parse(`${MADE_UP_DAY}T00:00:00Z`), at = (time: number) => Number.isNaN(time) ? "" : new Date(base + time * 1000).toISOString().slice(0, 19).replace("T", " ");
+    for (const { order, stop, from, to } of calls) log.add(trip, stop, at(to), "", from < to ? at(from) : "", order);
+    calls = [];
+  };
+  // Nearly always written trip by trip; one that comes back is put in order as the log is written.
+  yield* tables.each("stop_times", (get) => {
+    if (get("trip_id") !== trip) { written(); trip = get("trip_id"); }
+    const from = timetableSeconds(get("arrival_time")), to = timetableSeconds(get("departure_time"));
+    calls.push({ order: Number(get("stop_sequence")), stop: stops.get(get("stop_id")) ?? get("stop_id"), from: Number.isNaN(from) ? to : from, to: Number.isNaN(to) ? from : to });
+  });
+  written();
+}
+
 export const MORE_READERS: readonly Reader[] = [
+  {
+    program: "a transport timetable (GTFS)", told: "Each trip is a case; its steps are the stops it calls at, by the timetable, on the first day it runs.",
+    about: ["Route", "Route name", "Destination", "Direction", "Service id", "Vehicle", "Operator"],
+    needs: [["stop_times", "trip_id", "stop_id", "arrival_time", "stop_sequence"], ["trips", "trip_id", "route_id", "service_id"], ["stops", "stop_id", "stop_name"]],
+    read: timetable,
+  },
   {
     program: "GitLab", told: "Each issue or merge request is a case; its steps are when it was opened, assigned, commented and reviewed, the columns of the board it was moved to, and when it was merged, closed or opened again.",
     about: ["Project", "Kind", "Labels", "Title"],

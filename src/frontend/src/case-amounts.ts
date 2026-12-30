@@ -408,6 +408,12 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     if (kind === 0 && whole && /(?:^|[^a-z])(?:by|to)$/i.test(key.trim()) && personNamed(key)) continue;
     // Round LM-C183: nor do the years lifts were built in add up to anything.
     if (kind === 0 && whole && areYears([...values])) continue;
+    // Round LM-C310: nor the weights of a survey, by which each person asked counts for more or less than one: they come to as many as were asked.
+    if (kind === 1 && !whole && /^(?:weights?|gewicht|poids|peso)$/u.test(own[own.length - 1] ?? "")) {
+      let sum = 0, weighed = 0;
+      for (const value of last) if (!Number.isNaN(value)) { sum += value; weighed++; }
+      if (weighed >= 100 && Math.abs(sum / weighed - 1) < 0.02) continue;
+    }
     if (kind < 2 && restatesDuration(traces, (trace) => trace.attributes?.[key] ?? lastOf(trace, key))) continue;
     // What is paid in and paid out again comes one by one, even where two payments are the same.
     // Round LM-C100: a visit's cost goes up and down with the visits, though many cost the same, and so does each one's

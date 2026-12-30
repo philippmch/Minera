@@ -12,7 +12,7 @@ import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHea
 import { looksLikeDate } from "./csv-column-guess";
 import { fileRewrittenInPieces } from "./csv-date-time";
 import { monthOf } from "./loose-times";
-import { dayFirstColumn } from "./step-durations";
+import { dayFirstColumn, SEEN_UNTIL } from "./step-durations";
 
 const SAMPLE_ROWS = 200;
 const DAY = 86_400_000;
@@ -30,7 +30,7 @@ const monday = (year: number, week: number): string | null => {
   return iso(start + (week - 1) * 7 * DAY);
 };
 
-export type Period = "day" | "week" | "month";
+export type Period = "day" | "week" | "month" | "quarter" | "year";
 interface Named { period: Period; /** Null: the name leaves the year out. */ year: number | null; at: (year: number) => string | null; /** Its place in a year, to see where the next one begins. */ order: number }
 
 const WEEK_WORD = "(?:kw|kalenderwoche|week|wk|w|cw|semaine|sem|semana|settimana|uke|vecka|uge|tydzień)";
@@ -60,10 +60,45 @@ function named(column: string, dayFirst: boolean): Named | null {
     const month = monthOf(match[2]), year = match[3] ? Number(match[3]) + (match[3].length === 2 ? 2000 : 0) : null;
     return month ? on(year, month, Number(match[1])) : null;
   }
+  const inQuarter = (number: number, year: number): Named => ({ period: "quarter", year, at: (own) => day(own, number * 3 - 2, 1), order: number });
+  if (match = /^q([1-4])[\s\-/'.]*(\d{4}|\d{2})$/i.exec(text)) return inQuarter(Number(match[1]), Number(match[2]) + (match[2].length === 2 ? 2000 : 0));
+  if (match = /^(\d{4})[\s\-/.]*q([1-4])$/i.exec(text)) return inQuarter(Number(match[2]), Number(match[1]));
+  if (match = /^(?:19|20)\d\d$/.exec(text)) return { period: "year", year: Number(text), at: (own) => day(own, 1, 1), order: 0 };
   if (match = /^(\p{L}{3,12})\.? ?[-/']? ?(\d{4})$/u.exec(text)) { const month = monthOf(match[1]); return month ? inMonth(Number(match[2]), month) : null; }
   if (match = /^(\p{L}{3,12})\.? (\d{1,2})(?:,? (\d{4}))?$/u.exec(text)) { const month = monthOf(match[1]); return month ? on(match[3] ? Number(match[3]) : null, month, Number(match[2])) : null; }
   return null;
 }
+
+/** Round LM-C310: "Jan-24" as Excel writes a month by itself, "Jul.93", "Jan 24", "24-Jan": the month and the number beside it. */
+const MONTH_NUMBER = /^(\p{L}{3,12})[.\s\-/'’]*(\d{2})$/u, NUMBER_MONTH = /^(\d{2})[.\s\-/'’]+(\p{L}{3,12})\.?$/u;
+/** Whether the numbers beside the months are years: the columns go from month to month, and over the new year to the next number. */
+function yearsOfMonths(names: readonly string[], thisYear: number): (Named | null)[] | null {
+  const found = names.map((name) => { const text = name.trim(), first = MONTH_NUMBER.exec(text), last = first ? null : NUMBER_MONTH.exec(text), month = monthOf(first?.[1] ?? last?.[2] ?? ""); return month ? { month, number: Number(first?.[2] ?? last![1]), first: !!first, blank: /\s/.test(text) } : null; });
+  const read = found.flatMap((one) => one ?? []);
+  if (read.length < 4) return null;
+  const year = (number: number) => number > thisYear % 100 + 10 ? 1900 + number : 2000 + number, at = read.map((one) => year(one.number) * 12 + one.month);
+  if (at.slice(1).filter((own, before) => own - at[before] === 1).length < (at.length - 1) * 0.8) return null;
+  // The 15th of each month reads the same way: "15 Jan, 15 Feb", or "Jan 15" as Americans write it.
+  if (new Set(read.map(({ number }) => number)).size === 1 && (!read[0].first || read[0].blank && Math.abs(year(read[0].number) - thisYear) > 3)) return null;
+  return found.map((one) => one && { period: "month", year: year(one.number), at: (own) => day(own, one.month, 1), order: one.month });
+}
+
+/** Round LM-C310: names that all say the same before or after the time: "Status 2024-01", "status_2024_02", "Mar 2024 Stage". */
+function sharedWords(names: readonly string[]): string[] | null {
+  const spoken = names.map((name) => name.trim().replace(/_/g, " ")), times = new Map<string, number>();
+  const parts = spoken.map((name) => ({ before: /^(\p{L}[\p{L} ]*?)[\s:.-]+(?=\S*\d)/u.exec(name), after: /[\s:.-]+(\p{L}[\p{L} ]*)$/u.exec(name) }));
+  for (const { before, after } of parts) for (const own of [before && `<${before[1]}`, after && `>${after[1]}`]) if (own) times.set(own, (times.get(own) ?? 0) + 1);
+  // Two sets of columns, a state and an owner a month, are left as they are.
+  const often = [...times].filter(([word, count]) => count >= 4 && !monthOf(word.slice(1)) && !new RegExp(`^${WEEK_WORD}$`, "i").test(word.slice(1)));
+  if (often.length !== 1) return null;
+  const [[word]] = often, own = word.slice(1);
+  return spoken.map((name, at) => {
+    const { before, after } = parts[at];
+    return word[0] === "<" ? before?.[1] === own ? name.slice(before[0].length).replace(/(?<=\d) (?=\d)/g, "-") : "" : after?.[1] === own ? name.slice(0, -after[0].length).replace(/(?<=\d) (?=\d)/g, "-") : "";
+  });
+}
+/** Cells that say there is nothing. */
+const NOTHING = /^(?:n\.?\/?a\.?|null|nan|nil|[-–—.?]+)$/i;
 
 /** A row for each order, a column for each day: what each of them held, and from when. */
 export interface DayColumns { kind: "days"; kept: number[]; days: Array<{ at: number; date: string }>; period: Period; /** The year taken for names without one. */ year: number | null; step: string; time: string }
@@ -137,15 +172,17 @@ function plannedDays(names: readonly string[], rows: readonly string[][], found:
 }
 
 function dayColumns(names: readonly string[], rows: readonly string[][], thisYear: number): DayColumns | PlannedCells | null {
-  const dayFirst = dayFirstColumn(names), found = names.map((name) => named(name, dayFirst));
-  const period = (["day", "week", "month"] as const).find((kind) => found.filter((each) => each?.period === kind).length >= 4);
+  const dayFirst = dayFirstColumn(names), read = (own: readonly string[]) => yearsOfMonths(own, thisYear) ?? own.map((name) => named(name, dayFirst));
+  const periodOf = (own: readonly (Named | null)[]) => (["day", "week", "month", "quarter", "year"] as const).find((kind) => own.filter((each) => each?.period === kind).length >= 4);
+  let found = read(names), period = periodOf(found);
+  if (!period) { const bare = sharedWords(names); if (bare) period = periodOf(found = read(bare)); }
   if (!period) return null;
   const places = found.flatMap((each, at) => each?.period === period ? [at] : []), kept = names.map((_, at) => at).filter((at) => !places.includes(at));
   const cells = period === "day" ? plannedDays(names, rows, found, places, kept, thisYear) : null;
   if (cells) return cells;
   if (!kept.length) return null;
   // What the cells hold are states: words, few of them, coming again. Hours, amounts and ticks are none.
-  const values = places.flatMap((at) => filledCells(rows, at)), kinds = new Set(values);
+  const values = places.flatMap((at) => filledCells(rows, at)).filter((value) => !NOTHING.test(value)), kinds = new Set(values);
   if (values.length < 4 || kinds.size < 2 || kinds.size > Math.max(3, Math.min(60, values.length * 0.5)) || values.filter((value) => LETTER.test(value) && !looksLikeDate(value)).length < values.length * 0.9 || Math.max(...values.map((value) => value.length)) > 80) return null;
   const dated = datesOf(found, places, thisYear);
   if (!dated) return null;
@@ -229,12 +266,14 @@ export function withStepsDown(text: string, delimiter: string, plan: AcrossPlan)
       if (now.size) before = now;
     });
   } else {
-    add([...plan.kept.map((at) => names[at]), plan.step, plan.time]);
+    const until = !names.includes(SEEN_UNTIL);
+    add([...plan.kept.map((at) => names[at]), plan.step, plan.time, ...(until ? [SEEN_UNTIL] : [])]);
     for (const row of rows) {
-      const own = plan.kept.map((at) => row[at] ?? "");
+      const own = plan.kept.map((at) => row[at] ?? ""), states: Array<{ state: string; from: string; to: string }> = [];
       // A state is one step from the day it is first seen until another one is.
-      let before = "";
-      for (const { at, date } of plan.days) { const state = (row[at] ?? "").trim(); if (state && state !== before) add([...own, before = state, date]); }
+      for (const { at, date } of plan.days) { const state = (row[at] ?? "").trim(), last = states.at(-1); if (!state || NOTHING.test(state)) continue; if (last?.state === state) last.to = date; else states.push({ state, from: date, to: date }); }
+      // Round LM-C310: and the last one as long as the table shows it.
+      states.forEach(({ state, from, to }, index) => add([...own, state, from, ...(until ? [index === states.length - 1 && to !== from ? to : ""] : [])]));
     }
   }
   return `${lines.join("\n")}\n`;

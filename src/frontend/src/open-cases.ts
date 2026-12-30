@@ -45,7 +45,7 @@ import type { DurationStats, Trace } from "./types";
 import { calendarSeconds } from "./calendar-seconds";
 import { overSteps, shownEndMarks } from "./end-marks";
 import { begunLastSlices, byOpenRows, OPEN_ROWS, unendedSlices } from "./open-steps";
-import { shownStillOpen } from "./still-open";
+import { allComplete, shownStillOpen } from "./still-open";
 import { inChunks, onceThere, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
 import { turnedDownSlices } from "./turned-down";
@@ -77,6 +77,8 @@ export interface CutSide {
   unended?: { activity: number; name: string; cases: number }[];
   /** Round LM-C299: how many the file has steps of that nobody has done yet (still-open.ts); they are in neither list. */
   openRows?: number;
+  /** Round LM-C310: `unended` are states the file sees those cases in up to its end (watched-until.ts), not steps that have started. */
+  seen?: boolean;
   /** The steps cases usually end (start) with: at least half of the cases with them end (start) there, most cases first. */
   usual: string[];
   /** Round LM-C278: the steps such cases stand at that last until something ends them (lasting.ts), most cases first: they have no usual end to come to. */
@@ -345,7 +347,7 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
   const end = span && Number.isFinite(span[1]) && span[1] > logEnd ? span[1] : logEnd;
   const start = span && Number.isFinite(span[0]) && span[0] < logStart ? span[0] : logStart;
   // Round LM-C82: a log whose every step is at one moment (a table without times) does not end anywhere.
-  if (end === start) return { open: null, stopped: null };
+  if (end === start || allComplete()) return { open: null, stopped: null };
   // A step is an end (a beginning) where at least half of the cases with it end (begin) there; an end also where it was marked as one.
   const beginSteps = Uint8Array.from(activities, (_, step) => Number(starting[step] > 0 && 2 * starting[step] >= withStep[step]));
   const usualSteps = (counts: Uint32Array, are: Uint8Array) => {
@@ -386,7 +388,7 @@ function* endingSlices(traces: readonly Trace[], activities: readonly string[], 
     }
     if (!ids.length) return null;
     const own = stepsOf(standing, waits, within).map(({ activity, name, cases }) => ({ activity, name, cases }));
-    return { ids, steps: stepsOf(count, waits, within), ...(own.length ? { unended: own } : {}), ...(openRows ? { openRows } : {}), at, usual: usualSteps(counts, are) };
+    return { ids, steps: stepsOf(count, waits, within), ...(own.length ? { unended: own, ...(shownStillOpen()?.seen ? { seen: true } : {}) } : {}), ...(openRows ? { openRows } : {}), at, usual: usualSteps(counts, are) };
   };
   yield;
   const earlyWithin = usualWaits(ending, lastOnes, after), long: { index: number; step: number; waited: number }[] = [];
