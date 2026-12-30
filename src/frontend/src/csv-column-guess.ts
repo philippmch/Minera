@@ -5,6 +5,7 @@ import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-
 import {isDomainColumn} from "./mail-domains";
 import {conversationRoles} from "./reply-threads";
 import {tripRoles} from "./trips";
+import {BOOKING_DAY, BOOKING_STEP} from "./bookings";
 import {DID_COLUMN, purchaseColumns, SALE_COLUMN, salesColumns} from "./sales-lines";
 import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn, writtenTimeText} from "./csv-date-time";
 import {zonedTimeText} from "./zoned-times";
@@ -497,6 +498,8 @@ export function withoutOther(roles: CsvRoleColumns, names: readonly string[], ro
   // Round LM-C309: trips, by the places they lead to (trips.ts).
   const trips = tripRoles(names, rows);
   if (trips) return trips;
+  // Round LM-C311: a hotel's bookings, by what became of each (bookings.ts).
+  if (names.at(-2) === BOOKING_STEP && names.at(-1) === BOOKING_DAY) return {caseColumn: names[0], activityColumn: BOOKING_STEP, timestampColumn: BOOKING_DAY};
   // Round OW: a shop's sales, by whose they are (sales-lines.ts).
   const sales = names.at(-1) === SALE_COLUMN ? salesColumns(names.slice(0, -1), rows.map(row => row.slice(0, -1))) : null;
   if (sales) return {caseColumn: sales.customer, activityColumn: SALE_COLUMN, timestampColumn: sales.date};
@@ -779,7 +782,11 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     const state = (column: ColumnProfile) => /(^|[^a-z])(state|status|stage|phase|mode|activity|zustand)$/.test(folded(column.name)) && column.distinct <= 20 && !caseNamed(column.name) ? 3 : 0;
     // Nor is what was measured then; the machine is.
     const states = repeating.some(column => state(column) > 0 && column.together);
-    const measured = (column: ColumnProfile) => howMany(rows, column) || !caseNamed(column.name) && column.numbers >= column.filled * 0.9 && rows.filter(row => /^-?\d+[.,]\d+$/.test((row[column.index] ?? "").trim())).length >= column.filled * 0.5 ? 3 : 0;
+    // Round LM-C311: nor a number that goes up and down ("wind", "pressure") within the rows of what stands in one piece each ("name" of a storm): the wind's 25, 30 and 35 knots were the cases.
+    const blocks = (column: ColumnProfile) => rows.reduce((count, row, at) => count + (row[column.index]?.trim() && (at === 0 || row[column.index] !== rows[at - 1][column.index]) ? 1 : 0), 0);
+    const inOnePiece = repeating.some(column => column.numbers < column.filled * 0.1 && column.distinct >= 3 && column.distinct * 3 <= column.filled && column.filled >= rows.length * 0.95 && !surelyStep(column.name) && !personNamed(column.name) && blocks(column) === column.distinct);
+    const goesUpAndDown = (column: ColumnProfile) => inOnePiece && column.numbers >= column.filled * 0.9 && !caseNamed(column.name) && !whichCase(column.name) && !subjectNamed(column.name) && blocks(column) >= column.distinct * 2;
+    const measured = (column: ColumnProfile) => howMany(rows, column) || goesUpAndDown(column) || !caseNamed(column.name) && column.numbers >= column.filled * 0.9 && rows.filter(row => /^-?\d+[.,]\d+$/.test((row[column.index] ?? "").trim())).length >= column.filled * 0.5 ? 3 : 0;
     // Round LM-C183: nor is one of a few kinds ("Fejltype", four of them over 1,150 work orders), though its rows stand together.
     const kind = (column: ColumnProfile) => KIND_OF_CASE.test(folded(column.name).trim()) && column.distinct <= 20 && column.filled >= 40 ? 2 : 0;
     // Round LM-C184: nor is what each of more others has one of ("aircraft" of a turnaround's "flight"): three types were the cases, and the

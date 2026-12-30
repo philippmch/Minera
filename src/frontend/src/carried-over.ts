@@ -4,7 +4,8 @@
 // process in which nothing had changed.
 
 import type { CaseSpans } from "./case-groups";
-import { sharedSlices, type Slices } from "./slices";
+import type { FlatCases } from "./flat-cases";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 import { ascending } from "./sorted";
 
 export interface CarriedOver {
@@ -14,6 +15,8 @@ export interface CarriedOver {
   at: number;
   /** Round LM-C153: how long the cases typically take (seconds), with them and without. */
   typical: readonly [number, number];
+  /** Round LM-C311: the step the log's cases were chosen by: it has those that came to it from `at` on. */
+  by?: string;
 }
 
 /** Cases before and after that moment, at least, to tell by. */
@@ -35,10 +38,42 @@ const FAR_UNLIKELIER = 3, AT_ONCE = 0.7, TENTH = 0.1;
  * before the first one ends; here so many do, and cases of the time after are over so much sooner, that others must have
  * ended before and been left out.
  */
-export const carriedOverSlices = (spans: CaseSpans): Slices<CarriedOver | null> => carriedOf(spans, [], () => findCarried(spans));
+export const carriedOverSlices = (spans: CaseSpans, table?: FlatCases): Slices<CarriedOver | null> => carriedOf(spans, [table], function* () { const open = yield* findCarried(spans), chosen = table ? yield* findChosen(spans, table) : null; return chosen && chosen.cases.length > 2 * (open?.cases.length ?? 0) ? chosen : open; });
 const carriedOf = sharedSlices<CarriedOver | null>();
 
-function* findCarried({ first, last, seconds }: CaseSpans): Slices<CarriedOver | null> {
+/** A step many cases come to once each, and how many of those begun before its first time must have come to it, held against the others: a step that is new has few of them. */
+const CHOSEN_BY = 0.4, AS_MANY = 0.5, MOST_STEPS = 60;
+/**
+ * Round LM-C311: lists chosen by the day of one of their steps: a hotel's bookings by the arrival (July 2016 to March 2017), a clinic's by the
+ * appointment, invoices by the day they fell due. Of what was booked in spring 2015 they have only what was booked for a year later, and "since January
+ * cases take 108 days less" was told of guests who did as they always had. A booking cancelled long before kept the log from being seen as such.
+ */
+function* findChosen(spans: CaseSpans, { names, offsets, steps, ends }: FlatCases): Slices<CarriedOver | null> {
+  const size = spans.first.length;
+  if (size < CARRIED + AFTER || names.length > MOST_STEPS) return null;
+  const cases = new Int32Array(names.length), times = new Int32Array(names.length), lastly = new Int32Array(names.length), seen = new Int32Array(names.length).fill(-1);
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+    for (let at = offsets[index]; at < offsets[index + 1]; at++) { const step = steps[at]; times[step]++; if (seen[step] !== index) { seen[step] = index; cases[step]++; } }
+    if (offsets[index + 1] > offsets[index]) lastly[steps[offsets[index]]]++;
+  } });
+  // Never the step all cases begin with.
+  const asked = names.flatMap((_, step) => cases[step] >= size * CHOSEN_BY && times[step] <= cases[step] * 1.02 && lastly[step] < cases[step] * 0.5 ? [step] : []);
+  for (const step of asked) {
+    const first = new Float64Array(size).fill(NaN), when = new Float64Array(size).fill(NaN);
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === step && !Number.isNaN(ends[at])) { first[index] = spans.first[index]; when[index] = ends[at]; break; } });
+    const found = yield* findCarried({ first, last: when, seconds: spans.seconds }, true);
+    if (!found) continue;
+    const old: number[] = [];
+    let after = 0, came = 0;
+    for (let index = 0; index < size; index++) if (spans.first[index] < found.at) old.push(index); else if (!Number.isNaN(spans.first[index])) { after++; if (!Number.isNaN(when[index])) came++; }
+    if (after < AFTER || found.cases.length / old.length < AS_MANY * came / after) continue;
+    return { ...found, cases: Int32Array.from(old), by: names[step] };
+  }
+  return null;
+}
+
+/** `surely`: asked of one step among others, so only where there is no doubt: the reviews of a log that begins on a Friday begin on Monday. */
+function* findCarried({ first, last, seconds }: CaseSpans, surely = false): Slices<CarriedOver | null> {
   const size = first.length;
   if (size < CARRIED + AFTER) return null;
   let at = Infinity, latest = -Infinity;
@@ -57,7 +92,7 @@ function* findCarried({ first, last, seconds }: CaseSpans): Slices<CarriedOver |
     sum -= Math.log(1 - low / (took.length + 1));
   }
   const usual = after.length / (latest - at) * (at - earliest);
-  if (sum <= UNLIKELY || before.length >= MISSING * usual && !(sum > FAR_UNLIKELIER * UNLIKELY && endAtOnce())) return null;
+  if (sum <= UNLIKELY || surely && !(sum > FAR_UNLIKELIER * UNLIKELY && endAtOnce()) || before.length >= MISSING * usual && (surely || !(sum > FAR_UNLIKELIER * UNLIKELY && endAtOnce()))) return null;
   // As the median case duration of the log.
   const median = (places: Iterable<number>) => { const taken = ascending(Array.from(places, (index) => seconds[index]).filter((value) => !Number.isNaN(value))), half = taken.length >> 1; return taken.length % 2 ? taken[half] : (taken[half - 1] + taken[half]) / 2; };
   const old = new Set(before);

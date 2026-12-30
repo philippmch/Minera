@@ -29,7 +29,7 @@ const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text
 
 /** `names`: how the two sides are called ("cases that started before 1 Jul"). */
 export function* begunBeforeSlices(table: FlatCases, sides: CaseSides, names: Pair<string>): Slices<BegunBefore> {
-  const underWay = yield* underWaySlices(table), carried = underWay ? null : yield* carriedOverSlices(yield* caseSpanSlices(table, calendarSeconds));
+  const underWay = yield* underWaySlices(table), carried = underWay ? null : yield* carriedOverSlices(yield* caseSpanSlices(table, calendarSeconds), table);
   const cases = underWay?.halfway ?? carried?.cases, own = sides.slice(), gone = [0, 0], left = [0, 0];
   if (!cases) return { sides, note: null };
   for (const index of cases) if (own[index]) { gone[own[index] - 1]++; own[index] = 0; }
@@ -38,7 +38,7 @@ export function* begunBeforeSlices(table: FlatCases, sides: CaseSides, names: Pa
   const many = gone[0] + gone[1], one = many === 1, counted = `${many.toLocaleString("en-US")} ${one ? "case" : "cases"}`;
   if (Math.min(...left) >= LEFT) return { sides: own, note: underWay
     ? `${counted} that ${one ? "was" : "were"} already under way when the log begins ${one ? "is" : "are"} left out here: the log lacks ${one ? "its" : "their"} first steps.`
-    : `${counted} that began before the log's own time ${one ? "is" : "are"} left out here: of the cases from then it has only those that were still open, the slow ones.` };
+    : `${counted} that began before the log's own time ${one ? "is" : "are"} left out here: of the cases from then it has only those that were still open${carried?.by ? ` when its “${carried.by}” begins` : ""}, the slow ones.` };
   // Of the side they are the larger part of.
   const most = names[gone[0] * (gone[1] + left[1]) >= gone[1] * (gone[0] + left[0]) ? 0 : 1], manyOf = `Many ${most.startsWith("the ") ? "of " : ""}${most}`;
   return { sides, note: null, why: underWay

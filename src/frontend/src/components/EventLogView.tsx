@@ -922,7 +922,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
   const mixedCodes = useSliced(() => load.status === "ready" && onMergeSteps ? stepDetailSlices(traces, activityNames) : known(null), [load.status, traces, activityNames, !onMergeSteps], small)?.steps === null;
   // Round LM-C277: what was done to all cases on one day, a price rise or a move to a new system.
   const atOnce = useSliced(function* () { return load.status === "ready" && onDropSteps ? yield* allAtOnceSlices(yield* casesOfLogSlices(traces, activityNames), clock) : null; }, [load.status, traces, activityNames, clock, !onDropSteps], small);
-  const carried = useSliced(function* () { return load.status === "ready" ? yield* carriedOverSlices(yield* caseSpanSlices(yield* casesOfLogSlices(traces, activityNames), calendarSeconds)) : null; }, [load.status, traces, activityNames], small);
+  const carried = useSliced(function* () { if (load.status !== "ready") return null; const table = yield* casesOfLogSlices(traces, activityNames); return yield* carriedOverSlices(yield* caseSpanSlices(table, calendarSeconds), table); }, [load.status, traces, activityNames], small);
   const manyRounds = useManyRounds(traces, activityNames, shownLogName(data.dataset), small);
   // Round LM-C65: dates years away from all the others, said first: they stretch everything below.
   const far = useSliced(() => load.status === "ready" ? farDateSlices(traces) : known(null), [load.status, traces], small);
@@ -980,7 +980,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
     {far && <FarDatesNote far={far} clock={clock} dateOnly={dateOnly} events={timedEvents} onKeep={onKeepPeriod} busy={busy} onFilter={filterIds} />}
     {atOnce && onDropSteps && <AllAtOnceNote found={atOnce} name={activityNames[atOnce.step]} onDropSteps={onDropSteps} busy={busy} />}
     {/* Round LM-C158: of a filtered log the filters may have left those out that were over. */}
-    {carried && !part && manyRounds === false && <CarriedCasesNote ids={Array.from(carried.cases, (index) => traces[index].case_id)} of={traces.length} day={dayWords(clockDay(clock, carried.at))} typical={[longDuration(carried.typical[0]), longDuration(carried.typical[1])]} onFilter={filterIds} busy={busy} />}
+    {carried && !part && manyRounds === false && <CarriedCasesNote by={carried.by} ids={Array.from(carried.cases, (index) => traces[index].case_id)} of={traces.length} day={dayWords(clockDay(clock, carried.at))} typical={[longDuration(carried.typical[0]), longDuration(carried.typical[1])]} onFilter={filterIds} busy={busy} />}
     {endings && manyRounds === false && <CaseEndNotes fileBase={fileBase} endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={(seconds) => inWords(seconds ?? NaN)} busy={busy}
       onFilter={filterIds} onDropSteps={onDropSteps} />}
     {load.status === "ready" && traces.length > 1 && <InShort data={data} traces={traces} logSpan={logSpan} allCases={allCases} filters={filterWords} filtered={part} wholeId={wholeId} stoppedFiltered={stoppedFiltered} onFilter={onFilterAttribute} busy={busy} />}

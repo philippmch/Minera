@@ -71,7 +71,7 @@ function withoutCarried(spans: CaseSpans, carried: CarriedOver | null, underWay:
 }
 
 function* findPeriods(table: FlatCases, clock: LogClock, measure: SpanMeasure, later: ArrayLike<number> | null, byMonth: boolean): Slices<CasePeriods | null> {
-  const spans = withoutCarried(yield* caseSpanSlices(table, measure), yield* carriedOverSlices(yield* caseSpanSlices(table, measure)), yield* underWaySlices(table)), grouping = yield* startGroupingSlices(spans, clock, null, byMonth), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
+  const spans = withoutCarried(yield* caseSpanSlices(table, measure), yield* carriedOverSlices(yield* caseSpanSlices(table, measure), table), yield* underWaySlices(table)), grouping = yield* startGroupingSlices(spans, clock, null, byMonth), periods = grouping ? everyGroup(grouping) : [], size = table.ids.length;
   if (periods.length < 4 || size < SMALLEST) return null;
   const of = new Int16Array(size).fill(-1);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(spans.seconds[index])) of[index] = periods.findIndex((period) => period.holds(index)); });

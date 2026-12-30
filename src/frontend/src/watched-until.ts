@@ -16,6 +16,10 @@ import type { StillOpen } from "./still-open";
 const GO_ON = 0.05, FEWEST_ENDS = 3;
 const MOST_BYTES = 64 << 20;
 
+/** Round LM-C311: when somebody was last heard of ("last.dt", "date_last_contact", "Last follow-up", "censoring date"), in a study's table of a row for each patient. */
+const LAST_SEEN = /^(?:date )?(?:of )?last (?:known )?(?:follow ?up|fu|seen|contact|alive|visit|dt|date)(?: (?:date|dt))?$|^(?:date )?(?:of )?(?:end )?(?:of )?(?:follow ?up|censor(?:ing|ed)?)(?: end)?(?: (?:date|dt))?$/;
+export const lastSeenColumn = (names: readonly string[]): string | undefined => names.find((name) => LAST_SEEN.test(name.replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase().replace(/[._\s-]+/g, " ").trim()));
+
 interface Row { step: string; time: string; until: string }
 
 /** The cases of a file whose last step is seen up to its end, where others go on from it; or that none of its cases is unfinished. Null where that is not known, or the file is gone. */
@@ -25,7 +29,8 @@ async function readWatched(file: File, delimiter: string, { caseColumn, activity
   if (["Case ID", ...TIMETABLE_COLUMNS].every((name) => names.includes(name))) return { ids: [], until: [], end, complete: true };
   // Nor is a thread cut short at a comment nobody answered.
   if (activityColumn === MESSAGE_COLUMN && csvRecords(head, true, 200).some((record) => csvHeaderNames(record, delimiter)[names.indexOf(MESSAGE_COLUMN)] === COMMENT)) return { ids: [], until: [], end, complete: true };
-  const at = [caseColumn, activityColumn, timestampColumn, SEEN_UNTIL].map((name) => names.indexOf(name ?? ""));
+  const heard = names.includes(SEEN_UNTIL) ? undefined : lastSeenColumn(names);
+  const at = [caseColumn, activityColumn, timestampColumn, heard ?? SEEN_UNTIL].map((name) => names.indexOf(name ?? ""));
   if (at.includes(-1) || file.size > MOST_BYTES) return null;
   const cases = new Map<string, Row[]>();
   await forEachPieceOf(file, (text) => {
@@ -36,11 +41,20 @@ async function readWatched(file: File, delimiter: string, { caseColumn, activity
       if (own) own.push(row); else cases.set(id, [row]);
     }
   });
-  return stillWatched(cases, end);
+  if (heard !== undefined && !heardAfter(cases)) return null;
+  return stillWatched(cases, end, heard !== undefined);
 }
 
-/** The same of each case's rows, in any order. */
-export function stillWatched(cases: ReadonlyMap<string, readonly Row[]>, end: number): StillOpen | null {
+/** Whether a case has one such day through its rows, and nothing happened to nearly any of them after it. */
+export function heardAfter(cases: ReadonlyMap<string, readonly Row[]>): boolean {
+  const all = [...cases.values()], sample = all.slice(0, 1000), dayFirst = dayFirstColumn(sample.map(([{ time }]) => time)), untilDayFirst = dayFirstColumn(sample.map(([{ until }]) => until));
+  const known = all.filter(([{ until }]) => until), kept = known.filter((rows) => { const last = Math.floor(parseStartTime(rows[0].until, untilDayFirst) / DAY); return rows.every(({ time, until }) => until === rows[0].until && !(Math.floor(parseStartTime(time, dayFirst) / DAY) > last)); });
+  return known.length >= all.length * HEARD && kept.length >= known.length * HEARD;
+}
+const DAY = 86_400_000, HEARD = 0.9;
+
+/** The same of each case's rows, in any order. `each`: every case was watched for a time of its own. */
+export function stillWatched(cases: ReadonlyMap<string, readonly Row[]>, end: number, each = false): StillOpen | null {
   const dayFirst = dayFirstColumn([...cases.values()].slice(0, 1000).map(([{ time }]) => time)), on = (text: string) => parseStartTime(text, dayFirst);
   const lasts: { id: string; step: string; seen: number }[] = [], times = new Map<string, number>(), ends = new Map<string, number>(), made = [...cases.values()].every((rows) => rows.some(({ time }) => time.startsWith(MADE_UP_DAY)));
   for (const [id, rows] of cases) {
@@ -54,7 +68,7 @@ export function stillWatched(cases: ReadonlyMap<string, readonly Row[]>, end: nu
   // Without a state where cases are over none of them is told to be unfinished: people go from work to school and back.
   if (![...ends].some(([step, cases]) => cases >= FEWEST_ENDS && wentOn(step) <= GO_ON)) return null;
   // Patients are watched for a time each has for itself; the columns of a sheet end for all rows at once.
-  const until = made ? -Infinity : lasts.reduce((most, { seen }) => seen > most ? seen : most, -Infinity);
+  const until = made || each ? -Infinity : lasts.reduce((most, { seen }) => seen > most ? seen : most, -Infinity);
   const ids = lasts.filter(({ step, seen }) => seen >= until && wentOn(step) > GO_ON).map(({ id }) => id);
   return ids.length ? { ids, until: ids.map(() => null), end, seen: true } : null;
 }

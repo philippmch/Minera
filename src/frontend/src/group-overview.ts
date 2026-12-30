@@ -232,7 +232,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   const cellErrors = Math.max(errors, errorsAmong(every * CELLS));
   // Periods whose cases have not all finished read short: they are shown, but neither told nor set against the others.
   // Round LM-C152: and those of before the log's time hold their slow cases only.
-  const carried = inOrder && shown.some((group) => group.from) ? yield* carriedOverSlices(yield* caseSpanSlices(table, measure)) : null;
+  const carried = inOrder && shown.some((group) => group.from) ? yield* carriedOverSlices(yield* caseSpanSlices(table, measure), table) : null;
   const many = (places: Int32Array | undefined | null, place: number) => !!places && places.reduce((sum, index) => sum + (shown[place].holds(index) ? 1 : 0), 0) >= UNFINISHED * Math.max(1, cases[place]);
   const underWay = inOrder && shown.some((group) => group.from) ? yield* underWaySlices(table) : null;
   const halfway = shown.map((_, place) => many(underWay?.cases, place)), early = halfway.map((cut, place) => cut || many(carried?.cases, place));

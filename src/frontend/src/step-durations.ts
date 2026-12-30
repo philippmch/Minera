@@ -11,6 +11,7 @@ import type { MineraExport, Trace } from "./types";
 import { calendarSeconds, parseTime, type CaseDuration, type Measure } from "./timing-overview";
 import { caseSpan, eventTimes, namedMonthDate } from "./attribute-breakdown";
 import { caseLevelDate, plannedColumnName } from "./csv-column-guess";
+import { KIND_TIME } from "./kinds-time";
 import { followOneAnother } from "./csv-step-spans";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import { ascending } from "./sorted";
@@ -194,7 +195,8 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
  */
 export function sampleStartColumn(names: readonly string[], rows: readonly string[][], timestamp: string | undefined, caseColumn?: string): string | null {
   const at = timestamp === undefined ? -1 : names.indexOf(timestamp);
-  if (at < 0) return null;
+  // Round LM-C311: rows of several kinds have their times in one column; the start one kind has beside it is that time already.
+  if (at < 0 || timestamp === KIND_TIME) return null;
   const caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
   const endDayFirst = dayFirstColumn(rows.map((row) => row[at] ?? ""));
   let best: { name: string; score: number } | null = null;

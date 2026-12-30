@@ -47,7 +47,9 @@ import {mailDomainsText} from "../mail-domains";
 import {salesLinesText} from "../sales-lines";
 import {repliesText} from "../reply-threads";
 import {tripsText} from "../trips";
-import {figuresOnlyText, oneDayEachText} from "../figures-only";
+import {bookingsText} from "../bookings";
+import {KIND_TIME, kindTimesText, withoutKindTimes} from "../kinds-time";
+import {figuresOnlyText, noWayText, oneDayEachText} from "../figures-only";
 import {blankStepsText} from "../csv-blank-steps";
 import {statusRowsText} from "../csv-status-rows";
 import {relativeTimesText} from "../csv-relative-times";
@@ -159,6 +161,12 @@ export function csvPickerOptions(picked: Partial<Record<CsvPickerRole, string>>,
 /** The roles picked at first: recognized names (initialCsvRoles), then guesses from the values of up to 200 rows for the rest. */
 /** A date column and a time-of-day column (splitDateTimeColumns) are picked together as the timestamp. */
 export function guessedCsvRoles(names: readonly string[], rows: readonly string[][], sentences?: string): Partial<Record<CsvPickerRole, string>> {
+  // Round LM-C311: rows of several kinds, whose times stand in one column now (kinds-time.ts): the kind is what happened, unless a column names it surely.
+  const kinds = withoutKindTimes(names, rows);
+  if (kinds) {
+    const own = guessedCsvRoles(kinds.names, kinds.rows, sentences), step = own.activityColumn !== undefined && surelyStep(own.activityColumn) || own.caseColumn === kinds.kind ? own.activityColumn : kinds.kind;
+    return {...(own.caseColumn === undefined ? {} : {caseColumn: own.caseColumn}), ...(own.resourceColumn === undefined ? {} : {resourceColumn: own.resourceColumn}), ...(step === undefined ? {} : {activityColumn: step}), timestampColumn: KIND_TIME};
+  }
   const named = withoutOther(withoutHollow(initialCsvRoles(names), names, rows), names, rows), guessed = guessCsvRoles(names, rows, sentences), picked: Partial<Record<CsvPickerRole, string>> = {...named};
   const whole = wholeCase(names, rows, named.caseColumn);
   if (whole && !Object.values(named).includes(whole)) picked.caseColumn = whole;
@@ -414,7 +422,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   const [tookChoice, setTookChoice] = useState<StepDurationChoice | null | undefined>(initialTook);
   const [statuses, setStatuses] = useState<StatusTimes | null>(null), [statusColumns, setStatusColumns] = useState<string[]>([]);
   // Round LM-C93: a table without a case, whose events come in bursts: a new case starts after this pause.
-  const [pause, setPause] = useState<number | undefined>(initialPause), [comings, setComings] = useState<{of: string; owners: number; cases: ReadonlyMap<number, number>; likely: number | null} | null>(null), [parted, setParted] = useState<boolean | "again">(false);
+  const [pause, setPause] = useState<number | undefined>(initialPause), [comings, setComings] = useState<{of: string; owners: number; cases: ReadonlyMap<number, number>; likely: number | null} | null>(null), [parted, setParted] = useState<boolean | "again" | "name">(false);
   // Round LM-C309: a table of figures, of which nothing is picked.
   const [figures, setFigures] = useState<string | null>(null);
   // Round LM-C222: a case told by several columns together (a charging point and its connector, a site and its number).
@@ -508,7 +516,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
         if (visits?.pause !== undefined) {
           Object.assign(roles, {resourceColumn: undefined, lifecycleColumn: undefined}, visits.roles);
           setPause(visits.pause);
-          setParted(visits.again ? "again" : true);
+          setParted(visits.again === "name" ? "name" : visits.again ? "again" : true);
           if (visits.second) setSecond(visits.second);
           // Round LM-C111: never an address as the case where a column says whose events they are.
         } else if (visits && visits.roles.caseColumn !== roles.caseColumn) Object.assign(roles, visits.roles);
@@ -526,7 +534,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
           if (later !== undefined) roles.resourceColumn = later;
         }
       }
-      const bare = result && !initial && byFile === undefined && !inStatus && !(table?.caseColumn || table?.likely) && !history && !told && !tripsText(file) ? figuresOnlyText(result.names, rows, noTimes(result.names, rows)) ?? oneDayEachText(result.names, rows, roles) : null;
+      const bare = result && !initial && byFile === undefined && !inStatus && !(table?.caseColumn || table?.likely) && !history && !told && !tripsText(file) && !bookingsText(file) ? figuresOnlyText(result.names, rows, noTimes(result.names, rows)) ?? oneDayEachText(result.names, rows, roles) ?? noWayText(result.names, rows, roles, time === null ? [] : rows.map(row => (typeof time === "string" ? [time] : time).map(name => (row[result.names.indexOf(name)] ?? "").trim()).join(" ").trim())) : null;
       setFigures(bare);
       if (bare) for (const role of ["caseColumn", "activityColumn", "resourceColumn", "lifecycleColumn"] as const) delete roles[role];
       setPicked(roles);
@@ -762,13 +770,14 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   if (!asked) return <section className="panel csv-column-picker" role="status"><p>Opening {shownLogName(file.name)} {before ? <>with the columns chosen for {before}</> : "again"}…</p></section>;
   return <section className="panel csv-column-picker" aria-label="Choose the log columns">
     <div className="panel-head"><h2>Choose the columns</h2><span className="panel-meta">{shownLogName(file.name)} · {preview.names.length} columns</span></div>
-    {!ready && !bare ? <p role="status">Looking through the first rows to see which column is which…</p> : bare ? <p role="alert">This file holds the names of its columns ({preview.names.slice(0, 6).join(", ")}{preview.names.length > 6 ? ", …" : ""}) and no rows, so there is nothing to open. Export it again with its rows.</p> : <p>{before && !again ? `The columns are picked as they were chosen for ${before}. Check them and open the log.` : asBefore ? "The file has the columns of the log it is compared with, so they are picked as they were there. Check them and open the log." : initial ? again ? "These are the columns the log was read with. Choose others and open it again; the other columns are kept as event attributes." : "Minera filled in the columns it knows. Check them and open the log; the other columns are kept as event attributes." : <>{split && !stepsFromDates && (split.start ? `Each step's start and end are written as a date and a time of day; Minera joins them into two timestamps. ` : `The date and the time of day are in two columns (${split.date} and ${split.time}); Minera joins them into one timestamp. `)}{milestones?.caseColumn && stepsFromDates && (milestones.lines ? `This looks like a table of cases and their lines, with a date for each milestone of the case: the dates are read as the steps. ` : `This looks like a table of one row per case with a ${milestones.dates.some(date => date.day) ? "time" : "date"} for each milestone: the ${milestones.dates.some(date => date.day) ? "times" : "dates"} are read as the steps. `)}{statuses && stepsFromStatuses && `This looks like a time-in-status report, one row per case with the time spent in each status: the statuses are read as the steps. `}{changeLog && history && `This looks like a change history, one row for each field changed (${changeLog.field}, ${changeLog.value}${changeLog.old ? `, ${changeLog.old}` : ""}): the steps are read from the new values, not the old ones. `}{(milestones?.caseColumn && stepsFromDates) || stepsFromStatuses ? "Check the steps ticked below and open the log; the other columns are kept on every step." : numbered ? "The file starts with its first event, without a row of column names, so the columns are numbered. Check what Minera guessed from the values, name the columns above their values where it helps, and open the log." : unread ? unread : tripsText(file) ? "Check the columns and open the log; the other columns are kept as event attributes." : guessed && unresolvedCsvRoles(preview.names).length > 0 ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : split ? "Check the columns and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</>}</p>}
+    {!ready && !bare ? <p role="status">Looking through the first rows to see which column is which…</p> : bare ? <p role="alert">This file holds the names of its columns ({preview.names.slice(0, 6).join(", ")}{preview.names.length > 6 ? ", …" : ""}) and no rows, so there is nothing to open. Export it again with its rows.</p> : <p>{before && !again ? `The columns are picked as they were chosen for ${before}. Check them and open the log.` : asBefore ? "The file has the columns of the log it is compared with, so they are picked as they were there. Check them and open the log." : initial ? again ? "These are the columns the log was read with. Choose others and open it again; the other columns are kept as event attributes." : "Minera filled in the columns it knows. Check them and open the log; the other columns are kept as event attributes." : <>{split && !stepsFromDates && (split.start ? `Each step's start and end are written as a date and a time of day; Minera joins them into two timestamps. ` : `The date and the time of day are in two columns (${split.date} and ${split.time}); Minera joins them into one timestamp. `)}{milestones?.caseColumn && stepsFromDates && (milestones.lines ? `This looks like a table of cases and their lines, with a date for each milestone of the case: the dates are read as the steps. ` : `This looks like a table of one row per case with a ${milestones.dates.some(date => date.day) ? "time" : "date"} for each milestone: the ${milestones.dates.some(date => date.day) ? "times" : "dates"} are read as the steps. `)}{statuses && stepsFromStatuses && `This looks like a time-in-status report, one row per case with the time spent in each status: the statuses are read as the steps. `}{changeLog && history && `This looks like a change history, one row for each field changed (${changeLog.field}, ${changeLog.value}${changeLog.old ? `, ${changeLog.old}` : ""}): the steps are read from the new values, not the old ones. `}{(milestones?.caseColumn && stepsFromDates) || stepsFromStatuses ? "Check the steps ticked below and open the log; the other columns are kept on every step." : numbered ? "The file starts with its first event, without a row of column names, so the columns are numbered. Check what Minera guessed from the values, name the columns above their values where it helps, and open the log." : unread ? unread : tripsText(file) ?? bookingsText(file) ?? kindTimesText(file) ? "Check the columns and open the log; the other columns are kept as event attributes." : guessed && unresolvedCsvRoles(preview.names).length > 0 ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : split ? "Check the columns and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</>}</p>}
     {onReadAs && <TextEncodingNotice picker file={file} onOpen={onReadAs} />}
     {groupTitles && groupTitles.groups.length > 0 && <p className="filters-hint">{groupHeaderText(groupTitles.groups, groupTitles.renamed)}</p>}
     {fromTables && <div className="filters-hint"><LongNote text={fromTables} /></div>}
     {fileCaseColumn(file) !== undefined && <p className="filters-hint">{fileCasesText(file)}</p>}
     {[sheetLayoutText(file), signedDatesText(file), handTimesText(file), stepClocksText(file)].filter(Boolean).map(text => <p key={text} className="filters-hint">{text}</p>)}
     {filledDownColumns(file).length > 0 && <p className="filters-hint">{filledDownText(filledDownColumns(file))}</p>}
+    {parted === "name" && visiting && owner && <p className="filters-hint">The same “{owner}” is given again after a long time, so a new case starts when a name has no event for {newCaseText(pause).replace(/^after | without an event$/g, "")}. Another pause, or a column for the case, can be chosen below.</p>}
     {parted === "again" && visiting && owner && <p className="filters-hint">The numbers of “{owner}” start over and over again, so a new case starts when a number has no event for {newCaseText(pause).replace(/^after | without an event$/g, "")}. Another pause, or a column for the case, can be chosen below.</p>}
     {parted === true && visiting && <p className="filters-hint">No column of this file names a case. {pause === EACH_DAY ? `So each day${owner ? ` of one “${owner}”` : ""} is read as a case.` : `Its events come in bursts with longer pauses between them, so a new case starts when ${owner ? `one “${owner}” has no event` : "there are no events"} for ${newCaseText(pause).replace(/^after | without an event$/g, "")}.`} Another pause, or a column for the case, can be chosen below.</p>}
     {besideFound !== undefined && caseWith.includes(besideFound) && picked.caseColumn && <p className="filters-hint">{caseBesideText(picked.caseColumn, besideFound)}</p>}
@@ -788,7 +797,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {mailDomainsText(file) && <p className="filters-hint">{mailDomainsText(file)}</p>}
     {blankStepsText(file) && <p className="filters-hint">{blankStepsText(file)}</p>}
     {repliesText(file) && <p className="filters-hint">{repliesText(file)}</p>}
-    {tripsText(file) && <p className="filters-hint">{tripsText(file)}</p>}
+    {(tripsText(file) ?? bookingsText(file) ?? kindTimesText(file)) && <p className="filters-hint">{tripsText(file) ?? bookingsText(file) ?? kindTimesText(file)}</p>}
     {salesLinesText(file) && <p className="filters-hint">{salesLinesText(file)}</p>}
     {oldDatesText(file) && <p className="filters-hint">{oldDatesText(file)}</p>}
     {dayClocksText(file) && <p className="filters-hint">{dayClocksText(file)}</p>}

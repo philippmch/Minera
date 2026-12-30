@@ -17,6 +17,8 @@ import { changeTime, laterTime, plainTime, slashDatesDayFirst } from "./csv-acti
 import { firstRows, measuresOnly, rowsAreRides, rowsWithDates, withRowNumbers } from "./csv-each-row";
 import { caseNamed, personNamed, looksLikeDate, perOne, plannedColumnName, subjectNamed, surelyStep, whoseCase } from "./csv-column-guess";
 import { anyUnixTimeText, clockSeconds, fileRewrittenInPieces, joinedDayClock, looksLikeDateOnly, looksLikeTimeOfDay, BIRTH_NAME, EXPIRY_NAME } from "./csv-date-time";
+import { BOOKING_STEP } from "./bookings";
+import { KIND_TIME } from "./kinds-time";
 import { sageColumns } from "./csv-sage";
 import { CellRows } from "./csv-cells";
 import { spanName } from "./csv-durations";
@@ -358,6 +360,31 @@ function saidAgain(names: readonly string[], rows: readonly string[][], dates: M
   return common;
 }
 
+/** Rows two days are told to be one by, the part of them that must agree, and the part that must be written in two ways. */
+const TWICE_ROWS = 10, TWICE_SAME = 0.98, TWICE_WRITTEN = 0.9;
+/**
+ * Round LM-C311: one day in two columns, as it was typed and as somebody brought it into order ("Date_of_Breach" 10/16/2009, "breach_start"
+ * 2009-10-16): two steps on each case for one thing. Where both are written alike, two things may have been done on one day. The fuller
+ * column stays. Tells how many dates that many rows have are no steps of their own.
+ */
+function writtenTwice(names: readonly string[], rows: readonly string[][], dates: MilestoneDate[]): number {
+  const days = dates.filter((date) => date.step && date.days && !date.notes && !date.far).map((date) => {
+    const at = names.indexOf(date.name), cells = rows.map((row) => (row[at] ?? "").trim()), dayFirst = slashDatesDayFirst(cells.filter(Boolean));
+    return { date, cells, times: cells.map((cell) => fileTime(cell, dayFirst)) };
+  });
+  let common = 0;
+  for (const [at, one] of days.entries()) for (const other of days.slice(at + 1)) {
+    if (!one.date.step || !other.date.step) continue;
+    const both = rows.flatMap((_, row) => Number.isFinite(one.times[row]) && Number.isFinite(other.times[row]) ? [row] : []);
+    if (both.length < Math.max(TWICE_ROWS, Math.min(one.date.filled, other.date.filled) * 0.9)) continue;
+    if (both.filter((row) => one.times[row] === other.times[row]).length < both.length * TWICE_SAME || both.filter((row) => one.cells[row] !== other.cells[row]).length < both.length * TWICE_WRITTEN) continue;
+    const [kept, again] = other.date.filled > one.date.filled ? [other.date, one.date] : [one.date, other.date];
+    again.step = false; again.why = "same"; again.as = kept.name;
+    if (again.filled >= rows.length * 0.2) common++;
+  }
+  return common;
+}
+
 const BEGINS = /(^|[^a-z])(?:begin|start|from|beginn|von|debut|inicio)([^a-z]|$)/g, ENDS = /(^|[^a-z])(?:end|until|to|ende|bis|fin)([^a-z]|$)/g;
 /**
  * Round LM-C216: dates still to come are no steps: how long the job applied for is to last ("BEGIN_DATE", "END_DATE" of a visa
@@ -534,6 +561,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
     if (date.filled >= rows.length * 0.2) common++;
   }
   common -= saidAgain(names, rows, dates);
+  common -= writtenTwice(names, rows, dates);
   common -= plannedBesideDone(rows, dates);
   const slashes = slashDatesDayFirst(dates.filter((date) => !date.notes).flatMap((date) => valuesOf(names.indexOf(date.name))));
   common -= notYet(names, rows, dates, slashes);
@@ -638,6 +666,8 @@ function datesAlongRows(names: readonly string[], rows: readonly string[][], dat
   return next > 0 && forth >= next * 0.9;
 }
 
+/** Round LM-C311: rows and dates a study's table has at least where most of its dates are on few rows. */
+const WATCHED_ROWS = 10, WATCHED_DATES = 4;
 /** Round LM-C308: rows beyond the first of their case from which on it is no chance that they hold the same dates. */
 const LINES_APART = 10;
 /** Round LM-C62: whether each case has one date at most in every date column (on one of its rows, or the same on all). */
@@ -791,14 +821,20 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   // Round LM-C120: an id and its history in one cell are enough.
   const told = () => names.some((_, at) => { const values = rows.map((row) => (row[at] ?? "").trim()).filter(Boolean); return areDatedNotes(values) && notesNameSteps(values); });
   if (rows.length < 3 || names.length < 2 || names.length === 2 && !told()) return null;
+  // Round LM-C311: the times of the rows, and the steps of a booking, are found already.
+  if (names.includes(KIND_TIME) || names.includes(BOOKING_STEP)) return null;
   const sheet = clockMilestones(names, rows);
   if (sheet) return sheet;
   // Round LM-C235: a transaction of Sage has a number and two dates, and is a step of its invoice.
   if (sageColumns(names, rows)) return null;
   const { dates, ids, dayFirst, common, fillers } = sampledColumns(names, rows);
   const filler = fillers ? { fillers } : {};
+  // Round LM-C311: what a study watches for comes to few of its patients, each in a column of its own ("entry.dt", "death.dt", "tx.dt", "varices.dt"):
+  // where that many rows have a second date, whichever it is, the rows are cases. The table was refused.
+  const marks = dates.filter((date) => date.step && !date.notes && date.filled), places = marks.map(({ name }) => names.indexOf(name));
+  const seldom = common === 1 && rows.length >= WATCHED_ROWS && marks.length >= WATCHED_DATES && rows.filter((row) => places.filter((at) => { const cell = (row[at] ?? "").trim(); return cell && !NO_VALUE.test(cell); }).length >= 2).length >= rows.length * 0.2;
   // Two steps a case at least: a single date and a due date make no process.
-  if (common < 2) {
+  if (common < 2 && !seldom) {
     // Round LM-C61: unless each case's dated entries (its comments) follow the one date (issues still open).
     const notes = dates.filter((date) => date.notes), over = notes.length ? undefined : lastOfClosed(names, rows, dates, ids);
     if (over) return { caseColumn: over.caseColumn, dates: dates.map((date) => date.name === over.last ? { name: date.name, filled: date.filled, step: true, ...(date.days ? { days: true } : {}) } : date), dayFirst, ...filler };
@@ -826,7 +862,10 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   // record within the record ("author.id" of a service's answer) is that one's; neither has the rows as its events.
   const own = ids.some((id) => id.unique && !id.name.includes(".") && id.filled >= rows.length * 0.95);
   // Round LM-C111: nor has one of two or three values over a table ("number name" of a phone system's calls: Support, Sales), whose rows follow each other by chance.
-  const comeInRuns = ids.filter((id) => !id.unique && !(own && id.distinct <= 3 && id.filled >= 40) && !(own && (id.distinct === 1 || /^(?!case\b)[^\s.]+\.[^\s]/i.test(id.name))) && runs(id.name) >= (id.filled - id.distinct) * 0.5), repeating = comeInRuns[0];
+  // Round LM-C311: an order has an id that never repeats, and three dates or more: that its customers' ids, its shop's or its app's stand together says nothing
+  // (a shop's orders as Fivetran writes them, with 90 columns: "partially shipped" was a step, when the order was closed).
+  const itself = common >= 3 && ids.some((id) => id.name === suggested.caseColumn && id.unique && id.filled >= rows.length * 0.95);
+  const comeInRuns = itself ? [] : ids.filter((id) => !id.unique && !(own && id.distinct <= 3 && id.filled >= 40) && !(own && (id.distinct === 1 || /^(?!case\b)[^\s.]+\.[^\s]/i.test(id.name))) && runs(id.name) >= (id.filled - id.distinct) * 0.5), repeating = comeInRuns[0];
   const comesBack = (name: string) => { const values = rows.map((row) => (row[names.indexOf(name)] ?? "").trim()).filter(Boolean), distinct = new Set(values).size; return values.length >= rows.length * 0.95 && distinct > 1 && values.length >= distinct * 1.5; };
   if (listsTasks(names, rows, dates)) return null;
   // Round LM-C114: an event with when it happened and when it came in (Paddle's "occurred_at" and "received_at", Google
@@ -857,8 +896,11 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const named = suggested.caseColumn;
   const unique = ids.filter((id) => id.unique && id.filled >= rows.length * 0.95);
   // Round LM-C308: unless its rows only lie apart: a shop's order lines sorted by product hold an order's dates here and there, and always the same.
-  const apart = common >= 2 ? ids.find((id) => id.name === named && !id.unique && id.filled >= rows.length * 0.95 && id.filled - id.distinct >= LINES_APART) : undefined;
-  if (apart && oneDateEach(names, rows, apart.name, dates)) return { caseColumn: apart.name, dates, dayFirst, lines: true, ...filler, ...neverCame(names, rows, dates, dayFirst), ...toCome(names, rows, dates, dayFirst) };
+  // Round LM-C311: or that of the only id there is, on all its rows the same dates and more than one row: bride and groom of a marriage ("bookpageID"), whose
+  // birthdays are no steps.
+  const others = ids.filter((id) => !id.unique && !whoseCase(id.name)), sole = named === undefined && others.length === 1 && others[0].filled >= others[0].distinct * 1.5 ? others[0].name : undefined;
+  const apart = common >= 2 ? ids.find((id) => id.name === (named ?? sole) && !id.unique && id.filled >= rows.length * 0.95 && id.filled - id.distinct >= LINES_APART) : undefined;
+  if (apart && oneDateEach(names, rows, apart.name, dates.filter((date) => date.why !== "birth"))) return { caseColumn: apart.name, dates, dayFirst, lines: true, ...filler, ...neverCame(names, rows, dates, dayFirst), ...toCome(names, rows, dates, dayFirst) };
   // Round LM-C216: unless it only sorts the rows, each with an id and three dates or more of its own: the "OrderNumber" of the city's
   // violations is the rule that was broken, one of a few hundred.
   if (named !== undefined && ids.some((id) => id.name === named && !id.unique) && !(unique.length && onlySorts(rows, names.indexOf(named), dates.filter((date) => date.step && !date.notes).map((date) => names.indexOf(date.name))))) return null;

@@ -247,9 +247,18 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false, fi
 }
 
 /** Round LM-C152: an export of all cases that were touched in a quarter holds of those started before it only the ones still open then. */
-export function CarriedCasesNote({ ids, of = 0, day, typical, onFilter, busy = false }: { ids: readonly string[]; /** Cases of the log. */ of?: number; day: string; /** Round LM-C153: how long a case typically takes with them and without, in words. */ typical?: readonly [string, string]; onFilter?: (ids: string[], keep: boolean, text: string) => void; busy?: boolean }) {
+export function CarriedCasesNote({ ids, of = 0, by, day, typical, onFilter, busy = false }: { ids: readonly string[]; /** Cases of the log. */ of?: number; /** Round LM-C311: the step the log's cases were chosen by. */ by?: string; day: string; /** Round LM-C153: how long a case typically takes with them and without, in words. */ typical?: readonly [string, string]; onFilter?: (ids: string[], keep: boolean, text: string) => void; busy?: boolean }) {
   const [dismissed, setDismissed] = useState("");
   if (dismissed === day) return null;
+  // Round LM-C311: a list of all arrivals of a year is whole: nothing is to be left out of it, but the bookings of the year before are no picture of that year.
+  if (by !== undefined) return (
+    <FoldingNote open={false} className="open-cases-note carried-cases-note" label="How the log's cases were chosen"
+      short={<strong>The log seems to hold the cases that came to “{by}” from {day} on</strong>}
+      actions={<button type="button" className="btn-ghost" onClick={() => setDismissed(day)}>Not now</button>}>
+      <strong>The log seems to hold the cases that came to “{by}” from {day} on</strong>: of those started before, {numberFormat.format(ids.length)} are in it, the ones that took until then, and the quicker ones of their time are missing.
+        So what changed over time is told from the cases started since. All other figures count every case.
+    </FoldingNote>
+  );
   // Round LM-C200: a few that change no figure are one line, as those still running are.
   const few = of >= FEW_OF && ids.length < FEW * of && typical !== undefined && typical[0] === typical[1];
   const note = (

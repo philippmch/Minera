@@ -52,6 +52,8 @@ import { keepMailDomains } from "./mail-domains";
 import { keepSalesLines } from "./sales-lines";
 import { keepReplies } from "./reply-threads";
 import { keepTrips } from "./trips";
+import { keepBookings } from "./bookings";
+import { keepKindTimes } from "./kinds-time";
 import { keepBlankSteps } from "./csv-blank-steps";
 import { keepStatusRows } from "./csv-status-rows";
 import { keepRelativeTimes } from "./csv-relative-times";
@@ -763,6 +765,8 @@ export function keepSourceNotes(from: File, to: File): File {
   keepSalesLines(from, to);
   keepReplies(from, to);
   keepTrips(from, to);
+  keepBookings(from, to);
+  keepKindTimes(from, to);
   keepBlankSteps(from, to);
   keepDayClocks(from, to);
   keepOldDates(from, to);
@@ -827,6 +831,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepSalesLines(from, to);
   keepReplies(from, to);
   keepTrips(from, to);
+  keepBookings(from, to);
+  keepKindTimes(from, to);
   keepBlankSteps(from, to);
   keepDayClocks(from, to);
   keepOldDates(from, to);

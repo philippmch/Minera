@@ -10,6 +10,7 @@ import "./json-lines";
 import "./mail-domains";
 import "./csv-blank-steps";
 import "./sales-lines";
+import "./kinds-time";
 import "./row-marks";
 import "./step-details";
 import "./step-lifecycle";

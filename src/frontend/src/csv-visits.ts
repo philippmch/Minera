@@ -256,6 +256,26 @@ export function numbersStartOver(comings: Comings): number | null {
   return null;
 }
 
+/** Round LM-C311: a name given again: what stands under it ends for this long at least, so many times as long as it ever paused before, and for this part of the names. */
+const GIVEN_AGAIN = 90 * 1440, FAR_LONGER = 10, NAMES_AGAIN = 0.1;
+const A_NAME = /(?:^|[^a-z])name$/;
+/**
+ * Round LM-C311: the pause after which a name is another case's. Storms are called Ana, Bill and Claudette again every six years, and all storms "Ana" since
+ * 1979 were one case of 42 years. Each lasts for days with a row every six hours, and nothing lies between that and the years until the next one.
+ */
+export function namesGivenAgain({ groups }: Comings): number | null {
+  const gaps: number[] = [];
+  let again = 0;
+  for (const group of groups) {
+    let until = group.to[0], long = false;
+    for (let at = 1; at < group.from.length; at++) { const gap = Math.max(0, group.from[at] - until) / MINUTE; gaps.push(gap); long ||= gap >= GIVEN_AGAIN; until = Math.max(until, group.to[at]); }
+    if (long) again++;
+  }
+  const within = gaps.reduce((most, gap) => gap < GIVEN_AGAIN && gap > most ? gap : most, 0), between = gaps.reduce((least, gap) => gap >= GIVEN_AGAIN && gap < least ? gap : least, Number.POSITIVE_INFINITY);
+  if (groups.length < 5 || again < Math.max(2, groups.length * NAMES_AGAIN) || !within || between < within * FAR_LONGER) return null;
+  return PAUSES.find((pause) => pause >= 1440 && pause >= within * 2 && pause < between) ?? null;
+}
+
 /** Whether the cases a pause makes are numbered one after the other, over and over. */
 function inTurn({ groups }: Comings, pause: number): boolean {
   const cases = groups.flatMap((group) => { const said = HANDED_OUT.exec(group.of); return said ? pauseStarts(group, pause).map((at) => ({ of: said[1], number: Number(said[2]), from: group.from[at], step: group.steps[at] })) : []; }).sort((a, b) => a.from - b.from || a.number - b.number);
@@ -314,7 +334,7 @@ export function* visitNames({ groups, clock, rows }: Comings, pause: number): Sl
 }
 
 /** Whose cases, and after what pause a new one starts (undefined: none is taken by itself), for a table without a case of its own. */
-export interface VisitGuess { of: string | null; pause: number | undefined; comings: Comings; roles: Partial<Record<"caseColumn" | "activityColumn" | "timestampColumn" | "resourceColumn" | "lifecycleColumn", string>>; /** Read with the activity ("EventLog - 6005"). */ second?: string; /** Round LM-C218: the case column's numbers start over. */ again?: boolean; }
+export interface VisitGuess { of: string | null; pause: number | undefined; comings: Comings; roles: Partial<Record<"caseColumn" | "activityColumn" | "timestampColumn" | "resourceColumn" | "lifecycleColumn", string>>; /** Read with the activity ("EventLog - 6005"). */ second?: string; /** Round LM-C218: the case column's numbers start over. */ again?: boolean | "name"; }
 
 /**
  * How a table without a case is read, or null for one that has a case. `again` guesses the columns of a table: with the
@@ -327,6 +347,10 @@ export async function guessedVisits(file: File, delimiter: string, names: readon
   if (columns && roles.caseColumn && roles.activityColumn && handedOut(names, rows, roles.caseColumn)) {
     const start = await readComings(await startOf(file, NUMBERS_AHEAD), delimiter, { ...columns, of: roles.caseColumn }, roles.activityColumn), pause = numbersStartOver(start);
     if (pause !== null) return { of: roles.caseColumn, pause, comings: start, roles: { ...roles }, again: true };
+  }
+  if (columns && roles.caseColumn && roles.activityColumn && A_NAME.test(plain(roles.caseColumn).trim()) && !personNamed(roles.caseColumn) && !comesBack(roles.caseColumn)) {
+    const all = await readComings(file, delimiter, { ...columns, of: roles.caseColumn }, roles.activityColumn), pause = namesGivenAgain(all);
+    if (pause !== null) return { of: roles.caseColumn, pause, comings: all, roles: { ...roles }, again: "name" };
   }
   const of = columns ? comingsColumn(names, rows, roles) : undefined;
   if (of === undefined || !columns) return null;
