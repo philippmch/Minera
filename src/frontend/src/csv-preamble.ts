@@ -78,6 +78,9 @@ export interface CsvGroupHeader {
   renamed: string[];
 }
 
+/** Round LM-C308: "Start" and "End" say nothing without the group they stand under ("Repair"), though no other has them. */
+const BARE_EDGE = /^(?:start|begin|end|finish|from|to|until|beginn|ende|von|bis|debut|fin|du|au|inicio|fim|termino|de|ate|desde|hasta|inizio|fine|dal|al|van|tot|einde|od|do|poczatek|koniec)$/i;
+
 /**
  * The header of records that start (at `at`) with a row of group titles over
  * a row of names: the title row fills at most half of its fields, the names
@@ -106,14 +109,27 @@ export function csvGroupHeader(records: readonly string[], at = 0): CsvGroupHead
     const count = new Map<string, number>();
     for (const name of names) count.set(name.toLowerCase(), (count.get(name.toLowerCase()) ?? 0) + 1);
     const renamed: string[] = [];
+    const repeats = names.some((name, i) => (count.get(name.toLowerCase()) ?? 0) > 1 && spans[i]);
     const merged = names.map((name, i) => {
-      if ((count.get(name.toLowerCase()) ?? 0) < 2 || !spans[i]) return name;
+      if (((count.get(name.toLowerCase()) ?? 0) < 2 && !(repeats && BARE_EDGE.test(name.normalize("NFD").replace(/[\u0300-\u036f]/g, "")))) || !spans[i]) return name;
       renamed.push(`${spans[i]} ${name}`);
       return `${spans[i]} ${name}`;
     });
     return {delimiter, groups: top.filter((_, i) => row[i].trim() !== "").map(title => title.trim()).filter(title => title !== ""), names: merged, renamed};
   }
   return null;
+}
+
+/**
+ * Round LM-C308: how many records stand above the header, and the header where it is two rows made one. A title over both ("Orders of
+ * work 2025") hid the group row: it counted as one more line above the names, and "Quote", "Approval" and "Handover" over a "Date"
+ * each left four columns called "Date", "Date (2)" … that nobody could tell apart. Two titles at least, over names that come again.
+ */
+function headerOf(records: readonly string[]): {count: number; grouped: CsvGroupHeader | null} {
+  const {count} = csvPreambleRecords(records), grouped = csvGroupHeader(records, count);
+  if (grouped || !count) return {count, grouped};
+  const above = csvGroupHeader(records, count - 1);
+  return above && above.groups.length > 1 && above.renamed.length > 1 && !above.groups.some(title => NUMBER_LIKE.test(title) || looksLikeDate(title)) ? {count: count - 1, grouped: above} : {count, grouped: null};
 }
 
 const csvField = (value: string, delimiter: string) =>
@@ -126,7 +142,7 @@ const csvField = (value: string, delimiter: string) =>
 export function rowsUnderHeader(rows: readonly string[][]): string[][] | null {
   const width = rows.slice(0, 44).reduce((most, row) => Math.max(most, row.length), 0);
   const records = rows.slice(0, 44).map(row => Array.from({length: width}, (_, i) => csvField(row[i] ?? "", ",")).join(","));
-  const {count} = csvPreambleRecords(records), grouped = csvGroupHeader(records, count);
+  const {count, grouped} = headerOf(records);
   if (grouped) return [grouped.names, ...rows.slice(count + 2)];
   // "From", "2023" of a cover sheet names no columns.
   return count && (namesPeriods(rows[count]) || !rows[count].some(cell => NUMBER_LIKE.test(cell) || looksLikeDate(cell))) ? rows.slice(count) : null;
@@ -149,8 +165,7 @@ const markBytes = (file: File, sample: string): number => Math.min(file.size, SA
  */
 export function withoutPreamble(file: File, sample: string, truncated: boolean): {file: File; skipped: string[]; groups?: string[]; renamed?: string[]} | null {
   const records = csvRecords(sample, truncated, 44);
-  const {count} = csvPreambleRecords(records);
-  const grouped = csvGroupHeader(records, count);
+  const {count, grouped} = headerOf(records);
   if (!count && !grouped) return null;
   // Where a record ends in the sample: past each earlier record (blank lines between them included).
   const ends: number[] = [];

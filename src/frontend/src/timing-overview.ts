@@ -361,6 +361,12 @@ export function dayDuration(seconds: number): string {
 }
 
 /**
+ * Round LM-C308: the same on a log where some steps have only their day and others a time of day, as an appointment beside the moment it was booked: such a step on
+ * the day itself came "0 seconds" after the one before it.
+ */
+export const dayStepDuration = (seconds: number): string => seconds === 0 ? "same day" : longDuration(seconds);
+
+/**
  * Round LM-C8: a working-time duration in words: minutes, then "working
  * hours", then "working days" of the schedule's day (`dayHours`, 8 for
  * Mon-Fri 09:00-17:00), so 70 working hours read "8.8 working days", not the

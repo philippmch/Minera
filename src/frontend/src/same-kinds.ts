@@ -1,6 +1,6 @@
 // Round LM-C249: whether what is said of some cases is still there beside the others of the same kind (from
 // late-outcomes.ts, which asks it of the cases that came late; skipped-steps.ts asks it of those that left a step out).
-import { givesOpinion, NO_VALUE, saysOutcome, type CaseColumn } from "./case-columns";
+import { givesOpinion, NO_VALUE, saysOutcome, saysWhether, type CaseColumn } from "./case-columns";
 import { chosenAmount } from "./case-amounts";
 import type { FlatCases } from "./flat-cases";
 import type { CasePeriods } from "./log-parts";
@@ -23,7 +23,7 @@ export const saysWhatTheyThought = ({ label, of }: CaseColumn): boolean => gives
 export function* caseKindSlices({ columns, amounts }: Pick<FlatCases, "columns" | "amounts">, when: CasePeriods | null): Slices<CaseKind[]> {
   const kinds: CaseKind[] = [];
   if (when) kinds.push({ count: when.periods.length + 1, of: (index) => when.of[index] + 1 });
-  for (const column of columns?.values() ?? []) if (column.values.length > 1 && column.values.length <= MOST_KINDS && !saysOutcome(column.label) && !saysWhatTheyThought(column) && !column.late) kinds.push({ count: column.values.length + 1, of: (index) => column.of[index] === NO_VALUE ? 0 : column.of[index] + 1 });
+  for (const column of columns?.values() ?? []) if (column.values.length > 1 && column.values.length <= MOST_KINDS && !saysOutcome(column.label) && !saysWhatTheyThought(column) && !saysWhether(column.label, column.values) && !column.late) kinds.push({ count: column.values.length + 1, of: (index) => column.of[index] === NO_VALUE ? 0 : column.of[index] + 1 });
   const amount = chosenAmount(amounts);
   if (amount) {
     const sorted = Float64Array.from(amount.values).filter((value) => !Number.isNaN(value)).sort(), bounds = sorted.length ? [0.2, 0.4, 0.6, 0.8].map((share) => quantile(sorted, share)) : [];

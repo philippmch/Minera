@@ -289,6 +289,12 @@ export interface ReportComparison { compared: Comparison; names: Pair<GroupName>
 
 const ROWS = 10;
 const count = (value: number) => value.toLocaleString("en-US");
+/** "Half the cases finish within 3 days, nine in ten within 20 days", and of cases over on the day they began that they are. */
+const withinWords = ({ median, p90 }: Pick<DurationSummary, "median" | "p90">, duration: (seconds: number) => string): ReportText[] => {
+  const [half, nine] = [duration(median), duration(p90)], sameDay = (words: string) => words === "same day";
+  if (sameDay(nine)) return ["Nine in ten cases are over on the ", { b: "same day" }];
+  return sameDay(half) ? ["Half the cases are over on the ", { b: half }, `, nine in ten within ${nine}`] : ["Half the cases finish within ", { b: half }, `, nine in ten within ${nine}`];
+};
 const counted = (value: number, noun: string) => `${count(value)} ${noun}${value === 1 ? "" : "s"}`;
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -575,7 +581,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C278: "half the cases finish within 275 days" of policies was how long ago they had been taken out.
   else if (casesLast(f.endings)) { const { othersMedian, ids } = f.endings!.open!; if (othersMedian !== null && ids.length < total) tell(null, ["The cases that are over typically took ", { b: duration(othersMedian) }, "."]); }
   else if (f.summary && f.summary.max > 0 && !f.reached && !f.booked?.noProcess) tell(null, [
-    "Half the cases finish within ", { b: duration(f.summary.median) }, `, nine in ten within ${duration(f.summary.p90)}; the longest took ${duration(f.summary.max)}.`,
+    // Round LM-C308: not "within same day".
+    ...withinWords(f.summary, duration), `; the longest took ${duration(f.summary.max)}.`,
   ]);
   if (f.amount) {
     const { label, reading, figures: { cases, total, median, mean }, all, other, plan, share, furthest } = f.amount, { name, say } = namedWithUnit(label), said = (value: number) => say(amountTextOf(label)(value));
@@ -1201,7 +1208,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   add("summary", [
     { kind: "figures", items: [
       { value: count(data.trace_count), label: "cases" }, { value: count(data.event_count), label: "events" },
-      { value: count(data.activities.length), label: "different steps" }, { value: count(data.variants.length), label: "different paths" },
+      { value: count(data.activities.length), label: data.activities.length === 1 ? "step" : "different steps" }, { value: count(data.variants.length), label: data.variants.length === 1 ? "path" : "different paths" },
       ...(f.summary && f.summary.max > 0 ? [f.reached ? { value: duration(f.reached.summary.median), label: `typically to “${f.reached.name}”` } : { value: duration(f.summary.median), label: soFar(f) ? "typical duration so far" : "typical case duration" }] : []),
       ...(f.amount ? [{ value: amountText(f.amount.figures.total), label: `${f.amount.label}, total` }] : []),
     ] },

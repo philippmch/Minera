@@ -15,7 +15,7 @@ import { columnsOf, leanLog, namedColumns, type LeanCases, type LeanColumn } fro
 import { codedColumn } from "./event-codes";
 import { cameWithAStep, stepItCameWith } from "./given-late";
 import { inChunks, type Slices } from "./slices";
-import { repeatsStepsSlices } from "./done-flags";
+import { IS_NOT_SO, IS_SO, repeatsStepsSlices } from "./done-flags";
 import { namesKinds } from "./kind-names";
 import { DONE_WITH, NOT_DONE, STILL_OPEN, VERDICT, WENT_RIGHT, WENT_WRONG } from "./verdict-words";
 import type { Trace } from "./types";
@@ -58,6 +58,19 @@ const DECIDED_ABROAD = /(^|[^a-z])(resolucion|decision|decisione|decisao|decyzja
 const unaccented = (label: string): string => label.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/ø/g, "o").replace(/æ/g, "ae").replace(/ł/g, "l");
 /** Round LM-C162: "Accepted: true" by itself is one, "Approved by" and "Approved amount" are not. */
 const CAME_OF_IT = /^(case:)?(is[ _]?)?(accepted|approved|rejected|refused|declined|cancell?ed|selected|withdrawn|granted|denied|won|lost|passed|failed|successful|bestanden)\??$/i;
+/**
+ * Round LM-C308: what a yes or a no beside a case says came of it, whatever it is called: "No-show", "Churned", "Readmitted", "Returned", a garage's
+ * "Retorno". That 38% of the appointments booked two weeks ahead have No-show "Yes", 14% of the others, was nowhere, and that those with No-show
+ * "Yes" had waited longer, which has it the wrong way round, was told in its place.
+ */
+const IT_HAPPENED = /^(?:case:)?(?:is |was |has |did |had )?(?:no ?shows?|no ?showed|churn(?:ed)?|attrition|attrited|readmi(?:ssion|tted)(?: .*)?|default(?:ed)?|fraud(?:ulent)?|chargeback|reopened|re ?opened|return(?:ed)?|came back|complained|complaint|converted|conversion|retorno|devolvid[oa]|devolucao|devolucion|devuelt[oa]|reclamacao|reclamacion|reclamo|reaberto|reabiert[oa]|reklamation|reklamiert|retour|retourniert|nicht erschienen|kundigung|gekundigt|reclamation|absent|absence|reclamo|reso|klacht|wiedereroffnet|desistencia|evasao|falta|faltou)\??$/;
+const itHappened = (label: string): boolean => IT_HAPPENED.test(unaccented(spaced(label)).replace(/[- ]+/g, " "));
+/** Whether a column of these values says of each case whether that came of it. */
+export function saysWhether(label: string, values: readonly (string | { value: string })[] | undefined): boolean {
+  if (!values?.length || values.length > 3 || !itHappened(label)) return false;
+  const texts = values.map((value) => typeof value === "string" ? value : value.value);
+  return texts.some((value) => IS_SO.test(value)) && texts.every((value) => IS_SO.test(value) || IS_NOT_SO.test(value) || saysNothing(value));
+}
 /** Round LM-C201: what the customer thought of it, given once all was done: a rating only of theirs, as a borrower's, a hotel's or an employee's is there before. Round OY: a shop's "review_score" too. */
 const OPINION = /(^|[^\p{L}])(satisfaction|satisfied|csat|nps|net promoter|ces|feedback|\p{L}*zufriedenheit|kunden(bewertung|feedback)|satisfacción|tevredenheid|soddisfazione)([^\p{L}]|$)|(^|[^\p{L}])(customer|client|guest|patient|user|visitor|passenger|buyer|survey|service|agent|driver|delivery|overall)s?['’]?s?\s+(ratings?|stars|scores?)([^\p{L}]|$)|^((order|product) )?reviews? (scores?|ratings?|stars)$/iu;
 /** A "Rating" by itself: a loan's is known before anything else, a customer's after the last step. */
@@ -109,7 +122,7 @@ export const saysBilled = (label: string): boolean => BILLED.test(spaced(label))
 export const namedOutcome = (label: string): boolean => OUTCOME.test(label) || OUTCOME.test(spaced(label)) || DECIDED_ABROAD.test(unaccented(spaced(label))) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label) || saysInTime(label) || saysDelay(label) || judgedByTime(label);
 export const saysOutcome = (label: string): boolean => !namesKinds(label) && namedOutcome(label);
 /** Round LM-C201: the same of a column of a log of so many cases: a bare "Rating" or "Bewertung" is the customers' where many cases have none. */
-export const cameOfCases = ({ key, cases, values }: { key: string; cases: number; values?: readonly { value: string }[] }, size: number): boolean => saysOutcome(key) || givesOpinion(key, cases, size) || verdicts(values);
+export const cameOfCases = ({ key, cases, values }: { key: string; cases: number; values?: readonly { value: string }[] }, size: number): boolean => saysOutcome(key) || givesOpinion(key, cases, size) || verdicts(values) || saysWhether(key, values);
 
 /**
  * Round LM-C296: whether a column says of each step whether it is done yet ("Status": Done, Waived or Open, of the tasks new starters have). "Since October cases
@@ -138,7 +151,7 @@ export const verdicts = (values: readonly { value: string }[] | undefined): bool
  */
 export function kindColumns(columns: CaseColumns | undefined, people: readonly string[]): CaseColumn[] {
   const known = new Set(people);
-  return [...columns?.values() ?? []].filter(({ label, values }) => values.length > 1 && !saysOutcome(label) && 2 * values.filter((value) => known.has(value.trim().toLowerCase())).length < values.length);
+  return [...columns?.values() ?? []].filter(({ label, values }) => values.length > 1 && !saysOutcome(label) && !saysWhether(label, values) && 2 * values.filter((value) => known.has(value.trim().toLowerCase())).length < values.length);
 }
 
 const plain = new Intl.Collator("en", { numeric: true, sensitivity: "base" });

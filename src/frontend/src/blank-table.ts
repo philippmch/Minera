@@ -41,6 +41,12 @@ function underDashes(lines: readonly string[]): BlankTable | null {
 const DAY = /^(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/, NUMBER = /^[-+]?\d+(?:\.\d+)?$/;
 const LEVEL = /^\[?(?:trace|debug|info|notice|warn(?:ing)?|error|fatal|severe|critical)\]?:?$/i;
 
+/** Round LM-C308: the words over such values ("customer_id date number_of_cds dollar_value") name them: a word for each, none of them a number or a day, over a first line that holds both. */
+function namesAbove(first: readonly string[], rows: readonly (readonly string[])[]): string[] | null {
+  const width = rows[0].length;
+  return first.length === width && new Set(first).size === width && first.every((word) => /^\p{L}[\p{L}\d_.#%()/-]*$/u.test(word) && !looksLikeDate(word)) && rows.slice(0, 10).every((row) => row.filter((value) => /^\d/.test(value)).length * 2 > width) ? [...first] : null;
+}
+
 /** Values with blanks between them, as many on nearly every line, one of them a date; not the words of a program's log. */
 function withoutNames(lines: readonly string[]): BlankTable | null {
   const filled = lines.filter((line) => line.trim() && !line.startsWith("#"));
@@ -51,7 +57,7 @@ function withoutNames(lines: readonly string[]): BlankTable | null {
     for (const value of line.trim().split(/\s+/)) if (values.length && looksLikeTimeOfDay(value) && looksLikeDateOnly(values[values.length - 1])) values[values.length - 1] += ` ${value}`; else values.push(value);
     return values;
   };
-  const rows = filled.map(split), counts = new Map<number, number>();
+  const all = filled.map(split), names = namesAbove(all[0], all.slice(1)), rows = names ? all.slice(1) : all, counts = new Map<number, number>();
   for (const row of rows) counts.set(row.length, (counts.get(row.length) ?? 0) + 1);
   const [width, often] = [...counts].sort((a, b) => b[1] - a[1])[0], widest = Math.max(...counts.keys());
   // Some lines may say more at their end (the activity a sensor's record begins).
@@ -59,15 +65,15 @@ function withoutNames(lines: readonly string[]): BlankTable | null {
   let dated = false;
   const digits = new Set<number>();
   for (let at = 0; at < width; at++) {
-    const values = rows.map((row) => row[at]), distinct = new Set(values).size, all = (is: (value: string) => boolean) => values.filter(is).length >= values.length * 0.98;
-    if (all((value) => looksLikeDate(value) || DAY.test(value))) { dated = true; if (all((value) => DAY.test(value))) digits.add(at); continue; }
-    if (all((value) => NUMBER.test(value))) continue;
+    const values = rows.map((row) => row[at]), distinct = new Set(values).size, most = (is: (value: string) => boolean) => values.filter(is).length >= values.length * 0.98;
+    if (most((value) => looksLikeDate(value) || DAY.test(value))) { dated = true; if (most((value) => DAY.test(value))) digits.add(at); continue; }
+    if (most((value) => NUMBER.test(value))) continue;
     // Few words that come back often: ids of what each line is about are better read as a program's log is.
     if (values.some((value) => LEVEL.test(value)) || distinct > Math.max(3, values.length / 12)) return null;
   }
   // Under no name "19970101" would not be known for a day.
   const written = (value: string, at: number) => digits.has(at) && DAY.test(value) ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6)}` : value;
-  return dated ? { names: null, row: (line) => line.trim() && !line.startsWith("#") ? [...split(line).map(written), ...Array<string>(widest).fill("")].slice(0, widest) : null } : null;
+  return dated ? { names: names && [...names, ...Array.from({ length: widest - width }, (_, index) => `Column ${width + index + 1}`)], ...(names ? { header: filled[0] } : {}), row: (line) => line.trim() && !line.startsWith("#") ? [...split(line).map(written), ...Array<string>(widest).fill("")].slice(0, widest) : null } : null;
 }
 
 const LINE = /^[\s_=*.-]+$/, NAMES = 60, A_BLANK = /\s/;

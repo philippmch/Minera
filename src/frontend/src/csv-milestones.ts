@@ -238,7 +238,7 @@ const STATUS_OF_ROW = /(?<![a-z])(?:status|state|zustand|statut|estado|stato|sta
 const NO_VALUE = /^(?:n\/?a|null|none|nan|nat|nil)$/i;
 
 /** An id's name ("Issue key", "Order ID", "Ticket", "Auftragsnr", "Case"; round LM-C108: "trip_uuid"). */
-const ID_NAME = /case|fall|vorgang|akte|order|auftrag|ticket|incident|issue|request|instance|dossier|zaak|caso|(^|[^a-z])(id|uuid|guid|nr|no|key|ref|reference|referenz|referencia|referentie|riferimento|number|nummer)([^a-z]|$)|#\s*$/;
+const ID_NAME = /(^|[^a-z])n[°º]|№|case|fall|vorgang|akte|order|auftrag|ticket|incident|issue|request|instance|dossier|zaak|caso|(^|[^a-z])(id|uuid|guid|nr|no|key|ref|reference|referenz|referencia|referentie|riferimento|number|nummer)([^a-z]|$)|#\s*$/;
 /** A kind of row, not an id ("Issue Type", "Order status", "Ticket category"). */
 const KIND_NAME = /type|status|state|category|kind|class|priority|art$|typ$|kategorie|(^|[^a-z])(count|total|anzahl|amount|qty)([^a-z]|$)/;
 /** A date that says when anything about the row last changed, or was looked at: no step of the process. */
@@ -638,6 +638,8 @@ function datesAlongRows(names: readonly string[], rows: readonly string[][], dat
   return next > 0 && forth >= next * 0.9;
 }
 
+/** Round LM-C308: rows beyond the first of their case from which on it is no chance that they hold the same dates. */
+const LINES_APART = 10;
 /** Round LM-C62: whether each case has one date at most in every date column (on one of its rows, or the same on all). */
 function oneDateEach(names: readonly string[], rows: readonly string[][], caseColumn: string, dates: readonly MilestoneDate[]): boolean {
   const caseAt = names.indexOf(caseColumn);
@@ -854,6 +856,9 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   // own id beside its case's.
   const named = suggested.caseColumn;
   const unique = ids.filter((id) => id.unique && id.filled >= rows.length * 0.95);
+  // Round LM-C308: unless its rows only lie apart: a shop's order lines sorted by product hold an order's dates here and there, and always the same.
+  const apart = common >= 2 ? ids.find((id) => id.name === named && !id.unique && id.filled >= rows.length * 0.95 && id.filled - id.distinct >= LINES_APART) : undefined;
+  if (apart && oneDateEach(names, rows, apart.name, dates)) return { caseColumn: apart.name, dates, dayFirst, lines: true, ...filler, ...neverCame(names, rows, dates, dayFirst), ...toCome(names, rows, dates, dayFirst) };
   // Round LM-C216: unless it only sorts the rows, each with an id and three dates or more of its own: the "OrderNumber" of the city's
   // violations is the rule that was broken, one of a few hundred.
   if (named !== undefined && ids.some((id) => id.name === named && !id.unique) && !(unique.length && onlySorts(rows, names.indexOf(named), dates.filter((date) => date.step && !date.notes).map((date) => names.indexOf(date.name))))) return null;
@@ -1087,6 +1092,7 @@ export function stepNameOf(name: string): string {
   return stem.charAt(0).toUpperCase() + stem.slice(1);
 }
 
+const UNDER_HEADING = /(?<=\S)\s+(?:data|datum|fecha)$/i;
 /** What a form's answers are headed with where each has its moment, in the languages of Google Forms. */
 const SENT_IN = /^(?:timestamp|zeitstempel|horodateur|marca temporal|carimbo de data\/hora|informazioni cronologiche|tijdstempel|tidsst(?:ä|a)mpel|tidsstempel)$/i;
 /**
@@ -1102,7 +1108,9 @@ export function stepNames(steps: readonly string[], pairs: readonly StepPair[] =
   const dated = steps.length > 1 && steps.every((step) => /\p{L} on$/iu.test(step.trim())) && steps.every((step) => !steps.some((other) => other.toLowerCase() === step.toLowerCase().replace(/on$/, "off")));
   const landed = (step: string) => /[ _]on$/i.test(step) && steps.some((other) => other.toLowerCase() === step.toLowerCase().replace(/on$/, "off"));
   // Round LM-C218: when a form was sent in is its answers' first step (Google Forms).
-  const named = steps.map((step) => pairOf.get(step)?.name ?? (steps.length > 1 && SENT_IN.test(step.trim()) ? "Submitted" : null) ?? stageStepName(step, steps) ?? (landed(step) ? stepNameOf(step.slice(own)).replace(/(?: on)?$/i, " on") : stepNameOf(dated ? step.slice(own).trim().replace(/ on$/i, "") : step.slice(own))));
+  // Round LM-C308: "Orçamento Data", "Aprovação Data": the word under each heading of a sheet's two head rows is no part of the step.
+  const headed = steps.filter((step) => UNDER_HEADING.test(step.trim())).length > 1;
+  const named = steps.map((step) => pairOf.get(step)?.name ?? (headed && UNDER_HEADING.test(step.trim()) ? step.trim().replace(UNDER_HEADING, "") : null) ?? (steps.length > 1 && SENT_IN.test(step.trim()) ? "Submitted" : null) ?? stageStepName(step, steps) ?? (landed(step) ? stepNameOf(step.slice(own)).replace(/(?: on)?$/i, " on") : stepNameOf(dated ? step.slice(own).trim().replace(/ on$/i, "") : step.slice(own))));
   return named.map((name, index) => {
     const pair = pairOf.get(steps[index]);
     if (pair) return name;
@@ -1189,7 +1197,29 @@ export function stepByColumns(names: readonly string[], rows: readonly string[][
     if (by !== null) taken.add(by);
     found.set(step, by);
   }
+  if (steps.every((step) => !found.get(step))) for (const [step, by] of peopleBetween(names, rows, steps, people, pairs)) found.set(step, by);
   return steps.map((step) => found.get(step) ?? null);
+}
+
+/** Rows that may name somebody for a step that has no day yet. */
+const TOO_SOON = 0.05;
+/**
+ * Round LM-C308: a sheet kept by hand has who did a step beside its day: "Date, Clerk, Date, Amount, In charge, Date, Start, End, Mechanic".
+ * Two such columns at least, each after another step and filled in only where that has its day; one alone is the case's own.
+ */
+function peopleBetween(names: readonly string[], rows: readonly string[][], steps: readonly string[], people: readonly string[], pairs: readonly StepPair[]): Map<string, string> {
+  const cell = (row: readonly string[], name: string) => (row[names.indexOf(name)] ?? "").trim(), found = new Map<string, string>();
+  let last: string | undefined;
+  for (const name of names) {
+    if (steps.includes(name)) { last = name; continue; }
+    if (last === undefined || found.has(last) || !people.includes(name) || !personNamed(name)) continue;
+    const of = last, named = rows.filter((row) => cell(row, name));
+    if (!named.length || named.filter((row) => !cell(row, of)).length > TOO_SOON * named.length) continue;
+    found.set(of, name);
+    const pair = pairs.find((item) => item.start === of || item.end === of);
+    if (pair) { found.set(pair.start, name); found.set(pair.end, name); }
+  }
+  return new Set(found.values()).size > 1 ? found : new Map();
 }
 
 /** How the table is read: the case column, the date columns read as steps, and the new columns' names. */

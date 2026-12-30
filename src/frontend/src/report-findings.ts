@@ -6,7 +6,7 @@ import { handsGroupsSlices } from "./hands-group";
 import { sheetWithUnits } from "./unit-words";
 import { shownEndMarks } from "./end-marks";
 import { shownStillOpen } from "./still-open";
-import { type AttributeBreakdown, attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logStartSource, stepStandOutTable, waitStandOutTable, withoutOnesOfValues } from "./attribute-breakdown";
+import { type AttributeBreakdown, attributeBreakdownSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, logDaySteps, logStartSource, stepStandOutTable, waitStandOutTable, withoutOnesOfValues } from "./attribute-breakdown";
 import { comesNextSlices, listedInWorkbook, nextInSheet, turnsOf, turnsTable, workListSlices } from "./work-list";
 import { casesInWholeSlices, keptStateSlices, standingKeptSlices, standingSlices, standingTable, tiedUpSlices, worthOverTime } from "./case-worth";
 import { againstPlan, caseAgainstPlan, amountFigures, amountReading, amountShort, amountPicks, amountValues, chosenAmount, otherSide, type CaseAmounts, type ChosenAmount } from "./case-amounts";
@@ -73,7 +73,7 @@ import { caseDurationWithStartSlices, caseSteps, stepTimingSlices } from "./step
 import { stepSpansSlices, stepSpansTable } from "./step-spans";
 import { stepStaySlices, stepStayTable } from "./step-stays";
 import { aloneChangeSlices, outsideAmong, plainName, systemsAmong, systemWorkSlices, whoElse, systemWorkTable, type SystemMarks } from "./system-work";
-import { calendarSeconds, caseDurationSlices, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaitSlices, waitingSteps, workingBuckets, workingWords, type Measure } from "./timing-overview";
+import { calendarSeconds, caseDurationSlices, dayDuration, dayStepDuration, durationBuckets, longDuration, summarizeDurations, traceWaitSlices, waitingSteps, workingBuckets, workingWords, type Measure } from "./timing-overview";
 import { END, START, type MineraExport, type Trace } from "./types";
 import { pathWaitSlices, workingSchedule, type WorkingNow, type WorkingSchedule } from "./working-hours";
 import { goingOnText, withStillOpen, workLabel, workOverTimeSlices, type WorkOverTime } from "./work-over-time";
@@ -114,7 +114,7 @@ function* reportDurationSlices(request: ReportRequest) {
   const clock = dataClock(data, traces), dateOnly = logDateOnly(traces, clock);
   yield;
   const schedule = workingSchedule(request.working, clock), measure: Measure = schedule?.measure ?? calendarSeconds;
-  const duration = schedule ? workingWords(schedule.dayHours) : dateOnly ? dayDuration : longDuration;
+  const duration = schedule ? workingWords(schedule.dayHours) : dateOnly ? dayDuration : logDaySteps(traces, clock) ? dayStepDuration : longDuration;
   const source = logStartSource(traces), fromStarts = source?.kind === "column";
   const durations = yield* fromStarts ? caseDurationWithStartSlices(traces, source, measure) : caseDurationSlices(traces, measure);
   const summary = summarizeDurations(durations);

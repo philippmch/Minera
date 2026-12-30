@@ -15,10 +15,13 @@
 // Round OZ: what a customer thought of it is given after the last step wherever it stands. In a table with a row for each order the
 // "review_score" is on all of its steps, and "Cases with review score under 3 take longer" was what the shop read of its late parcels.
 //
+// Round LM-C308: and whether somebody came at all: of the appointments booked more than two weeks ahead 38% have "No-show" "Yes", of the others 14%,
+// in a table with no step but the two dates.
+//
 // Round LM-C269: and how long a step itself took, where the log has its start: of the callers who are in the queue for more than four
 // minutes 41% hang up, of the others 5%. Only of a step that is a wait: work that takes long is mostly more work, and large print jobs go on
 // to the finisher for their size.
-import { NO_VALUE, type CaseColumn } from "./case-columns";
+import { NO_VALUE, saysWhether, type CaseColumn } from "./case-columns";
 import { RUNNING, type TargetUnit } from "./case-target";
 import { errorsAmong } from "./chance";
 import { sharesApart, type ComparisonText } from "./compare";
@@ -92,7 +95,7 @@ const clear = ({ cut, weight }: Pick<Found, "cut" | "weight">): number => cut.od
 
 export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | "running">, when: CasePeriods | null, measure: Measure, dayHours: number | null = null): Slices<LateOutcome[]> {
   const { names, offsets, steps, ends, starts, columns, people } = table, size = table.ids.length, width = names.length;
-  if (width < 3 || size < 4 * FEWEST) return [];
+  if (width < 2 || size < 4 * FEWEST) return [];
   // Of the cases started last only the quick ones are over: a period is asked once most of its cases are.
   const open = when?.periods.map(() => [0, 0]);
   if (open) for (let index = 0; index < size; index++) if (when!.of[index] >= 0) { open[when!.of[index]][0]++; if (running[index] === RUNNING) open[when!.of[index]][1]++; }
@@ -185,7 +188,7 @@ export function* lateOutcomeSlices({ table, running }: Pick<LogCases, "table" | 
     for (const column of columns?.values() ?? []) {
       if (listed.length === MOST_GIVEN) break;
       if (!column.tells || column.values.length < 2) continue;
-      const after = !column.late && saysWhatTheyThought(column);
+      const after = !column.late && (saysWhatTheyThought(column) || saysWhether(column.label, column.values));
       if (!column.late && !after) continue;
       yield;
       const at = new Int32Array(width);

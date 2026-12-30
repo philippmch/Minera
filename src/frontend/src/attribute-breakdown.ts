@@ -20,7 +20,7 @@ import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
 import { saysStepLength } from "./step-lengths";
-import { cutShort, givesOpinion, saysDelay, saysDoneYet, saysInTime, namedOutcome, saysOutcome } from "./case-columns";
+import { cutShort, givesOpinion, saysDelay, saysDoneYet, saysInTime, namedOutcome, saysOutcome, saysWhether } from "./case-columns";
 import { paidForSteps } from "./paid-for";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
@@ -170,7 +170,7 @@ export { OWNER_KEY } from "./owner-key";
 /** An event's value in a column, whoever did it in that of the owners. */
 const cellOf = (event: Trace["events"][number], key: string): string | null | undefined => cellAt(event, key) ?? (key === OWNER_KEY ? event.resource : undefined);
 /** Round LM-C216: a column that says whether a case was in time ("made_sla") is no reason why it took long: it follows from that. Round OZ: nor is what the customer thought of it (late-outcomes.ts tells it the right way round). */
-export const withoutInTime = (breakdowns: readonly AttributeBreakdown[], size: number) => breakdowns.filter(({ key, cases, distinct, howFar, numeric, values, level, perCase }) => !howFar && !namesMonths({ values }) && !(level === "event" && !perCase && saysDoneYet(key, values.map(({ value }) => value))) && !judgedByTime(key) && (distinct > MOST_IN_TIME || !saysInTime(key)) && !(numeric && saysDelay(key)) && !givesOpinion(key, cases, size));
+export const withoutInTime = (breakdowns: readonly AttributeBreakdown[], size: number) => breakdowns.filter(({ key, cases, distinct, howFar, numeric, values, level, perCase }) => !howFar && !namesMonths({ values }) && !(level === "event" && !perCase && saysDoneYet(key, values.map(({ value }) => value))) && !judgedByTime(key) && (distinct > MOST_IN_TIME || !saysInTime(key)) && !(numeric && saysDelay(key)) && !givesOpinion(key, cases, size) && !saysWhether(key, values));
 /** In time, late, and not yet known: one of more values says something else. */
 const MOST_IN_TIME = 4;
 export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter((entry) => !entry.restates && !onlyOffsets(entry.values.map(({ value }) => value)));
@@ -5111,6 +5111,27 @@ function hasTimesOfDay(traces: readonly Trace[]): boolean {
   const seen = new Set<number>();
   for (const trace of traces) for (const time of eventTimes(trace)) if (!Number.isNaN(time) && seen.add(((time % DAY_MS) + DAY_MS) % DAY_MS).size > 2) return true;
   return false;
+}
+
+/** Cases read to see whether a step has only its day, its events among them at least, and the part of them on a day of its own. */
+const DAY_STEP_READ = 2000, DAY_STEP_EVENTS = 20, ON_A_DAY = 0.3;
+/**
+ * Round LM-C308: whether some step has only its day where others have a time of day (an appointment beside the moment it was booked): each time of it is at midnight,
+ * or, on the day of the step before, right at that one's time, where it was put to come after it.
+ */
+export function logDaySteps(traces: readonly Trace[], clock: LogClock): boolean {
+  const own = new Map<number, [days: number, together: number, others: number]>(), stride = Math.max(1, Math.floor(traces.length / DAY_STEP_READ));
+  for (let place = 0; place < traces.length; place += stride) {
+    const at = eventTimes(traces[place]), { events } = traces[place];
+    for (let index = 0; index < at.length; index++) {
+      if (Number.isNaN(at[index])) continue;
+      let counts = own.get(events[index].activity);
+      if (!counts) own.set(events[index].activity, counts = [0, 0, 0]);
+      const wall = clock.utc ? at[index] : clockWall(clock, at[index]).getTime();
+      counts[((wall % DAY_MS) + DAY_MS) % DAY_MS === 0 ? 0 : index > 0 && at[index] === at[index - 1] ? 1 : 2]++;
+    }
+  }
+  return [...own.values()].some(([days, together, others]) => !others && days + together >= DAY_STEP_EVENTS && days >= ON_A_DAY * (days + together));
 }
 
 const dateOnlyLogs = new WeakMap<readonly Trace[], boolean>();

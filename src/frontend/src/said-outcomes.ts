@@ -5,7 +5,7 @@
 // applications refused, was nowhere: what comes of whom was told of the steps cases go through. Here each such value is
 // asked for as if it were the step its cases end with (outcomes.ts), but for the most common one, which is only the rest.
 import { saysNothing, tellingColumns, type AttributeBreakdown } from "./attribute-breakdown";
-import { cameOfCases, givesOpinion, isVerdict, NOT_DONE, saysBilled, saysHowItEnded, saysInTime, saysOutcome, verdicts, WENT_WRONG } from "./case-columns";
+import { cameOfCases, givesOpinion, isVerdict, NOT_DONE, saysBilled, saysHowItEnded, saysInTime, saysOutcome, saysWhether, verdicts, WENT_WRONG } from "./case-columns";
 import { saysOver } from "./said-over";
 import { givenNoSooner } from "./given-late";
 import { RUNNING } from "./case-target";
@@ -54,8 +54,11 @@ const lastWord = (value: string): boolean => !NOT_DONE.test(value.trim()) && (sa
 /** Whether a value says that a case came to nothing ("Did not attend", "Rejected"), which is told sooner than another end. */
 export const cameToNothing = (value: string): boolean => WENT_WRONG.test(value) || neverCame(value);
 
+/** Round LM-C308: a mark on the few cases it came of ("Retorno": "sim", or nothing): the others are those without. */
+const marks = (entry: AttributeBreakdown, size: number): boolean => entry.distinct === 1 && 2 * entry.cases < size && saysWhether(entry.key, entry.values);
+
 const holdsOutcome = (entry: AttributeBreakdown, size: number): boolean => (entry.level === "case" || Boolean(entry.perCase)) && !entry.restates && !entry.dates && !entry.list && !entry.numeric
-  && entry.distinct > 1 && entry.distinct <= MOST_VALUES && entry.cases >= GIVEN * size && (saysOutcome(entry.key) || verdicts(entry.values)) && !givesOpinion(entry.key, entry.cases, size) && !saysBilled(entry.key) && !A_PLACE.test(entry.key);
+  && (marks(entry, size) || entry.distinct > 1 && entry.distinct <= MOST_VALUES && entry.cases >= GIVEN * size && (saysOutcome(entry.key) || verdicts(entry.values) || saysWhether(entry.key, entry.values))) && !givesOpinion(entry.key, entry.cases, size) && !saysBilled(entry.key) && !A_PLACE.test(entry.key);
 
 /** Round LM-C287: a result is written down once a case is over: with a fifth of them still open, too few had one of the theses for it to be asked who fails. */
 const overOf = (running: Uint8Array): number => running.reduce((sum, state) => sum + Number(state !== RUNNING), 0);
@@ -68,7 +71,7 @@ export interface CameOut { column: string; cases: number; values: { label: strin
  */
 export function cameOut(breakdowns: readonly AttributeBreakdown[], size: number): CameOut | null {
   // Where a status says how far a case has come, too, all but the most common value must be a last word.
-  const entry = breakdowns.filter((entry) => holdsOutcome(entry, size) && (!entry.howFar || saysHowItEnded(entry.key) && entry.values.every(({ value }) => !NOT_DONE.test(value.trim())) || [...entry.values].sort((a, b) => b.cases - a.cases).every(({ value }, at) => (at ? lastWord(value) : !NOT_DONE.test(value.trim()))))).sort((a, b) => b.cases - a.cases)[0];
+  const entry = breakdowns.filter((entry) => holdsOutcome(entry, size) && entry.distinct > 1 && (!entry.howFar || saysHowItEnded(entry.key) && entry.values.every(({ value }) => !NOT_DONE.test(value.trim())) || [...entry.values].sort((a, b) => b.cases - a.cases).every(({ value }, at) => (at ? lastWord(value) : !NOT_DONE.test(value.trim()))))).sort((a, b) => b.cases - a.cases)[0];
   return entry ? { column: entry.key, cases: entry.cases, values: entry.values.filter(({ value }) => !saysNothing(value)).map(({ label, cases }) => ({ label, cases })).sort((a, b) => b.cases - a.cases) } : null;
 }
 
@@ -80,7 +83,7 @@ export function cameOut(breakdowns: readonly AttributeBreakdown[], size: number)
 export function* withSaidSteps(traces: readonly Trace[], { names, ids, offsets, steps, ends }: Pick<FlatCases, "names" | "ids" | "offsets" | "steps" | "ends">, running: Uint8Array, breakdowns: readonly AttributeBreakdown[]): Slices<{ table: Pick<FlatCases, "names" | "offsets" | "steps" | "ends">; said: ReadonlyMap<number, { column: string; value: string }> } | null> {
   const size = ids.length, said = new Map<number, { column: string; value: string }>(), more: { places: NonNullable<NonNullable<ReturnType<typeof columnGrouping>>["placesOf"]>; steps: number[] }[] = [];
   for (const entry of breakdowns.filter((entry) => holdsOutcome(entry, overOf(running))).slice(0, MOST_COLUMNS)) {
-    const places = columnGrouping(traces, entry)?.placesOf, most = Math.max(...entry.values.map(({ cases }) => cases)), rest = entry.values.findIndex(({ cases }) => cases === most);
+    const places = columnGrouping(traces, entry)?.placesOf, most = Math.max(...entry.values.map(({ cases }) => cases)), rest = entry.distinct === 1 ? -1 : entry.values.findIndex(({ cases }) => cases === most);
     if (!places) continue;
     // The most common one is only the rest, and one that says how far a case has come is none.
     more.push({ places, steps: entry.values.map(({ value, label }, at) => { if (at === rest || saysNothing(value) || NOT_DONE.test(value.trim())) return -1; const step = names.length + said.size; said.set(step, { column: entry.key, value: label }); return step; }) });
@@ -101,9 +104,9 @@ export function* saidOutcomeSlices(traces: readonly Trace[], cases: Pick<LogCase
   // Whether a case was in time comes first: nothing else says so.
   const said = breakdowns.filter((entry) => holdsOutcome(entry, overOf(running))).sort((a, b) => Number(saysInTime(b.key)) - Number(saysInTime(a.key))).slice(0, MOST_COLUMNS);
   for (const entry of said) {
-    const placesOf = columnGrouping(traces, entry)?.placesOf, rows = entry.values;
+    const placesOf = columnGrouping(traces, entry)?.placesOf, marked = entry.distinct === 1, rows = marked ? [...entry.values, { ...entry.values[0], value: "", label: "" }] : entry.values;
     if (!placesOf) continue;
-    // Which value each case that is over has.
+    // Which value each case that is over has; without one is the place behind the column's values.
     const has = new Int16Array(size).fill(-1), held = rows.map(() => 0);
     let over = 0;
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (running[index] !== RUNNING && offsets[index] < offsets[index + 1]) placesOf(index, (row) => { if (has[index] < 0 && row < rows.length) { has[index] = row; held[row]++; over++; } }); });

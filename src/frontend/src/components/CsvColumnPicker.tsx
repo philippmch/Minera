@@ -44,6 +44,7 @@ import {outlineText} from "../csv-outline";
 import {splitNamesText} from "../csv-split-names";
 import {mailDomainsText} from "../mail-domains";
 import {salesLinesText} from "../sales-lines";
+import {repliesText} from "../reply-threads";
 import {blankStepsText} from "../csv-blank-steps";
 import {statusRowsText} from "../csv-status-rows";
 import {relativeTimesText} from "../csv-relative-times";
@@ -216,9 +217,21 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   // Round LM-C229: a version of a record holds from "ValidFrom" on; nobody worked on it until "ValidTo".
   picked.timestampColumn = versionTime(names, picked) ?? picked.timestampColumn;
   if (picked.timestampColumn === undefined) delete picked.timestampColumn;
+  picked.resourceColumn = signerOf(names, rows, picked) ?? picked.resourceColumn;
+  if (picked.resourceColumn === undefined) delete picked.resourceColumn;
   const author = versionAuthor(names, picked);
   if (author) picked.resourceColumn = author;
   return picked;
+}
+/**
+ * Round LM-C308: "sys_updated_by" did what is dated "sys_updated_at", not "sys_created_by" or whom the ticket was assigned to:
+ * ServiceNow's incidents opened with who had opened them for who did every step.
+ */
+function signerOf(names: readonly string[], rows: readonly string[][], {timestampColumn: time, resourceColumn: who, activityColumn: step, caseColumn: of}: Partial<Record<CsvPickerRole, string>>): string | undefined {
+  const stem = time === undefined ? null : /^(.*[a-z]{3,}ed)[ _]?(?:at|on|date|time|datetime)$/i.exec(time.trim())?.[1].toLowerCase();
+  if (!stem || who !== undefined && !/(?:^|[ _])(?:by|to)$/i.test(who.trim())) return undefined;
+  const by = names.findIndex(name => name !== step && name !== of && name.trim().toLowerCase().replace(/[ _]?by$/, "") === stem && /by$/i.test(name.trim()));
+  return by >= 0 && 2 * rows.filter(row => (row[by] ?? "").trim()).length >= rows.length ? names[by] : undefined;
 }
 /**
  * Round LM-C210: what is said of a chosen step column that holds another value on nearly every row, with the column the
@@ -765,6 +778,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {rowZonesText(file) && <p className="filters-hint">{rowZonesText(file)}</p>}
     {mailDomainsText(file) && <p className="filters-hint">{mailDomainsText(file)}</p>}
     {blankStepsText(file) && <p className="filters-hint">{blankStepsText(file)}</p>}
+    {repliesText(file) && <p className="filters-hint">{repliesText(file)}</p>}
     {salesLinesText(file) && <p className="filters-hint">{salesLinesText(file)}</p>}
     {oldDatesText(file) && <p className="filters-hint">{oldDatesText(file)}</p>}
     {dayClocksText(file) && <p className="filters-hint">{dayClocksText(file)}</p>}

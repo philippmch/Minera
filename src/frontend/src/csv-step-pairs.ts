@@ -23,8 +23,8 @@ export const PREFIX_WORD = /^(sys|u|x|[tl]pep)$/;
 
 /** The words that name a step's start, and those that name its end, in matching kinds ("Station 1 In" goes with "Station 1 Out"). */
 const EDGES: ReadonlyArray<{ start: RegExp; end: RegExp }> = [
-  { start: /^(start|started|begin|began|begun|beginn|beginning|begonnen|anfang|gestartet|gestart|startad|startet|inicio|debut)$/,
-    end: /^(end|ended|finish|finished|complete|completed|completion|stop|stopped|ende|beendet|fertig|abgeschlossen|afgerond|voltooid|beeindigd|avslutad|avsluttet|afsluttet|fin)$/ },
+  { start: /^(start|started|begin|began|begun|beginn|beginning|begonnen|anfang|gestartet|gestart|startad|startet|inicio|iniciado|comeco|debut|inizio|iniziato|comienzo)$/,
+    end: /^(end|ended|finish|finished|complete|completed|completion|stop|stopped|ende|beendet|fertig|abgeschlossen|afgerond|voltooid|beeindigd|avslutad|avsluttet|afsluttet|fin|fim|termino|terminado|finalizado|conclusao|fine|finito)$/ },
   { start: /^(von|from)$/, end: /^(bis|to|until|till)$/ },
   { start: /^(entered|entry|enter)$/, end: /^(exited|exit|left)$/ },
   { start: /^in$/, end: /^out$/ },

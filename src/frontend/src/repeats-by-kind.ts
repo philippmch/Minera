@@ -17,6 +17,8 @@ export interface RepeatsOf { label: string; cases: number }
 const FEWEST = 20, MOST_OF_THEM = 0.75, TIMES_AS_OFTEN = 3;
 /** Round LM-C254: of so many cases a smaller part says enough: 72% of the samples measured again had been on one of three instruments. */
 const MANY = 60, MORE_THAN_HALF = 0.6;
+/** Round LM-C308: what nearly every case with the step has there is no kind of case: a company's replies, given again in 1,231 conversations, are "all of them with inbound “False”". */
+const NEARLY_NONE = 0.05;
 
 export function* repeatsBySlices({ names, offsets, steps, columns, people }: FlatCases, step: string, traces?: readonly Trace[]): Slices<RepeatsOf | null> {
   const asked = names.indexOf(step), size = offsets.length - 1, again = new Uint8Array(size);
@@ -36,28 +38,36 @@ export function* repeatsBySlices({ names, offsets, steps, columns, people }: Fla
     if (2 * valued < among - repeating) return;
     for (const [value, cases] of own.entries()) {
       const others = among - all[value];
-      if (cases >= enough && cases > (found?.cases ?? 0) && others > 0 && cases * others >= TIMES_AS_OFTEN * (repeating - cases) * all[value]) found = { label: `${label} “${values[value]}”`, cases };
+      if (cases >= enough && cases > (found?.cases ?? 0) && others > NEARLY_NONE * among && cases * others >= TIMES_AS_OFTEN * (repeating - cases) * all[value]) found = { label: `${label} “${values[value]}”`, cases };
     }
   };
   /**
    * Round LM-C297: whether these cases had the value by then. A case has the last one of a column that changes from step to step: 99% of the bills
    * with two committee reports were "with Chamber “Governor”", where those that pass both chambers end up.
    */
-  const hadThen = function* (label: string, value: string, column: ArrayLike<number>, place: number): Slices<boolean> {
+  const hadThen = function* (label: string, value: string, column: ArrayLike<number>, place: number, changes: boolean): Slices<boolean> {
     if (!traces || traces.length !== size) return true;
     let had = 0, other = 0;
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (again[index] && column[index] === place) {
       const own = cellAt(traces[index].events[firstOf(traces[index], asked)], label);
       if (own === value) had++; else if (own) other++;
     } });
-    return other <= had;
+    if (other > had) return false;
+    if (!changes) return true;
+    // Round LM-C308: nor what goes with the step itself, whoever does it: every reply of a company has inbound "False", given once or again.
+    let once = 0, too = 0;
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!again[index]) {
+      const at = firstOf(traces[index], asked);
+      if (at >= 0) { once++; if (cellAt(traces[index].events[at], label) === value) too++; }
+    } });
+    return too < (1 - NEARLY_NONE) * once;
   };
-  for (const { label, values, of } of kindColumns(columns, people?.names ?? [])) {
+  for (const { label, values, of, changes } of kindColumns(columns, people?.names ?? [])) {
     const all = new Float64Array(values.length), own = new Float64Array(values.length);
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (of[index] !== NO_VALUE && of[index] < values.length) { all[of[index]]++; own[of[index]] += again[index]; } });
     const before = found as RepeatsOf | null;
     look(label, values, all, own, size);
-    if (found && found !== before) { const { label: words } = found as RepeatsOf, place = values.findIndex((value) => words === `${label} “${value}”`); if (!(yield* hadThen(label, values[place], of, place))) found = before; }
+    if (found && found !== before) { const { label: words } = found as RepeatsOf, place = values.findIndex((value) => words === `${label} “${value}”`); if (!(yield* hadThen(label, values[place], of, place, Boolean(changes)))) found = before; }
   }
   if (!traces || traces.length !== size) return found;
   // Round LM-C254: the instrument a sample is measured on is only in the rows of that step, and no column of the case.

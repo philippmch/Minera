@@ -68,7 +68,7 @@ export function* farAheadSlices({ table, running, later, end }: LogCases, plans:
       ahead[index] = days; begins[steps[first]]++; known++;
     } });
     if (known < ENOUGH * dated || known < 2 * fewestOf(size)) continue;
-    if (yield* countedFromLater(table, at, ahead)) continue;
+    if ((yield* countedFromLater(table, at, ahead)) || (yield* isAStepsTime(table, label, at, ahead))) continue;
     const fewest = fewestOf(known), counts = DAYS.map((days) => { let cases = 0; for (const own of ahead) if (own >= days) cases++; return cases; });
     const asked = DAYS.flatMap((days, place) => counts[place] >= fewest && known - counts[place] >= fewest ? [{ days, place }] : []);
     if (!asked.length) continue;
@@ -142,6 +142,27 @@ function* countedFromLater({ offsets, steps, ends, names, ids }: LogCases["table
   // An arrival is no such date: the guests come on that day, and a reminder sent three days before goes by it.
   if (days.some((own) => (own.get(0) ?? 0) + (own.get(-1) ?? 0) >= ON_THE_DAY * cases)) return false;
   return cases > 0 && !byTerms(first) && days.some(byTerms);
+}
+
+/** How near a date and a step's time are where one was written down with the other (ms), and the part of the cases with a time of day where they are. */
+const AT_ONCE = 60_000, IS_THE_STEP = 0.5;
+/**
+ * Round LM-C308: whether a date is when a later step was done: a ticket's "resolved_at" beside its step "Resolved". How far off it lies says how long the
+ * case took, and "71% of the cases whose “resolved_at” is 3 days or more after “New” go through “Awaiting User Info”" was told as how far ahead they began.
+ * Only of dates with a time of day that are called as the step is: guests come on the day of their arrival, and a hearing is held at the "Data da audiência".
+ */
+function* isAStepsTime({ offsets, steps, ends, ids, names }: LogCases["table"], label: string, at: Float64Array, ahead: Int32Array): Slices<boolean> {
+  const word = (text: string) => text.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[_\s-]+/g, " ").trim().toLowerCase(), called = word(label).replace(/ (?:at|on|date|time|datetime|timestamp|am|le|el|op|em|il)$/, ""), own = names.findIndex((name) => word(name) === called);
+  if (own < 0) return false;
+  const stride = Math.max(1, Math.floor(ids.length / READ)), times = new Set<number>();
+  let cases = 0, same = 0;
+  yield* inChunks(Math.ceil(ids.length / stride), (from, to) => { for (let place = from; place < to; place++) {
+    const index = place * stride;
+    if (ahead[index] < 0) continue;
+    cases++; times.add(((at[index] % DAY) + DAY) % DAY);
+    for (let event = offsets[index] + 1; event < offsets[index + 1]; event++) if (steps[event] === own && Math.abs(ends[event] - at[index]) <= AT_ONCE) { same++; break; }
+  } });
+  return times.size > 2 && same >= IS_THE_STEP * cases;
 }
 
 /** Whether both sides are still apart, by half as much at least, among cases with the same value of a column. */

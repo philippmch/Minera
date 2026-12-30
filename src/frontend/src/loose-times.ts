@@ -60,7 +60,8 @@ const DATE_FIRST = new RegExp(`^${DATE}(?:${BETWEEN}${CLOCK})?$`);
 const CLOCK_FIRST = new RegExp(`^${CLOCK}${BETWEEN}${DATE.replace("\\2", "\\12").replace("\\6", "\\16")}$`);
 const WEEKDAY = new RegExp(`^(${LETTERS}{2,12})\\.?,? (?=.*\\d)`);
 // C's and Unix' "Mon Feb  3 08:05:00 2025".
-const YEAR_LAST = new RegExp(`^(${LETTERS}{3}) (\\d{1,2}) (\\d{2}:\\d{2}(?::\\d{2})?) (\\d{4})$`);
+// Round LM-C308: with the zone before the year, as Twitter wrote its messages' ("Oct 31 22:10:47 +0000 2017"), or behind it, as git does.
+const YEAR_LAST = new RegExp(`^(${LETTERS}{3}) (\\d{1,2}) (\\d{2}:\\d{2}(?::\\d{2})?)(?: ([+-]\\d{2}:?\\d{2}))? (\\d{4})(?: ([+-]\\d{2}:?\\d{2}))?$`);
 
 interface LooseTime {
   /** The ISO time; of a numeric date the reading day-first, null when it is none. */
@@ -142,7 +143,7 @@ function looseTime(value: string): LooseTime | null {
   const read = (of: string, weekday?: number): LooseTime | null => {
     const last = YEAR_LAST.exec(of);
     if (!last) return parsed(of, weekday);
-    const time = parsed(`${last[1]} ${last[2]} ${last[4]} ${last[3]}`, weekday);
+    const zone = last[4] ?? last[6], time = parsed(`${last[1]} ${last[2]} ${last[5]} ${last[3]}${zone ? ` ${zone}` : ""}`, weekday);
     return time && { ...time, plain: false };
   };
   let result = read(text);

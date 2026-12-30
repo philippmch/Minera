@@ -115,16 +115,20 @@ function placesOf(size: number, holds: (index: number) => boolean): Int32Array {
 /** Round LM-C279: "From “Start time” to “End time” it typically takes 48 minutes, in nine of ten cases 1.7 hours at most: 1,305 hours in all." */
 function lastsSentence({ from, to, took: { total, typical, most } }: Pick<OneWay, "from" | "to" | "took">, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
   const [half, nine] = [typical, most].map(duration);
-  return [...(from === to ? [{ b: `“${names[from]}”` }, " typically takes "] : ["From ", { b: `“${names[from]}” to “${names[to]}”` }, " it typically takes "]), half, ...(nine === half ? [] : [`, in nine of ten cases ${nine} at most`]), `: ${total < 100 * 86_400 ? inHours(total, duration) : `${Math.round(total / 86_400).toLocaleString("en-US")} days`} in all.`];
+  return [...(from === to ? [{ b: `“${names[from]}”` }, " typically takes "] : ["From ", { b: `“${names[from]}” to “${names[to]}”` }, " it typically takes "]), half, ...(nine === half ? [] : [`, in nine of ten cases ${nine} at most`]), `: ${total < 100 * 86_400 ? inHours(total, duration) : inDays(total)} in all.`];
 }
 /** "All stops together"-like: "The time from “Stopped” to “Running again” adds up to 1,905 hours: 28% of it with Reason “Planned maintenance” (4% of the cases), …" */
 export function timeGoesSentence(way: OneWay, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
   if (!way.goes) return lastsSentence(way, names, duration);
   const { from, to, goes: { label, total, cases, values } } = way;
   const named = values.filter((item) => item.total >= NAMED * total).slice(0, MOST_NAMED);
-  return ["The time ", from === to ? `“${names[from]}” takes` : `from “${names[from]}” to “${names[to]}”`, " adds up to ", { b: inHours(total, duration) }, ": ",
+  return ["The time ", from === to ? `“${names[from]}” takes` : `from “${names[from]}” to “${names[to]}”`, " adds up to ", { b: inTotal(total, duration) }, ": ",
     ...named.flatMap((item, at): ComparisonText[] => [at ? at === named.length - 1 ? " and " : ", " : "", { b: shareText(item.total, total) }, `${at ? " with" : " of it with"} `, { b: at ? `“${item.value}”` : `${label} “${item.value}”` }, ` (${shareText(item.cases, cases)}${at ? "" : " of the cases"})`]), "."];
 }
+const inDays = (seconds: number): string => `${Math.round(seconds / 86_400).toLocaleString("en-US")} days`;
+/** Round LM-C308: of 14,000 people's waits for an appointment "2,856,074 hours" says nothing any more: days, where it is years. */
+const YEARS = 10 * 365 * 86_400;
+const inTotal = (seconds: number, duration: (seconds: number) => string): string => seconds < YEARS ? inHours(seconds, duration) : inDays(seconds);
 /** Of many short times nobody wants to read "79 days": hours are what is booked. */
 const inHours = (seconds: number, duration: (seconds: number) => string): string => seconds < 10 * 3600 ? duration(seconds) : `${Math.round(seconds / 3600).toLocaleString("en-US")} hours`;
 
