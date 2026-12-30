@@ -7120,6 +7120,18 @@ export function ocelFlattenQuery(options?: OcelFlattenOptions): string {
   return query.toString();
 }
 
+/** Its events have the object's changing values and (round LM-C313) who did them; its cases what they have to do with the other objects. */
+const AS_IT_OPENS = "&values_over_time=true&related_objects=true";
+
+/** Round LM-C313: the text of the log one type's objects open as, for what is said of them before anybody opens it. */
+export async function requestOcelTypeText(log: File, type: string, signal: AbortSignal): Promise<string> {
+  const form = new FormData();
+  appendOcelLog(form, log, log.name);
+  const response = await importedModelFetch(`/api/ocel/flatten?${ocelFlattenQuery({ object_type: type })}${AS_IT_OPENS}`, { method: "POST", body: form, signal });
+  await throwIfBackendError(response);
+  return response.text();
+}
+
 /**
  * Converts an OCEL upload into XES for the selected object type. The log that
  * is to be opened next has the object's changing values on its events.
@@ -7133,7 +7145,7 @@ export async function requestOcelFlatten(
   const form = new FormData();
   const logName = typeof File !== "undefined" && log instanceof File ? log.name : "ocel.json";
   appendOcelLog(form, log, logName);
-  const response = await importedModelFetch(`/api/ocel/flatten?${ocelFlattenQuery(options)}${toOpen ? "&keep=true&values_over_time=true" : ""}`, {
+  const response = await importedModelFetch(`/api/ocel/flatten?${ocelFlattenQuery(options)}${toOpen ? "&keep=true" + AS_IT_OPENS : ""}`, {
     method: "POST",
     body: form,
   });

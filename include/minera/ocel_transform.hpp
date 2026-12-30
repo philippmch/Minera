@@ -141,6 +141,10 @@ struct OcelFlattenOptions {
   // by then, not on the case with the value it began with; one that is set once stands on the case.  pm4py's flattening
   // keeps the first values alone, which are the default.
   bool values_over_time = false;
+  // Round LM-C313: with what the objects of the other types say of each case: people as the events' resource, the one
+  // customer of an order with their attributes, how many items it has and whose they are (see ocel_related.hpp).
+  // pm4py's flattening drops them all, which is the default.
+  bool related_objects = false;
 };
 
 // The object attributes that change, as JSON: for each type and attribute how many objects have a value, how many of them

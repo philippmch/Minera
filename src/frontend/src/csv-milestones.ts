@@ -26,6 +26,7 @@ import { spanName } from "./csv-durations";
 import { areDatedNotes, areWorkNotes, datedNotes, notesNameSteps, type DatedNote } from "./csv-notes";
 import { madeFirst, plannedBesideDone } from "./csv-record-dates";
 import { statusDates } from "./csv-status-dates";
+import { outcomeName, stepOutcomes } from "./csv-step-outcomes";
 import { versionColumn } from "./csv-versions";
 import { DATE_WORD, isStageDate, nameWords, oneDateWord, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
 import { DID_NOT_COME } from "./not-come";
@@ -60,6 +61,8 @@ export interface MilestoneDate {
   /** Round OX: the date is that of this status column, whose value is the step's name ("Current Status" beside "Current Status Date"), and the values another date of the row says already. */
   status?: string;
   told?: string[];
+  /** Round LM-C313: the column that says what came of the step ("Decision" of "Date of Decision"). */
+  outcome?: string;
   /** Round LM-C296: some rows have a word in its place that says what became of it ("cancelled"). */
   words?: string[];
   /** Round LM-C62: its entries are work logged ("text;date;author;seconds", Jira's "Log Work"), each with the time it took. */
@@ -576,6 +579,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   common += statusDates(names, rows, dates, slashes);
   common += madeFirst(names, rows, dates, slashes);
   daysOfSteps(names, rows, dates, slashes);
+  stepOutcomes(names, rows, dates);
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
     const values = valuesOf(names.indexOf(date.name));
     return date.notes ? values.flatMap((value) => datedNotes(value).map((note) => note.date)) : values;
@@ -1319,6 +1323,8 @@ export interface MilestonePlan {
   ownRows?: boolean;
   /** Round OX: of steps named by a status, its column and the values that are no step, in the order of `steps`. */
   status?: Array<{ column: string; told: readonly string[] } | null>;
+  /** Round LM-C313: the columns that say what came of a step, which is named by it too ("Decision: Accept"), in the order of `steps`. */
+  outcomes?: Array<string | null>;
   /** Round OY: what a row without any of the dates is, and the name of that step. */
   calledOff?: CalledOff & { name: string };
   /** Round LM-C268: the planned times of day that stay columns, each with the column of its day: "07:45" alone is no date to hold a case to. */
@@ -1344,6 +1350,7 @@ const freeName = (names: readonly string[], candidates: readonly string[]): stri
 };
 
 const statusOfStep = (columns: MilestoneColumns, step: string) => { const date = columns.dates.find((item) => item.name === step); return date?.status === undefined ? null : { column: date.status, told: date.told ?? [] }; };
+const outcomeOf = (columns: MilestoneColumns, step: string) => columns.dates.find((item) => item.name === step)?.outcome ?? null;
 /** Round OY: the step of what was called off, unless the table has a date of it, or its planned date is a step. */
 const offStep = ({ calledOff: off }: MilestoneColumns, steps: readonly string[]): (CalledOff & { name: string }) | null => {
   if (!off || steps.includes(off.at)) return null;
@@ -1399,6 +1406,7 @@ export function milestonePlan(names: readonly string[], columns: MilestoneColumn
   return { caseColumn, steps: ordered, dayFirst: columns.dayFirst, stepName, timeName, names: stepNames(ordered, pairs), ...own, ...starts, ...texts,
     ...(columns.dates.some((date) => date.said && ordered.includes(date.name)) ? { said: ordered.filter((step) => columns.dates.some((date) => date.said && date.name === step)) } : {}),
     ...(ordered.some((step) => statusOfStep(columns, step)) ? { status: ordered.map((step) => statusOfStep(columns, step)) } : {}),
+    ...(ordered.some((step) => outcomeOf(columns, step)) ? { outcomes: ordered.map((step) => outcomeOf(columns, step)) } : {}),
     ...(ordered.some((step) => dayOfStep(columns, step)) ? { days: ordered.map((step) => dayOfStep(columns, step)) } : {}),
     ...(throughOf(columns, ordered) ? { through: throughOf(columns, ordered)! } : columns.dates.some((date) => date.days && ordered.includes(date.name)) ? { dayOnly: ordered.filter((step) => columns.dates.some((date) => date.days && date.name === step)) } : {}),
     ...(columns.dates.some((date) => date.far && ordered.includes(date.name)) ? { far: ordered.filter((step) => columns.dates.some((date) => date.far && date.name === step)) } : {}),
@@ -1560,6 +1568,12 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
     const told = new Set(plan.status![order]!.told);
     return [order, (value: string) => { const status = value.trim(); return !status || told.has(status) ? null : cell(status, delimiter); }] as const;
   }));
+  (plan.outcomes ?? []).forEach((column, order) => {
+    const at = column === null ? -1 : header.indexOf(column);
+    if (at < 0 || statusAt.has(order)) return;
+    statusAt.set(order, at);
+    statusOf.set(order, (value) => cell(outcomeName(named[order], value), delimiter));
+  });
   const said = new Set(plan.said?.map((name) => plan.steps.indexOf(name)));
   const farAt = new Set(plan.far?.map((name) => header.indexOf(name)));
   const dateIn = (value: string | undefined, column: number) => { const text = (value ?? "").trim(); return NO_VALUE.test(text) || namesNoDay(text) || text && !farAt.has(column) && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? (/^1\d{12}$/.test(text) ? anyUnixTimeText(text) ?? text : text); };
@@ -1719,7 +1733,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
       // Round LM-C60: who did the step, from its own column ("opened_by"); a step without one, the resource picked.
       const from = byAt ? byAt[item.order] : -1;
       const who = !byAt ? null : from >= 0 && from === stepAt[item.order] ? item.note?.who ?? "" : (values[from >= 0 ? from : otherAt] ?? "").trim();
-      lines.push(`${rest}${beside ? delimiter : ""}${statusAt.has(item.order) ? statusOf.get(item.order)!(values[statusAt.get(item.order)!] ?? "") : cell(item.called ?? (item.note?.text && said.has(item.order) ? item.note.text : named[item.order]), delimiter)}${delimiter}${cell(item.text, delimiter)}${plan.startName ? `${delimiter}${cell(item.start ?? "", delimiter)}` : ""}${who === null ? "" : `${delimiter}${cell(who, delimiter)}`}${plan.textName ? `${delimiter}${cell(item.note?.text ?? "", delimiter)}` : ""}`);
+      lines.push(`${rest}${beside ? delimiter : ""}${item.called === undefined && statusAt.has(item.order) ? statusOf.get(item.order)!(values[statusAt.get(item.order)!] ?? "") : cell(item.called ?? (item.note?.text && said.has(item.order) ? item.note.text : named[item.order]), delimiter)}${delimiter}${cell(item.text, delimiter)}${plan.startName ? `${delimiter}${cell(item.start ?? "", delimiter)}` : ""}${who === null ? "" : `${delimiter}${cell(who, delimiter)}`}${plan.textName ? `${delimiter}${cell(item.note?.text ?? "", delimiter)}` : ""}`);
     }
   }
   return lines.join("\n") + "\n";
@@ -1855,8 +1869,8 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   const quoted = (items: readonly string[]) => items.map((name) => `“${name}”`).join(", ");
   const units = stepUnits(steps, apart);
   const statusOf = (step: string) => columns.dates.find((date) => date.name === step)?.status;
-  const listed = units.map((unit) => statusOf(unit.column) ? `each “${statusOf(unit.column)}” from “${unit.column}”` : unit.start ? `“${unit.name}” from “${unit.start}” to “${unit.column}”` : unit.name === unit.column ? `“${unit.name}”` : `“${unit.name}” from “${unit.column}”`).join(", ");
   const dateOf = (step: string) => columns.dates.find((date) => date.name === step);
+  const listed = units.map((unit) => statusOf(unit.column) ? `each “${statusOf(unit.column)}” from “${unit.column}”` : dateOf(unit.column)?.outcome ? `“${unit.name}: …” from “${unit.column}”, with what “${dateOf(unit.column)!.outcome}” says` : unit.start ? `“${unit.name}” from “${unit.start}” to “${unit.column}”` : unit.name === unit.column ? `“${unit.name}”` : `“${unit.name}” from “${unit.column}”`).join(", ");
   const saying = steps.filter((step) => dateOf(step)?.said), noted = steps.filter((step) => dateOf(step)?.notes && !dateOf(step)?.work && !dateOf(step)?.said), worked = steps.filter((step) => dateOf(step)?.work);
   const own = units.map((unit) => { const by = stepBy[unit.column]; return !by ? "" : by === unit.column ? `each “${unit.name}” by its author` : `“${unit.name}” by “${by}”`; }).filter(Boolean);
   const others = units.filter((unit) => !stepBy[unit.column]).length;

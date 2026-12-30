@@ -3377,6 +3377,11 @@ a.btn-ghost { text-decoration: none; }
 .report-controls .table-export { margin-left: 0; }
 .report-templates { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: baseline; font-size: 13px; }
 .report-templates .link-button { font-size: 13px; }
+/* Round LM-C313: what an object-centric log says of itself, a part for each type of object. */
+.ocel-in-short { margin-top: 0; padding-top: 0; }
+.ocel-in-short .in-short-part { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
+.ocel-in-short .ocel-type-name { overflow-wrap: anywhere; min-width: 0; }
+.ocel-in-short .link-button { font-size: 13px; font-weight: 400; }
 .report-templates .pnml-error { flex-basis: 100%; max-width: none; margin: 0; }
 .report-template { overflow-wrap: anywhere; }
 .report-controls .query-actions { align-items: center; }

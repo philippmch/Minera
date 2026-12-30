@@ -4,6 +4,7 @@
 #include "ocel_changing_values.hpp"
 #include "ocel_frame_types.hpp"
 #include "ocel_ids.hpp"
+#include "ocel_related.hpp"
 #include "pandas_to_datetime.hpp"
 #include "parallel_parts.hpp"
 
@@ -1345,6 +1346,19 @@ void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Ta
   const auto declared_change_date = [&](const OcelObject& object, const std::string& key, bool text) {
     return !text && ocel_frame::declared_date(log.object_type_attributes, object.type, key);
   };
+  // Round LM-C313: see OcelFlattenOptions::related_objects.
+  std::optional<ocel_related::Columns> related;
+  if (options.related_objects)
+    related.emplace(log, ids, sequences, cases, options.object_type,
+                    [&](const OcelObject& object, const OcelAttribute& attribute) {
+                      return convert_attribute(attribute, declared_change_date(object, attribute.key, attribute.text));
+                    },
+                    [&](const std::string& name) {
+                      const auto among = [&](const auto& names) { return std::find(names.begin(), names.end(), name) != names.end(); };
+                      return name.starts_with("ocel:") || name.starts_with("concept:") || name.starts_with("time:") ||
+                             among(event_columns.names()) || among(object_columns.names()) || among(value_names) ||
+                             (changes && among(changes->fields()));
+                    });
 
   const auto make_trace = [&](std::size_t row) {
     const auto* object = &log.objects[row];
@@ -1385,6 +1399,7 @@ void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Ta
     const auto* object = &log.objects[cases[t]];
     const auto begin = sequences.start[cases[t]], end = sequences.start[cases[t] + 1];
     Trace trace = make_trace(cases[t]);
+    if (related) related->add_to(trace, t);
     trace.events.reserve(end - begin);
     // The object's values at the event in hand, by field.
     std::vector<std::optional<EventAttribute>> values(changing.size());
@@ -1441,6 +1456,7 @@ void flatten_traces(const Ocel& log, const OcelFlattenOptions& options, const Ta
                                                 declared_change_date(*object, changes->fields()[field], steps.first->change->text));
       for (const auto& value : values)
         if (value) event.attributes.push_back(*value);
+      if (related) related->add_to(event, event_row(sequences.relation[i]));
       trace.events.push_back(std::move(event));
     }
     return trace;

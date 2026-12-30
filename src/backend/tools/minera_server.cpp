@@ -9739,7 +9739,7 @@ void handle_ocel_flatten(const httplib::Request& request,
   try {
     static const std::set<std::string> allowed = {
         "object_type", "event_activity_attribute",
-        "event_timestamp_attribute", "keep", "values_over_time"};
+        "event_timestamp_attribute", "keep", "values_over_time", "related_objects"};
     const auto all_whitespace = [](std::string_view value) {
       return !value.empty() && std::all_of(
           value.begin(), value.end(), [](unsigned char character) {
@@ -9778,6 +9778,7 @@ void handle_ocel_flatten(const httplib::Request& request,
             "event_timestamp_attribute must be a non-blank value");
     }
     options.values_over_time = ocel_query_bool(request, "values_over_time", false);
+    options.related_objects = ocel_query_bool(request, "related_objects", false);
     const auto& body = ocel_request_body(request, "log");
     if (body.empty()) throw std::invalid_argument("missing OCEL JSON body");
     const auto kept_log = read_ocel_json(body);

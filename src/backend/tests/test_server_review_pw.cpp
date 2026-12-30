@@ -4,6 +4,8 @@
 // - /api/ocel/discover names them beside the OC-DFG with include_changing_values=true, and changes nothing else.
 // - /api/ocel/flatten puts them on the events with values_over_time=true; without it the answer is what it was.
 //
+// Round LM-C313: and with related_objects=true who did each step.
+//
 // Usage: minera_server_review_pw_tests <minera_server>
 #include <netinet/in.h>
 #include <signal.h>
@@ -136,7 +138,15 @@ int main(int argc, char** argv) {
     const auto by_step = ask(client, flatten + "&values_over_time=true", {{"log", kLog}});
     expect("the values by step", by_step && by_step->status == 200 && count(by_step->body, "value=\"new\"") == 1 &&
                                      count(by_step->body, "value=\"sent\"") == 1, by_step ? by_step->body : "");
-    for (const auto& refused : {discover + "&include_changing_values=yes", flatten + "&values_over_time=yes"}) {
+    // Round LM-C313: and who did a step, which is an object of another type.
+    auto staffed = kLog;
+    staffed.replace(staffed.find("\"objects\":["), 11, R"("objects":[{"id":"Ana","type":"clerk","attributes":[],"relationships":[]},)");
+    staffed.insert(staffed.rfind("]}]}"), R"(,{"objectId":"Ana","qualifier":"by"})");
+    const std::string by_ana = "<string key=\"org:resource\" value=\"Ana\"";
+    const auto alone = ask(client, flatten, {{"log", staffed}}), beside = ask(client, flatten + "&related_objects=true", {{"log", staffed}});
+    expect("nobody without related_objects", alone && alone->status == 200 && count(alone->body, "Ana") == 0, describe(alone));
+    expect("who sent it with it", beside && beside->status == 200 && count(beside->body, by_ana) == 1, beside ? beside->body : "");
+    for (const auto& refused : {discover + "&include_changing_values=yes", flatten + "&values_over_time=yes", flatten + "&related_objects=yes"}) {
       const auto answer = ask(client, refused, {{"log", kLog}});
       expect(refused + " is a flag", answer && answer->status == 400, describe(answer));
     }

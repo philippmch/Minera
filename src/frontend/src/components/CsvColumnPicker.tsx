@@ -623,10 +623,11 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   const usedBy: Record<string, string> = !ownBy ? {} : Object.fromEntries(units.flatMap(unit => {const by = byOf(unit.column); return by ? [unit.start, unit.column].filter((name): name is string => !!name).map(name => [name, by]) : [];}));
   const stepPeople = stepsFromDates ? preview.names.filter(name => name !== picked.caseColumn && !milestones?.dates.some(date => date.name === name) && name !== milestones?.caseDay) : [];
   const unitOf = (name: string) => units.find(unit => unit.column === name || unit.start === name);
+  const outcomeOf = (name: string) => milestones?.dates.find(date => date.name === name)?.outcome;
   /** What a ticked column is read as: "as “Opened”", "the start of “Picking”". */
   const readAs = (name: string) => {
     const unit = unitOf(name);
-    return !unit ? "" : unit.start ? ` the ${unit.start === name ? "start" : "end"} of “${unit.name}”` : unit.name !== name ? ` as “${unit.name}”` : "";
+    return !unit ? "" : unit.start ? ` the ${unit.start === name ? "start" : "end"} of “${unit.name}”` : outcomeOf(name) ? ` as “${unit.name}: …”, by “${outcomeOf(name)}”` : unit.name !== name ? ` as “${unit.name}”` : "";
   };
   // Round LM-C71: a person's days are cases of their own (a timesheet), and the person who did each step.
   const personsDays = stepsFromDates && !!milestones?.caseDay && !!picked.caseColumn && picked.caseColumn === milestones.caseColumn && picked.resourceColumn === picked.caseColumn;

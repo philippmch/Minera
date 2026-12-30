@@ -22,8 +22,9 @@ interface Way { points: [number, number][]; back: boolean; arrow: boolean; }
 /** A block drawn: how far it reaches to the left and right of its line, how tall it is, and what it is made of. */
 interface Drawn { left: number; right: number; h: number; steps: FlowStep[]; gates: FlowGate[]; ways: Way[]; labels: FlowLabel[]; ends: FlowEnd[]; }
 
-const measure = document.createElement("canvas").getContext("2d");
-const widthOf = (text: string): number => { if (!measure) return text.length * 7; measure.font = '600 12.5px "Familjen Grotesk", sans-serif'; return measure.measureText(text).width; };
+// Made with the first text: a helper thread that never draws has no document (round LM-C313).
+let measure: CanvasRenderingContext2D | null | undefined;
+const widthOf = (text: string): number => { if (measure === undefined) measure = document.createElement("canvas").getContext("2d"); if (!measure) return text.length * 7; measure.font = '600 12.5px "Familjen Grotesk", sans-serif'; return measure.measureText(text).width; };
 
 const empty = (h: number): Drawn => ({ left: 0, right: 0, h, steps: [], gates: [], ways: [], labels: [], ends: [] });
 /** Puts a drawn block into another, moved; `up` turns it so that its ways lead from below to above. */

@@ -81,6 +81,6 @@ describe("one kind of object as a log", () => {
     expect(keptUpload(log)).toBe("kept-7");
     // Asked for by itself, it is a file like any other.
     expect(keptUpload(await requestOcelFlatten(new File(["{}"], "shop.csv"), { object_type: "items" }))).toBeUndefined();
-    expect(asked).toEqual(["/api/ocel/flatten?object_type=items&keep=true&values_over_time=true", "/api/ocel/flatten?object_type=items"]);
+    expect(asked).toEqual(["/api/ocel/flatten?object_type=items&keep=true&values_over_time=true&related_objects=true", "/api/ocel/flatten?object_type=items"]);
   });
 });

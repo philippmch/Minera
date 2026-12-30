@@ -595,7 +595,7 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     } });
     const named = rows.filter(({ value }) => known.has(value.trim().toLowerCase())).length;
     // Round LM-C263: plumbing waits 18 days from the fifth floor up, and "Geschoss “8. OG” or “7. OG”" was told: each floor was held against the others, half of which wait as long.
-    const inTurn = 2 * named >= rows.length ? null : countedThrough(rows.map(({ label }) => label));
+    const inTurn = 2 * named >= rows.length || namedOnes(rows) ? null : countedThrough(rows.map(({ label }) => label));
     if (inTurn) {
       const binOf = new Int16Array(rows.length + 1), last = inTurn.counted - 1;
       inTurn.order.forEach((row, bin) => { binOf[row] = bin; });
@@ -957,6 +957,9 @@ function sortedBy(order: Int32Array, values: Float64Array, which: (index: number
 
 /** Values that count something through, at least, and the others beside them at most ("EG" beside "1. OG" to "8. OG"). */
 const COUNTED = 5, UNCOUNTED = 2;
+/** Round LM-C313: many numbers with a few cases each are the names of things, not how far something has come: two items go with "delivery116", and "delivery “delivery116” to “delivery199”" was told of them. */
+const ONES = 20, OF_ONE = 10;
+export const namedOnes = (rows: readonly { cases: number }[]): boolean => rows.length > ONES && rows.reduce((sum, { cases }) => sum + cases, 0) < OF_ONE * rows.length;
 /** Round LM-C263: the places of these labels in the order they count in, the ones without a number last; null where they do not differ by one number alone. */
 export function countedThrough(labels: readonly string[]): { order: number[]; counted: number } | null {
   const parts = labels.map((label) => /^(\D*)(\d{1,3})(\D*)$/.exec(label.trim())), kinds = new Map<string, number>();
