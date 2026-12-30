@@ -17502,6 +17502,46 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QX, the hundred-seventy-fourth usability round: more than two exports held side by side by the cases that had the same chance in each, whose cases take longer since which of them, and targets held to the time each case has had
+(big logs/speed/memory line, on QW). Frontend only.
+
+QW's first two ideas. With the exports of three periods open, "Every log, side by side" left out every one of them as "still running", held none against another, and yet said "No group's cases take longer or shorter than the others on average, beyond what chance would have".
+
+| | before | now |
+|---|---|---|
+| Payouts in three exports (5, 3 and 1.5 months) | averages 13.9, 13.5 and 12 days, all three pale | 14.7, 14.7 and 14.4 days, held against each other |
+| Claims | 15.4, 16.8, 15.1 | 17.9, 17.8, 17.5 |
+| Concrete lots | 27, 21.9, 18.8 | 28.5, 29, 28.8 |
+| The same payouts, those to Poland 5 days slower since the third export | nothing | "Since ppl_3.csv cases with country “PL” take 3.9 days longer than the others in the same log, 1.2 days longer before. They spend 3.8 days more between “Payout approved” and “Money sent”." |
+| Four exports of the orders (955,032 events) | all pale or cut | the first is 7.8 hours longer (its May was slow), after 0.8 s, no page stop above 0.15 s |
+| Weekly exports of cases that take two weeks | "No group's cases take longer" | "Whether the cases of one log take longer than those of another cannot be told: too few of them are over." |
+
+What changed:
+- **every-beside.ts** (new): `everyLogSlices` is what Compare shows of all logs (was in useComparison.ts). Where exports go on from one another (`goOnSlices`: the ids match, and three in four of the cases a log does not share begin after the end of the one before) each case counts in the one it began in and is read on to its end in the later ones, so only the last one's late starters are not over. Else those begun before a log's own time are left out, also of a list of closed cases (`beforeItsTurnSlices`). An export with too few cases that had the time nearly all need is held by the quarter of its cases that had the most (`enough`); one too short for that is named and left out. The page, the report and Excel say so and have "Of them held side by side".
+- `stillWaitingSlices`: whether cases go on from a step is asked of all the logs together; a week's export does not show it.
+- **value-by-log.ts** (new): the kinds of cases whose distance from the others of the same log is another one since one of the logs, or in one of logs that stand beside each other, with where the time goes. Excel sheet "Kinds of cases by log".
+- `asFarSlices` (exports-beside.ts), also for two exports: the cases of each log are lined up by the time they had and those at the same place get the least any log has there. Drawing the time by lot, as QW did, dropped cases with less time than drawn, so that of two logs of the same length one kept the short times.
+- late-starts.ts: `neededTimeSlices` by itself, with the time half of the cases need (`half`): the median of those that are over is far too low while most still run.
+- begun-beside.ts: `same`, which case of an earlier log each one is, also where the later log has it whole.
+- `targetResultSlices(…, known)`: of logs held against each other, a case that has not had the time of the target is not counted for it.
+- The logs stand in the order they end in.
+
+Checked: simulated processes, 50 to 60 of each kind, in exports of the events of a period, of the cases active in it, of everything up to a day, with new ids, of closed cases and of cases started; monthly to weekly. Without a change a log is told apart in 0 to 2 of 50; with 3 days more in the last export of 45 days it is found in 49 or 50 of 50, of 30 days in 29 to 48 (not where the ids are new); a carrier 6 days slower since then in 47 of 50. In Chrome on payouts, claims, concrete, desk tickets, cultures and the orders, phone width and dark, the Excel file read. All 18 views walked on 873,248 events: no page error, no stop above 0.15 s. The whole frontend test run passes on the final code (16,671 of 16,671, this round's own eleven among them). No C++ changed.
+
+Known: three monthly exports whose ids are new each time are read "as many cases of each started shortly before it ends" and show a change only when it is large. A kind of case is told from 15 cases on in each part. The cases under "Cases" count once in every export that has them.
+
+Lessons:
+- Simulate each way an export is made, with nothing changed and with a change put in, before trusting a rule on five sample logs: it found four ways to be wrong that no sample showed (new ids, closed cases, weekly exports, times drawn by lot).
+- "Nothing stands out" and "nothing was compared" are two sentences.
+
+Ideas for QY, biggest first:
+- Compare of two exports by the same reading on (`goOnSlices`): the earlier one's open cases are over in the later one, so far more of them could be held side by side, and "Kinds of cases" there too.
+- From a line on a kind of cases to those cases: a button that keeps them.
+- For targets that were missed: who did the late step.
+- What was found of a later export kept over a reload, and in "Save analysis".
+- Targets on Timing by period: the last weeks count those over in time and not those that will be late (`known`).
+- The rest of the list under round QW.
+
 Round QW, the hundred-seventy-third usability round: two exports held side by side by the cases that had the same chance in both, and the unusual cases of a later export named on that export itself
 (big logs/speed/memory line, on QV). Frontend only.
 

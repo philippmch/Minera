@@ -4,14 +4,15 @@ import { amountKey, chosenAmount } from "../case-amounts";
 import { tellingColumns } from "../attribute-breakdown";
 import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupNames, groupSides, EVERY, logGroups, LOGS, manyGroups, pickGroups, startingChoice, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { ruleResultSlices, inTables, type RuleResult } from "../case-rules";
-import { laterCaseSlices, runningCaseSlices, targetResultSlices, type TargetResult, type TargetSetting } from "../case-target";
+import { runningCaseSlices, targetResultSlices, type TargetResult, type TargetSetting } from "../case-target";
+import { everyLogSlices } from "../every-beside";
 import { exportSidesSlices } from "../exports-beside";
 import { startSidesSlices } from "../late-starts";
 import { errorsAmong } from "../chance";
 import { compareSlices, QUESTIONS, tooSoonToTell, withEvery, type Comparison, type GroupName, type Pair } from "../compare";
 import { besideCell, CELL, useCell } from "../compared-cell";
 import { begunBesideSlices } from "../begun-beside";
-import { flatSpan, joinLogSlices, otherLogs, smallBeside, togetherSlices, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
+import { flatSpan, joinLogSlices, otherLogs, smallBeside, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
 import { ownStepsSlices, type OwnSteps } from "../own-steps";
 import { phasesBesideSlices } from "../phase-beside";
 import { usePhases } from "../phases";
@@ -82,9 +83,6 @@ export interface SinceState { rows: readonly SinceRow[]; head: string; names: Pa
 const missingIn = sharedSlices<MissingValues[]>();
 const overviewsOf = sharedSlices<{ value: { value: GroupOverview; label: string } | null }>(), comparisonsOf = sharedSlices<Comparison | null>();
 
-/** Logs that overlap by less than this share of the earlier one's time follow each other: its last cases finish as the next begin. */
-const OVERLAP = 0.25;
-
 /** Round QV: the cases that began in the one log and go on in the other, read on from there; `begunBefore`: how many of each log's. */
 function* readOn(joined: JoinedLogs): Slices<JoinedLogs & { begunBefore: Pair<number>; on: ReadonlySet<number> }> {
   const { table, cases, on } = yield* begunBesideSlices(joined.table, [joined.sides.indexOf(2) < 0 ? joined.sides.length : joined.sides.indexOf(2), joined.sides.length]);
@@ -134,16 +132,9 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
   // Round LM-C71: all of them, the earliest first.
   const together = useSliced(function* () {
     if (!byLog || !picked?.every) return null;
-    const logsShown = picked.grouping.groups.map((group) => ({ group, log: logOf(group) })).map((item) => ({ ...item, span: flatSpan(item.log.table) })).sort((a, b) => (a.span?.[0] ?? Infinity) - (b.span?.[0] ?? Infinity));
-    const apart = yield* togetherSlices(logsShown.map(({ log }) => log), choice.same), on = yield* begunBesideSlices(apart.table, apart.until), all = { ...apart, table: on.table }, size = all.table.ids.length, still = new Uint8Array(size), coming = new Float32Array(size);
-    for (let place = 0; place < logsShown.length; place++) { const from = place ? all.until[place - 1] : 0, { table: own } = logsShown[place].log; still.set(yield* runningCaseSlices(own), from); coming.set(yield* laterCaseSlices(own), from); }
-    const held = targets.length ? yield* targetResultSlices(all.table, targets, measure, still, all.until.map((until, place) => ({ until, end: all.ends[place] }))) : [];
-    const kept = ruled ? yield* ruleResultSlices(null, all.table, still, rules) : [];
-    const groups = logsShown.map(({ group }, place): CaseGroup => ({ ...group, holds: (index) => index < all.until[place] && index >= (place ? all.until[place - 1] : 0) }));
-    // Logs that follow each other are told as periods are: a later one whose cases still run reads short.
-    const inOrder = logsShown.every(({ span }, place) => place === 0 || Boolean(span && logsShown[place - 1].span && span[0] >= logsShown[place - 1].span![1] - OVERLAP * (logsShown[place - 1].span![1] - logsShown[place - 1].span![0])));
-    return { value: yield* groupOverviewSlices(all.table, groups, measure, inOrder, { running: still, later: coming, targets: held, rules: kept, amount: chosenAmount(all.table.amounts, amountPicks) }), renamed: yield* renamedIn(all.table), logs: logsShown.map(({ group, log }, place) => ({ name: group.name.short, span: spanOf(log), only: all.only[place], lacks: all.lacks[place], begunBefore: on.cases[place] })) };
-  }, [byLog, picked, choice.same, targets, rules, measure, amountPicks], soon);
+    const { value, shown, all, begunBefore } = yield* everyLogSlices(picked.grouping.groups.map((group) => ({ group, log: logOf(group) })), choice.same, { targets, rules: ruled ? rules : [], measure, duration, amountPicks });
+    return { value, renamed: yield* renamedIn(all.table), logs: shown.map(({ group, log }, place) => ({ name: group.name.short, span: spanOf(log), only: all.only[place], lacks: all.lacks[place], begunBefore: begunBefore[place] })) };
+  }, [byLog, picked, choice.same, targets, rules, measure, amountPicks, duration], soon);
   // Of both logs, or of the whole one beside its filtered cases, each against its own end.
   const resultsBeside = useSliced(function* (): Slices<{ targets: TargetResult[]; rules: RuleResult[]; running: Uint8Array | null } | null> {
     if (byFilter && whole) {
@@ -158,7 +149,8 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     if (!targets.length && !ruled) return { targets: [], rules: [], running: both };
     let last = NaN;
     for (let at = joined.table.offsets[one.length]; at < joined.table.ends.length; at++) if (!(joined.table.ends[at] <= last)) last = Number.isNaN(joined.table.ends[at]) ? last : joined.table.ends[at];
-    return { running: both, targets: targets.length ? yield* targetResultSlices(joined.table, targets, measure, both, [{ until: one.length, end: flatSpan(first)?.[1] ?? NaN }, { until: size, end: last }]) : [], rules: ruled ? yield* ruleResultSlices(null, joined.table, both, rules) : [] };
+    const end = flatSpan(first)?.[1] ?? NaN;
+    return { running: both, targets: targets.length ? yield* targetResultSlices(joined.table, targets, measure, both, [{ until: one.length, end }, { until: size, end: last }], (index) => index < one.length ? end : last) : [], rules: ruled ? yield* ruleResultSlices(null, joined.table, both, rules) : [] };
   }, [targets, rules, measure, byFilter, whole, byLog, picked, joined], soon);
   // Round LM-C152: exports that follow each other hold the open cases of the one before again.
   const since = useSliced(function* (): Slices<{ value: SinceState | null } | null> {

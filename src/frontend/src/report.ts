@@ -20,7 +20,7 @@ import { longTailCases, longTailSentence, type LongTail } from "./long-tails";
 import { computeLayout } from "./layout";
 import { phaseFigures, phaseGraph, type Phase, type PhaseStays } from "./phases";
 import { lateSentences, lateWithText, type LateWhy } from "./target-late";
-import { overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
+import { heldCells, overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { OWNER_KEY } from "./owner-key";
 import { endsInShort, onlyTheseEndSo, slightInShort, strongInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
 import { shopGoal, shopGoalSentence } from "./shop-goal";
@@ -1731,9 +1731,10 @@ function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverv
     ...(early ? [{ kind: "text" as const, small: true, text: ["Of the periods marked “only those still open” the log holds just the cases that were not over when its own time began, so mostly the slow ones; nothing is said of them above."] }] : []),
     ...(halfway ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods marked “under way before” had begun before the log does: it lacks their first steps, so they read shorter than they were; nothing is said of these periods above."] }] : []),
     ...(value.far?.ended ? [{ kind: "text" as const, small: true, text: ["How long they take is of the cases that get to the end: one that leaves off early was not quick."] }] : []),
-    { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, { header: "Half finish within", right: true }, { header: "Average", right: true }, ...value.targets.map((target) => ({ header: targetHead(target), right: true })), ...(value.amount ? [{ header: `${value.amount}, total`, right: true }] : []), { header: board ? "Of those that are over" : "Against the others", right: true }],
-      rows: [...rows.map((row) => [row.name.short, count(row.cases), time(row.median), time(row.mean), ...row.targets.map(keptCell), ...worth(row.amount), board ? endShare(board, row.id) : row.unfinished ? row.halfway ? "under way before" : row.early ? "only those still open" : row.recent ? "too recent" : "still running" : row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
-        ["All cases", count(value.all.cases), time(value.all.median), time(value.all.mean), ...value.all.targets.map(keptCell), ...worth(value.all.amount), ""]] },
+    ...(value.beside ? [{ kind: "text" as const, small: true, text: [value.beside] }] : []),
+    { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, ...(value.beside ? [{ header: HELD_BESIDE, right: true }] : []), { header: "Half finish within", right: true }, { header: "Average", right: true }, ...value.targets.map((target) => ({ header: targetHead(target), right: true })), ...(value.amount ? [{ header: `${value.amount}, total`, right: true }] : []), { header: board ? "Of those that are over" : "Against the others", right: true }],
+      rows: [...rows.map((row) => [row.name.short, ...heldCells(row).map(count), time(row.median), time(row.mean), ...row.targets.map(keptCell), ...worth(row.amount), board ? endShare(board, row.id) : row.unfinished ? row.halfway ? "under way before" : row.early ? "only those still open" : row.recent ? "too recent" : "still running" : row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
+        ["All cases", ...heldCells(value.all).map(count), time(value.all.median), time(value.all.mean), ...value.all.targets.map(keptCell), ...worth(value.all.amount), ""]] },
     ...(value.far ? [
       { kind: "subheading" as const, text: "How far they get" },
       { kind: "text" as const, small: true, text: ["The share of the cases that come to each step."] },

@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
-import { timeWords, type ComparisonText } from "../compare";
+import { HELD_BESIDE, timeWords, type ComparisonText } from "../compare";
 import { smallShare } from "../broken-rules";
 import { ruleKey, ruleWords } from "../case-rules";
 import { amountShare, amountText } from "../case-amounts";
 import { targetHead } from "../case-target";
-import { overviewSentences, reasonWords, rowReasons, type GroupOverview, type OverviewRow } from "../group-overview";
+import { heldCells, overviewSentences, reasonWords, rowReasons, type GroupOverview, type OverviewRow } from "../group-overview";
 import { hardlyAny, leastGapBeside } from "../least-gap";
 import { CHART_TIMES as TIMES, otherTimes, OTHER_TIMES_COLOR as OTHER_COLOR, timeColor } from "../period-chart";
 import { dayWords } from "../case-groups";
@@ -64,6 +64,7 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
         <ul className="compare-sentences">{sentences.map((text, index) => <li key={index}><Runs text={text} /></li>)}</ul>
         {overview.more > 0 && <p className="filters-hint">The {count(rows.length)} with the most cases; {count(overview.more)} more are left out.</p>}
         {overview.far?.ended && <p className="filters-hint">How long they take is of the cases that get to the end: one that leaves off early was not quick.</p>}
+        {overview.beside && <p className="filters-hint">{overview.beside}</p>}
         {overview.overlap && <p className="filters-hint">A case can be in several of the groups.</p>}
         {change && <button type="button" className="btn-ghost compare-part" onClick={() => onPart(change.from)}>Compare the cases from {dayWords(change.from)} on with those before</button>}
         {unfinished > 0 && <p className="filters-hint">{unfinished === 1 ? `One ${byStart ? "period" : "log"} holds` : `${count(unfinished)} ${byStart ? "periods" : "logs"} hold`} many cases {recent ? "that still run, or may yet go on from where cases can end," : "still running"} when {byStart ? "the log ends" : "it ends"}. {unfinished === 1 ? "It is" : "They are"} drawn paler, as {unfinished === 1 ? "its" : "their"} cases read shorter than they will be, and left out of what is said above.</p>}
@@ -73,15 +74,15 @@ export function GroupOverviewPanel({ overview, label, byStart, byEnd = false, ch
         {board ? null : <div className="compare-legend">{told.map((_, index) => <span key={index}><i style={{ background: timeColor(index) }} />{words[index]}</span>)}{others && <span><i style={{ background: OTHER_COLOR }} />Everything else</span>}</div>}
         {byStart && rows.length > 1 && <PeriodChart overview={overview} duration={duration} onPick={onPick} />}
         <div className="activity-table-scroll"><table className="activity-table compare-every">
-          <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th><th className="num">Cases</th><th className="num">Half finish within</th><th className="num">Average</th>{targets.map((target) => <th key={target.id} className={target.span || target.by ? "num compare-time" : "num"}>{targetHead(target)}</th>)}{overview.amount && <th className="num">{overview.amount}, total</th>}<th>{board ? "Share of the cases that are over" : "What an average case's time is made up of"}</th></tr></thead>
+          <thead><tr><th>{byStart ? "Started" : byEnd ? "Ends with" : label}</th><th className="num">Cases</th>{overview.beside && <th className="num compare-time">{HELD_BESIDE}</th>}<th className="num">Half finish within</th><th className="num">Average</th>{targets.map((target) => <th key={target.id} className={target.span || target.by ? "num compare-time" : "num"}>{targetHead(target)}</th>)}{overview.amount && <th className="num">{overview.amount}, total</th>}<th>{board ? "Share of the cases that are over" : "What an average case's time is made up of"}</th></tr></thead>
           <tbody>{shown.map((row) => <tr key={row.id}>
             <td className="compare-label"><button type="button" className="link-button" title={`Compare ${row.name.words} with the other cases`} onClick={() => onPick(row.id)}>{row.name.short}</button>{row.unfinished && <small>{row.halfway ? "under way before" : row.early ? "only those still open" : row.recent ? "too recent to tell" : `${shareCell(row.running, row.cases)} still running`}</small>}</td>
-            <td className="num">{count(row.cases)}</td><td className="num">{time(row.median)}</td><td className="num">{time(row.mean)}</td>{kept(row)}{worth(row)}
+            {heldCells(row).map((cases, place) => <td key={place} className="num">{count(cases)}</td>)}<td className="num">{time(row.median)}</td><td className="num">{time(row.mean)}</td>{kept(row)}{worth(row)}
             {board ? <EndShare board={board} id={row.id} /> : <td className="compare-made"><div className={row.unfinished ? "period-unfinished" : undefined} style={{ width: `${100 * (row.mean || 0) / longest}%` }}>
               {told.map((_, index) => row.perCase[index] > 0 && <i key={index} title={`${words[index]}: ${time(row.perCase[index])}`} style={{ flexGrow: row.perCase[index], background: timeColor(index) }} />)}
               {others && otherTimes(row) > 0 && <i title={`Everything else: ${time(otherTimes(row))}`} style={{ flexGrow: otherTimes(row), background: OTHER_COLOR }} />}
             </div></td>}</tr>)}
-            <tr className="compare-total"><td>All cases</td><td className="num">{count(overview.all.cases)}</td><td className="num">{time(overview.all.median)}</td><td className="num">{time(overview.all.mean)}</td>{kept(overview.all)}{worth(overview.all)}<td /></tr>
+            <tr className="compare-total"><td>All cases</td>{heldCells(overview.all).map((cases, place) => <td key={place} className="num">{count(cases)}</td>)}<td className="num">{time(overview.all.median)}</td><td className="num">{time(overview.all.mean)}</td>{kept(overview.all)}{worth(overview.all)}<td /></tr>
           </tbody></table></div>
         {more}
       </section>

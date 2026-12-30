@@ -58,15 +58,22 @@ export function* startSidesSlices(table: FlatCases, sides: CaseSides, names: Pai
 /** Round QW: `kept`: the share of its cases each side must keep; `alike`: where the shares that started late are no further apart, they are as they are on both sides, and nothing is left out. */
 export interface LateOptions { kept?: number; alike?: number; /** The share of a side that must have had the time both are held to, half of it otherwise. */ having?: number; }
 
-/** `running`: the cases that probably still run; `end`: when the log was made (ms), or when that of each case was where they are of several. */
-export function* lateStartSlices(table: FlatCases, sides: CaseSides, running: Uint8Array | null, end: number | null | ((index: number) => number) = null, { kept = KEPT, alike = 0, having }: LateOptions = {}): Slices<LateStarts> {
-  const { ids, names, offsets, steps, ends, starts } = table, size = ids.length, one = typeof end === "function" ? NaN : end ?? flatSpan(table)?.[1] ?? NaN, untilOf = typeof end === "function" ? end : () => one, nothing: LateStarts = { sides, left: null, tooSoon: null };
-  if (typeof end !== "function" && Number.isNaN(one)) return nothing;
-  const had = new Float64Array(size).fill(NaN), took = new Float64Array(size).fill(NaN);
+/** What `neededTimeSlices` reads of each case (seconds are in ms here, as all times are), and of all of them. */
+export interface NeededTime {
+  /** How long each has had, and took if it is over (NaN otherwise). */ had: Float64Array; took: Float64Array;
+  /** Nearly all cases that had this long were over within it; Infinity where that is not known. */ need: number;
+  /** Round QX: and half of them: what half of the cases that are over took is less while most still run. */ half: number;
+  /** Of those that had less hardly any is there that still runs: a list of closed cases. */ closed: boolean;
+  /** Those of `took` in order; the last step of each case, how many ended with each step, and how many wait there. */ allTook: ArrayLike<number>; closing: Int32Array; ended: Int32Array; waiting: Int32Array;
+}
+/** Round QX: how long nearly all cases need. `untilOf`: when the log of each was made; `counts`: the cases asked, all by default. Null for too few. */
+export function* neededTimeSlices({ ids, names, offsets, steps, ends, starts }: FlatCases, running: Uint8Array | null, untilOf: (index: number) => number, counts?: (index: number) => boolean): Slices<NeededTime | null> {
+  const size = ids.length, had = new Float64Array(size).fill(NaN), took = new Float64Array(size).fill(NaN);
   // The last step of each case, how many ended with it, and how many are waiting there: whoever stops at one of those is only known to be over later on.
   const closing = new Int32Array(size).fill(-1), ended = new Int32Array(names.length), waiting = new Int32Array(names.length);
   let timed = 0;
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+    if (counts && !counts(index)) continue;
     let first = Infinity, last = -Infinity;
     for (let at = offsets[index]; at < offsets[index + 1]; at++) {
       const began = starts && starts[at] <= ends[at] ? starts[at] : ends[at];
@@ -77,12 +84,12 @@ export function* lateStartSlices(table: FlatCases, sides: CaseSides, running: Ui
     timed++; had[index] = Math.max(0, untilOf(index) - first); closing[index] = steps[offsets[index + 1] - 1];
     if (running?.[index] === RUNNING) waiting[closing[index]]++; else { took[index] = last - first; ended[closing[index]]++; }
   } });
-  if (timed < KNOWN_BY) return nothing;
+  if (timed < KNOWN_BY) return null;
   yield;
   // The shortest time that nearly all cases that had it were over within: as it grows, cases come in by how long they took and go by how long they had.
   const allHad = inOrder(had.filter((value) => !Number.isNaN(value))), overHad = inOrder(had.filter((_, index) => !Number.isNaN(took[index]))), allTook = inOrder(took.filter((value) => !Number.isNaN(value)));
   yield;
-  let need = Infinity;
+  let need = Infinity, half = Infinity;
   for (let place = 0, gone = 0, overGone = 0; place < allTook.length; place++) {
     const time = allTook[place];
     if (place + 1 < allTook.length && allTook[place + 1] === time) continue;
@@ -90,19 +97,28 @@ export function* lateStartSlices(table: FlatCases, sides: CaseSides, running: Ui
     while (overGone < overHad.length && overHad[overGone] < time) overGone++;
     const those = allHad.length - gone;
     if (those < KNOWN_BY) break;
+    if (half === Infinity && 2 * (place + 1 - overGone) >= those) half = time;
     if (place + 1 - overGone >= NEARLY_ALL * those) { need = time; break; }
   }
-  const all = [0, 0], late = [0, 0];
   let due = 0, still = 0;
+  yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) if (had[index] < need) { due += 1 - placeIn(allTook, had[index]) / allTook.length; if (running?.[index] === RUNNING) still++; } });
+  return { had, took, need, half, closed: still < STILL_RUN * due, allTook, closing, ended, waiting };
+}
+
+/** `running`: the cases that probably still run; `end`: when the log was made (ms), or when that of each case was where they are of several. */
+export function* lateStartSlices(table: FlatCases, sides: CaseSides, running: Uint8Array | null, end: number | null | ((index: number) => number) = null, { kept = KEPT, alike = 0, having }: LateOptions = {}): Slices<LateStarts> {
+  const { names } = table, size = table.ids.length, one = typeof end === "function" ? NaN : end ?? flatSpan(table)?.[1] ?? NaN, untilOf = typeof end === "function" ? end : () => one, nothing: LateStarts = { sides, left: null, tooSoon: null };
+  if (typeof end !== "function" && Number.isNaN(one)) return nothing;
+  const needed = yield* neededTimeSlices(table, running, untilOf);
+  if (!needed) return nothing;
+  const { had, took, need, closed, allTook, closing, ended, waiting } = needed, all = [0, 0], late = [0, 0];
   yield* inChunks(size, (low, high) => { for (let index = low; index < high; index++) {
-    if (Number.isNaN(had[index])) continue;
-    const own = had[index] < need;
-    if (own) { due += 1 - placeIn(allTook, had[index]) / allTook.length; if (running?.[index] === RUNNING) still++; }
-    if (sides[index]) { all[sides[index] - 1]++; if (own) late[sides[index] - 1]++; }
+    if (!sides[index] || Number.isNaN(had[index])) continue;
+    all[sides[index] - 1]++;
+    if (had[index] < need) late[sides[index] - 1]++;
   } });
   if (late.every((cases, side) => cases < FEW * all[side])) return nothing;
   if (alike && Math.abs(late[0] / all[0] - late[1] / all[1]) < alike) return nothing;
-  const closed = still < STILL_RUN * due;
   if (late.every((cases, side) => all[side] - cases >= Math.max(LEFT, kept * all[side]))) {
     const own = sides.slice();
     let from = Infinity;

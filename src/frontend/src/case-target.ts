@@ -273,9 +273,11 @@ const over = (seconds: number, limit: number) => seconds > limit + 0.001;
 /**
  * How each case of `table` does against each target. `running` (runningCaseSlices) marks the cases still running, and
  * `logEnds` says when each case's log ends: that of the cases up to `until` (two logs in one table end at two times).
+ * Round QX: `known`: of logs held against each other, up to when each case is known (ms). One that has not had the time of the target is then not
+ * counted for it: of the cases begun in an export's last week those over in time are there, and those that will be late are not late yet.
  */
 export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarget[], measure: (start: number, end: number) => number, running: Uint8Array,
-  logEnds: readonly { until: number; end: number }[] = [{ until: table.ids.length, end: flatSpan(table)?.[1] ?? NaN }]): Slices<TargetResult[]> {
+  logEnds: readonly { until: number; end: number }[] = [{ until: table.ids.length, end: flatSpan(table)?.[1] ?? NaN }], known?: (index: number) => number): Slices<TargetResult[]> {
   const { offsets, steps, ends, starts, names } = table, size = table.ids.length;
   const results: TargetResult[] = [], whole = targets.some(({ span, due }) => !span && !due?.step), leavers = whole ? yield* leaverSlices(table, running) : null;
   // Round LM-C211: an order delivered within the hour was in time, whenever its customer rates it.
@@ -319,6 +321,7 @@ export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarg
         const seconds = last > first ? measure(first, last) : 0;
         met[index] = over(seconds, limit) ? MISSED : running[index] === RUNNING && !target.span ? OPEN : MET;
         took[index] = seconds;
+        if (known && met[index] === MET && measure(first, known(index)) < limit) met[index] = OPEN;
         if (met[index] === MISSED && running[index] === RUNNING && !target.span) waits[index] = 1;
       }
     });
