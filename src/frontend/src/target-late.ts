@@ -8,6 +8,7 @@
 
 import { compareMedians, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { NO_VALUE, saysOutcome } from "./case-columns";
+import { columnsWithOwners } from "./case-owners";
 import { errorsAmong } from "./chance";
 import { MET, MISSED, OPEN, type CaseTarget, type TargetResult } from "./case-target";
 import { compareSlices, gapWords, sharesApart, timeWords, type ComparisonText } from "./compare";
@@ -132,7 +133,9 @@ interface Often { often: NonNullable<LateWhy["often"]>; weight: number; /** The 
  * others, and "375 are late" named nobody: a number is no value of a column. The one from which on cases are late more often is looked for as that
  * of a step is (step-limits.ts), and told where it says more than any value does.
  */
-export function* mostOftenSlices(result: Parameters<typeof valueMostOften>[0], table: FlatCases, either = false): Slices<LateWhy["often"]> {
+export function* mostOftenSlices(result: Parameters<typeof valueMostOften>[0], cases: FlatCases, either = false): Slices<LateWhy["often"]> {
+  // Round LM-C318: nor whose the case is, where one has it from start to end. Who did a step on time or late is told by that step's own column.
+  const table = cases.columns?.has(BY) ? cases : { ...cases, columns: yield* columnsWithOwners(cases) };
   const best = yield* sliceMostOften(result, table, either);
   if (best) holding.set(best.often, best.holds);
   if (!best || best.often.late / best.often.of <= best.often.lateOthers / best.often.others) return best?.often ?? null;
@@ -228,7 +231,7 @@ export function* lateWhySlices(table: FlatCases, result: TargetResult, measure: 
   const told: { step: number; again: boolean; late: number; met: number }[] = [];
   for (const { step: at, again, late: of, met: ofMet } of steps) if (told.length < STEPS && !told.some((other) => other.step === at || !again && !other.again && Math.abs(other.late - of) <= SAME * late && Math.abs(other.met - ofMet) <= SAME * inTime)) told.push({ step: at, again, late: of, met: ofMet });
   yield;
-  return { ...why, longer: times.length ? longer : 0, times, steps: told, hands: handsLate(compared.hands, why.often, table), given: target.due ? givenTime(table, target.due.id, sides, measure) : null };
+  return { ...why, longer: times.length ? longer : 0, times, steps: told, hands: handsLate(compared.hands, why.often, { ...table, columns: yield* columnsWithOwners(table) }), given: target.due ? givenTime(table, target.due.id, sides, measure) : null };
 }
 
 /** Nearly all of what somebody does is of the cases of one value; and how much more often than those theirs must be late to be told beside it. */

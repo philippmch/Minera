@@ -13,6 +13,7 @@ import {fileWithTimesRead, timeColumnRewrite} from "./csv-date-time";
 import {fileWithChangesOnly} from "./csv-snapshots";
 import {keepsVersions, versionsReadText} from "./record-versions";
 import {fileWithFirstStages} from "./csv-first-stages";
+import {fileWithLastOutcomes} from "./csv-last-outcomes";
 import {fileOldestFirst, keepNewestFirst} from "./csv-newest-first";
 import {endsOpen, fileWithOpenEnds, openEndsText} from "./csv-open-ends";
 import {fileInTieOrder, keepTieOrder} from "./csv-row-order";
@@ -160,6 +161,18 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
       asPicked = picked;
       if (miningOptions?.caseColumn) keepStepsTogether(happened, {...stepsReadTogether(happened)!, roles: Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const).flatMap(role => miningOptions![role] ? [[role, miningOptions![role]!]] : []))});
       picked = file = keepLeftOutColumns(file, happened);
+      if (choice) rememberJoinedFile(picked, choice);
+    }
+  }
+  // Round LM-C318: "Rejected" or "Hired" beside the last stage of each case is how it ended.
+  if (joinSteps && id && step && time && !lifecycle && !keepsEveryEvent(picked) && !stepsReadTogether(picked)) {
+    const ended = await fileWithLastOutcomes(file, delimiter, {id, step, time, who: roles.resourceColumn, start: begun ?? undefined}, rows, picked);
+    if (!live()) return null;
+    if (ended) {
+      const choice = joinedFileChoice(picked);
+      asPicked = picked;
+      if (miningOptions?.caseColumn) keepStepsTogether(ended, {...stepsReadTogether(ended)!, roles: Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const).flatMap(role => miningOptions![role] ? [[role, miningOptions![role]!]] : []))});
+      picked = file = keepLeftOutColumns(file, ended);
       if (choice) rememberJoinedFile(picked, choice);
     }
   }

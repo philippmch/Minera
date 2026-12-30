@@ -107,3 +107,39 @@ export function* turnedOrderSlices(traces: readonly Trace[], { table, running }:
     cases: item.cases, held: item.held, others: item.others, othersHeld: item.othersHeld,
   }));
 }
+
+/** The part of the cases with two steps the other way round that must come to a further step, and of that step's cases that must have them so. */
+const COMES_WITH = 0.95;
+
+/**
+ * Round LM-C318: where a supplier's invoices arrive before the goods a payment block has to be removed, there and hardly ever else: "41% of the
+ * cases with Supplier “Nordmetall” go through “Remove Payment Block”" and "41% … do “Invoice” before “Goods”" were two lines about the same cases.
+ * Such a step is told with the order (`leads`), and no longer by itself.
+ */
+export function* withWhatFollows(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, turned: readonly OutcomeStandOut[], found: readonly OutcomeStandOut[]): Slices<{ turned: OutcomeStandOut[]; found: OutcomeStandOut[] }> {
+  const { offsets, steps, ends } = table, gone = new Set<OutcomeStandOut>(), told: OutcomeStandOut[] = [];
+  for (const item of turned) {
+    const same = found.filter((other) => !other.limit && !other.after && !other.within && !other.further && !other.more && other.label === item.label && other.step !== item.step && other.step !== item.before && other.held * other.others > other.othersHeld * other.cases);
+    if (!same.length) { told.push(item); continue; }
+    const both = same.map(() => 0), any = same.map(() => 0);
+    let does = 0;
+    yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+      if (running[index] === RUNNING) continue;
+      let one = NaN, other = NaN;
+      const comes = same.map(() => false);
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+        if (steps[at] === item.step && !(ends[at] >= one)) one = ends[at];
+        if (steps[at] === item.before && !(ends[at] >= other)) other = ends[at];
+        same.forEach(({ step }, place) => { if (steps[at] === step) comes[place] = true; });
+      }
+      const so = one < other;
+      if (so) does++;
+      comes.forEach((held, place) => { if (held) { any[place]++; if (so) both[place]++; } });
+    } });
+    const at = same.findIndex((_, place) => both[place] >= COMES_WITH * does && both[place] >= COMES_WITH * any[place]);
+    if (at < 0) { told.push(item); continue; }
+    gone.add(same[at]);
+    told.push({ ...item, leads: same[at].step });
+  }
+  return { turned: told, found: found.filter((item) => !gone.has(item)) };
+}

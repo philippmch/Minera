@@ -51,6 +51,8 @@ export interface OutcomeStandOut {
   step: number;
   /** Round LM-C138: told is not that they go through `step` but that they do it before this one, of those that do both (turned-orders.ts). */
   before?: number;
+  /** Round LM-C318: the step those cases go through as well, and hardly any others. */
+  leads?: number;
   /** Cases with the value that no longer run, and those of them that go through the step. */
   cases: number;
   held: number;
@@ -1033,7 +1035,7 @@ const someHaveBoth = ({ before, cases, row }: OutcomeStandOut): boolean => befor
 /** "“Hired”", with the step that decided it where there is one. */
 export const outcomeSteps = (item: OutcomeStandOut, activities: readonly string[]) => twinWords(activities, item.step, item.twin);
 /** "go through “Hired”"; "do “Order sent” before “Approved”". */
-export const outcomeDeed = (item: OutcomeStandOut, activities: readonly string[]) => someHaveBoth(item) ? `do “${activities[item.step]}” first` : item.after ? `go on to ${outcomeSteps(item, activities)}` : item.before === undefined ? comesTo(activities, item) : `do “${activities[item.step]}” before “${activities[item.before]}”`;
+export const outcomeDeed = (item: OutcomeStandOut, activities: readonly string[]) => someHaveBoth(item) ? `do “${activities[item.step]}” first` : item.after ? `go on to ${outcomeSteps(item, activities)}` : item.before === undefined ? comesTo(activities, item) : `do “${activities[item.step]}” before “${activities[item.before]}”${item.leads === undefined ? "" : ` and go through “${activities[item.leads]}”`}`;
 /** "24% go through “Hired”", and "6%" of the others. */
 export const outcomeShares = (item: OutcomeShares & Pick<OutcomeStandOut, "after">, starts = false): readonly [string, string] => { const { held, cases, othersHeld, others } = outcomeCounts(item); return [shareOfCases(held, cases, starts), shareOfCases(othersHeld, others)]; };
 /** Round LM-C145: the cases it is told of: those that come to the step they part after, or all. */

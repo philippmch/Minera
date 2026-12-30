@@ -214,21 +214,34 @@ export function stepBeforeDate({ at }: CaseDate, { names, offsets, steps, ends }
   return best && names[best.step];
 }
 
+/** Steps named as done with ("Date Completed", "Job closed", "Erledigt am"). */
+const DONE_STEP = /(?:^|\s)(?:done|completed|closed|finished|erledigt|abgeschlossen|fertiggestellt|beendet|terminée?|clôturée?|completad[oa]|cerrad[oa]|terminad[oa]|completat[oa]|chius[oa]|afgerond|afgesloten|voltooid)$/iu, DATE_WORDS = /^(?:date|datum|fecha|data)\s+|\s+(?:date|datum|on|at|am|time)$/giu, UNDONE = /(?:^|\s)(?:not|nicht|non|no|niet)\s/iu;
+/** Of the cases with a date so many come to that step, and for so many of these it is the last one. */
+const COME_TO = 0.75, MOSTLY_OVER = 0.8, GO_ON = 5;
 /** The step a date is most likely for by its name ("Promised delivery": when the order ships), if half its cases reach one; null: the end of the case. */
-export function stepOfDate({ label, at }: CaseDate, table: { names: readonly string[]; offsets: ArrayLike<number>; steps: ArrayLike<number> }): string | null {
-  const matching = stepsNamedLike(label, table.names);
-  if (!matching) return null;
-  const reached = new Int32Array(table.names.length), last = new Int32Array(table.names.length).fill(-1);
-  let dated = 0;
+export function stepOfDate({ label, at }: Pick<CaseDate, "label" | "at">, table: { names: readonly string[]; offsets: ArrayLike<number>; steps: ArrayLike<number> }): string | null {
+  const matching = stepsNamedLike(label, table.names), { reached, dated } = casesAt(at, table, (step) => Boolean(matching?.[step]));
+  let best = -1;
+  reached.forEach((cases, step) => { if (cases > 0 && 2 * cases >= dated && (best < 0 || cases > reached[best])) best = step; });
+  if (best >= 0) return table.names[best];
+  // Round LM-C318: a repair done in time and called back a month later was one that did not finish by its target date: 160 late, where it was 114.
+  const done = table.names.map((name) => { const words = name.replace(/[_\s]+/gu, " ").trim().replace(DATE_WORDS, ""); return DONE_STEP.test(words) && !UNDONE.test(words); });
+  if (done.filter(Boolean).length !== 1) return null;
+  const step = done.indexOf(true), { reached: all, over } = casesAt(at, table, (own) => own === step), come = all[step];
+  return come >= COME_TO * dated && over >= MOSTLY_OVER * come && come - over >= GO_ON ? table.names[step] : null;
+}
+/** How many of the cases with a date come to each step asked for, and how many end with it. */
+function casesAt(at: Float64Array, { names, offsets, steps }: { names: readonly string[]; offsets: ArrayLike<number>; steps: ArrayLike<number> }, asked: (step: number) => boolean): { reached: number[]; dated: number; over: number } {
+  const reached = new Array<number>(names.length).fill(0), last = new Int32Array(names.length).fill(-1);
+  let dated = 0, over = 0;
   for (let index = 0; index < at.length; index++) {
     if (Number.isNaN(at[index])) continue;
     dated++;
-    for (let place = table.offsets[index]; place < table.offsets[index + 1]; place++) {
-      const step = table.steps[place];
-      if (matching[step] && last[step] !== index) { last[step] = index; reached[step]++; }
+    for (let place = offsets[index]; place < offsets[index + 1]; place++) {
+      const step = steps[place];
+      if (asked(step) && last[step] !== index) { last[step] = index; reached[step]++; }
     }
+    if (offsets[index + 1] > offsets[index] && asked(steps[offsets[index + 1] - 1])) over++;
   }
-  let best = -1;
-  reached.forEach((cases, step) => { if (cases > 0 && 2 * cases >= dated && (best < 0 || cases > reached[best])) best = step; });
-  return best < 0 ? null : table.names[best];
+  return { reached, dated, over };
 }

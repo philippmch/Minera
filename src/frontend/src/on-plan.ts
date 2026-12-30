@@ -254,6 +254,8 @@ function* findPlans(table: FlatCases, when: CasePeriods | null, clocks: readonly
 
 /** How much two shares may differ and be the same one. */
 const AS_OFTEN = 0.05;
+/** And how many times longer the late ones of one step may typically be late than those of another. */
+const AS_LATE = 2;
 const oftenAs = ({ often: one }: OnPlan, { often: other }: OnPlan) => Boolean(one && other && one.label === other.label && one.value === other.value && one.range === other.range);
 /** "4 days", "the same day" or "2 days before it". */
 const afterPlan = (seconds: number): string => Math.abs(seconds) < DAY ? "the same day" : seconds < 0 ? `${longDuration(-seconds)} before it` : longDuration(seconds);
@@ -279,8 +281,9 @@ export function toldOnce(found: readonly OnPlan[]): OnPlan[] {
     if (item.quiet) return [item];
     const known = told.find((other) => other.label !== item.label && (farAs(other, item) || oftenAs(other, item) && other.then?.includes(item.step) || other.step === item.step && (oftenAs(other, item) || !other.far && !item.far && !other.often && !item.often)));
     if (known) return [{ ...item, quiet: true as const }];
-    const alike = item.own && !item.far && !item.then && !item.since ? told.find((other) => other.own && other.label === item.label && other.begun === item.begun && !other.far && !other.then && !other.since && oftenAs(other, item) &&
-      Math.abs(other.often!.late / other.often!.of - item.often!.late / item.often!.of) <= AS_OFTEN && Math.abs(other.late.length / other.cases - item.late.length / item.cases) <= AS_OFTEN) : undefined;
+    const alike = item.own && !item.far && !item.then && !item.since ? told.find((other) => other.own && other.label === item.label && other.begun === item.begun && !other.far && !other.then && !other.since &&
+      // Round LM-C318: an insurer's three tasks late in 8 to 10% of the claims, with nobody more than others, were three lines of the same words.
+      (!other.often && !item.often && Math.max(other.lateBy ?? 0, item.lateBy ?? 0) <= AS_LATE * Math.min(other.lateBy ?? 0, item.lateBy ?? 0) || oftenAs(other, item) && Math.abs(other.often!.late / other.often!.of - item.often!.late / item.often!.of) <= AS_OFTEN) && Math.abs(other.late.length / other.cases - item.late.length / item.cases) <= AS_OFTEN) : undefined;
     if (alike) { alike.alike = [...alike.alike ?? [], item.step]; return [{ ...item, quiet: true as const }]; }
     const own = { ...item };
     told.push(own);
