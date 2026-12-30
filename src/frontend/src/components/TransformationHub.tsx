@@ -13,7 +13,7 @@ import { type CsvOptions } from "../api";
 import { SourceAcquisitionWorkspace } from "./SourceAcquisitionWorkspace";
 import { openAtPart } from "./PageSections";
 import { AnotherFile } from "./AnotherFile";
-import { NewerEvents } from "./NewerEvents";
+import { forgetNewerEvents, hasNewerEvents, NewerEvents } from "./NewerEvents";
 import { shownLogName } from "../opened-log-file";
 import type { StreamTask } from "../stream-tasks";
 import type { RelatedForm } from "../related-logs";
@@ -62,9 +62,9 @@ export const AIMS: readonly { title: string; aims: readonly Aim[] }[] = [
 
 export function TransformationHub({data,available,mining,file=null,sourceFormat,columns,onOpenTransformed,onUseModel,initialAim=null,onAddFiles,onShowTables}:{/** Opens the log and these files as one. */onAddFiles?:(files:File[])=>void;/** Opens the view with tables of the cases by any two things. */onShowTables?:()=>void;data:MineraExport;sourceFormat?:"auto"|"table";/** The columns the open log was read by. */columns?:CsvOptions|null;available:boolean;mining:boolean;file?:File|null;/** Opens on one of them, by its title. */initialAim?:string|null;onOpenTransformed:(file:File,activityAttribute:string,importOptions?:CsvOptions)=>void;onUseModel?:(file:File,sourceId:string,activityKey?:string,inferLegacyBoundaries?:boolean)=>void}) {
   const all=[...AIMS.flatMap(({aims})=>aims),...WITH_EVERY_SETTING];
-  const [aim,setAim]=useState<Aim|null>(()=>all.find(({title})=>title===initialAim)??null);
+  const [aim,setAim]=useState<Aim|null>(()=>all.find(({title,opens})=>initialAim?title===initialAim:opens==="newer"&&hasNewerEvents(data))??null);
   const [cubeFile,setCubeFile]=useState<File|null>(null);
-  const choose=(next:Aim|null)=>{if(next?.opens==="tables"&&onShowTables){onShowTables();return;}setCubeFile(null);setAim(next);window.scrollTo({top:0});};
+  const choose=(next:Aim|null)=>{if(next?.opens==="tables"&&onShowTables){onShowTables();return;}setCubeFile(null);if(!next)forgetNewerEvents(data);setAim(next);window.scrollTo({top:0});};
   if(!aim)return <section className="panel transformation-hub" aria-label="What do you want to make?">
     <div className="panel-head"><h2>What do you want to make?</h2></div>
     <p className="query-intro">To read the cases in Excel, one row each with how long they took, use <a href="#/view/log" onClick={event=>{if(!event.ctrlKey&&!event.metaKey&&!event.shiftKey)openAtPart("Cases");}}>the list of cases on the Event log</a>.</p>

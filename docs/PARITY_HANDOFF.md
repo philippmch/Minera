@@ -17502,6 +17502,50 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QQ, the hundred-sixty-seventh usability round: why the slowest cases take so long, newer events as big files with links to their cases, names of split steps from every case
+(big logs/speed/memory line, on LM-C308 and QP). Frontend only.
+
+QP's first four ideas. Timing listed its ten slowest cases and the waits that add up to most over all cases. What makes a slow case slow is neither: of 457 slow claims 119 had waited for one estimate, 97% of them for one repair shop, and nothing said so.
+
+| | before | now |
+|---|---|---|
+| Timing | the ten slowest cases | "Why the slowest cases take so long": the slowest tenth by what made them slow, how long they waited and how long is usual, whom they waited for, and "Keep" |
+| "In short", the line on where the time goes | "Cases spend most time between … and …" | ends with the reason at least half of the slowest cases share: "In 93% of the slowest cases, which took longer than 9.9 days, it is typically 10.2 days." |
+| the report, Excel | nothing on slow cases | the same table under "How long cases take"; a sheet "Slowest cases" with a row each: what made it slow, its longest wait beyond the usual, for whom |
+| Newer events against this log | case IDs as text; a file of 482,348 rows stopped the page for 1 s, above 64 MB it was refused | IDs the open log has open there, and Back returns to the answer; "These cases as Excel"; a file of any size is read piece by piece, no stop |
+| steps told apart in a log of more than 100,000 events | "“Order received” is now Order received_0 and has other places among the other cases" | "… is now Order received (before Order checked) (159,788) and Order received (at the end) (212)", from every case |
+| Event log, "Longest first" on 955,032 events | the page stopped for 0.28 s | 0.1 s; a search no longer puts the cases in order again |
+
+What changed:
+- **The slowest cases** (new slow-where.ts, `SlowWhere` in components/SlowestCases.tsx). The slowest tenth of the cases that are over, where there are at least 100 of them and the slowest take clearly longer than half of all. One reason for each case: the wait that makes up at least half of the time beyond the median, grouped by the step waited for; else a step that few cases go through or do again; else more steps than most; else "a little longer at many steps". Of steps that go together the earliest is named.
+- **Newer events** (newer-events.ts): `newerTableCases` streams the file and keeps the three columns it needs; the comparison runs in slices. What was read stays with the open log until "‹ Everything you can make" is chosen.
+- **Names of split steps** (`splitNamesOfLog` in split-names.ts): the backend's answer holds the first 200 cases, so the whole log with the numbered names is fetched and read once. 955,032 events: 5.9 s for the whole answer, 1.4 s for 179,072.
+- **Order of the cases** (`orderCaseSlices` in case-order.ts).
+- On a phone a heading with an empty cell behind it is left out in every table that becomes blocks there.
+
+Checked: in Chrome on twelve logs (claims, permits, help desk, loans, returns, an emergency department, invoices, city repairs, visas, samples, orders, a ward), phone width, half a window and dark; Word and Excel files opened. 955,032 events: the slow cases 0.5 s after Timing opens. Newer events: the same answers as before for CSV, Excel and XES. The whole frontend test run on LM-C308 gave 16,527 of 16,528, with this round's own 13; the one failure was real: the first lines "In short" shows on a big log were expected word for word among the later ones, and the line on the longest wait now goes on at its end. That test asks for the same beginning now and passes; no source changed after the run. No C++ changed.
+
+Known: the reasons are told from the median of all cases that are over, so a log of two very different kinds of case may name the step that tells the kinds apart. Names of split steps come from all cases only where the steps are written as the standard name; elsewhere from the first 200, as before.
+
+Lessons:
+- First version: "between which two steps did the slow cases lose their time". On half of the logs the answer was "more steps than most cases". What was done in addition is the reason there, so it is named.
+- A table with six columns fits a wide window in the test log and not with longer names: put what belongs to the first column under it, and look at 1,440 pixels, not only at a phone.
+- Two pages on one harness server take the open log from each other: what looked like a view that forgot its choice was the other page's upload. One page at a time, or a server each.
+
+Ideas for QR, biggest first:
+- "Why?" on a row of the slowest cases: which kind of case (region, amount, shop) has this reason, as "Where cases wait longest" has it.
+- The slowest cases of a comparison: do the two groups have different reasons.
+- Newer events: also against the open log's rules and targets, where some are set.
+- The answer for split steps carries counts for every case (C++), so that the log need not be fetched to name them.
+- "Case paths as a prefix tree", "Event streams with every method" and the acquisition form still speak of methods; they are for those who look for them by name.
+- A diagram for POWL (it shows its own graph).
+- The workload of each person where some cells are empty: the backend refuses it ("workload resource must be a string").
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample. A slow machine and a slow room do not share a line there.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round QP, the hundred-sixty-sixth usability round: where a case lost its time beside the cases that went the same way, similar cases that also share a region or an amount, what now takes longer in a newer export
 (big logs/speed/memory line, on LM-C307 and QO). Frontend only.
 

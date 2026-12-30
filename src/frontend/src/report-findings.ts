@@ -1,6 +1,8 @@
 // Round LM-C65: everything a report says, worked out as the views do it, in
 // slices (slices.ts) so a big log's report does not hold the page.
 
+import { caseSpanSlices } from "./case-groups";
+import { slowCaseSlices, slowCaseTable } from "./slow-where";
 import { daysGroupSlices } from "./days-group";
 import { handsGroupsSlices } from "./hands-group";
 import { sheetWithUnits } from "./unit-words";
@@ -33,7 +35,7 @@ import { ACROSS_GAP, computeLayout, edgeKey, type Fold, type GraphLayout, SLIDE_
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, longWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, weekToldSlices, type FindingsAsked } from "./log-findings";
-import { caseEndingSlices, caseEndWordSlices, howFarTable, mostStop, reachedEnd, type CaseEndings } from "./open-cases";
+import { caseEndingSlices, caseEndWordSlices, casesLast, howFarTable, mostStop, reachedEnd, type CaseEndings } from "./open-cases";
 import { lateOutcomeTable } from "./late-outcomes";
 import { extraStepTable, skippedStepSlices, skippedStepTable } from "./skipped-steps";
 import { longTailSlices } from "./long-tails";
@@ -387,10 +389,12 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   // Round LM-C300: what was paid or begun before it was approved, unless that is a rule already.
   const ahead = yield* earlySlices(traces, cases.table, cases.running, endings.open?.start?.ids);
   const early = ahead && !(request.rules ?? []).some(({ kind, a, b }) => kind === "before" && b === ahead.result.rule.b && a === ahead.result.rule.a) ? { ...ahead, often: brokenMostOften(ahead.result, traces, cases.table) } : null;
+  // Round QQ: what made the slowest cases slow; not of a log most cases leave on the way, whose slow ones are those that stay.
+  const slowCases = noProcess(traces) || casesLast(endings) || endings.stopped?.along ? null : yield* slowCaseSlices(cases, (yield* caseSpanSlices(cases.table, measure)).seconds, measure);
   const longTails = noProcess(traces) ? [] : yield* longTailSlices(traces, cases, breakdowns, measure, schedule?.dayHours ?? null);
   const readings = noProcess(traces) ? [] : yield* readingSlices(traces, cases, breakdowns);
   const found = {
-    rules, ownApprovals, early, longTails, readings, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+    rules, ownApprovals, early, longTails, readings, slowCases, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, itsDays, shortBefore, standing, comesNext,
   };
   return { found, changes: function* () { return withoutHeldUp(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, heldUp); } };
@@ -443,6 +447,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
         tables.push(yield* workListSlices(findings.standing, traces, own.table, request.whole ?? null, { activities, clock: findings.clock, startSource: source, working, amount }));
       }
     }
+    if (findings.slowCases) { const { table } = cases ?? (yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null)); tables.push(slowCaseTable(findings.slowCases, table, (yield* caseSpanSlices(table, measure)).seconds, working)); }
     if (findings.phases) tables.push(...phaseSheets(findings.phases.stays, findings.phases.ids, findings.phases.phases, working));
     if (findings.changes) tables.push(...changeTables(findings.periods, findings.changes, activities, findings.duration, working).map(sheetWithUnits));
   }

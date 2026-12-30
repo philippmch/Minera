@@ -1,12 +1,15 @@
 // Round QO: events that came after the open log, held against what its cases do. The page behind "Events as they come in" replayed
 // the open log against itself, which never leaves its own order, and counted "unusual steps" of a newer file without naming them;
 // a case that had begun before the newer file did was unusual for that alone.
+import { csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { guessCsvRoles } from "./csv-column-guess";
-import type { ParsedTable } from "./lookup-join";
+import { completeRecordsEnd } from "./csv-date-time";
+import { fieldsAt, headedTable, type ParsedTable } from "./lookup-join";
 import { compareMedians, eventTimes, type SpanMeasure } from "./attribute-breakdown";
 import { stepsIn } from "./lean-cases";
 import { leastGap } from "./least-gap";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, inSlices, turnTaker, wholly, type Slices } from "./slices";
+import type { SheetTable } from "./sheet-export";
 import { ascending } from "./sorted";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
 import type { MineraExport, Trace } from "./types";
@@ -23,26 +26,94 @@ export function newerColumns({ names, rows }: ParsedTable, own?: EventColumns | 
   return { caseColumn, activityColumn, timestampColumn };
 }
 
-/** The cases of a table of events, each with its steps in the order of their times (of the rows where a time cannot be read). */
+/** The rows of a table of events gathered by their case, each with its steps in the order of their times (of the rows where a time cannot be read). */
+class GatheredCases {
+  private cases = new Map<string, { step: string; at: number }[]>();
+  private words = new Map<string, string>();
+  private up = 0;
+  private down = 0;
+  private last = NaN;
+  constructor(private dayFirst: boolean) {}
+  add(id: string | undefined, step: string | undefined, time: string | undefined): void {
+    const key = id?.trim(), done = step?.trim();
+    if (!key || !done) return;
+    let events = this.cases.get(key);
+    if (!events) this.cases.set(ownText(key), events = []);
+    let word = this.words.get(done);
+    if (word === undefined) this.words.set(word = ownText(done), word);
+    const at = time === undefined ? NaN : parseStartTime(time, this.dayFirst);
+    if (at > this.last) this.up++; else if (at < this.last) this.down++;
+    this.last = at;
+    events.push({ step: word, at });
+  }
+  *all(): Slices<NewerCase[]> {
+    const found = [...this.cases], out: NewerCase[] = [];
+    this.cases.clear();
+    // A file with its newest rows on top has steps of one minute the wrong way round too.
+    const turned = this.down > this.up;
+    yield* inChunks(found.length, (start, stop) => { for (let at = start; at < stop; at++) { const [key, events] = found[at]; if (turned) events.reverse(); out.push(caseOf(key, events)); } });
+    return out;
+  }
+}
+/** Round QQ: a text of its own: one cut out of a piece of the file keeps all of that piece in memory. */
+const ownText = (text: string): string => JSON.parse(JSON.stringify(text)) as string;
+
+/** The cases of a table of events. */
 export function newerCases({ names, rows }: ParsedTable, { caseColumn, activityColumn, timestampColumn }: EventColumns): NewerCase[] {
   const id = names.indexOf(caseColumn ?? ""), step = names.indexOf(activityColumn ?? ""), time = names.indexOf(timestampColumn ?? "");
   if (id < 0 || step < 0) return [];
-  const dayFirst = time >= 0 && dayFirstColumn(rows.slice(0, 5_000).map((row) => row[time] ?? "")), cases = new Map<string, { step: string; at: number }[]>();
-  let up = 0, down = 0, last = NaN;
-  for (const row of rows) {
-    const key = row[id]?.trim(), done = row[step]?.trim();
-    if (!key || !done) continue;
-    let events = cases.get(key);
-    if (!events) cases.set(key, events = []);
-    const at = time < 0 ? NaN : parseStartTime(row[time] ?? "", dayFirst);
-    if (at > last) up++; else if (at < last) down++;
-    last = at;
-    events.push({ step: done, at });
-  }
-  // A file with its newest rows on top has steps of one minute the wrong way round too.
-  if (down > up) for (const events of cases.values()) events.reverse();
-  return [...cases].map(([key, events]) => caseOf(key, events));
+  const gathered = new GatheredCases(time >= 0 && dayFirstColumn(rows.slice(0, HEAD_ROWS).map((row) => row[time] ?? "")));
+  for (const row of rows) gathered.add(row[id], row[step], time < 0 ? undefined : row[time] ?? "");
+  return wholly(gathered.all());
 }
+/** Rows by which a column of dates is read with the day or the month first. */
+const HEAD_ROWS = 5_000;
+
+export interface NewerTable { names: string[]; roles: EventColumns; cases: NewerCase[]; }
+/**
+ * Round QQ: the cases of a table file read a piece at a time, or why there are none. Read whole and split into every cell, a file
+ * of 480,000 rows held the page for a second, and one above 64 MB was refused.
+ */
+export async function newerTableCases(file: File, own?: EventColumns | null, signal?: AbortSignal): Promise<NewerTable | string> {
+  const table = await headedTable(file), turn = turnTaker(signal);
+  let names: string[] = [], delimiter = ",", roles: EventColumns | null = null, wanted: number[] = [], places: number[] = [], gathered: GatheredCases | null = null, carry = "", rows = 0;
+  const take = async (text: string) => {
+    let records = csvRecords(text, false, Number.POSITIVE_INFINITY);
+    if (!roles) {
+      if (!records.length) return;
+      delimiter = delimiterForHeader(file.name, records[0], records.slice(1, 21)) ?? ",";
+      names = csvHeaderNames(records[0], delimiter).map((field) => field.trim());
+      const head = records.slice(1, HEAD_ROWS + 1).map((record) => csvHeaderNames(record, delimiter));
+      roles = newerColumns({ name: file.name, names, rows: head }, own);
+      const columns = [roles.caseColumn, roles.activityColumn, roles.timestampColumn].map((name) => name ? names.indexOf(name) : -1);
+      wanted = [...new Set(columns.filter((column) => column >= 0))].sort((a, b) => a - b);
+      places = columns.map((column) => wanted.indexOf(column));
+      gathered = new GatheredCases(columns[2] >= 0 && dayFirstColumn(head.map((row) => row[columns[2]] ?? "")));
+      records = records.slice(1);
+    }
+    rows += records.length;
+    if (places[0] < 0 || places[1] < 0) return;
+    for (let at = 0; at < records.length; at++) {
+      const cells = fieldsAt(records[at], delimiter, wanted);
+      gathered!.add(cells[places[0]], cells[places[1]], places[2] < 0 ? undefined : cells[places[2]]);
+      if (at % 512 === 511) await turn();
+    }
+  };
+  const reader = table.stream().pipeThrough(new TextDecoderStream()).getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    signal?.throwIfAborted();
+    if (!done) { carry += value; if (carry.length < PIECE) continue; }
+    const end = done ? carry.length : completeRecordsEnd(carry);
+    if (end) { await take(carry.slice(0, end)); carry = carry.slice(end); }
+    await turn();
+    if (done) break;
+  }
+  if (!rows || !roles) return "has no rows";
+  return { names, roles, cases: await inSlices(gathered!.all(), signal) };
+}
+/** Characters read at once. */
+const PIECE = 1 << 20;
 function caseOf(id: string, events: { step: string; at: number }[]): NewerCase {
   if (!events.some(({ at }) => Number.isNaN(at))) events.sort((a, b) => a.at - b.at);
   return { id, steps: events.map(({ step }) => step), at: events.map(({ at }) => at) };
@@ -65,6 +136,14 @@ export async function newerXesCases(file: File, signal?: AbortSignal): Promise<N
   return [...cases].filter(([, events]) => events.length).map(([id, events]) => caseOf(id, events));
 }
 
+/** Round QQ: the steps of each trace of an XES log, in the file's order. */
+export async function* xesSteps(file: File, signal?: AbortSignal): AsyncGenerator<string[], void> {
+  for await (const part of xesParts(await unpackedXes(file))) {
+    signal?.throwIfAborted();
+    for (const trace of (await part.text()).match(TRACE) ?? []) yield (trace.match(EVENT) ?? []).map((event) => valueOf(event, NAME) ?? "");
+  }
+}
+
 /** A case of both: what the open log has of it, then what is new; steps both files have at the seam are counted once. */
 export function continued(before: readonly string[], after: readonly string[]): { steps: string[]; from: number } {
   for (let both = Math.min(before.length, after.length); both > 0; both--) {
@@ -82,19 +161,21 @@ export interface NewerFound {
   cases: number; events: number;
   /** So many of them had begun in the open log. */ known: number;
   /** Round QP: not one of their steps is a step of the open log. */ strange: boolean;
-  odd: { id: string; oddities: Oddity[]; last: string }[];
+  odd: { id: string; /** Round QQ: the open log has it as well. */ known: boolean; oddities: Oddity[]; last: string }[];
   /** Each thing the open log never does, the most cases first. */ kinds: { oddity: Oddity; cases: number }[];
 }
 const keyOf = (oddity: Oddity) => JSON.stringify(oddity);
 
 /** What the newer cases do that no case of the open log does. */
-export function newerOddities(newer: readonly NewerCase[], data: Pick<MineraExport, "activities" | "edges">, traces: readonly Trace[]): NewerFound {
+export const newerOddities = (newer: readonly NewerCase[], data: Pick<MineraExport, "activities" | "edges">, traces: readonly Trace[]): NewerFound => wholly(newerOdditySlices(newer, data, traces));
+/** Round QQ: the same in slices. */
+export function* newerOdditySlices(newer: readonly NewerCase[], data: Pick<MineraExport, "activities" | "edges">, traces: readonly Trace[]): Slices<NewerFound> {
   const names = data.activities.map(({ name }) => name), numbers = new Map(names.map((name, index) => [name, index])), follows = new Set(data.edges.map(({ source, target }) => `${source}>${target}`)), wanted = new Map(newer.map((each) => [each.id, each]));
   const before = new Map<string, string[]>();
-  for (const trace of traces) if (wanted.has(trace.case_id)) before.set(trace.case_id, trace.events.map(({ activity }) => names[activity]));
+  yield* inChunks(traces.length, (start, stop) => { for (let index = start; index < stop; index++) { const trace = traces[index]; if (wanted.has(trace.case_id)) before.set(trace.case_id, Array.from(stepsIn(trace), (step) => names[step])); } });
   const odd: NewerFound["odd"] = [], kinds = new Map<string, { oddity: Oddity; cases: number }>();
   let events = 0, strange = newer.length > 0;
-  for (const { id, steps: fresh } of newer) {
+  yield* inChunks(newer.length, (start, stop) => { for (const { id, steps: fresh } of newer.slice(start, stop)) {
     events += fresh.length;
     if (strange && fresh.some((step) => numbers.has(step))) strange = false;
     const old = before.get(id), { steps, from } = old ? continued(old, fresh) : { steps: fresh, from: 0 }, found = new Map<string, Oddity>();
@@ -107,10 +188,19 @@ export function newerOddities(newer: readonly NewerCase[], data: Pick<MineraExpo
       if (oddity) found.set(keyOf(oddity), oddity);
     }
     if (!found.size) continue;
-    odd.push({ id, oddities: [...found.values()], last: steps[steps.length - 1] });
+    odd.push({ id, known: old !== undefined, oddities: [...found.values()], last: steps[steps.length - 1] });
     for (const [key, oddity] of found) { const kind = kinds.get(key); if (kind) kind.cases++; else kinds.set(key, { oddity, cases: 1 }); }
-  }
+  } });
   return { cases: newer.length, events, known: before.size, strange, odd, kinds: [...kinds.values()].sort((a, b) => b.cases - a.cases) };
+}
+
+/** Round QQ: the cases with something new as a sheet, and those at a step for unusually long. */
+export function newerTables({ odd }: Pick<NewerFound, "odd">, there: readonly StillThere[], own: string): SheetTable[] {
+  const words = (known: boolean) => known ? "yes" : "no";
+  return [
+    ...odd.length ? [{ name: "New about them", columns: [{ header: "Case" }, { header: "What is new about it" }, { header: "Last step" }, { header: `Begun in ${own}` }], rows: odd.map(({ id, oddities, last, known }) => [id, oddities.map(oddityWords).join("; "), last, words(known)]) }] : [],
+    ...there.length ? [{ name: "Long at a step", columns: [{ header: "Case" }, { header: "Last step" }, { header: "There for (hours)", kind: "hours" as const }, { header: "95% went on within (hours)", kind: "hours" as const }, { header: `Begun in ${own}` }], rows: there.map(({ id, step, seconds, usual, known }) => [id, step, seconds / 3600, usual / 3600, words(known)]) }] : [],
+  ];
 }
 
 /** "“Paid” straight after “Received”". */
@@ -119,7 +209,7 @@ export const oddityWords = (oddity: Oddity): string => oddity.kind === "step" ? 
 /** Round QP: a wait that has become longer: how long “step” typically comes after “from” in the newer cases, and in the open log. */
 export interface LongerNow { from: string; step: string; times: number; now: number; before: number; }
 /** A case at a step for longer than nearly every case of the open log ever was before it went on. */
-export interface StillThere { id: string; step: string; seconds: number; usual: number; }
+export interface StillThere { id: string; /** Round QQ: the open log has it as well. */ known: boolean; step: string; seconds: number; usual: number; }
 export interface NewerTimes { longer: LongerNow[]; there: StillThere[]; /** When the newer file ends. */ until: number; /** Waits that could be held against the log's. */ waits: number; }
 
 /** Nearly every case goes on from a step within what this share of them took; cases stay for good at one that fewer than so many go on from, or that was seen less often. */
@@ -141,7 +231,7 @@ export function* newerTimesSlices(newer: readonly NewerCase[], data: Pick<Minera
   });
   const fresh = new Map<number, number[]>(), ends: { id: string; step: number; at: number }[] = [];
   let until = -Infinity;
-  for (const { id, steps, at } of newer) {
+  yield* inChunks(newer.length, (start, stop) => { for (const { id, steps, at } of newer.slice(start, stop)) {
     let before = lasts.get(id) ?? null, moved = !before;
     for (let place = 0; place < steps.length; place++) {
       const step = numbers.get(steps[place]) ?? -1, time = at[place];
@@ -154,7 +244,7 @@ export function* newerTimesSlices(newer: readonly NewerCase[], data: Pick<Minera
       before = { step, at: time }; moved = true;
     }
     if (before && moved && before.step >= 0) ends.push({ id, ...before });
-  }
+  } });
   const old = new Map([...fresh.keys()].map((key) => [key, [] as number[]])), at = new Map(ends.map(({ step }) => [step, { left: [] as number[], times: 0 }]));
   yield* inChunks(traces.length, (start, stop) => {
     for (let index = start; index < stop; index++) {
@@ -184,6 +274,6 @@ export function* newerTimesSlices(newer: readonly NewerCase[], data: Pick<Minera
   longer.sort((a, b) => (b.now - b.before) * b.times - (a.now - a.before) * a.times);
   const usual = new Map<number, number>();
   for (const [step, { left, times }] of at) if (left.length >= SEEN && left.length >= GO_ON * times) { const sorted = ascending(left); usual.set(step, sorted[Math.min(sorted.length - 1, Math.floor(NEARLY_ALL * sorted.length))]); }
-  const there = ends.flatMap(({ id, step, at: since }) => { const most = usual.get(step), seconds = measure(since, until); return most !== undefined && seconds > most && seconds - most >= least ? [{ id, step: names[step], seconds, usual: most }] : []; });
+  const there = ends.flatMap(({ id, step, at: since }) => { const most = usual.get(step), seconds = measure(since, until); return most !== undefined && seconds > most && seconds - most >= least ? [{ id, known: lasts.has(id), step: names[step], seconds, usual: most }] : []; });
   return { longer, there: there.sort((a, b) => b.seconds - b.usual - (a.seconds - a.usual)), until, waits };
 }

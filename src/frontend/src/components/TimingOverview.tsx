@@ -38,7 +38,9 @@ import { stepSpansSlices, stepSpansTable } from "../step-spans";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { useManyRounds } from "./PauseNotice";
 import { useWorkingHours, workingSchedule } from "../working-hours";
-import { SlowestCases } from "./SlowestCases";
+import { SlowestCases, SlowWhere } from "./SlowestCases";
+import { slowCaseSlices, slowCaseTable } from "../slow-where";
+import { caseSpanSlices } from "../case-groups";
 import { caseTargets, targetCasesWords, targetColumns, useCaseTargets, withSpanTarget, type CaseTarget, type TimeLimit } from "../case-target";
 import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "../over-time";
 import { shownLogName } from "../opened-log-file";
@@ -219,6 +221,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
   // Round LM-C166: of a log people drop out of on the way, how long those take that get to its end.
   const reached = useMemo(() => stoppedFiltered ? null : reachedEnd(durations, buckets, endings), [stoppedFiltered, durations, buckets, endings]), told = reached?.summary ?? summary;
   const slowest = useMemo(() => slowestCases(durations), [durations]);
+  // Round QQ: and what made the slowest tenth of them slow.
+  const slowWhere = useSliced(function* () { return !cases || !endings || noProcess(traces) || casesLast(endings) || endings.stopped?.along ? null : yield* slowCaseSlices(cases, (yield* caseSpanSlices(cases.table, measure)).seconds, measure); }, [cases, endings, traces, measure], small);
   const caseWaits = useSliced(() => schedule && !startSource ? traceWaitSlices(data, traces, measure, Infinity) : known(null), [data, traces, startSource, schedule, measure], small);
   const serverWaits = useMemo(() => waitingSteps(data, Infinity), [data]);
   const everyWait: readonly WaitingStep[] = startSource ? steps?.waits ?? NO_WAITS : schedule ? caseWaits ?? NO_WAITS : serverWaits;
@@ -272,6 +276,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
       ...(stays?.length ? [stepStayTable(stays, Boolean(schedule), tiedColumn)] : []),
       ...(phaseStays && cases ? phaseSheets(phaseStays, cases.table.ids, phases, Boolean(schedule)) : []),
       waitTable(waitRows, Boolean(schedule), waitWhy, tiedColumn),
+      ...(slowWhere && cases ? [slowCaseTable(slowWhere, cases.table, (yield* caseSpanSlices(cases.table, measure)).seconds, Boolean(schedule))] : []),
       ...(spans?.length ? [stepSpansTable(spans, activityNames, Boolean(schedule))] : []),
       ...(lateOutcomes?.length ? [lateOutcomeTable(lateOutcomes, activityNames)] : []),
       ...(standstills?.length ? [standstillTable(standstills, activityNames, Boolean(schedule))] : []),
@@ -375,6 +380,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, filtere
             emptyText={`Nothing stands out: the wait from “${w.from}” to “${w.to}” is about as long whichever steps came before, whoever did “${w.from}” and whatever values the cases carry.`} /></td></tr>}
         </Fragment>; })}</tbody></table></CardRows>
     </>}
+    {slowWhere && cases && <SlowWhere found={slowWhere} cases={cases} names={activityNames} words={shown} busy={busy} onFilterCases={onFilterCases} />}
     {slowest.length > 0 && <SlowestCases slowest={slowest} cases={cases} measure={measure} words={shown} />}
   </section>;
 }

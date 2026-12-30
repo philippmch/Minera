@@ -93,6 +93,7 @@ import { valueChangeSentence, valueText, type ValueChange } from "./value-change
 import { changePicture, endsPicture, mapPicture, periodsPicture, type ReportPicture } from "./report-pictures";
 import { namedWithUnit } from "./unit-words";
 
+import { afterWords, mostSlowWords, reasonWords, slowIntro, slowWhoWords, type SlowCases } from "./slow-where";
 export { shareText };
 
 /** A run of text; `b` in bold. */
@@ -261,6 +262,8 @@ export interface ReportFindings {
   /** Round LM-C254: what usually comes next for them, and who does it. */
   comesNext?: ComesNext | null;
   /** Round LM-C236: how long cases are in each of the phases the steps were put into. */
+  /** Round QQ: what made the slowest cases slow (slow-where.ts). */
+  slowCases?: SlowCases | null;
   phases?: { stays: PhaseStays; phases: readonly Phase[]; ids: readonly string[] } | null;
   tied?: TiedUp | null;
   /** And what the cases of each period of `work` are worth. */
@@ -748,7 +751,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
   // Round LM-C157: nor what is said again with its reason: that “Paid with payroll” comes on the 25th only.
   if (wait && !stand && !inSteps && !forDays && !forItsDay && !f.oneWay && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: wait.from === wait.to ? "here" : "wait", part: "Where cases wait longest" }, [
-    ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.`,
+    ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.${f.slowCases ? mostSlowWords(f.slowCases, activityNames, duration, wait.to) : ""}`,
   ]);
   // Round LM-C93: a step that mostly rests is no work.
   if (inSteps || stand) { /* told above */ }
@@ -1197,6 +1200,18 @@ export const firstSections = (f: ReportFindings): ReportSection[] =>
   reportSections(f).filter(({ id }) => FIRST_SECTIONS.has(id) || f.complete?.includes(id)).map((section) => section.id === "summary" ? { ...section, blocks: section.blocks.filter(({ kind }) => kind === "figures") } : section);
 
 /** The sections a log has something to say in, in the order of REPORT_SECTIONS. */
+/** Round QQ: what made the slowest cases slow. */
+function slowBlocks({ slowCases: slow, data, duration }: ReportFindings): ReportBlock[] {
+  if (!slow) return [];
+  const names = data.activities.map((activity) => activity.name), who = slow.reasons.some((reason) => slowWhoWords(reason));
+  return [
+    { kind: "subheading", text: "Why the slowest cases take so long" },
+    { kind: "text", small: true, text: [slowIntro(slow, duration)] },
+    { kind: "table", columns: [{ header: "What made them slow" }, { header: "Slow cases", right: true }, { header: "After" }, { header: "Their wait", right: true }, { header: "Usual wait", right: true }, ...who ? [{ header: "Waiting above all for" }] : []],
+      rows: slow.reasons.map((reason) => [reasonWords(reason, names), `${count(reason.cases.length)} (${shareText(reason.cases.length, slow.slow.length)})`, ...reason.kind === "wait" ? [afterWords(reason, names), duration(reason.here), duration(reason.usual)] : ["", "", ""], ...who ? [slowWhoWords(reason)] : []]) },
+  ];
+}
+
 export function reportSections(f: ReportFindings): ReportSection[] {
   const { data, duration } = f, sections: ReportSection[] = [];
   const add = (id: ReportSectionId, blocks: ReportBlock[]) => {
@@ -1246,6 +1261,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     ...targetBlocks(f),
     ...periodBlocks(f),
     ...phaseBlocks(f),
+    ...slowBlocks(f),
     ...changeBlocks(f),
     ...standingBlocks(f),
   ]);

@@ -152,7 +152,9 @@ describe("the first lines of what a big log says in short", () => {
   it.each([["on the calendar", { on: false, text: "" }], ["in working hours", { on: true, text: "Mon-Fri 08:00-18:00" }]])("are among those it says in the end, %s", (_, working) => {
     const request = report(orders(), working), soon = inShortSoon(wholly(soonFindingSlices(request))), { shown } = inShort(wholly(reportFindingSlices(request)));
     expect(soon.map(({ at }) => at!.kind)).toEqual(["path", "wait"]);
-    for (const line of soon) expect(shown).toContainEqual(line);
+    // Round QQ: the line on the longest wait may go on in the end with what the slowest cases have in common; it says nothing else than at first.
+    const words = (line: (typeof soon)[number]) => line.text.map((part) => typeof part === "string" ? part : (part as { b: string }).b).join("");
+    for (const line of soon) expect(shown.some((later) => later.at!.kind === line.at!.kind && words(later).startsWith(words(line)))).toBe(true);
   });
   it("are looked for on a big log only", () => {
     const traces = orders(200), data = analysis(traces), shown = renderToStaticMarkup(createElement(InShort, { data, traces, allCases: null, filtered: false, stoppedFiltered: false }));

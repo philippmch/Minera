@@ -15,7 +15,7 @@ import { type MineraExport, type Trace, numberFormat } from "../types";
 import { namedWithUnit } from "../unit-words";
 import { amountFigures, amountHeader, amountReading, amountsOfLogSlices, amountTextOf } from "../case-amounts";
 import { useChosenAmount } from "./AmountSelect";
-import { amountOrders, CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
+import { amountOrders, CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCaseSlices } from "../case-order";
 import { gapsBefore, sameThroughout } from "../case-events";
 import { loadedTraces, useCasesComing, useTraces } from "../mine-traces";
 import { clockDay, dataClock, logClock, sentenceTime, severalZones, timeLike, type LogClock } from "../log-clock";
@@ -899,7 +899,14 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
   const chooseTable = (choice: CaseTableChoice) => { setTableChoice(choice); writeStored(CASE_TABLE_KEY, JSON.stringify(choice)); };
   const tableHeaders = useCallback(() => caseTableHeaders(traces, { activities: activityNames, clock, startSource, measure: working?.schedule.measure,
     endings: runningIdsRef.current, steps: tableChoice.steps, spans: tableChoice.spans, amount: tableAmount }), [traces, activityNames, clock, startSource, working, tableChoice.steps, tableChoice.spans, tableAmount]);
-  const ordered = useMemo(() => orderCases(found, order, working?.schedule.measure, startSource, worths), [found, order, working, startSource, worths]);
+  // Round QQ: every case put in order once, not again for each search; until a big log's are, they stay as they were.
+  const inOrder = useSlicedKept(() => orderCaseSlices(index, order, working?.schedule.measure, startSource, worths), [index, order, working, startSource, worths], [index], small || order === "log");
+  const ordered = useMemo(() => {
+    if (order === "log" || !inOrder) return found;
+    if (found.length === index.length) return inOrder;
+    const among = new Set(found);
+    return inOrder.filter((row) => among.has(row));
+  }, [found, index, inOrder, order]);
   const foundWorth = useMemo(() => worths && deferredQuery.trim() ? amountFigures(found.map((row) => worths.get(row.trace) ?? NaN)) : null, [worths, found, deferredQuery]);
   const pinnedRows = useMemo(() => pinned ? index.filter((row) => row.trace.case_id === pinned.id) : null, [pinned, index]);
   const filtered = pinnedRows ?? ordered;

@@ -3021,6 +3021,7 @@ fieldset.csv-picker-roles { border: 0; margin: 0; padding: 0; min-width: 0; }
 .clustering-workspace > .query-intro, .model-comparison .query-intro, .timing-overview .query-intro, .work-over-time .query-intro { margin-inline: 0; }
 .timing-overview h3 { margin: 1rem 0 .3rem; font-size: 1rem; }
 .timing-slowest { margin-top: .8rem; }
+.timing-slow-where .timing-slow-after { display: block; font-weight: 400; color: var(--ink-70); }
 .timing-slowest > summary { cursor: pointer; font-weight: 600; }
 .timing-controls { display: flex; flex-wrap: wrap; gap: .8rem; align-items: flex-end; margin-bottom: .6rem; }
 .timing-controls label, .timing-steps label { display: flex; flex-direction: column; gap: .25rem; font-size: .78rem; }
@@ -3834,7 +3835,8 @@ a.btn-ghost { text-decoration: none; }
   .card-rows > table > tbody > tr > td, .card-rows > table > tbody > tr > td:nth-child(-n+2):not([colspan]) { display: block; min-width: 0; max-width: 100%; padding: 0; border: 0; text-align: left; white-space: normal; font-size: 13px; }
   .card-rows > table > tbody > tr > td:first-child, .card-rows > table > tbody > tr > td[colspan], .card-rows > table > tbody > tr > td:last-child:not([data-label]) { flex: 1 0 100%; }
   .card-rows td[data-label]::before { content: attr(data-label) " "; font-family: var(--font-ui); color: var(--ink-70); }
-  .card-rows .bar-col { display: none; }
+  /* Round QQ: a heading with nothing behind it only makes the row longer. */
+  .card-rows .bar-col, .card-rows td[data-label]:empty { display: none; }
   /* Two steps name the row on one line, "Assigned → Attended", and the figures begin below them. */
   .card-pairs > table > tbody > tr:not(:has(> td[colspan]))::before { content: ""; flex: 0 0 100%; order: 1; height: 0; margin-bottom: -3px; }
   .card-pairs > table > tbody > tr > td { order: 2; }
