@@ -9,6 +9,7 @@ import { barPlaces, barTicks, type CrossBars } from "./cross-bars";
 import { fewIn, tickText, type Figure } from "./cross-table";
 import { placeMapLabels } from "./edge-labels";
 import { drawnAsShapes, type MapDrawing } from "./office-map";
+import { END, GATE, type FlowLayout } from "./flow-layout";
 import { figureY, nameY, type GraphLayout } from "./layout";
 import { reportChart, type ChartKind, type ChartSeries, type DurationWords, type ReportChart } from "./report-charts";
 import { xmlEscape } from "./sheet-export";
@@ -61,6 +62,19 @@ export function mapPicture(layout: GraphLayout, boxes?: readonly string[], what 
     ...layout.nodes.map(({ id, name, lines, count, x, y, w, h }) => ({ id, name: lines[lines.length - 1].endsWith("…") ? lines.join(" ") : oneLine(name), figure: boxes?.[id] ?? numberFormat.format(count), end: false, x, y, w, h })),
   ] };
   return { ...(drawnAsShapes(map) ? { map } : {}), ...picture(right - fit.x, fit.h, `Process map with ${numberFormat.format(names.length)} ${what}: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`, parts.join(""), `${at(fit.x)} ${at(fit.y)} ${at(right - fit.x)} ${at(fit.h)}`) };
+}
+
+/** Round QK: a discovered model as Process models draws it (flow-layout.ts). */
+export function flowPicture(layout: FlowLayout): ReportPicture {
+  const { fit, steps, gates, lines, labels, ends } = layout, parts = [`<defs><marker id="flow-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="${INK}"/></marker></defs>`];
+  for (const { path, back, arrow } of lines) parts.push(`<path d="${path}" fill="none" stroke="${back ? COPPER : INK}" stroke-width="1"${back ? ` stroke-dasharray="4 3"` : ""}${arrow ? ` marker-end="url(#flow-head)"` : ""}/>`);
+  for (const { x, y, glyph } of gates) parts.push(`<path d="M ${at(x)} ${at(y - GATE)} L ${at(x + GATE)} ${at(y)} L ${at(x)} ${at(y + GATE)} L ${at(x - GATE)} ${at(y)} Z" fill="#fff" stroke="${INK}"/>${glyph && text(x, y + 5, glyph, `text-anchor="middle" font-size="14" fill="${COPPER}"`)}`);
+  for (const { x, y, kind } of ends) parts.push(kind === "start" ? `<circle cx="${at(x)}" cy="${at(y)}" r="${END}" fill="${COPPER}"/>` : `<circle cx="${at(x)}" cy="${at(y)}" r="${END - 1.5}" fill="#fff" stroke="${INK}" stroke-width="3"/>`);
+  for (const step of steps) parts.push(`<rect x="${at(step.x - step.w / 2)}" y="${at(step.y - step.h / 2)}" width="${at(step.w)}" height="${at(step.h)}" rx="6" fill="${PALE}" stroke="${INK}"/>`
+    + step.lines.map((line, place) => text(step.x, nameY(step, place) - 1, line, `text-anchor="middle" font-size="12" font-weight="600"`)).join("") + text(step.x, figureY(step) + 1, step.figure, `text-anchor="middle" font-size="10.5" fill="${SOFT}"`));
+  for (const { x, y, text: words, before } of labels) parts.push(text(x, y + 3.5, words, `font-size="10.5" fill="${COPPER}"${before ? ` text-anchor="end"` : ""}`));
+  const names = steps.map(({ name }) => name);
+  return picture(fit.w, fit.h, `Diagram of the process with ${numberFormat.format(names.length)} ${names.length === 1 ? "step" : "steps"}: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`, parts.join(""), `${at(fit.x)} ${at(fit.y)} ${at(fit.w)} ${at(fit.h)}`);
 }
 
 /** Cases per band of duration, a bar each. */

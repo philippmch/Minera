@@ -10,11 +10,12 @@ import { diagnosticCsv, diagnosticRowCount } from "../model-diagnostics";
 import { DiagnosticTableView } from "./ModelDiagnosticsInspection";
 import { CorrelationMining } from "./CorrelationMining";
 import { TemporalOverview } from "./TemporalOverview";
+import type { UnusualLog } from "./UnusualTimes";
 import { Advanced } from "./ui";
 import { shownLogName } from "../opened-log-file";
 const names={temporal_profile:'Temporal profile discovery',temporal_conformance:'Temporal profile conformance',minimum_self_distance:'Minimum self-distance and witnesses',correlation:'Correlation relationships'};
 
-export function BehaviorAnalysis({data,available,mining}:{data:MineraExport;available:boolean;mining:boolean}) {
+export function BehaviorAnalysis({data,available,mining,log}:{data:MineraExport;available:boolean;mining:boolean;/** Round QK: what can be done with the cases found. */log?:Omit<UnusualLog,"data">}) {
   const [family,setFamily]=useState<BehaviorFamily>('temporal_profile'),[form,setForm]=useState(()=>defaultBehaviorForm('temporal_profile'));
   const [source,setSource]=useState<LogQuerySchema|null>(null),[run,setRun]=useState<BehaviorRun|null>(null),[pending,setPending]=useState(false),[error,setError]=useState<string|null>(null);
   const request=useRef<AbortController|null>(null),schemaRequest=useRef<AbortController|null>(null),sequence=useRef(0);
@@ -27,7 +28,7 @@ export function BehaviorAnalysis({data,available,mining}:{data:MineraExport;avai
   const switches:Array<[keyof BehaviorForm,string]>=temporal?[['business','Use temporal business hours'],['strict','Strict temporal attributes']]:family==='correlation'?[['exact','Exact correlation time matching']]:[];
   const useProfile=()=>{if(!run||!run.value.profile||pending)return;setFamily('temporal_conformance');setForm({...run.form,variant:run.value.adapter,profile:nativeJson(run.value.profile,2)});setError(null);};
   return <main className="layout-log">
-    <TemporalOverview available={available} mining={mining} dataset={data.dataset}/>
+    <TemporalOverview available={available} mining={mining} dataset={data.dataset} log={log&&{...log,data}}/>
     <Advanced title="More behavior analysis" hint="Minimum self-distance, activity correlations, and the temporal profile with every native option">
     <section className="panel" aria-label="Configured behavior analysis"><div className="panel-head"><h2>Behavior analysis</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div><p>Discover temporal moments, minimum self-distance or correlation relationships, or check a complete temporal profile against the current source.</p>
       <button className="btn-ghost" disabled={!available||mining||pending} onClick={()=>void refresh()}>Reload source</button>{source&&<p>Source {source.source_id} · {source.case_count} cases · {source.event_count} events</p>}{!available&&<p>Open a CSV or XES source to run native behavior analysis.</p>}

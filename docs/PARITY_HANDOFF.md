@@ -17502,6 +17502,45 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QK, the hundred-sixty-first usability round: Behavior opens on the cases that take far longer than usual, tangled models open on their main paths, and the report can say which cases go another way
+(big logs/speed/memory line, on LM-C304 and QJ). Frontend only.
+
+QJ's first four ideas. The views were gone through on the receipt permits and on 854,000 events of a factory first: each at rest within 1.5 s of a click, longest page stop 0.22 s, no errors.
+
+| | before | now |
+|---|---|---|
+| what Behavior shows first | averages between all pairs of steps; the unusual times far below | "6.6% of the cases take far longer between two steps than usual", 95 of 1,434, and since when |
+| 40,000 orders: where that happens | 15 lines of 600 to 770 cases, one for each pair around the slow step | five neighbouring pairs of steps lead with 717 to 771 each, the other ten have 61 at most |
+| which cases those are | one case a pair, the others in a CSV file | "Show the cases": each with its time and "17 times the average"; Compare with the others, Keep only, Excel; which value most of them have |
+| Process models of the receipt permits | 27 steps and 66 diamonds | six steps that 87% of the cases run through, and "The model of every path has 27 steps and 33 forks." with "Every path" beside it |
+| the start of Conformance | the new button, four scores, five miners, an upload card and the methods | two buttons ("Check against the main paths", "Check against your own model…"), the scores; the miners are folded under "Other ways to check" |
+| which cases go another way, in a report | copied from Conformance by hand | a section with the diagram, the shares, what the others do instead and since when, also in Word, PowerPoint and Excel |
+
+What changed:
+- **Unusual times by the case** (new unusual-times.ts, components/UnusualTimes.tsx). From the server's list of unusual times (`/api/step-times` with `list=csv`: 1 MB in 15 ms for the orders). A time that is off because of a shorter one of the same case, which shares its first or last step and holds half or more of what is too much, is left to that one. Above 400,000 such times the pairs are told without their cases. The averages follow below, 15 rows first.
+- **Main paths to begin with** (`openingPaths`) from 12 forks on, and only when the page opens the model by itself: "Discover selected workflow" shows every path. A choice of paths stays for the next model while the page is open.
+- **The report's section "Cases that go another way"** (new usual-way.ts, components/useUsualWay.ts, `flowPicture`). It costs a check on the server (0.3 to 2.2 s on 1,400 to 105,000 cases), so it is there without asking only where Conformance made a check, else a tick under "Include", which later reports keep. A model of one's own that was loaded on Conformance is used in place of the main paths ("Cases against the model"). Conformance has the report's check as well (kept-checks.ts), without losing the one it was on.
+- PickedCases.tsx holds what Conformance and Behavior share: Compare, Keep only, and whose the picked cases are.
+
+Checked: in Chrome receipt (also at phone width), orders and the factory log through all four pages; Compare from Behavior; Word and PowerPoint files drawn as pages, the diagram legible in both; a model of one's own uploaded and found in the report; a saved analysis opened again. The figures in the report are those of Conformance (1,251 of 1,434). The whole frontend test run passes on LM-C303 (16,321 of 16,321, with this round's own 12), and on LM-C304 the 339 test files near the change. No C++ changed.
+
+Known: the averages and deviations count every case, so a pair of steps with two ways of going (minutes or weeks) has few unusual times. The report's diagram is left out above 30 steps.
+
+Lessons:
+- One slow step makes every pair of steps around it slow: tell the shortest pair that holds the delay.
+- What a view finds by the case belongs in the report too; whoever writes one does not go through the views again.
+
+Ideas for QL, biggest first:
+- "In short" says nothing of the cases that go another way, nor that Behavior has some: one line each where a cause or a change stands out (a check costs 0.3 to 2 s, so only once everything else is done).
+- Clustering, Resources and Timing were last gone through as somebody who does not know process mining before QI: which of them still open on tables and words from the literature?
+- The diagram for POWL and in Export (it draws the map only). Logs where each case has its own path get no simpler model; the paths of the most frequent steps only would be one.
+- Conformance's table of scores: "Precision 16.7%" says little to most people; the diagram or a sentence for each model might.
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample. A slow machine and a slow room do not share a line there.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round QJ, the hundred-sixtieth usability round: Conformance says how many cases do what the model says, who does not and what they do instead, and needs no model to start from
 (big logs/speed/memory line, on LM-C303 and QI). Frontend only.
 

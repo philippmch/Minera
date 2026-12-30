@@ -16,6 +16,8 @@ import type { WorkingNow } from "./working-hours";
 export const SHEET_WORDS: Readonly<Record<string, string>> = {
   "Against the model": "How many cases do what the model says, and what the others do instead, step by step",
   "Cases that differ": "Every case that does something else than the model says, and what that is",
+  "Unusual times": "Between which steps cases take far longer or shorter than the average, and the case furthest off",
+  "Cases with unusual times": "Every case that takes far longer or shorter between two steps, with its time and the average",
   Activities: "Every step: how often it is done, in how many cases it comes first or last, and in how many it is done again",
   Paths: "Every arrow of the process map: which step directly follows which, how often, and how long the wait between them is",
   Variants: "Every way through the process, the most common first, with its cases and how long they take",

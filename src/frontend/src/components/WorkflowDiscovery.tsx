@@ -12,7 +12,7 @@ import { computePetriLayout } from "../petri-layout";
 import { PetriNet } from "./PetriNet";
 import { DependencyGraph } from "./DependencyGraph";
 import { modelFlow, throughWords, TreeModel } from "./FlowDiagram";
-import { modelPaths, type ModelPaths } from "../model-paths";
+import { modelPaths, openingPaths, type ModelPaths } from "../model-paths";
 import { computeTreeLayout } from "../tree-layout";
 import { PowlModel } from "./PowlModel";
 import { Advanced } from "./ui";
@@ -22,6 +22,19 @@ import { shownLogName } from "../opened-log-file";
 /** Whether the selected variant is discovered without a click: once per arming (the variant card, or a re-mined
  * analysis), as soon as the source is known and nothing else is running. */
 export function workflowAutoStarts(state:{armed:boolean;schema:boolean;run:boolean;pending:boolean;mining:boolean;available:boolean}):boolean{return state.armed&&state.schema&&!state.run&&!state.pending&&!state.mining&&state.available;}
+/** The model of some of a log's paths; `whole`: opened by itself, as the model of every path has this many steps and forks. */
+interface OfPaths{run:WorkflowRun;least:number;label:string;whole?:{steps:number;forks:number}}
+const pathsOf=({value}:WorkflowRun)=>value.method==='inductive'&&value.variant==='log'?modelPaths(value.result):[];
+/** Round QK: the paths chosen last, for as long as the page is open: another filter or a look at another view does not undo it. */
+let chosenPaths:string|null=null;
+/** Round QK: what a discovered model opens on. The model of every path of a log with many of them is a thicket: 27 steps and 33 forks where the main paths have six and two. */
+async function openedOn(run:WorkflowRun,signal:AbortSignal):Promise<OfPaths|null>{
+ const {result}=run.value,offered=pathsOf(run),flow=offered.length&&result.process_tree?modelFlow(result.process_tree,result):null,forks=flow?Math.round(flow.layout.gates.length/2):0;
+ const paths=openingPaths(offered,forks,chosenPaths);
+ if(!paths||!flow)return null;
+ // The model of every path is there all the same.
+ try{return {run:await(await import('../common-paths')).commonPathsRun(run,paths,signal),least:paths.least,label:paths.label,...(chosenPaths?{}:{whole:{steps:flow.steps,forks}})};}catch{return null;}
+}
 export function WorkflowDiscovery({ family, variant, data, available, mining, onUseModel, onOpenPlayout, savedView, onVariantChange }: {
  family:WorkflowFamily;variant:WorkflowVariant;data:MineraExport;available:boolean;mining:boolean;
  /** The analysis's own model, shown (labelled as such) only while no run of the selected variant is on screen. */
@@ -37,19 +50,19 @@ export function WorkflowDiscovery({ family, variant, data, available, mining, on
  const autoStart=useRef(true);
  const refresh=async()=>{request.current?.abort();source.current?.abort();setPending(false);setSchema(null);setCommon(null);setRun(null);setError(null);if(!available||mining)return;const controller=new AbortController();source.current=controller;try{const next=await requestLogQuerySchema(controller.signal);if(source.current===controller&&!controller.signal.aborted)setSchema(next);}catch(cause){if(source.current===controller&&!controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}};
  useEffect(()=>{autoStart.current=true;void refresh();return()=>{request.current?.abort();source.current?.abort();};},[available,mining]);
- useEffect(()=>{if(workflowAutoStarts({armed:autoStart.current,schema:schema!==null,run:run!==null,pending,mining,available})){autoStart.current=false;void start();}},[schema]);
+ useEffect(()=>{if(workflowAutoStarts({armed:autoStart.current,schema:schema!==null,run:run!==null,pending,mining,available})){autoStart.current=false;void start(true);}},[schema]);
  const change=<K extends keyof WorkflowForm>(key:K,value:WorkflowForm[K])=>setForm(old=>({...old,[key]:value}));
- const start=async()=>{if(!schema||pending||mining)return;const controller=new AbortController();request.current=controller;setPending(true);setError(null);try{const label=workflowRunLabel(family,form);const next=await runWorkflowDiscovery(family,form,schema,controller.signal);if(request.current===controller&&!controller.signal.aborted){sequence.current++;setRunLabel(label);setCommon(null);setRun(next);}}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(plainDiscoveryError(cause instanceof Error?cause.message:String(cause)));}finally{if(request.current===controller){request.current=null;setPending(false);}}};
+ const start=async(opens=false)=>{if(!schema||pending||mining)return;const controller=new AbortController();request.current=controller;setPending(true);setError(null);try{const label=workflowRunLabel(family,form);const next=await runWorkflowDiscovery(family,form,schema,controller.signal),first=opens?await openedOn(next,controller.signal):null;if(request.current===controller&&!controller.signal.aborted){sequence.current++;setRunLabel(label);setCommon(first);setRun(next);}}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(plainDiscoveryError(cause instanceof Error?cause.message:String(cause)));}finally{if(request.current===controller){request.current=null;setPending(false);}}};
  /** Round QI: the model of the log's common paths only, from what the run on screen says of every case. */
- const [common,setCommon]=useState<{run:WorkflowRun;least:number;label:string}|null>(null);
- const choosePaths=async(paths:ModelPaths)=>{if(!run||pending)return;if(paths.least===1){setCommon(null);return;}const controller=new AbortController();request.current=controller;setPending(true);setError(null);try{const next=await(await import('../common-paths')).commonPathsRun(run,paths,controller.signal);if(request.current===controller&&!controller.signal.aborted)setCommon({run:next,least:paths.least,label:paths.label});}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(plainDiscoveryError(cause instanceof Error?cause.message:String(cause)));}finally{if(request.current===controller){request.current=null;setPending(false);}}};
- const offered=useMemo(()=>run?.value.method==='inductive'&&run.value.variant==='log'?modelPaths(run.value.result):[],[run]);
+ const [common,setCommon]=useState<OfPaths|null>(null);
+ const choosePaths=async(paths:ModelPaths)=>{if(!run||pending)return;chosenPaths=paths.label;if(paths.least===1){setCommon(null);return;}const controller=new AbortController();request.current=controller;setPending(true);setError(null);try{const next=await(await import('../common-paths')).commonPathsRun(run,paths,controller.signal);if(request.current===controller&&!controller.signal.aborted)setCommon({run:next,least:paths.least,label:paths.label});}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(plainDiscoveryError(cause instanceof Error?cause.message:String(cause)));}finally{if(request.current===controller){request.current=null;setPending(false);}}};
+ const offered=useMemo(()=>run?pathsOf(run):[],[run]);
  // Results first; the discovery settings (variant, fields, thresholds) fold below them, open only when no
  // log source can be mined.
  return <>
   {pending&&<p role="status">Discovering… <button className="btn-ghost" onClick={()=>{request.current?.abort();request.current=null;setPending(false);}}>Cancel discovery request</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}{error?.includes(TOO_MANY_STEPS_HELP)&&<CommonStepsOffer data={data}/>}
   {run&&!pending&&run.value.variant!==form.variant&&<StaleRunNotice family={family} shown={run.value.variant} selected={form.variant} canDiscover={!!schema&&!mining} onDiscover={()=>void start()}/>}
-  {run&&<WorkflowInspection key={sequence.current} run={common?.run??run} label={common?`${runLabel} · ${common.label.toLowerCase()}`:runLabel} paths={offered} least={common?.least??1} onPaths={paths=>void choosePaths(paths)} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout}/>}
+  {run&&<WorkflowInspection key={sequence.current} run={common?.run??run} label={common?`${runLabel} · ${common.label.toLowerCase()}`:runLabel} paths={offered} least={common?.least??1} whole={common?.whole} onPaths={paths=>void choosePaths(paths)} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout}/>}
   {!run&&!pending&&(savedView!==undefined?savedView&&<SavedNotice family={family} selected={form.variant} canDiscover={available} failed={error!==null}>{savedView}</SavedNotice>:<SavedWorkflow family={family} data={data}/>)}
   <Advanced title="Discovery settings" hint="Variant, attribute fields, thresholds and playout for this miner" className="workflow-discovery-settings" defaultOpen={!available}>
   <section className="panel workflow-discovery" aria-label="Configured workflow discovery"><div className="panel-head"><h2>{{alpha:'Alpha',heuristic:'Heuristic',inductive:'Inductive',powl:'POWL'}[family]} discovery</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div>
@@ -101,7 +114,7 @@ function SavedWorkflow({family,data}:{family:WorkflowFamily;data:MineraExport}) 
  const tree=useMemo(()=>family==='inductive'&&data.process_tree?{layout:computeTreeLayout(data.process_tree,data),flow:modelFlow(data.process_tree,data)}:null,[family,data]);
  return <>{tree&&<TreeModel tree={tree.layout} flow={tree.flow} title="Saved Inductive model · variant not recorded"/>}{family==='powl'&&data.powl&&<PowlModel model={data.powl} data={data} title="Saved POWL model · variant not recorded"/>}{family==='heuristic'&&data.heuristics_net&&<DependencyGraph data={data} title={`Saved heuristic model · ${data.heuristics_net.variant??'variant not recorded'}`}/>}{layout&&<AsNet again={family!=='alpha'&&(!!tree||family==='heuristic'&&!!data.heuristics_net||family==='powl'&&!!data.powl)}><PetriNet layout={layout} heading="Saved workflow model" title={family==='alpha'?'Alpha variant not recorded':family==='heuristic'?data.heuristics_net?.variant??'variant not recorded':'Saved '+family+' · variant not recorded'} disconnectedDescription="transitions with no incident arcs"/></AsNet>}</>;
 }
-function WorkflowInspection({run,label,paths,least,onPaths,onUseModel,onOpenPlayout}:{run:WorkflowRun;label:string;paths:ModelPaths[];least:number;onPaths:(paths:ModelPaths)=>void;onUseModel?:(file:File,sourceId:string,activityKey?:string)=>void;onOpenPlayout?:(file:File,activityKey?:string,options?:CsvOptions)=>void}) {
+function WorkflowInspection({run,label,paths,least,whole,onPaths,onUseModel,onOpenPlayout}:{run:WorkflowRun;label:string;paths:ModelPaths[];least:number;whole?:OfPaths['whole'];onPaths:(paths:ModelPaths)=>void;onUseModel?:(file:File,sourceId:string,activityKey?:string)=>void;onOpenPlayout?:(file:File,activityKey?:string,options?:CsvOptions)=>void}) {
  const [selected,setSelected]=useState(run.value.method==='alpha'&&run.tables.alpha_places?'alpha_places':'transitions'),[page,setPage]=useState(0),[columnPage,setColumnPage]=useState(0);
  const model=workflowNet(run.value),layout=useMemo(()=>computePetriLayout(model,run.value.result),[model,run.value.result]),current=run.tables[selected]??run.tables.transitions;
  const treeLayout=useMemo(()=>run.value.result.process_tree?computeTreeLayout(run.value.result.process_tree,run.value.result):null,[run.value.result]);
@@ -122,7 +135,7 @@ function WorkflowInspection({run,label,paths,least,onPaths,onUseModel,onOpenPlay
   </div>
   {(through||paths.length>0)&&<div className="model-through">
    {paths.length>0&&<div className="map-mode" role="group" aria-label="Paths in the model">{paths.map(own=>{const on=own.least===least;return <button key={own.label} className={on?'mode-btn active':'mode-btn'} aria-pressed={on} title={own.title} onClick={()=>{if(!on)onPaths(own);}}>{own.label}</button>;})}</div>}
-   {through&&<p>{through}</p>}
+   {through&&<p>{through}{whole&&` The model of every path has ${whole.steps} steps and ${whole.forks} forks.`}</p>}
   </div>}
   {run.value.method==='heuristic'&&<DependencyGraph data={run.value.result} title={label}/>}
   {treeLayout&&<TreeModel tree={treeLayout} flow={flow} title={label}/>}

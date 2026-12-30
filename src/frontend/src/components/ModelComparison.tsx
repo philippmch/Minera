@@ -46,6 +46,6 @@ export function ModelComparison({ models, onRequestEvaluation, onCheck, initialR
         {row.error && row.fitness === null ? <td colSpan={5}>{row.error}</td> : <><td>{pct(row.fitness)}</td><td>{pct(row.precision)}</td><td>{pct(row.generalization)}</td><td>{pct(row.simplicity)}</td><td>{pct(row.fscore)}</td></>}
         <td><button type="button" className="btn-ghost" onClick={() => onCheck(row.id)}>Check this model</button></td></tr>)}</tbody>
     </table></div>}
-    {best && <p className="query-intro">"Balance" weighs fitness and precision equally. A model with high fitness but low precision accepts almost any order; one with high precision but low fitness rejects much of the log. These scores replay tokens, which is quick and forgiving; the alignments behind "Check this model" price every deviation and can score a model lower.</p>}
+    {best && <p className="query-intro">Fitness: how much of the log the model holds. Precision: how little else it allows. Balance weighs the two equally. "Check this model" looks at every case more strictly, so its scores can be lower.</p>}
   </section>;
 }

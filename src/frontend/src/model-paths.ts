@@ -24,3 +24,11 @@ export function modelPaths(data: Pick<MineraExport, "variants" | "trace_count">)
   }
   return all.length > 1 ? all : [];
 }
+
+/** Forks from which on a model of every path is no picture to begin with. */
+const THICKET = 12;
+/** Round QK: the paths a model opens on, of those offered: the ones chosen before, or the main ones where every path makes more than a few forks; null: every path. */
+export function openingPaths(offered: readonly ModelPaths[], forks: number, chosen: string | null): ModelPaths | null {
+  const wanted = chosen ?? (forks >= THICKET ? SHARES[0][0] : null);
+  return offered.find(({ label, least }) => label === wanted && least > 1) ?? null;
+}

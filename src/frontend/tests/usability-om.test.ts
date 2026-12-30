@@ -43,12 +43,10 @@ describe("the time between steps", () => {
     expect((fetch.mock.calls[0] as unknown as [string])[0]).toBe("/api/step-times?source_id=3&measure=every&zeta=2&list=csv");
   });
   it("offers the other way of measuring only where a case has a step twice", () => {
-    const shown = (repeats: boolean) => renderToStaticMarkup(createElement(StepTimesFound, { found: { ...readStepTimes(body), repeats }, measure: "next", zeta: 3, onMeasure: () => {}, onZeta: () => {}, onDownload: () => {} }));
+    const shown = (repeats: boolean) => renderToStaticMarkup(createElement(StepTimesFound, { found: { ...readStepTimes(body), repeats }, measure: "next", onMeasure: () => {} }));
     expect(shown(true)).toContain("measure to the next time the other step comes");
     expect(shown(false)).not.toContain("measure to the next time");
-    expect(shown(true)).toContain("2 of 1,200 cases");
     expect(shown(true)).toContain("1 event without a readable time or step is left out.");
-    expect(shown(true)).toContain("1 longer, 1 shorter");
   });
 });
 

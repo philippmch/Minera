@@ -1,23 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { csvBlob } from "../download";
 import { requestLogQuerySchema, downloadQueryBlob } from "../log-query";
+import { inSlices } from "../slices";
 import { requestStepTimes, sortPairs, unusualPairs, unusualTimesCsv, type PairOrder, type StepMeasure, type StepTimes } from "../temporal-overview";
-import { CardRows } from "./CardRows";
-import { CaseLink } from "./CaseLink";
+import { MOST_TIMES, unusualRows, unusualStepSlices, unusualTimeSlices, type UnusualStep } from "../unusual-times";
 import { DurationValue } from "./DurationValue";
-import { percent } from "./Conformance";
+import { UnusualTimes, type UnusualLog } from "./UnusualTimes";
 import { useRowsShown } from "./useRowsShown";
 
-const SHOWN = 25;
-const ZETAS = [1, 2, 3, 6] as const;
+const SHOWN = 15;
 const count = (value: number) => value.toLocaleString("en-US");
 const said = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
+/** Where only the case furthest off is known of each pair of steps. */
+const byPairs = (pairs: StepTimes["pairs"]): UnusualStep[] => unusualPairs(pairs).map(({ source: from, target: to, mean: average, unusual: { longer, shorter, example } }) =>
+  ({ from, to, average, longer, shorter, times: [{ caseId: example.caseId, from, to, seconds: example.elapsed, average, away: example.distance }] }));
+
 /**
- * The average time (round LM-C257: called typical, which is the median everywhere else) between any two steps of the open log's cases, and the
- * cases whose timing is far from it.
+ * The average time (round LM-C257: called typical, which is the median everywhere else) between any two steps of the open log's cases.
+ * Round QK: before it the cases whose timing is far from it, which is what one looks for, and what can be done with them.
  */
-export function TemporalOverview({ available, mining, dataset }: { available: boolean; mining: boolean; dataset: string }) {
+export function TemporalOverview({ available, mining, dataset, log }: { available: boolean; mining: boolean; dataset: string; log?: UnusualLog }) {
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [measure, setMeasure] = useState<StepMeasure>("next"), [zeta, setZeta] = useState<number>(3);
   const [found, setFound] = useState<StepTimes | null>(null);
@@ -40,6 +43,19 @@ export function TemporalOverview({ available, mining, dataset }: { available: bo
       .finally(() => { if (!abort.signal.aborted) setPending(false); });
     return () => abort.abort();
   }, [sourceId, measure, zeta]);
+  // Round QK: every unusual time of the answer shown, told by the steps it comes from.
+  const [listed, setListed] = useState<{ of: StepTimes; steps: UnusualStep[]; whole: boolean } | null>(null);
+  useEffect(() => {
+    if (!found || sourceId === null || !found.flagged) return;
+    const pairs = () => setListed({ of: found, steps: byPairs(found.pairs), whole: false });
+    if (unusualRows(found) > MOST_TIMES) { pairs(); return; }
+    const abort = new AbortController();
+    unusualTimesCsv(sourceId, found.measure, found.zeta, abort.signal)
+      .then((csv) => inSlices(function* () { return yield* unusualStepSlices(yield* unusualTimeSlices(csv)); }(), abort.signal))
+      .then((steps) => setListed({ of: found, steps, whole: true }), () => { if (!abort.signal.aborted) pairs(); });
+    return () => abort.abort();
+  }, [found, sourceId]);
+  const steps = listed && listed.of === found ? listed : null;
   const download = async () => {
     if (sourceId === null || listing) return;
     const abort = new AbortController(); list.current = abort; setListing(true); setError(null);
@@ -49,25 +65,25 @@ export function TemporalOverview({ available, mining, dataset }: { available: bo
     } catch (cause) { if (!abort.signal.aborted) setError(said(cause)); }
     finally { setListing(false); }
   };
-  return <section className="panel temporal-overview" aria-label="Average time between steps">
-    <div className="panel-head"><h2>Average time between steps</h2>{found && (found.measure === "every" || !found.repeats) && <span className="panel-meta">Temporal profile</span>}</div>
-    <p>For every two steps that occur in the same case, one after the other (not only directly), the average time {!found?.repeats ? "between them" : found.measure === "next" ? "from one to the next time the other comes" : "from one to every later time the other comes"} and how much it varies. Cases far from these averages are listed below.</p>
-    {!available && <p className="muted">Open a CSV or XES log with timestamps to see the time between its steps.</p>}
-    {pending && !found && <p role="status">Measuring the time between steps…</p>}
-    {error && <div className="error-banner" role="alert">{error}</div>}
-    {found && found.pairs.length === 0 && <p>No two steps occur in the same case with timestamps, so there is nothing to measure.</p>}
-    {found && found.pairs.length > 0 && <StepTimesFound found={found} pending={pending} listing={listing} measure={measure} zeta={zeta} onMeasure={setMeasure} onZeta={setZeta} onDownload={() => void download()} />}
-  </section>;
+  return <>
+    {found && found.pairs.length > 0 && <UnusualTimes found={found} steps={steps?.steps ?? null} whole={steps?.whole ?? false} pending={pending} zeta={zeta} onZeta={setZeta} listing={listing} onDownload={() => void download()} log={log} />}
+    <section className="panel temporal-overview" aria-label="Average time between steps">
+      <div className="panel-head"><h2>Average time between steps</h2>{found && (found.measure === "every" || !found.repeats) && <span className="panel-meta">Temporal profile</span>}</div>
+      {!available && <p className="muted">Open a CSV or XES log with timestamps to see the time between its steps.</p>}
+      {pending && !found && <p role="status">Measuring the time between steps…</p>}
+      {error && <div className="error-banner" role="alert">{error}</div>}
+      {found && found.pairs.length === 0 && <p>No two steps occur in the same case with timestamps, so there is nothing to measure.</p>}
+      {found && found.pairs.length > 0 && <StepTimesFound found={found} measure={measure} onMeasure={setMeasure} />}
+    </section>
+  </>;
 }
 
-export function StepTimesFound({ found, pending = false, listing = false, measure, zeta, onMeasure, onZeta, onDownload }: {
-  found: StepTimes; pending?: boolean; listing?: boolean; measure: StepMeasure; zeta: number;
-  onMeasure: (measure: StepMeasure) => void; onZeta: (zeta: number) => void; onDownload: () => void;
-}) {
+export function StepTimesFound({ found, measure, onMeasure }: { found: StepTimes; measure: StepMeasure; onMeasure: (measure: StepMeasure) => void }) {
   const [order, setOrder] = useState<PairOrder>("common"), [query, setQuery] = useState("");
-  const sorted = useMemo(() => sortPairs(found.pairs, order, query), [found, order, query]), unusual = useMemo(() => unusualPairs(found.pairs), [found]);
-  const pairRows = useRowsShown(sorted, SHOWN), unusualRows = useRowsShown(unusual, SHOWN, { noun: "pairs" });
+  const sorted = useMemo(() => sortPairs(found.pairs, order, query), [found, order, query]);
+  const pairRows = useRowsShown(sorted, SHOWN);
   return <>
+    <p>For every two steps of a case, one after the other but not only directly: the average time {!found.repeats ? "between them" : found.measure === "next" ? "from one to the next time the other comes" : "from one to every later time the other comes"}, and how much it varies.</p>
     <div className="query-options">
       <label className="filters-field"><span>Find a step</span><input type="search" value={query} placeholder="Activity name" onChange={(event) => setQuery(event.target.value)} /></label>
       <label className="filters-field"><span>Order</span><select value={order} onChange={(event) => setOrder(event.target.value as PairOrder)}>
@@ -83,27 +99,5 @@ export function StepTimesFound({ found, pending = false, listing = false, measur
     <p className="muted">{sorted.length === found.pairs.length ? `${count(found.pairs.length)} pairs of steps in ${count(found.cases)} cases.` : `${count(sorted.length)} of ${count(found.pairs.length)} pairs match.`}
       {found.leftOut > 0 && ` ${count(found.leftOut)} ${found.leftOut === 1 ? "event" : "events"} without a readable time or step ${found.leftOut === 1 ? "is" : "are"} left out.`}
       {" "}{pairRows.more}</p>
-    <h3>Cases with unusual timing</h3>
-    <div className="query-options">
-      <label className="filters-field"><span>Unusual means</span><select aria-label="Unusual timing threshold" value={zeta} onChange={(event) => onZeta(Number(event.target.value))}>
-        {ZETAS.map((value) => <option key={value} value={value}>more than {value} standard deviation{value === 1 ? "" : "s"} from the average</option>)}
-      </select></label>
-    </div>
-    <div role="status">
-      {pending ? <p>Checking every case…</p>
-        : <p><strong>{found.flagged === 0 ? `No case of ${count(found.cases)} has unusual timing.` : `${count(found.flagged)} of ${count(found.cases)} cases (${percent(found.cases ? found.flagged / found.cases : 0)}) have at least one pair of steps with unusual timing.`}</strong></p>}
-    </div>
-    {unusual.length > 0 && <>
-      <CardRows className="activity-table-scroll" lead={2}><table className="temporal-unusual"><thead><tr><th>From</th><th>To</th><th>Cases</th><th>Average time</th><th>Furthest off</th></tr></thead><tbody>
-        {unusualRows.shown.map(({ source, target, mean, unusual: { longer, shorter, example } }) => <tr key={source + "\u0000" + target}><td>{source}</td><td>{target}</td>
-          <td>{count(longer + shorter)}<small className="muted"> ({longer > 0 && shorter > 0 ? `${count(longer)} longer, ${count(shorter)} shorter` : longer > 0 ? "longer" : "shorter"})</small></td>
-          <td><DurationValue seconds={mean} /></td>
-          <td>{/^case/i.test(example.caseId) ? "" : "Case "}<CaseLink id={example.caseId} from="the time between steps" />: <DurationValue seconds={example.elapsed} /> <small className="muted">({example.distance.toFixed(1)} standard deviations)</small></td></tr>)}
-      </tbody></table></CardRows>
-      <div className="query-actions">
-        {unusualRows.more}
-        <button type="button" className="btn-ghost" disabled={pending || listing} onClick={onDownload}>{listing ? "Listing the unusual timings…" : "Download unusual timings (CSV)"}</button>
-      </div>
-    </>}
   </>;
 }

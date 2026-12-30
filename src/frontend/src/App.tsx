@@ -1834,6 +1834,8 @@ export default function App() {
   // against the real text metrics.
   // Round NC: a big log opens before its models; what shows them waits for them.
   const models = useModels(data, sourceAvailable && !mining, modelsAfter);
+  /** Round QK: what the report checks the cases with, once the models are there. */
+  const reportChecks = useMemo(() => source && models.status === "ready" ? { onCheckModel: (file: File) => requestModelCheck(file), onRequestAlignment: requestAlignment } : null, [source, models.status, requestModelCheck, requestAlignment]);
   const mapAcross = useMapAcross();
   const layouts = useMemo(
     () => (data ? modelLayouts(data) : null),
@@ -2483,6 +2485,9 @@ export default function App() {
   const view = viewById(shownTab);
   // Round LM-C13: the statistics tables' workbooks are named after the log ("orders - filtered - variants.xlsx").
   const tableFileBase = exportBaseName(data.dataset, filtersActive);
+  // Round QJ, QK: what can be done with cases that Conformance and Behavior found. Another part of the log is analysed anew, and what was found is gone: the cases kept are shown.
+  const foundLog = { logSpan: source?.nearSpan ?? source?.span, busy: mining, fileBase: tableFileBase, onCompareCases: compareCell,
+    onFilterCases: source ? (ids: string[], keep: boolean, text: string) => { filterCases(ids, keep, text); selectView("log"); } : undefined };
   const exportable = shownTab!=="llm"&&shownTab!=="query"&&shownTab!=="embeddings"&&shownTab!=="anonymization"&&shownTab!=="report"&&shownTab!=="compare"&&shownTab!=="tables"&&shownTab!=="rules";
   return shell(
     <>
@@ -2885,7 +2890,7 @@ export default function App() {
           {/* Round LM-C65: the map as the Process map view draws it now. */}
           <ReportView key={cacheGeneration.current} data={data} rowsOverdue={rowsOverdue} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
             viewNote={reportMapNote(mapPaths, mapActivities, data.activities)} fonts={fontsReady} filters={filterWords} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
-            logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} onShowTables={() => selectView("tables")} />
+            logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} onShowTables={() => selectView("tables")} checks={reportChecks} />
         </main>
       )}
       {shownTab === "rules" && !crowded && (
@@ -2906,7 +2911,7 @@ export default function App() {
       )}
       {shownTab === "timing" && !crowded && <TimingDiscovery key={cacheGeneration.current} filters={filterWords} onPhases={changePhases} onCondition={source ? addCondition : undefined} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
         logSpan={source?.nearSpan ?? source?.span} filtered={partShown} wholeId={wholeId} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths} onCompareSince={compareSince} onCompareLate={compareLate} onDropSteps={source ? dropSteps : undefined} onTable={(show) => { keepLastTable(shownLogName(data.dataset), { rows: "started:month", columns: null, show }); selectView("tables"); }}/>}
-      {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
+      {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} log={foundLog}/>}
       {shownTab === "conformance" && models.status === "ready" && (
         <main className="layout-log">
           <Conformance
@@ -2929,9 +2934,7 @@ export default function App() {
             onRequestEmd={requestEmd}
             onRequestConceptDrift={requestConceptDriftCached}
             playoutSourceId={sourceAvailable && source ? source.source_id : undefined}
-            checkedLog={{ logSpan: source?.nearSpan ?? source?.span, busy: mining, fileBase: tableFileBase, onCompareCases: compareCell,
-              // Another part of the log has models of its own, and the one checked is gone: the cases kept are shown.
-              onFilterCases: source ? (ids, keep, text) => { filterCases(ids, keep, text); selectView("log"); } : undefined }}
+            checkedLog={foundLog}
           />
         </main>
       )}

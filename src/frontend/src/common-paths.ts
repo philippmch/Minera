@@ -4,7 +4,7 @@
 // every case leaves out. IMf's threshold cuts rare turns at every level of the tree, and what is left ran through only 713 of these
 // cases. The paths that most cases take make a model of six steps, and 87% of the cases run through it. The cases' paths and how
 // many took each are in the answer that is on screen, so this needs no look at the log again.
-import { runInductiveInput, defaultInductiveInputForm, type InductiveNativeTreeNode } from "./inductive-input-workbench";
+import { runInductiveInput, defaultInductiveInputForm, type InductiveNativeTree, type InductiveNativeTreeNode } from "./inductive-input-workbench";
 import type { ModelPaths } from "./model-paths";
 import type { PetriNetModel, ProcessTreeNode, ProcessTreeOperator } from "./types";
 import { workflowTables, type WorkflowDiscovery, type WorkflowRun } from "./workflow-discovery";
@@ -21,18 +21,9 @@ async function modelOf(names: readonly string[], paths: ModelPaths, signal?: Abo
 }
 const fileOf = ({ label }: ModelPaths) => `minera-inductive-${label.toLowerCase().replaceAll(" ", "-")}`;
 
-/** Round QJ: the model of some of a log's paths as a file, to hold every case against. */
-export async function pathsModelFile(names: readonly string[], paths: ModelPaths): Promise<File> {
-  const { value } = await modelOf(names, paths);
-  if (!value.pnml) throw new Error(value.pnml_error ?? "The model of these paths cannot be checked.");
-  return new File([value.pnml], `${fileOf(paths)}.pnml`, { type: "application/xml" });
-}
-
-/** The model of some of a log's paths, as a run on that log: its steps are the log's, so everything about it is told of all cases. */
-export async function commonPathsRun(base: WorkflowRun, paths: ModelPaths, signal?: AbortSignal): Promise<WorkflowRun> {
-  const { result } = base.value, names = result.activities.map(({ name }) => name), ids = new Map(names.map((name, id) => [name, id]));
-  const { value: found, raw, fields, tree, net: own } = await modelOf(names, paths, signal);
-  const { activities, root } = tree, idOf = (name: string) => {
+/** The model's tree with its steps by their numbers in the log. */
+function treeOf({ activities, root }: InductiveNativeTree, names: readonly string[]): { tree: ProcessTreeNode; idOf: (name: string) => number } {
+  const ids = new Map(names.map((name, id) => [name, id])), idOf = (name: string) => {
     const id = ids.get(name);
     if (id === undefined) throw new Error("The model of these paths has a step that the log has not.");
     return id;
@@ -43,10 +34,25 @@ export async function commonPathsRun(base: WorkflowRun, paths: ModelPaths, signa
     if (!operator) throw new Error("The model of these paths cannot be shown.");
     return children.length ? { operator, children: children.map(node) } : { operator };
   };
+  return { tree: node(root), idOf };
+}
+
+/** Round QJ: the model of some of a log's paths as a file, to hold every case against. Round QK: and as a tree, to be drawn. */
+export async function pathsModel(names: readonly string[], paths: ModelPaths, signal?: AbortSignal): Promise<{ file: File; tree: ProcessTreeNode }> {
+  const { value, tree } = await modelOf(names, paths, signal);
+  if (!value.pnml) throw new Error(value.pnml_error ?? "The model of these paths cannot be checked.");
+  return { file: new File([value.pnml], `${fileOf(paths)}.pnml`, { type: "application/xml" }), tree: treeOf(tree, names).tree };
+}
+export const pathsModelFile = async (names: readonly string[], paths: ModelPaths): Promise<File> => (await pathsModel(names, paths)).file;
+
+/** The model of some of a log's paths, as a run on that log: its steps are the log's, so everything about it is told of all cases. */
+export async function commonPathsRun(base: WorkflowRun, paths: ModelPaths, signal?: AbortSignal): Promise<WorkflowRun> {
+  const { result } = base.value, names = result.activities.map(({ name }) => name);
+  const { value: found, raw, fields, tree: native, net: own } = await modelOf(names, paths, signal), { tree, idOf } = treeOf(native, names);
   const { place_count, source, sink, transitions } = own as unknown as Omit<PetriNetModel, "transitions"> & { transitions: (PetriNetModel["transitions"][number] & { activity_name: string | null })[] };
   const net: PetriNetModel = { place_count, source, sink, transitions: transitions.map(({ activity_name, inputs, outputs }) => ({ activity: activity_name === null ? null : idOf(activity_name), inputs, outputs, reset_inputs: [], inhibitor_inputs: [] })) };
   const value: WorkflowDiscovery = {
-    ...base.value, variant: "log", result: { ...result, process_tree: node(root), inductive_petri_net: net },
+    ...base.value, variant: "log", result: { ...result, process_tree: tree, inductive_petri_net: net },
     pnml: found.pnml, pnml_error: found.pnml_error, bpmn: found.bpmn, bpmn_error: found.bpmn_error, ptml: found.ptml, ptml_error: found.ptml_error,
     source_xes: null, playout_xes: null, playout_error: null,
   };

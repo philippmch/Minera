@@ -106,7 +106,7 @@ export type ReportBlock =
   | { kind: "table"; columns: ReportColumn[]; rows: string[][] }
   | ({ kind: "picture" } & ReportPicture);
 
-export type ReportSectionId = "summary" | "map" | "variants" | "durations" | "waits" | "rules" | "work" | "differences" | "ends" | "comparison" | "tables" | "steps" | "resources";
+export type ReportSectionId = "summary" | "map" | "variants" | "usual" | "durations" | "waits" | "rules" | "work" | "differences" | "ends" | "comparison" | "tables" | "steps" | "resources";
 
 export interface ReportSection { id: ReportSectionId; title: string; blocks: ReportBlock[]; /** Round LM-C272: only if it is asked for: a time sheet's paths and waits. */ asked?: true; }
 
@@ -122,6 +122,7 @@ export const REPORT_SECTIONS: readonly { id: ReportSectionId; title: string }[] 
   { id: "summary", title: "In short" },
   { id: "map", title: "Process map" },
   { id: "variants", title: "Most common paths" },
+  { id: "usual", title: "Cases that go another way" },
   { id: "durations", title: "How long cases take" },
   { id: "waits", title: "Where the time goes" },
   { id: "rules", title: "Rules cases should keep" },

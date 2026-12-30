@@ -95,10 +95,10 @@ describe("process-tree reduction trace on a large log", () => {
 });
 
 describe("keyboard access to file pickers", () => {
-  it("keeps the conformance model upload card a tab stop", () => {
+  it("keeps the conformance model upload a tab stop", () => {
     const data = { dataset: "x.csv", trace_count: 1, event_count: 2, activities, edges: [], variants: [], conformance: {} } as unknown as MineraExport;
     const html = render(createElement(Conformance, { data, onRequestAlignment: async () => { throw new Error("unused"); }, onCheckModel: async () => { throw new Error("unused"); } }));
-    const input = html.match(/<label class="miner-card miner-card-upload">(?:(?!<\/label>).)*?(<input[^>]*type="file"[^>]*>)/s)?.[1];
+    const input = html.match(/<label class="btn-ghost stream-file"[^>]*>(?:(?!<\/label>).)*?(<input[^>]*type="file"[^>]*>)/s)?.[1];
     expect(input).toBeDefined();
     expect(input).not.toMatch(/\shidden/);
     expect(input).toContain('aria-label="Upload your model (PNML, BPMN or PTML)"');
@@ -107,8 +107,8 @@ describe("keyboard access to file pickers", () => {
     // Vitest blanks imported CSS, so the stylesheet is read from disk.
     const fs: { readFileSync(path: URL, encoding: string): string } = await import(/* @vite-ignore */ String("node:fs"));
     const css = fs.readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
-    expect(css).toContain(':is(.landing-drop, label.btn-open, .miner-card-upload):has(> input[type="file"]:focus-visible)');
-    expect(css).toMatch(/\.miner-card-upload input\[type="file"\] \{[^}]*opacity: 0/);
+    expect(css).toContain(':is(.landing-drop, label.btn-open, .stream-file):has(> input[type="file"]:focus-visible)');
+    expect(css).toMatch(/\.stream-file input\[type=file\] \{[^}]*opacity: 0/);
   });
 });
 

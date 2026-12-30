@@ -4,6 +4,7 @@ import { CaseLink } from "./CaseLink";
 import { PathSteps } from "./PathSteps";
 import { CheckedCases, type CheckedLog } from "./CheckedCases";
 import { modelCheck } from "../model-check";
+import { keepCheck, keptCheck, pathsModelName, type CheckStep } from "../kept-checks";
 import { modelPaths } from "../model-paths";
 import { alignProgressText, useAlignProgress, type AlignProgress } from "../align-progress";
 import { DurationValue } from "./DurationValue";
@@ -89,10 +90,7 @@ import { shareText } from "../share-words";
 import { traceFacts, useTraces } from "../mine-traces";
 import { TraceLoadNote } from "./TraceLoadNote";
 
-type Step = "miner" | "method" | "result";
-
-/** What a model that the app made of the log's paths is called; null for any other file. */
-const pathsModelName = (file: string): string | null => /-main-paths\./.test(file) ? "Main paths" : /-most-common\./.test(file) ? "Most common paths" : null;
+type Step = CheckStep;
 
 /** The conformance tab's extra, non-miner model: a user-uploaded PNML or BPMN model. */
 const IMPORTED = "imported";
@@ -165,10 +163,6 @@ export function GaugeTile({ metric }: { metric: Gauge }) {
 // then which conformance method to replay with — before showing results.
 // Both come from shared registries (MINER_GROUPS, CONFORMANCE_METHODS) so new
 // miners and methods appear here automatically.
-/** What was being checked when the page was left, for coming back to it. */
-interface KeptCheck { run: string | undefined; step: Step; minerId: string | null; methodId: string | null; imported: ImportedModelCheck | null; importedName: string | null; importedGeneration: number; }
-const checksOf = new WeakMap<MineraExport, KeptCheck>();
-
 export function Conformance({
   data,
   onRequestAlignment,
@@ -222,7 +216,7 @@ export function Conformance({
   const [diagnosticHistory, setDiagnosticHistory] = useState<{analysisId:number;entries:DiagnosticEntry[]}>({analysisId,entries:[]});
   const diagnosticCounter = useRef(0);
   // The backend holds a loaded model by the run it was checked in: after an undone filter the same data stand for another one.
-  const kept = useMemo(() => { const held = checksOf.get(data); return held && held.run === data.source_id ? held : null; }, [data]);
+  const kept = useMemo(() => keptCheck(data), [data]);
   const [step, setStep] = useState<Step>(kept?.step ?? "miner");
   const flowRef = useStepFocus<HTMLDivElement>(step);
   const [minerId, setMinerId] = useState<string | null>(kept?.minerId ?? null);
@@ -237,6 +231,7 @@ export function Conformance({
   const [pathsError, setPathsError] = useState<string | null>(null);
   /** Round QJ: what the loaded model is, where it was not uploaded: the log's main paths. */
   const [importedName, setImportedName] = useState<string | null>(kept?.importedName ?? null);
+  const [importedFile, setImportedFile] = useState<string | null>(kept?.importedFile ?? null);
   const uploadSequence = useRef(0);
   const initialModelAttempt = useRef<File|null>(null);
   const saveDiagnostic = (kind: DiagnosticEntry["kind"], result: ModelEvaluation | PetriAnalysisResult, model: string) => {
@@ -268,8 +263,8 @@ export function Conformance({
   const currentImported = importedAnalysisId === analysisId ? imported : null;
   // Round QJ: a check looked at stays while its cases are looked at on other pages.
   useEffect(() => {
-    if (startedOver.current === data) checksOf.set(data, { run: data.source_id, step, minerId, methodId, imported: currentImported, importedName, importedGeneration });
-  }, [data, step, minerId, methodId, currentImported, importedName, importedGeneration]);
+    if (startedOver.current === data) keepCheck(data, { step, minerId, methodId, imported: currentImported, importedName, importedFile, importedGeneration });
+  }, [data, step, minerId, methodId, currentImported, importedName, importedFile, importedGeneration]);
   const miner = MINER_GROUPS.find((g) => g.id === minerId) ?? null;
   // Used in prose ("The … model isn't sound"), so lowercase for the upload.
   const minerName = isImported ? "imported" : miner?.name ?? "";
@@ -297,6 +292,7 @@ export function Conformance({
     const requestedAnalysis = analysisId;
     setImporting(true);
     setImportError(null);
+    setPathsError(null);
     try {
       const result = await onCheckModel(file, sourceId, activityKey, inferLegacyBoundaries);
       if (sequence !== uploadSequence.current || requestedAnalysis !== analysisIdentity.current.id) return;
@@ -304,6 +300,7 @@ export function Conformance({
       setImportedAnalysisId(requestedAnalysis);
       setImportedGeneration((current) => current + 1);
       setImportedName(pathsModelName(file.name));
+      setImportedFile(file.name);
       checkWithAlignments(IMPORTED);
     } catch (cause) {
       if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) {
@@ -359,6 +356,8 @@ export function Conformance({
     data.powl_petri_net ? { id: "powl", label: "POWL" } : null,
   ].filter((candidate): candidate is { id: string; label: string } => candidate !== null);
 
+  const qualityRows = precomputedQualityRows(evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported)), data.conformance);
+
   return (
     <div className="miner-flow reveal" ref={flowRef}>
       {/* At the first step the trail would be a lone "Miner". */}
@@ -387,15 +386,31 @@ export function Conformance({
 
       {step === "miner" && (
         <div className="miner-step">
-          {mainPaths && <section className="check-main-paths" aria-label="Check against the main paths">
-            <h3>Which cases do not go the usual way?</h3>
-            <p>Holds every case against {mainPaths.variants.length === 1 ? "the one path" : `the ${numberFormat.format(mainPaths.variants.length)} most common paths, which`} {shareText(mainPaths.variants.reduce((sum, own) => sum + own.count, 0), data.trace_count)} of the cases take, and says what the others do instead.</p>
-            <button type="button" className="btn-open" disabled={importing} onClick={() => void checkMainPaths()}>{importing ? "Checking…" : "Check against the main paths"}</button>
-            {pathsError && <p className="miner-card-error" role="alert">{pathsError}</p>}
-          </section>}
-          <ModelComparison key={`comparison-${analysisId}-${importedGeneration}`} models={evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported))} onRequestEvaluation={onRequestEvaluation} onCheck={checkWithAlignments} initialRows={precomputedQualityRows(evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported)), data.conformance)} />
-          <p className="miner-step-label">Step 1 — Model to check</p>
-          <h2 className="miner-step-title">Choose a miner</h2>
+          <section className="check-main-paths" aria-label={mainPaths ? "Check against the main paths" : "Check against your own model"}>
+            <h3>{mainPaths ? "Which cases do not go the usual way?" : "Which cases do not go as they should?"}</h3>
+            <p>{mainPaths ? <>Holds every case against {mainPaths.variants.length === 1 ? "the one path" : `the ${numberFormat.format(mainPaths.variants.length)} most common paths, which`} {shareText(mainPaths.variants.reduce((sum, own) => sum + own.count, 0), data.trace_count)} of the cases take, and says what the others do instead.</> : "Holds every case against a model of how the process should go, and says what the cases do instead."}</p>
+            <div className="query-actions">
+              {mainPaths && <button type="button" className="btn-open" disabled={importing} onClick={() => void checkMainPaths()}>{importing ? "Checking…" : "Check against the main paths"}</button>}
+              <label className="btn-ghost stream-file" title="A PNML workflow net, a BPMN 2.0 process or a PTML process tree from another tool">
+                <input
+                  type="file"
+                  accept=".pnml,.bpmn,.ptml,.xml"
+                  aria-label="Upload your model (PNML, BPMN or PTML)"
+                  disabled={importing}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void uploadModel(file);
+                  }}
+                />
+                {importing && !mainPaths ? "Checking…" : "Check against your own model…"}
+              </label>
+              {currentImported && <button type="button" className="btn-ghost" disabled={importing} onClick={() => checkWithAlignments(IMPORTED)}>Back to {importedName ? `the ${importedName.toLowerCase()}` : "your model"}</button>}
+            </div>
+            {(pathsError ?? importError) && <p className="miner-card-error" role="alert">{pathsError ?? importError}</p>}
+          </section>
+          <ModelComparison key={`comparison-${analysisId}-${importedGeneration}`} models={evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported))} onRequestEvaluation={onRequestEvaluation} onCheck={checkWithAlignments} initialRows={qualityRows} />
+          <Advanced title="Other ways to check" hint="Pick a mined model, then token replay, alignments, footprints or decision mining" defaultOpen={!qualityRows && !mainPaths}>
           <div className="miner-cards">
             {MINER_GROUPS.filter((g) => Boolean(data.conformance?.[g.id])).map((g) => (
               <button
@@ -421,34 +436,8 @@ export function Conformance({
                 <span className="miner-card-go">Select →</span>
               </button>
             )}
-            {/* The upload stays offered beside an imported model, so a model can be replaced. */}
-            <label className="miner-card miner-card-upload">
-                <span className="miner-card-name">{currentImported || data.conformance?.[IMPORTED] ? "Replace imported model" : "Your model"}</span>
-                <span className="miner-card-count">PNML / BPMN / PTML</span>
-                <p className="miner-card-desc">
-                  {currentImported || data.conformance?.[IMPORTED]
-                    ? "Upload another PNML, BPMN or PTML model to check instead of the imported one."
-                    : "Check the log against a model from another tool — upload a PNML workflow net, a BPMN 2.0 process, or a PTML process tree."}
-                </p>
-                <span className="miner-card-go">
-                  {importing ? "Checking…" : "Upload →"}
-                </span>
-                {importError && (
-                  <p className="miner-card-error">{importError}</p>
-                )}
-                <input
-                  type="file"
-                  accept=".pnml,.bpmn,.ptml,.xml"
-                  aria-label={currentImported || data.conformance?.[IMPORTED] ? "Replace the imported model (PNML, BPMN or PTML)" : "Upload your model (PNML, BPMN or PTML)"}
-                  disabled={importing}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.target.value = "";
-                    if (file) void uploadModel(file);
-                  }}
-                />
-              </label>
           </div>
+          </Advanced>
         </div>
       )}
 
