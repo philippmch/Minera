@@ -3918,3 +3918,27 @@ a.btn-ghost { text-decoration: none; }
 }
 .with-finger { display: none; }
 @media (hover: none) and (pointer: coarse) { .with-mouse { display: none; } .with-finger { display: inline; } }
+
+/* Round RF: a question about the log. */
+.ask-log .query-intro { margin: 0 0 12px; }
+.ask-log .ask-model-text { margin: 12px 0 6px; }
+.ask-log .ask-model-text textarea { font: inherit; }
+.ask-log .ask-often .link-button { margin: 0 10px 0 4px; text-align: left; }
+.ask-log .ask-model-options { margin: 0 0 14px; }
+.ask-log .query-actions { align-items: center; }
+.ask-told { margin: 14px 0 0; }
+.ask-told > summary { cursor: pointer; }
+.ask-told pre { white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; max-height: 60vh; margin: 8px 0 0; padding: 16px; font: 13px/1.5 var(--font-mono); background: var(--paper-raised); border: 1px solid var(--line); }
+.ask-key { columns: 16em; margin: 8px 0 0; padding-left: 20px; }
+.ask-before { margin: 0 0 20px; }
+.ask-before article { margin: 0 0 14px; padding: 14px 18px; background: var(--paper-raised); border: 1px solid var(--line); }
+.ask-before h3 { margin: 0 0 8px; }
+.ask-answer { max-width: 75ch; overflow-wrap: anywhere; }
+.ask-answer p { margin: 0; min-height: .7em; }
+.ask-answer .ask-answer-head { margin-top: 8px; font-weight: 600; }
+.ask-answer .ask-answer-item { position: relative; margin-left: 1.2em; }
+.ask-answer .ask-answer-item::before { content: "•"; position: absolute; left: -1em; }
+.ask-answer .ask-answer-row { font: 13px var(--font-mono); white-space: pre-wrap; }
+/* The two buttons of one line stay together. */
+.keep-pair { white-space: nowrap; }
+.spectrum-reading { margin: 2px 18px 8px; max-width: 84ch; font-size: 13px; color: var(--muted); }

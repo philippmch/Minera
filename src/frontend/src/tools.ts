@@ -220,7 +220,7 @@ export const VIEWS: readonly ViewSpec[] = [
   { id: "query", group: "prepare", title: "Query and filter", summary: "Ready questions about the log, cases picked by what they do, and SQL for everything else." },
   { id: "transformation", group: "prepare", title: "Transform", summary: "Tables for statistics and forecasts, new logs made out of this one, and files of other programs." },
   { id: "anonymization", group: "prepare", title: "Anonymize", summary: "A copy of the log for somebody outside: names replaced, times moved, a key that leads back." },
-  { id: "llm", group: "assist", title: "Ask a model", summary: "Ask a language model about this log and its views." },
+  { id: "llm", group: "assist", title: "Ask a model", summary: "A question about this log, for ChatGPT, Claude or another assistant, with what Minera found in it." },
 ];
 
 export function viewById(id: Tab): ViewSpec {

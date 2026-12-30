@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–QW (2026-11-05 to 2026-12-30, cloud container)
+## Review-fix loop, rounds T–RF (2026-11-05 to 2026-12-30, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,48 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round RF, the hundred-eighty-second usability round: a question about the log goes to an assistant with what Minera found, the Rules view says what every case keeps, and the Timeline's picture of the steps is there from the start
+(big logs/speed/memory line, on RE, with LM-C319 merged). Frontend only.
+
+A walk through every view on two logs. "Ask a model" was the weakest page of all: it sent how often each step and each path comes, and no time at all. Asked why some returns take so long, no model could answer.
+
+| | before | now |
+|---|---|---|
+| Ask a model | a prompt to be built, then copied, of counts alone; the raw prompt and a dozen settings in sight | "Ask about this log": a question (five are offered), one button. The report's text, which step follows which and what the columns hold go along (returns: 17,400 characters); the old page is folded under "With every setting" |
+| Names of people in it | sent as they are | "Person 1", "Person 2"; the page keeps who is who and puts the names back into an answer. Can be switched off |
+| A case named in the question | nothing known of it | goes along with all its steps ("Why did VA2025001011 take so long?") |
+| A model connected | one answer, raw | a conversation that can be asked on, with headings, lists and bold words |
+| Rules on a log without exceptions (accounts) | "Nothing stands out" over an empty form | "What every case keeps": "Committee decision" only after "Compliance review", kept by all 234, and four more, each to be set as a rule |
+| Case list | "+01:00" in every row | the zone stands once above the cases; logs written on the clocks of several places keep it at every time |
+| Timeline, "Each case from step to step" | empty until two steps are picked | begins with the steps most time goes by between, and says how to read it; steps picked stay the same steps after a filter |
+| Keep and Leave out behind a sentence | come apart at the end of a line | stay together |
+
+What changed:
+- AskLog.tsx, ask-log.ts, report-text.ts and names-apart.ts (all new). The findings are the report's own, kept per log, so they are worked out once. `namesSaid` cuts the text into runs of up to six words and goes through the log once for those that are a name; steps, systems and values of plain columns keep theirs. A prompt holds 80,000 characters at most, and what had no room is named in it.
+- rule-suggestions.ts: `alwaysKeptSlices`, of each step only what comes right before it, and pairs of steps never done by one person though chance would have it ten times. `orderCounts` and `orderWeight` are shared with what a few cases break.
+- EventLogView.tsx: `zoneSaid`, and "said" for `formatTimestamp`. PerformanceSpectrum.tsx: the steps are kept by name, and begin with `stepsToDraw`.
+
+Checked in Chrome: Ask a model on returns, visa, a ward log in German and with a stand-in for a provider (names put back, asked on, an error, cancelled), phone and dark. On 955,032 events the question can be copied 14 s after the page is opened from a fresh log, the report's own time. Rules on receipt, returns and accounts; the case list and the Timeline on receipt, returns and visa. The whole frontend test run on RE: 1 of 16,902 failed, a real one: a file whose times name no zone was said to be in UTC; corrected. Then 16,920 of 16,920 on the final code with LM-C319 merged.
+
+Lessons:
+- What the app knows must reach every page that speaks of the log: the report had the answer, the page that asks for one did not send it.
+- A rule nobody breaks is a finding too: an auditor wants to read it as much as the exceptions.
+- Mutations run on copies of the source: a run that was stopped left one in the working tree, and the next ones all looked "caught" because of it. Run the unchanged copy first.
+- Quotation marks come in many kinds: „S-20000“ was not found as a case until a test asked in German.
+
+Ideas for RG, biggest first:
+- The question page of an object-centric log still sends counts only; it could take what stands in short there.
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- The folded expert forms, the pages under Reference API and "Complete … results" still speak of adapters, native responses and typed values; Relate logs, Event streams and Model files were not redone.
+- "15% of the cases do a step more than once, most often “Video ident done”" stands in short below the cause that explains it.
+- A carrier or a scanner that did a step reads "Person 3" where no other column holds its name.
+- The left edge of what stands below a heading differs from view to view.
+- Returns: a step done on Mondays, Wednesdays and Fridays in one place comes back as "on a Saturday" of the step before.
+- A committee with fewer than 120 cases a log is still not told.
+- `CompareChoice.before` is not kept in a saved analysis.
+- Laboratory and hospital systems named by letters only ("LIS") and services ("SCHUFA-Dienst") still count as people; "Lis" is also a surname.
+- Six numbers on 16 logs still stand on a name in the network; a stronger test for kinds of cases with few cases or long tails.
 
 Round RE, the hundred-eighty-first usability round: the drawings can be read (process diagram, network of people, Timing's picture), a log says when it is from, and an online portal is a system
 (big logs/speed/memory line, on RD, with LM-C318 merged). Frontend only.

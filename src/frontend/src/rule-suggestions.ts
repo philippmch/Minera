@@ -183,6 +183,28 @@ function* firstTimesSlices({ names, offsets, steps, ends, ids }: FlatCases, whol
   return { ids: common, first, cases, place, whole };
 }
 
+/** Cases one person would do both steps in by chance, for it to say something that none did; and rules of each kind without a break. */
+const EXPECTED = 10, MOST_APART = 2, MOST_KEPT = 5;
+/**
+ * Round RF: what no case breaks. In a log whose cases all keep one order the Rules view said that nothing stands out, below an
+ * empty form; yet that every payment came after its approval is what an auditor wants to read, and a rule set on it holds the
+ * next export to it. Of each step only what comes right before it is told: "paid" after "approved", not after "received" as well.
+ */
+export const alwaysKeptSlices = (traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[] = NONE_CUT): Slices<RuleResult[]> =>
+  alwaysKept(table, [traces, running, cut.length ? cut : NONE_CUT], () => findAlwaysKept(traces, table, running, cut));
+const alwaysKept = sharedSlices<RuleResult[]>();
+function* findAlwaysKept(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[]): Slices<RuleResult[]> {
+  if (traces.length < FEWEST_CASES) return [];
+  const steps = yield* wholeCases(table, cut), { ids, place } = steps, { names } = table, width = ids.length, { both, withB } = yield* orderCounts(table.ids.length, steps);
+  // Two steps always recorded at one time have no order.
+  const always = (a: number, b: number) => a !== b && withB[b] >= FEWEST_CASES && both[a * width + b] === withB[b] && !(withB[a] === withB[b] && both[b * width + a] === withB[a]);
+  const pairs: { a: number; b: number; weight: number }[] = [], every = ids.map((_, at) => at);
+  for (const a of every) for (const b of every) if (always(a, b) && !every.some((between) => always(a, between) && always(between, b))) pairs.push({ a, b, weight: orderWeight(names[ids[a]], names[ids[b]]) + place[b] });
+  const order = pairs.sort((x, y) => y.weight - x.weight).slice(0, MOST_KEPT).sort((x, y) => place[x.b] - place[y.b] || place[x.a] - place[y.a]).map(({ a, b }): CaseRule => ({ kind: "before", a: names[ids[a]], b: names[ids[b]] }));
+  const people = (yield* peopleSlices(traces, table, steps, true)).map(({ rule }) => rule);
+  return (yield* ruleResultSlices(traces, table, running, [...people, ...order], cut)).filter(({ kept: { met, missed } }) => !missed && met >= FEWEST_CASES);
+}
+
 /** The lists share four in five of their cases. */
 function nearlySame(x: readonly number[], y: readonly number[]): boolean {
   if (Math.min(x.length, y.length) < 0.8 * Math.max(x.length, y.length)) return false;
@@ -202,10 +224,10 @@ function apart(found: Found[], most: number, taken: readonly Found[] = []): Foun
   return out;
 }
 
-/** A step that nearly always comes before another. */
-function* orderSlices({ names, ids: cases }: FlatCases, { ids, first, place, whole }: Steps): Slices<Found[]> {
+/** Of the cases with each step `b`, how many had come to `a` by then, and how many only came to it later. */
+function* orderCounts(size: number, { ids, first, whole }: Steps): Slices<{ both: Int32Array; later: Int32Array; withB: Int32Array }> {
   const width = ids.length, both = new Int32Array(width * width), later = new Int32Array(width * width), withB = new Int32Array(width);
-  yield* inChunks(cases.length, (from, to) => {
+  yield* inChunks(size, (from, to) => {
     for (let index = from; index < to; index++) {
       if (!whole[index]) continue;
       const row = index * width;
@@ -217,6 +239,18 @@ function* orderSlices({ names, ids: cases }: FlatCases, { ids, first, place, who
       }
     }
   });
+  return { both, later, withB };
+}
+
+/** Whether a rule of order is one a review asks for: what is approved, paid or sent. */
+function orderWeight(first: string, second: string): number {
+  const checked = APPROVAL.test(first);
+  return (checked ? 4 : 0) + (PAYMENT.test(second) ? 3 : FINAL.test(second) || checked && BEGUN.test(second) ? 2 : 0);
+}
+
+/** A step that nearly always comes before another. */
+function* orderSlices({ names, ids: cases }: FlatCases, steps: Steps): Slices<Found[]> {
+  const { ids, first, place, whole } = steps, width = ids.length, { both, later, withB } = yield* orderCounts(cases.length, steps);
   const pairs: { a: number; b: number; weight: number }[] = [];
   for (let a = 0; a < width; a++) for (let b = 0; b < width; b++) {
     const broken = withB[b] - both[a * width + b];
@@ -224,7 +258,7 @@ function* orderSlices({ names, ids: cases }: FlatCases, { ids, first, place, who
     // Round LM-C138: what goes out or is paid before it is approved is looked for even where it is one case in twelve. Where
     // the approval never comes, the cases were refused more likely.
     if (a === b || withB[b] < FEWEST_CASES || broken < 1 || broken > (checked && (paid || FINAL.test(second)) && later[a * width + b] >= 0.8 * broken ? 2 : 1) * EXCEPTIONS * withB[b]) continue;
-    pairs.push({ a, b, weight: (checked ? 4 : 0) + (paid ? 3 : FINAL.test(second) || checked && BEGUN.test(second) ? 2 : 0) + place[b] + place[a] / 2 });
+    pairs.push({ a, b, weight: orderWeight(first, second) + place[b] + place[a] / 2 });
   }
   const found: Found[] = [];
   for (const { a, b, weight } of pairs.sort((x, y) => y.weight - x.weight).slice(0, 60)) {
@@ -347,7 +381,7 @@ export function roundest(low: number, high: number): number {
 }
 
 /** Two steps that are hardly ever done by one person: whoever enters it does not approve it. */
-function* peopleSlices(traces: readonly Trace[], { names }: FlatCases, { ids, place, cases }: Steps): Slices<Found[]> {
+function* peopleSlices(traces: readonly Trace[], { names }: FlatCases, { ids, place, cases }: Steps, always = false): Slices<Found[]> {
   const width = ids.length, of = new Map(ids.map((step, at) => [step, at])), people = new Set<number>();
   const both = new Int32Array(width * width), same = new Int32Array(width * width), byWhom: Map<number, { did: number }>[] = ids.map(() => new Map()), withWhom = new Int32Array(width);
   // Round NA: each name is read once, not at each of its steps; and who did which step is kept for the pairs below:
@@ -397,13 +431,14 @@ function* peopleSlices(traces: readonly Trace[], { names }: FlatCases, { ids, pl
   const pairs: { a: number; b: number; weight: number; chance: number }[] = [];
   for (let a = 0; a < width; a++) for (let b = a + 1; b < width; b++) {
     const cases = both[a * width + b], one = same[a * width + b], [first, second] = place[a] <= place[b] ? [a, b] : [b, a];
-    if (cases < FEWEST_CASES || !one || one > 2 * EXCEPTIONS * cases) continue;
+    if (cases < FEWEST_CASES || (always ? one > 0 : !one || one > 2 * EXCEPTIONS * cases)) continue;
     // By chance as many as the people who do both steps would do, were the cases dealt out at random.
     let chance = 0;
     for (const [person, { did }] of byWhom[a]) chance += did / withWhom[a] * (byWhom[b].get(person)?.did ?? 0) / withWhom[b] * cases;
     const checks = APPROVAL.test(names[ids[second]]);
-    if (checks || (chance >= 15 && one <= chance / 3)) pairs.push({ a: first, b: second, chance, weight: (checks ? 2 : 0) + (APPROVAL.test(names[ids[first]]) ? 0 : 1) - place[first] });
+    if (always ? chance >= EXPECTED : checks || (chance >= 15 && one <= chance / 3)) pairs.push({ a: first, b: second, chance, weight: (checks ? 2 : 0) + (APPROVAL.test(names[ids[first]]) ? 0 : 1) - place[first] });
   }
+  if (always) return pairs.sort((x, y) => y.weight - x.weight).slice(0, MOST_APART).map(({ a, b, weight, chance }) => ({ rule: { kind: "people", a: names[ids[a]], b: names[ids[b]] }, broken: [], chance, weight }));
   const doneAt = done.all(), doersAt = doers.all();
   const oneDidBoth = (index: number, a: number, b: number) => {
     for (let one = starts[index]; one < starts[index + 1]; one++) if (doneAt[one] === a) for (let other = starts[index]; other < starts[index + 1]; other++) if (doneAt[other] === b && doersAt[other] === doersAt[one]) return true;

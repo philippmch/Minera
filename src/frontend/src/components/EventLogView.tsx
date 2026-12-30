@@ -18,7 +18,7 @@ import { useChosenAmount } from "./AmountSelect";
 import { amountOrders, CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCaseSlices } from "../case-order";
 import { gapsBefore, sameThroughout } from "../case-events";
 import { loadedTraces, useCasesComing, useTraces } from "../mine-traces";
-import { clockDay, dataClock, logClock, sentenceTime, severalZones, timeLike, type LogClock } from "../log-clock";
+import { clockCaption, clockDay, dataClock, logClock, sentenceTime, severalZones, timeLike, type LogClock } from "../log-clock";
 import { caseSpanSlices, dayWords } from "../case-groups";
 import { carriedOverSlices } from "../carried-over";
 import { calendarSeconds } from "../calendar-seconds";
@@ -77,7 +77,8 @@ const PAGE_SIZE = 50;
 // onTheMinute: an export of "HH:MM" cells) leaves out the seconds: "2024-03-01
 // 13:45", not "2024-03-01 13:45:00".
 // Round LM-C163: `unnamed` (the file names no zone, no-zone.ts): "2024-03-01 13:45" alone.
-export function formatTimestamp(value: string, dateOnly = false, wholeMinutes = false, unnamed = false): string {
+// Round RF: "said": the zone stands above the list, and not in each of its rows.
+export function formatTimestamp(value: string, dateOnly = false, wholeMinutes = false, unnamed: boolean | "said" = false): string {
   if (!value) return "—";
   const match = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d(?::\d\d)?)(\.\d+)?(Z|[+-]\d\d:?\d\d)?$/.exec(value);
   // Only the date-time separator: "... CET" kept its T and lost its zone (round LM-C4).
@@ -85,7 +86,7 @@ export function formatTimestamp(value: string, dateOnly = false, wholeMinutes = 
   const [, date, time, fraction = "", zone = ""] = match;
   if (dateOnly && /^00:00(?::00)?$/.test(time) && /^(\.0+)?$/.test(fraction)) return date;
   const keptFraction = /^\.0+$/.test(fraction) ? "" : fraction.replace(/0+$/, "");
-  const zoneLabel = zone === "Z" ? unnamed ? "" : " UTC" : zone ? ` ${zone}` : "";
+  const zoneLabel = unnamed === "said" || zone === "Z" && unnamed ? "" : zone === "Z" ? " UTC" : zone ? ` ${zone}` : "";
   const shownTime = wholeMinutes && !keptFraction ? time.replace(/^(\d\d:\d\d):00$/, "$1") : time;
   return `${date} ${shownTime}${keptFraction}${zoneLabel}`;
 }
@@ -95,12 +96,18 @@ export function formatTimestamp(value: string, dateOnly = false, wholeMinutes = 
  * different minutes ("2025-09-03 13:06:41 → 2025-09-03 15:15:24"; a workbook's times all carry one). The events of an
  * opened case keep theirs.
  */
-export function spanTime(value: string, other: string, dateOnly = false, wholeMinutes = false, unnamed = false): string {
+export function spanTime(value: string, other: string, dateOnly = false, wholeMinutes = false, unnamed: boolean | "said" = false): string {
   return formatTimestamp(value !== other && value.slice(0, 16) === other.slice(0, 16) ? value : value.replace(/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)\.\d+/, "$1"), dateOnly, wholeMinutes, unnamed);
 }
 
+/**
+ * Round RF: "+01:00" stood twice in every row of the case list. A log written on one clock, winter and summer time of one place
+ * included, says its zone once above its cases; one written on the clocks of several places keeps it at every time.
+ */
+export const zoneSaid = (clock: LogClock, above: boolean): boolean | "said" => clock.unnamed === true || (above && !severalZones(clock) ? "said" : false);
+
 /** Round LM-C258: a case's first and last time, the zone they share written once: "2011-10-01 00:38:44 → 2011-10-13 10:37:37 +02:00". Round LM-C259: and so the day: "2011-10-01 08:15:39 → 08:16:21 +02:00". */
-export function spanWords(first: string, last: string, dateOnly = false, wholeMinutes = false, unnamed = false): string {
+export function spanWords(first: string, last: string, dateOnly = false, wholeMinutes = false, unnamed: boolean | "said" = false): string {
   const from = spanTime(first, last, dateOnly, wholeMinutes, unnamed);
   if (!last || last === first) return from;
   const to = spanTime(last, first, dateOnly, wholeMinutes, unnamed), zone = / (?:UTC|[+-]\d\d:?\d\d)$/.exec(to)?.[0];
@@ -206,7 +213,7 @@ export function CaseRow({
   /** Round LM-C38: every time of the log is on the minute, so no seconds are shown. */
   wholeMinutes?: boolean;
   /** The log's times name no zone. */
-  unnamed?: boolean;
+  unnamed?: boolean | "said";
   /** Round LM-C39: the log's step starts, from a start column: the case then runs from its first step's start, as in Timing. */
   startSource?: StartSource | null;
   clock?: LogClock;
@@ -946,7 +953,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
   // their instants).
   // Round LM-C33: read off each case's times as Cases by attribute reads them (parsed once), in slices on a big log.
   const timeSpan = useSliced(() => logTimesSlices(traces, startSource, clock), [traces, startSource, clock], small, "next");
-  const dateOnly = timeSpan?.dateOnly ?? false, wholeMinutes = timeSpan?.wholeMinutes ?? false, unnamed = clock.unnamed === true;
+  const dateOnly = timeSpan?.dateOnly ?? false, wholeMinutes = timeSpan?.wholeMinutes ?? false;
   // Round NU: the first cases of a big log are shown while the others are on their way.
   const coming = useCasesComing(), first = load.status === "loading" && !pinned && !query.trim() ? coming?.first : undefined;
   const ahead = useMemo(() => {
@@ -956,7 +963,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
     return {
       rows: caseRowEntries(first, ""), clock: own, startSource: logStartSource(first),
       working: schedule && !("error" in parsed) ? { schedule, words: businessHoursText(parsed.slots) } : undefined,
-      dateOnly: times.length > 0 && times.every(atMidnight), wholeMinutes: times.every(onTheMinute), unnamed: own.unnamed === true,
+      dateOnly: times.length > 0 && times.every(atMidnight), wholeMinutes: times.every(onTheMinute),
       showResource: has((event) => event.resource), showLifecycle: has((event) => event.lifecycle), showAttributes: has((event) => event.attributes),
     };
   }, [first, data, workingSetting]);
@@ -992,7 +999,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
           {numberFormat.format(waiting ? data.trace_count : filtered.length)}
           {(deferredQuery.trim() || pinned) && !waiting ? ` of ${numberFormat.format(traces.length)}` : ""} {(waiting ? data.trace_count : deferredQuery.trim() || pinned ? traces.length : filtered.length) === 1 ? "case" : "cases"}
           {timeSpan &&
-            ` · ${spanTime(timeSpan.min, timeSpan.max, dateOnly, wholeMinutes, unnamed)} — ${spanTime(timeSpan.max, timeSpan.min, dateOnly, wholeMinutes, unnamed)}`}
+            ` · ${spanTime(timeSpan.min, timeSpan.max, dateOnly, wholeMinutes, zoneSaid(clock, true))} — ${spanTime(timeSpan.max, timeSpan.min, dateOnly, wholeMinutes, zoneSaid(clock, true))}${!dateOnly && zoneSaid(clock, true) === "said" && /(?:Z|[+-]\d\d:?\d\d)$/.test(timeSpan.min.slice(10)) ? ` (${clockCaption(clock)})` : ""}`}
           {timeSpan && working && ` · durations in working hours ("wh", "wd" = ${Math.round(working.schedule.dayHours * 10) / 10} h)`}
         </span>
         <input
@@ -1065,7 +1072,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
         {/* With the keys the rows have afterwards, so that a case opened here stays open. */}
         {ahead ? ahead.rows.map(({ key, trace }) => (
           <CaseRow key={key} trace={trace} data={data} showResource={ahead.showResource} showLifecycle={ahead.showLifecycle} showAttributes={ahead.showAttributes} working={ahead.working}
-            dateOnly={ahead.dateOnly} wholeMinutes={ahead.wholeMinutes} unnamed={ahead.unnamed} startSource={ahead.startSource} clock={ahead.clock} />
+            dateOnly={ahead.dateOnly} wholeMinutes={ahead.wholeMinutes} unnamed={zoneSaid(ahead.clock, true)} startSource={ahead.startSource} clock={ahead.clock} />
         )) : filtered.slice(0, limit).map(({ key, trace }) => (
           <CaseRow
             key={key}
@@ -1078,7 +1085,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
             running={runningIds.get(trace.case_id)}
             dateOnly={dateOnly}
             wholeMinutes={wholeMinutes}
-            unnamed={unnamed}
+            unnamed={zoneSaid(clock, timeSpan !== null)}
             startSource={startSource}
             clock={clock}
             initiallyOpen={pinned !== null}

@@ -4,6 +4,7 @@ import { type MineraExport, numberFormat } from "../types";
 import { buildSpectrum, nearSpectrum, serverSpectrumToSpectrum, spectrumDates } from "../performance-spectrum";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { clockText, dataClock, type LogClock } from "../log-clock";
+import { stepsToDraw } from "../steps-to-draw";
 import { TraceLoadNote } from "./TraceLoadNote";
 
 const WIDTH = 880;
@@ -31,9 +32,12 @@ interface PerformanceSpectrumViewProps {
 // crossings, slow cases as the flattest diagonals (colored by tercile).
 export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern,clock:own }: PerformanceSpectrumViewProps) {
   const activities = data.activities;
-  // The pattern under construction: activity ids, in order. Starts as a
-  // sensible two-step default so the view is never an empty form.
-  const [pattern, setPattern] = useState<number[]>(() => initialPattern ?? []);
+  // The pattern under construction: activity ids, in order.
+  // Round RF: kept by name, since a filter that leaves out a step numbers the others anew; and until steps are picked, those most
+  // time is lost between (steps-to-draw.ts): the Timeline's picture began as an empty form.
+  const [chosen, setChosen] = useState<string[] | null>(() => initialPattern?.map((id) => activities[id]?.name ?? "") ?? null);
+  const suggested = useMemo(() => nativeOnly || data.performance_spectrum ? [] : stepsToDraw(data), [data, nativeOnly]);
+  const pattern = useMemo(() => (chosen ?? suggested).map((name) => activities.findIndex((activity) => activity.name === name)).filter((id) => id >= 0), [chosen, suggested, activities]);
   // A client-side spectrum reads the cases; they load once a step is picked.
   const load = useTraces(data, !nativeOnly && pattern.length > 0);
   const traces = loadedTraces(load);
@@ -58,15 +62,10 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern,c
     : pattern.map((activityId) => activities[activityId]?.name ?? "?");
 
   const setStep = (index: number, value: string) => {
-    setPattern((previous) => {
-      const next = [...previous];
-      if (value === "") {
-        next.splice(index, 1); // "remove this step"
-      } else {
-        next[index] = Number(value);
-      }
-      return next;
-    });
+    const next = [...pattern];
+    if (value === "") next.splice(index, 1); // "remove this step"
+    else next[index] = Number(value);
+    setChosen(next.map((id) => activities[id].name));
   };
 
   const span = Math.max(1, spectrum.maxTime - spectrum.minTime);
@@ -123,11 +122,15 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern,c
           </select>
         ))}
         {pattern.length > 0 && (
-          <button className="btn-ghost" onClick={() => setPattern([])}>
+          <button className="btn-ghost" onClick={() => setChosen([])}>
             Clear
           </button>
         )}
       </div>}
+
+      {!nativeOnly && !serverMode && !waiting && spectrum.lines.length > 0 && (
+        <p className="spectrum-reading">Each line is a case, from one step down to the next: the further it runs to the right, the longer that took.{chosen === null && suggested.length > 0 && " These are the steps most time goes by between; pick others above."}</p>
+      )}
 
       {!waiting && left && (
         <p className="work-readout far-dates-line">

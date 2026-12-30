@@ -275,6 +275,7 @@ import {ActiveMiningSource} from "./components/ActiveMiningSource";
 import {acknowledgeMiningRequest, activeDatasetAnalysis, activeMiningSourceText, assertMiningSourceBinding, cancelMiningRequest, classifyMiningJson, isActiveSourceMining, miningSourceDescriptor, miningSourceHash, miningSourceOptions, MiningSourceRequestGate, suggestMiningSourceForm, type ActiveMiningSourceDescriptor, type ActiveSourceMining, type MiningJsonClassification} from "./active-mining-source";
 import { requestLogQuerySchema } from "./log-query";
 import { EmbeddingSearch } from "./components/EmbeddingSearch";
+import { AskLog } from "./components/AskLog";
 import { AskModel,PromptChat } from "./components/AskModel";
 import { QueryWorkspace } from "./components/QueryWorkspace";
 import { AnonymizationWorkspace } from "./components/AnonymizationWorkspace";
@@ -2547,6 +2548,7 @@ export default function App() {
   // Round QJ, QK: what can be done with cases that Conformance and Behavior found. Another part of the log is analysed anew, and what was found is gone: the cases kept are shown.
   const foundLog = { logSpan: source?.nearSpan ?? source?.span, busy: mining, fileBase: tableFileBase, onCompareCases: compareCell,
     onFilterCases: source ? (ids: string[], keep: boolean, text: string) => { filterCases(ids, keep, text); selectView("log"); } : undefined };
+  const askModel = shownTab === "llm" && <AskModel key={cacheGeneration.current+":"+(visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft.id:"")} data={data} mining={mining} available={sourceAvailable} onOpenFiltered={loadFile} visualization={visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft:null} />;
   const exportable = shownTab!=="llm"&&shownTab!=="query"&&shownTab!=="embeddings"&&shownTab!=="anonymization"&&shownTab!=="report"&&shownTab!=="compare"&&shownTab!=="tables"&&shownTab!=="rules";
   return shell(
     <>
@@ -3024,7 +3026,13 @@ export default function App() {
           <EmbeddingSearch key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} />
         </main>
       )}
-      {shownTab === "llm" && <main className="layout-log"><AskModel key={cacheGeneration.current+":"+(visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft.id:"")} data={data} mining={mining} available={sourceAvailable} onOpenFiltered={loadFile} visualization={visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft:null} /></main>}
+      {shownTab === "llm" && <main className="layout-log">
+        {/* Round RF: a picture of a view to ask about goes by the page with every setting, as that one takes images. */}
+        {visualizationDraft?.generation === cacheGeneration.current ? askModel : <>
+          <AskLog key={cacheGeneration.current} data={data} filters={filterWords} allCases={partShown ? source?.totalCases ?? data.trace_count : null} filtered={partShown} wholeId={wholeId} logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} rowsOverdue={rowsLeftOut.overdue} names={exportNames} busy={mining} />
+          <Advanced title="With every setting" hint="What the model is told word by word, pictures, tokens and temperature; groups of cases and guesses by a model">{askModel}</Advanced>
+        </>}
+      </main>}
       {shownTab === "query" && <main className="layout-log"><QueryWorkspace key={cacheGeneration.current} data={data} sourceId={source?.source_id} sourceOptions={source ? {miningInputShape:source.shape,miningSelectors:source.selectors} : undefined} available={sourceAvailable} mining={mining} onKeepCases={source ? (ids,words)=>filterCases(ids,true,words) : undefined} onOpenFiltered={(file,options)=>options?loadFile(file,undefined,undefined,options):openCases(file)} /></main>}
       {shownTab === "anonymization" && <main className="layout-log"><AnonymizationWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenReleased={loadFile} columnNames={exportNames} /></main>}
       {shownTab === "clustering" && <main className="layout-log"><ClusteringWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenCluster={openCases} onCompareCases={compareCell} onFilterCases={source ? (ids, keep, text) => { filterCases(ids, keep, text); selectView("log"); } : undefined} /></main>}

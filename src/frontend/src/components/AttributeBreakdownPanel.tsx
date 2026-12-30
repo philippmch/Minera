@@ -291,8 +291,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       onFilter({ key: "concept:name", level: "event", keep, row, shown: traces, ...(item.kind === "through" ? { valueStep: item.step } : item.kind === "ends" ? { endsThere: true } : {}) });
     };
     return (
-      <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the cases ${words}`} aria-label={`Keep the cases ${words}`} onClick={() => send(true)}>Keep</button>
-        <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Leave out the cases ${words}`} aria-label={`Leave out the cases ${words}`} onClick={() => send(false)}>Leave out</button></>
+      <>{" "}<span className="keep-pair"><button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the cases ${words}`} aria-label={`Keep the cases ${words}`} onClick={() => send(true)}>Keep</button>
+        <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Leave out the cases ${words}`} aria-label={`Leave out the cases ${words}`} onClick={() => send(false)}>Leave out</button></span></>
     );
   };
   // Round LM-C98: the cases furthest from their plan, by id.
@@ -316,8 +316,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     };
     const blocked = reason.ids.length >= traces.length ? "Every case has it" : null;
     return (
-      <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy || blocked !== null} title={blocked ?? `Keep only the cases ${words}`} aria-label={`Keep the cases ${words} (“${stepOfName(step)}”)`} onClick={() => send(true)}>Keep</button>
-        <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy || blocked !== null} title={blocked ?? `Leave out the cases ${words}`} aria-label={`Leave out the cases ${words} (“${stepOfName(step)}”)`} onClick={() => send(false)}>Leave out</button></>
+      <>{" "}<span className="keep-pair"><button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy || blocked !== null} title={blocked ?? `Keep only the cases ${words}`} aria-label={`Keep the cases ${words} (“${stepOfName(step)}”)`} onClick={() => send(true)}>Keep</button>
+        <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy || blocked !== null} title={blocked ?? `Leave out the cases ${words}`} aria-label={`Leave out the cases ${words} (“${stepOfName(step)}”)`} onClick={() => send(false)}>Leave out</button></span></>
     );
   };
   // Round LM-C161: the cases without a value, or of two things together, by id.
@@ -328,8 +328,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       onFilter({ key: words, level: "case", keep, row: { label: words, value: words, cases, events: 0, median: null, mean: null, picked: { ids: ids(), text: words } }, shown: traces, ...(parts && keep ? { parts: parts() ?? undefined } : {}) });
     };
     return (
-      <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the ${count(cases)} ${words}`} aria-label={`Keep the ${words}`} onClick={() => send(true)}>Keep</button>
-        <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Leave out the ${count(cases)} ${words}`} aria-label={`Leave out the ${words}`} onClick={() => send(false)}>Leave out</button></>
+      <>{" "}<span className="keep-pair"><button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the ${count(cases)} ${words}`} aria-label={`Keep the ${words}`} onClick={() => send(true)}>Keep</button>
+        <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Leave out the ${count(cases)} ${words}`} aria-label={`Leave out the ${words}`} onClick={() => send(false)}>Leave out</button></span></>
     );
   };
   const causeKeep = (item: CombinedCause) => keepCases(causeCasesWords(item, activities), item.ids.length, () => Array.from(item.ids, (index) => traces[index].case_id), () => item.causes.length === 2 ? causeParts(item, traces) : null);
@@ -426,10 +426,10 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       : item.row.item && item.row.item.members.length > PERIOD_KEEP_VALUES ? `${count(item.row.item.members.length)} different lists hold “${item.row.label}”: too many to filter by` : null;
     const words = `${item.label.replace(/ on “[^”]*”$/u, "")}${step !== null ? ` on “${stepOf(step)}”` : ""}`;
     return (
-      <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy || blocked !== null}
+      <>{" "}<span className="keep-pair"><button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy || blocked !== null}
         title={blocked ?? `Keep only the cases with ${words}`} aria-label={`Keep the cases with ${words}`} onClick={() => keepStandOut(item, step)}>Keep</button>
         <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy || blocked !== null}
-          title={blocked ?? `Leave out the cases with ${words}`} aria-label={`Leave out the cases with ${words}`} onClick={() => keepStandOut(item, step, false)}>Leave out</button></>
+          title={blocked ?? `Leave out the cases with ${words}`} aria-label={`Leave out the cases with ${words}`} onClick={() => keepStandOut(item, step, false)}>Leave out</button></span></>
     );
   };
   const casesWith = (row: AttributeValueRow) => stepName !== null && !caseOnStep ? `cases where “${stepName}” had ${entry.key} ${valueText(row)}` : `cases with ${entry.key} ${valueText(row)}`;

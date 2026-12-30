@@ -15,7 +15,7 @@ import { shownLogName } from "../opened-log-file";
 import { logCasesSlices, targetsOfLogSlices, type LogCases } from "../over-time";
 import { outcomeSlices } from "../log-findings";
 import { outcomeShares } from "../outcomes";
-import { newSuggestions, suggestedRuleSlices, turnedRuleSlices } from "../rule-suggestions";
+import { alwaysKeptSlices, newSuggestions, suggestedRuleSlices, turnedRuleSlices } from "../rule-suggestions";
 import { extraStepCases, skippedStepSentence, skippedStepSlices } from "../skipped-steps";
 import { casePeriodSlices } from "../log-parts";
 import { known, SLICED_EVENTS } from "../slices";
@@ -82,6 +82,9 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
     return log && cut ? yield* turnedRuleSlices(traces, log.table, log.running, cut, yield* outcomeSlices({ traces, activities: names, logSpan, breakdowns: yield* attributeBreakdownSlices(traces) })) : null;
   }, [log, traces, names, cut, logSpan?.[0], logSpan?.[1]], small, "next");
   const others = useMemo(() => { const left = turned && offered && results && new Set(newSuggestions(turned.map(({ result }) => result), [...results, ...offered])); return left ? turned.filter(({ result }) => left.has(result)) : null; }, [turned, offered, results]);
+  // Round RF: and what no case breaks: that is worth a line, and a rule for the next export.
+  const unbroken = useSliced(() => log && cut ? alwaysKeptSlices(traces, log.table, log.running, cut) : known(null), [log, traces, cut], small, "next");
+  const always = useMemo(() => unbroken && results ? unbroken.filter(({ rule }) => !results.some((other) => sameRule(other.rule, rule))) : null, [unbroken, results]);
   const [open, setOpen] = useState<string | null>(null);
   // The rule being written, and the one it takes the place of.
   const [draft, setDraft] = useState<{ rule: CaseRule; edits: string | null }>({ rule: NEW_RULE, edits: null });
@@ -90,18 +93,18 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
   if (!log || !cut || !results) return <section className="panel"><p className="empty-note" role="status">Reading the cases…</p></section>;
   const details = (result: RuleResult) => <BrokenCases onCompare={result.kept.met && rules.some((rule) => sameRule(rule, result.rule)) ? onCompare : undefined} key={ruleKey(result.rule)} result={result} traces={traces} table={log.table} clock={clock} dateOnly={dateOnly} duration={duration} amount={amount} busy={busy} small={small} onFilterCases={onFilterCases} fileBase={fileBase} />;
   const toggle = (rule: CaseRule) => { const key = ruleKey(rule); setOpen(open === key ? null : key); };
-  const offer = (result: RuleResult, how: ReactNode) => { const key = ruleKey(result.rule); return <li key={key}>
+  const offer = (result: RuleResult, how: ReactNode, broken = true) => { const key = ruleKey(result.rule); return <li key={key}>
     <div className="rule-row">
       <p><strong>{ruleWords(result.rule)}</strong><span>{how}</span></p>
       <span className="rule-actions">
-        <button type="button" className="btn-ghost" aria-expanded={open === key} onClick={() => toggle(result.rule)}>{open === key ? "Hide the cases" : "Show the cases"}</button>
+        {broken && <button type="button" className="btn-ghost" aria-expanded={open === key} onClick={() => toggle(result.rule)}>{open === key ? "Hide the cases" : "Show the cases"}</button>}
         <button type="button" className="btn-ghost" disabled={rules.length >= MOST_RULES} aria-label={`Set as a rule: ${ruleWords(result.rule)}`} onClick={() => add(result.rule)}>Set as a rule</button>
       </span>
     </div>
     {open === key && details(result)}
   </li>; };
   // Round QM: an empty form stood above what was found in the log, for somebody who has no rule yet.
-  const finds = rules.length === 0 && ((offered?.length ?? 0) > 0 || (others?.length ?? 0) > 0 || (without?.length ?? 0) > 0);
+  const finds = rules.length === 0 && ((offered?.length ?? 0) > 0 || (others?.length ?? 0) > 0 || (without?.length ?? 0) > 0 || (always?.length ?? 0) > 0);
   const own = <section key="own" className="panel rules-panel reveal" aria-label="Rules of this log">
       <div className="panel-head"><h2>{finds ? "A rule of your own" : "Rules cases should keep"}</h2>
         {results.length > 0 && <TableExport copy={false} file={`${fileBase} - rules`} label="the rules and every case that breaks one" tables={() => ruleTables(results, traces, log.table, clock, duration, amount)} />}</div>
@@ -150,7 +153,7 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
       <div className="panel-head"><h2>What most cases keep already</h2>
         {offered && offered.length > 1 && rules.length + offered.length <= MOST_RULES && <button type="button" className="btn-ghost" onClick={() => add(...offered.map(({ rule }) => rule))}>Set all {offered.length} as rules</button>}</div>
       {!offered || !offered.length && !others ? <p className="empty-note" role="status">Looking for rules…</p>
-        : !offered.length && !others?.length ? <p className="empty-note">{suggested!.length || turned!.length ? "All that stood out are among the rules above." : "Nothing stands out: no order of steps, approval or document number that nearly all cases keep to and a few do not."}</p>
+        : !offered.length && !others?.length ? <p className="empty-note">{suggested!.length || turned!.length ? "All that stood out are among the rules above." : always?.length ? "Nothing that a few cases break: what stands below is kept by every one." : "Nothing stands out: no order of steps, approval or document number that nearly all cases keep to and a few do not."}</p>
         : <>
           {offered.length > 0 && <><p className="filters-hint">Found in this log: nearly every case keeps to these, a few do not. Set those that are meant as rules.</p>
             <ul className="rule-list">{offered.map((result) => { const { kept } = result; return offer(result, <><em>{cases(kept.missed)} {kept.missed === 1 ? "does" : "do"} not</em>, {smallShare(kept.missed, kept.met + kept.missed)} of {count(kept.met + kept.missed)}.</>); })}</ul></>}
@@ -158,7 +161,13 @@ export function RulesView({ data, logSpan, busy, onFilterCases, fileBase, onComp
             <ul className="rule-list">{others.map(({ result, item }) => { const { kept } = result, [own, rest] = outcomeShares(item, true); return offer(result, <><em>{cases(kept.missed)} do not</em>, {smallShare(kept.missed, kept.met + kept.missed)} of {count(kept.met + kept.missed)}: {own.toLowerCase()} of those with {item.label}, {rest} of the others.</>); })}</ul></>}
         </>}
     </section>;
-  return <>{finds ? [keeps, comes, own] : [own, comes, keeps]}</>;
+  const unbrokenOnes = always !== null && always.length > 0 && <section key="always" className="panel rules-panel reveal" aria-label="Rules every case keeps">
+      <div className="panel-head"><h2>What every case keeps</h2>
+        {always.length > 1 && rules.length + always.length <= MOST_RULES && <button type="button" className="btn-ghost" onClick={() => add(...always.map(({ rule }) => rule))}>Set all {always.length} as rules</button>}</div>
+      <p className="filters-hint">No case breaks these. Set those that matter: the report then says that they are kept, and a later export is held to them.</p>
+      <ul className="rule-list">{always.map((result) => offer(result, `Kept by all ${cases(result.kept.met)} it is for.`, false))}</ul>
+    </section>;
+  return <>{finds ? [keeps, unbrokenOnes, comes, own] : [own, comes, keeps, unbrokenOnes]}</>;
 }
 
 /** Round LM-C117: how long cases may take is set on Timing, as a target; who looks for it among the rules finds what is set and the way there. */
