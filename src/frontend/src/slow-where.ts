@@ -23,7 +23,8 @@ const count = (value: number) => value.toLocaleString("en-US");
 /** The stretch of a slow case furthest above what it takes otherwise. */
 export interface SlowStretch { /** Places of the steps' names. */ after: number; step: number; seconds: number; /** NaN where the steps hardly ever follow each other. */ usual: number; /** Place of who did the step it waited for, -1 for nobody. */ who: number; }
 /** Slow cases with one reason, by the places of the cases, the slowest first. */
-export type SlowReason = { cases: number[] } & (
+/** Round QT: `also`: slow cases counted under another reason that have this one beside it. */
+export type SlowReason = { cases: number[]; also?: number[] } & (
   /** One wait makes up most of the time they took beyond the usual: for `step`, mostly after one of `after`. `here`: what it typically took them, `usual`: over all cases (seconds). `who`: whom most of them waited for, where that is far more than their part of all. */
   | { kind: "wait"; step: number; after: number[]; here: number; usual: number; who: { name: string; share: number; otherwise: number } | null }
   /** They go through a step, or do it more than once, as only this share of all cases does. */
@@ -42,6 +43,10 @@ export interface SlowCases {
 const PART = 0.1, FEWEST = 100;
 /** One wait must make up so much of the time a case took beyond the usual to be what made it slow. */
 const MOST = 0.5;
+/** Round QT: and so much of it to be told beside what did. */
+const BESIDE = 0.25;
+/** Of cases that have a reason beside another one it is told where they are so many, and so large a part of those that have it. */
+const ALSO_CASES = 3, ALSO_PART = 0.1;
 /** A reason is told from so many cases and this share of the slow ones on; so many waits are, and so many steps. */
 const REASON_CASES = 3, REASON_PART = 0.05, WAITS = 5, STEPS = 3;
 /** Two steps must follow each other this often for the usual time between them to be known. */
@@ -74,48 +79,55 @@ function* slowCasesOf({ table, running }: Pick<LogCases, "table" | "running">, s
   const above = (limit: number) => { const slow: number[] = []; for (let place = over.length - 1; place >= tenth && took(place) > limit; place--) slow.push(over[order[place]]); return slow; };
   yield;
   const limit = took(tenth - 1), clearly = limit > CLEARLY * median && limit - median >= least ? yield* reasonsOf(table, seconds, measure, over, { limit, median, far: false, slow: above(limit) }) : null;
-  if (clearly) return clearly;
+  if (clearly?.reasons.length) return clearly;
   // Round QS: where the slowest tenth begins at an ordinary time, or shares no reason, the few cases far above all the others.
   const beyond = farLimit(Float64Array.from(order, (place) => seconds[over[place]]));
-  return beyond === null || beyond - median < least ? null : yield* reasonsOf(table, seconds, measure, over, { limit: beyond, median, far: true, slow: above(beyond) });
+  if (beyond === null || beyond - median < least) return null;
+  const few = yield* reasonsOf(table, seconds, measure, over, { limit: beyond, median, far: true, slow: above(beyond) });
+  return few.reasons.length ? few : null;
 }
 
-/** What made these cases slow; null where no reason is found. */
-function* reasonsOf(table: FlatCases, seconds: Float64Array, measure: SpanMeasure, over: readonly number[], picked: Pick<SlowCases, "limit" | "median" | "far" | "slow">): Slices<SlowCases | null> {
-  const { offsets, steps, ends, names, people } = table, size = table.ids.length, wide = Math.max(1, names.length), { median, slow } = picked;
+/** Cases and which of them are over. */
+export interface OverCases { table: FlatCases; over: readonly number[]; }
+/**
+ * What made these cases slow; no `reasons` where none is found. Round QT: `usually` are the cases that say what is usual, where these
+ * are none of them (newer cases beside the open log's); its steps have the same numbers.
+ */
+export function* reasonsOf(table: FlatCases, seconds: Float64Array, measure: SpanMeasure, over: readonly number[], picked: Pick<SlowCases, "limit" | "median" | "far" | "slow">, usually: OverCases = { table, over }): Slices<SlowCases> {
+  const { offsets, steps, ends, names, people } = table, base = usually.table, size = base.ids.length, wide = Math.max(1, names.length), { median, slow } = picked;
   // The pairs of steps the slow cases have, and every time any case takes from the one to the other.
   const pairs = new Map<number, number>(), own: number[] = [];
   for (const index of slow) for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) { const key = steps[at - 1] * wide + steps[at]; if (!pairs.has(key)) { pairs.set(key, own.length); own.push(0); } }
   yield;
-  const pairOf = new Int32Array(ends.length).fill(-1), waits = new Float64Array(ends.length);
+  const pairOf = new Int32Array(base.ends.length).fill(-1), waits = new Float64Array(base.ends.length);
   yield* inChunks(size, (start, stop) => {
-    for (let index = start; index < stop; index++) for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) {
-      const pair = pairs.get(steps[at - 1] * wide + steps[at]);
+    for (let index = start; index < stop; index++) for (let at = base.offsets[index] + 1; at < base.offsets[index + 1]; at++) {
+      const pair = pairs.get(base.steps[at - 1] * wide + base.steps[at]);
       if (pair === undefined) continue;
-      const wait = measure(ends[at - 1], ends[at]);
+      const wait = measure(base.ends[at - 1], base.ends[at]);
       if (wait >= 0) { waits[at] = wait; pairOf[at] = pair; own[pair]++; }
     }
   });
   const starts = new Int32Array(own.length + 1);
   own.forEach((times, pair) => { starts[pair + 1] = starts[pair] + times; });
   const sorted = new Float64Array(starts[own.length]), next = starts.slice(0, own.length), usual = new Float64Array(own.length).fill(NaN);
-  yield* inChunks(size, (start, stop) => { for (let at = offsets[start]; at < offsets[stop]; at++) if (pairOf[at] >= 0) sorted[next[pairOf[at]]++] = waits[at]; });
+  yield* inChunks(size, (start, stop) => { for (let at = base.offsets[start]; at < base.offsets[stop]; at++) if (pairOf[at] >= 0) sorted[next[pairOf[at]]++] = waits[at]; });
   for (let pair = 0; pair < own.length; pair++) {
     if (own[pair] < KNOWN) continue;
     usual[pair] = inOrder(sorted.subarray(starts[pair], starts[pair + 1]))[own[pair] >> 1];
     yield;
   }
-  const lengths = Int32Array.from(over, (index) => offsets[index + 1] - offsets[index]).sort(), many = lengths[lengths.length >> 1];
+  const lengths = Int32Array.from(usually.over, (index) => base.offsets[index + 1] - base.offsets[index]).sort(), many = lengths[lengths.length >> 1];
   yield;
   /** Places in `slow` by the step they waited for. */
   const waited = new Map<number, number[]>(), stretches: SlowCases["stretches"] = [], more: number[] = [], rest: number[] = [];
   yield* inChunks(slow.length, (start, stop) => {
     for (let place = start; place < stop; place++) {
       const index = slow[place];
-      let best = -1, most = 0;
-      for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) if (pairOf[at] >= 0) { const beyond = waits[at] - (usual[pairOf[at]] || 0); if (beyond > most) { most = beyond; best = at; } }
-      stretches.push(best < 0 ? null : { after: steps[best - 1], step: steps[best], seconds: waits[best], usual: usual[pairOf[best]], who: people?.of[best] ?? -1 });
-      if (best >= 0 && !Number.isNaN(usual[pairOf[best]]) && most >= MOST * (seconds[index] - median)) { const there = waited.get(steps[best]); if (there) there.push(place); else waited.set(steps[best], [place]); }
+      let best = -1, most = 0, took = 0, typical = NaN;
+      for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) { const wait = measure(ends[at - 1], ends[at]); if (!(wait >= 0)) continue; const often = usual[pairs.get(steps[at - 1] * wide + steps[at])!], beyond = wait - (often || 0); if (beyond > most) { most = beyond; best = at; took = wait; typical = often; } }
+      stretches.push(best < 0 ? null : { after: steps[best - 1], step: steps[best], seconds: took, usual: typical, who: people?.of[best] ?? -1 });
+      if (best >= 0 && !Number.isNaN(typical) && most >= MOST * (seconds[index] - median)) { const there = waited.get(steps[best]); if (there) there.push(place); else waited.set(steps[best], [place]); }
       else (offsets[index + 1] - offsets[index] > many ? more : rest).push(place);
     }
   });
@@ -124,12 +136,26 @@ function* reasonsOf(table: FlatCases, seconds: Float64Array, measure: SpanMeasur
   for (const [step, there] of [...waited].sort((a, b) => b[1].length - a[1].length || a[0] - b[0])) {
     if (reasons.length === WAITS || there.length < enough) { rest.push(...there); continue; }
     const theirs = there.map((place) => stretches[place]!), after = counted(theirs.map((one) => one.after));
-    reasons.push({ kind: "wait", step, after: after.filter(([, cases], rank) => !rank || rank < AFTERS && cases >= AFTER_PART * there.length).map(([name]) => name), cases: casesAt(there), here: middle(theirs.map((one) => one.seconds)), usual: middle(theirs.map((one) => one.usual)), who: people ? yield* whoOf(table, theirs, pairOf) : null });
+    reasons.push({ kind: "wait", step, after: after.filter(([, cases], rank) => !rank || rank < AFTERS && cases >= AFTER_PART * there.length).map(([name]) => name), cases: casesAt(there), here: middle(theirs.map((one) => one.seconds)), usual: middle(theirs.map((one) => one.usual)), who: people ? yield* whoOf(table, theirs, pairOf, base) : null });
   }
   // Round QS: also those with no more steps than others: 12,000 of the slowest traffic fines went to credit collection, which takes as many steps as paying does.
-  const others = casesAt([...more, ...rest].sort((a, b) => a - b)), byStep = others.length >= enough ? yield* stepReasonSlices(table, over, others, enough) : { reasons: [], left: others };
+  const others = casesAt([...more, ...rest].sort((a, b) => a - b)), byStep = others.length >= enough ? yield* stepReasonSlices(table, usually, others, enough) : { reasons: [], left: others };
   reasons.push(...byStep.reasons);
-  if (!reasons.length) return null;
+  if (!reasons.length) return { ...picked, over: over.length, reasons, stretches };
+  // Round QT: a slow case with two reasons is counted under the first: 79% of the slow traffic fines go through credit collection, and more that wait long for it.
+  const beside: number[][] = reasons.map(() => []), counts = reasons.map(({ cases }) => new Set(cases)), wanted = reasons.flatMap((reason, at) => "step" in reason ? [{ at, reason }] : []);
+  yield* inChunks(slow.length, (start, stop) => {
+    for (let place = start; place < stop; place++) {
+      const index = slow[place], beyond = BESIDE * (seconds[index] - median);
+      for (const { at: own, reason } of wanted) {
+        if (counts[own].has(index)) continue;
+        let times = 0, most = 0;
+        for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === reason.step) { times++; if (reason.kind === "wait" && at > offsets[index]) most = Math.max(most, measure(ends[at - 1], ends[at]) - usual[pairs.get(steps[at - 1] * wide + steps[at])!] || 0); }
+        if (reason.kind === "wait" ? most > 0 && most >= beyond : times > Number(reason.kind === "again")) beside[own].push(index);
+      }
+    }
+  });
+  reasons.forEach((reason, at) => { if (beside[at].length >= Math.max(ALSO_CASES, ALSO_PART * reason.cases.length)) reason.also = beside[at]; });
   const longer = new Set(casesAt(more)), [withMore, neither] = [byStep.left.filter((index) => longer.has(index)), byStep.left.filter((index) => !longer.has(index))];
   reasons.sort((a, b) => b.cases.length - a.cases.length);
   if (withMore.length) reasons.push({ kind: "steps", cases: withMore });
@@ -144,28 +170,29 @@ const counted = (values: readonly number[]): [number, number][] => {
 };
 
 /** Who did the step most of these cases waited for, unless they do it that often anyway. */
-function* whoOf({ people, ids, offsets, steps }: FlatCases, theirs: readonly SlowStretch[], pairOf: Int32Array): Slices<{ name: string; share: number; otherwise: number } | null> {
+function* whoOf({ people }: FlatCases, theirs: readonly SlowStretch[], pairOf: Int32Array, { people: others, ids, offsets, steps }: FlatCases): Slices<{ name: string; share: number; otherwise: number } | null> {
   const [first] = counted(theirs.map(({ who }) => who).filter((who) => who >= 0)), { step } = theirs[0];
   if (!first || first[1] < WHO_CASES || first[1] < WHO_PART * theirs.length) return null;
   let all = 0, own = 0;
-  yield* inChunks(ids.length, (start, stop) => { for (let at = offsets[start]; at < offsets[stop]; at++) if (steps[at] === step && pairOf[at] >= 0) { all++; if (people!.of[at] === first[0]) own++; } });
-  const share = first[1] / theirs.length, otherwise = own / all;
+  const there = others ? others === people ? first[0] : others.names.indexOf(people!.names[first[0]]) : -1;
+  if (others) yield* inChunks(ids.length, (start, stop) => { for (let at = offsets[start]; at < offsets[stop]; at++) if (steps[at] === step && pairOf[at] >= 0) { all++; if (others.of[at] === there) own++; } });
+  const share = first[1] / theirs.length, otherwise = all ? own / all : 0;
   return share >= WHO_TIMES * otherwise ? { name: people!.spelled?.[first[0]] ?? people!.names[first[0]], share, otherwise } : null;
 }
 
 /** Cases no one wait made slow, by the step that most of them take, or do again, and few others: one after another, each of those the ones before leave. */
-function* stepReasonSlices({ offsets, steps, names }: FlatCases, over: readonly number[], slow: readonly number[], enough: number): Slices<{ reasons: SlowReason[]; left: number[] }> {
+function* stepReasonSlices({ offsets, steps, names }: FlatCases, { table: base, over }: OverCases, slow: readonly number[], enough: number): Slices<{ reasons: SlowReason[]; left: number[] }> {
   const wide = names.length, seen = new Int32Array(wide).fill(-1), again = new Int32Array(wide).fill(-1), all = new Int32Array(2 * wide);
   /** Hears each step of a case once, and once more (`+ wide`) if it is done again. */
-  const each = (index: number, tell: (deed: number) => void) => {
+  const each = ({ offsets, steps }: Pick<FlatCases, "offsets" | "steps">, index: number, tell: (deed: number) => void) => {
     for (let at = offsets[index]; at < offsets[index + 1]; at++) {
       const step = steps[at];
       if (seen[step] !== index) { seen[step] = index; again[step] = -1; tell(step); } else if (again[step] !== index) { again[step] = index; tell(step + wide); }
     }
   };
-  yield* inChunks(over.length, (start, stop) => { for (let place = start; place < stop; place++) each(over[place], (deed) => { all[deed]++; }); });
+  yield* inChunks(over.length, (start, stop) => { for (let place = start; place < stop; place++) each(base, over[place], (deed) => { all[deed]++; }); });
   const reasons: SlowReason[] = [], deeds: Set<number>[] = [];
-  yield* inChunks(slow.length, (start, stop) => { for (let place = start; place < stop; place++) { seen.fill(-1); const own = new Set<number>(); each(slow[place], (deed) => { own.add(deed); }); deeds.push(own); } });
+  yield* inChunks(slow.length, (start, stop) => { for (let place = start; place < stop; place++) { seen.fill(-1); const own = new Set<number>(); each({ offsets, steps }, slow[place], (deed) => { own.add(deed); }); deeds.push(own); } });
   let left = slow.map((_, place) => place);
   while (reasons.length < STEPS && left.length >= enough) {
     const theirs = new Int32Array(2 * wide);
@@ -275,6 +302,8 @@ function deedWords(reason: SlowReason, names: readonly string[]): string {
 }
 /** The same with how many cases do so at all: ", as 8% of all cases do". */
 export const reasonWords = (reason: SlowReason, names: readonly string[]): string => deedWords(reason, names) + (reason.kind === "through" || reason.kind === "again" ? `, as ${shareText(reason.share, 1)} of all cases do` : "");
+/** Round QT: how many slow cases have a reason, with those counted under another; null where that says nothing new. */
+export const inAll = ({ cases, also }: SlowReason): number | null => also ? cases.length + also.length : null;
 /** "“Cover confirmed” or “Damage assessed”". */
 export const afterWords = ({ after }: { after: readonly number[] }, names: readonly string[]): string => after.map((step) => `“${names[step]}”`).join(" or ");
 export const slowIntro = ({ slow, limit, median, far, over }: SlowCases, duration: (seconds: number) => string): string =>
@@ -285,7 +314,7 @@ export function mostSlowWords({ reasons, slow, limit, far }: SlowCases, names: r
   if (far) return "";
   const [first] = [...reasons].sort((a, b) => b.cases.length - a.cases.length);
   if (first.kind === "steps" || first.kind === "rest" || first.cases.length < HALF * slow.length) return "";
-  const share = shareText(first.cases.length, slow.length), name = `“${names[first.step]}”`, those = `of the slowest cases, which took longer than ${duration(limit)},`;
+  const share = shareText(first.kind === "wait" ? first.cases.length : inAll(first) ?? first.cases.length, slow.length), name = `“${names[first.step]}”`, those = `of the slowest cases, which took longer than ${duration(limit)},`;
   if (first.kind === "wait") return names[first.step] === told ? ` In ${share} ${those} it is typically ${duration(first.here)}.` : ` ${share} ${those} lost most of that time waiting for ${name}, typically ${duration(first.here)} there.`;
   return ` ${share} ${those} ${first.kind === "through" ? `go through ${name}` : `do ${name} more than once`}, ${shareText(first.share, 1)} of all.`;
 }
@@ -293,7 +322,7 @@ export function mostSlowWords({ reasons, slow, limit, far }: SlowCases, names: r
 export function farSlowSentence({ reasons, slow, over, limit, median }: SlowCases, shared: readonly (SlowShared | null)[] | null | undefined, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
   const told = reasons.map((reason, place) => ({ reason, place })).filter(({ reason: { kind } }) => kind !== "steps" && kind !== "rest").sort((a, b) => b.reason.cases.length - a.reason.cases.length);
   const does = (reason: SlowReason) => reason.kind === "wait" ? `waited for “${names[reason.step]}”` : reason.kind === "through" ? `went through “${names[reason.step]}”` : reason.kind === "again" ? `did “${names[reason.step]}” more than once` : "";
-  const share = ({ cases }: SlowReason) => cases.length === slow.length ? "All" : shareText(cases.length, slow.length), [first, second] = told, most = first.reason.cases.length >= HALF * slow.length, common = most ? shared?.[first.place] : null;
+  const share = (reason: SlowReason) => { const cases = inAll(reason) ?? reason.cases.length; return cases === slow.length ? "All" : shareText(cases, slow.length); }, [first, second] = told, most = first.reason.cases.length >= HALF * slow.length, common = most ? shared?.[first.place] : null;
   return [{ b: `${count(slow.length)} ${slow.length === 1 ? "case" : "cases"}` }, ` (${shareText(slow.length, over)}) took far longer than the others: over ${duration(limit)}, while half of all are over within ${duration(median)}. ${share(first.reason)} of them ${does(first.reason)}`
     + (common ? ` (${common.words}: ${shareText(common.share, 1)}, otherwise ${shareText(common.otherwise, 1)}).` : !most && second ? `, ${share(second.reason)} ${does(second.reason)}.` : ".")];
 }
@@ -307,14 +336,16 @@ const hours = (seconds: number) => Number.isNaN(seconds) ? null : seconds / 3600
 /** The slowest cases as a sheet, a row each: how long they took, what made them slow, and the wait furthest above the usual one. */
 export function slowCaseTable(found: SlowCases, table: FlatCases, seconds: Float64Array, working: boolean): SheetTable {
   const unit = working ? "working hours" : "hours", { names, ids, offsets, people } = table, why = new Map(found.reasons.flatMap((reason) => { const words = reason.kind === "rest" ? "A little longer at many steps" : deedWords(reason, names); return reason.cases.map((index) => [index, words] as const); }));
+  const also = new Map<number, string[]>();
+  for (const reason of found.reasons) for (const index of reason.also ?? []) { const own = also.get(index), words = deedWords(reason, names); if (own) own.push(words); else also.set(index, [words]); }
   // A wait too few of them share to be a reason of the table is still what made this one case slow.
   const waited = (own: SlowStretch | null, index: number) => own && own.seconds - own.usual >= MOST * (seconds[index] - found.median) ? `The wait for “${names[own.step]}”` : undefined;
   return {
     name: "Slowest cases", about: "The slowest of the cases that are over (a tenth of them at most), what made each slow, and its longest wait beyond the usual time",
-    columns: [{ header: "Case" }, { header: `Duration (${unit})`, kind: "hours" }, { header: "Events", kind: "count" }, { header: "What made it slow" }, { header: "Longest wait: after" }, { header: "Until" }, { header: `It took (${unit})`, kind: "hours" }, { header: `Usually (${unit})`, kind: "hours" }, { header: "Waited for" }],
+    columns: [{ header: "Case" }, { header: `Duration (${unit})`, kind: "hours" }, { header: "Events", kind: "count" }, { header: "What made it slow" }, ...also.size ? [{ header: "Also" }] : [], { header: "Longest wait: after" }, { header: "Until" }, { header: `It took (${unit})`, kind: "hours" }, { header: `Usually (${unit})`, kind: "hours" }, { header: "Waited for" }],
     rows: found.slow.map((index, place) => {
       const own = found.stretches[place];
-      return [ids[index], hours(seconds[index]), offsets[index + 1] - offsets[index], waited(own, index) ?? why.get(index), ...own ? [names[own.after], names[own.step], hours(own.seconds), hours(own.usual), own.who < 0 ? null : people!.spelled?.[own.who] ?? people!.names[own.who]] : [null, null, null, null, null]];
+      return [ids[index], hours(seconds[index]), offsets[index + 1] - offsets[index], waited(own, index) ?? why.get(index), ...also.size ? [also.get(index)?.join("; ") ?? null] : [], ...own ? [names[own.after], names[own.step], hours(own.seconds), hours(own.usual), own.who < 0 ? null : people!.spelled?.[own.who] ?? people!.names[own.who]] : [null, null, null, null, null]];
     }),
     size: found.slow.length,
   };

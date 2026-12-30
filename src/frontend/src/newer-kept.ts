@@ -11,15 +11,15 @@ import { continued, LIFECYCLE, WHO, type NewerCase } from "./newer-events";
 import { begunCaseSlices } from "./open-cases";
 import { logCasesSlices, targetsOfLogSlices } from "./over-time";
 import type { SheetTable } from "./sheet-export";
-import { inChunks, type Slices } from "./slices";
+import { inChunks, sharedSlices, type Slices } from "./slices";
 import { findStartSource } from "./step-durations";
 import type { MineraExport, Trace, TraceEvent } from "./types";
 
 /** The columns of a newer file these rules and targets are read by, beside those of the case, the step and its time. */
 export function columnsToKeep(rules: readonly CaseRule[], targets: readonly CaseTarget[], traces: readonly Trace[]): string[] {
-  if (!rules.length && !targets.length) return [];
   const start = findStartSource(traces);
-  return [...new Set([WHO, LIFECYCLE, ...start?.kind === "column" ? [`event:${start.key}`] : [],
+  // Round QT: who did a step and when it began also without any: whom the slow ones wait for is told, and a step written as two rows is one.
+  return [...new Set([WHO, ...start || rules.length + targets.length ? [LIFECYCLE] : [], ...start?.kind === "column" ? [`event:${start.key}`] : [],
     ...rules.flatMap(({ columns, when }) => [...columns ?? [], ...when ? [when.column] : []]), ...targets.flatMap(({ by, due }) => [...by ? [by.id] : [], ...due ? [due.id] : []])])];
 }
 
@@ -34,11 +34,14 @@ export interface KeptNow {
 export interface BrokenNow { id: string; /** The open log has it as well. */ known: boolean; what: { words: string; how: string }[]; last: string; }
 export interface NewerKept { each: KeptNow[]; broken: BrokenNow[]; /** Newer cases that broke or missed one in the open log already. */ already: number; }
 
-/** Those of the newer cases that break a rule or miss a target of the open log now, and did not there. `columns`: what the cases' `more` holds. */
-export function* newerKeptSlices(newer: readonly NewerCase[], columns: readonly string[], data: Pick<MineraExport, "activities">, traces: readonly Trace[],
-  { rules, targets, measure, clock, words }: { rules: readonly CaseRule[]; targets: readonly CaseTarget[]; measure: SpanMeasure; clock: LogClock; words: (seconds: number) => string }): Slices<NewerKept> {
-  const names = data.activities.map(({ name }) => name), before = yield* logCasesSlices(traces, names), begun = yield* begunCaseSlices(traces, names);
-  const oldRules = yield* ruleResultSlices(traces, before.table, before.running, rules, begun), oldTargets = yield* targetsOfLogSlices(before, targets, measure);
+/** Round QT: the newer cases as they go on from the open log: `all` holds its cases, each with what the newer file adds to it, then those only that file has (`fresh`); `own` says where in it each of the newer cases is. */
+export interface NewerJoined { all: Trace[]; own: Int32Array; fresh: Trace[]; activities: readonly string[]; }
+const joinedOf = sharedSlices<NewerJoined>();
+/** `columns`: what the cases' `more` holds. */
+export const newerJoinedSlices = (newer: readonly NewerCase[], columns: readonly string[], data: Pick<MineraExport, "activities">, traces: readonly Trace[], clock: LogClock): Slices<NewerJoined> =>
+  joinedOf(newer, [columns, data, traces, clock], () => joinNewer(newer, columns, data, traces, clock));
+function* joinNewer(newer: readonly NewerCase[], columns: readonly string[], data: Pick<MineraExport, "activities">, traces: readonly Trace[], clock: LogClock): Slices<NewerJoined> {
+  const names = data.activities.map(({ name }) => name);
   // Every case of the open log with what the newer file adds to it, then the cases only that file has.
   const all: Trace[] = [], places = new Map<string, number>(), wanted = new Set(newer.map(({ id }) => id)), activities = [...names], numbers = new Map(names.map((name, index) => [name, index]));
   yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) { all.push(traces[index]); if (wanted.has(traces[index].case_id)) places.set(traces[index].case_id, index); } });
@@ -53,6 +56,15 @@ export function* newerKeptSlices(newer: readonly NewerCase[], columns: readonly 
       if (count) all[place] = { case_id: each.id, attributes: { ...added.attributes, ...old.attributes }, events: [...start ? old.events : [], ...added.events.slice(added.events.length - count)] };
     }
   });
+  return { all, own, fresh, activities };
+}
+
+/** Those of the newer cases that break a rule or miss a target of the open log now, and did not there. */
+export function* newerKeptSlices(newer: readonly NewerCase[], columns: readonly string[], data: Pick<MineraExport, "activities">, traces: readonly Trace[],
+  { rules, targets, measure, clock, words }: { rules: readonly CaseRule[]; targets: readonly CaseTarget[]; measure: SpanMeasure; clock: LogClock; words: (seconds: number) => string }): Slices<NewerKept> {
+  const { all, own, fresh, activities } = yield* newerJoinedSlices(newer, columns, data, traces, clock), names = data.activities.map(({ name }) => name);
+  const before = yield* logCasesSlices(traces, names), begun = yield* begunCaseSlices(traces, names);
+  const oldRules = yield* ruleResultSlices(traces, before.table, before.running, rules, begun), oldTargets = yield* targetsOfLogSlices(before, targets, measure);
   const after = yield* logCasesSlices(all, activities), cut = new Uint8Array(all.length);
   cut.set(begun);
   // A file that begins long after the open log ends has cases whose first steps are in neither.

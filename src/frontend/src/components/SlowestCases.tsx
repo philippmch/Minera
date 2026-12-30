@@ -3,7 +3,7 @@ import { longerWords, slowWhereSlices } from "../case-beside";
 import { caseSpanSlices } from "../case-groups";
 import type { LogCases } from "../over-time";
 import { shareText } from "../share-words";
-import { afterWords, reasonWords, slowIntro, slowSharedWords, type SlowCases, type SlowShared } from "../slow-where";
+import { afterWords, inAll, reasonWords, slowIntro, slowSharedWords, type SlowCases, type SlowShared } from "../slow-where";
 import { sentence } from "./CaseBeside";
 import { CardRows } from "./CardRows";
 import { CaseLink } from "./CaseLink";
@@ -28,9 +28,9 @@ export function SlowWhere({ found, shared, cases, names, words, busy, onFilterCa
   const told = found.reasons.map((reason, place) => slowSharedWords(reason, shared?.[place])), common = told.some((lines) => lines.length > 0);
   return <>
     <h3>Why the slowest cases take so long</h3>
-    <p className="query-intro">{slowIntro(found, words)}</p>
+    <p className="query-intro">{slowIntro(found, words)}{found.reasons.some((reason) => inAll(reason) !== null) && " Each is counted under what held it up most; “in all” counts every slow case with that reason."}</p>
     <CardRows><table className="activity-table timing-slow-where"><thead><tr><th>What made them slow</th><th>Slow cases</th><th title="Half of these cases waited longer than this">Their wait</th><th title="Half of all cases wait longer than this">Usual wait</th>{common && <th title="What many of these cases have in common, and how many of the other cases that got as far do">What many of them share</th>}{onFilterCases && <th><span className="visually-hidden">Keep these cases</span></th>}</tr></thead><tbody>
-      {found.reasons.map((reason, place) => { const why = reasonWords(reason, names), wait = reason.kind === "wait" ? reason : null; return <tr key={why}><td>{why}{wait && <span className="timing-slow-after">after {afterWords(wait, names)}</span>}</td><td>{reason.cases.length.toLocaleString("en-US")} ({shareText(reason.cases.length, found.slow.length)})</td>
+      {found.reasons.map((reason, place) => { const why = reasonWords(reason, names), wait = reason.kind === "wait" ? reason : null; return <tr key={why}><td>{why}{wait && <span className="timing-slow-after">after {afterWords(wait, names)}</span>}</td><td>{reason.cases.length.toLocaleString("en-US")} ({shareText(reason.cases.length, found.slow.length)}){inAll(reason) !== null && <span className="timing-slow-after" title="With the slow cases that have this reason beside the one they are counted under">in all {inAll(reason)!.toLocaleString("en-US")} ({shareText(inAll(reason)!, found.slow.length)})</span>}</td>
         <td title={wait ? `${Math.round(wait.here)} s` : undefined}>{wait && words(wait.here)}</td><td title={wait ? `${Math.round(wait.usual)} s` : undefined}>{wait && words(wait.usual)}</td>{common && <td>{told[place].map((line) => <span key={line} className="timing-slow-shared">{withUnits(sentence(line))}</span>)}</td>}
         {onFilterCases && <td><button type="button" className="btn-ghost" disabled={busy} title="Keep only these cases" aria-label={`Keep only the slowest cases with: ${why}`} onClick={() => onFilterCases(reason.cases.map((index) => cases.table.ids[index]), true, `slowest cases: ${why.charAt(0).toLowerCase() + why.slice(1)}`)}>Keep</button></td>}</tr>; })}
     </tbody></table></CardRows>

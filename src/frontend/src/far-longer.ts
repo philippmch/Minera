@@ -8,12 +8,17 @@ const TIMES = 1.5, WIDTHS = 3, FEWEST = 5, PART = 0.1;
 /** The slowest tenth is clearly slower than the others where its fastest case takes so many times as long as half of all do. */
 export const CLEARLY = 1.2;
 
+/** Far above: so many times the median, and so many widths of the middle half above that. */
+const above = (sorted: ArrayLike<number>, median: number): number => { const size = sorted.length, upper = sorted[Math.floor(0.75 * size)]; return Math.max(TIMES * median, upper + WIDTHS * (upper - sorted[size >> 2])); };
+/** Round QT: the duration above which another case takes far longer than these do: far above, and longer than 95% of them. */
+export const clearlyAbove = (sorted: ArrayLike<number>): number | null => { const size = sorted.length, median = sorted[size >> 1]; return median > 0 ? Math.max(above(sorted, median), sorted[Math.floor(0.95 * size)]) : null; };
+
 /** The duration above which so few cases lie, by all durations in order; null where none or too many do. */
 export function farLimit(sorted: ArrayLike<number>): number | null {
-  const size = sorted.length, median = sorted[size >> 1], upper = sorted[Math.floor(0.75 * size)];
+  const size = sorted.length, median = sorted[size >> 1];
   // Of a median of no time at all everything is far above.
   if (!(median > 0)) return null;
-  const limit = Math.max(TIMES * median, upper + WIDTHS * (upper - sorted[size >> 2]));
+  const limit = above(sorted, median);
   return sorted[size - FEWEST] > limit && !(sorted[size - Math.floor(PART * size) - 1] > limit) ? limit : null;
 }
 /** The same, where the slowest tenth begins at an ordinary time: those few are what is slow in this log. */

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–QS (2026-11-05 to 2026-12-30, cloud container)
+## Review-fix loop, rounds T–QT (2026-11-05 to 2026-12-30, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,46 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round QT, the hundred-seventieth usability round: which cases of a newer export take far longer than the open log's and why, any newer case step by step, the second reason of a slow case beside the first
+(big logs/speed/memory line, on QS). Frontend only.
+
+QS's first two ideas. "Newer events against this log" held steps against steps. Of 778 newer payouts 17 were on their way for up to eight weeks where half are over within 14.5 days, and the page said that all keep to what the log does and that no step typically takes longer: both true, and neither what whoever holds a new export against the old one has to know first.
+
+| | before | now |
+|---|---|---|
+| Newer payouts (778 cases) | nothing | "17 cases take far longer than nearly all of payouts_old.csv did: over 21.7 days, where half were over within 14.5 days. 9 of them are not over yet. 8 more had taken that long there already.", what made them slow, and each of them with its duration, its reason and its last step |
+| A newer case the open log does not have | its ID as plain text | a click shows it step by step right there: who, when, how long after the step before, how long that usually is in the open log, and how long it has been where it is |
+| A newer case the open log has | opened the Event log, which has only its old part | the same, old steps in grey, with "Show it on the Event log" |
+| Timing, "Why the slowest cases take so long", desk tickets | "Going through “Waiting for vendor”": 60% | also "in all 858 (96%)" |
+| the same, building permits | "Going through “Heritage review”": 10% | also "in all 161 (55%)" |
+
+What changed:
+- **How long is far longer** (`clearlyAbove` in far-longer.ts): one and a half times the median, three widths of the middle half above it, and longer than 95% of the open log's cases. Cases of the open log that still wait where cases usually go on are counted with what they have waited by its end: an offer nobody ever answers is as old there as in the newer file. Without that, about a hundred loan offers are told as news, while 391 of the open log's lay as long by its end.
+- **newer-slow.ts** (new): a newer case is taken from its first step in the open log on; one still at a step that four in five go on from is measured to the end of the newer file. `reasonsOf` of slow-where.ts says why, with what is usual taken from the open log alone (`usually`). Only the newer cases are read again, not both logs together.
+- newer-kept.ts: `newerJoinedSlices` joins the two for the rules and for this. Who did a step is read from the newer file also where no rule is set.
+- **newer-case.ts** (new): one case step by step. The four tables of the page share a row (`caseRow` in NewerEvents.tsx).
+- **The second reason** (`also` in slow-where.ts, `inAll`): each slow case is counted under what held it up most; "in all" counts every slow case that goes through the step too, or lost a quarter of its extra time at the same wait. On Timing, in the report ("60%, in all 96%"), and as a column "Also" of the Excel sheet. "In short" now says the whole share for a step they go through.
+
+Checked: in Chrome on logs cut in two by date (payouts, cultures, claims, loans, concrete, desk tickets, permits, 955,032 orders, and one where all cases are alike, which is told nothing), a newer file that holds the whole log again, phone width and dark, the Excel and Word files read; an independent count in Python gives the same numbers on payouts, claims, loans, desk tickets and the orders, and on cultures all but one case at the limit. The slow table on sixteen logs. 955,032 events: the whole page of newer events 0.5 s after the file is chosen once the log has settled, 2.5 s right after it opened. vitest 16,598 of 16,598 on LM-C310 (77c6f4bf). No C++ changed.
+
+Known: a case that waits where fewer than four in five go on is not told, however long it waits. What many of the slow newer cases share (a country, a supplier) is not looked for: only the case, the step, the time and who did it are read of the newer file.
+
+Lessons:
+- What is called news must have been looked for in the old log in the same way. The independent count found the loan offers; the page looked right.
+- An ID shown in a list must open what the list speaks of, not what another view happens to have.
+
+Ideas for QU, biggest first:
+- Newer events: what the slow newer cases share (read the columns that tell cases apart of them), and the same page from the start page ("Is this a later export of … ?").
+- The answer for split steps carries counts for every case (C++), so that the log need not be fetched to name them.
+- "Case paths as a prefix tree", "Event streams with every method" and the acquisition form still speak of methods; they are for those who look for them by name.
+- A diagram for POWL (it shows its own graph).
+- The workload of each person where some cells are empty: the backend refuses it ("workload resource must be a string", log_to_features.cpp).
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample. A slow machine and a slow room do not share a line there.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
 
 Round QS, the hundred-sixty-ninth usability round: the few cases that take far longer than all the others, from the rules and targets to a newer export held against them
 (big logs/speed/memory line, on QR and LM-C309). Frontend only.

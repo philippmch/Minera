@@ -78,9 +78,9 @@ describe("newer events against the open log's rules and targets", () => {
   const targets = caseTargets([{ amount: "5", unit: "days", span: ["Received", "Paid"] } satisfies TargetSetting], null), columns = columnsToKeep(rules, targets, traces);
   const held = (cases: readonly NewerCase[], own = rules, more = columns) => wholly(newerKeptSlices(cases, more, data, traces, { rules: own, targets, measure: calendarSeconds, clock: UTC_CLOCK, words }));
 
-  it("asks the file for who did a step and the columns the rules and targets name, and for nothing without any", () => {
+  it("asks the file for who did a step and the columns the rules and targets name, and without any only for who did it", () => {
     expect(columns).toEqual(["who", "lifecycle", "event:Amount", "event:Region"]);
-    expect(columnsToKeep([], [], traces)).toEqual([]);
+    expect(columnsToKeep([], [], traces)).toEqual(["who"]);
   });
   it("tells the cases that go against them now and did not before, and how", async () => {
     const table = await newerTableCases(new File([csv], "new.csv"), roles, undefined, columns) as NewerTable, kept = held(table.cases);

@@ -94,7 +94,7 @@ import { valueChangeSentence, valueText, type ValueChange } from "./value-change
 import { changePicture, endsPicture, mapPicture, periodsPicture, type ReportPicture } from "./report-pictures";
 import { namedWithUnit } from "./unit-words";
 
-import { afterWords, farSlowSentence, mostSlowWords, reasonWords, slowBesideIntro, slowIntro, slowSharedWords, type SlowCases, type SlowShared } from "./slow-where";
+import { afterWords, farSlowSentence, inAll, mostSlowWords, reasonWords, slowBesideIntro, slowIntro, slowSharedWords, type SlowCases, type SlowShared } from "./slow-where";
 export { shareText };
 
 /** A run of text; `b` in bold. */
@@ -1251,7 +1251,7 @@ function slowBlocks({ slowCases: slow, slowShared, data, duration }: ReportFindi
     { kind: "subheading", text: SLOW_PART },
     { kind: "text", small: true, text: [slowIntro(slow, duration)] },
     { kind: "table", columns: [{ header: "What made them slow" }, { header: "Slow cases", right: true }, { header: "After" }, { header: "Their wait", right: true }, { header: "Usual wait", right: true }, ...common ? [{ header: "What many of them share" }] : []],
-      rows: slow.reasons.map((reason, place) => [reasonWords(reason, names), `${count(reason.cases.length)} (${shareText(reason.cases.length, slow.slow.length)})`, ...reason.kind === "wait" ? [afterWords(reason, names), duration(reason.here), duration(reason.usual)] : ["", "", ""], ...common ? [shared[place]] : []]) },
+      rows: slow.reasons.map((reason, place) => [reasonWords(reason, names), `${count(reason.cases.length)} (${shareText(reason.cases.length, slow.slow.length)})${inAll(reason) === null ? "" : `, in all ${shareText(inAll(reason)!, slow.slow.length)}`}`, ...reason.kind === "wait" ? [afterWords(reason, names), duration(reason.here), duration(reason.usual)] : ["", "", ""], ...common ? [shared[place]] : []]) },
   ];
 }
 
