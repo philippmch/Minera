@@ -6,6 +6,7 @@
 // minutes for the slow analyzer that needs 33). Where a column names the part ("Test", "Item"), each part can be read as a
 // case. What is done for all of them ("Order placed", with no test) belongs to each, and stands in each.
 import { csvHeaderNames, csvRecords } from "./app-logic";
+import type { JoinedFileChoice } from "./csv-activity-join";
 import { csvCell } from "./csv-cells";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 import { keepStepsTogether } from "./csv-step-marks";
@@ -36,6 +37,9 @@ export const countsParts = ({ example: { parts } }: CaseParts): boolean => {
   const numbers = parts.map((part) => /^\d{1,6}$/.test(part) ? Number(part) : NaN).sort((a, b) => a - b), [first] = numbers;
   return first > 0 && first <= 100 && numbers.every((number) => number % first === 0 && number <= first * MOST_PARTS);
 };
+
+/** Whether a table read this way is asked about its parts: not one split at pauses, nor, round LM-C304, one of dates across whose case was read with a second column already. */
+export const mayHoldParts = (choice: Partial<Pick<JoinedFileChoice, "visits" | "steps" | "caseWith">> | undefined): boolean => !choice?.visits && !(choice?.steps && choice.caseWith?.length);
 
 const partsOf = sharedSlices<CaseParts | null>();
 export const casePartSlices = (traces: readonly Trace[]): Slices<CaseParts | null> => partsOf(traces, [], () => findParts(traces));

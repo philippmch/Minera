@@ -176,6 +176,7 @@ function differences(found: readonly { column: AmountColumn; kind: Kind }[]): { 
 }
 
 type Kind = 0 | 1 | 2;
+const IN_MONEY = /[(\[（](?:원|円|元|[$€£₹₩¥₽₺₴₫฿₪]|руб\.?|грн\.?|zł|Kč|Ft|лв\.?)[)\]）]\s*$/u;
 const TIME = /^(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?|tage?|wochen?|monate?|jahre?|stunden|minuten|time|zeit)$/u;
 /** Round LM-C242: "Minutes", "Duration (min)", "time_spent_seconds", "Talk Time": how long something took, written as a number. */
 const LASTED = /^(?:hours?|hrs?|h|days?|nights?|minutes?|mins?|min|seconds?|secs?|sec|ms|millis|milliseconds|duration|dauer|stunden|std|minuten|sekunden|tage|time|zeit|\p{L}*(?:dauer|zeit|zeiten|minuten))$/u;
@@ -220,6 +221,8 @@ export function amountKind(label: string): Kind | null {
   if (/^totals?$/u.test(own[0] ?? "") && own.length > 1 && !own.slice(1).some((word) => MONEY.test(word) || ALONE.test(word) || VALUE.test(word)) && (QUANTITY.test(end) || /[^su]s$/u.test(end))) return QUANTITY.test(end) ? 1 : 0;
   if (end === "size" && /^(?:deal|loan|contract|ticket|claim)$/u.test(own[own.length - 2] ?? "")) return 2;
   if (words.some((word) => MONEY.test(word)) || (words.some((word) => VALUE.test(word)) && words.some((word) => VALUE_OF.test(word)))) return 2;
+  // Round LM-C304: "수리비 (원)", "金額 (円)": the unit csv-amounts.ts wrote behind the name says what the name's own language does.
+  if (IN_MONEY.test(label)) return 2;
   if (words.some((word) => QUANTITY.test(word))) return 1;
   // Round LM-C206: a clinic's "Bill" and "Vet bill".
   if (end === "bill" && own[own.length - 2] !== "way") return 2;

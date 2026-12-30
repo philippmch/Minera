@@ -692,8 +692,12 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
   // service: "ID", "Order_Date", "Time_Orderd", "Time_Order_picked"): the couriers were the cases, and the minutes it took their steps.
   const eachItsOwn = () => /^(?:\w+[ _-])?(?:id|no|nr|key|number)$|[a-z](?:Id|ID)$/i.test(names[0].trim()) && columns[0].values.every(Boolean) && new Set(columns[0].values).size === rows.length && !suggestCsvColumns(names).activityColumn
     && !names.some((name, at) => at > 0 && (surelyStep(name) && !days.some((day) => day.index === at) || caseNamed(name) && /(?:id|no|nr|key|number|nummer|ref|case|order|ticket)$/i.test(name.trim()) && !/type|kind|class/i.test(name) && !personNamed(name) && new Set(columns[at].values).size > 1));
-  if (!days.length || facts.length < CLOCKS && !(facts.length === 2 && rows.length >= 10 && eachItsOwn())) return null;
   const stem = (name: string) => nameWords(name).filter((word) => !DATE_WORD.test(word)).join(" ");
+  // Round LM-C304: and where the timetable stands beside both of them (the flights of New York: "dep_time", "sched_dep_time", "arr_time", "sched_arr_time"):
+  // the planes were the cases, the airports they left from their steps, and nothing said how late they came.
+  const againstPlan = () => facts.every((clock) => { const own = stem(clock.name); return own !== "" && clocks.some((plan) => plan.planned && stem(plan.name).split(" ").includes(own)); }) && !suggestCsvColumns(names).activityColumn;
+  const ridden = days.length > 0 && facts.length === 2 && rows.length >= 10 && againstPlan();
+  if (!days.length || facts.length < CLOCKS && !ridden && !(facts.length === 2 && rows.length >= 10 && eachItsOwn())) return null;
   const main = days.find((column) => !column.planned) ?? days[0];
   const dayOf = (clock: { name: string }) => days.find((column) => stem(column.name) !== "" && stem(column.name) === stem(clock.name)) ?? main;
   // Times that do not follow each other along the row are something else (a set-up time, opening hours).

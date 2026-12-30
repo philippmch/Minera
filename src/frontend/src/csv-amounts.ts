@@ -17,7 +17,8 @@ import { tableJob } from "./table-jobs";
 import { eachPieceBy, fileRewrittenBy } from "./table-work";
 
 const SIGN = "[-+\\u2212]";
-const CURRENCY = "(?:US|A|AU|C|CA|HK|NZ|S|R|MX)?\\$|[€£¥₹₩₽₺₪฿₴₫₦]|(?:USD|EUR|GBP|CHF|JPY|CNY|RMB|INR|AUD|CAD|NZD|SEK|NOK|DKK|PLN|CZK|HUF|RON|BGN|TRY|RUB|UAH|ILS|ZAR|BRL|MXN|ARS|CLP|COP|SGD|HKD|KRW|TWD|THB|MYR|IDR|PHP|VND|AED|SAR|QAR|EGP|NGN|KES)|kr\\.?|zł|Kč|Ft|Fr\\.|Rs\\.?";
+// Round LM-C304: "35,000원", "1,200円", "3 500 руб.": the currency's own word behind the number, as shops and service desks there write it.
+const CURRENCY = "(?:US|A|AU|C|CA|HK|NZ|S|R|MX)?\\$|[€£¥₹₩₽₺₪฿₴₫₦]|(?:USD|EUR|GBP|CHF|JPY|CNY|RMB|INR|AUD|CAD|NZD|SEK|NOK|DKK|PLN|CZK|HUF|RON|BGN|TRY|RUB|UAH|ILS|ZAR|BRL|MXN|ARS|CLP|COP|SGD|HKD|KRW|TWD|THB|MYR|IDR|PHP|VND|AED|SAR|QAR|EGP|NGN|KES)|kr\\.?|zł|Kč|Ft|Fr\\.|Rs\\.?|원|円|元|руб\\.?|грн\\.?|лв\\.?";
 // A single capital ("42 L", "10 M") is a size as often as a unit.
 const UNIT = "%|kg|KG|Kg|g|mg|MG|t|to|TO|lbs?|LBS?|oz|OZ|km|KM|cm|CM|mm|MM|m|m²|m2|M2|m³|m3|M3|mi|ft|l|ml|ML|cl|hl|gal|kWh|KWH|MWh|kW|pcs?|PCS?|pieces|ea|EA|stk\\.?|Stk\\.?|STK|Stück|ST|units?";
 const AMOUNT = new RegExp(`^(${SIGN})?\\s*(${CURRENCY})?\\s*(${SIGN})?\\s*(\\d[\\d.,' ]*\\d|\\d|[.,]\\d+)\\s*(${SIGN})?\\s*(${CURRENCY}|${UNIT})?\\s*(${SIGN})?$`);
@@ -198,7 +199,7 @@ export interface AmountColumn { name: string; index: number; unit: string; decim
 const isCurrency = (unit: string) => new RegExp(`^(?:${CURRENCY})$`).test(unit);
 const SAME_UNIT: Readonly<Record<string, string>> = { "$": "usd", "€": "eur", "£": "gbp", "¥": "jpy", "₹": "inr", "%": "percent|pct|prozent" };
 
-const CODES: Readonly<Record<string, string>> = { "€": "EUR", "£": "GBP", "₹": "INR", "US$": "USD", "A$": "AUD", "AU$": "AUD", "C$": "CAD", "CA$": "CAD", "HK$": "HKD", "NZ$": "NZD", "S$": "SGD", "R$": "BRL", "MX$": "MXN", "zł": "PLN", "Kč": "CZK", "Ft": "HUF", "RMB": "CNY" };
+const CODES: Readonly<Record<string, string>> = { "€": "EUR", "£": "GBP", "₹": "INR", "US$": "USD", "A$": "AUD", "AU$": "AUD", "C$": "CAD", "CA$": "CAD", "HK$": "HKD", "NZ$": "NZD", "S$": "SGD", "R$": "BRL", "MX$": "MXN", "zł": "PLN", "Kč": "CZK", "Ft": "HUF", "RMB": "CNY", "₩": "KRW", "원": "KRW", "円": "JPY", "元": "CNY", "₽": "RUB", "руб": "RUB", "руб.": "RUB", "грн": "UAH", "грн.": "UAH", "лв": "BGN", "лв.": "BGN" };
 /** One word for one currency: "€" and "EUR" are the same; a bare "$" stays, whose it is is not said. */
 const codeOf = (unit: string): string => CODES[unit] ?? unit;
 

@@ -1365,19 +1365,19 @@ function withValuesJoined(told: readonly CombinedCause[], sides: readonly Int8Ar
       if (joined.waits?.ofKind || other.waits?.ofKind || !asEnds && !(joined.waits && other.waits && joined.waits.from === other.waits.from && joined.waits.to === other.waits.to)) continue;
       const own = [0, 1].find((at) => other.causes.some((cause) => same(cause, joined.causes[at])));
       if (own === undefined) continue;
-      const shared = joined.causes[own], value = joined.causes[1 - own]!, at = other.causes.findIndex((cause) => same(cause, shared)), more = other.causes[1 - at]!;
-      if (value.kind !== "value" || more.kind !== "value" || value.key !== more.key || !value.sought || !more.sought || !("value" in value.sought) || !("value" in more.sought) || value.sought.item || more.sought.item) continue;
+      const shared = joined.causes[own], value = joined.causes[1 - own]!, at = other.causes.findIndex((cause) => same(cause, shared)), more = other.causes[1 - at]!, days = besideDays(value, more);
+      if (!days && (value.kind !== "value" || more.kind !== "value" || value.key !== more.key || !value.sought || !more.sought || !("value" in value.sought) || !("value" in more.sought) || value.sought.item || more.sought.item)) continue;
       // 0: both; 1: the first thing alone; 2: the second alone. Here the thing they share is the first, whichever it was.
       const withShared = (from: Int8Array, place: number, index: number) => from[index] === 0 || from[index] === 1 + place, withValue = (from: Int8Array, place: number, index: number) => from[index] === 0 || from[index] === 2 - place, before = side, beside = sides[next];
       const both = Int8Array.from(before, (_, index) => before[index] < 0 || beside[index] < 0 ? -1 : (withShared(before, own, index) ? 0 : 2) + (withValue(before, own, index) || withValue(beside, at, index) ? 0 : 1));
-      const causes = [shared, { ...value, words: orWords([...orParts(value.words), ...orParts(more.words)]), sought: { ...value.sought, or: [...(value.sought.or ?? []), more.sought.value, ...(more.sought.or ?? [])] } }] as const, ids = Int32Array.from(new Set([...joined.ids, ...other.ids])).sort();
+      const causes = [shared, days ?? withWords(value as OfValue, more as OfValue)] as const, ids = Int32Array.from(new Set([...joined.ids, ...other.ids])).sort();
       if (asEnds) {
         const { cases, held } = count(joined, both), shares = held.map((one, place) => one / cases[place]), [mine, theirs] = [joined.comes!, other.comes!].map((comes) => comes.held / comes.cases);
         // Only two that go alike, and by which the cases without either stand as far off as before.
         if (Math.min(...cases.slice(0, 3)) === 0 || Math.abs(mine - theirs) > ALIKE || !together(shares[0], shares[1], shares[2], cases[3] ? shares[3] : Math.min(shares[1], shares[2]))) continue;
         joined = { causes, ids, comes: { ...joined.comes!, cases: cases[0], held: held[0], others: cases[1] + cases[2] + cases[3], othersHeld: held[1] + held[2] + held[3], alone: [{ cases: cases[1], held: held[1] }, { cases: cases[2], held: held[2] }] } };
       } else {
-        const [mine, theirs] = [joined.waits!.median, other.waits!.median], waits = Math.max(mine, theirs) <= AS_LONG * Math.min(mine, theirs) ? timed(joined, both, causes) : null;
+        const [mine, theirs] = [joined.waits!.median, other.waits!.median], waits = Math.max(mine, theirs) <= (days ? DAYS_AS_LONG : AS_LONG) * Math.min(mine, theirs) ? timed(joined, both, causes) : null;
         if (!waits) continue;
         joined = { causes, ids, waits };
       }
@@ -1404,8 +1404,22 @@ const orWords = (parts: readonly string[]): string => {
 const orParts = (words: string): string[] => words.split(/ or |(?<=”), (?=“)/u);
 /** By how much two values' shares may differ and be told as one. */
 const ALIKE = 0.1;
-/** And how many times as long the one's times may be as the other's. */
-const AS_LONG = 1.2;
+/** And how many times as long the one's times may be as the other's; round LM-C304: of two days beside each other. */
+const AS_LONG = 1.2, DAYS_AS_LONG = 1.5;
+type OfValue = Extract<Cause, { kind: "value" }> & { sought: Extract<Sought, { value: string }> };
+const withWords = (value: OfValue, more: OfValue): Cause => ({ ...value, words: orWords([...orParts(value.words), ...orParts(more.words)]), sought: { ...value.sought, or: [...(value.sought.or ?? []), more.sought.value, ...(more.sought.or ?? [])] } });
+/** The days cases start on that a cause names, from Monday on (0). */
+const startDays = (cause: Cause): { from: number; length: number } | null => cause.kind === "day" ? { from: (cause.day + 6) % 7, length: 1 } : cause.kind === "when" && cause.step === null && cause.window.unit === "day" ? cause.window : null;
+/**
+ * Round LM-C304: two days beside each other as one: what comes from a kitchen's grill takes 15 minutes on a Saturday and 12 on a Friday, 7 on other days,
+ * and these were the first two lines of the log.
+ */
+function besideDays(a: Cause, b: Cause): Cause | null {
+  const [one, other] = [startDays(a), startDays(b)];
+  if (!one || !other) return null;
+  const from = (one.from + one.length) % 7 === other.from ? one.from : (other.from + other.length) % 7 === one.from ? other.from : -1;
+  return from < 0 ? null : { kind: "when", step: null, window: { unit: "day", from, length: one.length + other.length } };
+}
 
 /**
  * Round LM-C179: whether the cases of both take no longer than those of one of the two alone that end the same way. Half of the

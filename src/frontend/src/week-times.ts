@@ -1220,7 +1220,8 @@ export const weekCasesWords = (item: WeekFinding, names: readonly string[]): str
 /** Round LM-C181: pairs of a weekday and one thing the cases have, without those whose wait is told by the day the step before was done on: operations in Theatre 2 wait on a Monday.
  * Round LM-C220: nor by the day the cases started where that comes of it: parcels sent on a Friday reach Leipzig at the weekend, and it is then that they lie there. */
 export const withoutSaidOfDay = (combined: readonly CombinedCause[], week: readonly WeekFinding[]): CombinedCause[] => combined.filter(({ causes, waits }) => {
-  const day = causes.find((cause) => cause.kind === "day"), other = causes.find((cause) => cause.kind !== "day");
+  // Round LM-C304: or two days beside each other.
+  const ofADay = (cause: CombinedCause["causes"][number]) => cause.kind === "day" || cause.kind === "when" && cause.step === null && cause.window.unit === "day", day = causes.find(ofADay), other = causes.find((cause) => !ofADay(cause));
   if (!waits || !day || !other) return true;
   const isIt = (item: WithWhom) => other.kind === "who" ? [item.by?.name, item.sent?.name].some((name) => name?.trim().toLowerCase() === other.name.trim().toLowerCase()) : (other.kind === "value" || other.kind === "on") && item.where?.label === other.key && `“${item.where.value}”` === other.words;
   return !week.some((item) => item.kind === "wait" && item.window.unit === "day" && item.from === waits.from && item.to === waits.to && isIt(item));

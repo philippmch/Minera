@@ -4710,6 +4710,8 @@ export const withoutOnesOfValues = (steps: readonly StepStandOut[], values: read
 
 /** Round LM-C178: the part of the cases through a step that must end with it for the line to be told of those that end so. */
 const NEARLY_ALL_END = 0.9;
+/** Round LM-C304: the share of the cases that do a step where the few without it are asked how many steps less they do, and that many. */
+const MOST_DO_IT = 0.8, STEPS_LESS = 2;
 
 /** Round OQ: the part of a step's cases that must take it once only for the others to be told of as taking longer. */
 const ONCE_ONLY = 0.02;
@@ -4852,6 +4854,14 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
       if (!again || Math.sign(again.median - again.othersMedian) !== Math.sign(gap(item))) found.splice(at, 1);
     }
   }
+  /** How many different steps less the other cases typically do than these. */
+  function* stepsLess(members: readonly number[]): Slices<number> {
+    const having = new Uint8Array(traces.length), counts = new Float64Array(traces.length), at = new Int32Array(activities.length).fill(-1);
+    for (const index of members) having[index] = 1;
+    yield* inChunks(timed.length, (from, to) => { for (let place = from; place < to; place++) { const index = timed[place], own = stepsIn(traces[index]); for (let event = 0; event < own.length; event++) if (at[own[event]] !== index) { at[own[event]] = index; counts[index]++; } } });
+    const typically = (own: readonly number[]) => inOrder(numbersOf(Float64Array, own, (index) => counts[index]))[own.length >> 1];
+    return typically(members) - typically(timed.filter((index) => !having[index]));
+  }
   /**
    * Whether cases through a step end otherwise than the rest, most of which never came to it; and those that did come past
    * it on another way: through a step that follows it, where both are taken, and that no case ends with.
@@ -4926,6 +4936,9 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
       // Round LM-C303: "Cases going through “Checkout Started” take longer: typically 10.8 days, the others 1.3 days", of an app most of whose users leave
       // off before it: whoever comes to a later step has taken longer to get there, and nobody came past it another way.
       if (further && leftOff >= 0.5 * (timed.length - item.members.length)) continue;
+      // Round LM-C304: "Cases going through “On scene” take longer: typically 1.7 hours, the others 7.9 minutes", of ambulances stood down on the way: where nearly
+      // every case does a step and the few without it do several others less as well, they are done sooner because of all of them.
+      if (item.members.length >= MOST_DO_IT * timed.length && (yield* stepsLess(item.members)) >= STEPS_LESS) continue;
     }
     kept.push(item);
   }

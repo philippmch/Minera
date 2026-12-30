@@ -551,6 +551,9 @@ export function suggestCsvColumns(names: readonly string[]): CsvRoleColumns {
   for (const {native} of CSV_ROLE_NAMES) for (const name of native) if (names.includes(name)) taken.add(name);
   for (const {role, native, common} of CSV_ROLE_NAMES) {
     if (native.some(name => names.includes(name))) continue;
+    // Round LM-C304: "Check # + Menu Item" beside "Check #" and "Menu Item" is the case Minera made of them (csv-case-join.ts), in a log it saved as CSV.
+    const made = role === "caseColumn" ? names.find(name => name.includes(" + ") && name.split(" + ").every(part => names.includes(part))) : undefined;
+    if (made !== undefined) { result[role] = made; taken.add(made); continue; }
     for (const wanted of common) {
       const match = wanted === CASE_ID_NAMES
         ? CASE_ID_PATTERNS.map(pattern => names.find(name => !taken.has(name) && pattern.test(normalize(name)))).find(name => name !== undefined)

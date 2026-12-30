@@ -453,6 +453,8 @@ const MOST_OF_IT = 0.6, MOST_OF_THEM = 0.8;
 const SOME_OF_THEM = 0.1;
 /** Round LM-C142: from this far apart on what comes of the cases with a value is told before the last of the news. */
 const FAR_APART = 0.3;
+/** Round LM-C304: the part of the cases that wait many times as long somewhere, for it to be told however little of all the time it is. */
+const SHORT_WAIT_CASES = 0.05;
 /** Round LM-C201: or so many times as often, and so far apart: that comes before what is only a figure of the log. */
 const MANY_TIMES = 3, MANY_TIMES_GAP = 0.12, /** Round LM-C289: or, of ten times as often. */ TEN_TIMES_GAP = 0.07;
 /** Round LM-C263: and of cases that came to nothing: 18% of the patients without a reminder do not come, 6% of the others. */
@@ -1017,7 +1019,10 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   if (rule && nothingDiffers) tellOutcome(rule, "here");
   // Round OX: nor that one of a trial's forty sites takes six days to answer a query, the others less than two: little time of all, and all there was to say.
   const farthest = rule || !nothingDiffers ? undefined : longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => item.median >= MANY_TIMES * item.othersMedian) }, 0, 0);
+  // Round LM-C304: nor, last and where there is room, that one station's crews take 4 minutes to set off, the others' under one, beside an hour at the hospital.
+  const besideFar = [held, alsoHeld, thirdHeld, slightWait, oneOfMany], shortWait = farthest || rule && nothingDiffers ? undefined : longestHeld({ ...f, waitingLonger: waitsApart.filter((item) => !told(item) && item.label !== value?.label && item.median >= MANY_TIMES * item.othersMedian && item.cases >= SHORT_WAIT_CASES * total && !besideFar.some((other) => other && (other === item || other.label === item.label || sameWaitOf(item, other)))) }, 0, 0);
   if (farthest) tell({ view: "log", kind: "here" }, ["Cases with ", { b: farthest.label }, ` typically wait ${duration(farthest.median)} ${waitFor(farthest, activityNames)}, the others ${duration(farthest.othersMedian)}.`]);
+  if (shortWait && !newlyLonger(shortWait.label)) { tell({ view: "log", kind: "slight" }, ["Cases with ", { b: shortWait.label }, ` typically wait ${duration(shortWait.median)} ${waitFor(shortWait, activityNames)}, the others ${duration(shortWait.othersMedian)}.`]); of(casesWithValue(shortWait, total, stepAt(shortWait.onStep ? shortWait.step : null))); }
   // "over 99%" begins a sentence like any other word.
   // Round LM-C252: whose cases do a step again is among the first lines, unless another line tells what is with these cases, or since when more do it.
   // Round LM-C289: where another line does, it comes last, if there is room: that a third of the volunteers' samples go back for labels is why they are received twice.

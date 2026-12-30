@@ -290,7 +290,7 @@ import { StepDetailsNotice } from "./components/StepDetailsNotice";
 import { fileWithStepDetails, xesWithStepDetails } from "./step-details";
 import { IdsAgainNotice } from "./components/IdsAgainNotice";
 import { BurstsNotice, PauseSelect } from "./components/PauseNotice";
-import { fileWithPartsApart, xesWithPartsApart } from "./case-parts";
+import { fileWithPartsApart, mayHoldParts, xesWithPartsApart } from "./case-parts";
 import { fileWithIdsApart, xesWithIdsApart } from "./ids-again";
 import { xesWithPauses } from "./log-pauses";
 import { WHOLE_TABLE } from "./csv-visits";
@@ -2395,7 +2395,7 @@ export default function App() {
   // Round LM-C12: the open table's columns chosen again (a wrong guess, or the times in another column), starting
   // from the columns it was read with; the picked file opens again with the new ones.
   // Round LM-C94: with `split`, only the pause that starts a new case is another one, and the log opens without asking.
-  const chooseColumnsAgain = (initial: Partial<Record<CsvPickerRole, string>>, split?: {pause: number | undefined}) => {
+  const chooseColumnsAgain = (initial: Partial<Record<CsvPickerRole, string>>, split?: {pause: number | undefined}, caseWith?: string[]) => {
     if (!source?.picked) return;
     const roles = new Set<string>(CSV_PICKER_ROLES.map(role => role.key));
     const kept = Object.fromEntries(Object.entries(source.openOptions ?? {}).filter(([key]) => !roles.has(key))) as MineOptions;
@@ -2405,7 +2405,7 @@ export default function App() {
     if (joined) {
       const roles = Object.fromEntries(Object.entries(joined.roles).filter(([, value]) => value)) as Partial<Record<CsvPickerRole, string>>;
       if (split && split.pause === undefined && roles.resourceColumn === roles.caseColumn) delete roles.resourceColumn;
-      setColumnChoice({picked: joined.file, file: joined.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, again: true, initial: roles, ...madeColumns(joined), ...(split ? {initialPause: split.pause, auto: true, tab: shownTab} : {})});
+      setColumnChoice({picked: joined.file, file: joined.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, again: true, initial: roles, ...madeColumns(joined), ...(split ? {initialPause: split.pause, auto: true, tab: shownTab} : {}), ...(caseWith ? {initialCaseWith: caseWith, auto: true, tab: shownTab} : {})});
       return;
     }
     setColumnChoice({picked: source.picked, file: source.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, again: true, initial, ...(split ? {initialPause: split.pause, auto: true, tab: shownTab} : {})});
@@ -2765,9 +2765,11 @@ export default function App() {
           else void readRewritten((file, delimiter, id, apart, {activityColumn: step, timestampColumn: time}) => step && time ? fileWithIdsApart(file, delimiter, {id, step, time}, rule, apart) : Promise.resolve(file));
         }} />
       )}
-      {source && !mining && !columnChoice && !filtersActive && (canReadTogether && !joinedFileChoice(source.picked)?.steps && !joinedFileChoice(source.picked)?.visits || canReadXesTogether) && ["log", "dfg", "timing"].includes(shownTab) && (
+      {source && !mining && !columnChoice && !filtersActive && (canReadTogether && mayHoldParts(joinedFileChoice(source.picked)) || canReadXesTogether) && ["log", "dfg", "timing"].includes(shownTab) && (
         <CasePartsNotice key={`parts${cacheGeneration.current}`} data={data} log={shownLogName(source.file.name)} onApply={({ column }) => {
-          if (canReadXesTogether) void readXesRewritten((file, apart) => xesWithPartsApart(file, column, apart));
+          // Round LM-C304: a kitchen's checks, a row for each dish with its times beside it: "Ordered" of all of them is one step of the check, so the table is read again with the dish.
+          if (joinedFileChoice(source.picked)?.steps) chooseColumnsAgain({}, undefined, [column]);
+          else if (canReadXesTogether) void readXesRewritten((file, apart) => xesWithPartsApart(file, column, apart));
           else void readRewritten((file, delimiter, id, apart) => fileWithPartsApart(file, delimiter, id, column, apart));
         }} />
       )}
