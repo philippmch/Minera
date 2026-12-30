@@ -36,13 +36,15 @@
 .query-column { font: 12px var(--font-mono); padding: 2px 8px; border: 1px solid var(--line-soft); background: var(--paper-raised); color: var(--ink); cursor: pointer; border-radius: 3px; }
 .query-column:hover { border-color: var(--line); }
 .query-settings { margin: 16px 0; padding: 12px 0; border-top: 1px solid var(--line-soft); }
-.query-settings > summary { cursor: pointer; }
+.query-settings > summary, .query-sql > summary, .query-more > summary { cursor: pointer; }
+/* Round QN: the SQL of a question is there to open. */
+.query-sql { margin: 4px 0 0; padding: 12px 0 0; border-top: 1px solid var(--line-soft); }.query-sql > summary { font-size: 14px; }.query-more { margin-top: 14px; }
 .query-text { display: block; margin: 16px 0; }
 .query-text > span { display: block; margin-bottom: 6px; }
 .query-text textarea { width: 100%; padding: 10px; font: 13px var(--font-mono); background: var(--paper-raised); color: var(--ink); border: 1px solid var(--line); resize: vertical; }
 .query-model { flex: 1 1 250px; min-width: 0; }
 .query-options .query-model input { width: 100%; }
-.query-actions .btn-open { font: inherit; cursor: pointer; }
+.query-actions .btn-open { cursor: pointer; }
 .query-table-wrap { width: 100%; overflow-x: auto; }
 .query-table-wrap table { min-width: 100%; width: max-content; }
 .query-table-wrap td { max-width: 380px; overflow-wrap: anywhere; }
@@ -79,7 +81,14 @@
 .transformation-list select,.transformation-list textarea { width:100%;min-width:0;border:1px solid var(--line);background:var(--paper);color:var(--ink);padding:8px;font:13px var(--font-mono); }
 .transformation-inspection > p,.transformation-inspection > .query-actions,.transformation-inspection > details { margin:16px 24px; }
 .transformation-inspection pre { white-space:pre-wrap;overflow-wrap:anywhere; }
-.transformation-hub { padding:16px 24px; }.preparation-graph { min-width:0;padding-bottom:24px; }
+/* Round QN: what Transform can make, to choose from. */
+.transformation-hub { padding: 16px 24px 28px; }.transformation-hub .panel-head, .transformation-hub .query-intro { padding-inline: 0; }
+.transformation-aims { margin-top: 22px; }.transformation-aims h3 { margin: 0 0 10px; font-size: 15px; font-weight: 650; }.transformation-back { padding: 16px 0 0; }
+@media (max-width: 900px) { .transformation-aims .landing-sample-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .transformation-aims .landing-sample-grid { grid-template-columns: minmax(0, 1fr); } }
+/* Round QN: hardly two cases take the same path; above the map, over both of its columns. */
+.main-steps-note { margin: 0; padding: 12px 0; font-size: 14px; line-height: 1.5; }
+.preparation-graph { min-width:0;padding-bottom:24px; }
 .structural-workspace { min-width:0; }.structural-workspace .query-options .filters-field { flex:1 1 240px;min-width:0; }.structural-workspace .query-options input { width:100%; }.structural-inspection { min-width:0;padding-bottom:24px; }.structural-inspection > p,.structural-inspection > details,.structural-inspection > .query-actions { margin:16px 24px; }.structural-inspection pre { white-space:pre-wrap;overflow-wrap:anywhere;max-height:450px;overflow:auto; }
 .ocel-workspace-hub { padding:16px 24px; }.ocel-analysis-workspace,.ocel-analysis-inspection { min-width:0;padding-bottom:24px; }.ocel-analysis-workspace .query-options .filters-field { flex:1 1 230px;min-width:0; }.ocel-analysis-workspace .query-options input { width:100%; }.ocel-feature-switches { display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:16px 0; }.ocel-feature-switches select { width:100%; }.ocel-analysis-inspection > p,.ocel-analysis-inspection > pre,.ocel-analysis-inspection > .query-actions,.ocel-analysis-inspection > details { margin:16px 24px; }.ocel-analysis-inspection pre { white-space:pre-wrap;overflow-wrap:anywhere;max-height:500px;overflow:auto; }
 @media(max-width:600px){.ocel-workspace-hub{padding-inline:12px;}.ocel-feature-switches{grid-template-columns:minmax(0,1fr);}.ocel-analysis-inspection > p,.ocel-analysis-inspection > pre,.ocel-analysis-inspection > .query-actions,.ocel-analysis-inspection > details {margin-inline:12px;}}

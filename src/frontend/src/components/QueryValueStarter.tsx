@@ -9,8 +9,8 @@ import { casesWithValuesSql, columnValuesSql, queryValues, valueColumns, valueLo
  */
 export function QueryValueStarter({ schema, engine, roles, table, disabled, onAsk }: {
   schema: LogQuerySchema; engine: QueryEngine; roles: QueryRoles; table: string; disabled: boolean;
-  /** Puts the SQL in the editor and runs it. */
-  onAsk: (sql: string | null) => void;
+  /** Puts the SQL in the editor and runs it; `words`: what it finds. */
+  onAsk: (sql: string | null, words: string) => void;
 }) {
   const columns = useMemo(() => valueColumns(schema.columns, roles, schema.event_index_column), [schema, roles]);
   const [column, setColumn] = useState("");
@@ -42,7 +42,7 @@ export function QueryValueStarter({ schema, engine, roles, table, disabled, onAs
   const count = (value: QueryValue) => `${value.count.toLocaleString("en-US")} ${value.count === 1 ? unit.slice(0, -1) : unit}`;
   const matched = chosen ? [chosen, ...(alike ? lookalikes : [])] : [];
   return <>
-    <div className="query-starter-row query-value-starter"><span>Keep {roles.case ? "cases" : "events"} where</span>
+    <div className="query-starter-row query-value-starter"><span>{roles.case ? "Cases" : "Events"} where</span>
       <select aria-label="Column" value={column} disabled={disabled} onChange={(event) => pick(event.target.value)}>
         <option value="">a column…</option>
         {columns.map((name) => <option key={name} value={name}>{name}</option>)}
@@ -52,9 +52,9 @@ export function QueryValueStarter({ schema, engine, roles, table, disabled, onAs
       {values && (values.length ? <select aria-label="Value" value={String(picked)} onChange={(event) => setPicked(Number(event.target.value))}>
         {values.map((value, index) => <option key={index} value={String(index)}>{value.text} ({count(value)})</option>)}
       </select> : <span className="panel-meta">No values to compare in this column.</span>)}
-      {chosen && <button type="button" className="btn-ghost" disabled={disabled} onClick={() => onAsk(casesWithValuesSql(roles, table, engine, column, matched.map((value) => value.value), never))}>Show these {roles.case ? "cases" : "events"}</button>}
+      {chosen && <button type="button" className="btn-ghost" disabled={disabled} onClick={() => onAsk(casesWithValuesSql(roles, table, engine, column, matched.map((value) => value.value), never), `${unit} ${never ? "without" : "with"} ${column} “${chosen.text}”`)}>Show these {roles.case ? "cases" : "events"}</button>}
     </div>
-    {more && <p className="model-graph-note">The list shows the 500 values with the most {unit}; write any other in the SQL below.</p>}
+    {more && <p className="model-graph-note">The list shows the 500 values with the most {unit}; write any other in SQL below.</p>}
     {error && <p className="error-banner" role="alert">{error}</p>}
     {lookalikes.length > 0 && <p className="model-graph-note lookalike-values-note">“{chosen!.text}” seems to be written in other ways too: {lookalikes.map((value) => `“${value.text}” (${count(value)})`).join(", ")}.{" "}
       <label className="query-check"><input type="checkbox" checked={alike} onChange={(event) => setAlike(event.target.checked)} /> Match those too</label></p>}

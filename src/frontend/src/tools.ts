@@ -217,8 +217,8 @@ export const VIEWS: readonly ViewSpec[] = [
   { id: "resources", group: "analyze", title: "Resources", summary: "Who does which steps, how fast, and who hands work to whom: people, roles and social networks." },
   { id: "clustering", group: "analyze", title: "Clustering", summary: "Groups of similar cases, and what sets each group apart." },
   { id: "embeddings", group: "analyze", title: "Search and embeddings", summary: "Find similar cases and embed the log." },
-  { id: "query", group: "prepare", title: "Query and filter", summary: "SQL queries and natural-language filters that open as a new log." },
-  { id: "transformation", group: "prepare", title: "Transform", summary: "Feature, label and log transformations." },
+  { id: "query", group: "prepare", title: "Query and filter", summary: "Ready questions about the log, cases picked by what they do, and SQL for everything else." },
+  { id: "transformation", group: "prepare", title: "Transform", summary: "Tables for statistics and forecasts, new logs made out of this one, and files of other programs." },
   { id: "anonymization", group: "prepare", title: "Anonymize", summary: "Anonymize the log before sharing it." },
   { id: "llm", group: "assist", title: "Ask a model", summary: "Ask a language model about this log and its views." },
 ];

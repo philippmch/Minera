@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–QF (2026-11-05 to 2026-12-30, cloud container)
+## Review-fix loop, rounds T–QN (2026-11-05 to 2026-12-30, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,47 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round QN, the hundred-sixty-fourth usability round: a simple model where every case takes a path of its own, Query without SQL, Transform asks what you want to make
+(big logs/speed/memory line, on LM-C306 and QM). Frontend only.
+
+QM's second and third ideas. Compare, Timeline, Query and filter and Transform were gone through as somebody who sees them for the first time, on generated logs of returns, a town office and loans in German; a hospital's 1,500 stays with 1,434 different paths were made for the first part. The diagram in Export (first idea) was there already: it draws what the model view shows.
+
+| | before | now |
+|---|---|---|
+| the model of the hospital's stays | 22 steps with 20 forks, "Every path" the only choice | opens on "Main steps": the 6 steps that most cases do, and do once; 93% of the stays do them as drawn |
+| the first page, the map and Conformance of such a log | "1,434 different paths for 1,500 cases", nothing to do about it | "6 of the 22 steps are done once by most cases, the others at any time between them.", with "Keep only the 6 main steps" (undone as any filter); after it the usual way, main paths and the check work as on any log |
+| Query and filter | an SQL field first, "Execute query", a table with a row limit | questions and rows to fill in, "Cases that go through / never go through", the answer under its own name with "453 of 7,000 cases", **"Keep only these 453 cases"** on every view, "Open them as a log of their own", Excel; the SQL is there to open |
+| Transform | four tabs: "Features, targets & labels", "Prepare logs & event data", "Case paths & waiting work", … | "What do you want to make?", fifteen answers in four groups, each opens the page that makes it, set to it |
+| its tables | "succession:concept:name@Label sent#Label expired", 1177844.0625 | "Label sent, then Label expired", "13.6 days"; the files keep the exact names and seconds |
+| a row for each week | "temporal activity and resource columns are required" on every CSV; month, quarter and year refused | works; each week, month, quarter or year is named by its last day ("Up to") |
+
+What changed:
+- **Main steps** (new main-steps.ts, components/MainStepsOffer.tsx): steps that at least half (or 60, 70, 80%) of the cases do exactly once, 3 to 14 of them, taken where the common paths between them hold 60% of the cases. Only for logs whose main paths hold under half of the cases and that have more than half as many paths as cases; the harness' ordinary logs show nothing of it. `commonPathsRun` holds the model against each case's path between those steps.
+- **Query** (QueryWorkspace.tsx, `casesFoundSql`, `caseIdsFoundSql`): whatever lists whole events, own SQL too, says how many cases it is of and can be kept as a filter. "Read them all" in place of the row limit.
+- **Transform** (TransformationHub.tsx `AIMS`, new feature-words.ts). A new workspace belongs into `AIMS` under what somebody wants to have in the end.
+- Clustering's other settings in plain words. Compare and Timeline read well and were left as they are.
+
+Checked: in Chrome each of the fifteen answers opened and four tables made on returns and the town office's log, Query on returns and on the loans at phone width (questions, kept, undone, read all, Excel), Main steps from the first page to Conformance. 955,004 events: the longest cases after 1.6 s, 13,500 cases found after 2.1 s and kept after 0.9 s, the table of weeks after 2.4 s, longest page stop 0.14 s. 45,000 stays with 38,990 paths (612,289 events): open after 1.8 s, the line about the main steps 1.1 s later, their model after 2.1 s, longest page stop 0.41 s. The whole frontend test run on LM-C306 passes (16,428 of 16,428, with this round's own 11). No C++ changed.
+
+Known: on a log with cells left empty in the column for who did it, "Times and workload" leaves out the workload of each person, as before: the backend refuses a workload with empty names ("workload resource must be a string").
+
+Lessons:
+- A page that asks for a method sends people away who know what they want to have; ask for that and choose the method.
+- A default that is a standard name ("org:resource") finds nothing in a CSV: take the column's own name from `schema.roles` (`requestLogQuerySchema(signal, true)`).
+- A time grouping's label may be the last day of its span: look at the first row before calling it "From".
+
+Ideas for QO, biggest first:
+- The pages behind Transform were opened, not all gone through: "Case paths and waiting work" (its trie and interval settings), "Replay event streams", "Relate logs and events", "Inspect and convert model files" still speak of methods in places.
+- "Steps of one name told apart" names them "Goods inspected_0", "_1": say what stands around each instead ("Goods inspected, after Parcel received").
+- The rows of "What comes next" name the event by its number only; its step and time would make it readable.
+- A diagram for POWL (it shows its own graph).
+- The workload of each person where some cells are empty (backend, see above).
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample. A slow machine and a slow room do not share a line there.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
 
 Round QM, the hundred-sixty-third usability round: "In short" in two parts, changes that hold for cases still running, groups of similar cases in the report, tables and rules to begin with
 (big logs/speed/memory line, on LM-C305 and QL). Frontend only.

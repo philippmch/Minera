@@ -202,3 +202,8 @@ export function timeFrameCountSql(roles: QueryRoles, table: string, from: string
   const inner = sql.slice(sql.indexOf(" IN (") + 5, -1);
   return `SELECT COUNT(*) AS cases\nFROM (${inner})`;
 }
+
+const inner = (sql: string) => sql.trim().replace(/;+\s*$/, "");
+/** Round QN: how many cases a query's events are of, and which: what a list of events is about, and what can be kept on every view. */
+export const casesFoundSql = (sql: string, caseColumn: string): string => `SELECT COUNT(DISTINCT ${quoteName(caseColumn)}) AS cases\nFROM (${inner(sql)}\n)`;
+export const caseIdsFoundSql = (sql: string, caseColumn: string): string => `SELECT DISTINCT ${quoteName(caseColumn)} AS id\nFROM (${inner(sql)}\n)`;

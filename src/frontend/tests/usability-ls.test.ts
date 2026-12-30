@@ -13,14 +13,14 @@ describe("grouping cases on a log with more cases than one run compares", () => 
     expect(plainClusteringError("trace bound exceeded", PROFILE_CASE_LIMIT + 1)).toBe(caseLimitNotice(PROFILE_CASE_LIMIT + 1));
   });
 
-  it("points at the Maximum traces setting when the log is under the limit", () => {
+  it("points at the Cases at most setting when the log is under the limit", () => {
     const message = plainClusteringError("trace bound exceeded", 5000);
-    expect(message).toContain("Maximum traces");
+    expect(message).toContain("Cases at most");
     expect(message).toContain(PROFILE_CASE_LIMIT.toLocaleString("en-US"));
   });
 
   it("leaves other errors as they are", () => {
     expect(plainClusteringError("no numeric features", 10)).toBe("no numeric features");
-    expect(plainClusteringError("trace bound exceeded", undefined)).toContain("Maximum traces");
+    expect(plainClusteringError("trace bound exceeded", undefined)).toContain("Cases at most");
   });
 });

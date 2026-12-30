@@ -80,6 +80,7 @@ import type { SinceRow } from "./since-export";
 import { handWords, systemSentences, withoutPersonSentence, type SystemWork } from "./system-work";
 import type { StepStay } from "./step-stays";
 import type { DurationBucket, DurationSummary, WaitingStep } from "./timing-overview";
+import { mainSteps, type MainStepsPaths } from "./main-steps";
 import type { MineraExport } from "./types";
 import type { WorkOverTime } from "./work-over-time";
 import { nextWords, turnsOf, type ComesNext } from "./work-list";
@@ -439,7 +440,7 @@ const apart = ({ median, othersMedian }: { median: number; othersMedian: number 
 interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources" | "conformance" | "behavior"; kind?: "news" | "held" | "end" | "path" | "wait" | "work" | "minor" | "slight" | "longer" | "plain" | "here" | "booked"; /** The heading it stands under there. */ part?: string; /** Round LM-C273: it tells cases far apart, which a line of its kind before it is not to hide. */ strong?: boolean }
 const OVERDUE_PART = "Overdue as the log ends", WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait", STANDSTILL_PART = "When a step stood still", NEW_PART = "Steps that are new", PLAN_PART = "Planned and real times", HELD_UP_PART = "Held up as the log ends", SET_DAYS_PART = "Steps on a few set days", ITS_DAY_PART = "Steps that wait for their day";
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
-export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[]; /** Round LM-C253: the cases it is about. */ cases?: FoundCases }
+export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[]; /** Round LM-C253: the cases it is about. */ cases?: FoundCases; /** Round QN: the main steps of a log whose cases hardly share a path. */ steps?: Pick<MainStepsPaths, "steps" | "without"> }
 
 /** Round LM-C136: of all the cases' time, what must go by for somebody's being slower for it to be told among the first things. */
 const HOLDS_UP = 0.02;
@@ -702,6 +703,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
         : covering === data.variants.length || covering === 1 ? `; the others take ${count(data.variants.length - 1)} different paths.`
           : `; ${count(covering)} of the ${count(data.variants.length)} different paths cover 80%.${onceWords(data)}`,
     ] : [{ b: "No two cases take the same path" }, ` (${count(data.variants.length)} different ones).`]);
+    const main = mainSteps(data), told = items.at(-1);
+    if (main && told) { told.steps = main; told.text = [...told.text, ` ${main.steps.length} of the ${main.steps.length + main.without.length} steps are done once by most cases, the others at any time between them.`]; }
   } else if (top) {
     // Round LM-C275: that a stop ends with the machine running again is no news; until it is known what else there is to say, it is left out too.
     tell({ view: "dfg", kind: top.activities.length <= 2 && f.oneWay !== null ? "minor" : "path", part: "Variants" }, [{ b: "Every case takes the same path" }, "."]);

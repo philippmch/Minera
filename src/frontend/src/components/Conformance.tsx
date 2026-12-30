@@ -6,6 +6,7 @@ import { CheckedCases, type CheckedLog } from "./CheckedCases";
 import { modelCheck } from "../model-check";
 import { keepCheck, keptCheck, pathsModelName, type CheckStep } from "../kept-checks";
 import { modelPaths } from "../model-paths";
+import { MainStepsOffer } from "./MainStepsOffer";
 import { alignProgressText, useAlignProgress, type AlignProgress } from "../align-progress";
 import { DurationValue } from "./DurationValue";
 import {OriginalBoseWorkspace} from "./OriginalBoseWorkspace";
@@ -389,6 +390,7 @@ export function Conformance({
           <section className="check-main-paths" aria-label={mainPaths ? "Check against the main paths" : "Check against your own model"}>
             <h3>{mainPaths ? "Which cases do not go the usual way?" : "Which cases do not go as they should?"}</h3>
             <p>{mainPaths ? <>Holds every case against {mainPaths.variants.length === 1 ? "the one path" : `the ${numberFormat.format(mainPaths.variants.length)} most common paths, which`} {shareText(mainPaths.variants.reduce((sum, own) => sum + own.count, 0), data.trace_count)} of the cases take, and says what the others do instead.</> : "Holds every case against a model of how the process should go, and says what the cases do instead."}</p>
+            <MainStepsOffer data={data} />
             <div className="query-actions">
               {mainPaths && <button type="button" className="btn-open" disabled={importing} onClick={() => void checkMainPaths()}>{importing ? "Checking…" : "Check against the main paths"}</button>}
               <label className="btn-ghost stream-file" title="A PNML workflow net, a BPMN 2.0 process or a PTML process tree from another tool">

@@ -9,8 +9,8 @@ import { casesInTimeFrameSql, logDaysSql, queryDay, timeFrameCountSql, type Case
  */
 export function QueryTimeStarter({ schema, engine, roles, table, disabled, onAsk }: {
   schema: LogQuerySchema; engine: QueryEngine; roles: QueryRoles; table: string; disabled: boolean;
-  /** Puts the SQL in the editor and runs it. */
-  onAsk: (sql: string | null) => void;
+  /** Puts the SQL in the editor and runs it; `words`: what it finds. */
+  onAsk: (sql: string | null, words: string) => void;
 }) {
   const [frame, setFrame] = useState<CaseTimeFrame>("start");
   const [from, setFrom] = useState("");
@@ -51,7 +51,7 @@ export function QueryTimeStarter({ schema, engine, roles, table, disabled, onAsk
   if (!roles.timestamp) return null;
   const sql = casesInTimeFrameSql(roles, table, from, to, frame);
   const unit = roles.case ? "cases" : "events";
-  return <div className="query-starter-row query-time-starter"><span>Keep {unit} that</span>
+  return <div className="query-starter-row query-time-starter"><span>{unit === "cases" ? "Cases" : "Events"} that</span>
     {roles.case ? <select aria-label="Start, end or are open" value={frame} onChange={(event) => setFrame(event.target.value as CaseTimeFrame)}>
       <option value="start">start</option><option value="end">end</option><option value="open">are open</option>
     </select> : <span>happen</span>}
@@ -60,6 +60,6 @@ export function QueryTimeStarter({ schema, engine, roles, table, disabled, onAsk
     <span>and</span>
     <input aria-label="To day" type="date" value={to} min={span?.[0]} max={span?.[1]} onChange={(event) => setTo(event.target.value)} />
     <button type="button" className="btn-ghost" disabled={disabled || !sql} title={span ? `The log runs from ${span[0]} to ${span[1]}; both days are included, as the log writes its times` : "Both days are included, as the log writes its times"}
-      onClick={() => onAsk(sql)}>Show {counted === null ? "these" : `these ${counted.toLocaleString("en-US")}`} {counted === 1 ? unit.slice(0, -1) : unit}</button>
+      onClick={() => onAsk(sql, `${unit} that ${!roles.case ? "happen" : frame === "open" ? "are open" : frame} between ${from || span?.[0] || "the start"} and ${to || span?.[1] || "the end"}`)}>Show {counted === null ? "these" : `these ${counted.toLocaleString("en-US")}`} {counted === 1 ? unit.slice(0, -1) : unit}</button>
   </div>;
 }

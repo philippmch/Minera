@@ -12,6 +12,7 @@ import { oddLines } from "../usual-lines";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
 import type { FoundCases } from "../finding-cases";
 import type { MineraExport, Trace } from "../types";
+import { KeepMainSteps } from "./MainStepsOffer";
 import { openAtPart } from "./PageSections";
 import { TooManySteps } from "./TooManySteps";
 import { useOddCases, useWayBeside } from "./useOddCases";
@@ -109,11 +110,12 @@ export function Parts({ items, looking = false, ...acts }: Acts & { /** The rest
 /** What was found, a line each, with the view that has its figures; those after the `first` ones are there on paper only. */
 function Sentences({ items, hold: holdTo, keep, busy, first = items.length }: Acts & { first?: number }) {
   return (
-    <ul className="compare-sentences">{items.map(({ at, text, hold, cases }, index) => (
+    <ul className="compare-sentences">{items.map(({ at, text, hold, cases, steps }, index) => (
       <li key={index} className={index < first ? undefined : "in-short-folded"}>{text.map((run, place) => typeof run === "string" ? withUnits(run) : <strong key={place}>{withUnits(run.b)}</strong>)}{" "}
         {at!.view !== "log" && <a href={`#/view/${at!.view}`} onClick={(event) => { if (at!.part && !event.ctrlKey && !event.metaKey && !event.shiftKey) openAtPart(at!.part); }}>{VIEWS.find(({ id }) => id === at!.view)!.title}</a>}
         {/* Round LM-C253: "Timing" led to a page where the sentence had to be found again before its cases could be kept. */}
         {keep && cases && <button type="button" className="link-button in-short-keep" disabled={busy} title={`Filter the log to the ${cases.words}, on every view. Undo brings the others back.`} onClick={() => keep(cases)}>{cases.count === 1 ? "Keep only that one" : `Keep only those ${cases.count.toLocaleString("en-US")}`}</button>}
+        {steps && <>{" "}<KeepMainSteps of={steps} plain /></>}
         {hold && <button type="button" className="btn-ghost" title="Sets it as a target: Timing then says who is late, by how much and since when, Compare which groups are, and the report has it too" onClick={() => holdTo(hold)}>Hold cases to it</button>}</li>))}</ul>
   );
 }

@@ -79,6 +79,6 @@ describe("log preparation workflows",()=>{
   });
   it("keeps saved analysis sources disabled and exposes preparation beside existing transformations",()=>{
     const data={dataset:"saved.json",trace_count:3,event_count:3} as MineraExport;const html=renderToStaticMarkup(createElement(PreparationWorkspace,{data,available:false,mining:false,onOpenPrepared:()=>{}}));expect(html).toContain("Saved analysis JSON does not provide an active preparation source");expect(html).toContain('<fieldset class="query-fields" disabled');for(const task of PREPARATION_TASKS)expect(html).toContain(`value="${task.id}"`);expect(html).toContain("Split the log");
-    const hub=renderToStaticMarkup(createElement(TransformationHub,{data,available:false,mining:false,onOpenTransformed:()=>{}}));expect(hub).toContain("Features, targets &amp; labels");expect(hub).toContain("Prepare logs &amp; event data");
+    const hub=renderToStaticMarkup(createElement(TransformationHub,{data,available:false,mining:false,onOpenTransformed:()=>{}}));expect(hub).toContain("Numbers for statistics or a forecast");expect(hub).toContain("One part to learn from, one to test with");
   });
 });

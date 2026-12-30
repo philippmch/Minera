@@ -5,6 +5,7 @@
 // cases. The paths that most cases take make a model of six steps, and 87% of the cases run through it. The cases' paths and how
 // many took each are in the answer that is on screen, so this needs no look at the log again.
 import { runInductiveInput, defaultInductiveInputForm, type InductiveNativeTree, type InductiveNativeTreeNode } from "./inductive-input-workbench";
+import { ofMainSteps } from "./main-steps";
 import type { ModelPaths } from "./model-paths";
 import type { PetriNetModel, ProcessTreeNode, ProcessTreeOperator } from "./types";
 import { workflowTables, type WorkflowDiscovery, type WorkflowRun } from "./workflow-discovery";
@@ -47,7 +48,8 @@ export const pathsModelFile = async (names: readonly string[], paths: ModelPaths
 
 /** The model of some of a log's paths, as a run on that log: its steps are the log's, so everything about it is told of all cases. */
 export async function commonPathsRun(base: WorkflowRun, paths: ModelPaths, signal?: AbortSignal): Promise<WorkflowRun> {
-  const { result } = base.value, names = result.activities.map(({ name }) => name);
+  // Round QN: a model of the main steps is held against what the cases do between them.
+  const result = ofMainSteps(paths) ? { ...base.value.result, variants: paths.between } : base.value.result, names = result.activities.map(({ name }) => name);
   const { value: found, raw, fields, tree: native, net: own } = await modelOf(names, paths, signal), { tree, idOf } = treeOf(native, names);
   const { place_count, source, sink, transitions } = own as unknown as Omit<PetriNetModel, "transitions"> & { transitions: (PetriNetModel["transitions"][number] & { activity_name: string | null })[] };
   const net: PetriNetModel = { place_count, source, sink, transitions: transitions.map(({ activity_name, inputs, outputs }) => ({ activity: activity_name === null ? null : idOf(activity_name), inputs, outputs, reset_inputs: [], inhibitor_inputs: [] })) };
@@ -56,7 +58,7 @@ export async function commonPathsRun(base: WorkflowRun, paths: ModelPaths, signa
     pnml: found.pnml, pnml_error: found.pnml_error, bpmn: found.bpmn, bpmn_error: found.bpmn_error, ptml: found.ptml, ptml_error: found.ptml_error,
     source_xes: null, playout_xes: null, playout_error: null,
   };
-  const configuration: [string, string][] = [...fields, ["paths_kept", String(paths.variants.length)], ["least_cases_per_path", String(paths.least)]];
+  const configuration: [string, string][] = [...fields, ["paths_kept", String(paths.variants.length)], ...(ofMainSteps(paths) ? [["steps_kept", JSON.stringify(paths.steps)] as [string, string]] : [["least_cases_per_path", String(paths.least)] as [string, string]])];
   const tables = workflowTables(value);
   tables.configuration = { columns: ["parameter", "value"], count: configuration.length, rowAt: (i) => configuration[i] };
   return {

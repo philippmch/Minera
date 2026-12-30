@@ -12,7 +12,9 @@ import { computePetriLayout } from "../petri-layout";
 import { PetriNet } from "./PetriNet";
 import { DependencyGraph } from "./DependencyGraph";
 import { modelFlow, throughWords, TreeModel } from "./FlowDiagram";
-import { modelPaths, openingPaths, type ModelPaths } from "../model-paths";
+import { openingPaths, type ModelPaths } from "../model-paths";
+import { mainStepsWords, offeredPaths, ofMainSteps, type MainStepsPaths } from "../main-steps";
+import { KeepMainSteps } from "./MainStepsOffer";
 import { computeTreeLayout } from "../tree-layout";
 import { PowlModel } from "./PowlModel";
 import { Advanced } from "./ui";
@@ -23,8 +25,8 @@ import { shownLogName } from "../opened-log-file";
  * analysis), as soon as the source is known and nothing else is running. */
 export function workflowAutoStarts(state:{armed:boolean;schema:boolean;run:boolean;pending:boolean;mining:boolean;available:boolean}):boolean{return state.armed&&state.schema&&!state.run&&!state.pending&&!state.mining&&state.available;}
 /** The model of some of a log's paths; `whole`: opened by itself, as the model of every path has this many steps and forks. */
-interface OfPaths{run:WorkflowRun;least:number;label:string;whole?:{steps:number;forks:number}}
-const pathsOf=({value}:WorkflowRun)=>value.method==='inductive'&&value.variant==='log'?modelPaths(value.result):[];
+interface OfPaths{run:WorkflowRun;least:number;label:string;steps?:MainStepsPaths;whole?:{steps:number;forks:number}}
+const pathsOf=({value}:WorkflowRun)=>value.method==='inductive'&&value.variant==='log'?offeredPaths(value.result):[];
 /** Round QK: the paths chosen last, for as long as the page is open: another filter or a look at another view does not undo it. */
 let chosenPaths:string|null=null;
 /** Round QK: what a discovered model opens on. The model of every path of a log with many of them is a thicket: 27 steps and 33 forks where the main paths have six and two. */
@@ -33,7 +35,7 @@ async function openedOn(run:WorkflowRun,signal:AbortSignal):Promise<OfPaths|null
  const paths=openingPaths(offered,forks,chosenPaths);
  if(!paths||!flow)return null;
  // The model of every path is there all the same.
- try{return {run:await(await import('../common-paths')).commonPathsRun(run,paths,signal),least:paths.least,label:paths.label,...(chosenPaths?{}:{whole:{steps:flow.steps,forks}})};}catch{return null;}
+ try{return {run:await(await import('../common-paths')).commonPathsRun(run,paths,signal),least:paths.least,label:paths.label,...(ofMainSteps(paths)?{steps:paths}:{}),...(chosenPaths?{}:{whole:{steps:flow.steps,forks}})};}catch{return null;}
 }
 export function WorkflowDiscovery({ family, variant, data, available, mining, onUseModel, onOpenPlayout, savedView, onVariantChange }: {
  family:WorkflowFamily;variant:WorkflowVariant;data:MineraExport;available:boolean;mining:boolean;
@@ -55,14 +57,14 @@ export function WorkflowDiscovery({ family, variant, data, available, mining, on
  const start=async(opens=false)=>{if(!schema||pending||mining)return;const controller=new AbortController();request.current=controller;setPending(true);setError(null);try{const label=workflowRunLabel(family,form);const next=await runWorkflowDiscovery(family,form,schema,controller.signal),first=opens?await openedOn(next,controller.signal):null;if(request.current===controller&&!controller.signal.aborted){sequence.current++;setRunLabel(label);setCommon(first);setRun(next);}}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(plainDiscoveryError(cause instanceof Error?cause.message:String(cause)));}finally{if(request.current===controller){request.current=null;setPending(false);}}};
  /** Round QI: the model of the log's common paths only, from what the run on screen says of every case. */
  const [common,setCommon]=useState<OfPaths|null>(null);
- const choosePaths=async(paths:ModelPaths)=>{if(!run||pending)return;chosenPaths=paths.label;if(paths.least===1){setCommon(null);return;}const controller=new AbortController();request.current=controller;setPending(true);setError(null);try{const next=await(await import('../common-paths')).commonPathsRun(run,paths,controller.signal);if(request.current===controller&&!controller.signal.aborted)setCommon({run:next,least:paths.least,label:paths.label});}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(plainDiscoveryError(cause instanceof Error?cause.message:String(cause)));}finally{if(request.current===controller){request.current=null;setPending(false);}}};
+ const choosePaths=async(paths:ModelPaths)=>{if(!run||pending)return;chosenPaths=paths.label;if(paths.least===1){setCommon(null);return;}const controller=new AbortController();request.current=controller;setPending(true);setError(null);try{const next=await(await import('../common-paths')).commonPathsRun(run,paths,controller.signal);if(request.current===controller&&!controller.signal.aborted)setCommon({run:next,least:paths.least,label:paths.label,...(ofMainSteps(paths)?{steps:paths}:{})});}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(plainDiscoveryError(cause instanceof Error?cause.message:String(cause)));}finally{if(request.current===controller){request.current=null;setPending(false);}}};
  const offered=useMemo(()=>run?pathsOf(run):[],[run]);
  // Results first; the discovery settings (variant, fields, thresholds) fold below them, open only when no
  // log source can be mined.
  return <>
   {pending&&<p role="status">Discovering… <button className="btn-ghost" onClick={()=>{request.current?.abort();request.current=null;setPending(false);}}>Cancel discovery request</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}{error?.includes(TOO_MANY_STEPS_HELP)&&<CommonStepsOffer data={data}/>}
   {run&&!pending&&run.value.variant!==form.variant&&<StaleRunNotice family={family} shown={run.value.variant} selected={form.variant} canDiscover={!!schema&&!mining} onDiscover={()=>void start()}/>}
-  {run&&<WorkflowInspection key={sequence.current} run={common?.run??run} label={common?`${runLabel} · ${common.label.toLowerCase()}`:runLabel} paths={offered} least={common?.least??1} whole={common?.whole} onPaths={paths=>void choosePaths(paths)} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout}/>}
+  {run&&<WorkflowInspection key={sequence.current} run={common?.run??run} label={common?`${runLabel} · ${common.label.toLowerCase()}`:runLabel} paths={offered} least={common?.least??1} whole={common?.whole} steps={common?.steps} onPaths={paths=>void choosePaths(paths)} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout}/>}
   {!run&&!pending&&(savedView!==undefined?savedView&&<SavedNotice family={family} selected={form.variant} canDiscover={available} failed={error!==null}>{savedView}</SavedNotice>:<SavedWorkflow family={family} data={data}/>)}
   <Advanced title="Discovery settings" hint="Variant, attribute fields, thresholds and playout for this miner" className="workflow-discovery-settings" defaultOpen={!available}>
   <section className="panel workflow-discovery" aria-label="Configured workflow discovery"><div className="panel-head"><h2>{{alpha:'Alpha',heuristic:'Heuristic',inductive:'Inductive',powl:'POWL'}[family]} discovery</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div>
@@ -114,11 +116,11 @@ function SavedWorkflow({family,data}:{family:WorkflowFamily;data:MineraExport}) 
  const tree=useMemo(()=>family==='inductive'&&data.process_tree?{layout:computeTreeLayout(data.process_tree,data),flow:modelFlow(data.process_tree,data)}:null,[family,data]);
  return <>{tree&&<TreeModel tree={tree.layout} flow={tree.flow} title="Saved Inductive model · variant not recorded"/>}{family==='powl'&&data.powl&&<PowlModel model={data.powl} data={data} title="Saved POWL model · variant not recorded"/>}{family==='heuristic'&&data.heuristics_net&&<DependencyGraph data={data} title={`Saved heuristic model · ${data.heuristics_net.variant??'variant not recorded'}`}/>}{layout&&<AsNet again={family!=='alpha'&&(!!tree||family==='heuristic'&&!!data.heuristics_net||family==='powl'&&!!data.powl)}><PetriNet layout={layout} heading="Saved workflow model" title={family==='alpha'?'Alpha variant not recorded':family==='heuristic'?data.heuristics_net?.variant??'variant not recorded':'Saved '+family+' · variant not recorded'} disconnectedDescription="transitions with no incident arcs"/></AsNet>}</>;
 }
-function WorkflowInspection({run,label,paths,least,whole,onPaths,onUseModel,onOpenPlayout}:{run:WorkflowRun;label:string;paths:ModelPaths[];least:number;whole?:OfPaths['whole'];onPaths:(paths:ModelPaths)=>void;onUseModel?:(file:File,sourceId:string,activityKey?:string)=>void;onOpenPlayout?:(file:File,activityKey?:string,options?:CsvOptions)=>void}) {
+function WorkflowInspection({run,label,paths,least,whole,steps,onPaths,onUseModel,onOpenPlayout}:{run:WorkflowRun;label:string;paths:ModelPaths[];least:number;whole?:OfPaths['whole'];/** Round QN: the main steps the model is of. */steps?:MainStepsPaths;onPaths:(paths:ModelPaths)=>void;onUseModel?:(file:File,sourceId:string,activityKey?:string)=>void;onOpenPlayout?:(file:File,activityKey?:string,options?:CsvOptions)=>void}) {
  const [selected,setSelected]=useState(run.value.method==='alpha'&&run.tables.alpha_places?'alpha_places':'transitions'),[page,setPage]=useState(0),[columnPage,setColumnPage]=useState(0);
  const model=workflowNet(run.value),layout=useMemo(()=>computePetriLayout(model,run.value.result),[model,run.value.result]),current=run.tables[selected]??run.tables.transitions;
  const treeLayout=useMemo(()=>run.value.result.process_tree?computeTreeLayout(run.value.result.process_tree,run.value.result):null,[run.value.result]);
- const flow=useMemo(()=>run.value.result.process_tree?modelFlow(run.value.result.process_tree,run.value.result):null,[run.value.result]),through=flow&&throughWords(flow);
+ const flow=useMemo(()=>run.value.result.process_tree?modelFlow(run.value.result.process_tree,run.value.result):null,[run.value.result]),through=flow&&(steps?mainStepsWords(steps,flow):throughWords(flow));
  const download=(raw:string,name:string,type='application/json')=>downloadQueryBlob(new Blob([raw],{type}),name),playout=()=>new File([run.value.playout_xes!],`minera-${run.value.method}-${run.value.variant}-playout.xes`,{type:'application/xml'});
  const columns=current.columns.slice(columnPage*8,(columnPage+1)*8);
  // Files that hold the cases come from the complete response, fetched when asked for (round LE).
@@ -130,7 +132,8 @@ function WorkflowInspection({run,label,paths,least,whole,onPaths,onUseModel,onOp
  return <>
   {/* What to do with the model comes first: the graphs below can be several screens tall (round LM-B). */}
   <div className="query-actions workflow-primary-actions">
-   {onUseModel&&<button className="button" disabled={!run.value.pnml} onClick={()=>onUseModel(workflowModelFile(run,'pnml'),run.value.source_id,workflowReplayKey(run))}>Check conformance with this model</button>}
+   {/* Every case has steps that a model of the main steps has not: the log is held against it once it has these steps only. */}
+   {steps?<KeepMainSteps of={steps}/>:onUseModel&&<button className="button" disabled={!run.value.pnml} onClick={()=>onUseModel(workflowModelFile(run,'pnml'),run.value.source_id,workflowReplayKey(run))}>Check conformance with this model</button>}
    {(['pnml','bpmn','ptml']as const).filter(format=>format!=='ptml'||!!run.value.ptml).map(format=><button key={format} className="btn-ghost" disabled={!run.value[format]} onClick={()=>downloadQueryBlob(workflowModelFile(run,format),workflowModelFile(run,format).name)}>Download {format.toUpperCase()}</button>)}
   </div>
   {(through||paths.length>0)&&<div className="model-through">
@@ -149,7 +152,7 @@ function WorkflowInspection({run,label,paths,least,whole,onPaths,onUseModel,onOp
    {fetching&&<p role="status">Preparing {fetching} with every case… <button className="btn-ghost" onClick={()=>fetchRequest.current?.abort()}>Cancel</button></p>}{fetchError&&<div className="error-banner" role="alert">{fetchError}</div>}
    <div className="query-actions"><button className="btn-ghost" disabled={!!fetching} onClick={withComplete('the complete discovery JSON',async signal=>downloadQueryBlob(await completeWorkflowDiscoveryBlob(run,signal),'minera-workflow-discovery.json'))}>Download complete discovery JSON</button><button className="btn-ghost" disabled={!!fetching} onClick={withComplete('the workflow discovery report',async signal=>downloadQueryBlob(await workflowReportBlob(run,signal),'minera-workflow-discovery-report.json'))}>Download workflow discovery report</button><button className="btn-ghost" disabled={!!fetching} onClick={withComplete('the discovered analysis JSON',async signal=>download(nativeJson((await completeWorkflowDiscovery(run,signal)).result),'minera-discovered-analysis.json'))}>Download discovered analysis JSON</button>
     {(['pnml','bpmn','ptml']as const).map(format=><button key={format} className="btn-ghost" disabled={!run.value[format]} onClick={()=>downloadQueryBlob(workflowModelFile(run,format),workflowModelFile(run,format).name)}>Download discovered {format.toUpperCase()}</button>)}
-    {onUseModel&&<button className="btn-ghost" disabled={!run.value.pnml} onClick={()=>onUseModel(workflowModelFile(run,'pnml'),run.value.source_id,workflowReplayKey(run))}>Check this discovered workflow</button>}
+    {onUseModel&&!steps&&<button className="btn-ghost" disabled={!run.value.pnml} onClick={()=>onUseModel(workflowModelFile(run,'pnml'),run.value.source_id,workflowReplayKey(run))}>Check this discovered workflow</button>}
     {hasSource&&<><button className="btn-ghost" disabled={!!fetching} onClick={withComplete('the adapted discovery source',async signal=>{const {xes}=await sourceXes(signal);download(xes,'minera-adapted-discovery-source.xes','application/xml');})}>Download adapted discovery source XES</button>{onOpenPlayout&&<button className="btn-ghost" disabled={!!fetching} onClick={withComplete('the adapted discovery source',async signal=>{
       const {xes,options}=await sourceXes(signal);const file=new File([xes],'minera-adapted-discovery-source.xes',{type:'application/xml'});
       onOpenPlayout(file,options?.xesActivityAttribute,options);

@@ -6,7 +6,7 @@ describe("grouping the cases of a big log (round LT)", () => {
   it("sends logs of more than 100,000 cases, such as Road Traffic Fines, to the server", () => {
     expect(PROFILE_CASE_LIMIT).toBeGreaterThan(150370);
     expect(profileOptions(DEFAULT_PROFILE).profile_max_traces).toBe(PROFILE_CASE_LIMIT);
-    expect(() => profileOptions({ ...DEFAULT_PROFILE, traces: String(PROFILE_CASE_LIMIT + 1) })).toThrow(/Maximum traces/);
+    expect(() => profileOptions({ ...DEFAULT_PROFILE, traces: String(PROFILE_CASE_LIMIT + 1) })).toThrow(/Cases at most/);
   });
 
   it("says in words when the log would not fit the server's memory", () => {

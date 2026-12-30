@@ -108,6 +108,7 @@ import { setMapAcross, setMapWidth, useMapAcross } from "./map-direction";
 import { useModels } from "./pending-models";
 import ModelsPending from "./components/ModelsPending";
 import { KeepCommonStepsContext } from "./components/CommonStepsOffer";
+import { MainStepsOffer } from "./components/MainStepsOffer";
 import { TooManySteps } from "./components/TooManySteps";
 import { tooManySteps } from "./finding-help";
 import { Sidebar, type SidebarDataset } from "./components/Sidebar";
@@ -1727,7 +1728,7 @@ export default function App() {
     putFilters({...others, ...(keepActivities ? {keepActivities: keepActivities.filter((name) => !names.includes(name))} : {}), removeActivities: [...new Set([...removeActivities, ...names])]});
   };
   // Round ON: where a log has too many different steps for a model.
-  const keepCommonSteps = source && data ? { keep: (count: number) => putFilters({...(appliedFilters ?? {}), maxActivities: count, topActivitiesAttributeKey: undefined}), busy: mining } : null;
+  const keepCommonSteps = source && data ? { keep: (count: number) => putFilters({...(appliedFilters ?? {}), maxActivities: count, topActivitiesAttributeKey: undefined}), drop: dropSteps, busy: mining } : null;
   // Round LM-C45: the cases a resource worked on, kept or left out from its row on the Resources view: through the
   // attribute filter on the resource (beside other resources kept there), or by id when that filter holds another column.
   const keepResource = (name: string, keep: boolean) => {
@@ -2950,10 +2951,11 @@ export default function App() {
         </main>
       )}
       {shownTab === "llm" && <main className="layout-log"><AskModel key={cacheGeneration.current+":"+(visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft.id:"")} data={data} mining={mining} available={sourceAvailable} onOpenFiltered={loadFile} visualization={visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft:null} /></main>}
-      {shownTab === "query" && <main className="layout-log"><QueryWorkspace key={cacheGeneration.current} data={data} sourceId={source?.source_id} sourceOptions={source ? {miningInputShape:source.shape,miningSelectors:source.selectors} : undefined} available={sourceAvailable} mining={mining} onOpenFiltered={(file,options)=>options?loadFile(file,undefined,undefined,options):openCases(file)} /></main>}
+      {shownTab === "query" && <main className="layout-log"><QueryWorkspace key={cacheGeneration.current} data={data} sourceId={source?.source_id} sourceOptions={source ? {miningInputShape:source.shape,miningSelectors:source.selectors} : undefined} available={sourceAvailable} mining={mining} onKeepCases={source ? (ids,words)=>filterCases(ids,true,words) : undefined} onOpenFiltered={(file,options)=>options?loadFile(file,undefined,undefined,options):openCases(file)} /></main>}
       {shownTab === "anonymization" && <main className="layout-log"><AnonymizationWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenReleased={loadFile} /></main>}
       {shownTab === "clustering" && <main className="layout-log"><ClusteringWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenCluster={openCases} onCompareCases={compareCell} onFilterCases={source ? (ids, keep, text) => { filterCases(ids, keep, text); selectView("log"); } : undefined} /></main>}
       {shownTab === "transformation" && <main className="layout-log"><TransformationHub key={cacheGeneration.current} data={data} available={sourceAvailable} file={source?.file??null} sourceFormat={source?.format} mining={mining} onOpenTransformed={(file,attribute,options)=>holdsTableRows(file)?openCases(file):loadFile(file,attribute,options)} onUseModel={(file,sourceId,activityKey,inferLegacyBoundaries)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey,inferLegacyBoundaries});setTab("conformance");}} /></main>}
+      {shownTab === "dfg" && mapOf !== "phases" && <MainStepsOffer data={data} />}
       {shownTab === "dfg" && (
         <main className="layout">
           {mapOf === "phases" ? <PhaseMap key={cacheGeneration.current} data={data} logEnd={source?.nearSpan?.[1] ?? source?.span?.[1] ?? null} controls={<MapOfSwitch of={mapOf} onChange={setMapOf} />} onPhases={changePhases}

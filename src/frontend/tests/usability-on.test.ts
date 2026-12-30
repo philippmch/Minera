@@ -77,7 +77,7 @@ describe("a log of very many different steps", () => {
     expect(withCommonVariants(small, 40)).toBe(small);
   });
   it("offers to keep the most common ones, with their share of the events", () => {
-    const log = many(300, 500), offer = (data: MineraExport, keep: boolean) => renderToStaticMarkup(createElement(KeepCommonStepsContext.Provider, { value: keep ? { keep: () => {}, busy: false } : null }, createElement(CommonStepsOffer, { data })));
+    const log = many(300, 500), offer = (data: MineraExport, keep: boolean) => renderToStaticMarkup(createElement(KeepCommonStepsContext.Provider, { value: keep ? { keep: () => {}, drop: () => {}, busy: false } : null }, createElement(CommonStepsOffer, { data })));
     expect(offer(log, true)).toContain("Keep the 50 most common steps");
     expect(offer(log, true)).toContain(commonStepsShare(log));
     expect(offer(many(50, 500), true)).toBe("");
