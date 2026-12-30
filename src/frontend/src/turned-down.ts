@@ -12,6 +12,8 @@ import type { Trace } from "./types";
 
 /** What says of a step that the case was turned down there, or taken back. Round LM-C299: or that the patient never came: 139 orders of a radiology with “NO SHOW” stopped "early". */
 const TURNED_DOWN = /(^|[^\p{L}])(reject(ed|ion)?|refus(ed|al)|declined|denied|disapproved|not (approved|accepted|granted)|withdrawn|cancell?ed|abgelehnt|zurückgezogen|storniert|nicht genehmigt|refusée?|rejetée?|annulée?|rechazad[oa]|denegad[oa]|desestimad[oa]|anulad[oa]|rifiutat[oa]|respint[oa]|annullat[oa]|recusad[oa]|rejeitad[oa]|indeferid[oa]|afgewezen|geweigerd|ingetrokken|avslag(en|et)?|avslått|afslag|afvist|odrzucon[aey]|hylätty|reddedildi)([^\p{L}]|$)/iu;
+/** Round LM-C307: a tender, a project or a deal that was called off, by that word alone: 105 of the "130 overdue" tenders had Status "aufgehoben". */
+const CALLED_OFF = /^(?:called off|abandoned|not awarded|aborted|aufgehoben|abgebrochen|abgesagt|entfallen|eingestellt|(?:classée? |déclarée? )?sans suite|infructueu(?:x|se)|abandonnée?|desiert[oa]|cancelad[oa]|abbandonat[oa]|andat[oa] desert[oa]|geannuleerd|afgeblazen|aflyst|avlyst|inställ[dt]|unieważnion[eay]|odwołan[eay])$/iu;
 /** Cases whose last event is looked at for the columns that say so, those that must, and the longest text that does. */
 const LOOKED_AT = 3000, FOUND = 3, SHORT = 40;
 /** Cases turned down at a step, at least, and the part of those told so there for whom it was the last step. */
@@ -29,7 +31,7 @@ function* readTurnedDown(traces: readonly Trace[]): Slices<Uint8Array | null> {
     for (const [key, value] of Object.entries(columnsOf(event) ?? {})) {
       if (typeof value !== "string" || value.length > SHORT) continue;
       let down = says.get(value);
-      if (down === undefined) says.set(value, down = TURNED_DOWN.test(value) || DID_NOT_COME.test(value));
+      if (down === undefined) says.set(value, down = TURNED_DOWN.test(value) || CALLED_OFF.test(value.trim()) || DID_NOT_COME.test(value));
       if (!down) continue;
       const id = `${event.activity}\n${key}\n${value}`, found = told.get(id) ?? { step: event.activity, key, value, cases: 0 };
       found.cases++;

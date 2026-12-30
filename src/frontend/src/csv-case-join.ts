@@ -82,12 +82,12 @@ export async function guessedCaseBeside(file: File, delimiter: string, names: re
   const cell = (row: readonly string[], at: number) => (row[at] ?? "").trim(), times = new Set([columns.time, columns.start ?? []].flat());
   const daily = RUNS_DAILY.test(plain(caseColumn!)), dayOf = (name: string, at: number) => (daily || DAY_OF.test(plain(name))) && rows.every((row) => !cell(row, at) || looksLikeDateOnly(cell(row, at)));
   const candidates = names.flatMap((name, at) => {
-    // The first rows are all of one day.
-    if (at !== id && at !== step && !times.has(name) && rows.filter((row) => cell(row, at)).length >= rows.length * 0.95 && dayOf(name, at)) return [{ name, at, numbers: true }];
+    // The first rows are all of one day. Round LM-C307: and a quarter's file has the train's hundred days, more than a thing has parts.
+    if (at !== id && at !== step && !times.has(name) && rows.filter((row) => cell(row, at)).length >= rows.length * 0.95 && dayOf(name, at)) return [{ name, at, numbers: true, most: Infinity }];
     if (at === id || at === step || times.has(name) || name === roles.lifecycleColumn || !(thing || NUMBERS_ITS_OWN.test(plain(name).replace(/_/g, " ")))) return [];
     const held = rows.map((row) => cell(row, at)).filter(Boolean), kinds = new Set(held).size;
     // Filled in nearly everywhere, by few values that come with several cases each.
-    return held.length >= rows.length * 0.95 && kinds > 1 && kinds <= Math.max(3, held.length * 0.25) ? [{ name, at, numbers: NUMBERS_ITS_OWN.test(plain(name).replace(/_/g, " ")) }] : [];
+    return held.length >= rows.length * 0.95 && kinds > 1 && kinds <= Math.max(3, held.length * 0.25) ? [{ name, at, numbers: NUMBERS_ITS_OWN.test(plain(name).replace(/_/g, " ")), most: MOST_PARTS }] : [];
   });
   if (!candidates.length) return null;
   const text = await (file.size <= READ ? file : file.slice(0, READ)).text(), ahead = new File([file.size <= READ ? text : text.slice(0, text.lastIndexOf("\n") + 1)], file.name);
@@ -96,14 +96,14 @@ export async function guessedCaseBeside(file: File, delimiter: string, names: re
   const records = csvRecords(await ahead.text(), false, Number.POSITIVE_INFINITY).slice(1).map((record) => csvHeaderNames(record, delimiter));
   const whole = readingOf(long.map((group) => group.steps));
   let best: { name: string; unsure: number } | null = null;
-  for (const { name, at, numbers } of candidates) {
+  for (const { name, at, numbers, most } of candidates) {
     let several = 0, ways = 0, parts = 0;
     const runs: string[][] = [], owners = new Map<string, number>();
     for (const group of long) {
       const own = new Map<string, string[]>();
       group.steps.forEach((what, place) => { const value = cell(records[group.rows[place]] ?? [], at), run = own.get(value); if (run) run.push(what); else own.set(value, [what]); });
       for (const value of own.keys()) owners.set(value, (owners.get(value) ?? 0) + 1);
-      if (own.size > 1 && own.size <= MOST_PARTS) { const kinds = new Set(group.steps).size; several++; for (const run of own.values()) { parts++; ways += new Set(run).size / kinds; } }
+      if (own.size > 1 && own.size <= most) { const kinds = new Set(group.steps).size; several++; for (const run of own.values()) { parts++; ways += new Set(run).size / kinds; } }
       runs.push(...own.values());
     }
     if (several < SEVERAL * long.length || ways < OWN_WAY * parts || owners.size > long.length * 2 && [...owners.values()].every((count) => count === 1)) continue;

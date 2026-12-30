@@ -1077,6 +1077,42 @@ export function finerStep(names: readonly string[], rows: readonly string[][], s
     && within(rows, index, at) && stays.filter(([last, row]) => last[index] !== row[index]).length >= stays.length / 2) ?? null;
 }
 
+/** What a payment network, a carrier or a ticket tool calls the reason of a status. */
+const REASON = /(?:^|[^a-z])(?:reason|sub[ _-]?status|sub[ _-]?state|status[ _-]?reason|cause|motivo|motif|raison|grund|statusgrund|reden|powod)(?:[ _-]?(?:code|cd|id))?$/;
+
+/**
+ * Round LM-C307: the column that is read with a status that comes again and again: a payment's "status" is "ACSP" three times in a row, and the
+ * "reason" beside it ("G000", "G001", "G002"; empty for a status that needs none) says which step it was. Neither tells it alone, so both are
+ * the step together. Null where the status changes from row to row, or where the reason is one of many or does not part the steps.
+ */
+export function reasonOfStep(names: readonly string[], rows: readonly string[][], step: string | undefined, caseColumn: string | undefined): string | null {
+  const at = step === undefined ? -1 : names.indexOf(step), of = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
+  if (at < 0 || of < 0 || rows.length < 20 || !/(?:^|[^a-z])(?:status|state|code)$/.test(folded(names[at]).trim())) return null;
+  const cell = (row: readonly string[], index: number) => (row[index] ?? "").trim(), lasts = new Map<string, readonly string[]>(), stays: [readonly string[], readonly string[]][] = [];
+  let pairs = 0;
+  for (const row of rows) { const last = lasts.get(row[of] ?? ""); if (last) { pairs++; if (cell(last, at) === cell(row, at)) stays.push([last, row]); } lasts.set(row[of] ?? "", row); }
+  if (!pairs || stays.length < STAYS_SAME * pairs) return null;
+  return names.find((name, index) => {
+    if (index === at || index === of || !REASON.test(folded(name).trim())) return false;
+    const together = new Set(rows.map(row => `${cell(row, at)}\n${cell(row, index)}`)).size;
+    return together <= Math.min(FINEST, rows.length / 5) && stays.filter(([last, row]) => cell(last, index) !== cell(row, index)).length >= stays.length * 0.75;
+  }) ?? null;
+}
+
+/** What says which part someone or something has in a case: a phone call's customer, its queue and its agent. */
+const PART_IN_IT = /(?:^|[^a-z])(?:purpose|role|rolle|party|participant[ _]?type|leg[ _]?type|kind)$/;
+/** Round LM-C307: that column of the lists the events stand in (`between`), where the same step is done by several: "interact" of a call is the customer's, the queue's or the agent's. */
+export function partOfStep(names: readonly string[], rows: readonly string[][], step: string | undefined, between: readonly string[] | undefined): string | null {
+  const at = step === undefined ? -1 : names.indexOf(step);
+  if (at < 0 || !between) return null;
+  return between.find((name) => {
+    const by = names.indexOf(name), whose = new Map<string, Set<string>>();
+    if (by < 0 || by === at || !PART_IN_IT.test(folded(name).trim())) return false;
+    for (const row of rows) { const what = (row[at] ?? "").trim(), who = (row[by] ?? "").trim(); if (!who) return false; whose.set(what, (whose.get(what) ?? new Set()).add(who)); }
+    return new Set([...whose.values()].flatMap((parts) => [...parts])).size <= 12 && [...whose.values()].some((parts) => parts.size > 1);
+  }) ?? null;
+}
+
 /** Round LM-C88: the column whose words say only whether a row starts or ends its step, where another text could be the step. */
 function stepMarksColumn(names: readonly string[], rows: readonly string[][], activity: string | undefined): {name: string; index: number} | null {
   const index = names.findIndex((name, at) => {
@@ -1327,6 +1363,9 @@ export function guessLifecycleColumn(names: readonly string[], rows: readonly st
   return best?.name;
 }
 
+/** Who sent each message: a bank by its BIC, a party or a system. */
+const SENT_FROM = /^(?:from|sender|sending|reported[ _-]?by|instructing)[ _-]?(?:bic|bank|party|agent|institution|org(?:anisation|anization)?|participant)$/;
+
 /** Round LM-C201: whose job the step is, where the person told so far stays the same through each case. */
 const HANDLES = /(^|[^a-z])(?:officer|(?:case|claims?)[ _-]?(?:handler|worker|manager)|handler|sachbearbeiter(?:in)?|bearbeiter(?:in)?|technician|operator|clerk)([^a-z]|$)/;
 
@@ -1360,6 +1399,9 @@ export function doerBeside(names: readonly string[], rows: readonly string[][], 
   if (given >= 0 && !Object.values(roles).includes(names[given]) && rows.filter(row => (row[given] ?? "").trim()).length >= rows.length * 0.3) return names[given];
   if (caseIndex < 0 || who < 0 || !caseLevelDate(rows, caseIndex, who)) return null;
   const used = new Set(Object.values(roles));
+  // Round LM-C307: the bank each message of a payment came from, not the one it goes through from start to end.
+  const from = names.findIndex((name, index) => SENT_FROM.test(folded(name).trim()) && !used.has(name) && !caseLevelDate(rows, caseIndex, index) && rows.filter(row => (row[index] ?? "").trim()).length >= rows.length * 0.9 && new Set(rows.map(row => row[index])).size <= Math.max(3, rows.length * 0.3));
+  if (from >= 0) return names[from];
   return names.find((name, index) => {
     if (used.has(name) || /(^|[^a-z])(?:author|creator)([^a-z]|$)/i.test(name) || !personNamed(name)) return false;
     const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean);

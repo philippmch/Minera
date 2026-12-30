@@ -96,7 +96,7 @@ export interface MilestoneColumns {
 /** Round OY: a yes-or-no column of what was called off ("CANCELLED"), and the planned time (with a time of day alone, the column of its day) it stands at. */
 /** Round LM-C268: `values`: those of a status column that say so ("Cancelled", "No show"), each the step of its rows. */
 export interface CalledOff { flag: string; at: string; day?: string; values?: string[] }
-const CALLED_OFF = /^(?:is[ _]|was[ _])?(?:cancell?ed|aborted|withdrawn|storniert|abgesagt|annul[ée]e?|cancelad[oa]|annullat[oa]|geannuleerd)\??$/i;
+const CALLED_OFF = /^(?:is[ _]|was[ _])?(?:cancell?ed|aborted|withdrawn|storniert|abgesagt|annul[ée]e?|cancelad[oa]|annullat[oa]|geannuleerd|ausfall|ausgefallen|entfallen|supprim[ée]e?|soppress[oa]|suprimid[oa])\??$/i;
 const IS_SO = /^(?:1(?:\.0+)?|true|t|yes|y|x|ja|j|oui|s[iíì]|sim)$/i, IS_NOT_SO = /^(?:0(?:\.0+)?|false|f|no|n|nein|nee|non|n[ãa]o)?$/i;
 /**
  * Round OY: a cancelled flight has no time but the planned one, and 12,549 of 420,000 were left out as rows without a date: every flight
@@ -108,7 +108,9 @@ function calledOff(names: readonly string[], rows: readonly string[][], dates: r
   const planned = dates.find((date) => date.why === "plan" && !date.notes && date.filled >= 0.95 * rows.length), told = planned && flag === undefined ? calledOffStatus(names, rows, dates, planned, dayFirst) : {};
   return planned && (flag !== undefined || told.flag !== undefined) ? { calledOff: { flag: flag ?? told.flag!, at: planned.name, ...(planned.day ? { day: planned.day } : {}), ...(told.values ? { values: told.values } : {}) } } : {};
 }
-const OFF_STATUS = /^(?:cancell?ed|called off|missed|aborted|withdrawn|storniert|abgesagt|annul[ée]e?|cancelad[oa]|anulad[oa]|annullat[oa]|geannuleerd|odwołan[aey])(?![\p{L}\d])/iu;
+const OFF_STATUS = /^(?:cancell?ed|called off|missed|aborted|withdrawn|storniert|abgesagt|annul[ée]e?|cancelad[oa]|anulad[oa]|annullat[oa]|geannuleerd|odwołan[aey]|ausgefallen|entfallen|fällt aus|entfällt|supprim[ée]e?|soppress[oa]|suprimid[oa])(?![\p{L}\d])/iu;
+/** Round LM-C307: whether a cell says that its row was called off: "ja" under "Ausfall", or "Cancelled" under "Status". */
+export const saysCalledOff = (column: string, cell: string): boolean => CALLED_OFF.test(column.trim()) ? IS_SO.test(cell) : OFF_STATUS.test(cell);
 /**
  * Round LM-C286: what a status says of a row nothing has been done for yet, and the part of a value's rows whose planned day must be over for it to say
  * what came of them. A care agency's visits are "Completed", "Cancelled" or "Missed", and the 999 missed ones, which it is all about, were left out

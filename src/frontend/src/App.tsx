@@ -54,7 +54,7 @@ import {dateOrderOf, dateOrderText, fileWithDatesTurned} from "./csv-date-order"
 import { withoutPreamble } from "./csv-preamble";
 import { closingOf, closingText, withoutClosing } from "./csv-closing";
 import { incompleteRowsText } from "./untimed-rows";
-import { UntimedRowsNotice, useOverdueRows } from "./components/UntimedRowsNotice";
+import { UntimedRowsNotice, useLeftOutRows } from "./components/UntimedRowsNotice";
 import { SampleFrameChooser } from "./components/SampleFrameChooser";
 import { OwnColumnsChooser } from "./components/OwnColumnsChooser";
 import { isXesName, narrowedLogFile, narrowedLogOf, narrowedNotice, type NarrowedLog } from "./own-columns";
@@ -2058,7 +2058,7 @@ export default function App() {
   }, []);
 
   // Round LM-C297: rows without a time that nobody has done though their day has passed; LM-C298: for the report as well.
-  const rowsOverdue = useOverdueRows({ untimed: source?.untimedRows, file: source?.file, delimiter: source?.delimiter ?? ",", roles: source?.options ?? {}, clock: source?.clock, end: (source?.nearSpan ?? source?.span)?.[1] });
+  const rowsLeftOut = useLeftOutRows({ untimed: source?.untimedRows, file: source?.file, delimiter: source?.delimiter ?? ",", roles: source?.options ?? {}, clock: source?.clock, end: (source?.nearSpan ?? source?.span)?.[1] });
   // Round LM-C294: filters that leave no case are no empty file, and the views stay where they were.
   const emptied = Boolean(data && source && appliedFilters && data.event_count === 0 && (source.totalCases ?? 0) > 0);
   const [partRequest, setPartRequest] = useState<{ part: FilterPart; serial: number } | null>(null);
@@ -2743,7 +2743,7 @@ export default function App() {
         <div className="lifecycle-steps-notice" role="status"><p>{incompleteRowsText(source.incompleteRows, source.options?.caseColumn, source.options?.activityColumn)}</p></div>
       )}
       {source && !mining && shownTab === "log" && source.untimedRows && (
-        <UntimedRowsNotice untimed={source.untimedRows} rows={rowsOverdue} onFilterCases={filterCases} />
+        <UntimedRowsNotice untimed={source.untimedRows} left={rowsLeftOut} onFilterCases={filterCases} />
       )}
       {source && !mining && !columnChoice && shownTab === "log" && source.picked && !source.sample && <LogColumnsLine file={source.file} before={source.columnsAs} options={source.options} onChange={(roles) => chooseColumnsAgain(roles)} filtered={filtersActive} onPause={(pause) => chooseColumnsAgain({}, {pause})} onRounds={(step) => { void splitAtRounds(step); }} data={data} steps={joinedFileChoice(source.picked)?.steps} stepBy={joinedFileChoice(source.picked)?.stepBy} stepResource={joinedFileChoice(source.picked)?.roles.resourceColumn} stepsApart={joinedFileChoice(source.picked)?.stepsApart} choice={joinedFileChoice(source.picked)}
         onChooseKept={!source.narrowed && !source.combined?.lookups?.added.length ? () => setOwnColumnsChoice({whole: source.file, delimiter: source.delimiter ?? ",", xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, options: sourceImportOptions(source.options ?? {})}) : undefined} />}
@@ -2889,7 +2889,7 @@ export default function App() {
       {shownTab === "report" && (
         <main className="layout-log">
           {/* Round LM-C65: the map as the Process map view draws it now. */}
-          <ReportView key={cacheGeneration.current} data={data} rowsOverdue={rowsOverdue} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
+          <ReportView key={cacheGeneration.current} data={data} rowsOverdue={rowsLeftOut.overdue} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail, mapAcross)}
             viewNote={reportMapNote(mapPaths, mapActivities, data.activities)} fonts={fontsReady} filters={filterWords} allCases={partShown ? source?.totalCases ?? data.trace_count : null}
             logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={partShown} wholeId={wholeId} titleBefore={titleBefore} onShowTables={() => selectView("tables")} checks={reportChecks} />
         </main>

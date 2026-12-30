@@ -1264,7 +1264,8 @@ export const withoutSaidOfDay = (combined: readonly CombinedCause[], week: reado
   const ofADay = (cause: CombinedCause["causes"][number]) => cause.kind === "day" || cause.kind === "when" && cause.step === null && cause.window.unit === "day", day = causes.find(ofADay), other = causes.find((cause) => !ofADay(cause));
   if (!waits || !day || !other) return true;
   const isIt = (item: WithWhom) => other.kind === "who" ? [item.by?.name, item.sent?.name].some((name) => name?.trim().toLowerCase() === other.name.trim().toLowerCase()) : (other.kind === "value" || other.kind === "on") && item.where?.label === other.key && `“${item.where.value}”`.split(/(?<=”)(?:, | or )(?=“)/u).includes(other.words);
-  return !week.some((item) => item.kind === "wait" && item.window.unit === "day" && item.from === waits.from && item.to === waits.to && isIt(item));
+  // Round LM-C307: or how long a step itself takes: calls lie in the queue "Billing" on a Monday.
+  return !week.some((item) => (item.kind === "wait" ? item.from === waits.from && item.to === waits.to : item.kind === "work" && waits.from === null && item.step === waits.to) && item.window.unit === "day" && isIt(item as WithWhom));
 });
 
 /** How often cases start (`step` null), or a step is done, in each hour of each day of the week: 7 rows of 24. */

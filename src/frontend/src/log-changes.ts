@@ -132,9 +132,27 @@ function* statusColumnsSlices(columns: readonly LogPart[], table: LogCases["tabl
   return found;
 }
 
+/** How much of the cases with a value and of those with a step must be the same ones. */
+const SAME_CASES = 0.97;
+/**
+ * Round LM-C307: "Since Sep cases with New Status “Pending Information” take 3.4 days longer" stood above what it was, a region whose branches
+ * answer late: that status is what "Information requested" leaves an alert in. A value that changes on the way, or is given to some cases only, and that (nearly) the same cases
+ * have as do one step says nothing of its own.
+ */
+function withoutStepsAgain(parts: readonly LogPart[], breakdowns: readonly AttributeBreakdown[], size: number): LogPart[] {
+  const onTheWay = new Set(breakdowns.filter(({ level, perCase, cases }) => level === "event" && (!perCase || cases < SAME_CASES * size)).map(({ key }) => `event:${key}`)), steps = parts.filter(({ by }) => by === "step");
+  const same = ({ cases: one }: LogPart, { cases: other }: LogPart) => {
+    if (Math.min(one.length, other.length) < SAME_CASES * Math.max(one.length, other.length)) return false;
+    let both = 0;
+    for (let a = 0, b = 0; a < one.length && b < other.length;) if (one[a] === other[b]) { both++; a++; b++; } else if (one[a] < other[b]) a++; else b++;
+    return both >= SAME_CASES * Math.max(one.length, other.length);
+  };
+  return parts.filter((part) => !part.column || !onTheWay.has(part.by) || !steps.some((step) => same(part, step)));
+}
+
 /** The parts of the log a change may be in; those of its columns; and which of them are ranges of an amount. */
 function* changeParts(traces: readonly Trace[], { table, running }: LogCases, breakdowns: readonly AttributeBreakdown[], { of, periods }: CasePeriods, amount: ChosenAmount | null) {
-  const groupings = yield* partGroupingSlices(traces, table, breakdowns), parts = yield* withSameWorkSlices(yield* logPartSlices(groupings, traces.length), table, of, periods.length, running);
+  const groupings = yield* partGroupingSlices(traces, table, breakdowns), parts = yield* withSameWorkSlices(withoutStepsAgain(yield* logPartSlices(groupings, traces.length), breakdowns, traces.length), table, of, periods.length, running);
   // Round LM-C106: every column that is an amount by its name, the one picked first; `ofAmount`: the parts that are ranges of one.
   const amounts = amount ? [...(amount.difference ? [] : [amount]), ...furtherAmounts(table.amounts, amount)] : [], ofAmount = ({ by }: { by: string }) => amounts.some(({ id }) => id.includes(by)) || Boolean(amount?.id.includes(by));
   // Of what a case does its columns are asked: a step or a person stands for what is done there itself.

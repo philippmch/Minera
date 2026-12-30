@@ -44,6 +44,9 @@ const NUMBER_OF_ONE = /(?:nummer|number|numero)$/, FEWEST_NUMBERED = 50, FROM_ON
  */
 const NUMBERED_PLACE = /(?:^|[^a-z])(?:site|store|shop|branch|warehouse|depot|plant|clinic|hospital|ward|office|terminal|machine|agent|agency|filiale|standort|werk|lager|maschine|agentur|praxis|klinik|magasin|agence|tienda|sucursal|negozio|station|district|precinct|beat|battalion|sector|region|zone|route|room|gate|berth|bezirk|revier|wache|raum|gebiet)(?:[ _-]?(?:id|no|nr|num|number|nummer|code)\.?)?$/;
 
+/** Round LM-C307: a line's 36 trains, a haulier's tours: fewer than fifty numbers, but of what runs ("Zugnummer of 32,408 or more" were the evening's trains). */
+const NUMBER_OF_RUN = /(?:^|[^a-z])(?:zug|train|flug|flight|bus|tram|fahrt|trip|tour|umlauf|kurs|linien?|line|route|vol|vuelo|tren|treno|volo|trein|vlucht)[ _-]?(?:no|nr|num|number|nummer|numero|id|code)\.?$/;
+
 /** Round OY: "Check #", "Flight number": which one of many. That one check number of 900 has fewer deliveries since May says nothing. */
 export const numberOfOne = (name: string): boolean => { const own = folded(name.replace(/^\w+:/u, "")).trim(); return NUMBER_OF_ONE.test(own) || /#$/.test(own); };
 
@@ -70,6 +73,7 @@ export function numbersOfThings(name: string, numbers: readonly number[]): boole
   const own = name.replace(/^\w+:/u, "");
   if (numbers.length >= FEWEST_NUMBERED && numberOfOne(own) && !measureNamed(own) && Math.min(...numbers.slice(0, SO_MANY_NUMBERED)) >= FROM_ONE_ON) return true;
   if (numbers.length > 1 && NUMBERED_PLACE.test(folded(own).trim()) && !measureNamed(own)) return true;
+  if (numbers.length > 1 && NUMBER_OF_RUN.test(folded(own).trim()) && Math.min(...numbers.slice(0, SO_MANY_NUMBERED)) >= FROM_ONE_ON) return true;
   if (numbers.length > 1 && NUMBERED_AREA.test(folded(own).trim())) return true;
   if (numbers.length < SO_MANY_NUMBERED || !(caseNamed(own) || personNamed(own) || subjectNamed(own) || SOMEBODY.test(folded(own))) || measureNamed(own) || OF_IT.test(folded(own))) return false;
   const sorted = [...numbers].sort((a, b) => a - b), at = (share: number) => sorted[Math.floor(share * (sorted.length - 1))];

@@ -9,6 +9,7 @@ import { dateInstant } from "./case-dates";
 import { saysDoneYet, saysOutcome, STILL_OPEN } from "./case-columns";
 import { forEachPieceOf } from "./csv-date-time";
 import { plannedColumnName } from "./csv-column-guess";
+import { saysCalledOff } from "./csv-milestones";
 import type { LogClock } from "./log-clock";
 import type { ComparisonText } from "./compare";
 import { taskStepsText, type OverdueTasks } from "./overdue-tasks";
@@ -25,7 +26,9 @@ const FEWEST = 5, MOST_ROWS = 200_000;
 const TEXTS = 12;
 
 /** Round LM-C299: the rows without a time that are not done, by the column that says so (`byStatus`) or for want of a time alone; `planned` (ms): their day, by the column `label` that most of them have. */
-export interface UndoneRows { undone: { id: string; step: string; planned: number }[]; label: string | null; byStatus: boolean }
+export interface UndoneRows { undone: { id: string; step: string; planned: number }[]; label: string | null; byStatus: boolean;
+  /** Round LM-C307: how many of the rows were called off, by the column that says so: a train that does not stop at Unna is not weeks late there, and its row has no time to correct. */
+  off?: { label: string; value: string; rows: number } }
 const read = new WeakMap<File, { by: string; rows: Promise<UndoneRows | null> }>();
 /** Read once for the notes and for what counts as still running. */
 export function leftOutRows(file: File, delimiter: string, roles: CsvRoleColumns, clock: LogClock): Promise<UndoneRows | null> {
@@ -46,7 +49,7 @@ async function readLeftOut(file: File, delimiter: string, { caseColumn, activity
       roles = [caseColumn, activityColumn, timestampColumn].map((name) => names.indexOf(name ?? ""));
       planned = names.flatMap((name, at) => !roles.includes(at) && plannedColumnName(name) && !startNamed(name) ? [at] : []);
       texts = names.map(() => new Set());
-      if (roles.some((at) => at < 0) || !planned.length && !names.some((name, at) => !roles.includes(at) && saysOutcome(name))) return false;
+      if (roles.some((at) => at < 0) || !planned.length && !names.some((name, at) => !roles.includes(at) && (saysOutcome(name) || saysCalledOff(name, "1")))) return false;
     }
     for (const record of records) {
       const cells = csvHeaderNames(record, delimiter);
@@ -60,14 +63,28 @@ async function readLeftOut(file: File, delimiter: string, { caseColumn, activity
   if (full || !left.length) return null;
   // Where a column says which rows are done, what was cancelled without a day is not overdue.
   const status = names.findIndex((name, at) => !roles.includes(at) && saysDoneYet(name, [...texts[at]])), byStatus = status >= 0;
-  const undone = byStatus ? left.filter((cells) => STILL_OPEN.test(cells[status]?.trim() ?? "")) : left;
+  const off = calledOffBy(names, left, roles), due = off ? left.filter((cells) => !saysCalledOff(names[off.at], cells[off.at]?.trim() ?? "")) : left;
+  const undone = byStatus ? due.filter((cells) => STILL_OPEN.test(cells[status]?.trim() ?? "")) : due;
   let best: { at: number; filled: number; dayFirst: boolean } | null = null;
   for (const at of planned) {
     const days = undone.map((cells) => cells[at]?.trim() || null), filled = days.filter((day) => day !== null);
     if (!filled.length || filled.filter((day) => readsAsDate(day!)).length < 0.9 * filled.length) continue;
     if (filled.length > (best?.filled ?? 0)) best = { at, filled: filled.length, dayFirst: dayFirstDates([...days, ...texts[at]]) };
   }
-  return { byStatus, label: best && names[best.at], undone: undone.map((cells) => { const day = best && cells[best.at]?.trim(); return { id: cells[roles[0]].trim(), step: cells[roles[1]].trim(), planned: day ? dateInstant(day, best!.dayFirst, clock) : NaN }; }) };
+  return { byStatus, ...(off && { off: { label: names[off.at], value: off.value, rows: left.length - due.length } }), label: best && names[best.at], undone: undone.map((cells) => { const day = best && cells[best.at]?.trim(); return { id: cells[roles[0]].trim(), step: cells[roles[1]].trim(), planned: day ? dateInstant(day, best!.dayFirst, clock) : NaN }; }) };
+}
+
+/** The column by which most of the rows were called off, and what it mostly says of them. */
+function calledOffBy(names: readonly string[], left: readonly (readonly string[])[], roles: readonly number[]): { at: number; value: string } | undefined {
+  let best: { at: number; value: string; rows: number } | undefined;
+  for (const [at, name] of names.entries()) {
+    if (roles.includes(at)) continue;
+    const said = new Map<string, number>();
+    for (const cells of left) { const cell = cells[at]?.trim(); if (cell && cell.length < 40 && saysCalledOff(name, cell)) said.set(cell, (said.get(cell) ?? 0) + 1); }
+    const rows = [...said.values()].reduce((sum, count) => sum + count, 0);
+    if (rows > (best?.rows ?? 0)) best = { at, rows, value: [...said].sort((a, b) => b[1] - a[1])[0][0] };
+  }
+  return best;
 }
 
 /** Of the file's rows without a time, those with a planned day before `end` (ms): of the column most of them have. */

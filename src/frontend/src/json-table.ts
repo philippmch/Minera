@@ -46,7 +46,9 @@ export interface JsonTableNote {
   /** Rows of values without a header row: the columns are numbered. */
   unnamed?: boolean;
   /** Events nested in case records: the key that holds them and the number of cases. */
-  nested?: { key: string; cases: number };
+  nested?: { key: string; cases: number;
+    /** Round LM-C307: the id of those records, and the columns of the lists in between, for events that stand in lists within lists. */
+    of?: string; between?: string[] };
   /** Round LM-C101: rows of values under columns named apart, as databases answer a query. */
   answer?: boolean;
   /** JSON Lines that are not JSON records, left out: how many and the first one's line number. */
@@ -148,6 +150,80 @@ export function nestedEventsKey(items: readonly Json[]): string | null {
   let best: string | null = null;
   for (const [key, count] of counts) if (count >= records * 0.9 && (!best || count > counts.get(best)!)) best = key;
   return best && inner > records ? best : null;
+}
+
+/** How deep the lists of a record are looked into for its events. */
+const DEEPEST = 3;
+/** A record with its lists as they stand in the file: recordOf puts a list of one in its record's place, which for an order of one parcel among orders of several parts what belongs together. */
+function withItsLists(item: Json): JsonObject | null {
+  const record = recordOf(item);
+  return record && isObject(item) && Object.keys(item).some((key) => Array.isArray(item[key]) && !(key in record)) ? item : record;
+}
+/** Whether some records hold the list `key` one list further in, where most hold it themselves or in a list of one. */
+const furtherIn = (items: readonly Json[], key: string): boolean => items.some((item) => {
+  const record = recordOf(item);
+  return !!record && !Array.isArray(record[key]) && Object.values(record).some((value) => Array.isArray(value) && value.length > 1 && value.some((held) => isObject(held) && Array.isArray(held[key])));
+});
+/**
+ * Round LM-C307: the lists in which the events of a record stand, one within the other: a phone call's participants have
+ * sessions, and those the segments that say when it rang and who held; an order's shipments have parcels, and those their
+ * scans. Read as a table of calls, the call's start and end were its only steps. The lists on the way hold no times.
+ */
+export function nestedEventsPath(items: readonly Json[]): string[] | null {
+  const direct = nestedEventsKey(items), first = items.slice(0, 1000);
+  if (direct !== null && !furtherIn(first, direct)) return [direct];
+  const tally = new Map<string, { path: string[]; records: number; events: number }>();
+  let records = 0;
+  for (const item of first) {
+    const record = withItsLists(item);
+    if (!record) continue;
+    records += 1;
+    const own = new Map<string, { path: string[]; events: number }>();
+    const look = (holder: JsonObject, path: readonly string[]) => {
+      for (const [key, value] of Object.entries(holder)) {
+        if (!Array.isArray(value) || !value.length || !value.every(isObject)) continue;
+        const at = [...path, key];
+        if (!timed(value[0] as JsonObject)) { if (at.length < DEEPEST) for (const inner of value) look(inner as JsonObject, at); continue; }
+        if (at.length < 2) continue;
+        const id = at.join("\u0000"), found = own.get(id) ?? { path: at, events: 0 };
+        found.events += value.length;
+        own.set(id, found);
+      }
+    };
+    look(record, []);
+    for (const [id, { path, events }] of own) { const found = tally.get(id) ?? { path, records: 0, events: 0 }; found.records += 1; found.events += events; tally.set(id, found); }
+  }
+  const [best] = [...tally.values()].filter((found) => found.records >= records * 0.9 && found.events > 1.5 * records).sort((a, b) => b.events - a.events);
+  return best?.path ?? (direct === null ? null : [direct]);
+}
+
+/** The events of a record that stand in lists within it, each with the fields of all that hold it; a name that comes again further in says whose it is ("case:id", "participants.id"). */
+function* eventsWithin(record: JsonObject, [key, ...deeper]: readonly string[], above: ReadonlyArray<{ whose: string; fields: Map<string, string> }> = [], whose = "case:"): Generator<Map<string, string>> {
+  const { [key]: inner, ...own } = record, held = [...above, { whose, fields: flattenRecord(own) }];
+  for (const item of Array.isArray(inner) ? inner : []) {
+    const within = deeper.length ? withItsLists(item) : recordOf(item);
+    if (!within) continue;
+    if (deeper.length) { yield* eventsWithin(within, deeper, held, `${key}.`); continue; }
+    const event = flattenRecord(within), row = new Map<string, string>();
+    held.forEach(({ whose: holder, fields }, at) => { for (const [name, text] of fields) row.set(event.has(name) || held.slice(at + 1).some((other) => other.fields.has(name)) ? `${holder}${name}` : name, text); });
+    for (const [name, text] of event) row.set(name, text);
+    yield row;
+  }
+}
+
+/** Of events in lists within lists: the column with the id of the record that holds them all, and those of the lists in between, as the table (`names`) has them. */
+function holdersOf(items: readonly Json[], path: readonly string[], names: readonly string[]): { of?: string; between?: string[] } {
+  const records = items.slice(0, 1000).map(withItsLists).filter((record) => record !== null), outer = records.map((record) => { const { [path[0]]: _, ...own } = record; return flattenRecord(own); });
+  const own = new Set(outer.flatMap((fields) => [...fields.keys()])), shown = (name: string) => names.includes(`case:${name}`) ? `case:${name}` : name;
+  // Every record has another one: "conversationId", not the customer's.
+  const of = [...own].find((name) => ID_NAME.test(name) && new Set(outer.map((fields) => fields.get(name) || null)).size === outer.length && outer.every((fields) => fields.get(name)));
+  const between = new Set<string>();
+  let level: JsonObject[] = records;
+  for (const key of path.slice(0, -1)) {
+    level = level.flatMap((record) => Array.isArray(record[key]) ? record[key].filter(isObject) : []);
+    for (const record of level.slice(0, 1000)) for (const [name, value] of Object.entries(record)) if (typeof value === "string" && names.includes(name) && !own.has(name)) between.add(name);
+  }
+  return { ...(of === undefined ? {} : { of: shown(of) }), between: [...between] };
 }
 
 /** Whether some of a record's own fields hold a date, as text or as MongoDB writes it. */
@@ -356,9 +432,9 @@ async function jsonLinesTable(file: File, signal?: AbortSignal): Promise<File | 
       if (!line) continue;
       try { items.push(JSON.parse(line) as Json); } catch { whole = false; break; }
       // Told by the first records whether to go on.
-      if (items.length === 200 && !(feed = isJsonFeed(items)) && !(file.size <= NESTED_LINES_LIMIT && datedListKeys(items).length)) { whole = false; break; }
+      if (items.length === 200 && !(feed = isJsonFeed(items)) && !(file.size <= NESTED_LINES_LIMIT && (datedListKeys(items).length || nestedEventsPath(items)))) { whole = false; break; }
     }
-    if (whole && (feed || datedListKeys(items).length || isJsonFeed(items))) return recordsTable(file, items, signal);
+    if (whole && (feed || datedListKeys(items).length || nestedEventsPath(items) || isJsonFeed(items))) return recordsTable(file, items, signal);
   }
   const read = await jsonLinesCsv(file, `${file.name}.csv`, signal);
   if (!read) return null;
@@ -608,7 +684,7 @@ export async function recordsTable(file: File, value: Json, signal?: AbortSignal
     others = lists.filter(list => list !== chosen && list.path && !list.path.startsWith(`${chosen.path}.`)).map(list => ({ path: list.path, records: list.items.length }));
   }
   // Cases with their events nested ({"cases": [{"id": ..., "events": [...]}]}): one row an event, with its case's fields.
-  const nested = nestedEventsKey(items);
+  const nested = nestedEventsPath(items);
   const whole = !layout && picks.get(file) === undefined;
   if (whole && (!nested || datedListKeys(items).length > 1 || others.length)) {
     const stepped = await steppedLists(recordLists(value), file, false, signal);
@@ -618,24 +694,15 @@ export async function recordsTable(file: File, value: Json, signal?: AbortSignal
     let read = 0;
     for (const item of items) {
       if (++read % 64 === 0) await turn();
-      const record = recordOf(item);
+      const record = nested && nested.length > 1 ? withItsLists(item) : recordOf(item);
       if (!record) continue;
       if (!nested) { use(flattenRecord(record)); continue; }
-      const { [nested]: inner, ...outer } = record;
-      const caseFields = flattenRecord(outer);
-      for (const event of Array.isArray(inner) ? inner : []) {
-        const eventRecord = recordOf(event);
-        if (!eventRecord) continue;
-        const eventFields = flattenRecord(eventRecord);
-        const fields = new Map<string, string>();
-        for (const [key, text] of caseFields) fields.set(eventFields.has(key) ? `case:${key}` : key, text);
-        for (const [key, text] of eventFields) fields.set(key, text);
-        use(fields);
-      }
+      for (const fields of eventsWithin(record, nested)) use(fields);
     }
   };
   const writer = new GrowingCsvWriter();
   await forEachRow(fields => writer.record(fields));
+  const holders = nested && nested.length > 1 ? holdersOf(items, nested, writer.names) : {};
   const rows = writer.rows;
   if (!rows) return null;
   let csv = await writer.file(name, signal);
@@ -667,6 +734,6 @@ export async function recordsTable(file: File, value: Json, signal?: AbortSignal
     const stepped = await steppedLists(recordLists(value), file, true, signal);
     if (stepped) return stepped;
   }
-  if (path || others.length || layout || nested || lookups) notes.set(csv, { name: file.name, source: file, records: rows, ...(path ? { path } : {}), ...(layout ? { layout: layout.layout } : {}), ...(nested ? { nested: { key: nested, cases: items.length } } : {}), others, ...(lookups ? { lookups } : {}) });
+  if (path || others.length || layout || nested || lookups) notes.set(csv, { name: file.name, source: file, records: rows, ...(path ? { path } : {}), ...(layout ? { layout: layout.layout } : {}), ...(nested ? { nested: { key: nested.join("."), cases: items.length, ...holders } } : {}), others, ...(lookups ? { lookups } : {}) });
   return csv;
 }

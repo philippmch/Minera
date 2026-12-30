@@ -8,7 +8,7 @@ import {stepTablesText} from "../step-tables";
 import {LongNote} from "./LongNote";
 import {callTime, callWentTo, pieceBeside} from "../csv-call-legs";
 import {itemBeside} from "../csv-shifts-and-prospects";
-import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, finerStep, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
+import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, finerStep, partOfStep, reasonOfStep, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn, startNamed} from "../step-durations";
@@ -51,6 +51,7 @@ import {clockTimesText} from "../csv-clock-times";
 import {writtenChangesText} from "../csv-written-changes";
 import {runNumbersText} from "../csv-run-numbers";
 import {fileCaseColumn, fileCasesText} from "../csv-file-cases";
+import {jsonTableNote} from "../json-table";
 import {stepTexts, stepTextsText} from "../csv-step-texts";
 import {shortenedIds, shortenedIdsText} from "../csv-short-ids";
 import {repeatedColumnsText, type RepeatedColumn} from "../csv-repeated";
@@ -434,7 +435,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       setSampleRows(rows);
       // Round LM-C89: steps told in sentences go by the column that has them without their values, which is nothing else than that.
       const told = stepTexts(file)?.column, toldAt = result && told !== undefined ? result.names.indexOf(told) : -1, others = <T,>(row: readonly T[]) => toldAt < 0 ? [...row] : row.filter((_, at) => at !== toldAt);
-      const byFile = fileCaseColumn(file);
+      // Round LM-C307: events in lists within lists are of the record that holds them all, not of a participant of the call.
+      const held = jsonTableNote(file)?.nested, byFile = fileCaseColumn(file) ?? held?.of;
       const roles = result ? startingCsvRoles(rolesByFile(others(result.names), rows.map(others), byFile, stepTexts(file)?.name), initial, result.names) : {};
       // Unless a column says the step surely ("Operation" beside its "Details").
       if (told && !initial && toldAt >= 0 && !(roles.activityColumn && roles.activityColumn !== stepTexts(file)!.name && surelyStep(roles.activityColumn))) roles.activityColumn = told;
@@ -472,7 +474,11 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
         roles.activityColumn = history.field;
         setSecond(history.value);
         setOnly(history.preferred ?? undefined);
-      } else { setSecond(undefined); setOnly(undefined); }
+      } else {
+        // Round LM-C307: "ACSP" three times in a row is told apart by the reason beside it.
+        setSecond(result && !initial && !inStatus && !table?.caseColumn && !table?.likely && (partOfStep(result.names, rows, roles.activityColumn, held?.between) ?? reasonOfStep(result.names, rows, roles.activityColumn, roles.caseColumn)) || undefined);
+        setOnly(undefined);
+      }
       // Round LM-C82: a table with a case and a step and no column of times opens in the order of its rows.
       if (result && !roles.timestampColumn && roles.caseColumn && roles.activityColumn && roles.activityColumn !== STATUS_ACTIVITY && !initial && noTimes(result.names, rows)) roles.timestampColumn = ROW_ORDER;
       // Round LM-C93: no column names a case: whose events they are, and after what pause a new case starts.

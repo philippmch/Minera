@@ -34,6 +34,7 @@ import { APART, conditionColumns, holdsDates, type CaseCondition } from "./case-
 import { holdsTime, judgedByTime, saysWay, timeBetweenSteps } from "./time-columns";
 import { endedOtherwiseWords, type EndedOtherwise } from "./ended-otherwise";
 import type { SheetTable } from "./sheet-export";
+import { oldValueColumn } from "./csv-activity-join";
 import type { Trace, TraceEvent } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
 import { countsWork, pricedBySize, withoutPrices } from "./case-counts";
@@ -1095,6 +1096,7 @@ function* columnsByName(traces: readonly Trace[], options: BreakdownOptions, key
 
 /** Whether a column holds the step before on (nearly) every event, a value of its own for each, read on some 2,000 cases. */
 export function saysStepBefore(traces: readonly Trace[], key: string): boolean {
+  if (oldValueColumn(key)) return saysWhatWas(traces, key);
   const every = Math.max(1, Math.floor(traces.length / RESTATE_SAMPLE)), before = new Map<string, Map<number, number>>();
   let read = 0;
   for (let index = 0; index < traces.length; index += every) {
@@ -1111,6 +1113,26 @@ export function saysStepBefore(traces: readonly Trace[], key: string): boolean {
     if (read >= 200 && !oneEach(before, read)) return false;
   }
   return read >= RESTATE_CASES && before.size > 1 && oneEach(before, read);
+}
+/**
+ * Round LM-C307: an alert's "Previous Status" is "In Review" after three different steps, and "Since Sep cases with Previous Status “Pending
+ * Information” take 3.4 days longer" stood first though all of them only asked for information. Named for what was before, it is enough that
+ * each step leaves nearly always the same value to the next.
+ */
+function saysWhatWas(traces: readonly Trace[], key: string): boolean {
+  const every = Math.max(1, Math.floor(traces.length / RESTATE_SAMPLE)), left = new Map<number, Map<string, number>>(), values = new Set<string>();
+  let read = 0, same = 0;
+  for (let index = 0; index < traces.length; index += every) {
+    const { events } = traces[index];
+    for (let at = 1; at < events.length; at++) {
+      const value = cellAt(events[at], key)?.trim(), step = events[at - 1].activity;
+      if (!value) continue;
+      const own = left.get(step) ?? new Map<string, number>();
+      left.set(step, own); own.set(value, (own.get(value) ?? 0) + 1); values.add(value); read++;
+    }
+  }
+  for (const own of left.values()) same += Math.max(...own.values());
+  return read >= RESTATE_CASES && values.size > 1 && same >= RESTATE * read;
 }
 /** Whether nearly all events have the value their step before mostly comes with, another for each step. */
 function oneEach(before: ReadonlyMap<string, ReadonlyMap<number, number>>, read: number): boolean {
