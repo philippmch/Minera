@@ -400,10 +400,11 @@ const RESOURCE_HINT = /(^|[^a-z])(volunteer|benevole|ehrenamtliche[rn]?|vrijwill
 /**
  * Round LM-C98: roles without the columns that are empty on nearly every row, whatever their names say (Toggl's "Task",
  * which few use, beside the "Description" of the work).
+ * Round LM-C305: and without those of money ("Ticket": "€ 36,15").
  */
 export function withoutHollow<Roles extends Partial<Record<string, string>>>(roles: Roles, names: readonly string[], rows: readonly string[][]): Roles {
   if (rows.length < 10) return roles;
-  const hollow = (name: string) => { const index = names.indexOf(name); return index >= 0 && rows.filter(row => (row[index] ?? "").trim() !== "").length < rows.length * 0.1; };
+  const hollow = (name: string) => { const index = names.indexOf(name); return index >= 0 && (rows.filter(row => (row[index] ?? "").trim() !== "").length < rows.length * 0.1 || inMoney(name, rows, index)); };
   return Object.fromEntries(Object.entries(roles).filter(([, name]) => name === undefined || !hollow(name))) as Roles;
 }
 
@@ -563,6 +564,18 @@ const stateOfCountry = (name: string, rows: readonly string[][], index: number) 
 };
 
 /**
+ * Round LM-C305: a column of money ("€ 36,15", "25.00 USD") is neither the case nor a step, whatever it is called: an Italian
+ * "Ticket" is what a patient pays towards an examination, and its export opened as cases of one row each.
+ */
+const MONEY_SIGN = "(?:[$€£₹₩¥₽₺₴₫฿₪]|(?:EURO?|USD|GBP|CHF|SEK|NOK|DKK|PLN|CZK|HUF|TRY|BRL|INR|JPY|CNY|CAD|AUD)\\b)", IN_MONEY = new RegExp(`^-?\\s*(?:(?:R|US|A|C)?${MONEY_SIGN}\\s*-?\\d[\\d.,'’\\s]*|-?\\d[\\d.,'’\\s]*${MONEY_SIGN})\\s*$`, "i");
+/** Once such amounts are read as numbers their currency is in the name (csv-amounts.ts): "Ticket (€)". */
+const NAMED_IN_MONEY = /\((?:\p{Sc}|[A-Z]{3}|US\$)\)\s*$/u, PLAIN_AMOUNT = /^-?\d+(?:[.,]\d+)?$/;
+const inMoney = (name: string, rows: readonly string[][], index: number) => {
+  const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean), amount = NAMED_IN_MONEY.test(name) ? PLAIN_AMOUNT : IN_MONEY;
+  return values.length >= 3 && values.filter(value => amount.test(value)).length >= values.length * 0.95;
+};
+
+/**
  * Case, activity, timestamp and resource columns for a header the usual names do not cover: the name-based suggestion
  * where it has one, else what the sampled values look like. The timestamp is the column whose values read as dates
  * (an end or completion column first, a planned or due one last); the case a column whose values repeat in runs, with the most different values;
@@ -575,7 +588,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   // Nor does the domain of an address (mail-domains.ts) say which case or step a row is of.
   const domains = names.flatMap((name, index) => isDomainColumn(name, names) ? [index] : []);
   if (domains.length) { const own = <T,>(row: readonly T[]) => row.filter((_, index) => !domains.includes(index)); return guessCsvRoles(own(names), rows.map(own), sentences); }
-  const places = names.map((name, index) => stateOfCountry(name, rows, index) ? `region ${index}` : name);
+  const places = names.map((name, index) => stateOfCountry(name, rows, index) ? `region ${index}` : inMoney(name, rows, index) ? `amount ${index}` : name);
   if (places.every((name, index) => name === names[index]) || places.some((name, index) => name !== names[index] && names.includes(name))) return guessRoles(names, rows, sentences);
   return Object.fromEntries(Object.entries(guessRoles(places, rows, sentences)).map(([role, name]) => [role, name === undefined ? name : names[places.indexOf(name)] ?? name]));
 }

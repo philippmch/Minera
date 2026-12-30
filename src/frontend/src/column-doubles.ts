@@ -5,6 +5,7 @@
 // with words is named now. And the exports of process mining tools bring their own "Variant" and "Variant index", of which
 // "none of the cases with Variant “Variant 2” end with “Pay claim”" says no more than that a variant is a variant.
 import { amountKind, shareNamed } from "./case-amounts";
+import { personNamed } from "./csv-column-guess";
 import { cellAt } from "./lean-cases";
 import { measureNamed } from "./measures";
 import type { Trace } from "./types";
@@ -54,4 +55,23 @@ export function sayTheSame(traces: readonly Trace[], level: "case" | "event", co
     }
   }
   return read >= FEWEST && words.size > 1;
+}
+
+/**
+ * Round LM-C305: whether an event's column holds the number of whoever did the step, whose name the events have: of a
+ * database's "Changed By ID" 1 and "Changed By" Halden Services the findings named the first. Machine "M1" is no person,
+ * though only Ana works on it.
+ */
+export function numbersPeople(traces: readonly Trace[], code: string): boolean {
+  if (!personNamed(code)) return false;
+  const every = Math.max(1, Math.floor(traces.length / SAMPLE)), people = new Map<string, string>(), codes = new Map<string, string>();
+  let read = 0;
+  for (let index = 0; index < traces.length; index += every) for (const event of traces[index].events) {
+    const a = cellAt(event, code)?.trim() || undefined, b = event.resource?.trim() || undefined;
+    if (a === undefined && b === undefined) continue;
+    if (a === undefined || b === undefined || (people.get(a) ?? b) !== b || (codes.get(b) ?? a) !== a) return false;
+    people.set(a, b); codes.set(b, a);
+    read++;
+  }
+  return read >= FEWEST && people.size > 1 && holdsWords([...codes.keys()]);
 }

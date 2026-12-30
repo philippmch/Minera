@@ -6,6 +6,7 @@
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
 import { OWNER_KEY } from "./owner-key";
+import { holdsKinds, namesKinds, newestOf, noteKinds } from "./kind-names";
 import { tellsHowFarSlices } from "./as-soon";
 import { countsOn } from "./counts-on";
 import { namedDoBy } from "./do-by";
@@ -19,7 +20,7 @@ import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
 import { saysStepLength } from "./step-lengths";
-import { cutShort, givesOpinion, saysDelay, saysDoneYet, saysInTime, saysOutcome } from "./case-columns";
+import { cutShort, givesOpinion, saysDelay, saysDoneYet, saysInTime, namedOutcome, saysOutcome } from "./case-columns";
 import { paidForSteps } from "./paid-for";
 import { calendarSeconds } from "./calendar-seconds";
 import { errorsAmong } from "./chance";
@@ -47,7 +48,7 @@ import { namesMonths } from "./period-values";
 import { zeroIsUnset } from "./zero-unset";
 import { marksSlices } from "./marked-steps";
 import { namesCases } from "./restarted-numbers";
-import { holdsCodes, holdsWords, namesVariants, sayTheSame } from "./column-doubles";
+import { holdsCodes, holdsWords, namesVariants, numbersPeople, sayTheSame } from "./column-doubles";
 import { casePartSlices, countsParts } from "./case-parts";
 import { inChunks, sharedOnce, sharedSlices, wholly, type Slices } from "./slices";
 import { PlainNumbers, plainText, type NumbersOfEvents } from "./plain-numbers";
@@ -139,7 +140,8 @@ export interface AttributeBreakdown {
    * Round LM-C69: a step's code or a row's number says again which step it is ("step"); round LM-C74: a number that
    * goes up and down with the case's own duration is that duration ("duration"). Nothing is told of either.
    * Round LM-C218: nor of the ticket's number that starts over each day and each case is named after ("case").
-   * Round LM-C227: nor of the variant a process mining tool wrote down ("path"), nor of a number whose word stands in another column ("code").
+   * Round LM-C227: nor of the variant a process mining tool wrote down ("path"), nor of a number whose word stands in another column ("code"),
+   * round LM-C305: or is the name of whoever did the step.
    * Round LM-C301: nor of a yes or no to whether a step was done, or of the stage a case has come to ("path" as well, done-flags.ts).
    */
   restates?: "step" | "duration" | "case" | "path" | "code";
@@ -155,6 +157,8 @@ export interface AttributeBreakdown {
   jumpUntil?: number;
   /** Round OX: a status that says how far its cases have come ("Open" where the ones with "Close" went on, as-soon.ts): how long they take follows from that. */
   howFar?: true;
+  /** Round LM-C305: named like a status, but its values say what kind of case each is ("State": FL, TX): see kind-names.ts. */
+  kinds?: true;
   /** Round LM-C209: its 0 stands for none given (zero-unset.ts): a value by itself after the ranges, and no number among the others. */
   unset?: true;
 }
@@ -517,6 +521,7 @@ function codesToSend(traces: readonly Trace[]): ReadonlyMap<string, CodedColumn>
 export function columnsSent(traces: readonly Trace[], { columns, durations, codes }: SentColumns): AttributeBreakdown[] {
   if (codes) if (readColumns(traces)) for (const [key, column] of codes) addCodes(traces, key, column); else keepCodes(traces, codes);
   rowsOf(columns).forEach((row, at) => { const own = durations[at]; if (own) rowDurations.set(row, own); });
+  for (const entry of columns) noteKinds(entry, entry.kinds === true);
   return [...columns];
 }
 /** Round NH: the columns as another thread counted them. */
@@ -1219,6 +1224,22 @@ function* rowsOfColumns(columns: readonly Column[], { traces, durations, starts,
 /** Different values up to which a column may be a status. */
 const STATUSES = 20;
 /** What the columns say beside each other: those that say again the step, the case, its path or how long it took, or what another one says; and the order they are shown in. */
+/** Round LM-C305: how many cases began last, and how far the share of any value (`values`: its cases) among them lies from that among the others. */
+function newestBeside(values: readonly (readonly number[])[], traces: readonly Trace[]): { count: number; furthest: number } {
+  const began = values.map((cases) => numbersOf(Float64Array, cases, (index) => eventTimes(traces[index])[0])), all = inOrder(numbersOf(Float64Array, began.flatMap((own) => [...own]).filter((time) => !Number.isNaN(time)), (time) => time)), count = newestOf(all.length);
+  if (2 * count > all.length) return { count: 0, furthest: 1 };
+  const from = all[all.length - count], news = began.map((own) => own.reduce((sum, time) => sum + Number(time >= from), 0)), size = news.reduce((sum, own) => sum + own, 0), others = began.reduce((sum, own) => sum + own.length, 0) - size;
+  return { count: size, furthest: Math.max(...began.map((own, at) => Math.abs(news[at] / size - (own.length - news[at]) / others))) };
+}
+/** Round LM-C305: the most any step is done more, or less, often by the cases of a value than by the others. */
+function widestStep(values: readonly (readonly number[])[], traces: readonly Trace[]): number {
+  const counts = values.map((): number[] => []), all: number[] = [], seen: number[] = [], total = values.reduce((sum, cases) => sum + cases.length, 0);
+  values.forEach((cases, value) => { for (const index of cases) { const own = stepsIn(traces[index]); for (let at = 0; at < own.length; at++) { const step = own[at]; if (seen[step] !== index) { seen[step] = index; counts[value][step] = (counts[value][step] ?? 0) + 1; all[step] = (all[step] ?? 0) + 1; } } } });
+  let widest = 0;
+  values.forEach(({ length }, value) => { if (length >= DURATION_CASES && total > length) all.forEach((held, step) => { const own = counts[value][step] ?? 0; widest = Math.max(widest, Math.abs(own / length - (held - own) / (total - length))); }); });
+  return widest;
+}
+
 function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<string, ColumnFacts>, traces: readonly Trace[], valueOf: (entry: AttributeBreakdown) => (index: number) => string | null | undefined, spanOf: (index: number) => number): Slices<AttributeBreakdown[]> {
   const size = traces.length, factOf = ({ level, key }: AttributeBreakdown) => facts.get(`${level}:${key}`)!;
   // Round LM-C69: a step's code and a row's number say again which step it is: every case that goes through has them.
@@ -1244,12 +1265,17 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
     const words = result.find((other) => other !== entry && other.level === entry.level && !other.numeric && !other.dates && !other.list && !other.restates && other.values.length > 0
       && other.distinct === entry.distinct && other.cases === entry.cases && other.events === entry.events && holdsWords(textsOf(other)) && sayTheSame(traces, entry.level, entry.key, other.key));
     if (words) { entry.restates = "code"; entry.sameAs = words.key; }
+    else if (entry.level === "event" && numbersPeople(traces, entry.key)) entry.restates = "code";
   }
-  for (const entry of result) if (!entry.restates && !entry.dates && !entry.list && !entry.numeric && (entry.level === "case" || entry.perCase) && entry.distinct > 1 && entry.distinct <= STATUSES && saysOutcome(entry.key)) {
+  for (const entry of result) if (!entry.restates && !entry.dates && !entry.list && !entry.numeric && (entry.level === "case" || entry.perCase) && entry.distinct > 1 && entry.distinct <= STATUSES && namedOutcome(entry.key)) {
     const casesOf = new Map<string, number[]>(), value = valueOf(entry);
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const own = value(index); if (!own) continue; const cases = casesOf.get(own); if (cases) cases.push(index); else casesOf.set(own, [index]); } });
     if (yield* tellsHowFarSlices([...casesOf.values()], (index) => stepsIn(traces[index]))) entry.howFar = true;
+    // Round LM-C305: the state a claim is from and what a library's user is are named like how a case stands, and are kinds of cases.
+    if (holdsKinds(entry, { howFar: entry.howFar === true, newest: () => newestBeside([...casesOf.values()], traces), widestStep: () => widestStep([...casesOf.values()], traces) })) { entry.kinds = true; delete entry.howFar; }
   }
+  // A filter's few cases may not tell; what the column holds is known of the whole log then.
+  for (const entry of result) { noteKinds(entry, entry.kinds === true); if (namesKinds(entry.key)) { entry.kinds = true; delete entry.howFar; } }
   // Round LM-C301: nor a yes or no to what a step says already ("Is Closed Won"), nor the stage a case has come to.
   for (const entry of result) if (!entry.restates && !entry.dates && !entry.list && (entry.level === "case" || entry.perCase) && (yield* repeatsStepsSlices(traces, entry.key, entry.distinct, valueOf(entry)))) entry.restates = "path";
   // Round LM-C92: a step's time on hold is part of how long its case took.
@@ -1877,6 +1903,9 @@ const START_NAME = /(?:^|[^a-z])(order|ordered|created?|creation|creat|received?
 
 /** "OrderDate" as "order date", "Fälligkeit" as "falligkeit". */
 const plainWords = (key: string) => key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
+/** Round LM-C305: a day something runs out on ("Lock Expiration", "Offer expires", "Gültig bis"): a deadline where the cases are held to it (case-dates.ts). */
+const EXPIRY_NAME = /(?:^|[^a-z])(?:expir(?:y|es|ation|acion|azione|acao)|exp date|lapses?|valid (?:till|thru|through|to)|(?:gultig|geldig|gueltig) (?:bis|tot)|geldigheid|ablauf(?:datum)?|lauft ab|verfall(?:sdatum|datum)?|verval(?:t|datum)?|caduca|caducidad|validite|validade|valida ate|utlop(?:er|sdatum)?|udlob(?:er|sdato)?|waznosc|platnost)(?:[^a-z]|$)/;
+export const expiryName = (key: string): boolean => EXPIRY_NAME.test(plainWords(key).replace(/[_-]+/g, " "));
 /** Whether a column's name says that it is a deadline, or that it is when the case began. */
 export const deadlineName = (key: string): boolean => { const name = plainWords(key); return DEADLINE_NAME.test(withoutDonePlans(name)) || namedDoBy(name); };
 export function startDateName(key: string): boolean { const name = plainWords(key); return START_NAME.test(name) && !END_NAME.test(name); }
@@ -4209,7 +4238,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   /** Round OP: what the values of a column that some cases have no value of are held against, by column and place. */
   const amongValued = new Map<string, Float64Array>(), valuedId = ({ key, level }: { key: string; level: "case" | "event" }, step: number, way: number | null) => `${step}:${way ?? ""}:${level}:${key}`;
   /** The values that wait apart from the others among the waits of `times`: a step's, or (`way`) those of the cases that come to it from one step. */
-  const considerAt = function* (step: number, { cases, times }: TimesOfCases, all: Float64Array, countsOf: readonly Int32Array[], looked: number, way: number | null): Slices<void> {
+  const considerAt = function* (step: number, { cases, times }: TimesOfCases, all: Float64Array, countsOf: readonly Int32Array[], looked: number, way: number | null, again = false): Slices<void> {
     if (all.length < 2 * DURATION_CASES) return;
     if (room.length < cases.length) room = new Float64Array(cases.length);
     for (const [column, entry] of perCase.entries()) {
@@ -4239,9 +4268,9 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       }
       const none = entry.values.findIndex((value) => saysNothing(value.value)), given = valued ?? (none >= 0 && counts[none] > 0 ? without(all, ascending(parts[none])) : all);
       for (let place = 0; place < parts.length; place++) {
-      if (!told(place)) continue;
+      if (!told(place) || again && counts[place] < Math.max(2 * DURATION_CASES, OFTEN_BACK * all.length)) continue;
       const row = entry.values[place], part = parts[place];
-      if (way !== null && ofAllWays.has(JSON.stringify([step, entry.level, entry.key, row.label])) || !apartInOrder(valued ?? all, part, looked)) continue;
+      if (way !== null && !again && ofAllWays.has(JSON.stringify([step, entry.level, entry.key, row.label])) || !apartInOrder(valued ?? all, part, looked)) continue;
       inOrder(part);
       const base = given;
       if (base !== all && !valued && !apartInOrder(base, part, looked)) continue;
@@ -4258,19 +4287,24 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   // a bar of their own (chance.ts), so that the others are not held to a higher one, and a higher one, as they come on top of those.
   for (const { step, key, level, row } of found) ofAllWays.add(JSON.stringify([step, level, key, row.label]));
   const byWay = perCase.length ? yield* waitsByWay(traces, allBefore, waits) : new Map<string, WaysTo>();
-  const countsByWay = new Map<WaysTo, Int32Array[]>();
-  let lookedByWay = looked;
-  for (const way of byWay.values()) {
-    yield;
-    countsByWay.set(way, perCase.map((entry) => {
-      const rows = rowsOfCases(traces, entry), counts = new Int32Array(entry.values.length);
-      for (const index of way.noted.cases) if (rows[index] >= 0) counts[rows[index]]++;
-      for (const count of counts) if (comparable(way.noted.cases.length, count)) lookedByWay++;
-      return counts;
-    }));
+  // Round LM-C305: and where cases come back to a step, the waits that end there then: a request waits twelve days in "Parts Ordered" until it is
+  // "In Progress" again, which it was once before, and only the waits before a step's first time were looked at. A bar of their own again.
+  const again = perCase.length ? yield* waitsOnReturn(traces, byWay, waits) : new Map<string, WaysTo>();
+  for (const [ways, onReturn] of [[byWay, false], [again, true]] as const) {
+    const countsByWay = new Map<WaysTo, Int32Array[]>();
+    let lookedByWay = looked;
+    for (const way of ways.values()) {
+      yield;
+      countsByWay.set(way, perCase.map((entry) => {
+        const rows = rowsOfCases(traces, entry), counts = new Int32Array(entry.values.length);
+        for (const index of way.noted.cases) if (rows[index] >= 0) counts[rows[index]]++;
+        for (const count of counts) if (comparable(way.noted.cases.length, count)) lookedByWay++;
+        return counts;
+      }));
+    }
+    for (const [way, counts] of countsByWay) yield* considerAt(way.step, way.noted, way.all, counts, BY_WAY_STRICTER * lookedByWay, way.from, onReturn);
   }
-  for (const [way, counts] of countsByWay) yield* considerAt(way.step, way.noted, way.all, counts, BY_WAY_STRICTER * lookedByWay, way.from);
-  const wayOf = ({ step, neighbour }: WaitStandOut) => neighbour === null ? undefined : byWay.get(`${neighbour}>${step}`);
+  const wayOf = ({ step, neighbour }: WaitStandOut) => neighbour === null ? undefined : byWay.get(`${neighbour}>${step}`) ?? again.get(`${neighbour}>${step}`);
   for (const [step, keys] of byStep) {
     yield;
     const name = activities[step] ?? `step ${step + 1}`;
@@ -4329,7 +4363,8 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), WAITS_TOLD_APART, (item) => !item.onStep), (item) => inNumbers(item, [item.onStep, item.step, item.direction, item.neighbour].join()), numbersOfWait), Infinity);
   const inPlace = (lines: readonly WaitStandOut[]) => [...lines].sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   const waitsOfItem = (item: WaitStandOut, own: (index: number, value: string | null | undefined, wait: number) => void) => {
-    const valueOf = item.onStep ? null : caseValues(traces, item);
+    const valueOf = item.onStep ? null : caseValues(traces, item), onReturn = item.onStep ? undefined : again.get(`${item.neighbour}>${item.step}`)?.noted;
+    if (onReturn) { onReturn.cases.forEach((index, at) => own(index, valueOf!(index), onReturn.times[at])); return; }
     traces.forEach((trace, index) => {
       const position = firstOf(trace, item.step);
       // The others are those that came the same way, as the line's figures are (alongTheSameWay).
@@ -4369,7 +4404,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     ofColumn.set(id, before + 1); standing.push(item);
   }
   for (const item of over) { if (standing.length >= limit) break; yield; if (!onlyBesideOne(item)) standing.push(item); }
-  return yield* placed(traces, inPlace(standing).map((item) => toldByGap(traces, item, perCase)), breakdowns, (item) => {
+  return (yield* placed(traces, inPlace(standing).map((item) => toldByGap(traces, item, perCase)), breakdowns, (item) => {
     if (item.row.picked) return null;
     const times = new Float64Array(traces.length).fill(NaN), own = new Int8Array(traces.length).fill(-1), holds = item.onStep ? null : rowTest(item.row);
     waitsOfItem(item, (index, value, wait) => {
@@ -4377,7 +4412,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       if (item.row.item || value && !saysNothing(value)) own[index] = Number(holds ? holds(value) : holdsOnStep(item, value));
     });
     return { times, own };
-  });
+  })).filter(({ median, othersMedian, within, further }) => within || further || Math.abs(median - othersMedian) >= WAITS_APART * Math.max(median, othersMedian));
 }
 
 /**
@@ -4393,6 +4428,10 @@ function toldByGap(traces: readonly Trace[], item: WaitStandOut, breakdowns: rea
     ...(further ? { further: further.map((one) => toldByGap(traces, one, breakdowns)) } : {}) };
 }
 
+/** Round LM-C305: how far apart two waits are for one to be told: "typically 17 hours, the others 18 hours" was. */
+const WAITS_APART = 0.15;
+/** Of the waits that end as cases come back to a step, the part a value must have: of 200 rooms, sixteen cleanings of one say nothing. */
+const OFTEN_BACK = 0.05;
 /** Round OY: the most values of one column among the waits told, as long as others have something to say. */
 const OF_ONE_COLUMN = 2;
 /** Round LM-C182: what is left of a value's shorter wait beside the others without the slowest of them, for it to be that one's. */
@@ -4426,6 +4465,43 @@ function* waitsByWay(traces: readonly Trace[], before: ReadonlyMap<number, Times
       way.noted.cases[way.at] = cases[place]; way.noted.events![way.at] = events![place]; way.noted.times[way.at++] = times[place];
     } });
     for (const [own, { noted }] of ways) { found.set(`${own}>${step}`, { from: own, step, noted, all: ascending(noted.times) }); yield; }
+  }
+  return found;
+}
+
+/**
+ * Round LM-C305: the waits from one step to another ("from>step") that hardly any case has before its first time at the step, as cases come back to it:
+ * each case's first of them. Those of the ways above, and of a step's one way, are looked at already.
+ */
+function* waitsOnReturn(traces: readonly Trace[], ways: ReadonlyMap<string, WaysTo>, waits: Waits): Slices<Map<string, WaysTo>> {
+  const found = new Map<string, WaysTo>(), pairs = new Map<string, { from: number; step: number; last: number; firsts: number; cases: Places; events: Places; times: Numbers }>();
+  let seen = new Int32Array(64).fill(-1);
+  yield* inChunks(traces.length, (first, last) => { for (let index = first; index < last; index++) {
+    const trace = traces[index], size = eventsIn(trace);
+    for (let position = 0; position < size; position++) {
+      const step = stepAt(trace, position)!;
+      if (step >= seen.length) { const grown = new Int32Array(Math.max(step + 1, seen.length * 2)).fill(-1); grown.set(seen); seen = grown; }
+      const before = seen[step] === index;
+      seen[step] = index;
+      if (!position) continue;
+      const other = waits.other(trace, position, false), from = other < 0 ? step : stepAt(trace, other)!;
+      if (from === step) continue;
+      const id = `${from}>${step}`;
+      if (ways.has(id)) continue;
+      let pair = pairs.get(id);
+      if (!pair) pairs.set(id, pair = { from, step, last: -1, firsts: 0, cases: placeList(), events: placeList(), times: numberList() });
+      if (pair.last === index) continue;
+      pair.last = index;
+      if (!before) pair.firsts++;
+      const time = waits.of(trace, position, false);
+      if (!Number.isNaN(time)) { pair.cases.push(index); pair.events.push(position); pair.times.push(time); }
+    }
+  } });
+  for (const [id, { from, step, firsts, cases, events, times }] of pairs) {
+    if (firsts >= 2 * DURATION_CASES || times.length < 2 * DURATION_CASES) continue;
+    const noted = { cases: cases.all(), events: events.all(), times: times.all() };
+    found.set(id, { from, step, noted, all: ascending(noted.times) });
+    yield;
   }
   return found;
 }

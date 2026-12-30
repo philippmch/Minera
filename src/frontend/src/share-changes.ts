@@ -195,6 +195,8 @@ function* recentOf({ later, ahead, open }: Deeds, { recent, of }: CasePeriods, {
 
 interface Candidate { deed: number; part: LogPart | null; before: number[]; after: number[]; gap: number; weight: number; usable: number[]; own: Tally; rest: Tally | null; /** Round LM-C194: whether it is only told as its part is known to differ, and by a change of this many standard errors. */ since?: (errors: number) => boolean; /** Round LM-C302: seen only with periods many of whose cases may yet do it. */ early?: true; }
 
+/** Round LM-C305: how near what more cases do must come to what fewer do, and how sure it must be beside that, for it to be told in its place. */
+const AS_MANY_MORE = 0.25, NEARLY_AS_SURE = 0.7;
 /** What cases do more or less often since some period, the clearest first: `most` findings at most, none that the ones before it explain. */
 export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePeriods, most: number, least = ERRORS): Slices<ShareChange[]> {
   const count = when.periods.length, size = when.of.length, told = new Uint8Array(size), within = new Map<number, Uint8Array>(), found: ShareChange[] = [], { among = deeds.deeds.length } = deeds;
@@ -266,8 +268,10 @@ export function* changesOf(deeds: Deeds, parts: readonly LogPart[], when: CasePe
     const alone = deeds.wholeFirst && !first.part ? [] : pool.filter((item) => item.deed === first.deed && item.rest && Math.sign(item.gap) === Math.sign(first.gap) && change(item.rest, item) < ELSEWHERE * Math.abs(item.gap));
     const strongest = clearest(alone) ?? pool.find((item) => item.deed === first.deed && !item.part) ?? first;
     // What is asked back is received and refunded: of steps as many more cases go through since then, the one they come to first.
-    const { place } = deeds, best = !place ? strongest : pool.filter((item) => item.part === strongest.part && deeds.deeds[item.deed].kind === deeds.deeds[strongest.deed].kind && item.after[0] === strongest.after[0] && Math.abs(item.gap - strongest.gap) <= 0.1 * Math.abs(strongest.gap) && item.weight >= 0.9 * strongest.weight)
+    const { place } = deeds, nearest = !place ? strongest : pool.filter((item) => item.part === strongest.part && deeds.deeds[item.deed].kind === deeds.deeds[strongest.deed].kind && item.after[0] === strongest.after[0] && Math.abs(item.gap - strongest.gap) <= 0.1 * Math.abs(strongest.gap) && item.weight >= 0.9 * strongest.weight)
       .reduce((one, item) => place(item.deed) < place(one.deed) ? item : one, strongest);
+    // Round LM-C305: "79% go through “Request Sent”, 95% before; 21% go through “Cancelled by ILL Staff”, 5% before": the news is what as many more cases come to instead.
+    const best = clearest(nearest.gap < 0 && deeds.deeds[nearest.deed].kind === "through" ? pool.filter((item) => item.part === nearest.part && deeds.deeds[item.deed].kind === "through" && item.gap > 0 && item.after[0] === nearest.after[0] && Math.abs(item.gap + nearest.gap) <= AS_MANY_MORE * -nearest.gap && item.weight >= NEARLY_AS_SURE * nearest.weight) : []) ?? nearest;
     if (!(yield* holds(best))) { candidates = candidates.filter((item) => item !== best); continue; }
     const there = best.part ? null : yield* whereOf(best), finding = yield* described(best, deeds, when, told);
     found.push(there ? { ...finding, within: { group: there.part.group, shares: there.shares } } : finding);

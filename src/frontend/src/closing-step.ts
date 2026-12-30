@@ -15,7 +15,7 @@ export const closesCases = (name: string): boolean => CLOSES.test(name) && name.
 
 /** Round LM-C257: a stage a case is still at, in the languages of CLOSES: that a ticket was "Waiting" or "In progress" when it was closed is not what became of it. */
 const STAGE = new RegExp(String.raw`(?<!\p{L})(?:wait(?:s|ing)?|awaiting|pending|on[ _-]hold|hold|in[ _-](?:progress|work|process|bearbeitung|arbeit|corso|behandeling|review)|work[ _-]in[ _-]progress|open(?:ed)?|new|assign(?:ed|ment)?|started|wart(?:et|en|end)|wartestellung|zugewiesen|offen|zurückgestellt|en (?:cours|attente|curso|espera|proceso)|em (?:andamento|espera)|pendiente|pendente|asignad[oa]|atribuíd[oa]|assigné[e]?|affecté[e]?|in attesa|assegnat[oa]|wachten|wacht|toegewezen|w toku|oczekuje|väntar|pågående|venter)(?!\p{L})`, "iu");
-const isStage = (name: string): boolean => STAGE.test(name) && name.trim().split(/[\s_-]+/).length <= WORDS;
+export const isStage = (name: string): boolean => STAGE.test(name) && name.trim().split(/[\s_-]+/).length <= WORDS;
 
 /** The part of the cases that are over that must end with it; what is before it: how large each way is to count, how many there are at most, and how much of all they are. */
 const MOST = 0.5, A_WAY = 0.02, WAYS = 6, NEARLY_ALL = 0.9;

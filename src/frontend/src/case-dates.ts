@@ -4,7 +4,7 @@
 // on Timing and Compare, per month and group, also for the cases a filter
 // leaves out and for a log opened earlier.
 
-import { dateWall, dayFirstDates, deadlineName, readsAsDate, startDateName, stepsNamedLike } from "./attribute-breakdown";
+import { dateWall, dayFirstDates, deadlineName, expiryName, readsAsDate, startDateName, stepsNamedLike } from "./attribute-breakdown";
 import { clockWall, parseInstant, wallToInstant, type LogClock } from "./log-clock";
 import { readColumns } from "./event-codes";
 import { cellAt, eventsIn, leanLog } from "./lean-cases";
@@ -111,10 +111,27 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
     });
     // Round LM-C301: a deal's "Close Date" is when it was won or lost, which nobody knew before: "“Contract sent” waits for the “Close Date” of each case".
     if (lasts && !named && !begins && known >= FEWEST_ENDED && (yield* itsLastStep(at, firsts, lasts, days, clock)) >= ITS_END * known) continue;
+    const expires = lasts !== undefined && !named && !begins && expiryName(key) && (yield* runsOutOnCases(at, firsts, lasts));
     // A birth date or the day a contract began is nothing cases are to be done by.
-    if (known && (begins || 2 * before <= known)) found.set(id, { label: key, at, named, begins, days });
+    if (known && (begins || 2 * before <= known)) found.set(id, { label: key, at, named: named || expires, begins, days });
   }
   return new Map([...found].sort(([, a], [, b]) => Number(b.named) - Number(a.named)));
+}
+
+/** Round LM-C305: how many times as long as cases take their dates may typically lie ahead, and the part of the cases over by then, and after it. */
+const FAR_OFF = 4, MOSTLY_KEPT = 0.6, SOME_MISSED = 0.02;
+/**
+ * Round LM-C305: whether the cases are to be over by a day something runs out on: a loan is paid out before its "Lock Expiration", and that a
+ * quarter of the brokers' come after it was said nowhere. A card's or a policy's own last day lies years off, or anywhere: nothing cases are held to.
+ */
+function* runsOutOnCases(at: Float64Array, firsts: ArrayLike<number>, lasts: ArrayLike<number>): Slices<boolean> {
+  const ahead: number[] = [], took: number[] = [];
+  let kept = 0, missed = 0;
+  yield* inChunks(at.length, (from, to) => { for (let index = from; index < to; index++) if (!Number.isNaN(at[index]) && lasts[index] > firsts[index]) { ahead.push(at[index] - firsts[index]); took.push(lasts[index] - firsts[index]); if (lasts[index] <= at[index]) kept++; else missed++; } });
+  if (ahead.length < FEWEST_ENDED || kept < MOSTLY_KEPT * ahead.length || missed < SOME_MISSED * ahead.length) return false;
+  const sorted = ascending(ahead), typical = sorted[sorted.length >> 1];
+  // The days lie about as far ahead of each case, as they are set by when it began.
+  return sorted[Math.floor(0.1 * sorted.length)] >= typical / 3 && typical <= FAR_OFF * ascending(took)[took.length >> 1];
 }
 
 /** How many cases have the time of their last step in a column; of days alone only cases that took more than one say so, and all count where most do. */

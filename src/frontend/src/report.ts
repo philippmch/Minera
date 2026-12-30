@@ -53,7 +53,7 @@ import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeCasesWords, causeParts, causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { lateCasesWords, lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { extraStepCases, skippedStepSentence, type SkippedStep } from "./skipped-steps";
-import { cameOutSentence, cameToNothing, saidOutcomeSentence, withoutNextOfCases, type CameOut, type SaidOutcome } from "./said-outcomes";
+import { cameOutSentence, cameToNothing, saidOutcomeSentence, withoutNextOfCases, withoutNextOfPeople, type CameOut, type SaidOutcome } from "./said-outcomes";
 import { ownDaysWords, slowHandsLines, slowOnlyThen, overlap, weekCasesWords, weekLines, weekSentence, type WeekFinding, windowWords } from "./week-times";
 import { alwaysThere, forSomeOnly, furtherStep, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, rarelyApart, whereWords, type OutcomeStandOut } from "./outcomes";
 import { otherNumbersWords } from "./numbers-in-order";
@@ -940,7 +940,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C251: that one technician stands before a closed door four times as often as the others stood in the report alone, below which step takes the most work.
   if (third && !ending) tellOutcome(third, !onlyTheirs(third) && timesAsOften(third) ? "longer" : "here");
   // Round OX: one bank answers late seven times as often, which is no step; of each column the clearest.
-  for (const item of withoutNextOfCases(f.said ?? [], combined, activityNames, f.outcomes ?? []).filter(({ column, on }, at, all) => all.findIndex((other) => other.column === column && other.on === on) === at).slice(0, 2)) {
+  for (const item of withoutNextOfPeople(withoutNextOfCases(f.said ?? [], combined, activityNames, f.outcomes ?? []), next ? [next] : [], activityNames).filter(({ column, on }, at, all) => all.findIndex((other) => other.column === column && other.on === on) === at).slice(0, 2)) {
     const [own, others] = [item.held / item.cases, item.othersHeld / item.others], apart = Math.abs(own - others), often = apart >= MANY_TIMES_GAP && own >= MANY_TIMES * others || cameToNothing(item.value) && apart >= NOTHING_GAP && own >= NOTHING_TIMES * others;
     tell({ view: "log", kind: apart >= FAR_APART ? "plain" : often ? "longer" : "here" }, saidOutcomeSentence(item));
   }

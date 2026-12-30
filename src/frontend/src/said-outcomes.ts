@@ -13,6 +13,7 @@ import { columnGrouping } from "./case-groups";
 import type { SheetTable } from "./sheet-export";
 import type { LogCases } from "./over-time";
 import type { CombinedCause } from "./combined-causes";
+import type { HandsNext } from "./hands-next";
 import { furtherValues, outcomeShares, outcomeStandOutSlices, whereWords, type OutcomeShares, type OutcomeStandOut } from "./outcomes";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
@@ -161,6 +162,9 @@ export const withoutNextOfCases = (said: readonly SaidOutcome[], combined: reado
   comes && !other && cause.kind === "on" && names[comes.step] === item.value && names[cause.step] === item.on && item.label === `${cause.key} ${cause.words}`)
   // Round LM-C300: that 20% of the bags with transfer "CDG" are mishandled once unloaded, and that "Mishandled" comes next in 21% of the times after "Unloaded" with airport "CDG".
   && !outcomes.some(({ after, step, twin, label }) => after && names[after.step] === item.on && [step, twin].some((own) => own !== undefined && names[own] === item.value) && quotedValue(label) !== null && quotedValue(label) === quotedValue(item.label)));
+/** Round LM-C305: nor that "On Hold" comes next after "In Progress" with company "Halden Services" where the same is told of the person of that name. */
+export const withoutNextOfPeople = (said: readonly SaidOutcome[], next: readonly HandsNext[], names: readonly string[]): SaidOutcome[] => said.filter((item) => !item.next || !next.some(({ step, then, less, people: [first, second] }) =>
+  !less && !second && names[step] === item.on && names[then] === item.value && quotedValue(item.label) === `“${first.name.trim().toLowerCase()}”`));
 /** How far a share of the cases that something came of and that of those a step is not reached by may lie apart. */
 const ALL_OF_THEM = 0.02;
 /**

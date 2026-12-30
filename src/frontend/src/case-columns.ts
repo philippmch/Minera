@@ -16,7 +16,11 @@ import { codedColumn } from "./event-codes";
 import { cameWithAStep, stepItCameWith } from "./given-late";
 import { inChunks, type Slices } from "./slices";
 import { repeatsStepsSlices } from "./done-flags";
+import { namesKinds } from "./kind-names";
+import { DONE_WITH, NOT_DONE, STILL_OPEN, VERDICT, WENT_RIGHT, WENT_WRONG } from "./verdict-words";
 import type { Trace } from "./types";
+
+export { DONE_WITH, isVerdict, NOT_DONE, STILL_OPEN, WENT_WRONG } from "./verdict-words";
 
 export interface CaseColumn {
   /** The column's name ("Priority"). */
@@ -101,22 +105,17 @@ export const saysBilled = (label: string): boolean => BILLED.test(spaced(label))
  * Round LM-C206: nor what it was billed: "92% of the cases with Bill of 244 or more go through “Surgery”".
  */
 /** Round OX: "ViolationStatus" and "LoanStatus" as well. */
-export const saysOutcome = (label: string): boolean => OUTCOME.test(label) || OUTCOME.test(spaced(label)) || DECIDED_ABROAD.test(unaccented(spaced(label))) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label) || saysInTime(label) || saysDelay(label) || judgedByTime(label);
+/** Round LM-C305: by its name alone, whatever its values say (kind-names.ts). */
+export const namedOutcome = (label: string): boolean => OUTCOME.test(label) || OUTCOME.test(spaced(label)) || DECIDED_ABROAD.test(unaccented(spaced(label))) || CAME_OF_IT.test(label.trim()) || saysOpinion(label) || saysBilled(label) || saysInTime(label) || saysDelay(label) || judgedByTime(label);
+export const saysOutcome = (label: string): boolean => !namesKinds(label) && namedOutcome(label);
 /** Round LM-C201: the same of a column of a log of so many cases: a bare "Rating" or "Bewertung" is the customers' where many cases have none. */
 export const cameOfCases = ({ key, cases, values }: { key: string; cases: number; values?: readonly { value: string }[] }, size: number): boolean => saysOutcome(key) || givesOpinion(key, cases, size) || verdicts(values);
 
-/** What was not done came to nothing: the jobs after a failed one are "skipped", whatever they run on. Nor is known what comes of what still runs. */
-export const NOT_DONE = /^(skipped|upstream[ _-]?failed|not[ _-]built|not (run|started|done|executed|applicable)|in[ _-]?progress|running|pending|queued|waiting|open|scheduled|planned|übersprungen|nicht (ausgeführt|gestartet)|laufend|offen|geplant|in bearbeitung)$/iu;
-export const STILL_OPEN = /^(open|still open|pending|outstanding|to[ -]?do|not (started|done)( yet)?|in[ _-]?progress|ongoing|awaiting|offen|ausstehend|in bearbeitung|nicht begonnen|en cours|[àa] faire|pendiente|en curso|in corso|openstaand|in behandeling)$/iu, DONE_WITH = /^(done|completed?|closed|finished|erledigt|abgeschlossen|fertig|termin[ée]e?|fait|hecho|completad[oa]|terminado|completato|chiuso|afgerond|gereed|voltooid)$/iu;
 /**
  * Round LM-C296: whether a column says of each step whether it is done yet ("Status": Done, Waived or Open, of the tasks new starters have). "Since October cases
  * with Status “Open” make up 93% of all, none before" was the first line of such a list, and that a laptop comes late in "94% with Status “Done”, 0% without" stood in another.
  */
 export const saysDoneYet = (label: string, values: readonly string[]): boolean => values.length <= MOST_VERDICTS && saysOutcome(label) && values.some((value) => STILL_OPEN.test(value.trim())) && values.some((value) => DONE_WITH.test(value.trim()));
-/** What is told sooner: that something went wrong, not that a call was passed on. */
-export const WENT_WRONG = /(^|[^\p{L}])(fail(ed|ure|s)?|errors?|abandon(ed)?|reject(ed|ion)?|refused|denied|declined|cancell?ed|abort(ed)?|timed?[ _-]?out|lost|missed|defect(ive)?|scrap(ped)?|nok|not ok|no show|unsuccessful|incomplete|returned|fehler(haft)?|fehlgeschlagen|abgelehnt|abgebrochen|storniert|verloren|ausschuss|nicht (ok|bestanden))([^\p{L}]|$)/iu;
-/** That it went as it should. */
-const WENT_RIGHT = /^(success(ful(ly)?)?|succeeded|passed|pass|ok(ay)?|done|completed?|finished|erfolg(reich)?|erledigt|bestanden|abgeschlossen|i\.? ?o\.?)$/iu;
 /**
  * Round PF: that a pipeline's run is over sooner where its load failed and its test was never run ("upstream_failed") is no news: less of it
  * was done. Nor is it that those whose first step went well take longer. `took`, `others`: the typical times with the value and without.
@@ -127,9 +126,6 @@ export const cutShort = (key: string, value: string, took: number, others: numbe
 /** The column of how many rows one step was put together of, where nothing in the file says what they are. */
 export const ROWS_COUNT = "rows (count)";
 
-/** Round OZ: how something ended, in the words exports have for it: "Dismissed", "Paid", "Abgelehnt", "Partially paid", "Not guilty". */
-const VERDICT = /^(?:(?:not|partly|partially|fully|auto|teilweise|voll|nicht)[ -]?)?(?:dismissed|paid|unpaid|settled|refunded|reimbursed|written off|approved|accepted|granted|denied|rejected|refused|declined|cancell?ed|withdrawn|abandoned|voided|upheld|overturned|guilty|liable|convicted|acquitted|passed|failed|success|successful|succeeded|failure|unsuccessful|timed out|won|lost|hired|bezahlt|beglichen|genehmigt|bewilligt|angenommen|abgelehnt|zurückgezogen|storniert|eingestellt|bestanden|durchgefallen|gewonnen|verloren|payée?|acceptée?|refusée?|annulée?|pagado|pagada|aprobad[oa]|rechazad[oa]|cancelad[oa]|pagat[oa]|approvat[oa]|respint[oa]|annullat[oa]|betaald|goedgekeurd|afgewezen|geannuleerd)$/iu;
-export const isVerdict = (value: string): boolean => VERDICT.test(value.trim());
 /** Values of a column that says what came of the cases at most, and how many of them must do so. */
 const MOST_VERDICTS = 12, VERDICTS = 2;
 /** Round OZ: whether a column's values say what came of the cases, whatever it is called: a city's parking tickets are "Paid", "Notice" or "Dismissed" in a "ticket_queue". */
