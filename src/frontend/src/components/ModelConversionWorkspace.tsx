@@ -15,6 +15,8 @@ import {downloadQueryBlob} from "../log-query";
 import {DiagnosticTableView} from "./ModelDiagnosticsInspection";
 import {ModelGraph} from "./ModelGraph";
 import {TreeReductionWorkspace} from "./TreeReductionWorkspace";
+import {Advanced} from "./ui";
+import {SimpleConversion} from "./SimpleConversion";
 
 const labels: Record<ModelConversionOperation, string> = {tree_to_powl: "Process tree → POWL", net_to_powl: "Petri net → POWL", powl_to_tree: "POWL → process tree", net_to_tree: "Petri net → process tree", powl_to_net: "POWL → Petri net", reduce_petri: "Reduce a Petri net"};
 const formatLabels = {auto: "Detect original model format", ptml: "PTML process tree", tree_json: "Full native process-tree JSON", pnml: "PNML Petri net", powl_text: "Native POWL text"};
@@ -42,6 +44,8 @@ export function ModelConversionWorkspace() {
   const pnml = operation.startsWith("net_") || operation === "reduce_petri", powl = operation.startsWith("powl_"), example = powl ? MODEL_CONVERSION_POWL_EXAMPLE : MODEL_CONVERSION_TREE_EXAMPLE;
   const download = (text: string, name: string, type = "application/json") => downloadQueryBlob(new Blob([workflowInputNativeBytes(text)], {type}), name);
   return <>
+    <SimpleConversion/>
+    <Advanced title="All conversion settings" hint="Models as JSON, import and reduction options, and reducing a process tree with one trace">
     <section className="panel" aria-label="Independent original model conversion and reduction">
       <div className="panel-head"><h2>Convert or reduce a model</h2><span className="panel-meta">Process trees · POWL · Petri nets</span></div>
       <p>Upload an independent original model. Each operation keeps the original model, the complete native result and every available export from the same run.</p>
@@ -65,6 +69,7 @@ export function ModelConversionWorkspace() {
     <TreeReductionWorkspace active={treeReduction} />
     {!treeReduction && selected.failed && <ModelConversionInspection key={selected.failed.raw + ":failed"} run={selected.failed} failed />}
     {!treeReduction && selected.returned && <ModelConversionInspection key={selected.returned.raw + ":returned"} run={selected.returned} />}
+    </Advanced>
   </>;
 }
 function ModelConversionInspection({run, failed = false}: {run: ModelConversionRun; failed?: boolean}) {

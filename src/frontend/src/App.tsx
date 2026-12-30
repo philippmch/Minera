@@ -1,3 +1,4 @@
+import { ChangedFileError, openingFailure } from "./changed-file";
 import { holdsTableRows, keptUpload } from "./kept-uploads";
 import { onPageLogGone, showPageLog } from "./page-log";
 import { focusTitle, usePageFocus } from "./page-focus";
@@ -258,6 +259,7 @@ import {OriginalDiscoveryWorkspace} from "./components/OriginalDiscoveryWorkspac
 import { OriginalPetriAnalysisWorkspace } from "./components/OriginalPetriAnalysisWorkspace";
 import { OriginalRootCauseWorkspace } from "./components/OriginalRootCauseWorkspace";
 import { ToolShortcut } from "./components/ToolShortcut";
+import { DISCOVERY_WAYS, INDUCTIVE_WAYS, WORKFLOW_WAYS } from "./discovery-ways";
 import { OriginalAnonymizationWorkspace } from "./components/OriginalAnonymizationWorkspace";
 import {OriginalQualityWorkspace} from "./components/OriginalQualityWorkspace";
 import {OriginalClusteringWorkspace} from "./components/OriginalClusteringWorkspace";
@@ -494,7 +496,7 @@ export default function App() {
   const loadEpoch = useRef(0);
   useEffect(() => {if (!stoppingMine || mining) return undefined; return watchMineProgress(null, progress => {if (!progress?.running || !progress.canceling) setStoppingMine(false);});}, [stoppingMine, mining]);
   const [visualizationDraft,setVisualizationDraft]=useState<{generation:number;draft:VisualizationDraft}|null>(null);
-  const [discoveryModelDraft,setDiscoveryModelDraft]=useState<{generation:number;file:File;sourceId:string;activityKey?:string;inferLegacyBoundaries?:boolean}|null>(null);
+  const [discoveryModelDraft,setDiscoveryModelDraft]=useState<{generation:number;file:File;sourceId:string;activityKey?:string;inferLegacyBoundaries?:boolean;method?:string}|null>(null);
   const ocelQuestions=useRef<HTMLDetailsElement|null>(null);
   // The CSV upload behind the current view, kept so filters can re-mine it.
   // null when the data came from a pre-mined JSON export (not re-minable).
@@ -1225,13 +1227,13 @@ export default function App() {
         void acknowledgeMiningRequest(ticket.request_id);
     })()
       // Round LM-C170: an XES file that stops in the middle is told so, not by the line at which the reader gave up.
-      .catch(async (cause: Error) => { throw posted && /not well-formed/.test(cause.message) && await xmlCutOff(posted.file) ? new Error(CUT_OFF) : cause; })
+      .catch(async (cause: Error) => { throw posted && /not well-formed/.test(cause.message) && await xmlCutOff(posted.file) ? new Error(CUT_OFF) : await openingFailure(cause, picked); })
       .catch((cause: Error) => {
         if (accepts() && cause instanceof LogChoiceError) {failSourceLoad(sourceRequest.current); offerLogChoice(cause); return;}
         if (accepts() && cause instanceof MendedTable) {failSourceLoad(sourceRequest.current); loadFile(keepLeftOutColumns(opened, cause.file), xesActivityAttribute, xesOptions, miningOptions, columnsAs); return;}
         // Round LM-C76: a table that does not open with the columns chosen before is asked about the next time.
         if (accepts() && columnsAs !== undefined && !(cause instanceof MineLimitError)) forgetChosenColumns(columnsAs);
-        if (accepts()) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else failSourceLoad(sourceRequest.current); const message = tooManyValuesMessage(columnNotFoundMessage(cause.message, csvHeader, usedDelimiter), usedDelimiter); const shown = `Could not load ${picked.name}: ${message}`; setError(shown); if (message !== cause.message && !TOO_MANY_VALUES.test(cause.message)) setInspectableFile(opened);
+        if (accepts()) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else failSourceLoad(sourceRequest.current); const message = tooManyValuesMessage(columnNotFoundMessage(cause.message, csvHeader, usedDelimiter), usedDelimiter); const shown = cause instanceof ChangedFileError ? message : `Could not load ${picked.name}: ${message}`; setError(shown); if (message !== cause.message && !TOO_MANY_VALUES.test(cause.message)) setInspectableFile(opened);
           // Round LM-C7: too large for the backend: offer the share of the cases that fits.
           const upload = posted;
           if (cause instanceof MineLimitError && upload && upload.options.miningInputFormat !== "table" && samplesLog(upload.file.name)) {
@@ -1923,23 +1925,27 @@ export default function App() {
   // A reference tool's everyday shortcut: open the chosen log (unless it is
   // the open one), hand the optional model to Conformance and show the view
   // that answers the question. A new log applies once it has opened.
-  const [shortcut, setShortcut] = useState<{ generation: number; model: File | null; tab: Tab; miner?: { group: string; variant: string } } | null>(null);
+  const [shortcut, setShortcut] = useState<{ generation: number; model: File | null; tab: Tab; miner?: { group: string; variant: string }; method?: string } | null>(null);
+  // Round RD: the way of checking a tool is about, for Conformance to open with.
+  const [methodPreset, setMethodPreset] = useState<{ generation: number; method: string } | null>(null);
   const [modelPreset, setModelPreset] = useState<{ generation: number; miner: { group: string; variant: string } } | null>(null);
-  const applyShortcut = async (route: { model: File | null; tab: Tab; miner?: { group: string; variant: string } }) => {
+  const applyShortcut = async (route: { model: File | null; tab: Tab; miner?: { group: string; variant: string }; method?: string }) => {
     const generation = cacheGeneration.current;
     if (route.model) {
       try {
         const schema = await requestLogQuerySchema();
         if (generation !== cacheGeneration.current) return;
-        setDiscoveryModelDraft({ generation, file: route.model, sourceId: schema.source_id, inferLegacyBoundaries: false });
+        setDiscoveryModelDraft({ generation, file: route.model, sourceId: schema.source_id, inferLegacyBoundaries: false, method: route.method });
       } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     }
+    setMethodPreset(route.method && !route.model ? { generation, method: route.method } : null);
     setModelPreset(route.miner ? { generation, miner: route.miner } : null);
     selectView(route.tab);
   };
-  const openShortcut = (tab: Tab, miner?: { group: string; variant: string }) => (log: File | null, model: File | null) => {
-    if (log) { setShortcut({ generation: cacheGeneration.current, model, tab, miner }); loadFile(log); }
-    else void applyShortcut({ model, tab, miner });
+  const openShortcut = (tab: Tab, preset: { miner?: { group: string; variant: string }; method?: string } = {}) => (log: File | null, model: File | null, way?: string) => {
+    const route = { model, tab, ...preset, ...(way ? { miner: DISCOVERY_WAYS[way] } : {}) };
+    if (log) { setShortcut({ generation: cacheGeneration.current, ...route }); loadFile(log); }
+    else void applyShortcut(route);
   };
   useEffect(() => {
     if (!shortcut || mining || !data || cacheGeneration.current === shortcut.generation) return;
@@ -2332,27 +2338,27 @@ export default function App() {
         case "timing": return <main className="layout-log original-timing-workspace"><OriginalTimingWorkspace standalone/></main>;
         case "time-analysis": return <main className="layout-log original-time-analysis-workspace"><OriginalTimeAnalysisWorkspace standalone/></main>;
         case "quality": return <main className="layout-log original-quality-workspace"><ToolShortcut title="How well a model fits a log" file={source?.file??null} model="optional" action="Open in Conformance" onOpen={openShortcut("conformance")}>Conformance replays or aligns the log on your model (or one Minera discovers) and scores fitness and precision; generalization and simplicity are under More conformance tools there.</ToolShortcut><Advanced title="Reference API: Model quality" hint="Each evaluator and overload on independent inputs, with every native option"><OriginalQualityWorkspace standalone/></Advanced></main>;
-        case "root-cause": return <main className="layout-log original-root-cause-workspace"><ToolShortcut title="Why cases do not fit" file={source?.file??null} model="optional" action="Open in Conformance" onOpen={openShortcut("conformance")}>Token replay in Conformance finds the cases that do not fit your model (or one Minera discovers) and which case attributes and durations go with them, under Replay root-cause diagnostics.</ToolShortcut><Advanced title="Reference API: Root cause analysis" hint="Cohort encoding, cohort logs and classifier fitting, call by call"><OriginalRootCauseWorkspace standalone/></Advanced></main>;
+        case "root-cause": return <main className="layout-log original-root-cause-workspace"><ToolShortcut title="Why cases do not fit" file={source?.file??null} model="optional" action="Open in Conformance" onOpen={openShortcut("conformance",{method:"token-replay"})}>Token replay in Conformance finds the cases that do not fit your model (or one Minera discovers) and which case attributes and durations go with them, under Replay root-cause diagnostics.</ToolShortcut><Advanced title="Reference API: Root cause analysis" hint="Cohort encoding, cohort logs and classifier fitting, call by call"><OriginalRootCauseWorkspace standalone/></Advanced></main>;
         case "ilp-genetic": return <main className="layout-log original-discovery-workspace"><OriginalDiscoveryWorkspace standalone/></main>;
         case "bose": return <main className="layout-log original-bose-workspace"><OriginalBoseWorkspace standalone/></main>;
         case "edit-distance": return <main className="layout-log original-edit-distance-workspace"><OriginalEditDistanceWorkspace standalone/></main>;
         case "emd": return <main className="layout-log original-emd-workspace"><OriginalEmdWorkspace/></main>;
         case "embedding-filter": return <main className="layout-log original-embedding-filter-workspace"><OriginalEmbeddingFilterWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
         case "genetic-matrix": return <main className="layout-log original-genetic-matrix-workspace"><OriginalGeneticMatrixWorkspace/></main>;
-        case "footprints": return <main className="layout-log original-footprints-workspace"><ToolShortcut title="Compare which steps follow which" file={source?.file??null} model="optional" action="Open in Conformance" onOpen={openShortcut("conformance")}>Choose Footprints in Conformance: it compares which steps directly follow each other in the log and in your model (or one Minera discovers), and lists the pairs that differ. It works on unsound models too.</ToolShortcut><Advanced title="Reference API: Footprints" hint="Compare, measure, diagnose and project footprints given as data, call by call"><OriginalFootprintsWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></Advanced></main>;
-        case "log-skeleton": return <main className="layout-log original-log-skeleton-workspace"><ToolShortcut title="Rules every case keeps" file={source?.file??null} action="Open the log skeleton" onOpen={openShortcut("model",{group:"log_skeleton",variant:"classic"})}>Process models discovers the log skeleton of the log: which steps always occur together, which always come before or after another, which never meet, and how often each occurs, then checks every case against it.</ToolShortcut><Advanced title="Reference API: Log skeleton checks" hint="Check words, traces, sources or variants against a skeleton given as JSON"><OriginalLogSkeletonWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></Advanced></main>;
+        case "footprints": return <main className="layout-log original-footprints-workspace"><ToolShortcut title="Compare which steps follow which" file={source?.file??null} model="optional" action="Compare them" onOpen={openShortcut("conformance",{method:"footprints"})}>Minera compares which steps directly follow each other in the log and in your model (or one it discovers), and lists the pairs that differ. It works on unsound models too.</ToolShortcut><Advanced title="Reference API: Footprints" hint="Compare, measure, diagnose and project footprints given as data, call by call"><OriginalFootprintsWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></Advanced></main>;
+        case "log-skeleton": return <main className="layout-log original-log-skeleton-workspace"><ToolShortcut title="Rules every case keeps" file={source?.file??null} action="Open the log skeleton" onOpen={openShortcut("model",{miner:{group:"log_skeleton",variant:"classic"}})}>Process models discovers the log skeleton of the log: which steps always occur together, which always come before or after another, which never meet, and how often each occurs, then checks every case against it.</ToolShortcut><Advanced title="Reference API: Log skeleton checks" hint="Check words, traces, sources or variants against a skeleton given as JSON"><OriginalLogSkeletonWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></Advanced></main>;
         case "declare": return <main className="layout-log original-declare-workspace"><DeclareCheck key={declareModel?.name??""} initialModel={declareModel} file={source?.file??null} source={source}/><Advanced title="Reference API: Declare models" hint="Check words, traces or sources and play models out, with every native option"><OriginalDeclareWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></Advanced></main>;
-        case "decisions": return <main className="layout-log original-decision-workspace"><ToolShortcut title="What decides each choice" file={source?.file??null} model="optional" action="Open in Conformance" onOpen={openShortcut("conformance")}>Choose Decisions in Conformance: at every point where the model branches, Minera learns which case and event attributes lead to each branch ("amount ≤ 1000 → Approve") and how accurate the rule is.</ToolShortcut><Advanced title="Reference API: Decision mining" hint="Decision trees, encoded tables and data Petri nets from a PNML file, with every native option"><OriginalDecisionWorkspace file={source?.file??null} source={source}/></Advanced></main>;
+        case "decisions": return <main className="layout-log original-decision-workspace"><ToolShortcut title="What decides each choice" file={source?.file??null} model="optional" action="Show the decisions" onOpen={openShortcut("conformance",{method:"decisions"})}>At every point where the model branches, Minera learns which case and event attributes lead to each branch ("amount ≤ 1000 → Approve") and how accurate the rule is.</ToolShortcut><Advanced title="Reference API: Decision mining" hint="Decision trees, encoded tables and data Petri nets from a PNML file, with every native option"><OriginalDecisionWorkspace file={source?.file??null} source={source}/></Advanced></main>;
         case "playout": return <main className="layout-log playout-workspace"><PlayoutWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
         case "monte-carlo": return <main className="layout-log monte-carlo-workspace"><MonteCarloWorkspace key={simulationModel?.name??""} initialModel={simulationModel} file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
         case "model-conversion": return <main className="layout-log model-conversion-workspace"><ModelConversionWorkspace/></main>;
         case "anti-multi": return <main className="layout-log petri-anti-multi-workspace"><PetriAntiMultiWorkspace file={source?.file??null} source={source}/></main>;
         case "tree-alignment": return <main className="layout-log process-tree-alignment-workspace"><ProcessTreeAlignmentWorkspace file={source?.file??null} source={source}/></main>;
-        case "inductive-inputs": return <main className="layout-log inductive-input-workspace"><InductiveInputWorkspace file={source?.file??null} source={source}/></main>;
+        case "inductive-inputs": return <main className="layout-log inductive-input-workspace"><ToolShortcut title="Find a model every case can finish" file={source?.file??null} ways={INDUCTIVE_WAYS} action="Show the model" onOpen={openShortcut("model")}>The Inductive Miner splits the log into sequences, choices, loops and parallel steps. The model has no dead ends, whatever the log looks like.</ToolShortcut><Advanced title="All discovery settings" hint="Weighted variants, typed tables and counted graphs as input, with every option of the miner"><InductiveInputWorkspace file={source?.file??null} source={source}/></Advanced></main>;
         case "graph-alignment": return <main className="layout-log graph-alignment-workspace"><GraphAlignmentWorkspace file={source?.file??null} source={source}/></main>;
-        case "workflow-inputs": return <main className="layout-log workflow-input-workspace"><WorkflowInputWorkspace file={source?.file??null} source={source}/></main>;
-        case "petri-alignment": return <main className="layout-log"><PetriAlignmentWorkspace file={source?.file??null} source={source}/></main>;
-        case "token-replay": return <main className="layout-log"><TokenReplayWorkspace file={source?.file??null} source={source}/></main>;
+        case "workflow-inputs": return <main className="layout-log workflow-input-workspace"><ToolShortcut title="Find the process in a log" file={source?.file??null} ways={WORKFLOW_WAYS} action="Show the model" onOpen={openShortcut("model")}>Minera draws the steps of the log and what leads to what, as a model you can check, simulate and save.</ToolShortcut><Advanced title="All discovery settings" hint="Event streams, typed tables and counted graphs as input, with every option of the miners"><WorkflowInputWorkspace file={source?.file??null} source={source}/></Advanced></main>;
+        case "petri-alignment": return <main className="layout-log"><ToolShortcut title="Where cases leave the model" file={source?.file??null} model="optional" without="the ways most cases take" action="Check the cases" onOpen={openShortcut("conformance",{method:"alignments"})}>For every case Minera finds the closest way through your model and says which steps the case left out and which it did besides.</ToolShortcut><Advanced title="All alignment settings" hint="PNML models with costs of your own, other searches, column settings and every table"><PetriAlignmentWorkspace file={source?.file??null} source={source}/></Advanced></main>;
+        case "token-replay": return <main className="layout-log"><ToolShortcut title="Follow the cases through a model" file={source?.file??null} model="optional" without="the ways most cases take" action="Replay the cases" onOpen={openShortcut("conformance",{method:"token-replay"})}>Minera goes through your model with every case and shows which steps came before the model allowed them, and what was still open at the end.</ToolShortcut><Advanced title="All replay settings" hint="PNML models, replay backwards, hidden steps, column settings and every table"><TokenReplayWorkspace file={source?.file??null} source={source}/></Advanced></main>;
         case "ocel-io": return <main className="layout-log"><OcelIoWorkspace file={ocelFile} busy={mining} onOpen={loadFile}/></main>;
         case "acquisition": return <main className="layout-log"><SourceAcquisitionWorkspace busy={mining} onOpen={loadFile}/></main>;
         case "model-exchange": return <main className="layout-log"><ModelExchangeWorkspace available={sourceAvailable} busy={mining} onSimulate={simulateModel} onUseModel={(file,sourceId,activityKey)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey,inferLegacyBoundaries:false});setTool(null);setTab("conformance");}}/></main>;
@@ -2985,6 +2991,8 @@ export default function App() {
             onCheckModel={requestModelCheck}
             initialModel={discoveryModelDraft?.generation===cacheGeneration.current?discoveryModelDraft:null}
             onInitialModelConsumed={file=>setDiscoveryModelDraft(current=>current?.file===file?null:current)}
+            initialMethod={methodPreset?.generation===cacheGeneration.current?methodPreset.method:null}
+            onInitialMethodConsumed={()=>setMethodPreset(null)}
             onRequestDfg={requestDfg}
             onRequestEditDistance={requestEditDistance}
             onRequestProcessTree={requestProcessTree}

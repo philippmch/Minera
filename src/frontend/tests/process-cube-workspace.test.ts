@@ -127,7 +127,7 @@ describe("native process cube workspace", () => {
   });
   it("renders accessible independent inputs and every aggregation choice", () => {
     const html=renderToStaticMarkup(createElement(ProcessCubeWorkspace));
-    expect(html).toContain('aria-label="Cube table JSON"'); expect(html).toContain("Composite dimensions");
+    expect(html).toContain('aria-label="Cube table JSON"'); expect(html).toContain("Several columns together");
     for(const aggregation of CUBE_AGGREGATIONS) expect(html).toContain('value="'+aggregation+'"');
     expect(html).toContain("distinct IDs"); expect(html).toContain("no event log is required");
   });

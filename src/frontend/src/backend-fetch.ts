@@ -7,10 +7,14 @@
 // body, a malformed URL); those keep their own message, so a mistyped token
 // is not reported as a stopped server.
 
+import { ChangedFileError, changedFile, sentFiles } from "./changed-file";
 import { sendNamingOcelLog } from "./ocel-log-upload";
 import { heardOfPageLog, withPageLog } from "./page-log";
 
 export const BACKEND_UNREACHABLE = "could not reach the Minera backend — is minera_server running?";
+
+/** What to tell where a request to the backend failed: that a file it sends changed since it was picked, or that no server answered. */
+export const requestFailure = (cause: unknown): Error => cause instanceof ChangedFileError ? cause : new Error(BACKEND_UNREACHABLE);
 
 function isAbort(cause: unknown): boolean {
   return typeof cause === "object" && cause !== null && (cause as { name?: unknown }).name === "AbortError";
@@ -71,7 +75,7 @@ export async function backendFetch(...args: Parameters<typeof fetch>): Promise<R
     heardOfPageLog(response, named);
     return response;
   } catch (cause) {
-    if (!isAbort(cause) && isNetworkFailure(cause)) throw new Error(BACKEND_UNREACHABLE, { cause });
+    if (!isAbort(cause) && isNetworkFailure(cause)) throw await changedFile(sentFiles(args[1]?.body)) ?? new Error(BACKEND_UNREACHABLE, { cause });
     throw cause;
   }
 }

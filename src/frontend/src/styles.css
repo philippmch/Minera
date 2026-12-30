@@ -2645,6 +2645,25 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .temporal-pairs { width: 100%; }
 .temporal-pairs td:nth-child(n+3) { white-space: nowrap; }
 .tool-shortcut { margin-bottom: 1rem; }
+/* Round RD: ways a tool can go about it, and the simple page above a workbench. */
+.tool-ways { border: 0; margin: 16px 0; padding: 0; display: grid; gap: 10px; max-width: 760px; }
+.tool-ways legend { padding: 0; margin-bottom: 8px; font: 11px var(--font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--ink-70); }
+.tool-way { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+main .tool-ways .tool-way input[type="radio"] { width: auto; min-width: 0; margin-top: 4px; flex: 0 0 auto; }
+.tool-way small { display: block; color: var(--ink-70); font-size: 13px; }
+main > .tool-shortcut.panel > p, main > .simple-tool.panel > p { margin: 16px 0; }
+main > .tool-shortcut > .btn-open { margin-top: 16px; }
+main .simple-tool > fieldset.query-fields { display: block; padding-inline: 0; }
+.simple-tool > fieldset > .btn-open { display: block; margin-top: 16px; }
+.simple-tool { min-width: 0; margin-bottom: 1rem; }
+.simple-tool-outcome > p { margin: 12px 0; }
+.simple-tool .query-options .filters-field { min-width: 0; }
+.simple-tool .query-options select { max-width: 100%; }
+.tree-generation-form > details, .tree-generation-form > .query-check, .tree-generation-form > .btn-open { margin-top: 14px; }
+.tree-generation-form > .query-check { display: flex; align-items: center; gap: .45rem; }
+.source-acquisition-workspace .query-fields > * + * { margin-top: 12px; }
+.acquisition-earlier { margin-top: 16px; }
+.ocel-quick-export .query-actions { margin-top: 12px; }
 .declare-conformance { display: grid; gap: .55rem; }
 .declare-diagnostics { display: grid; gap: .55rem; }
 .declare-trace header { display: flex; justify-content: space-between; gap: .5rem; font-size: .82rem; }

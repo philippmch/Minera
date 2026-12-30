@@ -9,6 +9,8 @@ import {TOKEN_REPLAY_IMPORT_CONTROLS, TOKEN_REPLAY_XES_BOOLEAN_CONTROLS} from ".
 import {WORKFLOW_INPUT_XES_VARIANTS, workflowInputNativeBytes} from "../workflow-input-workbench";
 import {downloadQueryBlob} from "../log-query";
 import {DiagnosticTableView} from "./ModelDiagnosticsInspection";
+import {Advanced} from "./ui";
+import {SimplePlayout} from "./SimplePlayout";
 
 interface OperationState {form: PlayoutForm; model: File | null; modelText: string; log: File | null; returned: PlayoutRun | null; failed: PlayoutRun | null;}
 const initialState = (log: File | null) => Object.fromEntries(PLAYOUT_OPERATIONS.map(operation => [operation, {form: defaultPlayoutForm(operation), model: null, modelText: "", log, returned: null, failed: null}])) as Record<PlayoutOperation, OperationState>;
@@ -35,6 +37,8 @@ export function PlayoutWorkspace({file: original = null, source = null, onOpenLo
   const modelExtension = form.modelFormat === "auto" ? kind === "petri" ? "pnml" : kind === "tree" ? "ptml" : "dfg" : form.modelFormat === "dfg_json" || form.modelFormat === "tree_json" ? "json" : form.modelFormat === "dfg_text" ? "dfg" : form.modelFormat;
   const useModelText = () => chooseModel(new File([workflowInputNativeBytes(selected.modelText)], `original-${kind}.${modelExtension}`, {type: modelExtension === "json" ? "application/json" : "text/plain"}));
   return <>
+    <SimplePlayout onOpenLog={onOpenLog}/>
+    <Advanced title="All playout settings" hint="Weights learned from a log, visited places, declared DFGs and every option as JSON">
     <section className="panel" aria-label="Independent original-model playout workbench">
       <div className="panel-head"><h2>Generate from a process model</h2><span className="panel-meta">Petri nets · declared DFGs · process trees</span></div>
       <p>Upload an original model to sample its behavior or enumerate its language. Choose the actual native log, visited-element or full-result call. Each run keeps its own model, options, source and returned values.</p>
@@ -63,6 +67,7 @@ export function PlayoutWorkspace({file: original = null, source = null, onOpenLo
       {pending && <p role="status">Running original-model playout… <button className="btn-ghost" onClick={cancel}>Cancel playout request</button></p>}{error && <p className="error-banner" role="alert">{error}</p>}
     </section>
     {selected.failed && <PlayoutInspection key={selected.failed.raw + ":failed"} run={selected.failed} failed onOpenLog={onOpenLog} />}{selected.returned && <PlayoutInspection key={selected.returned.raw + ":returned"} run={selected.returned} onOpenLog={onOpenLog} />}
+    </Advanced>
   </>;
 }
 /** Whether the table picker lists a table by default: not empty, and not a storage carrier of the compact log. */

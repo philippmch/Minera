@@ -7,6 +7,7 @@
 // models join the analysis in place, so the views and what they found out
 // stay as they are; the views of the models wait for them.
 
+import { requestFailure } from "./backend-fetch";
 import { useEffect, useSyncExternalStore } from "react";
 import { importedModelFetch } from "./imported-model-binding";
 import { expandCompactAnalysis, markExpandedAnalysis } from "./compact-analysis";
@@ -63,7 +64,7 @@ async function requestModels(data: MineraExport, signal: AbortSignal): Promise<v
   try { response = await importedModelFetch(path, { method: "POST", signal }); }
   catch (cause) {
     if (signal.aborted) throw cause;
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+    throw requestFailure(cause);
   }
   const value = await readNativeResponse(response, { path });
   signal.throwIfAborted();

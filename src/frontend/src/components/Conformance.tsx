@@ -164,6 +164,11 @@ export function GaugeTile({ metric }: { metric: Gauge }) {
 // then which conformance method to replay with — before showing results.
 // Both come from shared registries (MINER_GROUPS, CONFORMANCE_METHODS) so new
 // miners and methods appear here automatically.
+/** Round RD: the mined model a way of checking opens on: Inductive models can always be finished, so every way works on them. */
+export function methodModel(data: Pick<MineraExport, "conformance">): string | null {
+  return ["inductive", "heuristic", "powl", "alpha"].find((id) => data.conformance?.[id]) ?? null;
+}
+
 export function Conformance({
   data,
   onRequestAlignment,
@@ -171,6 +176,8 @@ export function Conformance({
   onCheckModel,
   initialModel,
   onInitialModelConsumed,
+  initialMethod,
+  onInitialMethodConsumed,
   onRequestDfg,
   onRequestEditDistance,
   onRequestProcessTree,
@@ -190,8 +197,11 @@ export function Conformance({
   onRequestAlignment: (minerId: string, options?: AlignmentOptions, signal?: AbortSignal, progressId?: string) => Promise<AlignmentsResult>;
   onRequestDecisions?: (minerId: string, options?: DecisionMiningOptions) => Promise<DecisionsResult>;
   onCheckModel?: (file: File, sourceId?: string, activityKey?: string, inferLegacyBoundaries?: boolean) => Promise<ImportedModelCheck>;
-  initialModel?: {file:File;sourceId:string;activityKey?:string;inferLegacyBoundaries?:boolean}|null;
+  initialModel?: {file:File;sourceId:string;activityKey?:string;inferLegacyBoundaries?:boolean;method?:string}|null;
   onInitialModelConsumed?: (file:File) => void;
+  /** Round RD: a tool leads here to one way of checking; without a model of one's own it is that of a model found in the log. */
+  initialMethod?: string | null;
+  onInitialMethodConsumed?: () => void;
   onRequestDfg?: (options?: DfgAlignmentOptions) => Promise<DfgAlignmentResult>;
   onRequestEditDistance?: (reference: File, options?: EditDistanceOptions) => Promise<EditDistanceResult>;
   onRequestProcessTree?: (options?: ProcessTreeAlignmentOptions) => Promise<ProcessTreeAlignmentResult>;
@@ -287,7 +297,7 @@ export function Conformance({
     chooseMethod("alignments");
   };
 
-  const uploadModel = async (file: File, sourceId?: string, activityKey?: string, inferLegacyBoundaries?: boolean) => {
+  const uploadModel = async (file: File, sourceId?: string, activityKey?: string, inferLegacyBoundaries?: boolean, method?: string) => {
     if (!onCheckModel) return;
     const sequence = ++uploadSequence.current;
     const requestedAnalysis = analysisId;
@@ -302,7 +312,8 @@ export function Conformance({
       setImportedGeneration((current) => current + 1);
       setImportedName(pathsModelName(file.name));
       setImportedFile(file.name);
-      checkWithAlignments(IMPORTED);
+      setMinerId(IMPORTED);
+      chooseMethod(method ?? "alignments");
     } catch (cause) {
       if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) {
         const message = await withInputHints(cause instanceof Error ? cause.message : String(cause), [[file, "model"]]);
@@ -315,14 +326,14 @@ export function Conformance({
 
   // Round QJ: who has no model to check against still has the way most cases take.
   const mainPaths = useMemo(() => onCheckModel ? modelPaths(data).find(({ label }) => label === "Main paths") ?? null : null, [data, onCheckModel]);
-  const checkMainPaths = async () => {
+  const checkMainPaths = async (method?: string) => {
     if (!mainPaths) return;
     const sequence = ++uploadSequence.current, requestedAnalysis = analysisId;
     setImporting(true);
     setPathsError(null);
     try {
       const file = await (await import("../common-paths")).pathsModelFile(data.activities.map(({ name }) => name), mainPaths);
-      if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) await uploadModel(file);
+      if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) await uploadModel(file, undefined, undefined, undefined, method);
     } catch (cause) {
       if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) { setPathsError(cause instanceof Error ? cause.message : String(cause)); setImporting(false); }
     }
@@ -330,10 +341,22 @@ export function Conformance({
 
   useEffect(() => {
     if (!initialModel || initialModelAttempt.current === initialModel.file || !onCheckModel) return;
-    const {file,sourceId,activityKey,inferLegacyBoundaries} = initialModel;
+    const {file,sourceId,activityKey,inferLegacyBoundaries,method} = initialModel;
     initialModelAttempt.current = file;
-    void uploadModel(file,sourceId,activityKey,inferLegacyBoundaries).finally(()=>onInitialModelConsumed?.(file));
+    void uploadModel(file,sourceId,activityKey,inferLegacyBoundaries,method).finally(()=>onInitialModelConsumed?.(file));
   },[initialModel,data]);
+
+  // Round RD: the mined models come after a big log's overview, so this waits for them.
+  useEffect(() => {
+    if (!initialMethod || !CONFORMANCE_METHODS.some(({ id }) => id === initialMethod)) return;
+    // A model mined from the log fits it by itself: what the cases do is held against the ways most of them take.
+    if (mainPaths && (initialMethod === "token-replay" || initialMethod === "alignments")) { void checkMainPaths(initialMethod); onInitialMethodConsumed?.(); return; }
+    const mined = methodModel(data);
+    if (!mined) return;
+    setMinerId(mined);
+    chooseMethod(initialMethod);
+    onInitialMethodConsumed?.();
+  }, [initialMethod, data]);
 
   // The backend checks every discovered model both ways, keyed by miner id, so
   // any miner × any method has results — as long as this export carries them.

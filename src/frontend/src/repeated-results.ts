@@ -18,6 +18,7 @@
 // deviate most alone, "entries" saying how many there are and "shown" which
 // these are; shownEntries tells the views, wholeResult fetches the file.
 
+import { requestFailure } from "./backend-fetch";
 import { importedModelFetch, importedModelOf } from "./imported-model-binding";
 import { copyNativeNumbers } from "./native-json";
 import { pageLog } from "./page-log";
@@ -60,7 +61,7 @@ export async function wholeResult(value: object): Promise<Blob> {
   if (askedOf.get(value) !== subject(path)) throw new Error("another log or model is open now; run this check again to download all of it");
   let response: Response;
   try { response = await importedModelFetch(path, { method: "POST" }); }
-  catch { throw new Error("could not reach the Minera backend — is minera_server running?"); }
+  catch (cause) { throw requestFailure(cause); }
   if (response.ok) return response.blob();
   const failure: unknown = await response.json().catch(() => null);
   throw new Error(record(failure) && typeof failure.error === "string" ? failure.error : `the Minera backend answered with status ${response.status}`);

@@ -10,6 +10,8 @@ const shorten = (text: string, max: number) => text.length > max ? text.slice(0,
 export function ModelGraph({ graph, title, style = "flow", selected, onSelect, actions, minimumLabel = "Minimum absolute tie weight", minimumScale = 1, heading: Heading = "h2" }: { /** Under a heading of its own. */ heading?: "h2" | "h3"; graph: Graph; title: string; style?: "flow" | "network"; selected?: string; onSelect?: (id: string) => void; actions?: ReactNode; minimumLabel?: string; /** Round LM-C72: what the field shows for a weight of 1 (100: percent). */ minimumScale?: number }) {
   // A network opens on its strongest ties; the minimum field shows the rest.
   const strong = useMemo(() => style === "network" ? strongTieMinimum(graph) : 0, [graph, style]);
+  // Round RD: the arrows of a tree or a partial order all weigh the same, so there is nothing to leave out by weight.
+  const weighted = useMemo(() => graph.edges.some(({ value }) => Math.abs(value) !== Math.abs(graph.edges[0].value)), [graph]);
   const [minimum, setMinimum] = useState(strong);
   useEffect(() => setMinimum(strong), [strong]);
   const layout = useMemo(() => modelGraphLayout(graph, style, minimum, selected), [graph, style, minimum, selected]);
@@ -42,7 +44,7 @@ export function ModelGraph({ graph, title, style = "flow", selected, onSelect, a
       <button className="btn-ghost" onClick={() => setView(layout.fit)}>Fit graph</button>{actions}
     </div></div>
     <div className="model-graph-controls"><span className="panel-meta">{layout.nodes.length < layout.totalNodes ? `${layout.nodes.length} of ${layout.totalNodes}` : layout.totalNodes} {style === "network" ? "people or teams" : "nodes"} · {layout.edges.length < layout.totalEdges ? `${layout.edges.length} of ${layout.totalEdges}` : layout.totalEdges} {style === "network" ? "ties" : "arrows"}</span>
-      <label>{minimumLabel} <input type="number" min="0" step="any" value={Number((minimum * minimumScale).toPrecision(12))} onChange={event => { const value = Number(event.target.value) / minimumScale; setMinimum(Number.isFinite(value) && value >= 0 ? value : 0); }} /></label>
+      {weighted && <label>{minimumLabel} <input type="number" min="0" step="any" value={Number((minimum * minimumScale).toPrecision(12))} onChange={event => { const value = Number(event.target.value) / minimumScale; setMinimum(Number.isFinite(value) && value >= 0 ? value : 0); }} /></label>}
     </div>
     {strong > 0 && minimum === strong && <p className="model-graph-note">Showing the {layout.edges.length} strongest of {layout.totalEdges} ties. <button className="btn-ghost" onClick={() => setMinimum(0)}>Show every tie</button></p>}
     {(layout.edges.length < layout.qualifiedEdges || (minimum === 0 && layout.nodes.length < layout.totalNodes)) && <p className="model-graph-note">The drawing shows a selection. The tables and the JSON hold everything; picking a node brings its neighbours into view.</p>}

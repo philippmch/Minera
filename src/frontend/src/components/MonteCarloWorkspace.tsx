@@ -10,7 +10,7 @@ import {WORKFLOW_INPUT_XES_VARIANTS, workflowInputNativeBytes} from "../workflow
 import {downloadQueryBlob} from "../log-query";
 import {DiagnosticTableView} from "./ModelDiagnosticsInspection";
 import {Advanced} from "./ui";
-import {defaultModelExchange, requestModelExchange, type ModelFormat} from "../model-exchange";
+import {modelNet} from "../model-to-net";
 import {longDuration} from "../timing-overview";
 import {learnedLogSetup} from "../log-setup";
 
@@ -18,16 +18,6 @@ const labels: Record<MonteCarloOperation, string> = {simulate_net: "Simulate an 
 interface OperationState {form: MonteCarloForm; model: File | null; log: File | null; returned: MonteCarloRun | null; failed: MonteCarloRun | null;}
 const initialState = (log: File | null) => Object.fromEntries(MONTE_CARLO_OPERATIONS.map(operation => [operation, {form: defaultMonteCarloForm(operation), model: null, log, returned: null, failed: null}])) as Record<MonteCarloOperation, OperationState>;
 function reuseSource(form: MonteCarloForm, source: ActiveMiningSourceDescriptor): MonteCarloForm {const mapped = miningSourceFormFromDescriptor(source); return {...form, inputFormat: mapped.format, selectors: mapped.selectors, suppliedSelectors: mapped.supplied, importFields: mapped.importFields};}
-/** A BPMN or PTML model becomes the PNML the simulation reads; a PNML file is used as it is. */
-export async function simulationPnml(model: File, signal?: AbortSignal): Promise<File> {
-  const suffix = model.name.split(".").at(-1)?.toLowerCase() ?? "";
-  const head = await model.slice(0, 4096).text().catch(() => "");
-  const format: ModelFormat | null = suffix === "bpmn" || /<(\w+:)?definitions\b/.test(head) ? "bpmn" : suffix === "ptml" || /<ptml\b/.test(head) ? "ptml" : null;
-  if (!format) return model;
-  const run = await requestModelExchange(model, {...defaultModelExchange(), format, output: "inspect"}, signal);
-  if (!run.result.pnml) throw new Error(`Minera could not turn ${model.name} into a Petri net to simulate.`);
-  return new File([run.result.pnml], model.name.replace(/\.[^.]+$/, "") + ".pnml", {type: "application/xml"});
-}
 type Timing = "open-log" | "log-file" | "fixed";
 /** Midnight UTC today, so simulated cases carry plausible dates instead of January 1970. */
 const todayStart = () => Math.floor(Date.now() / 86_400_000) * 86_400;
@@ -53,7 +43,7 @@ function SimpleSimulation({initialModel, original, source, onOpenLog}: {initialM
       if (timing === "open-log" && source) form = reuseSource(form, source);
       if (log) {const setup = await learnedLogSetup(log, form.importFields); form = {...form, importFields: setup.importFields}; Object.assign(options, setup.keys);}
       form = {...form, optionsJson: JSON.stringify(options)};
-      const pnml = await simulationPnml(model, abort.signal);
+      const pnml = await modelNet(model, abort.signal);
       const result = await runMonteCarloWorkbench(pnml, log, form, abort.signal, true);
       if (controller.current !== abort) return;
       if (result.value.error) setError(monteCarloSummary(result.value)); else setRun(result);

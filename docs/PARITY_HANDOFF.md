@@ -17502,6 +17502,45 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RD, the hundred-eightieth usability round: the tool pages begin with what somebody wants to do, and a file saved again since it was chosen is not told as a stopped server
+(big logs/speed/memory line, on RC, with LM-C317 merged). Frontend only.
+
+RC's second idea: a walk through all tool pages. Most opened on an expert form of adapters, native responses and typed values, also where a view of the app answers the same question.
+
+| | before | now |
+|---|---|---|
+| Token replay, Alignments, Workflow and Inductive discovery | a form with 20 to 40 settings and a raw answer | the log, a model if there is one, or a few ways said by what they are good for; one button leads to Conformance or Process models. The form is folded below |
+| Token replay without a model of one's own | | held against the main paths: 96.4% of the account openings fit, 79 cases differ |
+| Playout | thirteen calls and options as JSON | "Make a log from a model": BPMN, PNML, PTML or DFG, cases at random or every way once, "Open this log" |
+| Model conversion | a call for each pair of notations | "Turn a model into another kind": the file is recognized, only what it can become is offered; "14 places and 16 transitions instead of 15 and 17." |
+| Object-centric files without an open log | nothing to begin with | choose a file, open it or save it in one of six formats |
+| Process cubes, Generate process trees, Read a log out of a program | dimension, aggregation, connector | "Across, Down, In each cell, As"; "Make up a process"; "Where they are from" |
+| Five tools that are nothing but a workbench | among the everyday ones | under Reference API |
+| A chosen file saved again in Excel before Open is pressed | "could not reach the Minera backend, is minera_server running?" or "permission problems that have occurred after a reference to a file was acquired" | "“orders.csv” was saved again, renamed or moved since you chose it. Choose it again." |
+
+What changed:
+- ToolShortcut.tsx: `ways` and `without`; discovery-ways.ts (new) maps each way to a miner of Process models. Conformance.tsx: `initialMethod`, `methodModel`; token replay and alignments wait for the models of a big log and take the main paths, footprints and decisions a mined model.
+- SimplePlayout.tsx, SimpleConversion.tsx and model-to-net.ts (all new): the everyday pages, and what kind of model a file is by its name or how it begins. Monte Carlo uses the same.
+- changed-file.ts (new): where a request fails or a log cannot be opened, one byte of each file it sends is read; one the browser refuses is named. `requestFailure` in backend-fetch.ts words every failed request of api.ts.
+- ModelGraph.tsx: the field for the least weight only where the arrows differ in weight.
+
+Checked in Chrome: each new first page pressed through to the view it opens, on accounts and claims, with and without a BPMN file of one's own; playout and conversion from every kind of file, and the log made opened again; six object-centric formats from XML, SQLite and JSON; phone and dark, no sideways scrolling. On 955,032 events token replay, Inductive discovery and the cube come to their answer. All views go on working when the open file is changed or deleted on the disk, and a reload keeps the log. The whole frontend test run: 2 of 16,827 failed, both older tests that waited for words this round replaced, corrected; then on the final code with LM-C317 merged 16,847 of 16,847, this round's own nineteen among them. No C++ changed.
+
+Lessons:
+- A model mined from the log fits that log. A tool that checks without a model of one's own must hold the cases against something they can differ from; the first version said 100% for every log.
+- "Failed to fetch" has two causes: no server, or a file that is no longer the one that was picked. Ask the file before blaming the server.
+- Playwright's `newContext` is a private window: files are kept only as references there. Reloads are tested with `launchPersistentContext`.
+
+Ideas for RE, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- The folded expert forms, the pages under Reference API and "Complete … results" (paths such as `/result/performance_spectrum`) still speak of adapters, native responses and typed values. The pages Relate logs, Event streams and Model files were read only, not redone.
+- "15% of the cases do a step more than once, most often “Video ident done” (353 cases, 83% of them with Provider “IDQuick”)" stands in short below the cause that explains it.
+- Returns: a step done on Mondays, Wednesdays and Fridays in one place comes back as "on a Saturday" of the step before.
+- A committee with fewer than 120 cases a log is still not told.
+- "Enquiry received" by the website counts as a person where a column mixes staff and "web".
+- `CompareChoice.before` is not kept in a saved analysis.
+- A stronger test for kinds of cases with few cases or long tails; the rest of the list under round QW.
+
 Round RC, the hundred-seventy-ninth usability round: Timing and the report tell one cause once, a step done on one weekday that only some cases come to is named, and the settings speak plain words
 (big logs/speed/memory line, on RB, with LM-C316 merged). Frontend only.
 

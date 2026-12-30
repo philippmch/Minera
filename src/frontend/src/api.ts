@@ -272,6 +272,7 @@ import { importedModelFetch, importedModelIdOf, setImportedModelId } from "./imp
 import {cancelMiningRequest, isActiveSourceMining, miningSourceFields, miningSourceHash, type ActiveDatasetResult, type MiningInputOptions} from "./active-mining-source";
 import {markLiveTraces} from "./mine-traces";
 import {expandCompactAnalysis} from "./compact-analysis";
+import {requestFailure} from "./backend-fetch";
 import {waitForCanceledMine, waitForOtherMine} from "./mine-progress";
 import {rewriteXesBlob, type XesStartRewrite} from "./xes-starts";
 import {appendOcelLog} from "./ocel-log-upload";
@@ -2225,9 +2226,7 @@ async function mineActiveDatasetOnce(
       response = await importedModelFetch("/api/mine", { method: "POST", body: form, signal });
     } catch (cause) {
       if (signal?.aborted) throw cause;
-      throw new Error(
-        "could not reach the Minera backend — is minera_server running?",
-      );
+      throw requestFailure(cause);
     }
     const admission = await mineAdmission(response);
     if (!admission) break;
@@ -2327,9 +2326,7 @@ export async function alignModel(miner: string, options: AlignmentOptions = {}, 
     response = await importedModelFetch(`/api/align?${params}`, signal ? { method: "POST", signal } : { method: "POST" });
   } catch (cause) {
     if (signal?.aborted) throw cause;
-    throw new Error(
-      "could not reach the Minera backend — is minera_server running?",
-    );
+    throw requestFailure(cause);
   }
 
   const parsed: unknown = await response.json().catch(() => null);
@@ -2472,7 +2469,7 @@ export async function alignDfg(options: DfgAlignmentOptions = {}): Promise<DfgAl
   const path = `/api/align-dfg${query ? `?${query}` : ""}`;
   let response: Response;
   try { response = await repeatedResultsFetch(path); }
-  catch { throw new Error("could not reach the Minera backend — is minera_server running?"); }
+  catch (cause) { throw requestFailure(cause); }
   const parsed = await readAlignmentResponse(response, { path });
   expandRepeatedResults(parsed);
   if (response.ok && isUncomputedAlignmentPayload(parsed) && isDfgAlignmentResult(parsed)) return parsed;
@@ -2508,7 +2505,7 @@ export async function alignEditDistance(reference: File, options: EditDistanceOp
   for (const [name, value] of fields) form.append(name, value);
   let response: Response;
   try { response = await importedModelFetch("/api/align-edit-distance", { method: "POST", body: form }); }
-  catch { throw new Error("could not reach the Minera backend — is minera_server running?"); }
+  catch (cause) { throw requestFailure(cause); }
   const parsed = await readAlignmentResponse(response, { path: "/api/align-edit-distance", fields,
     reference: { name: reference.name, size: reference.size, last_modified: reference.lastModified } });
   if (response.ok && isUncomputedAlignmentPayload(parsed) && isEditDistanceResult(parsed)) return parsed;
@@ -2828,8 +2825,8 @@ export async function evaluateEmd(reference: File, options: EmdOptions = {}): Pr
   let response: Response;
   try {
     response = await importedModelFetch(path, { method: "POST", body: form });
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const parsed = await readAlignmentResponse(response, { path,
     reference: { name: reference.name, size: reference.size, last_modified: reference.lastModified } });
@@ -2920,7 +2917,7 @@ export async function alignProcessTree(options: ProcessTreeAlignmentOptions = {}
     response = await repeatedResultsFetch(path);
   } catch (cause) {
     if (cause instanceof Error && cause.message.startsWith("pt_alignment_")) throw cause;
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+    throw requestFailure(cause);
   }
   const parsed = await readAlignmentResponse(response, { path });
   expandRepeatedResults(parsed);
@@ -3654,7 +3651,7 @@ export async function throwIfBackendError(response: Response): Promise<void> {
 async function postChecked<T>(path: string, guard: (value: unknown) => value is T, label: string, body?: BodyInit, signal?: AbortSignal): Promise<T> {
   let response: Response;
   try { response = await importedModelFetch(path, { method: "POST", ...(body === undefined ? {} : { body }), ...(signal ? {signal} : {}) }); }
-  catch(cause) { if(signal?.aborted)throw cause;throw new Error("could not reach the Minera backend — is minera_server running?"); }
+  catch(cause) { if(signal?.aborted)throw cause;throw requestFailure(cause); }
   const parsed: unknown = await response.json().catch(() => null);
   if (parsed && typeof parsed === "object" && "error" in parsed) throw new Error(String((parsed as { error: unknown }).error));
   if (!response.ok) throw new Error(`the Minera backend answered with status ${response.status}`);
@@ -3663,7 +3660,7 @@ async function postChecked<T>(path: string, guard: (value: unknown) => value is 
 }
 async function postNativeChecked<T>(path:string,guard:(value:unknown)=>value is T,label:string):Promise<T> {
   let response:Response;
-  try{response=await repeatedResultsFetch(path);}catch{throw new Error("could not reach the Minera backend — is minera_server running?");}
+  try{response=await repeatedResultsFetch(path);}catch (cause) {throw requestFailure(cause);}
   const parsed=await readNativeResponse(response,{path});
   expandRepeatedResults(parsed);
   // Diagnostic results carry their own error field, including an empty string.
@@ -3699,7 +3696,7 @@ export function reduceProcessTree(traceIndex: number, options: ProcessTreeReduct
 async function postAlignmentChecked<T>(path: string, guard: (value: unknown) => value is T, label: string): Promise<T> {
   let response: Response;
   try { response = await repeatedResultsFetch(path); }
-  catch { throw new Error("could not reach the Minera backend — is minera_server running?"); }
+  catch (cause) { throw requestFailure(cause); }
   const parsed = await readAlignmentResponse(response, { path });
   expandRepeatedResults(parsed);
   // A valid uncomputed/exhausted result carries its reason in `error`; keep it.
@@ -3799,10 +3796,8 @@ export async function decideModel(
     response = await importedModelFetch(`/api/decide?${params.toString()}`, {
       method: "POST",
     });
-  } catch {
-    throw new Error(
-      "could not reach the Minera backend — is minera_server running?",
-    );
+  } catch (cause) {
+    throw requestFailure(cause);
   }
 
   const parsed: unknown = await response.json().catch(() => null);
@@ -3852,10 +3847,8 @@ export async function checkModel(file: File, options: { pnmlPublicMarkings?: boo
     if (options.activityKey !== undefined) parameters.set("activity_attribute", options.activityKey);
     const query = parameters.size ? `?${parameters}` : "";
     response = await importedModelFetch(`/api/check-model${query}`, { method: "POST", body: form });
-  } catch {
-    throw new Error(
-      "could not reach the Minera backend — is minera_server running?",
-    );
+  } catch (cause) {
+    throw requestFailure(cause);
   }
 
   const parsed: unknown = await response.json().catch(() => null);
@@ -3910,10 +3903,8 @@ export async function fetchProcessTreePetriNet(
   let response: Response;
   try {
     response = await importedModelFetch(`/api/process-tree-petri${query ? `?${query}` : ""}`);
-  } catch {
-    throw new Error(
-      "could not reach the Minera backend — is minera_server running?",
-    );
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const parsed: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -3938,10 +3929,8 @@ export async function fetchPnml(
     response = await importedModelFetch(
       `/api/pnml?miner=${encodeURIComponent(miner)}${query ? `&${query}` : ""}`,
     );
-  } catch {
-    throw new Error(
-      "could not reach the Minera backend — is minera_server running?",
-    );
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   if (!response.ok) {
     const parsed: unknown = await response.json().catch(() => null);
@@ -3963,10 +3952,8 @@ export async function fetchPtml(miner?: string): Promise<string> {
   try {
     const query = miner ? `?miner=${encodeURIComponent(miner)}` : "";
     response = await importedModelFetch(`/api/ptml${query}`);
-  } catch {
-    throw new Error(
-      "could not reach the Minera backend — is minera_server running?",
-    );
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   if (!response.ok) {
     const parsed: unknown = await response.json().catch(() => null);
@@ -4037,8 +4024,8 @@ export async function reducePetriNet(
       `/api/reduce-petri-net${query ? `?${query}` : ""}`,
       { method: "POST", body: form },
     );
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -4079,10 +4066,8 @@ export async function fetchXes(options: XesExportOptions = {}, starts: XesStartR
   let response: Response;
   try {
     response = await importedModelFetch(`/api/xes${query ? `?${query}` : ""}`);
-  } catch {
-    throw new Error(
-      "could not reach the Minera backend — is minera_server running?",
-    );
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   if (!response.ok) {
     const parsed: unknown = await response.json().catch(() => null);
@@ -4227,10 +4212,8 @@ export async function fetchDfg(options: DfgExportOptions = {}): Promise<string> 
   let response: Response;
   try {
     response = await importedModelFetch(`/api/dfg${query ? `?${query}` : ""}`);
-  } catch {
-    throw new Error(
-      "could not reach the Minera backend — is minera_server running?",
-    );
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   if (!response.ok) {
     const parsed: unknown = await response.json().catch(() => null);
@@ -4445,8 +4428,8 @@ export async function requestDfgDataframe(
     response = await importedModelFetch(`/api/dfg-dataframe${query ? `?${query}` : ""}`, {
       method: "GET",
     });
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const payload: unknown = await response.json().catch(() => null);
   if (payload && typeof payload === "object" && "error" in payload)
@@ -4469,8 +4452,8 @@ export async function importDfg(document: Blob): Promise<string> {
       headers: { "Content-Type": "text/plain" },
       body: document,
     });
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
@@ -4504,8 +4487,8 @@ export async function requestDfgPrecision(
     response = await importedModelFetch(`/api/dfg-precision${query ? `?${query}` : ""}`, {
       method: "POST", headers: { "Content-Type": "text/plain" }, body: document,
     });
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const payload: unknown = await response.json().catch(() => null);
   if (payload && typeof payload === "object" && "error" in payload &&
@@ -4545,8 +4528,8 @@ export async function convertDfgToPetriNet(
       headers: { "Content-Type": "text/plain" },
       body: document,
     });
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const parsed: unknown = await response.json().catch(() => null);
   if (parsed && typeof parsed === "object" && "error" in parsed)
@@ -4635,8 +4618,8 @@ export async function requestProcessCube(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(table),
     });
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const payload: unknown = await response.json().catch(() => null);
   if (payload && typeof payload === "object" && "error" in payload)
@@ -4677,8 +4660,8 @@ export async function requestStreamingDfg(
     response = await importedModelFetch(`/api/streaming-dfg${query ? `?${query}` : ""}`, {
       method: "POST", body: form,
     });
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const payload: unknown = await response.json().catch(() => null);
   if (payload && typeof payload === "object" && "error" in payload)
@@ -4769,8 +4752,8 @@ export async function requestStreamingFootprints(
     response = await importedModelFetch(`/api/streaming-footprints?${query}`, {
       method: "POST", body: form,
     });
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const payload: unknown = await response.json().catch(() => null);
   if (payload && typeof payload === "object" && "error" in payload)
@@ -4853,8 +4836,8 @@ export async function requestStreamingTemporal(
     response = await importedModelFetch(`/api/streaming-temporal?${query}`, {
       method: "POST", body: form,
     });
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const payload: unknown = await response.json().catch(() => null);
   if (payload && typeof payload === "object" && "error" in payload)
@@ -4976,8 +4959,8 @@ export async function requestStreamingTbr(
     response = await importedModelFetch(`/api/streaming-tbr${query ? `?${query}` : ""}`, {
       method: "POST", body: form,
     });
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const payload: unknown = await response.json().catch(() => null);
   if (payload && typeof payload === "object" && "error" in payload)
@@ -5053,8 +5036,8 @@ export async function comparePetriUsage(
   let response: Response;
   try {
     response = await importedModelFetch("/api/compare-petri", { method: "POST", body: form });
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const parsed: unknown = await response.json().catch(() => null);
   if (parsed && typeof parsed === "object" && "error" in parsed) {
@@ -5563,10 +5546,8 @@ async function fetchPlayoutResponse(path: string, init?: RequestInit): Promise<R
   let response: Response;
   try {
     response = init === undefined ? await importedModelFetch(path) : await importedModelFetch(path, init);
-  } catch {
-    throw new Error(
-      "could not reach the Minera backend — is minera_server running?",
-    );
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   if (!response.ok) {
     const parsed: unknown = await response.json().catch(() => null);
@@ -5671,10 +5652,8 @@ export async function fetchBasicPlayoutVisited(
   let response: Response;
   try {
     response = await importedModelFetch(playoutUrl(`/api/playout?miner=${encodeURIComponent(miner)}${query ? `&${query}` : ""}`, sourceId));
-  } catch {
-    throw new Error(
-      "could not reach the Minera backend — is minera_server running?",
-    );
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const payload: unknown = expandPlayoutVisitedResult(await response.json().catch(() => null));
   if (!response.ok) {
@@ -5703,8 +5682,8 @@ export async function fetchExtensivePlayoutVisited(
   let response: Response;
   try {
     response = await importedModelFetch(playoutUrl(`/api/playout?miner=${encodeURIComponent(miner)}${query ? `&${query}` : ""}`, sourceId));
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const payload: unknown = expandPlayoutVisitedResult(await response.json().catch(() => null));
   if (!response.ok) {
@@ -5790,8 +5769,8 @@ export async function fetchStochasticPetri(
   let response: Response;
   try {
     response = await importedModelFetch(`/api/stochastic-petri?miner=${encodeURIComponent(miner)}${query ? `&${query}` : ""}`);
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -5893,8 +5872,8 @@ export async function fetchStochasticMap(
   let response: Response;
   try {
     response = await importedModelFetch(`/api/stochastic-map?miner=${encodeURIComponent(miner)}${query ? `&${query}` : ""}`);
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -5919,8 +5898,8 @@ export async function fetchProcessTreePlayoutSet(
   let response: Response;
   try {
     response = await importedModelFetch(playoutUrl(`/api/playout?miner=process_tree${query ? `&${query}` : ""}`, sourceId));
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -5941,10 +5920,8 @@ export async function fetchDfgPlayout(
   let response: Response;
   try {
     response = await importedModelFetch(playoutUrl(`/api/playout?miner=dfg${query ? `&${query}` : ""}`, sourceId));
-  } catch {
-    throw new Error(
-      "could not reach the Minera backend — is minera_server running?",
-    );
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   if (!response.ok) {
     const parsed: unknown = await response.json().catch(() => null);
@@ -5975,8 +5952,8 @@ export async function fetchMonteCarloResult(
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: params.toString(),
     });
-  } catch {
-    throw new Error("could not reach the Minera backend — is minera_server running?");
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   const parsed: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -6005,10 +5982,8 @@ export async function fetchBpmn(
     response = await importedModelFetch(
       `/api/bpmn?miner=${encodeURIComponent(miner)}${query ? `&${query}` : ""}`,
     );
-  } catch {
-    throw new Error(
-      "could not reach the Minera backend — is minera_server running?",
-    );
+  } catch (cause) {
+    throw requestFailure(cause);
   }
   if (!response.ok) {
     const parsed: unknown = await response.json().catch(() => null);
