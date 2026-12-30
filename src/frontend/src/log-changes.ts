@@ -580,7 +580,7 @@ export interface BriefChange { first: boolean; text: ComparisonText[]; /** Round
  */
 export function changesInBrief(periods: GroupOverview | null | undefined, changes: LogChanges, names: readonly string[], duration: (seconds: number) => string): BriefChange[] {
   const out: BriefChange[] = [], within = new Set<ShareChange>(), named = new Set<CaseDeed>(), all = [...shareChanges(changes), ...limitMoves(changes)];
-  const tell = (first: boolean, told: Told | null, cases?: BriefChange["cases"], passed?: Pick<PassedSpell, "because" | "slight">) => { if (told) out.push({ first, text: inBrief(told), ...(cases ? { cases } : {}), ...(passed?.because ? { because: passed.because } : {}), ...(passed?.slight ? { slight: true } : {}) }); };
+  const tell = (first: boolean, told: Told | null, cases?: BriefChange["cases"], passed?: Partial<Pick<PassedSpell, "because" | "slight">>) => { if (told) out.push({ first, text: inBrief(told), ...(cases ? { cases } : {}), ...(passed?.because ? { because: passed.because } : {}), ...(passed?.slight ? { slight: true } : {}) }); };
   // Round LM-C253: those "What changed" keeps with its buttons.
   const partOf = (group: CaseGroup | null) => group ? { group } : undefined, sharedBy = (share: ShareChange) => share.behind.length ? { places: share.behind, words: shareChangeCases(share, names) } : partOf(share.group);
   // How many cases do what a change of these cases comes from, where that began with it.
@@ -622,7 +622,9 @@ export function changesInBrief(periods: GroupOverview | null | undefined, change
   // Round LM-C296: since July more of the cats are put down, and fewer adopted: one change, told by what they do now, and "What changed" has the other side.
   const ups = shareChanges(changes).filter(({ deed }) => deed.kind !== "of" && deed.kind !== "order"), rises = ({ held, cases }: ShareChange) => held[1] / cases[1] > held[0] / cases[0];
   const otherSide = (share: ShareChange) => share.group !== null && ups.includes(share) && ups.slice(0, ups.indexOf(share)).some((other) => other.group?.id === share.group!.id && Math.abs(other.at - share.at) <= 1 && rises(other) !== rises(share));
-  for (const share of shareChanges(changes)) if (!within.has(share) && !besideOrder(share) && !otherSide(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration), sharedBy(share));
+  // Round RB: since September 23% of the permits go through “Documents requested”, 34% before; that 7% do so more than once, 14% before, is the same fall, and took a second line.
+  const onceMore = (share: ShareChange) => share.deed.kind === "again" && all.some((other) => other.deed.kind === "through" && other.deed.step === (share.deed as { step: number }).step && other.group?.id === share.group?.id && Math.abs(other.at - share.at) <= 1 && rises(other) === rises(share));
+  for (const share of shareChanges(changes)) if (!within.has(share) && !besideOrder(share) && !otherSide(share) && !(share.group === null && share.origins?.length && share.origins.every(({ deed }) => named.has(deed)))) tell(false, shareChangeTold(share, names, duration), sharedBy(share), onceMore(share) ? { slight: true } : undefined);
   for (const change of changes.amounts) tell(false, valueChangeTold(change, names, duration), partOf(change.group));
   for (const spell of passedShares(changes, names, duration)) tell(false, spell.told, { places: spell.behind, words: spell.cases }, spell);
   return out;

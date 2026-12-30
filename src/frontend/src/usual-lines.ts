@@ -112,12 +112,13 @@ const WORDS = { way: "cases that do not go the usual way", times: "cases with an
 /** Where on its view each of them is told. */
 const PARTS = { way: "Which cases do not go the usual way?", times: undefined };
 
-/** The line of each, beside those `told` already: what these say of the same value, or of times since then, is not said again. */
+/** The line of each, beside those `told` already: what these say of the same value, or (round RB) of the same cases by another one, or of times since then, is not said again. */
 export function oddLines(found: readonly OddCases[], told: readonly SummaryItem[]): SummaryItem[] {
   const lines = told.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
   return found.flatMap(({ kind, cases, of, often, over, step }) => {
     const which: ReportText[][] = [], since = over && over.since !== null ? over.periods[over.since].name : null;
-    if (often && !lines.some((line) => line.includes(`${often.label} “${often.value}”`)))
+    const whose = often && `${often.label} “${often.value}”`;
+    if (often && !lines.some((line) => line.includes(whose!)) && !told.some(({ also }) => also?.includes(whose!)))
       which.push([{ b: `${smallShare(often.broken, often.of)} of those with ${often.label} “${often.value}”` }, `, ${often.others.broken ? smallShare(often.others.broken, often.others.of) : "none"} of the others`]);
     if (since !== null && !(kind === "times" && lines.some((line) => line.startsWith(`Since ${since} `)))) {
       const shares = sinceShares(over!)!;

@@ -1,5 +1,6 @@
 import { cutName } from "../display-label";
 import { Fragment, useMemo, useState } from "react";
+import { logCasesSlices } from "../over-time";
 import { durationCell } from "../timing-overview";
 import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
@@ -11,8 +12,9 @@ import { useResourceWaits } from "./useResourceWaits";
 import { largerJobsSentence, longestWaitedSentence, workedSentence } from "../resource-waits";
 import { longerStepSlices } from "../log-findings";
 import { slowWorkers, slowWorkSentence } from "../path-reasons";
-import { slowHandsLines, weekSentence } from "../week-times";
-import { handsNextSentence } from "../hands-next";
+import { slowHandsTold, weekCasesWords, weekSentence, type HandsTold } from "../week-times";
+import { casesTogether, handsNextCases, slowHandsCases, type HandsCases } from "../hands-cases";
+import { handsNextSentence, type HandsNext } from "../hands-next";
 import { shareText } from "../share-words";
 import { SocialNetwork } from "./SocialNetwork";
 import { OrganizationalWorkspace } from "./OrganizationalWorkspace";
@@ -98,6 +100,14 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   const work = useSliced(() => traces.length ? resourceWorkSlices(traces, activityNames) : known(null), [traces, activityNames], !(data.event_count >= SLICED_EVENTS));
   const [marks] = useSystemMarks(shownLogName(data.dataset ?? ""));
   const { waits, week, itsDays, duration, measure } = useResourceWaits(data, traces, activityNames, logSpan?.[1] ?? null);
+  // Round RB: the cases behind each of these sentences.
+  const theirCases = useSliced(function* () {
+    if (!waits || !waits.slow.length && !waits.next.length || !onFilterCases) return null;
+    const { table } = yield* logCasesSlices(traces, activityNames, logSpan?.[1] ?? null), found = new Map<unknown, HandsCases>();
+    for (const item of waits.slow) { const cases = yield* slowHandsCases(item, table); if (cases) found.set(item, cases); }
+    for (const item of waits.next) { const cases = yield* handsNextCases(item, table); if (cases) found.set(item, cases); }
+    return found;
+  }, [waits, traces, activityNames, logSpan, !onFilterCases], !(data.event_count >= SLICED_EVENTS));
   // Round LM-C146: whose work itself takes longer, where the log says when steps start.
   const slowWork = useSliced(() => traces.length ? longerStepSlices({ traces, breakdowns: [], activities: activityNames, logSpan, measure }) : known(null), [traces, activityNames, logSpan, measure], !(data.event_count >= SLICED_EVENTS));
   // Round LM-C169: where one person has each case, how each one's cases end, and whose go wrong or take long.
@@ -156,8 +166,14 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   // Round LM-C114: whom the cases wait for, and at which steps one of several people takes longer than the others.
   const all = network.resources.map((resource) => resource.name), mostWaited = waits && longestWaitedSentence(waits, all, activityNames, duration, itsDays), worked = waits && workedSentence(waits, all, duration);
   const workLines = slowWorkers(slowWork ?? []).filter(({ step, reason }) => !waits?.slow.some((item) => item.work && item.step === step && item.people.some(({ name }) => name === reason.value.trim().toLowerCase())))
-    .map((item) => item.when ? weekSentence(item.when, activityNames, duration) : slowWorkSentence(item, activityNames, duration));
-  const waitLines = waits || workLines.length || owned?.lines.length ? [...(owned?.lines ?? []), ...(worked ? [worked] : []), ...(mostWaited && !oneOwner ? [mostWaited] : []), ...slowHandsLines(waits?.slow ?? [], week, all, activityNames, duration, slowWork ?? []), ...(waits?.larger ?? []).map((item) => largerJobsSentence(item, all, activityNames, duration)), ...workLines, ...(waits?.next ?? []).map((next) => handsNextSentence(next, all, activityNames))] : [];
+    .map((item): HandsTold => item.when ? { text: weekSentence(item.when, activityNames, duration), week: item.when } : { text: slowWorkSentence(item, activityNames, duration), work: item });
+  const waitLines: (HandsTold & { next?: HandsNext })[] = waits || workLines.length || owned?.lines.length ? [...(owned?.lines ?? []).map((text) => ({ text })), ...(worked ? [{ text: worked }] : []), ...(mostWaited && !oneOwner ? [{ text: mostWaited }] : []), ...slowHandsTold(waits?.slow ?? [], week, all, activityNames, duration, slowWork ?? []), ...(waits?.larger ?? []).map((item) => ({ text: largerJobsSentence(item, all, activityNames, duration) })), ...workLines, ...(waits?.next ?? []).map((next) => ({ text: handsNextSentence(next, all, activityNames), next }))] : [];
+  /** What the button beside a line keeps. */
+  const casesOf = ({ slow, next, work: longer, week: when }: (typeof waitLines)[number]): { ids: () => string[]; count: number; words: string } | null => {
+    if (longer) return longer.reason.ids.length < traces.length ? { ids: () => [...longer.reason.ids], count: longer.reason.ids.length, words: `cases with ${longer.reason.label}` } : null;
+    const found = when ? { places: when.ids, words: weekCasesWords(when, activityNames) } : slow ? casesTogether(slow.map((item) => theirCases?.get(item)), traces.length) : next ? theirCases?.get(next) : null;
+    return found?.places.length ? { ids: () => Array.from(found.places, (index) => traces[index].case_id), count: found.places.length, words: found.words } : null;
+  };
 
   const selfCount = handovers.filter((h) => h.self).reduce((sum, h) => sum + h.count, 0);
   const maxHandover = shownHandovers[0]?.count ?? 1;
@@ -175,7 +191,8 @@ export function Resources({ data, available = false, mining = false, fileBase, o
         </div>
         <LookalikeStepsNote kind="resource" activities={resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={mining}
           where="This table and the handovers below" />
-        {waitLines.length > 0 && <ul className="compare-sentences resource-waits">{waitLines.map((line, index) => <li key={index}>{line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}</li>)}</ul>}
+        {waitLines.length > 0 && <ul className="compare-sentences resource-waits">{waitLines.map((line, index) => { const theirs = onFilterCases ? casesOf(line) : null; return <li key={index}>{line.text.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}
+          {theirs && <>{" "}<button type="button" className="link-button in-short-keep" disabled={mining} title={`Filter the log to the ${theirs.words}, on every view. Undo brings the others back.`} onClick={() => onFilterCases!(theirs.ids(), true, theirs.words)}>{theirs.count === 1 ? "Keep only that one" : `Keep only those ${numberFormat.format(theirs.count)}`}</button></>}</li>; })}</ul>}
         {waits && waits.slow.length > 0 && <p className="filters-hint">Counted from the {waits.worked > 0 ? "end of the step before to the start of theirs" : "step before to theirs"}. Whoever takes longer may have more on their desk, or the harder cases.</p>}
         {waits && waits.next.length > 0 && <p className="filters-hint">What comes next is compared among cases of the same kind, by each column of the log.</p>}
         {longer.length > 0 && !waitLines.length && <p className="filters-hint resource-longer">

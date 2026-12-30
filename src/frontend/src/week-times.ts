@@ -48,7 +48,7 @@ import { isMadeUp } from "./made-up-day";
 import type { LogCases } from "./over-time";
 import { startPeriods } from "./same-months";
 import { numberList, placeList, numbersOf, type Numbers, type Places } from "./number-list";
-import { slowHandsSentences, type SlowHands } from "./resource-waits";
+import { slowHandsParts, type SlowHands } from "./resource-waits";
 import { slowWorkers, slowWorkSentence, type StepDurationStandOut } from "./path-reasons";
 import { shareOfCases, shareText } from "./share-words";
 import { hours as hoursCell, type SheetCell, type SheetTable } from "./sheet-export";
@@ -449,6 +449,8 @@ function* findWeekTimes(table: FlatCases, running: LogCases["running"], clock: L
         if (night && !one) { if (unit === "hour" && what.kind === "wait") sameDay(asked, seconds, until, what); continue; }
         if (best) {
           const [own, others] = [true, false].map((side) => median(seconds.filter((_, place) => inside(best.window, asked.places[place]) === side)));
+          // Round RB: what takes 10 hours whenever it comes takes 18 where it comes after 11:00, as the night lies in between: repairs without hurry, beside the urgent ones that are looked at the same day. Of a person it is told: the others get the same work.
+          if (night && others >= OVER_NIGHT && what.kind !== "case" && what.kind !== "step" && what.who >= staff) break;
           // Round LM-C156: a supplier's answer that takes three days whatever the week takes fewer working hours over a weekend: that is the weekend's doing.
           const [thenAll, elseAll] = byHours ? [true, false].map((side) => median(calendar.filter((_, place) => inside(best.window, asked.places[place]) === side))) : [1, 0];
           if (thenAll >= elseAll && own >= LONGER * others && (!byHours || unit !== "hour" || others >= least) && own - others >= (byHours ? (unit === "hour" ? WHOLE_DAY : HALF_A_DAY) * office!.dayHours * 3600 : least) && !((byHours || working) && byCalendar(asked, working ? elapsed() : calendar, best.window, working ? measure : office!.measure) >= EXPLAINS * (own - others))) found.push({ best, weight: best.weight, asked, seconds, office: byHours, what, ...(night ? { night } : {}) });
@@ -1247,10 +1249,13 @@ export const slowOnlyThen = ({ step, people, others, work, after }: SlowHands, w
  * Round LM-C207: `work`: what stands out in the steps' own times. Where those are held against each other at one count, that is
  * said here as well: "takes longer with Bruna (3.1 hours) than with the others who do it (2.1 hours), at the same Documents (13)".
  */
-export function slowHandsLines(slow: readonly SlowHands[], week: readonly WeekFinding[], resources: readonly string[], names: readonly string[], duration: (seconds: number) => string, work: readonly StepDurationStandOut[] = []): ComparisonText[][] {
+export const slowHandsLines = (...asked: Parameters<typeof slowHandsTold>): ComparisonText[][] => slowHandsTold(...asked).map(({ text }) => text);
+/** Round RB: with what each of these lines is about, for its cases to be kept where it is read. */
+export interface HandsTold { text: ComparisonText[]; slow?: readonly SlowHands[]; work?: StepDurationStandOut; week?: WeekFinding }
+export function slowHandsTold(slow: readonly SlowHands[], week: readonly WeekFinding[], resources: readonly string[], names: readonly string[], duration: (seconds: number) => string, work: readonly StepDurationStandOut[] = []): HandsTold[] {
   const then = new Map(slow.map((item) => [item, slowOnlyThen(item, week)])), alike = slowWorkers(work).filter(({ reason, when }) => reason.same && !when);
   const heldOf = (item: SlowHands) => item.work && !then.get(item) && item.people.length === 1 ? alike.find(({ step, reason, too }) => reason.value.trim().toLowerCase() === item.people[0].name && (step === item.step || too?.some((other) => other.step === item.step))) : undefined;
-  return [...slowHandsSentences(slow.filter((item) => !then.get(item) && !heldOf(item)), resources, names, duration), ...[...new Set(slow.map(heldOf))].flatMap((item) => item ? [slowWorkSentence(item, names, duration)] : []), ...[...new Set(then.values())].flatMap((item) => item ? [weekSentence(item, names, duration)] : [])];
+  return [...slowHandsParts(slow.filter((item) => !then.get(item) && !heldOf(item)), resources, names, duration), ...[...new Set(slow.map(heldOf))].flatMap((item) => item ? [{ text: slowWorkSentence(item, names, duration), work: item }] : []), ...[...new Set(then.values())].flatMap((item) => item ? [{ text: weekSentence(item, names, duration), week: item }] : [])];
 }
 
 /** The cases inside, as a filter names them. */

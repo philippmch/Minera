@@ -17502,6 +17502,45 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RB, the hundred-seventy-eighth usability round: "In short" tells one cause once, a slow person who is the only one for their cases is named, and the cases of a sentence on Resources can be kept from there
+(big logs/speed/memory line, on RA, with LM-C315 merged). Frontend only.
+
+A walk through all views on a log made for it: 1,900 repair requests of a housing association, in which one contractor needs a second visit far more often since June, and the quotes of one district wait four times as long for the one person who approves them there. Then "In short" and the sentences of Resources of eight other logs, read line by line.
+
+| | before | now |
+|---|---|---|
+| Repairs, the quotes of the North wait 8 days for P. Okafor, 3 days for the other approvers | said nowhere: nobody else approves there, so nobody could be compared | "“Quote approved” waits longer for P. Okafor … Nobody else does it for cases with District “North”, so these may wait longer whoever does it." on Resources and in short |
+| Repairs, one contractor's second visits | three of the first lines | one |
+| "It typically takes 18 hours … where it comes after 11:00" of routine jobs, which take over a night anyway | a line in short and on Timing | not told of a kind of cases, still told of a person |
+| Permits, "23% go through “Documents requested”, 34% before" | and "7% do it more than once, 14% before" as a second line | the second one only where there is room |
+| Resources, "After “Visit made” by Plumbline (34% of the cases) “Follow-up visit needed” comes next more often" | a filter by hand | "Keep only those 128" at its end |
+
+What changed:
+- resource-waits.ts: `SlowHands.only`: somebody nine tenths of whose times lie in one or two values of a column that nobody else has, and whose cases wait 1.5 times as long. Only of waits, not of the work itself (who does all the hips takes longer for them), not where two share these cases and both take as long, and only where nobody is slower beside others with the same cases. Where somebody stands in now and then it says "Hardly anybody else". The sentence says what the log cannot tell.
+- hands-cases.ts (new): the cases a sentence of Resources is about; Resources.tsx has the button beside each, "In short" keeps the same ones. None where they are more than 97% of the log, and none for what comes less often. A step left out ("“User confirmed” is left out more often after “Resolved” by ptaylor"): those that go straight on.
+- report.ts: a wait too small for the first lines by its share of all time is told where it is twice as long and there is room (`quieter`). What the news say of a value is not said again as "come to it more than once" (`againOfNews`). `SummaryItem.also`: other values the same cases have, for usual-lines.ts not to tell of them again.
+- log-changes.ts: fewer cases go through a step, and fewer do it twice since the same month: the second is slight.
+- combined-causes.ts: `cameBefore` remembers where each case first comes to a step (175 -> 50 ms of what "In short" takes on 23,000 events).
+
+Checked: in Chrome each button on Resources pressed on repairs, claims and desk tickets (6 presses): the log then had exactly the number promised, and Undo brought all back. All 18 views of the repairs log: no page error, longest stop 152 ms, each view there within 0.2 s. Resources on a phone and in dark. On 955,032 events (80 MB) the log is open after 2.0 s, the first line of "In short" stands after 3.4 s and the last after 13.9 s. The whole frontend test run on RA: 2 of 16,764 failed, both of them faults of this round, corrected (see the lessons); then with LM-C315 merged the 15,740 tests that reach either change pass, this round's own sixteen among them. No C++ changed.
+
+Measured and left: all of "In short" on everyday logs still ends 2.4 to 4.3 s after the file is picked. The time is spread over many small parts, and a sixth of a second here and there is all that single changes bring.
+
+Lessons:
+- Read "In short" as one text, not line by line: each of the three lines on the contractor was right, and together they hid the approver.
+- "Nobody to compare with" is itself a finding. Say what is seen and what cannot be known, instead of nothing.
+- A rule meant for kinds of cases must not silence people: the first version of the night rule took away the one colleague who is late in the afternoon (`usability-lmc214`). And the first version of the finding named two surgeons for the hips they share (`usability-lmc140`), and took the place of the line that says Stein values houses on Wednesdays only (`usability-lmc255`): the old tests knew better than the new sentence.
+
+Ideas for RC, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- `quieter` in report.ts (twice as long, little of all the time) was read on nine logs; whether other findings of that kind deserve the free room.
+- The other sentences of the views read as one text, as here "In short": Timing says up to a dozen, some of one cause.
+- "Enquiry received" by the website counts as a person where a column mixes staff and "web".
+- `CompareChoice.before` is not kept in a saved analysis; an Undo there leads to the first comparison.
+- A stronger test for kinds of cases with few cases or long tails.
+- The settings of the DFG, graph and constraint pages still speak of "native defaults" and "independent discovery".
+- The rest of the list under round QW.
+
 Round RA, the hundred-seventy-seventh usability round: the cases a sentence of Compare is about can be kept from there, what comes after one person's work is told of them, and "In short" says its first two lines at once on everyday logs
 (big logs/speed/memory line, on QZ, with LM-C314 merged). Frontend only.
 

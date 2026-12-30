@@ -62,9 +62,11 @@ import { oneOwnerLog, ownerEndSlices } from "./owner-cases";
 import { bookedSheets, bookedSlices, hoursColumn, noProcess } from "./booked-hours";
 import { resourceWorkSlices } from "./resource-work";
 import { ownStandOutTable } from "./own-standouts";
-import { resourceWaitSlices } from "./resource-waits";
+import { resourceWaitSlices, type SlowHands } from "./resource-waits";
+import type { HandsNext } from "./hands-next";
 import type { SheetTable } from "./sheet-export";
 import { lateBands, lateWhySlices, type LateWhy } from "./target-late";
+import { handsNextCases, slowHandsCases, type HandsCases } from "./hands-cases";
 import { countedCasesSlices, logCasesSlices, periodOverviewSlices, targetsOfLogSlices, type LogCases } from "./over-time";
 import { withoutConditionChanges } from "./condition-names";
 import { changeTables, logChangeSlices, type LogChanges } from "./log-changes";
@@ -283,8 +285,12 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   yield;
   rest ??= yield* others();
   const { people, hands, changes } = differences.further.changes ? differences.further : yield* foundOf({ ...byPeople, changes: rest.changes }, asked);
+  // Round RB: and the cases behind what is said of who does the steps.
+  const handsCases = new Map<SlowHands | HandsNext, HandsCases>();
+  for (const item of hands?.slow ?? []) { const found = yield* slowHandsCases(item, cases.table); if (found) handsCases.set(item, found); }
+  for (const item of hands?.next ?? []) { const found = yield* handsNextCases(item, cases.table); if (found) handsCases.set(item, found); }
   return {
-    ...known, ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], daysGroups: yield* daysGroupSlices(cases.table, differences.found.weekTimes ?? [], differences.found.waitingLonger), ownerEnds: known.oneOwner ? (yield* ownerEndSlices(asked)).ends : null,
+    handsCases, ...known, ...differences.found, ...rest.found, changes, resourceWork: people ?? null, resourceWaits: hands ?? null, handsGroups: hands ? yield* handsGroupsSlices(traces, hands.slow, differences.found.longer, differences.found.waitingLonger) : [], daysGroups: yield* daysGroupSlices(cases.table, differences.found.weekTimes ?? [], differences.found.waitingLonger), ownerEnds: known.oneOwner ? (yield* ownerEndSlices(asked)).ends : null,
   };
 }
 

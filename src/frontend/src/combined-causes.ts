@@ -371,11 +371,29 @@ function goThrough({ size, start, did, last }: Read, step: number, at?: Int32Arr
   for (let index = 0; index < size; index++) for (let place = start[index]; place < start[index + 1]; place++) if (did[place] === step && (!at || last[place] > at[index])) does[index] = 1;
   return does;
 }
-/** Whether the cases on one side, those that come to both, had often been at the step before `at` already. */
-function cameBefore({ start, did, first, over }: Read, step: number, at: Int32Array, side: Int8Array, place: number): boolean {
-  let both = 0, before = 0;
-  for (let index = 0; index < side.length; index++) if (side[index] === place && over[index] && at[index] >= 0) for (let own = start[index]; own < start[index + 1]; own++) if (did[own] === step) { both++; if (first[own] < at[index]) before++; }
-  return before > EITHER_WAY * both;
+/** Round RB: where in each case a step first comes, kept once asked for: a log's findings ask again and again for the same few (a sixth of a second on 20,000 events). */
+const knownPlaces = new WeakMap<Read, Map<number, Float64Array>>();
+function firstPlaces(read: Read, step: number): Float64Array {
+  const known = knownPlaces.get(read) ?? new Map<number, Float64Array>();
+  knownPlaces.set(read, known);
+  let times = known.get(step);
+  if (!times) {
+    const { size, start, did, first } = read;
+    known.set(step, times = new Float64Array(size).fill(NaN));
+    for (let index = 0; index < size; index++) for (let own = start[index]; own < start[index + 1]; own++) if (did[own] === step) times[index] = first[own];
+  }
+  return times;
+}
+/** Whether the cases on one of the sides 0 to 2, those that come to both, had often been at the step before `at` already. */
+function cameBefore(read: Read, step: number, at: Int32Array, side: Int8Array): boolean {
+  const { over } = read, times = firstPlaces(read, step), both = [0, 0, 0], before = [0, 0, 0];
+  for (let index = 0; index < side.length; index++) {
+    const place = side[index], time = times[index];
+    if (place < 0 || place > 2 || !over[index] || at[index] < 0 || time !== time) continue;
+    both[place]++;
+    if (time < at[index]) before[place]++;
+  }
+  return both.some((of, place) => before[place] > EITHER_WAY * of);
 }
 /** Round LM-C171: which steps can be said to come after the one these cases are told apart at: 1 for each that most of them have not come to before, and for itself where it is done again. "Scheduled" a second time is not what they "go through"; and of two steps beside each other the time of the day says which comes later. */
 function comeAfter({ steps, again, start, did, first, over }: Read, { of, at, step, moment }: Facet): Uint8Array {
@@ -1158,7 +1176,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       // Round LM-C250: of all cases hardly any is refunded before the goods are inspected, but a quarter of the Dutch are. That those inspected on
       // a Friday "go through “Refund calculated”" less often was that the Friday is the day after they are paid.
       const timed = a.moment ? a : b.moment ? b : null;
-      if (timed && steps[step] !== timed.step && [0, 1, 2].some((place) => cameBefore(read, step, timed.at!, side, place))) continue;
+      if (timed && steps[step] !== timed.step && cameBefore(read, step, timed.at!, side)) continue;
       const does = going(step, at), over = only === undefined ? read.over : overAt(only), count = (which: (index: number) => boolean) => { const cases = [0, 0, 0, 0], held = [0, 0, 0, 0]; for (let index = 0; index < size; index++) if (side[index] >= 0 && over[index] && which(index)) { cases[side[index]]++; held[side[index]] += does[index]; } return { cases, held }; };
       let { cases, held } = countSides(side, over, does);
       const shares = held.map((value, place) => value / cases[place]);

@@ -50,7 +50,7 @@ export function* caseWaitPieces({ offsets, steps, names, ends, starts, ids }: Fl
 export interface StepWait { step: number; times: number; /** Seconds in all, and of the middle one. */ sum: number; typical: number; }
 export interface ResourceWait { times: number; sum: number; typical: number; /** The steps waited for, the most time first. */ steps: readonly StepWait[]; /** Round LM-C174: the time of the cases that goes by while they work on them, where the log says when steps start. */ work?: { times: number; sum: number; typical: number }; }
 /** Who keeps a step waiting longer than the others who do it: the slowest first. */
-export interface SlowHands { step: number; people: readonly { name: string; typical: number; times: number }[]; others: number; /** Round LM-C136: the part of all the cases' time that goes by for that. */ lost?: number; /** Round LM-C139: it is the work itself that takes longer, not the wait for it: the times are those of the work. */ work?: true; /** Round LM-C206: found among the times of the work alone: with the waits before it nobody is behind. */ alone?: true; /** Round LM-C183: it is the wait after the step they do, not the one before it (hands-over.ts). */ after?: true; }
+export interface SlowHands { step: number; people: readonly { name: string; typical: number; times: number }[]; others: number; /** Round LM-C136: the part of all the cases' time that goes by for that. */ lost?: number; /** Round LM-C139: it is the work itself that takes longer, not the wait for it: the times are those of the work. */ work?: true; /** Round LM-C206: found among the times of the work alone: with the waits before it nobody is behind. */ alone?: true; /** Round LM-C183: it is the wait after the step they do, not the one before it (hands-over.ts). */ after?: true; /** Round RB: nobody else does the step for cases with these values of a column: whether it is they or that kind of cases, the log cannot say. */ only?: { label: string; values: readonly string[]; /** Somebody stands in now and then. */ hardly?: true }; }
 /** Round LM-C206: who gets the larger jobs of a step: the typical times and sizes (by the column `of`) of theirs and of the others'. */
 export interface LargerJobs { step: number; name: string; typical: number; others: number; of: string; size: number; othersSize: number; work?: true; }
 export interface ResourceWaits {
@@ -74,6 +74,12 @@ const LEAST_WORKED = 0.01, SLOWER = 1.2;
 const STAYS = 0.5, BESIDE = 5;
 /** Round LM-C222: of somebody's times of a step, those at the moment of another step they are slow at, for the one wait to be told once. */
 const SAME_MOMENT = 0.8;
+/**
+ * Round RB: each district's quotes are approved by its own person, one of whom takes 8 days, the others 3. Beside others with the same district
+ * there is nobody, so nothing was said of the one place where these cases wait. Of so few values the part of their times that nobody else shares,
+ * and how much longer theirs are than the others'.
+ */
+const THEIR_OWN = { values: 2, times: 0.9, longer: 1.5 };
 
 function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running">, measure: SpanMeasure, apart: ReadonlySet<string>, systems: ReadonlySet<string>): Slices<ResourceWaits | null> {
   // Round LM-C217: the work between "Risk review started" and "Risk review finished" is no wait for whoever does it.
@@ -176,8 +182,9 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
       };
       let stays = told;
       // Round LM-C206: the counts first: whoever is no longer slow beside jobs of one size gets the larger ones, which Resources says.
-      const byKind: { kindOf: (at: number) => number; count?: (typeof counts)[number] }[] = [...counts.map((count) => ({ kindOf: (at: number) => count.of[cases[at]], count })), { kindOf: (at) => before[at] }, ...kinds.map(({ of }) => ({ kindOf: (at: number) => of[cases[at]] }))];
-      for (const { kindOf, count } of byKind) {
+      const byKind: { kindOf: (at: number) => number; count?: (typeof counts)[number]; column?: { label: string; values: readonly string[] } }[] = [...counts.map((count) => ({ kindOf: (at: number) => count.of[cases[at]], count })), { kindOf: (at) => before[at] }, ...kinds.map(({ of, label, values }) => ({ kindOf: (at: number) => of[cases[at]], column: { label, values } }))];
+      const only = new Map<number, NonNullable<SlowHands["only"]>>();
+      for (const { kindOf, count, column } of byKind) {
         if (!stays.length) break;
         const held = stays;
         const strata = new Map<number, Map<number, number[]>>();
@@ -188,17 +195,31 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
           if (!onlyWork || seconds[at] > 0) put(doers, who[at], seconds[at]);
         } });
         stays = stays.filter((person) => {
-          let beside = 0;
-          for (const doers of strata.values()) {
+          let beside = 0, alone = 0, hardly = false;
+          const whose: number[] = [];
+          for (const [kind, doers] of strata) {
             const own = doers.get(person.who), usual = own ? rest(doers) : [];
             if (own && usual.reduce((sum, list) => sum + list.length, 0) >= BESIDE) beside += own.length * (typical([own]) - typical(usual));
+            else if (own) {
+              // Two surgeons do all the hips, and for both they take long: that is the hips. So `rest`, which is without them, does not do here.
+              const others = [...doers].reduce((sum, [who, list]) => who === person.who ? sum : sum + list.length, 0);
+              if (others < BESIDE && others <= (1 - THEIR_OWN.times) * own.length) { alone += own.length; if (own.length >= BESIDE) { whose.push(kind); hardly ||= others > 0; } }
+            }
           }
-          return beside >= STAYS * person.times * (person.typical - others);
+          if (beside >= STAYS * person.times * (person.typical - others)) return true;
+          // A wait, not the work: who does the hips alone takes longer for them.
+          const theirs = column && !onlyWork && !starts && alone >= THEIR_OWN.times * person.times && person.typical >= THEIR_OWN.longer * others && whose.length > 0 && whose.length <= THEIR_OWN.values && whose.every((kind) => kind < column.values.length);
+          if (theirs && !only.has(person.who)) only.set(person.who, { label: column.label, values: whose.map((kind) => column.values[kind]), ...(hardly ? { hardly } : {}) });
+          return theirs;
         });
         if (count) for (const person of held) if (!stays.includes(person) && !larger.some((other) => other.step === step && other.name === people.names[person.who])) { const found = largerJobs(person, count); if (found) larger.push(found); }
       }
       yield;
+      // Somebody whose times differ beside others with the same cases is what is known: they alone are told of then.
+      if (stays.some(({ who }) => !only.has(who))) stays = stays.filter(({ who }) => !only.has(who));
       if (!stays.length) continue;
+      const own = stays.flatMap(({ who }) => only.get(who) ?? []);
+      if (own.some(({ label }) => label !== own[0].label)) continue;
       const lost = stays.length === told.length ? weight : stays.reduce((sum, person) => sum + (person.typical - others) * person.times, 0);
       const worked = rest(work), usual = worked.length ? typical(worked) : NaN;
       const working = stays.flatMap((person) => { const own = work.get(person.who), took = own ? typical([own]) : NaN; return took - usual >= STAYS * (person.typical - others) ? [{ ...person, typical: took }] : []; });
@@ -206,7 +227,7 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
       // Round LM-C174: a wait ends where the work starts, so its times are those until then.
       const waits = rest(waited), idle = waits.length ? typical(waits) : NaN, waiting = inWork || !waited.size ? stays : stays.flatMap((person) => { const own = waited.get(person.who), typically = own ? typical([own]) : NaN; return typically > idle ? [{ ...person, typical: typically }] : []; });
       if (!waiting.length) continue;
-      slow.push({ step, weight: lost, others: inWork ? usual : waited.size ? idle : others, people: (inWork ? working : waiting).map(({ who, ...person }) => ({ name: people.names[who], ...person })), ...(inWork ? { work: true } as const : {}), ...(onlyWork ? { alone: true } as const : {}) });
+      slow.push({ step, weight: lost, others: inWork ? usual : waited.size ? idle : others, people: (inWork ? working : waiting).map(({ who, ...person }) => ({ name: people.names[who], ...person })), ...(inWork ? { work: true } as const : {}), ...(onlyWork ? { alone: true } as const : {}), ...(own.length ? { only: { label: own[0].label, values: [...new Set(own.flatMap(({ values }) => values))], ...(own.some(({ hardly }) => hardly) ? { hardly: true } as const : {}) } } : {}) });
       yield;
     }
     // Round LM-C222: "Additional info requested", written down as the review it is asked in begins, waits as long as that review by itself.
@@ -306,11 +327,13 @@ export function workedSentence({ total, worked, of }: ResourceWaits, resources: 
 const samePeople = (a: SlowHands, b: SlowHands) => a.people.length === b.people.length && a.people.every(({ name }) => b.people.some((other) => other.name === name));
 
 /** Round LM-C136: who keeps which steps waiting, a sentence for the same people at several steps: "R. Quist also keeps “Claim rejected” waiting longer (typically 5.8 days, the others 2 days)." */
-export function slowHandsSentences(slow: readonly SlowHands[], resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[][] {
+export const slowHandsSentences = (...[slow, ...how]: Parameters<typeof slowHandsParts>): ComparisonText[][] => slowHandsParts(slow, ...how).map(({ text }) => text);
+/** Round RB: the same with what each is about. */
+export function slowHandsParts(slow: readonly SlowHands[], resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): { text: ComparisonText[]; slow: SlowHands[] }[] {
   const out: { first: SlowHands; more: SlowHands[] }[] = [];
   for (const item of slow) { const same = item.people.length === 1 ? out.find(({ first }) => first.work === item.work && first.after === item.after && samePeople(first, item)) : undefined; if (same) same.more.push(item); else out.push({ first: item, more: [] }); }
-  return out.map(({ first, more }) => [...slowHandsSentence(first, resources, names, duration),
-    ...(more.length ? [first.after ? ` So they do after ${listedText(more.map(({ step, people: [{ typical }], others }) => `“${names[step]}” (${duration(typical)}, after the others ${duration(others)})`))}.` : ` So does ${listedText(more.map(({ step, people: [{ typical }], others }) => `“${first.work ? workName(names, step) : names[step]}” (${duration(typical)}, the others ${duration(others)})`))}.`] : [])]);
+  return out.map(({ first, more }) => ({ slow: [first, ...more], text: [...slowHandsSentence(first, resources, names, duration),
+    ...(more.length ? [first.after ? ` So they do after ${listedText(more.map(({ step, people: [{ typical }], others }) => `“${names[step]}” (${duration(typical)}, after the others ${duration(others)})`))}.` : ` So does ${listedText(more.map(({ step, people: [{ typical }], others }) => `“${first.work ? workName(names, step) : names[step]}” (${duration(typical)}, the others ${duration(others)})`))}.`] : [])] }));
 }
 const listedText = (parts: readonly string[]) => parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
 
@@ -318,13 +341,13 @@ const listedText = (parts: readonly string[]) => parts.length > 1 ? `${parts.sli
  * "“Approved by manager” waits for Hayes (typically 2.9 days) and Imrie (2.8 days) longer than for the others who do it (1.3 days).",
  * "After “Enhanced check” by R. Quist (typically 4.3 days), the next step comes later than after the others who do it (1.6 days)."
  */
-export function slowHandsSentence({ step, people, others, work, after }: SlowHands, resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
+export function slowHandsSentence({ step, people, others, work, after, only }: SlowHands, resources: readonly string[], names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
   const shown = people.slice(0, PEOPLE_TOLD), more = people.length - shown.length, spelled = (name: string) => resources.find((resource) => resource.trim().toLowerCase() === name) ?? name;
   if (after) return [`After “${names[step]}” by `, ...listed([...shown.map(({ name, typical }, at): ComparisonText[] => [{ b: spelled(name) }, ` (${at ? "" : "typically "}${duration(typical)})`]), ...(more ? [[`${more} more`]] : [])]), ", ", { b: "the next step comes later" }, ` than after the others who do it (${duration(others)}).`];
   return [`“${work ? workName(names, step) : names[step]}” ${work ? "takes longer with" : "waits longer for"} `, ...listed([
     ...shown.map(({ name, typical }, at): ComparisonText[] => [{ b: spelled(name) }, ` (${at ? "" : "typically "}${duration(typical)})`]),
     ...(more ? [[`${more} more`]] : []),
-  ]), ` than ${work ? "with" : "for"} the others who do it (${duration(others)}).`];
+  ]), ` than ${work ? "with" : "for"} the others who do it (${duration(others)}).${only ? ` ${only.hardly ? "Hardly anybody" : "Nobody"} else does it for cases with ${only.label} ${only.values.map((value) => `“${value}”`).join(" or ")}, so these may wait longer whoever does it.` : ""}`];
 }
 
 /** Round LM-C206: "“Installatie” takes longer with Ploeg Kees (typically 12 hours, the others 6.2 hours), who gets the larger ones: Aantal panelen is typically 24, the others 12." */
