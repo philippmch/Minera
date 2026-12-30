@@ -36,7 +36,9 @@ describe("round LM-C67: every group side by side", () => {
   const overview = groupOverview(flat, everyGroup(by("case:Region")), calendarSeconds)!;
 
   it("gives each value its durations and where its time goes, the slowest first", () => {
-    expect(overview.rows.map((row) => [row.name.short, row.cases, row.apart])).toEqual([["South", 30, true], ["East", 30, true], ["North", 30, true]]);
+    // Round QE: beside the spread of all cases the East is no quicker, as in the sentences below; its own checks still are marked as longer.
+    expect(overview.rows.map((row) => [row.name.short, row.cases, row.apart])).toEqual([["South", 30, true], ["East", 30, false], ["North", 30, true]]);
+    expect(overview.rows[1].notable[1] && overview.rows[1].gaps[1] > 0).toBe(true);
     // A row's times add up to its average, as the whole log's do.
     for (const row of overview.rows) expect(row.perCase.reduce((sum, value) => sum + value, 0)).toBeCloseTo(row.mean, 6);
     expect(overview.times.reduce((sum, time) => sum + time.perCase, 0)).toBeCloseTo(overview.all.mean, 6);

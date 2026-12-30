@@ -33,6 +33,7 @@ import { stepTimesSlices } from "./rounds";
 import type { SheetColumnKind, SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
 import { farApart, farGaps, howFarSlices, type FarApart, type HowFar } from "./how-far";
+import { ownStepsSentence, type OwnSteps } from "./own-steps";
 import { phasesOfGap, type PhaseBeside } from "./phase-beside";
 import { shareText } from "./share-words";
 import { inChunks, wholly, type Slices } from "./slices";
@@ -145,6 +146,8 @@ export interface Comparison {
   amount?: { label: string; groups: Pair<AmountFigures>; apart: boolean };
   /** Round LM-C237: how long the cases of each are in the phases of the process, where some are set. */
   phases?: readonly PhaseBeside[];
+  /** Round QE: of a value of single steps (a machine, a person): what it takes at its own steps beside the same ones with others (own-steps.ts). */
+  ownSteps?: OwnSteps;
   /** Round QD: the durations are only apart as cases of more steps are likelier to come to what the first group is told by (as-many-steps.ts); "partly": among cases of as many they still are, but no more than chance would have them. */
   asManySteps?: "wholly" | "partly";
   /** Round QD: the cases of one group started so late that only the quick ones are over (late-starts.ts): how many were over within the time they had, null in a list of closed cases. */
@@ -282,7 +285,7 @@ export function meansDiffer(sumA: number, squaresA: number, ofA: number, sumB: n
 }
 
 /** Round QD: Compare asks some ten such questions of any two groups (how long they take, where, what they go through, how they end), and what a value is held against stands alone on its page. */
-const QUESTIONS = 10;
+export const QUESTIONS = 10;
 /**
  * Round QD: the same, by how far the cases of both lie apart all in all: eight cases that happen to have been quick lie close to each other, and
  * "on average they take 8.4 days shorter" was told of them by how little they differ. More than A_FEW_CASES tell their spread themselves.
@@ -293,7 +296,7 @@ export function averagesApart(sumA: number, squaresA: number, ofA: number, sumB:
   const mean = (sumA + sumB) / (ofA + ofB), variance = Math.max(0, (squaresA + squaresB) / (ofA + ofB) - mean * mean);
   return Math.abs(sumA / ofA - sumB / ofB) >= errors * Math.sqrt(variance * (1 / ofA + 1 / ofB));
 }
-const A_FEW_CASES = 200;
+const A_FEW_CASES = 2000;
 
 /**
  * The times a case is made up of, in order: between each two steps (`from`, `to`), and of the steps themselves (`from`
@@ -603,6 +606,9 @@ export const compareCases = (table: FlatCases, sides: CaseSides, measure: SpanMe
 /** A group's names: its column in a table ("Partner"), and in a sentence ("cases with Channel “Partner”"). */
 export interface GroupName { short: string; words: string; /** After "Since", where that is not `short`. */ since?: string; }
 
+/** What all the cases but the group's are called. */
+export const THE_OTHERS = "the other cases";
+
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Where a time is spent, in words. */
@@ -798,6 +804,9 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
       && Math.sign(time.median[0] - time.median[1]) === Math.sign(time.perCase[0] - time.perCase[1]) && duration(time.median[0]) !== duration(time.median[1]));
     if (time) out.push(["But they typically spend ", { b: `${duration(time.median[0])} ${timeWords(time, names)}` }, `, ${others} ${duration(time.median[1])}.`, ...sizeText([time])]);
   }
+  // Round QE: a machine after which everything waits twice as long, though its cases take hardly longer, as they come to others as well.
+  const own = compared.ownSteps && ownStepsSentence(compared.ownSteps, group[0].words, group[1].words === THE_OTHERS ? null : group[1].words, compared.started, names, duration);
+  if (own) out.push(own);
   // Round LM-C237: who goes back to a phase had more to be done over.
   for (const { name, cases, again } of phases.filter(({ notableAgain }) => notableAgain).sort((x, y) => Math.abs(y.again[0] / y.cases[0] - y.again[1] / y.cases[1]) - Math.abs(x.again[0] / x.cases[0] - x.again[1] / x.cases[1])).slice(0, 1))
     out.push([{ b: share(again[0], cases[0]) }, " of them come back to the phase ", { b: `“${name}”` }, `, ${share(again[1], cases[1])} of ${others}.`]);

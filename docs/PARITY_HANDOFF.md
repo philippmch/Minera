@@ -17502,6 +17502,39 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round QE, the hundred-fifty-fifth usability round: Compare finds the slow machine, no longer loses cases of big logs, and marks hardly anything by luck
+(big logs/speed/memory line, on LM-C299 and QD). Frontend only.
+
+This round took up QD's first two ideas, and came upon a bug on the way.
+
+| | before | now |
+|---|---|---|
+| 33 made logs in which nothing is related to anything: cells marked under "Where the time goes", 571 tables | 1,920 | 21, 18 of them true (weekdays, where offices are closed at weekends) |
+| 12 made logs with a machine after which waits are 2.2 times as long: told in Compare, of the machine alone and side by side | 7 and 8 | 12 and 12 |
+| 260,000 cases, 12 machines: cases missing from their groups | 834,193 of 1,157,934 | 0 |
+
+What changed:
+- **Groups lost their cases** (`rememberedSets`, `groupColumn` in case-groups.ts). Which groups of a column a case is in is remembered for 10,000 different sets of them. A case of any further set was looked at anew for each group, and from the second look on was in none, as the groups it was in had been noted by the case and not by the look. Whoever compared machines, rooms or the like of a log with more than 10,000 such sets (15,000 cases with 12 machines are enough) read tables in which every group but the first lacked cases: of 1.4 million events the slow machine was not named, and four others were "3.3 days shorter than the other cases". The last case looked at is kept now as well, so that forty groups ask once.
+- **What it takes at a value's own steps** (own-steps.ts). Cases come to many machines, so that those of a slow one take hardly longer as a whole. Each time between two steps now counts by whose step it follows or leads to (and the step itself, where starts are known), and is held against the times between the same two steps with others: "After a step with Machine “M03” the next one starts 11.1 days later on average, after the same steps with others 5.1 days later." It names the two steps most of that lies between, stands in Compare, side by side and in the report, and is told of people as well. One slow machine makes the others quick beside it: each is held against those of none told before it.
+- **Cells marked side by side** are held to the spread of all cases, not of the group alone (`averagesApart`): a few quick cases lie close to each other. The same holds in Compare below 2,000 cases, 200 before.
+
+Checked: of 1,698 machines and people of made logs in which nothing is related to anything, none is told of side by side and 4 (0.2%) by themselves. A region 1.5 times as slow, a step of a region 1.8 times and a step of a vendor 2.5 times as slow are told in Compare as before (18, 6 and 1 lines in 12 logs each, the same ones). Side by side their cells are marked as before; four marked cells of the slow vendor are gone, all of which had said that it was quick. Two of the new tests fail on the code before. Looked at in Chrome with 260,000 cases and 1.4 million events: side by side by machine takes 1.9 s of work instead of 1.1, as it has all cases now, by person 2.8 instead of 2.6. The whole frontend test run had five failures of 16,201: four ran into their 5 s limit with everything running at once and pass by themselves, and one test of LM-C67 had held a group to its own spread; it expects the new bar now, as in the null logs 81 groups were called longer or shorter by the old one and 7 are by the new. No C++ changed.
+
+Lessons:
+- Two counts of the same thing that differ are worth an hour: M03 had 5,701 steps in one list and 6,806 in the file. The tables by machine that QB to QD had looked at in made logs of 15,000 cases were made of the wrong cases.
+- What is remembered up to a limit needs a test beyond the limit.
+- A script that hands on the wrong argument is as slow as a slow program: QD's nullside.ts took 4 minutes for that alone (33 of 35 s in one log), 38 s now.
+
+Ideas for QF, biggest first:
+- "In short" says of a slow machine "Cases with Machine “M03” take longer" and one line for each step; what own-steps.ts finds would say it in one.
+- What it takes at a value's own steps is not in the Excel sheets of Compare.
+- `KNOWN_SETS`-like limits elsewhere: look for what happens past them, with 50,000 cases of values that differ from step to step.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s (`sources_of` in coded_columns.cpp returns early where the log is no CSV).
+- A column with "-0.0" ignores `rows=` in "Find links" and can answer with hundreds of MB.
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
+
 Round QD, the hundred-fifty-fourth usability round: Compare no longer tells differences that only the end of the log or the number of steps makes
 (big logs/speed/memory line, on LM-C299). Frontend only.
 

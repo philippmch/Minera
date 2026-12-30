@@ -6,13 +6,15 @@ import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupNames, groupSides
 import { ruleResultSlices, inTables, type RuleResult } from "../case-rules";
 import { laterCaseSlices, runningCaseSlices, targetResultSlices, type TargetResult, type TargetSetting } from "../case-target";
 import { startSidesSlices } from "../late-starts";
-import { compareSlices, tooSoonToTell, type Comparison, type GroupName, type Pair } from "../compare";
+import { errorsAmong } from "../chance";
+import { compareSlices, QUESTIONS, tooSoonToTell, type Comparison, type GroupName, type Pair } from "../compare";
 import { besideCell, CELL, useCell } from "../compared-cell";
 import { flatSpan, joinLogSlices, otherLogs, smallBeside, togetherSlices, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
+import { ownStepsSlices, type OwnSteps } from "../own-steps";
 import { phasesBesideSlices } from "../phase-beside";
 import { usePhases } from "../phases";
 import { endBoardSlices, withBoard } from "../how-they-end";
-import { groupOverviewSlices, type GroupOverview } from "../group-overview";
+import { groupOverviewSlices, OVERVIEW_GROUPS, type GroupOverview } from "../group-overview";
 import { clockDay, type LogClock } from "../log-clock";
 import { casePeriodSlices } from "../log-parts";
 import { missingInTable, missingValueSlices, type MissingValues } from "../missing-values";
@@ -191,7 +193,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     const amount = chosenAmount(table.amounts, amountPicks), compare = function* () {
       const lacks = aside ? yield* missingInTable(table) : !breakdowns ? [] : yield* missingIn(traces, [breakdowns], () => missingValueSlices(traces, tellingColumns(breakdowns).filter((entry) => entry.level === "case" || entry.perCase)));
       const own = !aside && picked!.grouping.id === CELL ? besideCell(table, lacks) : { table, missing: lacks, by: aside ? null : picked!.grouping.id };
-      const found = yield* compareSlices(own.table, sides.sides, measure, held.targets, amount, own.by, held.rules, held.running, own.missing), beside = found && (yield* phasesBesideSlices(own.table, sides.sides, held.running, phases, measure)), whole = beside ? { ...found, phases: beside } : found;
+      const found = yield* compareSlices(own.table, sides.sides, measure, held.targets, amount, own.by, held.rules, held.running, own.missing), beside = found && (yield* phasesBesideSlices(own.table, sides.sides, held.running, phases, measure)), whole = found && { ...found, ...(beside ? { phases: beside } : {}), ...(yield* atOwnSteps()) };
       if (!whole) return null;
       if (byDay && begun?.soon) return tooSoonToTell(whole, begun.soon);
       // Round QD: whoever came by a machine at any step is a case of many steps: only what is there among cases alike in that is told.
@@ -200,6 +202,13 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
       const again = yield* compareSlices(own.table, alike, measure, [], amount, own.by, held.rules, held.running, own.missing), phased = again && (yield* phasesBesideSlices(own.table, alike, held.running, phases, measure));
       return stillThere(whole, phased ? { ...again, phases: phased } : again);
     };
+    // Round QE: and what it takes at the machine's own steps.
+    function* atOwnSteps(): Slices<{ ownSteps?: OwnSteps }> {
+      if (aside || !picked!.a.inEvent) return {};
+      const { a, b, grouping } = picked!, groups = b ? [a, b] : [a, ...grouping.groups.filter((group) => group.inEvent && group.id !== a.id).slice(0, OVERVIEW_GROUPS)];
+      const [told] = (yield* ownStepsSlices(table!, traces, measure, groups, { errors: errorsAmong(QUESTIONS * groups.length), asked: { group: 0, errors: errorsAmong(QUESTIONS) } }, b !== null)) ?? [];
+      return told ? { ownSteps: told.found } : {};
+    }
     return { value: aside ? yield* compare() : yield* comparisonsOf(table, [picked!.grouping, picked!.a.id, picked!.b?.id, end, measure, held.running, JSON.stringify(phases), ...amountKey(amount), held.targets.length, ...held.targets, ...held.rules], compare) };
   }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id, traces, breakdowns, phases, byDay, begun], soon);
   const result = useMemo(() => compared?.value && table && sides ? {

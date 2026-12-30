@@ -10,7 +10,7 @@ import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
 import { brokenWords, ruleKey, ruleWords, type CaseRule, type RuleResult } from "./case-rules";
 import { lastingSlices } from "./lasting";
 import { countTarget, MET, MISSED, RUNNING, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
-import { AN_END, type CaseSides, type GroupName, type Pair } from "./compare";
+import { AN_END, THE_OTHERS, type CaseSides, type GroupName, type Pair } from "./compare";
 import { beforeClosing, closingStep } from "./closing-step";
 import { saysDoneYet } from "./case-columns";
 import { cameLater, cameWithAStep } from "./given-late";
@@ -477,18 +477,20 @@ export function rememberedPlaces(size: number, placesOf: NonNullable<Grouping["p
 /** The same, a case's groups at once. */
 function rememberedSets(size: number, placesOf: NonNullable<Grouping["placesOf"]>): (index: number) => readonly number[] {
   const sets: number[][] = [], known = new Map<string, number>(), alone: number[] = [];
-  let of: Uint16Array | null = null, own: number[] = [];
+  let of: Uint16Array | null = null, own: number[] = [], latest = -1;
   const note = (place: number) => { own.push(place); };
   return (index) => {
+    // Round QE: past KNOWN_SETS each of forty groups asks for the case once more.
+    if (index === latest) return own;
     of ??= new Uint16Array(size);
     // 0: not looked at yet.
     let set = of[index];
     if (!set) {
-      own = [];
+      own = []; latest = -1;
       placesOf(index, note);
       // Most cases are in one group of a column.
       const [only] = own, one = own.length === 1, words = one ? "" : own.join(" "), found = one ? alone[only] : known.get(words);
-      if (found === undefined && sets.length === KNOWN_SETS) return own;
+      if (found === undefined && sets.length === KNOWN_SETS) { latest = index; return own; }
       set = found ?? sets.push(own);
       if (found === undefined) if (one) alone[only] = set; else known.set(words, set);
       of[index] = set;
@@ -523,7 +525,9 @@ function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Group
   }; });
   if (groups.length && without > 0) groups.push({ id: NO_VALUE_GROUP, cases: without, name: { short: `No ${key}`, words: `cases without ${key}` },
     holds: (index) => of(index).includes(rows.length) });
-  const tests = rows.map(rowTest), none = groups.length > rows.length ? rows.length : -1, known = new Map<string, readonly number[]>(), met = new Int32Array(groups.length).fill(-1);
+  const tests = rows.map(rowTest), none = groups.length > rows.length ? rows.length : -1, known = new Map<string, readonly number[]>(), met = new Int32Array(groups.length);
+  // Round QE: the look a group was last met in, not the case: past KNOWN_SETS sets a case is looked at once for each group, and was in none of them from the second look on.
+  let look = 0;
   const read = (value: string | null | undefined): readonly number[] => {
     if (!value) return [];
     let places = known.get(value);
@@ -540,6 +544,7 @@ function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Group
   // Round OR: ranges of a big log's amounts by the numbers themselves.
   const log = level === "event" && !valueOf && !coded && rows.every(({ band }) => band) ? leanLog(traces) : null, numbers = log?.amounts(key), amounts = numbers ? { values: numbers.values, starts: log!.reader.starts } : null;
   const remembered = rememberedSets(traces.length, (index, into) => {
+    look++;
     if (valueOf) { read(valueOf(index)).forEach(into); return; }
     if (coded) {
       const { starts, codes, texts } = coded;
@@ -548,7 +553,7 @@ function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Group
         const code = codes[at];
         if (!code || code === last) continue;
         last = code;
-        for (const place of placesBy[code] ??= read(texts[code - 1])) if (met[place] !== index) { met[place] = index; into(place); }
+        for (const place of placesBy[code] ??= read(texts[code - 1])) if (met[place] !== look) { met[place] = look; into(place); }
       }
       if (!last) nothing.forEach(into);
       return;
@@ -559,7 +564,7 @@ function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Group
         const value = amounts.values[at];
         if (Number.isNaN(value) || value === lastAmount) continue;
         lastAmount = value;
-        for (let place = 0; place < rows.length; place++) { const { min, max } = rows[place].band!; if (value >= min && value <= max && met[place] !== index) { met[place] = index; into(place); } }
+        for (let place = 0; place < rows.length; place++) { const { min, max } = rows[place].band!; if (value >= min && value <= max && met[place] !== look) { met[place] = look; into(place); } }
       }
       if (Number.isNaN(lastAmount)) nothing.forEach(into);
       return;
@@ -569,7 +574,7 @@ function groupColumn(traces: readonly Trace[], entry: AttributeBreakdown): Group
       const value = cellAt(event, key);
       if (!value || value === last) continue;
       last = value;
-      for (const place of read(value)) if (met[place] !== index) { met[place] = index; into(place); }
+      for (const place of read(value)) if (met[place] !== look) { met[place] = look; into(place); }
     }
     if (last === null) nothing.forEach(into);
   });
@@ -729,7 +734,7 @@ export function groupSides(size: number, a: CaseGroup, b: CaseGroup | null): { s
 }
 
 /** How the two are named; "the other cases" for the rest. */
-export const groupNames = (a: CaseGroup, b: CaseGroup | null): Pair<GroupName> => [a.name, b ? b.name : { short: "The others", words: "the other cases" }];
+export const groupNames = (a: CaseGroup, b: CaseGroup | null): Pair<GroupName> => [a.name, b ? b.name : { short: "The others", words: THE_OTHERS }];
 
 /**
  * The logs that can be compared, as groups to pick two of: this one (its cases shown) and those opened before it, each

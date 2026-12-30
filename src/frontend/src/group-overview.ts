@@ -11,7 +11,7 @@ import { carriedOverSlices } from "./carried-over";
 import { BEFORE, SINCE, spanHoldsSlices } from "./as-soon";
 import { caseSpanSlices, type CaseGroup } from "./case-groups";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, targetShareHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
-import { AN_END, averagesApart, brokenShare, endedEarly, gapWords, inFull, meansDiffer, reasonsText, sharesApart, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
+import { AN_END, averagesApart, brokenShare, endedEarly, gapWords, inFull, meansDiffer, QUESTIONS, reasonsText, sharesApart, texts, timeWords, type ComparisonText, type GroupName, type Told } from "./compare";
 import { errorsAmong } from "./chance";
 import { farApart, farGaps, howFarSlices, type FarApart, type FarCounts } from "./how-far";
 import { brokenApart, brokenSince, smallShare } from "./broken-rules";
@@ -26,6 +26,7 @@ import { shareText } from "./share-words";
 import type { Trace } from "./types";
 import { inChunks, wholly, type Slices } from "./slices";
 import { partedTimesWalk, type TimePart } from "./step-spans";
+import { groupOwnSteps, ownStepsSlices, type OwnSteps } from "./own-steps";
 import { middleOf } from "./timing-overview";
 import { underWaySlices } from "./under-way";
 import { ascending } from "./sorted";
@@ -130,6 +131,8 @@ export interface GroupOverview {
   amount?: string;
   /** Round QD: groups by a value of single steps, some of which stand out from all the cases only as cases of many steps come to more of them. */
   asManySteps?: true;
+  /** Round QE: groups by a value of single steps at whose own steps it takes longer or shorter than at the same ones of others, the one that makes most of a difference first (own-steps.ts). */
+  ownSteps?: readonly { name: GroupName; found: OwnSteps }[];
   /** The groups are periods or logs that follow each other. */
   inOrder: boolean;
   /** Of periods: when cases began to take longer or shorter, if they did. */
@@ -144,6 +147,8 @@ export const OVERVIEW_GROUPS = 40;
 const STAND_OUTS = 4;
 /** Round OQ: times and waits looked at, those the groups differ most at. */
 const MOST_TIMES = 5000;
+/** Round QE: times a row is marked at on the page. */
+const CELLS = 8;
 /** Ends shown side by side at most, and told in a sentence. */
 const ENDS_SHOWN = 6, ENDS_TOLD = 2;
 /** A period reads short when this share of its cases is still running. */
@@ -224,6 +229,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   yield;
   // Many rows hold a difference of three standard errors by chance now and then.
   const errors = every > 12 ? 4 : every > 4 ? 3.5 : 3;
+  const cellErrors = Math.max(errors, errorsAmong(every * CELLS));
   // Periods whose cases have not all finished read short: they are shown, but neither told nor set against the others.
   // Round LM-C152: and those of before the log's time hold their slow cases only.
   const carried = inOrder && shown.some((group) => group.from) ? yield* carriedOverSlices(yield* caseSpanSlices(table, measure)) : null;
@@ -233,11 +239,11 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   const unfinished = shown.map((_, group) => early[group] || inOrder && (running[group] >= UNFINISHED * cases[group] && running[group] > 0 || coming[group] > 0 && coming[group] >= TO_COME * cases[group]));
   const finished = (values: ArrayLike<number>) => { let sum = values[every]; for (let group = 0; group < every; group++) if (unfinished[group]) sum -= values[group]; return sum; };
   const finishedTimed = finished(timed);
-  const against = (group: number, sum: ArrayLike<number>, squares: ArrayLike<number>, over = finished(sum), overSquares = finished(squares)) => {
+  const against = (group: number, sum: ArrayLike<number>, squares: ArrayLike<number>, bar: number, over = finished(sum), overSquares = finished(squares)) => {
     const own = unfinished[group] ? 0 : 1, others = finishedTimed - own * timed[group], rest = over - own * sum[group];
     return {
       gap: timed[group] && others ? sum[group] / timed[group] - rest / others : NaN,
-      apart: own === 1 && meansDiffer(sum[group], squares[group], timed[group], rest, overSquares - squares[group], others, errors),
+      apart: own === 1 && averagesApart(sum[group], squares[group], timed[group], rest, overSquares - squares[group], others, bar),
     };
   };
   // Where the groups differ most, weighed by their cases.
@@ -269,9 +275,9 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   // Round ON: what the finished groups have of each entry is added up once, not anew for every group (17,000 paths, 12 months).
   const ofFinished = ranked.map((entry) => [finished(entry.sum), finished(entry.squares)] as const);
   const rowOf = (group: CaseGroup, index: number): OverviewRow => {
-    const parts = ranked.map((entry, at) => against(index, entry.sum, entry.squares, ...ofFinished[at]));
+    const parts = ranked.map((entry, at) => against(index, entry.sum, entry.squares, cellErrors, ...ofFinished[at]));
     return {
-      name: group.name, id: group.id, cases: cases[index], timed: timed[index], median: figures[index].median, mean: figures[index].mean, p90: figures[index].p90, ...against(index, sums, squares),
+      name: group.name, id: group.id, cases: cases[index], timed: timed[index], median: figures[index].median, mean: figures[index].mean, p90: figures[index].p90, ...against(index, sums, squares, errors),
       perCase: Float64Array.from(added, (entry) => timed[index] ? entry.sum[index] / timed[index] : NaN), gaps: Float64Array.from(parts, (part) => part.gap), notable: parts.map((part) => part.apart),
       running: running[index], unfinished: unfinished[index], ...(early[index] ? { early: true as const, ...(halfway[index] ? { halfway: true as const } : {}) } : unfinished[index] && running[index] < UNFINISHED * cases[index] ? { recent: true as const } : {}), targets: kept[index], rules: ruled[index].map((own, place) => ({ ...own, apart: brokenApart(own, { met: ruled[every][place].met - own.met, missed: ruled[every][place].missed - own.missed }, every * rules.length) })), ends: { ...endCounts(index), apart: ends.map((step) => endApart(index, step)) }, ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
     };
@@ -343,6 +349,9 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     if (overlap && !inOrder) { told.push(shown[best]); if (standOut.length < STAND_OUTS) yield* besideThose(); }
     else if (!overlap) left = { cases: left.cases - timed[best], sum: left.sum - sums[best], squares: left.squares - squares[best] };
   }
+  // Round QE: a slow machine whose cases come to many others as well is slow at its own steps.
+  const atOwn = inOrder || held.only || !held.traces ? null : yield* ownStepsSlices(table, held.traces, measure, shown, { errors: errorsAmong(QUESTIONS * every) });
+  const ownSteps = (atOwn ?? []).map(({ group, found }) => ({ name: shown[group].name, found }));
   const { median, mean, p90 } = figures[every];
   // Round LM-C166: of periods too; those of their cases that still run make a period read short, as they do elsewhere.
   const ended = far ? yield* groupOverviewSlices(table, shown.map((group) => ({ ...group, holds: (index: number) => got(index) && group.holds(index) })), measure, inOrder, { byEnd: true, only: got, ...(held.traces ? { traces: held.traces } : {}), ...(held.end === undefined ? {} : { end: held.end }), ...(inOrder ? { running: still, later: held.later } : {}) }) : null;
@@ -360,6 +369,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   const since = ended?.change && rows.findIndex(({ id }) => id === ended.rows[ended.change!.row].id);
   if (!inOrder) rows.sort((a, b) => (Number.isNaN(b.mean) ? -1 : b.mean) - (Number.isNaN(a.mean) ? -1 : a.mean));
   return {
+    ...(ownSteps.length ? { ownSteps } : {}),
     ...(far ? { far: { steps: far.steps, all: far.groups[every], ended } } : {}),
     names: table.names, rows, all: { cases: size, ...(ended ? { median: ended.all.median, mean: ended.all.mean, p90: ended.all.p90 } : { median, mean, p90 }), running: running[every], targets: kept[every], rules: ruled[every], ends: endCounts(every), ...(amount ? { amount: amountFigures(amount.values) } : {}) }, ends, ...(amount ? { amount: amount.label } : {}), targets: targets.map((result) => result.target), rules: rules.map((result) => result.rule), inOrder, change: ended ? ended.change && { ...ended.change, row: since! } : change, more: groups.length - shown.length, overlap, ...((ended ? ended.asManySteps : rows.some(({ id, gap }) => onlySteps.has(id) && gap > 0)) ? { asManySteps: true as const } : {}), standOut: ended ? ended.standOut : standOut, started: table.starts !== null,
     times: ended ? ended.times : added.map((entry) => ({ from: entry.from, to: entry.to, perCase: entry.sum[every] / timed[every], ...(entry.part ? { piece: true as const } : {}) })),
@@ -500,6 +510,7 @@ export function overviewSentences(overview: GroupOverview, duration: (seconds: n
   const more = "Cases with many steps come to more of the groups, so the groups’ averages are above that of all cases.";
   if (!out.length) out.push([overview.asManySteps ? `No group’s cases take longer or shorter than others that go through as many steps. ${more}` : "No group's cases take longer or shorter than the others on average, beyond what chance would have."]);
   else if (overview.asManySteps) out.push([more]);
+  for (const { name, found } of overview.ownSteps ?? []) { const line = groupOwnSteps(found, name.short, overview.started, overview.names, duration); if (line) out.push(line); }
   targets.forEach((target, place) => out.push(...targetSentences(overview.all.targets[place], target, place, rows, change)));
   out.push(...ruleSentences(overview), ...endSentences(overview, far ? new Set(far.steps) : undefined));
   return out;
