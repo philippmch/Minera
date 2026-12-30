@@ -91,7 +91,7 @@ describe("stream checks (round KS)", () => {
     expect(html).toContain("What do you want to do?");
     expect(html).toContain("Use the open log (claims.xes)");
     expect(html).toContain("Choose a CSV of new events");
-    expect(html).toContain("3 standard deviations from usual");
+    expect(html).toContain("3 times the usual spread");
     const structural = renderToStaticMarkup(createElement(StructuralWorkspace, { data: { ...log, trace_count: 2, event_count: 4, variants: [{ activities: [0, 1], count: 2 }] } as unknown as MineraExport, available: true, mining: false }));
     expect(structural).toContain("What do you want to see?");
     expect(structural).toContain("All 2 cases start with A.");

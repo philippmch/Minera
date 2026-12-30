@@ -12,6 +12,7 @@ import { caseTarget, targetInLine, type TargetSetting } from "./case-target";
 import { numberedColumns } from "./csv-headerless";
 import type { JoinedFileChoice } from "./csv-activity-join";
 import { storableOptions } from "./last-log";
+import { isSharedCopy } from "./log-csv";
 import type { FilePick } from "./opened-log-file";
 import { readStored, writeStored } from "./storage";
 
@@ -94,6 +95,7 @@ function keptFilters(filters: (FilterOptions & MinerOptions) | null): (FilterOpt
  * copy, whose file may already have its steps put together).
  */
 export function keepLogSetup(setup: Omit<LogSetup, "columns"> & { columns: readonly string[] | null }): void {
+  if (isSharedCopy(setup.log)) return;
   const known = logSetups(), before = known.find(({ log }) => log === setup.log), columns = setup.columns ?? before?.columns;
   if (!columns?.length || numberedColumns(columns)) return;
   const { chosen, pick } = setup.columns ? setup : before ?? setup;

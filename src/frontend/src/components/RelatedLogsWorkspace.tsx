@@ -35,8 +35,8 @@ function ColumnSelect({ label, value, columns, empty, onChange }: { label: strin
   </select></label>;
 }
 
-export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, dataset, onOpen }: { file: File | null; sourceFormat?: "auto" | "table"; available: boolean; mining: boolean; dataset?: string; onOpen: (file: File, activityAttribute: string) => void }) {
-  const [form, setForm] = useState<RelatedForm>(() => ({ ...defaultRelated(), method: available ? 'links' : 'merge', switches: { link_analysis_keep_first_occurrence: 'true' } }));
+export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, dataset, onOpen, heading, initialMethod }: { /** What was chosen on the page before, which is not asked again (round QO). */ heading?: string; initialMethod?: RelatedForm["method"]; file: File | null; sourceFormat?: "auto" | "table"; available: boolean; mining: boolean; dataset?: string; onOpen: (file: File, activityAttribute: string) => void }) {
+  const [form, setForm] = useState<RelatedForm>(() => ({ ...defaultRelated(), method: initialMethod ?? (available ? 'links' : 'merge'), switches: { link_analysis_keep_first_occurrence: 'true' } }));
   const [schema, setSchema] = useState<LogQuerySchema | null>(null);
   const [left, setLeft] = useState<File | null>(null);
   const [right, setRight] = useState<File | null>(null);
@@ -53,7 +53,7 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
   const [columnPage, setColumnPage] = useState(0);
   const [selectedNode, setSelectedNode] = useState<string | undefined>();
   const [eventGraph, setEventGraph] = useState(false);
-  const [linkGuess, setLinkGuess] = useState<LinkColumnGuess | null>(null);
+  const [linkGuess, setLinkGuess] = useState<LinkColumnGuess | null>(null), [noLink, setNoLink] = useState(false);
   const request = useRef<AbortController | null>(null);
   const sourceRequest = useRef<AbortController | null>(null);
   const cancel = () => { request.current?.abort(); request.current = null; setPending(false); };
@@ -92,11 +92,13 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
   // events (a document number and the column that refers to it), when the
   // person has not chosen any (round KU).
   useEffect(() => {
-    setLinkGuess(null);
+    setLinkGuess(null); setNoLink(false);
     if (form.method !== 'links' || !schema || form.fields.link_analysis_out_column || form.fields.link_analysis_in_column) return;
     const controller = new AbortController();
     void guessOpenLogLinkColumns(schema, [], controller.signal).then(guess => {
-      if (controller.signal.aborted || !guess) return;
+      if (controller.signal.aborted) return;
+      // Round QO: without one, every event was linked to the next of its own case, which is no answer to what refers to what.
+      if (!guess) { setNoLink(true); return; }
       setLinkGuess(guess);
       setForm(f => f.fields.link_analysis_out_column || f.fields.link_analysis_in_column ? f
         : { ...f, fields: { ...f.fields, link_analysis_out_column: guess.out, link_analysis_in_column: guess.in } });
@@ -169,18 +171,19 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
 
   return <>
     <section className="panel related-logs-workspace">
-      <div className="panel-head"><h2>Relate logs and events</h2><span className="panel-meta">{dataset ?? 'Independent source uploads'}</span></div>
+      <div className="panel-head"><h2>{heading ?? 'Relate logs and events'}</h2><span className="panel-meta">{dataset ?? 'Independent source uploads'}</span></div>
       <fieldset className="query-fields" disabled={locked}>
-        <label className="filters-field"><span>What do you want to do?</span><select value={form.method} onChange={e => { setForm(f => ({ ...f, method: e.target.value as RelatedForm['method'] })); setRun(null); setFailure(null); setError(null); }}>{METHODS.map(entry => <option key={entry.id} value={entry.id}>{entry.label}</option>)}</select></label>
+        {!heading && <label className="filters-field"><span>What do you want to do?</span><select value={form.method} onChange={e => { setForm(f => ({ ...f, method: e.target.value as RelatedForm['method'] })); setRun(null); setFailure(null); setError(null); }}>{METHODS.map(entry => <option key={entry.id} value={entry.id}>{entry.label}</option>)}</select></label>}
         <p>{method.blurb}</p>
         {form.method === 'links' ? <>
           <p>{schema ? `Open log: ${schema.dataset ?? dataset ?? 'event log'} · ${numberFormat.format(schema.case_count ?? 0)} cases · ${numberFormat.format(schema.event_count)} events` : available ? 'Reading the open log…' : 'Open an event log first; links are found within it.'}</p>
           <div className="query-options">
             <ColumnSelect label="Value of the earlier event" value={form.fields.link_analysis_out_column ?? ''} columns={columns} empty="Case ID (default)" onChange={value => setField('link_analysis_out_column', value)} />
             <ColumnSelect label="Matches the value of the later event" value={form.fields.link_analysis_in_column ?? ''} columns={columns} empty="Case ID (default)" onChange={value => setField('link_analysis_in_column', value)} />
-            <label className="filters-field"><span>Link each event to</span><select value={form.switches.link_analysis_keep_first_occurrence ?? 'native'} onChange={e => setForm(f => ({ ...f, switches: { ...f.switches, link_analysis_keep_first_occurrence: e.target.value as 'native' | 'true' | 'false' } }))}><option value="true">The next matching event</option><option value="native">Every matching event (pm4py default)</option><option value="false">Every matching event</option></select></label>
+            <label className="filters-field"><span>Link each event to</span><select value={form.switches.link_analysis_keep_first_occurrence ?? 'native'} onChange={e => setForm(f => ({ ...f, switches: { ...f.switches, link_analysis_keep_first_occurrence: e.target.value as 'native' | 'true' | 'false' } }))}><option value="true">The next matching event</option><option value="native">Every matching event, as pm4py does</option><option value="false">Every matching event</option></select></label>
           </div>
           {linkGuess && form.fields.link_analysis_out_column === linkGuess.out && form.fields.link_analysis_in_column === linkGuess.in && <p className="query-intro related-link-guess">Minera picked these columns: {numberFormat.format(linkGuess.references)} events carry a {linkGuess.in} that is another event&apos;s {linkGuess.out}. Change them if you meant other columns.</p>}
+          {noLink && !form.fields.link_analysis_out_column && !form.fields.link_analysis_in_column && <p className="preparation-preview" role="note">No column of this log names what another column holds, as an invoice names its order. Choose two columns if you know of some; with the case ID in both, each event leads to the next of its own case.</p>}
           <details><summary>More options</summary>
             <div className="query-options">
               <ColumnSelect label="Order events by" value={form.fields.link_analysis_sorting_column ?? ''} columns={columns} empty="Timestamp (default)" onChange={value => setField('link_analysis_sorting_column', value)} />

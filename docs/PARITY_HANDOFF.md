@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–QN (2026-11-05 to 2026-12-30, cloud container)
+## Review-fix loop, rounds T–QO (2026-11-05 to 2026-12-30, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,51 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round QO, the hundred-sixty-fifth usability round: a copy of the log to share, the cases most like one of them, another file joined to the open log, newer events held against it
+(big logs/speed/memory line, on LM-C307 and QN). Frontend only.
+
+QN's first three ideas. Every page behind Transform, Anonymize and Search was opened on returns, claims, an emergency department, loans in German and a pair of orders and invoices, and asked what somebody would have come there for.
+
+| | before | now |
+|---|---|---|
+| Anonymize | statistical noise only: LAPLACE, SACOFA, PRIPEL, epsilon; the log that comes out has other paths and no way back | "A copy to share": a table with each column, what becomes of it and how it will read; names and case numbers are numbers, e-mails and the like left out, amounts rounded, all times moved by whole weeks; as CSV, Excel or opened at once, with a key that leads back. The noise is below, folded |
+| Search and embeddings | a text, an encoder, a model name, dimensions; answers with a cosine | "Similar cases": pick a case (or "Cases like this one" at any case of the Event log), read "66 cases went exactly the same way. Half of them took less than 30.7 days; this one took 71.7 days, longer than all of them", with how they ended; of a case still running what came next in the others and how long they still took. Search by words below, the encoder folded |
+| a log and the file that belongs to it | "Merge two logs": a third file that pairs their case IDs | "This log and another file as one": choose the file, opened as the start page opens both together (orders and invoices: 3,000 cases, 24,716 events by the order number) |
+| a later export | the open log replayed against itself, which finds nothing; a newer file: "1 unusual step" without saying which, and every case that had begun before counted as unusual | "Newer events against this log": "“Claim reported” straight after “Claim paid”: 1 case", cases that had begun go on where the log left them |
+| steps of one name told apart | "Goods inspected_0", "Goods inspected_1" | "Goods inspected (after Parcel received)", "(after Refund recalled)", in the table, the opened log and the files |
+| What comes next | event 3 of case RMA-310000 | with its step and time |
+| pages behind Transform | headed "Replay event streams" or "Relate logs and events", and the choice asked once more | headed by what was chosen, not asked again; methods by their names stay below, folded |
+
+What changed:
+- **A copy to share** (new share-copy.ts, components/ShareCopy.tsx): the plan is proposed from what the columns hold and can be changed column by column. The same name is the same number in every column. Values that fewer than 5 cases have read "other"; cases whose path fewer than 5 take are counted, and left out on request. It says so where a name can still be read in a column that stays. The copy is known by its name (`isSharedCopy`), keeps no setup and is not offered for comparison with the log it was made of.
+- **Similar cases** (new like-case.ts, components/CasesLike.tsx): the longest common order of steps, 32 steps at once, each path compared once; of equals those nearest in time. Only cases that are over are named, as nobody knows how the others end. The view's id is still "embeddings".
+- **Another file** (components/AnotherFile.tsx, `addFiles` in App.tsx) through `exportsTogether`, the way of the start page.
+- **Newer events** (new newer-events.ts, components/NewerEvents.tsx): in the page, by the open log's columns where the file has them; files with the newest rows on top and German dates are read in the order of time.
+- **Names of split steps** (new split-names.ts): by the step before, else the one after, else both; numbers stay where neither tells them apart. `renamedLog` puts them into the rows or the XES piece by piece.
+- `heading` on a workspace of Transform hides its own choice. "One figure by two columns" opens Tables; the cube is below. "Which event refers to which" says so where no column names what another holds.
+
+Checked: in Chrome all of it on the five logs, the copy opened again (same cases, events, median duration, columns), phone width and dark. 955,032 events: the table of the copy after 0.9 s, its CSV (88 MB) after 6.4 s; similar cases after 0.2 s, another case 0.13 s; the split steps after 0.6 s, opened with their new names after 3.1 s; no page stop above 0.12 s. The whole frontend test run on LM-C307 passes (16,475 of 16,475, with this round's own 22). No C++ changed.
+
+Known: on a log above 100,000 events the split steps come with their first 200 cases, and a step seen at one place there keeps its number. "Search by words" with "payment approved" does not find "Claim paid": it compares words. The copy keeps the order of cases and events, and does not promise that nobody can be recognised by an unusual path; it says how many cases have one.
+
+Lessons:
+- Walk a page with the question somebody would come with ("send this to a consultant"), not with its form filled in: the form worked everywhere, the answer was missing.
+- A check of the open log against itself always passes; ask for the other file.
+- Cases of a later export mostly began before it: put what is known of them in front before calling a start unusual.
+
+Ideas for QP, biggest first:
+- "Similar cases" by more than steps: the same region, amount or product beside the same path; and from "In short" or Rules straight to the cases like the one shown.
+- "Case paths as a prefix tree", "Event streams with every method" and the acquisition form still speak of methods; they are for those who look for them by name.
+- Newer events: also what now takes longer than in the open log ("Steps that took far longer than usual" replays only by standard deviations), and Excel files.
+- Names of split steps on big logs from all cases, not the first 200.
+- A diagram for POWL (it shows its own graph).
+- The workload of each person where some cells are empty: the backend refuses it ("workload resource must be a string").
+- Which questions of "In short" never tell anything on the harness' logs: ask them last, or of a sample. A slow machine and a slow room do not share a line there.
+- Fitness and automaton precision by alignments on the Heuristics model of logs where each case has its own path: 25 s without a result.
+- "Compare" of object-centric logs reads the other file as well, 4 to 7 s; splitting PU's log into separate parts 6 s, its whole object-centric Petri net 6 s and 420 MB.
+- Case features of the loan log take 3.5 to 4.1 s; a column with "-0.0" ignores `rows=` in "Find links".
+- From PS: "How cases end" 6 s on 6.8 million events; label splitting where some events have no label; links over date columns.
 
 Round QN, the hundred-sixty-fourth usability round: a simple model where every case takes a path of its own, Query without SQL, Transform asks what you want to make
 (big logs/speed/memory line, on LM-C306 and QM). Frontend only.

@@ -509,7 +509,7 @@ XES without running the miners; `--xes` is also honoured together with
 **Navigation.** The left sidebar shows the open log, its views and every
 standalone tool. The views are grouped as Overview (Event log, Timeline,
 Report), Discover (Process map, Process models, Timing, Behavior), Check (Conformance),
-Analyze (Resources, Clustering, Search and embeddings), Prepare (Query and
+Analyze (Resources, Clustering, Similar cases), Prepare (Query and
 filter, Transform, Anonymize) and Assist (Ask a model). Standalone tools take
 their own files and work without an open log; the landing page lists them by
 task, and the sidebar lists them under **Tools**. Workbenches that mirror the
@@ -606,8 +606,9 @@ An opened log shows the raw events first; the views are:
 - **Resources** — when the log carries a resource attribute: the workload per
   resource and the handover-of-work network (how often a case passes from one
   resource to the next),
-- **Search & embeddings** — search complete case activity sequences or individual
-  event text, inspect cosine-ranked matches, and download full embedding vectors
+- **Similar cases** — the cases most like one you pick, how long they took and how
+  they ended, of a running case what came next in them; below, search complete case
+  activity sequences or individual event text, inspect cosine-ranked matches, and download full embedding vectors
   or match results as JSON. Token hashing works immediately; the local transformer
   below enables semantic search. Text attributes, event IDs, vector width and
   item limits are configurable. Upload a CSV or XES log to use this tab; opening
@@ -655,8 +656,8 @@ The first start downloads the public `sentence-transformers/all-MiniLM-L6-v2`
 model anonymously. The encoder prints readiness only after loading and warming
 the model, then listens at `http://127.0.0.1:8188`. Document text is encoded
 locally. Keep that terminal running and start your built Minera server in another
-terminal with `--embedding-runtime-url http://127.0.0.1:8188`. In **Search &
-embeddings**, choose **Local transformer**, keep the matching model name, and
+terminal with `--embedding-runtime-url http://127.0.0.1:8188`. In **Similar
+cases**, under **How texts are compared**, choose **Local transformer**, keep the matching model name, and
 use vector dimensions **0** for its full 384-value vectors. Positive widths
 truncate the model output; widths above the loaded model's width are rejected.
 The service never substitutes hashing or mock vectors when inference fails.
@@ -1352,7 +1353,12 @@ must exist; inspect the resulting labels and use a valid field for conformance.
 
 ### Anonymization
 
-Open a CSV or XES log and choose **Anonymize**. Release activity variants with
+Open a CSV or XES log and choose **Anonymize**. **A copy to share** replaces names
+and case numbers by numbers, leaves out what says who somebody is, rounds
+amounts and moves all times by the same whole weeks; every column can be set
+otherwise. It comes as CSV or Excel, with a key that leads back to the log.
+
+Under **A copy with statistical noise**, release activity variants with
 **LAPLACE** or **SACOFA**, inspect the released sequences/cases, and optionally
 run **PRIPEL** on that release to add anonymized event attributes. PRIPEL also
 accepts a separately released CSV or XES query log. Its attribute blocklist uses
@@ -1821,7 +1827,9 @@ not promote any algorithm-family parity status.
 
 ### Related logs and events
 
-Open the **Relate logs** tool, or **Relate logs & events** in the Transform view.
+Open the **Relate logs** tool, or under **Transform** **Two logs by a table of pairs** or **Which event refers to
+which**. To join another file by a number it shares with the open log, use
+**This log and another file as one**.
 
 - **Link events in the active log** selects outgoing/incoming values, sorting,
   the generated event-index field, look-forward behavior, first occurrence and
@@ -1889,7 +1897,7 @@ workflow annotations preserve every existing catalogue parity status.
 ### Replay event streams
 
 Open the **Event streams** tool, or **Event streams** in an
-open workspace, or **Replay event streams** under **Transform**. Upload a CSV
+open workspace, or **Event streams with every method** under **Transform**. Upload a CSV
 event sequence and select streaming DFG discovery, footprint prefix checks,
 temporal prefix checks, or forward/backwards token replay with a PNML model.
 **Use current original CSV for streaming** selects the original upload.

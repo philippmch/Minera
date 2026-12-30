@@ -47,7 +47,7 @@ import { nameOwners } from "./owner-key";
 import { breakdownFilters, handoverCaseFilters, OWNER_KEY, resourceCaseFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
 import { stoppedCasesFiltered } from "./open-cases";
 import { withoutFilters, withoutOwnFilters, type CarriedFilters } from "./carry-filters";
-import { exportBaseName } from "./log-csv";
+import { exportBaseName, isSharedCopy } from "./log-csv";
 import { fileNamesNoZone } from "./no-zone";
 import { csvNeedsColumnChoice, guessLifecycleColumn, resourceBeside } from "./csv-column-guess";
 import {dateOrderOf, dateOrderText, fileWithDatesTurned} from "./csv-date-order";
@@ -190,7 +190,7 @@ import { DottedChartView } from "./components/DottedChart";
 import { WorkOverTimeView, type WorkSplitRequest } from "./components/WorkOverTime";
 import { MapWorkNote, useWorkOnMap } from "./components/MapWorkFocus";
 import type { MapFocusRequest, MapWho } from "./work-on-map";
-import { CaseLead, OpenCaseContext, ShowCaseOnChartContext, type CaseRequest, type ChartCaseRequest, type OpenCase, type ShowCaseOnChart } from "./components/CaseLink";
+import { CaseLead, CasesLikeContext, OpenCaseContext, ShowCaseOnChartContext, type CaseRequest, type ChartCaseRequest, type OpenCase, type ShowCaseOnChart } from "./components/CaseLink";
 import { LogShownContext } from "./components/LogShown";
 import { PerformanceSpectrumView } from "./components/PerformanceSpectrum";
 import { Batches } from "./components/Batches";
@@ -262,6 +262,7 @@ import { QueryWorkspace } from "./components/QueryWorkspace";
 import { AnonymizationWorkspace } from "./components/AnonymizationWorkspace";
 import { ClusteringWorkspace } from "./components/ClusteringWorkspace";
 import { TransformationHub } from "./components/TransformationHub";
+import { CasesLike } from "./components/CasesLike";
 import { VisualizationExplain } from "./components/VisualizationExplain";
 import { type VisualizationDraft } from "./visualization-explanation";
 import { lifecycleStatusState, lifecycleStepsState, oneEventPerStepFilters } from "./lifecycle-steps";
@@ -378,6 +379,7 @@ const hasSomethingCarried = ({filters, setup}: CarriedFilters) => !setup || hasA
 const attributeNames = (analysis: MineraExport): string[] => [...new Set([...(analysis.case_attributes ?? []).map((item) => `case:${item.key}`), ...(analysis.event_attributes ?? []).map((item) => item.key)])].sort();
 /** Round LM-C76: what the latest log of the same process was set up with, for `log` (its own targets stay). */
 function carriedSetup(log: string, columns: readonly string[], steps: readonly string[]): CarriedFilters | null {
+  if (isSharedCopy(log)) return null;
   const own = caseTargetsOf(log).length > 0, targets = (from: string) => own ? [] : caseTargetsOf(from), ruled = caseRulesOf(log).length > 0, rules = (from: string) => ruled ? [] : caseRulesOf(from), kept = ownTablesOf(log).length > 0, tables = (from: string) => kept ? [] : ownTablesOf(from), phased = phasesOf(log).length > 0, phases = (from: string) => phased ? [] : phasesOf(from);
   const like = {columns, steps}, found = setupLike(like, (setup) => setup.filters !== null || setup.compare !== null || targets(setup.log).length > 0 || rules(setup.log).length > 0 || tables(setup.log).length > 0 || phases(setup.log).length > 0);
   // With nothing set up, the two can still be compared.
@@ -1928,12 +1930,14 @@ export default function App() {
   useEffect(() => { if (error) setShortcut(null); }, [error]);
   const selectView = (view: Tab) => { setTool(null); setOwnedExactInspection(false); setTab(view); setSidebarOpen(false); setExportOpen(false); window.scrollTo?.(0, 0); };
   const openCase: OpenCase | null = data ? (id, from) => { setCaseRequest({ id, from, serial: ++caseSerial.current }); selectView("log"); } : null;
+  // Round QO: the case whose like are looked for.
+  const [alikeTo, setAlikeTo] = useState<string | null>(null), showAlike = data ? (id: string) => { setAlikeTo(id); selectView("embeddings"); } : null;
   const showOnChart: ShowCaseOnChart | null = data ? (id) => { setChartCase({ id, serial: ++caseSerial.current }); selectView("dotted"); } : null;
   // A mark names a case of the log that was open: another log lets it go.
   // Round LM-C67: a log opened from the Compare view to be compared with the one before it comes back there.
   const compareNext = useRef(false), comparedFrom = useRef<string | null>(null);
   useEffect(() => {
-    setChartCase(null); setSplitRequest(null); setMapFocus(null);
+    setChartCase(null); setAlikeTo(null); setSplitRequest(null); setMapFocus(null);
     const compare = compareNext.current && source !== null;
     const saved = restoredCompare.current;
     restoredCompare.current = null;
@@ -1960,6 +1964,8 @@ export default function App() {
     if (lastLogStore.current && lastLogSaved) void keptExports(lastLogStore.current).then((files) => { if (live) setFilesBefore(files); });
     return () => { live = false; };
   }, [lastLogSaved]);
+  // Round QO: the open log and files picked beside it, read together as the start page reads them.
+  const addFiles = (files: File[]) => { if (source) loadFile(exportsTogether(fileBefore({ file: source.kept ?? source.file, ...keptApart(source.kept ?? source.file), ...keptTable(source.kept ?? source.file) }), files)); };
   const openTogether = (names: readonly string[]) => {
     const others = source && !source.sample && !source.narrowed ? exportsBeside(names, filesBefore, wholeId, source.combined) : null;
     return others && source ? () => loadFile(exportsTogether(fileBefore({ file: source.kept ?? source.file, ...keptApart(source.kept ?? source.file), ...keptTable(source.kept ?? source.file) }), others)) : undefined;
@@ -2228,12 +2234,12 @@ export default function App() {
         {/* A render error in the view or tool stays inside it: App keeps the open data, and another route clears it. */}
         <ErrorBoundary scope="view" resetKey={routeTarget}>
           <KeepCommonStepsContext.Provider value={keepCommonSteps}><OpenCaseContext.Provider value={openCase}>
-            <ShowCaseOnChartContext.Provider value={showOnChart}>
+            <ShowCaseOnChartContext.Provider value={showOnChart}><CasesLikeContext.Provider value={showAlike}>
               <AddedColumnsContext.Provider value={columnActions}><CaseLead data={data}>
                 {header}
                 {content}
               </CaseLead></AddedColumnsContext.Provider>
-            </ShowCaseOnChartContext.Provider>
+            </CasesLikeContext.Provider></ShowCaseOnChartContext.Provider>
           </OpenCaseContext.Provider></KeepCommonStepsContext.Provider>
         </ErrorBoundary>
       </div>
@@ -2947,14 +2953,17 @@ export default function App() {
       )}
       {shownTab === "embeddings" && (
         <main className="layout-log">
+          <section className="panel reveal"><div className="panel-head"><h2>Cases like one of them</h2><span className="panel-meta">The same steps in the same order</span></div>
+            <CasesLike key={`${cacheGeneration.current}:${alikeTo ?? ""}`} data={data} asked={alikeTo} logEnd={(source?.nearSpan ?? source?.span)?.[1] ?? null} onFilterCases={source ? filterCases : undefined} busy={mining} />
+          </section>
           <EmbeddingSearch key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} />
         </main>
       )}
       {shownTab === "llm" && <main className="layout-log"><AskModel key={cacheGeneration.current+":"+(visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft.id:"")} data={data} mining={mining} available={sourceAvailable} onOpenFiltered={loadFile} visualization={visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft:null} /></main>}
       {shownTab === "query" && <main className="layout-log"><QueryWorkspace key={cacheGeneration.current} data={data} sourceId={source?.source_id} sourceOptions={source ? {miningInputShape:source.shape,miningSelectors:source.selectors} : undefined} available={sourceAvailable} mining={mining} onKeepCases={source ? (ids,words)=>filterCases(ids,true,words) : undefined} onOpenFiltered={(file,options)=>options?loadFile(file,undefined,undefined,options):openCases(file)} /></main>}
-      {shownTab === "anonymization" && <main className="layout-log"><AnonymizationWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenReleased={loadFile} /></main>}
+      {shownTab === "anonymization" && <main className="layout-log"><AnonymizationWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenReleased={loadFile} columnNames={exportNames} /></main>}
       {shownTab === "clustering" && <main className="layout-log"><ClusteringWorkspace key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onOpenCluster={openCases} onCompareCases={compareCell} onFilterCases={source ? (ids, keep, text) => { filterCases(ids, keep, text); selectView("log"); } : undefined} /></main>}
-      {shownTab === "transformation" && <main className="layout-log"><TransformationHub key={cacheGeneration.current} data={data} available={sourceAvailable} file={source?.file??null} sourceFormat={source?.format} mining={mining} onOpenTransformed={(file,attribute,options)=>holdsTableRows(file)?openCases(file):loadFile(file,attribute,options)} onUseModel={(file,sourceId,activityKey,inferLegacyBoundaries)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey,inferLegacyBoundaries});setTab("conformance");}} /></main>}
+      {shownTab === "transformation" && <main className="layout-log"><TransformationHub key={cacheGeneration.current} columns={source?.options} onShowTables={() => selectView("tables")} onAddFiles={source ? addFiles : undefined} data={data} available={sourceAvailable} file={source?.file??null} sourceFormat={source?.format} mining={mining} onOpenTransformed={(file,attribute,options)=>holdsTableRows(file)?openCases(file):loadFile(file,attribute,options)} onUseModel={(file,sourceId,activityKey,inferLegacyBoundaries)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey,inferLegacyBoundaries});setTab("conformance");}} /></main>}
       {shownTab === "dfg" && mapOf !== "phases" && <MainStepsOffer data={data} />}
       {shownTab === "dfg" && (
         <main className="layout">

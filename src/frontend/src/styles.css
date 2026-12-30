@@ -61,6 +61,13 @@
 .anonymization-workspace input[type="file"] { width: 100%; max-width: 400px; }
 .anonymization-workspace pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .anonymization-case { margin-top: 16px; }
+.share-copy { margin: 0 24px; }.share-copy td { vertical-align: middle; }.share-copy td:nth-child(2), .share-copy td:nth-child(4) { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-copy td small { display: block; color: var(--muted); font-size: 11.5px; }.share-copy select { width: 260px; max-width: 100%; }.share-copy-count { color: var(--muted); align-self: center; }
+@media (max-width: 600px) { .share-copy { margin-inline: 12px; } }
+.cases-like { margin: 0 24px; }.cases-like-ask { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }.cases-like-ask .filters-field { flex: 0 1 320px; }.cases-like-own { overflow-wrap: anywhere; }.cases-like-facts { margin: 12px 0; padding-left: 20px; }.cases-like-facts li { margin: 4px 0; }
+@media (max-width: 600px) { .cases-like { margin-inline: 12px; } }
+.another-file { margin: 0 24px 24px; }.split-steps { margin: 8px 24px; padding-left: 20px; }.split-steps li { margin: 4px 0; }.transformation-hub details.transformation-aims > summary { margin: 16px 0 12px; cursor: pointer; }
+.cases-like .query-actions, .another-file .query-table-wrap + .query-actions { margin-top: 12px; }
 .native-discovery,.discovery-inspection { min-width: 0; padding-bottom: 24px; }
 .native-discovery pre,.discovery-inspection pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .discovery-inspection h3,.discovery-inspection p,.discovery-inspection details { margin-inline: 24px; }

@@ -68,18 +68,20 @@ export function EmbeddingSearch({ data, available, mining }: { data: MineraExpor
 
   return <section className="panel embedding-panel reveal">
     <div className="panel-head">
-      <h2>Search cases and events</h2>
+      <h2>Search by words</h2>
       <span className="panel-meta">{numberFormat.format(data.trace_count)} cases · {numberFormat.format(data.event_count)} events</span>
     </div>
-    <p className="embedding-intro">Find similar activity sequences or event text, and export their vectors.</p>
+    <p className="embedding-intro">Finds the cases whose steps, or the events whose text, share the most words with yours, the closest first. “refund approve” finds “Approve refund”.</p>
     {!available && <p className="model-empty">Open a CSV or XES log to search it. Saved JSON exports and the bundled sample do not provide an active log for embedding requests.</p>}
     <form onSubmit={event => { event.preventDefault(); void run(true); }}>
       <fieldset disabled={disabled} className="embedding-controls">
         <div className="embedding-options">
-          <label className="filters-field"><span>Search scope</span><select value={settings.variant} onChange={event => change("variant", event.target.value)}>
-            <option value="cases_transformers">Cases · activity sequences</option>
-            <option value="events_transformers">Events · individual text</option>
+          <label className="filters-field"><span>Search in</span><select value={settings.variant} onChange={event => change("variant", event.target.value)}>
+            <option value="cases_transformers">the cases, by their steps</option>
+            <option value="events_transformers">the single events</option>
           </select></label>
+        </div>
+        <details className="embedding-advanced"><summary>How texts are compared, columns and limits</summary><div className="embedding-options">
           <label className="filters-field"><span>Encoder</span><select value={settings.provider} onChange={event => {
             const provider = event.target.value as EmbeddingSearchSettings["provider"];
             setSettings(previous => ({ ...previous, provider, model: provider === "transformer" ? LOCAL_EMBEDDING_MODEL : "hashing-v1", dimensions: provider === "transformer" ? "0" : "64" }));
@@ -89,25 +91,24 @@ export function EmbeddingSearch({ data, available, mining }: { data: MineraExpor
         {settings.provider === "transformer"
           ? <p className="embedding-hint">Start the local encoder and connect the Minera server to it. The model name must match the loaded model. Zero dimensions uses its full vector width.</p>
           : <p className="embedding-hint">Token hashing compares shared words. Select a local transformer for semantic search.</p>}
-        <details className="embedding-advanced"><summary>Text fields and limits</summary><div className="embedding-options">
+        <div className="embedding-options">
           <label className="filters-field"><span>Text attribute</span><input value={settings.attribute} onChange={event => change("attribute", event.target.value)} spellCheck={false} /></label>
           {settings.variant === "events_transformers" && <label className="filters-field"><span>Event ID attribute</span><input value={settings.eventId} placeholder="Event ordinal" onChange={event => change("eventId", event.target.value)} spellCheck={false} /></label>}
           <label className="filters-field"><span>Vector dimensions</span><input type="number" min={settings.provider === "transformer" ? 0 : 1} max="4096" value={settings.dimensions} onChange={event => change("dimensions", event.target.value)} /></label>
           <label className="filters-field"><span>Item limit</span><input type="number" min="1" max="1000000" value={settings.maxItems} placeholder="Automatic" onChange={event => change("maxItems", event.target.value)} /></label>
-        </div><p className="embedding-hint">The item limit applies to the whole log. Left empty, a search with token hashing looks through up to 1,000,000 cases or events, and anything else handles up to 10,000.</p></details>
-        <label className="filters-field embedding-target"><span>Find text</span><textarea rows={2} value={target} placeholder="For example: approve a refund" onChange={event => setTarget(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><small>Enter searches; Shift+Enter adds a line.</small></label>
+        </div><p className="embedding-hint">The item limit applies to the whole log. Left empty, a search with token hashing looks through up to 1,000,000 cases or events, and anything else handles up to 10,000.</p><div className="embedding-actions"><button className="btn-ghost" type="button" onClick={() => void run(false)}>Build embeddings</button><small>The numbers each case or event is compared by, as a file for other programs.</small></div></details>
+        <label className="filters-field embedding-target"><span>Find text</span><textarea rows={2} value={target} placeholder="For example: refund approved" onChange={event => setTarget(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><small>Enter searches; Shift+Enter adds a line.</small></label>
         <div className="embedding-actions">
           <label className="filters-field"><span>Matches · 0 shows all</span><input type="number" min="0" max="10000" value={settings.topK} onChange={event => change("topK", event.target.value)} /></label>
           <button className="btn-open" type="submit">Find matches</button>
-          <button className="btn-ghost" type="button" onClick={() => void run(false)}>Build embeddings</button>
         </div>
       </fieldset>
     </form>
-    {pending && <div className="embedding-status" role="status">Encoding the log… <button type="button" className="btn-ghost" onClick={cancel}>Cancel</button></div>}
+    {pending && <div className="embedding-status" role="status">Reading the log… <button type="button" className="btn-ghost" onClick={cancel}>Cancel</button></div>}
     {error && <div className="error-banner" role="alert">{error}</div>}
     {result && <div className="embedding-result">
       <div className="embedding-result-head">
-        <div><h3>{isSearch ? "Matching text" : "Embedding vectors"}</h3><p className="panel-meta">{numberFormat.format(result.items.length)} {result.variant === "cases_transformers" ? "cases" : "events"} · {result.dimensions ?? "unknown"} dimensions · {result.embedding_model ?? "legacy encoder"}</p></div>
+        <div><h3>{isSearch ? "Matching text" : "Embedding vectors"}</h3><p className="panel-meta">{numberFormat.format(result.items.length)} {result.variant === "cases_transformers" ? "cases" : "events"}{(!isSearch || settings.provider === "transformer") && ` · ${result.dimensions ?? "unknown"} dimensions · ${result.embedding_model ?? "legacy encoder"}`}</p></div>
         <button className="btn-ghost" type="button" onClick={download}>Download JSON</button>
       </div>
       {result.variant === "cases_transformers" && load.status === "error" && <TraceLoadNote load={load} />}

@@ -142,6 +142,10 @@ export function exportBaseName(dataset: string, filtered: boolean): string {
 export const isFilteredDownload = (name: string, log: string): boolean =>
   exportBaseName(name, false).replace(/\s*\(\d+\)$/, "") === exportBaseName(log, true);
 
+/** Round QO: how the names of files say that they are such a copy, which is no other export of the process. */
+export const COPY_NAME = " - to share";
+export const isSharedCopy = (name: string): boolean => / - to share(?: \(\d+\))?(?:\.\w+)*$/.test(name);
+
 /** Events an Excel sheet holds (one row each, below the header). */
 export const EXCEL_EVENT_LIMIT = 1_048_575;
 

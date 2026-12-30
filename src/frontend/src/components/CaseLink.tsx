@@ -54,5 +54,8 @@ export type ShowCaseOnChart = (id: string) => void;
 
 export const ShowCaseOnChartContext = createContext<ShowCaseOnChart | null>(null);
 
+/** Round QO: shows the cases most like this one, how long they took and how they ended. */
+export const CasesLikeContext = createContext<((id: string) => void) | null>(null);
+
 /** Round LM-C50: a case asked to be marked on the dotted chart, numbered so asking again scrolls to it again. */
 export interface ChartCaseRequest { id: string; serial: number; }

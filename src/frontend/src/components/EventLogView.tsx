@@ -55,7 +55,7 @@ import { shownLogName } from "../opened-log-file";
 import { xlsxBlob, type SheetTable } from "../sheet-export";
 import { caseTableHeaders, caseTableSlices, spanHeader, stepHeaders } from "../case-table";
 import { TableExport } from "./TableExport";
-import { type CaseRequest, ShowCaseOnChartContext, useCaseName } from "./CaseLink";
+import { type CaseRequest, CasesLikeContext, ShowCaseOnChartContext, useCaseName } from "./CaseLink";
 import { isAddress } from "../case-names";
 import {
   type DfgExportOptions,
@@ -211,7 +211,7 @@ export function CaseRow({
 }) {
   const [open, setOpen] = useState(initiallyOpen);
   const [shownEvents, setShownEvents] = useState(CASE_EVENTS_PAGE);
-  const showOnChart = useContext(ShowCaseOnChartContext);
+  const showOnChart = useContext(ShowCaseOnChartContext), showAlike = useContext(CasesLikeContext);
   const shown = useCaseName()(trace.case_id), address = isAddress(trace.case_id);
   const last = trace.events[trace.events.length - 1]?.timestamp;
   const started = startSource?.kind === "column" && clock ? caseSpan(trace, startSource) : null;
@@ -264,9 +264,10 @@ export function CaseRow({
       {open && (trace.attributes || same.length > 0) && (
         <div className="case-attrs">{inWords([...Object.entries(trace.attributes ?? {}), ...same.filter(([key]) => !trace.attributes || !(key in trace.attributes))])}</div>
       )}
-      {open && (showOnChart || address) && (
+      {open && (showOnChart || showAlike || address) && (
         <div className="case-actions">
           {showOnChart && <button type="button" className="btn-ghost" onClick={() => showOnChart(trace.case_id)} title="Mark this case on the dotted chart, among the other cases">Show on the dotted chart</button>}
+          {showAlike && <button type="button" className="btn-ghost" onClick={() => showAlike(trace.case_id)} title="The cases that went most like this one: how long they took and how they ended">Cases like this one</button>}
           {address && <a className="btn-ghost" href={trace.case_id} target="_blank" rel="noopener noreferrer" title={trace.case_id}>Open its page</a>}
         </div>
       )}

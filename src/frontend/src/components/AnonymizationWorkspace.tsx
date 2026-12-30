@@ -4,6 +4,9 @@ import { traceFacts } from "../mine-traces";
 import { requestLogQuerySchema, downloadQueryBlob, type LogQuerySchema } from "../log-query";
 import { DEFAULT_PATH_LENGTH, anonymizationErrorText, blocklistHint, releaseSummary, attributeOptions, variantOptions, requestFittingRelease, requestAttributeRelease, shorterPathsNote, releasedCase, releasedLog, releaseReport, releaseHasXes, releasedSteps, releaseEventCount, type AnonymizationRelease, type VariantForm, type PripelForm, type NoiseMode } from "../anonymization";
 import { shownLogName } from "../opened-log-file";
+import type { LogColumnNames } from "../log-csv";
+import { ShareCopy } from "./ShareCopy";
+import { Advanced } from "./ui";
 
 function NoiseFields({noise,seed,onChange}:{noise:NoiseMode;seed:string;onChange:(noise:NoiseMode,seed:string)=>void}) {
   return <><label className="filters-field"><span>Noise source</span><select value={noise} onChange={e=>onChange(e.target.value as NoiseMode,seed)}><option value="secure">OS entropy</option><option value="seeded">Seeded preview</option></select></label>{noise==="seeded"&&<label className="filters-field"><span>Seed</span><input type="number" min="0" step="1" value={seed} onChange={e=>onChange(noise,e.target.value)} /></label>}</>;
@@ -32,7 +35,7 @@ function ReleaseView({release,onOpen,sourceCases}:{release:AnonymizationRelease;
     {chosen&&<section className="anonymization-case"><h3>Case {chosen.case_id}</h3><p>Case attributes: {JSON.stringify(chosen.attributes??{})}</p><div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Activity</th><th>Timestamp</th><th>Resource</th><th>Lifecycle</th><th>Attributes</th></tr></thead><tbody>{chosen.events.slice(eventPage*100,eventPage*100+100).map((event,index)=><tr key={index}><td>{event.activity}</td><td>{event.timestamp}</td><td>{event.resource}</td><td>{event.lifecycle}</td><td>{JSON.stringify(event.attributes??{})}</td></tr>)}</tbody></table></div>{chosen.events.length>100&&<div className="query-actions"><button className="btn-ghost" disabled={eventPage===0} onClick={()=>setEventPage(p=>p-1)}>Previous events</button><span>{eventPage+1} / {Math.ceil(chosen.events.length/100)}</span><button className="btn-ghost" disabled={(eventPage+1)*100>=chosen.events.length} onClick={()=>setEventPage(p=>p+1)}>Next events</button></div>}</section>}
   </section>;
 }
-export function AnonymizationWorkspace({data,available,mining,onOpenReleased}:{data:MineraExport;available:boolean;mining:boolean;onOpenReleased:(file:File)=>void}) {
+export function AnonymizationWorkspace({data,available,mining,onOpenReleased,columnNames}:{columnNames?:LogColumnNames|null;data:MineraExport;available:boolean;mining:boolean;onOpenReleased:(file:File)=>void}) {
   // The longest case seeds the variant length; the trace summary carries it when the cases load on demand.
   const maxLength=traceFacts(data).maxTraceLength??3;
   const [variants,setVariants]=useState<VariantForm>({variant:"sacofa",epsilon:"1",length:String(Math.min(DEFAULT_PATH_LENGTH,Math.max(1,maxLength))),threshold:"1",noise:"secure",seed:"0",traces:"100000",variants:"10000"});
@@ -57,8 +60,13 @@ export function AnonymizationWorkspace({data,available,mining,onOpenReleased}:{d
     }catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(anonymizationErrorText(cause instanceof Error?cause.message:String(cause)));}
     finally{if(request.current===controller){request.current=null;setPending(null);}}
   };
-  return <section className="panel anonymization-workspace"><div className="panel-head"><h2>Anonymize the log</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div>
-    <p className="query-intro">Make a copy of the log that is safe to share. Step 1 releases the paths cases take with differential privacy: noise hides any single case, so rare paths can vanish and some invented ones appear. Step 2 adds timestamps and attributes back to the released paths, also with noise. A smaller privacy value (ε) hides more and changes more.</p>
+  return <><section className="panel anonymization-workspace"><div className="panel-head"><h2>A copy to share</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div>
+    <p className="query-intro">For a consultant, a supplier or a colleague elsewhere: the process as it is, without who and which. Names and case numbers become numbers, what tells who somebody is stays out, amounts are rounded and all times moved. Your own log is not changed.</p>
+    <ShareCopy data={data} names={columnNames} onOpen={onOpenReleased} />
+  </section>
+  <Advanced title="A copy with statistical noise" hint="Differential privacy: nobody can tell whether a case was in the log, but paths and times are no longer exact">
+  <section className="panel anonymization-workspace"><div className="panel-head"><h2>Paths and times with noise</h2></div>
+    <p className="query-intro">For publishing a log, where the copy above is not enough. Step 1 releases the paths cases take with differential privacy: noise hides any single case, so rare paths can vanish and some invented ones appear. Step 2 adds timestamps and attributes back to the released paths, also with noise. A smaller privacy value (ε) hides more and changes more.</p>
     {!available&&<p className="model-empty">Open a CSV or XES log to anonymize it. A saved analysis does not provide an active source log.</p>}
     {schema&&<p className="query-setup">Source: {schema.case_count===null?"":`${schema.case_count.toLocaleString()} cases · `}{schema.event_count.toLocaleString()} events</p>}
     <fieldset className="query-fields" disabled={disabled}><legend>1. Release the paths cases take</legend><div className="query-options">
@@ -85,5 +93,5 @@ export function AnonymizationWorkspace({data,available,mining,onOpenReleased}:{d
     {pending&&<p className="query-intro" role="status">{pending==="variants"?"Releasing the paths":"Adding timestamps and attributes"}… <button className="btn-ghost" onClick={reset}>Cancel anonymization</button></p>}
     {error&&<div className="error-banner" role="alert">{error}</div>}
     {attributeRelease&&<ReleaseView release={attributeRelease} onOpen={onOpenReleased} sourceCases={schema?.case_count} />}
-  </section>;
+  </section></Advanced></>;
 }
