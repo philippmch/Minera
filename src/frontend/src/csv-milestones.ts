@@ -51,6 +51,8 @@ export interface MilestoneDate {
   as?: string;
   /** Round LM-C91: its dates are days, without a time. */
   days?: boolean;
+  /** Round LM-C317: the days a request for leave asks for. */
+  asked?: boolean;
   /** Round LM-C90: its dates lie past 2100 and are real ones all the same (hospital data moved in time). */
   far?: boolean;
   /** Round LM-C61: the column holds dated entries ("date;author;text", Jira's comments), each of them a step. */
@@ -493,6 +495,30 @@ function scheduledFirst(names: readonly string[], rows: readonly string[][], dat
   return more;
 }
 
+/** What a list of absences is called by, in a column's name or its values, when one is asked for, and when somebody says yes or no. */
+const LEAVE = /(?<!\p{L})(?:(?:sick|annual|parental|maternity|unpaid|type of )?leave(?![ds])|absences?|time[ _-]?off|vacations?|holidays?|pto(?!\p{L})|(?:sonder|bildungs|eltern|rest)?urlaub|abwesenheit|fehlzeit|conges?(?!\p{L})|ausencia|vacaciones|permiso|ferie|assenza|verlof|afwezigheid)/u,
+  ASKED = /(?<!\p{L})(?:request|appl(?:ied|ication)|submi(?:tted|ssion)|created|beantragt|antrag|eingereicht|gestellt|erstellt|demande|solicit|richiest|aangevraagd|aanvraag)/u,
+  ANSWERED = /(?<!\p{L})(?:approv|decision|decided|rejected|granted|reviewed|entschied|genehmig|freigegeben|bearbeitet|valid[eé]|traite|resuelt|aprobad|approvat|goedgekeurd|beoordeeld)/u;
+/** Rows whose leave begins after it was asked for, at least: somebody ill asks for it afterwards. */
+const ASKED_AHEAD = 0.6;
+/**
+ * Round LM-C317: a list of requests for leave has the days asked for ("Von", "Bis") beside when the request was made and when it was answered. The days
+ * are what is asked, no steps of the way: they opened as such, with whoever asks for the case and the number of days as part of it, and said nothing of how
+ * long people wait for an answer. Marks them, and says how many of them there are.
+ */
+function leaveAskedFor(names: readonly string[], rows: readonly string[][], dates: MilestoneDate[], dayFirst: boolean): number {
+  const steps = dates.filter((date) => date.step && !date.notes && date.status === undefined), says = (name: string, words: RegExp) => nameWords(name).some((word) => words.test(word));
+  const from = steps.find((date) => date.days && says(date.name, FIRST_DAY)), to = steps.find((date) => date !== from && date.days && says(date.name, LAST_DAY)), others = steps.filter((date) => date !== from && date !== to);
+  const asked = others.find((date) => ASKED.test(plain(date.name))), answered = others.find((date) => date !== asked && ANSWERED.test(plain(date.name)));
+  if (!from || !to || !asked || !answered || others.length > 4) return 0;
+  const some = rows.slice(0, 50);
+  if (!names.some((name, at) => LEAVE.test(plain(name)) || some.filter((row) => LEAVE.test(plain((row[at] ?? "").slice(0, 60)))).length >= some.length * 0.3)) return 0;
+  const pairs = rows.map((row) => [asked, from].map(({ name }) => fileTime(row[names.indexOf(name)], dayFirst))).filter((both) => both.every(Number.isFinite));
+  if (pairs.length < 5 || pairs.filter(([first, then]) => first <= then + DAY).length < pairs.length * ASKED_AHEAD) return 0;
+  for (const date of [from, to]) { date.step = false; date.why = "plan"; date.asked = true; }
+  return 2;
+}
+
 /** Round LM-C119: "Ordered by" names whoever ordered, not an order. */
 const SIGNED_BY = /[_ ](by|von|door|par|por)$/i;
 
@@ -574,6 +600,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   const slashes = slashDatesDayFirst(dates.filter((date) => !date.notes).flatMap((date) => valuesOf(names.indexOf(date.name))));
   common -= notYet(names, rows, dates, slashes);
   common -= askedFor(names, rows, dates, slashes);
+  common -= leaveAskedFor(names, rows, dates, slashes);
   common += madeAhead(names, rows, dates, slashes);
   common += bookedOn(names, rows, dates, slashes);
   common += scheduledFirst(names, rows, dates, slashes);
@@ -611,10 +638,10 @@ function foundAndFixed(dates: readonly MilestoneDate[]): boolean {
  */
 export function dateStepColumns(names: readonly string[], rows: readonly string[][]): MilestoneColumns | null {
   if (!rows.length || names.length < 3) return null;
-  const { dates, dayFirst, common, fillers } = sampledColumns(names, rows);
+  const { dates, ids, dayFirst, common, fillers } = sampledColumns(names, rows);
   if (foundAndFixed(dates)) return { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), likely: true, eachRow: true };
   if (common < 2) return null;
-  const steps = dates.filter((date) => date.step && !date.notes).map((date) => date.name), eachRow = rowsWithDates(names, rows, steps, dayFirst) || rowsAreRides(names, rows, steps, dayFirst) || rowsBetweenDates(names, rows, dates, dayFirst);
+  const steps = dates.filter((date) => date.step && !date.notes).map((date) => date.name), eachRow = rowsWithDates(names, rows, steps, dayFirst) || rowsAreRides(names, rows, steps, dayFirst) || rowsBetweenDates(names, rows, dates, dayFirst) || dates.some((date) => date.asked) && !ids.some((id) => id.unique);
   return { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}), ...(eachRow ? { likely: true, eachRow, ...lastDay(names, rows, dates, dayFirst) } : datesAlongRows(names, rows, dates, dayFirst) ? { likely: true } : {}) };
 }
 
@@ -1895,7 +1922,7 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
     + (worked.length ? ` Each entry of ${quoted(worked)} is a step of its own, from its start for the time logged.` : "");
   const byText = notesText + (own.length ? ` Each step's resource from its own column: ${own.join(", ")}${others && resource ? `; the other${others === 1 ? "" : "s"} by “${resource}”` : ""}.` : "");
   const left = columns.dates.filter((date) => !steps.includes(date.name));
-  const plans = left.filter((date) => date.why === "plan").map((date) => date.name);
+  const plans = left.filter((date) => date.why === "plan" && !date.asked).map((date) => date.name), wanted = left.filter((date) => date.asked).map((date) => date.name);
   const last = left.filter((date) => date.why === "last").map((date) => date.name);
   const system = left.filter((date) => date.why === "system").map((date) => date.name);
   const entries = left.filter((date) => date.why === "notes").map((date) => date.name);
@@ -1905,6 +1932,7 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   const other = left.filter((date) => (!date.why || (date.why === "same" || date.why === "day") && !steps.includes(date.as!)) && !date.notes).map((date) => date.name);
   const kept = [
     ...(last.length ? [`${quoted(last)} (when the row last changed, no step)`] : []),
+    ...(wanted.length ? [`${quoted(wanted)} (the days asked for, no step)`] : []),
     ...(plans.length ? [`${quoted(plans)} (a plan or due date)`] : []),
     ...(system.length ? [`${quoted(system)} (the record's own dates, no step)`] : []),
     ...(elsewhere.length ? [`${quoted(elsewhere)} (the dates of something else named in the row)`] : []),

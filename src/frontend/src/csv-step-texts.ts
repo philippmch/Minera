@@ -224,6 +224,14 @@ const textsJob = tableJob("texts", ({ delimiter, index }: { delimiter: string; i
   return [...texts];
 });
 
+/** Round LM-C317: the different texts of a whole file's column. */
+export async function differentTexts(file: File, delimiter: string, index: number): Promise<string[]> {
+  const texts = new Set<string>();
+  await eachPieceBy(file, textsJob, { delimiter, index }, (found) => { for (const text of found) if (texts.size < MOST_TEXTS) texts.add(text); });
+  texts.delete("");
+  return [...texts];
+}
+
 /** Round OP: the different texts of a column, and how many rows have each. */
 const countedTextsJob = tableJob("counted texts", ({ delimiter, index }: { delimiter: string; index: number }) => (piece) => {
   const texts = new Map<string, number>(), records = new CellRows(piece, delimiter, [index]);

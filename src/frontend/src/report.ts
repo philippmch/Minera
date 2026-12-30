@@ -4,6 +4,7 @@
 // gathers what those views show (the same functions compute it) as blocks
 // that a page (report-html.ts) and a Word document (report-docx.ts) write.
 
+import { WENT_WRONG } from "./verdict-words";
 import { hardlyAny } from "./least-gap";
 import { handsTogether, handSteps } from "./who-did";
 import { cutName } from "./display-label";
@@ -51,7 +52,7 @@ import { standstillCases, standstillSentence, withoutStandstillSpells, type Stan
 import { queueCasesWords, queueMostWords, queueSentence, type QueueFinding } from "./queue-waits";
 import type { RepeatsOf } from "./repeats-by-kind";
 import { resultsSentence, resultsWords, type ResultsBy } from "./results-by";
-import { badResultCases, resultKind, resultsByStep, stepResultsSentence, type StepResults } from "./step-results";
+import { badResultCases, onlyRefused, resultKind, resultsByStep, stepResultsSentence, type StepResults } from "./step-results";
 import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeCasesWords, causeParts, causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { lateCasesWords, lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
@@ -506,9 +507,15 @@ const farApart = ({ held, cases, others, othersHeld, alone }: Pick<NonNullable<C
 };
 
 /** Round LM-C164: "1,173 of 2,400 cases (49%) get to “Account opened”; the others leave off on the way, most often at “Email confirmed”: 26% of those that come to it go no further." */
-function howFarSentence({ finished, total, usual }: StoppedCases, along: readonly DropOff[]): ReportText[] {
+function howFarSentence({ finished, total, usual }: StoppedCases, along: readonly DropOff[], { activities, variants }: MineraExport): ReportText[] {
   const worst = worstDropOff(along);
-  return [{ b: `${count(finished)} of ${counted(total, "case")} (${shareText(finished, total)}) get to ${usual.slice(0, 3).map((name) => `“${name}”`).join(", ")}` },
+  // Round LM-C317: "get to “Project Created”, “Checkout Error”" counted those an error stopped among those that got there.
+  const wrong = new Set(usual.filter((name) => WENT_WRONG.test(name))), there = usual.filter((name) => !wrong.has(name));
+  let failed = 0;
+  if (wrong.size && there.length) for (const { activities: steps, count } of variants) if (wrong.has(activities[steps[steps.length - 1]]?.name)) failed += count;
+  const apart = failed > 0 && failed < finished, got = apart ? finished - failed : finished, named = (names: readonly string[]) => names.slice(0, 3).map((name) => `“${name}”`).join(", ");
+  return [{ b: `${count(got)} of ${counted(total, "case")} (${shareText(got, total)}) get to ${named(apart ? there : usual)}` },
+    ...(apart ? [`, ${count(failed)} end with ${named([...wrong])}`] : []),
     `; the others leave off on the way, most often at “${worst.name}”: ${shareText(worst.ids.length, worst.came)} of those that come to it go no further.`];
 }
 
@@ -674,7 +681,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
     better = [outcome, further].filter((item) => item?.after), board = all && (better.length || combined.length || outcome || newly.length) ? { ...all, told: all.told.filter(([value, end]) => !isNews(all, value, end) && !ofPair(all, value, end) && !otherWayOut(all, value, end) && !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
   // Round LM-C164: of a sign-up it is told how many get to the end and where most leave off; the Event log has it above.
   const along = f.endings?.stopped?.along;
-  if (along) tell(null, howFarSentence(f.endings!.stopped!, along));
+  if (along) tell(null, howFarSentence(f.endings!.stopped!, along, f.data));
   if (f.reached && f.reached.summary.max > 0) tell({ view: "timing" }, [`Half of those that get to “${f.reached.name}” are there within `, { b: duration(f.reached.summary.median) }, `, nine in ten within ${duration(f.reached.summary.p90)}; the longest took ${duration(f.reached.summary.max)}.`]);
   // Round LM-C185: nor that 68% of the claims for a delay under 200 end with "paid", where it is told that half of those under 150 are rejected: the same two columns, and the other way the cases end.
   // And that 11% of the existing customers with 20% off or more are refused, "57% of the others of them", is the same as of the new ones.
@@ -872,7 +879,10 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C151: a district whose approvals take 67 days instead of 22 made its cases a third longer: too little for the line above, and the log's first lines were silent about it.
   // Round LM-C168: nor that the loans of one advisor wait longer for an offer, right after that the offers wait longer for that advisor.
   const heldBy = holding[0] ?? quieter, waitsUntold = heldBy ? f.waitingLonger.filter(({ step, direction, neighbour, key, value: whose, row, onStep }) => !((direction === "before" ? step : neighbour) === heldBy.step && ((row.values ?? [whose]).every((one) => heldBy.people.some(({ name }) => sameName(one, name))) || heldBy.only?.label === key.replace(/^case:/, "") && (row.values ?? [whose]).every((one) => heldBy.only!.values.includes(one)))) && !(onStep && isHandsGroup(team, { step, key, value: whose }))) : f.waitingLonger;
-  const waitsApart = combined.length ? waitsUntold.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : waitsUntold;
+  const waitsBeside = combined.length ? waitsUntold.filter(({ step: at, direction, neighbour, label }) => neighbour === null || !partlyLonger(direction === "before" ? neighbour : at, direction === "before" ? at : neighbour, { label })) : waitsUntold;
+  // Round LM-C317: that a unit that fails takes three times as long, waits after the test that it fails and does it again was three lines, and with which fixture units fail stood below them.
+  const ofBadResult = ({ key, value: held, row }: Pick<DurationStandOut, "key" | "value" | "row">) => key === f.stepResults?.column && (row.values ?? [held]).every((one) => resultKind(one) === "bad");
+  const waitsApart = longerCases.some((item) => item.median > item.othersMedian && ofBadResult(item)) ? waitsBeside.filter((item) => !ofBadResult(item)) : waitsBeside;
   const held = longestHeld({ ...f, waitingLonger: waitsApart });
   // Round LM-C166: that routine work waits a day for its approval hid that one vendor's parts take twice as long to come: another column, and another wait.
   // Round LM-C223: orders of one restaurant are ready after 26 minutes, the others' after 12: that was silent for the wait one courier begins from there, as if it were the same one.
@@ -1017,7 +1027,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round OX: one bank answers late seven times as often, which is no step; of each column the clearest.
   for (const item of withoutNextOfPeople(withoutNextOfCases(f.said ?? [], combined, activityNames, f.outcomes ?? []), next ? [next] : [], activityNames).filter(({ column, on }, at, all) => all.findIndex((other) => other.column === column && other.on === on) === at).slice(0, 2)) {
     const [own, others] = [item.held / item.cases, item.othersHeld / item.others], apart = Math.abs(own - others), often = apart >= MANY_TIMES_GAP && own >= MANY_TIMES * others || cameToNothing(item.value) && apart >= NOTHING_GAP && own >= NOTHING_TIMES * others;
-    tell({ view: "log", kind: apart >= FAR_APART ? "plain" : often ? "longer" : "here" }, saidOutcomeSentence(item));
+    tell({ view: "log", kind: apart >= FAR_APART || often && item.column === f.stepResults?.column && resultKind(item.value) === "bad" ? "plain" : often ? "longer" : "here" }, saidOutcomeSentence(item));
     // Round LM-C306: that a third of the roofers' tenders are called off was read, and could not be kept from there as every other line can.
     const at = item.on === undefined ? -1 : activityNames.indexOf(item.on);
     if (item.keep && (item.on === undefined || at >= 0)) of(casesWithValue({ key: item.key, label: item.label, ...item.keep }, total, item.on !== undefined && item.keep.level === "event" ? { index: at, name: item.on } : null));
@@ -1526,11 +1536,11 @@ function bookedBlocks(booked: Booked): ReportBlock[] {
 
 /** Round LM-C316: how each step comes out: how often it goes wrong, and how many cases have it right at the first go. */
 function stepResultBlocks(results: StepResults, names: readonly string[]): ReportBlock[] {
-  const rows = resultsByStep(results), shown = rows.slice(0, 2 * ROWS);
+  const rows = resultsByStep(results), shown = rows.slice(0, 2 * ROWS), refused = onlyRefused(results);
   return [{ kind: "subheading", text: `How each step comes out, by its ${results.column}` },
-    { kind: "table", columns: [{ header: "Step" }, { header: "Times", right: true }, { header: "Bad", right: true }, { header: "Share", right: true }, { header: "Right at the first go", right: true }, { header: "Most often" }],
+    { kind: "table", columns: [{ header: "Step" }, { header: "Times", right: true }, { header: refused ? "Turned down" : "Bad", right: true }, { header: "Share", right: true }, { header: refused ? "Through at the first go" : "Right at the first go", right: true }, { header: "Most often" }],
       rows: shown.map((item) => [names[item.step], count(item.times), count(item.bad), shareCell(item.bad, item.times), shareCell(item.cases - item.firstBad, item.cases), item.worst ?? ""]) },
-    ...(rows.length > shown.length ? [{ kind: "text" as const, small: true, text: [`The ${shown.length} of ${count(rows.length)} steps that go wrong most often.`] }] : [])];
+    ...(rows.length > shown.length ? [{ kind: "text" as const, small: true, text: [`The ${shown.length} of ${count(rows.length)} steps that ${refused ? "are turned down" : "go wrong"} most often.`] }] : [])];
 }
 
 /** Round LM-C316: how far apart two shares are at most that are one finding, counted by times and by cases. */

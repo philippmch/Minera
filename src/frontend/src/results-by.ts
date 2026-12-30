@@ -10,11 +10,12 @@ import { OWNER_KEY } from "./owner-key";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
+import { isRefusal } from "./verdict-words";
 
-/** Results that are none a try is made for, those that are, and what says nothing of either. */
-const BAD = /^(?:fail(?:ed|ure)?|nok|not ok|error(?:ed)?|faulted|retried|abandoned|rejected|denied|refused|declined|invalid|timed?[ _-]?out|aborted|crashed|upstream[ _-]?failed|unstable|broken)$/i,
-  GOOD = /^(?:success(?:ful)?|succeeded|passed|pass|ok|okay|valid|granted|allowed|done|completed|finished)$/i,
-  NEITHER = /^(?:skipped|cancell?ed|removed|deleted|deferred|running|queued|scheduled|new|in ?progress|pending|started|up[ _-]for[ _-](?:retry|reschedule)|restarting|not[ _-]built|neutral)$/i;
+/** Results that are none a try is made for, those that are, and what says nothing of either. Round LM-C317: also of an approval (Business Central's "Approval Entries": Approved, Rejected). */
+const BAD = /^(?:fail(?:ed|ure)?|nok|not ok|error(?:ed)?|faulted|retried|abandoned|rejected|denied|refused|declined|invalid|timed?[ _-]?out|aborted|crashed|upstream[ _-]?failed|unstable|broken|abgelehnt|zurückgewiesen|fehlgeschlagen|fehlerhaft|durchgefallen|n\.? ?i\.? ?o\.?|refusée?|rechazad[oa]|respint[oa]|afgewezen)$/iu,
+  GOOD = /^(?:success(?:ful)?|succeeded|passed|pass|ok|okay|valid|granted|allowed|done|completed|finished|approved|auto-?approved|accepted|authori[sz]ed|genehmigt|freigegeben|angenommen|erfolgreich|bestanden|i\.? ?o\.?|approuvée?|acceptée?|aprobad[oa]|approvat[oa]|goedgekeurd)$/iu,
+  NEITHER = /^(?:skipped|cancell?ed|removed|deleted|deferred|running|queued|scheduled|new|in ?progress|pending|started|up[ _-]for[ _-](?:retry|reschedule)|restarting|not[ _-]built|neutral|created|open|opened|delegated|forwarded|reassigned|escalated|withdrawn|expired|erstellt|offen|storniert|weitergeleitet|zurückgezogen)$/iu;
 
 export interface ResultsBy {
   /** "Robot “RPA-VM04”". */
@@ -83,5 +84,5 @@ export function* resultsBySlices(traces: readonly Trace[], names: readonly strin
 const either = (names: readonly string[]) => names.map((name) => `“${name}”`).join(" or ");
 /** "33% of the 274 results with Robot “RPA-VM04” are “Retried” or “Failed”, 4% of the 533 others." */
 export const resultsSentence = ({ label, names, held, bad, others, othersBad }: ResultsBy): ComparisonText[] =>
-  [{ b: `${shareText(bad, held)} of the ${held.toLocaleString("en-US")} results with ${label}` }, ` are ${either(names)}, ${othersBad ? shareText(othersBad, others) : "none"} of the ${others.toLocaleString("en-US")} others.`];
+  [{ b: `${shareText(bad, held)} of the ${held.toLocaleString("en-US")} ${names.every(isRefusal) ? "decisions" : "results"} with ${label}` }, ` are ${either(names)}, ${othersBad ? shareText(othersBad, others) : "none"} of the ${others.toLocaleString("en-US")} others.`];
 export const resultsWords = ({ label, names }: ResultsBy): string => `cases with ${either(names)} where it is ${label}`;

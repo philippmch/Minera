@@ -2948,7 +2948,20 @@ export function compareMedians(all: Float64Array, part: Float64Array | undefined
   // between the two jumps by 16 hours on a few cases: of staff dealt the cases at random every second log called somebody slow.
   if (!apartInOrder(all, part, looked)) return null;
   if (rank() < RANKED) return null;
+  if (betweenHeaps(all, part, valueMedian, othersMedian)) return null;
   return { cases: part.length, median: valueMedian, others: all.length - part.length, othersMedian };
+}
+
+/** How many times one middle time is the other, and how little further up than the others' the times of a value lie, for the two to be no more than on two sides of a gap. */
+const HEAPS_APART = 20, HARDLY_FURTHER = 0.1;
+/**
+ * Round LM-C317: mails are over within seconds, or hours later where they are opened. 44% of those to one domain were, 53% of the
+ * others: "typically 5 seconds, the others 1.2 hours", though they were as quick, opened or not. Where the times come in two heaps, and the
+ * middle ones lie in one each by a few cases, they say how many do a step, which is told as that. Only where one is seconds beside hours: that callers who
+ * speak Spanish wait 16 hours for a call back, the others 2.8, is one and the same step, over the night or not.
+ */
+function betweenHeaps(all: Float64Array, part: Float64Array, own: number, others: number): boolean {
+  return Math.max(own, others) >= HEAPS_APART * Math.min(own, others) && placesOf(all, part).further < HARDLY_FURTHER;
 }
 
 /** How far, in standard errors, a value's times must also lie from the others' all in all. */
@@ -2961,7 +2974,9 @@ const SURELY = 4, UNSURE = 2;
  * a middle one that falls on the near side of such a gap read "3.1 days, the others 4", though the quicker and the slower
  * half of both took the same.
  */
-function rankScore(all: Float64Array, part: Float64Array): number {
+const rankScore = (all: Float64Array, part: Float64Array): number => placesOf(all, part).score;
+/** Round LM-C317: with it how much oftener than every second time one of `part` takes longer than one of the others, or less long. */
+function placesOf(all: Float64Array, part: Float64Array): { score: number; further: number } {
   const size = part.length, rest = all.length - size;
   let places = 0, tied = 0;
   for (let at = 0, own = 0; own < size && at < all.length;) {
@@ -2974,7 +2989,8 @@ function rankScore(all: Float64Array, part: Float64Array): number {
     at = to; own = held;
   }
   const error = Math.sqrt(size * rest / 12 * (all.length + 1 - tied / (all.length * (all.length - 1))));
-  return error > 0 ? (places - size * (all.length + 1) / 2) / error : 0;
+  const over = places - size * (all.length + 1) / 2;
+  return { score: error > 0 ? over / error : 0, further: Math.abs(over) / (size * rest) };
 }
 
 /** Round LM-C20: the sorted values of `all` without those of `part` (a sorted sub-multiset of it). */

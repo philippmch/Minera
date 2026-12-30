@@ -554,6 +554,9 @@ export function suggestCsvColumns(names: readonly string[]): CsvRoleColumns {
     // Round LM-C304: "Check # + Menu Item" beside "Check #" and "Menu Item" is the case Minera made of them (csv-case-join.ts), in a log it saved as CSV.
     const made = role === "caseColumn" ? names.find(name => name.includes(" + ") && name.split(" + ").every(part => names.includes(part))) : undefined;
     if (made !== undefined) { result[role] = made; taken.add(made); continue; }
+    // Round LM-C317: "event_type (in words)" beside "event_type" is the step Minera made of it (code-words.ts): a log saved as CSV opened with "com.acme.sales.order.placed.v1" again.
+    const worded = role === "activityColumn" ? names.find(name => name.endsWith(" (in words)") && names.includes(name.slice(0, -" (in words)".length))) : undefined;
+    if (worded !== undefined) { result[role] = worded; taken.add(worded); continue; }
     for (const wanted of common) {
       const match = wanted === CASE_ID_NAMES
         ? CASE_ID_PATTERNS.map(pattern => names.find(name => !taken.has(name) && pattern.test(normalize(name)))).find(name => name !== undefined)

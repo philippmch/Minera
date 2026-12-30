@@ -25,6 +25,8 @@ export interface CaseDate {
   begins: boolean;
   /** Round LM-C71: its dates are days, without a time of day. */
   days: boolean;
+  /** Round LM-C317: each row of a case has its own, as each approval has its due date: how far it lies ahead says how many rows the case has. */
+  each?: true;
 }
 
 /** By "case:Due date" or "event:Due date", as the breakdowns name columns; those whose name says deadline first. */
@@ -34,6 +36,8 @@ export type CaseDates = ReadonlyMap<string, CaseDate>;
 const SAMPLED = 400;
 /** A date that changes within more of the cases than this is one of their steps ("Planned end" of each). */
 const MOVED = 0.4;
+/** Round LM-C317: and within so many of those that have it on several rows, and in how many at least, each row has its own. */
+const EACH_ITS_OWN = 0.9, SEVERAL = 10;
 /** So many different ones are kept, however often they come back. */
 const MANY_DATES = 20_000;
 /** Round LM-C301: when a record was last touched ("Last Modified Date") is nothing cases are to be done by, though it lies ahead of all of them. */
@@ -72,20 +76,21 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
     if (dates < 0.9 * cells || (!named && !begins && (startDateName(key) || TOUCHED.test(key)))) continue;
     yield;
     const texts: (string | null)[] = new Array(size).fill(null);
-    let dated = 0, moved = 0;
+    let dated = 0, moved = 0, several = 0;
     // Round NT: a column with one value through each case as it was read, and a big log's events without making them.
     const byCase = level === "event" ? readColumns(traces)?.byCase.get(key) : undefined, lean = leanLog(traces);
     const cell = (index: number, at: number) => lean ? lean.cellAt(lean.reader.starts[index] + at, key) : cellAt(traces[index].events[at], key);
     yield* inChunks(size, (from, to) => {
       for (let index = from; index < to; index++) {
-        let text: string | null = null;
+        let text: string | null = null, again = false;
         if (level === "case") text = traces[index].attributes?.[key] ?? null;
         else if (byCase) text = byCase[index];
         else for (let at = eventsIn(traces[index]) - 1; at >= 0; at--) {
           const value = cell(index, at);
           if (!filled(value)) continue;
-          if (text === null) text = value; else if (text !== value) { moved++; break; }
+          if (text === null) text = value; else { again = true; if (text !== value) { moved++; break; } }
         }
+        if (again) several++;
         if (filled(text)) { texts[index] = text; dated++; }
       }
     });
@@ -113,7 +118,7 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
     if (lasts && !named && !begins && known >= FEWEST_ENDED && (yield* itsLastStep(at, firsts, lasts, days, clock)) >= ITS_END * known) continue;
     const expires = lasts !== undefined && !named && !begins && expiryName(key) && (yield* runsOutOnCases(at, firsts, lasts));
     // A birth date or the day a contract began is nothing cases are to be done by.
-    if (known && (begins || 2 * before <= known)) found.set(id, { label: key, at, named: named || expires, begins, days });
+    if (known && (begins || 2 * before <= known)) found.set(id, { label: key, at, named: named || expires, begins, days, ...(several >= SEVERAL && moved >= EACH_ITS_OWN * several ? { each: true as const } : {}) });
   }
   return new Map([...found].sort(([, a], [, b]) => Number(b.named) - Number(a.named)));
 }

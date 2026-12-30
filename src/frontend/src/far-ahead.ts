@@ -51,7 +51,9 @@ export function* farAheadSlices({ table, running, later, end }: LogCases, plans:
   if (!dates?.size) return [];
   const kinds = kindColumns(table.columns, table.people?.names ?? []).filter(({ tells }) => tells);
   let looked = 0;
-  for (const { label, at } of dates.values()) {
+  for (const { label, at, each } of dates.values()) {
+    // Round LM-C317: "37% of the cases whose “Due Date” is 7 days or more after their first step go through “Rejected”, none of the others": who is asked again has a later one.
+    if (each) continue;
     // The days ahead of each case, -1 where they are not known or what comes of it is not yet.
     const ahead = new Int32Array(size).fill(-1), begins = new Int32Array(names.length);
     let dated = 0, known = 0;

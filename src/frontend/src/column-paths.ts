@@ -38,7 +38,8 @@ export function shortColumnNames(names: readonly string[], json = false): string
   const held = names.map((name) => {
     const prefix = name.startsWith("case:") ? "case:" : "", path = pathOf(name.slice(prefix.length), json);
     if (!path) return null;
-    const last = path[path.length - 1], over = path.slice(0, -1), telling = over.filter((part) => !HOLDER.test(part) && !BAG.test(part));
+    // Round LM-C317: "properties.$browser" is how Mixpanel and PostHog mark what they add themselves: "browser".
+    const last = path[path.length - 1].replace(/^\$(?=\p{L})/u, ""), over = path.slice(0, -1), telling = over.filter((part) => !HOLDER.test(part) && !BAG.test(part));
     const steps = [last, ...telling.map((_, at) => [...telling.slice(-1 - at), last].join(" ")), [...over, last].join(" ")];
     return { prefix, ways: steps.filter((way, at) => steps.indexOf(way) === at && !TAKEN.test(way) && (at > 0 || wordsIn(last) > 1 && !PLAIN.test(last) || !telling.length)) };
   });

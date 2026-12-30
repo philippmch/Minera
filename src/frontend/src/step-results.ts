@@ -16,7 +16,7 @@ import type { SheetTable } from "./sheet-export";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
-import { WENT_RIGHT } from "./verdict-words";
+import { isRefusal, WENT_RIGHT } from "./verdict-words";
 
 /** What else says that a step went well, or did not. */
 const GOOD = /^(?:pass\b.*|(?:auto-?|pre-?)?approved|accepted|confirmed|granted|agreed|signed|conform[eoi]?|compliant|genehmigt|freigegeben|angenommen|in ordnung|approuvée?|acceptée?|aprobad[oa]|aceptad[oa]|approvat[oa]|goedgekeurd|akkoord|geslaagd)$/iu;
@@ -37,10 +37,13 @@ export interface StepResults { column: string; /** In the order of the steps' id
 /** Different values at most, results at least and of them bad ones and cases with these, and the part of the values that must be results. */
 const MOST_VALUES = 24, FEWEST = 50, SOME_BAD = 10, ARE_RESULTS = 0.4;
 
-/** The column that says how each step came out: some good and some bad results, and little else. */
+/**
+ * The column that says how each step came out: some good and some bad results, and little else. Round LM-C317: not one that is the same on
+ * all steps of a case, as a request's "Rejected" is: that is how the case ended, and none of its steps went wrong.
+ */
 export function resultColumn(breakdowns: readonly AttributeBreakdown[]): AttributeBreakdown | null {
   const found = breakdowns.flatMap((entry) => {
-    if (entry.level !== "event" || entry.dates || entry.list || entry.numeric || entry.restates || entry.distinct < 2 || entry.distinct > MOST_VALUES || saysOpinion(entry.key) || !saysOutcome(entry.key) && !verdicts(entry.values)) return [];
+    if (entry.level !== "event" || entry.perCase || entry.dates || entry.list || entry.numeric || entry.restates || entry.distinct < 2 || entry.distinct > MOST_VALUES || saysOpinion(entry.key) || !saysOutcome(entry.key) && !verdicts(entry.values)) return [];
     let good = 0, bad = 0, other = 0;
     for (const { value, events } of entry.values) { const kind = resultKind(value); if (kind === "good") good += events; else if (kind === "bad") bad += events; else if (!NOT_DONE.test(value.trim())) other += events; }
     return good && bad && good + bad >= FEWEST && bad >= SOME_BAD && good + bad >= ARE_RESULTS * (good + bad + other) ? [{ entry, results: good + bad }] : [];
@@ -81,22 +84,27 @@ export function* stepResultSlices(traces: readonly Trace[], width: number, break
   return { column: entry.key, steps, cases: withResult, bad: badCases };
 }
 
+/** Round LM-C317: whether every bad result is somebody's no. */
+export const onlyRefused = ({ steps }: Pick<StepResults, "steps">): boolean => steps.every((item) => item.bad === 0 || item.worst !== null && item.worstTimes === item.bad && isRefusal(item.worst));
+
 /** The part of all bad results a step has at least to be named, and times it was done. */
 const MOST_OF_THEM = 0.4, OFTEN_DONE = 20;
-/** "81% of the cases go well at every step (by their “Result”); “Functional Test” goes wrong most often, in 14% of its 701 times (“FAIL”)." */
+/** "81% of the cases go well at every step (by their “Result”); “Functional Test” goes wrong most often, in 14% of its 701 times (“FAIL”)."
+ *  Round LM-C317: "78% of the cases are never turned down (by their “Action”); “Budget approval” is turned down most often, …" where all bad ones are a no. */
 export function stepResultsSentence({ column, steps, cases, bad }: StepResults, names: readonly string[]): ComparisonText[] {
   const all = steps.reduce((sum, item) => sum + item.bad, 0), [first] = steps.filter((item) => item.times >= OFTEN_DONE).sort((a, b) => b.bad - a.bad);
-  const start: ComparisonText[] = [{ b: `${shareText(cases - bad.length, cases)} of the cases go well at every step` }, ` (by their “${column}”)`];
+  const refused = onlyRefused({ steps });
+  const start: ComparisonText[] = [{ b: `${shareText(cases - bad.length, cases)} of the cases ${refused ? "are never turned down" : "go well at every step"}` }, ` (by their “${column}”)`];
   if (!first || first.bad < MOST_OF_THEM * all || steps.length < 2) return [...start, "."];
-  return [...start, "; ", { b: `“${names[first.step]}” goes wrong most often` }, `, in ${shareText(first.bad, first.times)} of its ${first.times.toLocaleString("en-US")} times (${first.worstTimes < first.bad ? "mostly " : ""}“${first.worst}”).`];
+  return [...start, "; ", { b: `“${names[first.step]}” ${refused ? "is turned down" : "goes wrong"} most often` }, `, in ${shareText(first.bad, first.times)} of its ${first.times.toLocaleString("en-US")} times (${first.worstTimes < first.bad ? "mostly " : ""}“${first.worst}”).`];
 }
-export const badResultCases = ({ column }: StepResults): string => `cases with a bad ${column}`;
+export const badResultCases = (results: StepResults): string => onlyRefused(results) ? "cases turned down at least once" : `cases with a bad ${results.column}`;
 
 /** The steps, those that go wrong most often first; those that never do after them, by how often they are done. */
 export const resultsByStep = ({ steps }: StepResults): StepResult[] => [...steps].sort((a, b) => b.bad / b.times - a.bad / a.times || b.times - a.times || a.step - b.step);
 
 export const stepResultsTable = (results: StepResults, names: readonly string[]): SheetTable => ({
   name: "How steps come out",
-  columns: [{ header: "Step" }, { header: `Times with a ${results.column}`, kind: "count" }, { header: "Bad", kind: "count" }, { header: "Share", kind: "percent" }, { header: "Cases", kind: "count" }, { header: "Good at the first go", kind: "count" }, { header: "Share", kind: "percent" }, { header: "Most frequent bad one" }],
+  columns: [{ header: "Step" }, { header: `Times with a ${results.column}`, kind: "count" }, { header: onlyRefused(results) ? "Turned down" : "Bad", kind: "count" }, { header: "Share", kind: "percent" }, { header: "Cases", kind: "count" }, { header: onlyRefused(results) ? "Through at the first go" : "Good at the first go", kind: "count" }, { header: "Share", kind: "percent" }, { header: "Most frequent bad one" }],
   rows: resultsByStep(results).map((item) => [names[item.step], item.times, item.bad, item.bad / item.times, item.cases, item.cases - item.firstBad, (item.cases - item.firstBad) / item.cases, item.worst ?? ""]),
 });

@@ -43,8 +43,10 @@ export function startNamed(name: string): boolean {
 }
 /** Round LM-C236: when somebody took on the task of a work list ("Accepted Time" beside "Assigned Time"): the work begins there, the wait for them before it. */
 const TAKEN_ON = /^(?:task[ _-]?)?(?:accepted|claimed|taken|picked[ _-]?up)[ _-]?(?:time|date|at|on|timestamp|date[ _-]?time)$/i;
+/** Round LM-C317: when somebody was asked for a yes ("Date-Time Sent for Approval" beside "Last Date-Time Modified", Business Central): from then on it waits for them. */
+const SENT_FOR = /(?:^|[^a-z])(?:sent|submitted|forwarded|routed|assigned)[ _-](?:for|to)[ _-](?:approval|approver|review|reviewer|decision|signature)(?:[^a-z]|$)/i;
 /** Whether a column may hold when the step of its own row began. */
-export const stepStartNamed = (name: string): boolean => startNamed(name) || TAKEN_ON.test(name.trim());
+export const stepStartNamed = (name: string): boolean => startNamed(name) || TAKEN_ON.test(name.trim()) || SENT_FOR.test(name);
 export const LIFECYCLE_START = /^start$/i;
 export const LIFECYCLE_COMPLETE = /^(complete|completed|end|finish|finished)$/i;
 

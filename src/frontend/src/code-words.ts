@@ -7,9 +7,11 @@
 // otherwise. Where the column is surely SAP's, air cargo's, the banks' or public buyers' (its name says so, or a code nothing else
 // has, and nearly every value is known), the words stand in a column of their own that is taken as the step. The codes stay beside it.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForHeader, suggestCsvColumns } from "./app-logic";
-import { codeNameColumn } from "./csv-column-guess";
+import { codeNameColumn, guessCsvRoles } from "./csv-column-guess";
 import { CellRows } from "./csv-cells";
+import { differentTexts } from "./csv-step-texts";
 import { surelyCoded, wordsKnownAs } from "./sap-codes";
+import { sharedBeginnings, withoutBeginning, type Beginnings } from "./shared-beginnings";
 import { tableJob } from "./table-jobs";
 import { fileRewrittenBy } from "./table-work";
 
@@ -21,13 +23,21 @@ const REASON = /^(?:sts|status)?[ _.-]?(?:rsn|reason)(?:[ _.-]?(?:cd|code))?$/i;
 const REASONS: Readonly<Record<string, string>> = { G000: "Passed to the next bank", G001: "Passed to a bank that does not report", G002: "Held for a check by the bank", G003: "Waiting for documents", G004: "Waiting for cover" };
 const IN_PROCESS = "Settlement in process";
 
-export interface CodeWords { at: number; what: string; /** Each code of the sample with its words, to say so. */ named: [string, string][]; /** The column with the reasons of a payment's status. */ reason?: number }
+export interface CodeWords { at: number; what: string; /** Each code of the sample with its words, to say so. */ named: [string, string][]; /** The column with the reasons of a payment's status. */ reason?: number; /** Round LM-C317: the column holds names that all begin alike, not codes. */ alike?: Beginnings }
 
 /** The words of a code, with a payment's reason where that says more. */
 export function stepInWords(words: (cell: string) => string, code: string, reason = ""): string {
   const said = words(code);
   return said === IN_PROCESS ? REASONS[reason.trim().toUpperCase()] ?? said : said;
 }
+
+/** Round LM-C317: the column of steps that all begin alike ("com.acme.sales.order.placed.v1"), where most come back. */
+function beginningsColumn(names: readonly string[], rows: readonly string[][], named: string | undefined): CodeWords | null {
+  const at = names.indexOf(named ?? guessCsvRoles(names, rows).activityColumn ?? ""), values = at < 0 ? [] : rows.map((row) => (row[at] ?? "").trim()).filter(Boolean), different = new Set(values);
+  const alike = values.length >= rows.length * 0.9 && different.size * 3 <= values.length ? sharedBeginnings([...different]) : null;
+  return alike && { at, what: "", named: namedBy(alike, [...different]), alike };
+}
+const namedBy = (alike: Beginnings, values: readonly string[]): [string, string][] => values.slice(0, CODES_NAMED).map((value) => [value, withoutBeginning(value, alike)]);
 
 /** The column of codes that says what each row was; null where another says it in words. */
 export function codeWords(names: readonly string[], rows: readonly string[][]): CodeWords | null {
@@ -40,7 +50,7 @@ export function codeWords(names: readonly string[], rows: readonly string[][]): 
   });
   // A purchase order's history has the movement types too, of its goods alone: what fills every row comes before.
   const best = found.sort((a, b) => b.values.length - a.values.length || Number(/^bwart$/i.test(names[a.at])) - Number(/^bwart$/i.test(names[b.at])))[0];
-  if (!best) return null;
+  if (!best) return beginningsColumn(names, rows, named);
   const { at, coded } = best, reason = names.findIndex((name, index) => index !== at && REASON.test(name.trim()) && rows.some((row) => value(row, index).toUpperCase() in REASONS));
   const codes = [...new Set(best.values)].slice(0, CODES_NAMED);
   return { at, what: coded.what, named: codes.map((code) => [code.replace(/^\[(.*)\]$/, "$1"), coded.words(code)] as [string, string]).filter(([code, word]) => word !== code), ...(reason < 0 ? {} : { reason }) };
@@ -59,8 +69,8 @@ export function keepCodeWords(from: File, to: File): void { const found = read.g
 /** What is said of a table read so, or null. */
 export const codeWordsText = (file: File | null | undefined): string | null => (file && read.get(file)) ?? null;
 
-const codeWordsJob = tableJob("codes in words", ({ delimiter, found: { at, reason, what }, name, width }: { delimiter: string; found: CodeWords; name: string; width: number }) => {
-  const words = wordsKnownAs(what), order = [...new Set([at, ...(reason === undefined ? [] : [reason]), width - 1])].sort((a, b) => a - b), place = order.indexOf(at), why = reason === undefined ? -1 : order.indexOf(reason);
+const codeWordsJob = tableJob("codes in words", ({ delimiter, found: { at, reason, what, alike }, name, width }: { delimiter: string; found: CodeWords; name: string; width: number }) => {
+  const words = alike ? (value: string) => withoutBeginning(value, alike) : wordsKnownAs(what), order = [...new Set([at, ...(reason === undefined ? [] : [reason]), width - 1])].sort((a, b) => a - b), place = order.indexOf(at), why = reason === undefined ? -1 : order.indexOf(reason);
   return (text) => {
     const rows = new CellRows(text, delimiter, order);
     while (rows.next()) {
@@ -78,7 +88,14 @@ export async function fileWithCodeWords(file: File, sample: string, truncated: b
   if (!header) return null;
   const lines = csvDataRows(sample, truncated, 400), delimiter = delimiterForHeader(file.name, header, lines) ?? ",", names = csvHeaderNames(header, delimiter), found = codeWords(names, lines.map((line) => csvHeaderNames(line, delimiter)));
   if (!found) return null;
+  if (found.alike) {
+    // Further down there may be names that begin otherwise, or that two of would be called the same.
+    const all = await differentTexts(file, delimiter, found.at), alike = sharedBeginnings(all);
+    if (!alike) return null;
+    Object.assign(found, { alike, named: namedBy(alike, all) });
+  }
   const name = names[found.at], written = await fileRewrittenBy(file, codeWordsJob, { delimiter, found, name, width: names.length }), shown = found.named.slice(0, 2).map(([code, word]) => `“${code}” is “${word}”`).join(", ");
-  read.set(written, `“${name.trim()}” holds ${found.what}. They are read in words, as “${wordsColumn(name)}” (${shown}${found.named.length > 2 ? " …" : ""}). To see the codes instead, choose “${name.trim()}” as the activity.`);
+  if (found.alike) read.set(written, `The steps in “${name.trim()}” are written as programs name them (“${found.named[0][0]}”). They are called by what tells them apart, as “${wordsColumn(name)}” (${found.named.slice(0, 3).map(([, word]) => `“${word}”`).join(", ")}${found.named.length > 3 ? " …" : ""}). To see the whole names instead, choose “${name.trim()}” as the activity.`);
+  else read.set(written, `“${name.trim()}” holds ${found.what}. They are read in words, as “${wordsColumn(name)}” (${shown}${found.named.length > 2 ? " …" : ""}). To see the codes instead, choose “${name.trim()}” as the activity.`);
   return written;
 }
