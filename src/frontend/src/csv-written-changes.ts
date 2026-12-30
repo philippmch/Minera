@@ -16,15 +16,22 @@ const NAMED_ARROW = /^\s*([^:=\n]{2,40}?)\s*:\s*(.*?)\s*(?:=>|->|→|⇒|➔|➜
 const IN_WORDS = /^\s*(?:changed\s+)?(.{2,40}?)\s+(?:(?:was |has been )?(?:changed|updated|set|moved)\s+from|geändert von|wurde von)\s+["“'„]?(.*?)["”'“]?\s+(?:to|auf|zu|in)\s+["“'„]?(.+?)["”'“]?(?:\s+geändert)?\.?\s*$/i;
 /** Round LM-C109: "from New to Assigned", beside what was changed ("Status changed", Autotask's and many ticket histories). */
 const FROM_TO = /^\s*(?:from\s+["“'„]?(.*?)["”'“]?\s+to|von\s+["“'„]?(.*?)["”'“]?\s+(?:auf|zu|nach)|van\s+["“'„]?(.*?)["”'“]?\s+naar|de\s+["“'„]?(.*?)["”'“]?\s+(?:a|à))\s+["“'„]?(.+?)["”'“]?\s*$/i;
+/**
+ * Round LM-C303: GLPI's history has the field in "Champ" and "Changement de Nouveau à En cours (Attribué)" in "Mise à jour", in the words of
+ * whoever exports it, and among them "Ajout d'un lien avec un élément : T. Garnier (11)": each change was a step of its own.
+ */
+const SAYS_CHANGE = /^\s*(?:change|changement de|änderung von|cambiar|mudança de|modifica|wijzig|zmiana)\s["“]?(.*?)["”]?(?:\s(?:to|à|nach|a|para|con|in)(?=\s|$)|\s?na(?=\s))\s*["“]?(.*?)["”]?\s*$/i;
+/** And the entry a ticket begins with there, which names no field. */
+const ADDED = /^(?:add the item|ajouter l.élément|satz hinzugefügt|añadir el elemento|adicionar o item|aggiunta dell.elemento|item toege?voegd?en|dodany element)$/i;
 const CHANGED = /chang|updat|modif|geändert|gewijzigd|status|state|stage/i;
 /** The old and the new value of a text that says no more than that, beside `name`: "from Berlin to Hamburg" beside "Transported" is no change. */
 const both = (text: string, name: string): [string, string] | null => {
-  const arrow = ARROW.exec(text), words = !arrow && CHANGED.test(name) ? FROM_TO.exec(text) : null;
+  const arrow = ARROW.exec(text) ?? SAYS_CHANGE.exec(text), words = !arrow && CHANGED.test(name) ? FROM_TO.exec(text) : null;
   return arrow ? [arrow[1], arrow[2]] : words && [words.slice(1, 5).find((old) => old !== undefined) ?? "", words[5]];
 };
 /** "Status changed" and "Changed status" are about the status. */
 const about = (name: string) => name.replace(/^(?:changed?|updated?|set)\s+(?:the\s+)?|\s+(?:(?:was |has been )?(?:changed?|updated?|modified)|geändert|gewijzigd)$/gi, "").trim() || name;
-const FIELD = /^(?:field|feld|what|item|property|attribute|change type|type of change|action|champ|campo)(?:[ _-]?name)?$/i;
+const FIELD = /^(?:field|feld|what|item|property|attribute|change type|type of change|action|champ|campo|veld|pole)(?:[ _-]?name)?$/i;
 /** Round LM-C236: a history's "Activity" beside "Open → In progress", where it says that something changed (Autodesk's issues). */
 const HAPPENED = /^(?:activity|event|entry)(?:[ _-]?(?:name|type))?$/i;
 const OPENED = /^(?:(?:new|create|open)\s+(?:issue|ticket|case|bug|task|request|record)|(?:(?:issue|ticket|case|bug|task|request|record)\s+)?(?:created|opened|submitted|reported)|angelegt|erstellt|eröffnet)$/i;
@@ -44,6 +51,11 @@ const counts = (old: string, now: string) => /^\d+$/.test(now.trim()) && /\s\d+$
 const bare = (value: string) => value.trim().replace(/^\[([^[\]]*)\]$/, "$1");
 const within = (text: string) => { const match = NAMED_ARROW.exec(text) ?? IN_WORDS.exec(text); return match && !counts(match[2], match[3]) && { field: match[1].trim(), old: bare(match[2]), now: bare(match[3]) } || null; };
 
+/** Of the entries, the part that must be changes where each of them says that it is one; the others put somebody or a file to the case. */
+const SAID_SO = 0.4;
+/** What a state is called. */
+const STATE = /^(?:status|state|stage|statut|état|estado|stato)$/i;
+
 /** How a table writes its changes, or null for one that has them in columns, or none. */
 export function writtenChanges(names: readonly string[], rows: readonly string[][]): WrittenChanges | null {
   if (rows.length < 10 || changeLogColumns(names, rows)) return null;
@@ -55,7 +67,7 @@ export function writtenChanges(names: readonly string[], rows: readonly string[]
     if (type >= 0 && type !== change && texts.filter((text) => /^%%/.test(text)).length >= texts.length * 0.6) return { kind: "percent", field: type, change, column };
     const beside = names.findIndex((name, at) => at !== change && FIELD.test(name.trim())), happened = beside >= 0 ? -1 : names.findIndex((name, at) => at !== change && HAPPENED.test(name.trim()));
     const field = happened >= 0 && rows.every((row) => !ARROW.test((row[change] ?? "").trim()) || CHANGED.test(row[happened] ?? "")) ? happened : beside, arrows = field < 0 ? 0 : rows.filter((row) => both((row[change] ?? "").trim(), row[field] ?? "")).length;
-    if (field >= 0 && arrows >= texts.length * 0.8) {
+    if (field >= 0 && (arrows >= texts.length * 0.8 || arrows >= texts.length * SAID_SO && texts.filter((text) => SAYS_CHANGE.test(text)).length >= 0.9 * arrows)) {
       const fields = new Map<string, number>();
       for (const row of rows) if (both((row[change] ?? "").trim(), row[field] ?? "")) fields.set((row[field] ?? "").trim(), (fields.get((row[field] ?? "").trim()) ?? 0) + 1);
       if (!fields.has("") && fields.size <= Math.max(2, texts.length * 0.3)) return { kind: "beside", field, change, column };
@@ -100,7 +112,10 @@ export async function fileWithWrittenChanges(file: File, sample: string, truncat
   const texts = new Set<string>(), at = found.kind === "beside" ? found.field : found.change;
   if (found.kind !== "percent") await forEachPieceOf(file, (text) => { for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) if (texts.size < 200_000) texts.add((csvHeaderNames(record, delimiter)[at] ?? "").trim()); });
   // The entry that opened a case says so beside the states ("New Issue"): it is the first of them, or the time to the second is lost.
-  const state = found.kind === "beside" ? rows.map((row) => both((row[found.change] ?? "").trim(), row[found.field] ?? "") ? about((row[found.field] ?? "").trim()) : "").find((name) => /^(?:status|state|stage)$/i.test(name)) : undefined;
+  const state = found.kind === "beside" ? rows.map((row) => both((row[found.change] ?? "").trim(), row[found.field] ?? "") ? about((row[found.field] ?? "").trim()) : "").find((name) => STATE.test(name)) : undefined;
+  // GLPI's first entry says "Ajouter l'élément" and no state: it is the one that others leave and none comes to.
+  const moves = found.kind !== "beside" || state === undefined ? [] : rows.flatMap((row) => { const name = (row[found.field] ?? "").trim(), match = both((row[found.change] ?? "").trim(), name); return match && about(name) === state ? [match] : []; });
+  const left = moves.map(([from]) => from).filter((from) => from && !moves.some(([, to]) => to === from)), begins = left.sort((a, b) => left.filter((one) => one === b).length - left.filter((one) => one === a).length)[0];
   const entry = entryNames(texts), old = free(names, "Old value", "From"), now = free(names, "New value", "To"), fieldName = free(names, "Field", "Changed field");
   let example: [string, string] | null = null;
   const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, row) => {
@@ -120,9 +135,9 @@ export async function fileWithWrittenChanges(file: File, sample: string, truncat
     } else if (found.kind === "beside") {
       const match = both(change, values[found.field]);
       if (match && match[1]) example ??= [change, match[1]];
-      const name = values[found.field].trim(), opened = !match && state !== undefined && OPENED.test(name);
+      const name = values[found.field].trim(), added = !match && !name && ADDED.test(change), opened = !match && state !== undefined && (OPENED.test(name) || added);
       values[found.field] = opened ? state : match ? about(name) : entry(name);
-      values.push(match?.[0] ?? "", opened ? name : match?.[1] ?? "");
+      values.push(match?.[0] ?? "", opened ? added ? begins ?? change : name : match?.[1] ?? "");
     } else {
       const told = within(change);
       if (told) example ??= [change, told.now];

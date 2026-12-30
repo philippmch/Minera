@@ -18,13 +18,14 @@ import { cellAt, doerIn, leanLog, stepsIn } from "./lean-cases";
 import { labelOf } from "./outcomes";
 import { inChunks, type Slices } from "./slices";
 import { Counts } from "./step-counts";
-import { bandWords, belowWords, fromWords } from "./number-bands";
+import { bandLabel, bandWords, belowWords, fromWords, type NumberBand } from "./number-bands";
 import { jumpOfSlices } from "./step-limits";
 import type { FlatCases } from "./flat-cases";
 import type { Trace } from "./types";
 
 /** `held` of the `cases` times `step` was done with a value (`label`, or by somebody: `key` "org:resource") came to `value` in `column`, and `othersHeld` of the `others` other times. */
-export interface StepOutcome { /** Round PF: `value` is the step that comes next, no value of a column. */ next?: true; step: number; key: string; label: string; column: string; value: string; cases: number; held: number; others: number; othersHeld: number; more?: readonly { label: string; cases: number; held: number }[]; also?: readonly string[]; }
+export interface StepOutcome { /** Round PF: `value` is the step that comes next, no value of a column. */ next?: true; step: number; key: string; label: string; column: string; value: string; cases: number; held: number; others: number; othersHeld: number; more?: readonly { label: string; cases: number; held: number }[]; also?: readonly string[];
+  /** Round LM-C303: the value, for a button that keeps the cases where the step has it: absent of who did it, or where more values stand on the line. */ keep?: { level: "case" | "event"; row: AttributeValueRow }; }
 
 const RESOURCE = "org:resource";
 /** Columns that say what came of steps, asked at most; different values of one; the part of a step's times that must have one; times on either side of a difference, and those of a value for it to be asked. */
@@ -45,6 +46,9 @@ const ALIKE = 0.6;
 const ONCE = 1.2;
 /** Two values are the same times when they share this part of them. */
 const SAME = 0.95;
+
+/** Round LM-C303: of a value's times, and of the others, the part that must be a case's first time at the step and a later one, for the value to say no more than that. */
+const FIRST_OR_AGAIN = 0.95;
 
 /** Round PF: findings on what comes next at most; numbers asked one by one up to so many different ones; of how many values on it is looked whether most of them go their own way, and how many may. */
 const NEXT_TOLD = 2, MOST_NUMBERS = 300, MANY_VALUES = 8, OWN_WAY = 0.25;
@@ -118,7 +122,7 @@ interface Came {
   next?: { /** Whether two steps run beside each other. */ beside: (step: number, value: number) => Slices<boolean> };
 }
 const cameOf = (events: number, width: number) => ({ came: new Int8Array(events).fill(-1), all: new Int32Array(width), given: new Int32Array(width), within: new Int32Array(width), held: new Int32Array(width * MOST_VALUES) });
-interface Kept { item: Found; more: Found[]; /** Other values of the very same times. */ also: Found[]; /** Round LM-C302: the number from which on it is so, in place of a range. */ limit?: Pick<Found, "cases" | "held" | "others" | "othersHeld"> & { label: string }; }
+interface Kept { item: Found; more: Found[]; /** Other values of the very same times. */ also: Found[]; /** Round LM-C302: the number from which on it is so, in place of a range. */ limit?: Pick<Found, "cases" | "held" | "others" | "othersHeld"> & { label: string; row: AttributeValueRow }; }
 
 /** What goes with what came of single steps, the clearest first. `table`: the log's cases, whose events are `traces`' in their order; `running`: those not over, whose last step may yet be followed by another. */
 export function* stepOutcomeSlices(traces: readonly Trace[], { names }: Pick<FlatCases, "names">, breakdowns: readonly AttributeBreakdown[], running?: ArrayLike<number>): Slices<StepOutcome[]> {
@@ -183,9 +187,17 @@ function* atTheirLimits({ traces, starts, steps }: EventLog, came: Int8Array, ke
     const own = { cases: times[above], held: sides[above], others: times[1 - above], othersHeld: sides[1 - above] };
     // Less often than the others on a side is told by the other one: it is the side of the range that is kept.
     if (!jump || jump.until !== undefined || !(gap >= (more.length ? FOR_SEVERAL : CLOSER) * Math.abs(before)) || own.held < STILL_THOSE * there) { told.push(line); continue; }
-    told.push({ ...line, more: [], limit: { ...own, label: `${entry.key} ${bandWords(above ? fromWords(jump.at) : belowWords(jump.at))}` } });
+    told.push({ ...line, more: [], limit: { ...own, row: sideRow(numbers, jump.at, above === 1, own), label: `${entry.key} ${bandWords(above ? fromWords(jump.at) : belowWords(jump.at))}` } });
   }
   return told;
+}
+
+/** The numbers from `at` on (or below it) as a filter keeps them. */
+function sideRow(numbers: readonly number[], at: number, above: boolean, { cases }: { cases: number }): AttributeValueRow {
+  let min = Infinity, max = -Infinity;
+  for (const number of numbers) if (number >= at === above) { if (number < min) min = number; if (number > max) max = number; }
+  const band: NumberBand = { min, max, ...(above ? { from: at } : { below: at }) };
+  return { label: bandLabel(band, Number.isInteger(at), !above, above), value: `${min}..${max}`, band, cases, events: cases, median: null, mean: null };
 }
 
 /** A column that names the next step itself. */
@@ -294,6 +306,7 @@ function* clearestSlices({ traces, starts, steps, names }: EventLog, { came, all
     // One value is told of once, at the step and with the outcome where it is clearest.
     if (kept.some(({ item: other }) => other.reason === item.reason && other.place === item.place)) continue;
     if (next && (yield* next.beside(item.step, item.value))) continue;
+    if (next && !item.reason.ofCase && (yield* onlyWhichTime(item))) continue;
     let stands = true;
     for (const other of same) if (stands) {
       const { left, alike } = yield* besideSlices(item, other.item);
@@ -310,6 +323,24 @@ function* clearestSlices({ traces, starts, steps, names }: EventLog, { came, all
     if (kept.filter((line) => !silent(line)).length >= TOLD) break;
   }
   return kept.filter((line) => !silent(line));
+
+  /**
+   * Round LM-C303: a meter stands at 0 when a car begins to charge and at more when it goes on after a pause: "After “Charging” with meterWh of 0,
+   * “SuspendedEVSE” comes next in 9% of the times" was that hardly any car is paused twice.
+   */
+  function* onlyWhichTime({ reason, place, step }: Found): Slices<boolean> {
+    const first = [0, 0], all = [0, 0];
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+      let met = false;
+      for (let event = starts[index]; event < starts[index + 1]; event++) if (steps[event] === step) {
+        const own = reason.at(event, index), side = Number(own === place);
+        if (own >= 0) { all[side]++; if (!met) first[side]++; }
+        met = true;
+      }
+    } });
+    const [others, own] = first.map((times, side) => times / Math.max(1, all[side]));
+    return own >= FIRST_OR_AGAIN && others <= 1 - FIRST_OR_AGAIN || others >= FIRST_OR_AGAIN && own <= 1 - FIRST_OR_AGAIN;
+  }
 
   /** Whether a difference is still there among the times without the value told before; and whether the two are (nearly) the same times. */
   function* besideSlices(item: Found, other: Found): Slices<{ left: boolean; alike: boolean }> {
@@ -352,11 +383,13 @@ function goOwnWays({ key, labels, single }: Reason, row: number, shareOf: (row: 
 
 /** A line as it is told, without what came of the steps. */
 function toTell({ item, more, also, limit }: Kept): Omit<StepOutcome, "column" | "value"> {
-  if (limit) return { step: item.step, key: item.reason.key, ...limit };
+  const { entry } = item.reason;
+  if (limit) { const { row, ...told } = limit; return { step: item.step, key: item.reason.key, ...told, keep: { level: entry!.level, row } }; }
   // The others of a line are neither its first value's times nor the further ones'.
+  const row = entry && !more.length ? entry.values.find((own) => labelOf({ column: { entry: { ...entry, values: [own] } }, row: 0 }) === item.reason.labels[item.place]) : undefined;
   const others = item.others - more.reduce((sum, { cases }) => sum + cases, 0), othersHeld = item.othersHeld - more.reduce((sum, { held }) => sum + held, 0), short = (label: string) => item.reason.entry ? label.slice(item.reason.key.length + 1) : label;
   return { step: item.step, key: item.reason.key, label: item.reason.labels[item.place], cases: item.cases, held: item.held, others, othersHeld,
-    ...(more.length ? { more: more.map((further) => ({ label: short(item.reason.labels[further.place]), cases: further.cases, held: further.held })) } : {}), ...(also.length ? { also: also.slice(0, MORE).map(({ reason, place }) => reason.entry ? reason.labels[place] : `by ${reason.labels[place]}`) } : {}) };
+    ...(more.length ? { more: more.map((further) => ({ label: short(item.reason.labels[further.place]), cases: further.cases, held: further.held })) } : {}), ...(also.length ? { also: also.slice(0, MORE).map(({ reason, place }) => reason.entry ? reason.labels[place] : `by ${reason.labels[place]}`) } : {}), ...(row ? { keep: { level: entry!.level, row } } : {}) };
 }
 
 /** All of a step's times with one value, whatever came of them. */

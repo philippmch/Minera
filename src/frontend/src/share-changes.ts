@@ -955,6 +955,8 @@ export function shareChangeTold({ deed, group, since, cases, held, others, inste
   // Round LM-C105: "Since Sep 2025 cases with Channel “Broker” make up 48% of all, 20% before. They take 4.9 days longer than the others: …"
   if (deed.kind === "of" && !group) {
     const take: ComparisonText[] = takes && duration ? [" They take ", { b: `${duration(Math.abs(takes[0] - takes[1]))} ${takes[0] > takes[1] ? "longer" : "less"}` }, ` than the others: ${duration(takes[0])} on average since then, the others ${duration(takes[1])}.`] : [];
+    // Round LM-C303: "cases with version “5.2.0” make up all of all, 4% before".
+    if (none(share(1)) === "all") return { head: [`${sinceWords(since)} `, { b: `all cases ${kindDone(deed.group.name)}` }, `, ${none(share(0))} before.`], rest: [...where, ...take], why: [...where, ...take] };
     return { head: [`${sinceWords(since)} `, { b: `${deed.group.name.words} make up ${none(share(1))}` }, ` of all, ${none(share(0))} before.`], rest: [...where, ...take], why: [...where, ...take] };
   }
   const what = deed.kind === "order" ? orderDone(deed, names) : deed.kind === "of" ? kindDone(deed.group.name) : deed.kind === "target" ? `${targetDoes(deed.target)} ${targetGoal(deed.target)}` : deed.kind === "alone" ? `go through ${deed.words}` : deed.kind === "ends" ? `${endWords(deed)} ${quoted(deed.step, names)}` : deed.kind === "through" ? `go through ${quoted(deed.step, names)}` : deed.kind === "next" ? `that come to ${quoted(deed.after, names)} ${onTo(deed)} to ${quoted(deed.step, names)}` : `do ${quoted(deed.step, names)} ${againWords(deed)}`;

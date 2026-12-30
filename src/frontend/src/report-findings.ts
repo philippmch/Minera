@@ -47,7 +47,7 @@ import { newStepsBesides, newStepSlices, newStepTable } from "./new-steps";
 import { standstillsKeptSlices, standstillSlices, standstillTable } from "./standstills";
 import { queueTable, queueWaitSlices } from "./queue-waits";
 import { outcomeStandOutTable } from "./outcomes";
-import { cameOut, saidOutcomeTable, withSaidSteps } from "./said-outcomes";
+import { cameOut, pairsWithoutCancelled, saidOutcomeTable, withoutCancelled, withSaidSteps } from "./said-outcomes";
 import { amountPerQuantity, numberStandOutTable } from "./numbers-by-value";
 import { stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
@@ -317,7 +317,7 @@ const NOTHING_DIFFERS = { longer: [], byStep: [], waitingLonger: [] } satisfies 
 /** Those found so far as the report has them; what is told only beside another one once that is found too. */
 const differencesOf = ({ standstills, newSteps, longer, through, waits, steps, outcomes, said, combined, numbers, own, late, skipped, week, queues, growing }: Partial<Differences>, activities: readonly string[]) => ({
   ...(standstills && { standstills }), ...(newSteps && { newSteps }), ...(longer && { longer }), ...(through && longer && { byStep: withoutOnesOfValues(through, longer) }), ...(waits && combined && { waitingLonger: withoutSentOn(waits, combined, activities) }),
-  ...(steps && { stepsLonger: steps }), ...(numbers && { numbers }), ...(own && { atOwnSteps: own }), ...(outcomes && { outcomes }), ...(said && { said }), ...(combined && outcomes && week && { combined: withoutSaidOfDay(withoutSaidAfter(combined, outcomes), week) }),
+  ...(steps && { stepsLonger: steps }), ...(numbers && { numbers }), ...(own && { atOwnSteps: own }), ...(outcomes && { outcomes: withoutCancelled(outcomes, said ?? []) }), ...(said && { said }), ...(combined && outcomes && week && { combined: withoutSaidOfDay(withoutSaidAfter(pairsWithoutCancelled(combined, said ?? []), outcomes), week) }),
   ...(late && { lateOutcomes: late }), ...(skipped && { skippedSteps: skipped }), ...(week && { weekTimes: week }), ...(queues && { queues }), ...(growing && { growing }),
 });
 

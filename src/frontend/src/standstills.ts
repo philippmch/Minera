@@ -170,7 +170,7 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
     yield;
     // Of one value only where all cases together went on.
     if (found.length > before) continue;
-    for (const { label, values, of } of columns) {
+    for (const { label, values, of, changes } of columns) {
       const many = new Int32Array(values.length), latest = notSince ? new Float64Array(values.length).fill(-Infinity) : null;
       // Round LM-C251: asked of every log as it opens, only those are gathered that have not been done for some days.
       if (latest) for (const at of events) { const value = of[caseOf[at]]; if (value !== NO_VALUE && moment(at) > latest[value]) latest[value] = moment(at); }
@@ -181,7 +181,7 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
       if (own.every((list) => !list)) continue;
       many.fill(0);
       for (let place = 0; place < events.length; place++) { const at = events[place], value = of[caseOf[at]], list = value < own.length ? own[value] : null; if (list) list[many[value]++] = at; }
-      for (const [value, list] of own.entries()) if (list) found.push(...ofThese(step, list, `${label} “${values[value]}”`, (index) => of[index] === value));
+      for (const [value, list] of own.entries()) if (list) found.push(...ofThese(step, list, `${label} “${values[value]}”`, (index) => of[index] === value).filter(({ still, last }) => !still || !changes || begunSince(last + DAYS * DAY, of, value)));
       yield;
     }
   }
@@ -285,6 +285,16 @@ function* foundSlices(table: LogCases["table"], clock: LogClock, measure: SpanMe
       const by = doer(events, last, Infinity);
       return { step, ...(where ? { where, among } : {}), last, next: final, still: true, ...(by ? { by } : {}), waited, usual, ids: Int32Array.from(held), waits: each, weight: held.length * (waited - usual) };
     }
+  }
+
+  /**
+   * Round LM-C303: an app's version 5.2.0 came on 1 November, and whoever did anything since has it: "With version “5.1.3”, “First Project Created”
+   * has not been done since 31 Oct" said that those with the old one are the ones who never came back. Of a value that cases leave for another one,
+   * it is asked whether any case has begun with it some days later.
+   */
+  function begunSince(last: number, of: Uint8Array, value: number): boolean {
+    for (let index = 0; index < size; index++) if (of[index] === value && offsets[index] < offsets[index + 1] && moment(offsets[index]) > last) return true;
+    return false;
   }
 
   /** Round QB: how many of the cases that came at these times should have gone on between `last` and `next`, by how long the others waited (`sorted`): the logarithm of the odds that none did. */

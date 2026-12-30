@@ -3173,17 +3173,20 @@ function asOneFinding<T extends Compared & { label: string; value: string; cases
   for (const entry of breakdowns) {
     // Numbers have an order of their own (numbersInOrder), and a case may hold several items of a list.
     // Round LM-C284: the codes of two kinds of fish in a customs tariff ("0302110000", "0303140000") have none: only one of them was told, the other among the "others".
-    if (entry.numeric && !writtenAsCodes(entry.key, entry.values.map(({ value }) => value.trim())) || entry.list || entry.dates || !(entry.perCase || entry.level === "case")) continue;
+    // Round LM-C303: but patients of ASA grade 3 and those of grade 4 both lie in recovery for 2.7 hours, the others 1.2: two lines, each with the other among its "others".
+    const numbers = entry.numeric && !writtenAsCodes(entry.key, entry.values.map(({ value }) => value.trim())) ? numbersOfColumn(entry)?.map(({ number }) => number).sort((a, b) => a - b) : null;
+    if (numbers === undefined || entry.list || entry.dates || !(entry.perCase || entry.level === "case")) continue;
     for (const sign of [1, -1]) {
       const own = out.filter((item) => entry.values.includes(item.row) && !item.onStep && !item.also && !item.row.band && !item.row.picked && Math.sign(gap(item)) === sign).sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)));
       if (own.length < 2) continue;
       const [lead] = own, all = allOf(lead), near = aboutAlike(own, all, timesOf);
       if (near.length < 2 || near.length > TOGETHER) continue;
+      if (numbers && !atOneEnd(numbers, near.map(({ value }) => Number(value)), out.filter((item) => entry.values.includes(item.row) && !item.onStep))) continue;
       const together = ascending(near.flatMap((item) => Array.from(timesOf(item))));
       const left = entry.more || entry.cases < size ? [] : entry.values.filter((row) => !near.some((item) => item.row === row)), most = together.length > NOT_THE_USUAL * all.length, others = left.length > 0 && left.length < near.length && (most || sign < 0) && !left.some(({ value }) => saysNothing(value));
       const part = others ? without(all, together) : together, compared = others || !most ? compareMedians(all, part, least) : null;
       if (!compared || Math.sign(gap({ ...lead, ...compared })) !== (others ? -sign : sign)) continue;
-      const told = others ? left : near.map(({ row }) => row).sort((a, b) => entry.values.indexOf(a) - entry.values.indexOf(b)), values = told.map(({ value }) => value), label = joinedLabel(told.map((row) => row.label));
+      const told = others ? left : near.map(({ row }) => row).sort((a, b) => numbers ? Number(a.value) - Number(b.value) : entry.values.indexOf(a) - entry.values.indexOf(b)), values = told.map(({ value }) => value), label = joinedLabel(told.map((row) => row.label));
       const row: AttributeValueRow = told.length === 1 ? told[0] : { label, value: label, values, cases: told.reduce((sum, { cases }) => sum + cases, 0), events: told.reduce((sum, { events }) => sum + events, 0), median: compared.median, mean: part.reduce((sum, took) => sum + took, 0) / part.length };
       if (told.length > 1) rowDurations.set(row, part);
       const item: T = { ...lead, ...compared, row, value: told.length === 1 ? row.value : label, label: `${entry.key} “${label}”` };
@@ -3191,6 +3194,14 @@ function asOneFinding<T extends Compared & { label: string; value: string; cases
     }
   }
   return out;
+}
+
+/** Round LM-C303: whether some numbers of a column are its lowest or its highest ones; not where the times go up or down with all that stand out, which is told of them together (numbers-in-order.ts). */
+function atOneEnd(numbers: readonly number[], near: readonly number[], found: readonly { value: string; median: number }[]): boolean {
+  const places = near.map((number) => numbers.indexOf(number)).sort((a, b) => a - b), [low, high] = [places[0], places[places.length - 1]];
+  if (low < 0 || high - low !== places.length - 1 || low > 0 && high < numbers.length - 1) return false;
+  const times = [...found].sort((a, b) => Number(a.value) - Number(b.value)).map(({ median }) => median);
+  return times.length < 3 || !times.every((time, at) => !at || time > times[at - 1]) && !times.every((time, at) => !at || time < times[at - 1]);
 }
 
 /**
@@ -3421,7 +3432,8 @@ function numberEnds<T extends Compared & { key: string; value: string; row: Attr
     if (!longer.length || !shorter.length || !(low(longer) > high(shorter) || low(shorter) > high(longer))) continue;
     for (const side of [longer, shorter]) {
       const furthest = side.reduce((best, item) => Math.abs(gap(item)) > Math.abs(gap(best)) ? item : best);
-      for (const item of side) if (item !== furthest) left.add(item);
+      // Round LM-C303: of those that take longer, the ones that do so by about as much are told with it ("ASA grade “3” or “4”", asOneFinding).
+      for (const item of side) if (item !== furthest && !(side === longer && longer.length <= TOGETHER && Math.abs(item.median - furthest.median) <= ONE_RANGE * Math.abs(gap(furthest)))) left.add(item);
     }
   }
   return (item) => !left.has(item);
@@ -4844,8 +4856,8 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
    * Whether cases through a step end otherwise than the rest, most of which never came to it; and those that did come past
    * it on another way: through a step that follows it, where both are taken, and that no case ends with.
    */
-  function* cameFurther(step: number, members: readonly number[]): Slices<{ further: boolean; past: number[] }> {
-    const having = new Uint8Array(traces.length), size = activities.length, ends = [new Float64Array(size), new Float64Array(size)], after = new Float64Array(size), both = new Float64Array(size), last = new Float64Array(size), times = new Float64Array(size), at = new Int32Array(size).fill(-1);
+  function* cameFurther(step: number, members: readonly number[]): Slices<{ further: boolean; past: number[]; /** Round LM-C303: the cases without the step that left off on the way to it. */ leftOff: number }> {
+    const having = new Uint8Array(traces.length), size = activities.length, ends = [new Float64Array(size), new Float64Array(size)], after = new Float64Array(size), both = new Float64Array(size), last = new Float64Array(size), times = new Float64Array(size), before = new Float64Array(size), at = new Int32Array(size).fill(-1);
     for (const index of members) having[index] = 1;
     yield* inChunks(timed.length, (from, to) => {
       for (let place = from; place < to; place++) {
@@ -4859,15 +4871,17 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
           if (at[activity] === index) continue;
           at[activity] = index;
           times[activity]++;
-          if (having[index]) { both[activity]++; if (first >= 0) after[activity]++; }
+          if (having[index]) { both[activity]++; if (first >= 0) after[activity]++; else before[activity]++; }
         }
       }
     });
     let alike = 0;
     for (let end = 0; end < size; end++) alike += Math.min(ends[1][end] / members.length, ends[0][end] / (timed.length - members.length));
-    if (alike >= 0.5) return { further: false, past: [] };
+    if (alike >= 0.5) return { further: false, past: [], leftOff: 0 };
+    // A step most cases with this one did before it, and that most cases go on from.
+    const leftOff = ends[0].reduce((sum, count, end) => sum + (end !== step && before[end] >= 0.5 * members.length && last[end] < 0.5 * times[end] ? count : 0), 0);
     const later = Array.from(after, (count, other) => other !== step && count >= DURATION_CASES && count >= 0.9 * both[other] && last[other] < 0.5 * times[other]);
-    return { further: true, past: later.includes(true) ? timed.filter((index) => !having[index] && traces[index].events.some((event) => later[event.activity])) : [] };
+    return { further: true, leftOff, past: later.includes(true) ? timed.filter((index) => !having[index] && traces[index].events.some((event) => later[event.activity])) : [] };
   }
   // Of two steps splitting the cases alike (collected or paid), the one with fewer cases leads: the rarer step tells more.
   found.sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)) || a.cases - b.cases || (a.label < b.label ? -1 : 1));
@@ -4900,7 +4914,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
     // Round LM-C122: of applications, "through “Hired”", "“Offer made”", "“Onsite interview”" and "“Phone interview”" were four lines
     // that said one thing: whoever comes further takes longer.
     if (item.kind === "through" && gap(item) > 0) {
-      const { further, past } = yield* cameFurther(item.step, item.members);
+      const { further, past, leftOff } = yield* cameFurther(item.step, item.members);
       const onTheWay = () => kept.some((lead) => { if (lead.kind !== "through" || gap(lead) <= 0) return false; marks.fill(0); for (const index of item.members) marks[index] = 1; return lead.members.reduce((sum, index) => sum + marks[index], 0) >= SAME_STEP_CASES * lead.members.length; });
       if (further && past.length >= DURATION_CASES) {
         const part = sortedOf(item.members), fair = sortedOf([...item.members, ...past]), compared = apart(fair, part) ? compareMedians(fair, part, least, false) : null;
@@ -4909,6 +4923,9 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
         continue;
       }
       if (further && onTheWay()) continue;
+      // Round LM-C303: "Cases going through “Checkout Started” take longer: typically 10.8 days, the others 1.3 days", of an app most of whose users leave
+      // off before it: whoever comes to a later step has taken longer to get there, and nobody came past it another way.
+      if (further && leftOff >= 0.5 * (timed.length - item.members.length)) continue;
     }
     kept.push(item);
   }

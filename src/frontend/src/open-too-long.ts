@@ -64,7 +64,8 @@ export function* openTooLongSlices({ names, offsets, steps, ends, ids }: FlatCas
   // The step it is clearest after (of those about as clear, the one with the least time to wait), and of the times after it the first: from then on it is no use.
   const found: (OpenTooLong & { weight: number })[] = [];
   for (const [at, step] of looked.entries()) for (let end = 0; end < width; end++) {
-    if (asked[end] === null || passing[end]) continue;
+    // Round LM-C303: "Of the cases still undecided more than 10 days after “Import Failed” none ends with “Import Failed”": they had been there already.
+    if (asked[end] === null || asked[end] === step || passing[end]) continue;
     const cases = new Float64Array(bands), ours = new Float64Array(bands);
     for (let band = bands - 1; band >= 0; band--) {
       for (let way = 0; way < width; way++) cases[band] += held[at][band * width + way];

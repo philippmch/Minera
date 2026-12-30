@@ -24,7 +24,7 @@ import { otherNumbersWords } from "../numbers-in-order";
 import { endedOtherwiseWords } from "../ended-otherwise";
 import { whereLongerWords } from "../where-longer";
 import { caseEndingSlices, casesLast } from "../open-cases";
-import { saidOutcomeSentence, withoutNextOfCases } from "../said-outcomes";
+import { pairsWithoutCancelled, saidOutcomeSentence, withoutCancelled, withoutNextOfCases } from "../said-outcomes";
 import { furtherStep, furtherValues, moreOften, movedLimit, newsFirst, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
 import { useAskAhead } from "./useAskAhead";
 import { useSliced } from "./useSliced";
@@ -218,7 +218,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   }, [asked], false);
   const longer = useMemo(() => slower && withoutOwnLonger(withoutLongerParts(slower.items, slower.combined ?? []), slower.own), [slower]);
   const byStep = useMemo(() => slower && withoutOnesOfValues(slower.steps ?? [], slower.items), [slower]);
-  const outcomes = slower?.outcomes ?? null, combined = slower?.combined ? pairsWithNewsFirst(withoutSaidAfter(slower.combined, outcomes ?? [])) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
+  const outcomes = useMemo(() => slower && withoutCancelled(slower.outcomes, slower.said), [slower]), combined = slower?.combined ? pairsWithNewsFirst(withoutSaidAfter(pairsWithoutCancelled(slower.combined, slower.said), outcomes ?? [])) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
   // Round LM-C278: cases that last until something ends them are counted with what they came to so far.
@@ -539,7 +539,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       {slower && [false, true].map((single) => { const told = withoutNextOfCases(slower.said, slower.combined ?? [], activities, outcomes ?? []).filter(({ on }) => (on !== undefined) === single); return told.length > 0 && (
         <div key={String(single)} className="attribute-breakdown-standout attribute-breakdown-said">
           <p className="filters-hint">{single ? `What came of single steps${part ? " (among these cases)" : ""}` : `What came of the cases${part ? last ? " (among these cases)" : " (among these cases, those still running not counted)" : last ? " (those that still go on are counted as well)" : " (those still running are not counted)"}`}:</p>
-          <ul>{told.map((item) => <li key={`${item.on ?? ""}:${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}</li>)}</ul>
+          <ul>{told.map((item) => <li key={`${item.on ?? ""}:${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{item.keep && item.on !== undefined && activities.includes(item.on) && standOutKeep({ key: item.key, label: item.label, ...item.keep }, item.keep.level === "event" ? activities.indexOf(item.on) : null)}</li>)}</ul>
         </div>
       ); })}
       {slower && slower.own.length > 0 && (

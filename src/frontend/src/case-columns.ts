@@ -30,6 +30,8 @@ export interface CaseColumn {
   tells: boolean;
   /** Round LM-C189: nearly all cases with a value have it in their last row and not in their first: it came of them ("score", in the row of the rating). */
   late?: true;
+  /** Round LM-C303: some cases have another value in their last row than in their first ("app version"): `of` is where they are now. */
+  changes?: true;
 }
 
 /** By "case:Priority" (a case attribute) or "event:Priority" (a column of the rows), as the breakdowns name them. */
@@ -236,7 +238,7 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     const order = names.map((_, place) => place).sort((a, b) => plain.compare(names[a], names[b]));
     const moved = new Uint8Array(names.length);
     order.forEach((place, at) => { moved[place] = at; });
-    columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && !(id.startsWith("event:") && column.changing > ONE_VALUE * column.cases && saysDoneYet(column.label, names)) && !namesMonths({ values: names.map((value) => ({ value })) }) && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))), ...(column.late >= FROM_START * column.cases && !givenOnTheWay(traces, column.label) ? { late: true as const } : {}), ...(came === null ? {} : { came }) });
+    columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && !(id.startsWith("event:") && column.changing > ONE_VALUE * column.cases && saysDoneYet(column.label, names)) && !namesMonths({ values: names.map((value) => ({ value })) }) && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))), ...(column.late >= FROM_START * column.cases && !givenOnTheWay(traces, column.label) ? { late: true as const } : {}), ...(came === null ? {} : { came }), ...(id.startsWith("event:") && column.changing > 0 ? { changes: true as const } : {}) });
   }
   // Round LM-C227: a number whose word stands in another column says nothing by itself, nor does the variant a process mining tool wrote down.
   for (const [id, column] of columns) {

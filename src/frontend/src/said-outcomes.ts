@@ -16,14 +16,14 @@ import type { CombinedCause } from "./combined-causes";
 import { furtherValues, outcomeShares, outcomeStandOutSlices, whereWords, type OutcomeShares, type OutcomeStandOut } from "./outcomes";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
-import { stepOutcomeSlices } from "./step-outcomes";
+import { stepOutcomeSlices, type StepOutcome } from "./step-outcomes";
 import type { ComparisonText } from "./compare";
 import { DID_NOT_COME } from "./not-come";
 import type { FlatCases } from "./flat-cases";
 import type { Trace } from "./types";
 
 /** Of the cases with a value (`label`: "Company “Norda Bank”"), and of the others, how many have `value` in the column `column`. */
-export interface SaidOutcome extends OutcomeShares { label: string; key: string; column: string; value: string; more?: readonly { label: string; cases: number; held: number }[]; also?: readonly string[]; within?: OutcomeStandOut["within"]; /** Round PA: the step it is told of alone, whose times are counted then, not the cases (step-outcomes.ts). */ on?: string; /** Round PF: `value` is the step that comes next after it. */ next?: true; }
+export interface SaidOutcome extends OutcomeShares { label: string; key: string; column: string; value: string; more?: readonly { label: string; cases: number; held: number }[]; also?: readonly string[]; within?: OutcomeStandOut["within"]; /** Round PA: the step it is told of alone, whose times are counted then, not the cases (step-outcomes.ts). */ on?: string; /** Round PF: `value` is the step that comes next after it. */ next?: true; /** Round LM-C303: the value as a filter asks for it, on that step. */ keep?: StepOutcome["keep"]; }
 
 /** Columns asked at most, different values of one, the part of the cases that must have one, and findings told. */
 const MOST_COLUMNS = 3, MOST_VALUES = 12, GIVEN = 0.8, TOLD = 4;
@@ -161,6 +161,33 @@ export const withoutNextOfCases = (said: readonly SaidOutcome[], combined: reado
   comes && !other && cause.kind === "on" && names[comes.step] === item.value && names[cause.step] === item.on && item.label === `${cause.key} ${cause.words}`)
   // Round LM-C300: that 20% of the bags with transfer "CDG" are mishandled once unloaded, and that "Mishandled" comes next in 21% of the times after "Unloaded" with airport "CDG".
   && !outcomes.some(({ after, step, twin, label }) => after && names[after.step] === item.on && [step, twin].some((own) => own !== undefined && names[own] === item.value) && quotedValue(label) !== null && quotedValue(label) === quotedValue(item.label)));
+/** How far a share of the cases that something came of and that of those a step is not reached by may lie apart. */
+const ALL_OF_THEM = 0.02;
+/**
+ * Round LM-C303: 22% of the orthopaedic operations are cancelled on the day, 4% of the others: beside it stood that 78% of them "go through “In theatre”",
+ * and that 74% of the planned ones do. What a column says came of the cases names why; that they come no further then is not told again.
+ */
+const cancelledShares = (said: readonly SaidOutcome[]): ReadonlyMap<string, number> => {
+  const shares = new Map<string, number>(), add = (labels: readonly string[], { cases, held, others, othersHeld }: OutcomeShares) => { if (cases && held / cases > othersHeld / Math.max(1, others)) shares.set([...labels].sort().join("\u0000"), held / cases); };
+  for (const item of said) if (item.on === undefined && NOT_THERE.test(item.value)) { add([item.label], item); if (item.within) add([item.label, item.within.label], item.within.there); }
+  return shares;
+};
+/** What is said of a case that did not go on: only this explains steps it lacks. */
+const NOT_THERE = new RegExp(`(?:cancel|annul|storn|withdr|abandon|abgesagt|abgebrochen|ausgefallen|zurückgezogen|afgezegd|geannuleerd|inst[aä]lld|aflyst|avlyst|odwołan|iptal)|${DID_NOT_COME.source}`, "iu");
+const onlyLacks = (shares: ReadonlyMap<string, number>, labels: readonly string[], { cases, held, others, othersHeld }: OutcomeShares): boolean => {
+  const share = shares.get([...labels].sort().join("\u0000"));
+  return share !== undefined && held / cases < othersHeld / others && Math.abs(1 - held / cases - share) <= ALL_OF_THEM;
+};
+/** The steps cases with a value come to less often, without those that they lack as they were cancelled. */
+export function withoutCancelled<T extends OutcomeStandOut>(outcomes: readonly T[], said: readonly SaidOutcome[]): T[] {
+  const shares = cancelledShares(said);
+  return shares.size ? outcomes.filter((item) => item.after !== undefined || item.before !== undefined || !onlyLacks(shares, [item.label], item)) : [...outcomes];
+}
+/** And so of two things together. */
+export function pairsWithoutCancelled(combined: readonly CombinedCause[], said: readonly SaidOutcome[]): CombinedCause[] {
+  const shares = cancelledShares(said);
+  return shares.size ? combined.filter(({ causes, comes }) => !comes || comes.after !== undefined || comes.again || !causes.every((cause) => cause.kind === "value") || !onlyLacks(shares, causes.map((cause) => cause.kind === "value" ? `${cause.key} ${cause.words}` : ""), comes)) : [...combined];
+}
 const quotedValue = (label: string): string | null => /“[^”]*”$/u.exec(label)?.[0].toLowerCase() ?? null;
 
 /** "; also by “Anna” (12%)": further values, or people. */
