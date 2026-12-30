@@ -81,7 +81,7 @@ function most<T>(all: readonly T[], of: (one: T) => string): { value: string; ca
 }
 
 export interface Unusual {
-  /** So many of the newer cases have something unusual about them. */ cases: number;
+  /** So many of the newer cases have something unusual about them, and which these are. */ cases: number; ids: readonly string[];
   /** What that is, a line each; `part`: the heading of the page that has more on it. */ lines: { part: string; said: Said }[];
 }
 /** What whoever opens the page has to know first. */
@@ -115,19 +115,19 @@ export function unusualIn(all: NewerAll): Unusual {
     const [{ from, step, now, before }] = times.longer, more = times.longer.length - 1;
     lines.push({ part: parts.times, said: [from === step ? `“${step}” is done again typically ` : `“${step}” typically comes `, bold(words(now)), ` after ${from === step ? "the time before" : `“${from}”`}, in ${own} ${words(before)}${more ? `; ${more === 1 ? "one more step takes" : `${number(more)} more steps take`} longer too` : ""}.`] });
   }
-  return { cases: ids.size, lines };
+  return { cases: ids.size, ids: [...ids], lines };
 }
-export function unusualHead({ cases, lines }: Unusual, of: number, own: string): Said {
+export function unusualHead({ cases, lines }: Omit<Unusual, "ids">, of: number, own: string): Said {
   if (!lines.length) return [`Nothing is unusual about ${of === 1 ? "this case" : `these ${number(of)} cases`}, held against those of ${own}.`];
   return cases ? [bold(cases), ` of ${number(of)} ${cases === 1 ? "cases has" : "cases have"} something unusual about ${cases === 1 ? "it" : "them"}:`] : [`No one of these ${number(of)} cases is unusual, but some steps take longer:`];
 }
 
-/** The page as a document: each part that has something to say, its cases in a table; `written`: the line under the title. */
-export function newerReport(all: NewerAll, written: string, nameOf: (id: string) => string = String): Report {
-  const { file, own, found, kept, slow, times, shares, words } = all, parts = partsOf(own), unusual = unusualIn(all), sections: ReportSection[] = [];
+/** The parts of the page that have something to say, in short first, each with its cases in a table of so many rows. */
+export function newerSections(all: NewerAll, nameOf: (id: string) => string = String, { rows: most, more }: { rows: number; more: (left: string) => string } = { rows: ROWS, more: (left) => `${left} more are in the Excel file of this page.` }): ReportSection[] {
+  const { own, found, kept, slow, times, shares, words } = all, parts = partsOf(own), unusual = unusualIn(all), sections: ReportSection[] = [];
   const said = (text: Said): ReportBlock => ({ kind: "text", text }), list = (items: Said[]): ReportBlock[] => items.length ? [{ kind: "list", items }] : [];
-  const table = <T>(headers: readonly string[], rows: readonly T[], row: (one: T) => string[]): ReportBlock[] => !rows.length ? [] : [{ kind: "table", columns: headers.map((header) => ({ header })), rows: rows.slice(0, ROWS).map(row) },
-    ...rows.length > ROWS ? [{ kind: "text" as const, small: true, text: [`${number(rows.length - ROWS)} more are in the Excel file of this page.`] }] : []];
+  const table = <T>(headers: readonly string[], rows: readonly T[], row: (one: T) => string[]): ReportBlock[] => !rows.length ? [] : [{ kind: "table", columns: headers.map((header) => ({ header })), rows: rows.slice(0, most).map(row) },
+    ...rows.length > most ? [{ kind: "text" as const, small: true, text: [more(number(rows.length - most))] }] : []];
   sections.push({ id: "summary", title: "In short", blocks: [said(unusualHead(unusual, found.cases, own)), ...list(unusual.lines.map((line) => line.said))] });
   if (kept) sections.push({ id: "rules", title: parts.kept, blocks: [said(keptHead(kept, found.cases, own)), ...list(kept.each.map((each, at) => keptSaid(each, own, shares.kept[at]))),
     ...table(["Case", "What it does not keep", "Last step"], kept.broken, ({ id, what, last }) => [nameOf(id), what.map((one) => `${one.words}: ${one.how}`).join("; "), last])] });
@@ -138,5 +138,10 @@ export function newerReport(all: NewerAll, written: string, nameOf: (id: string)
     ...table(["Case", "Duration", "What made it slow", "Last step"], slow.cases, (one) => [nameOf(one.id), `${words(one.seconds)}${one.open ? " so far" : ""}`, start(slowCaseWords(one, slow, words)), one.last])] });
   if (times.longer.length || times.there.length) sections.push({ id: "waits", title: parts.times, blocks: [...list(times.longer.map((one) => longerSaid(one, own, words))), ...times.there.length ? [said(thereSaid(times, own))] : [], ...shares.there[0] ? [said(sharedSaid(shares.there[0], own))] : [],
     ...table(["Case", "Last step", "There for", "95% went on within"], times.there, ({ id, step, seconds, usual }) => [nameOf(id), step, words(seconds), words(usual)])] });
+  return sections;
+}
+/** The page as a document; `written`: the line under the title. */
+export function newerReport(all: NewerAll, written: string, nameOf: (id: string) => string = String): Report {
+  const { file, own, found } = all, sections = newerSections(all, nameOf);
   return { title: `What is unusual in ${file}`, about: [[bold(file), ` · ${number(found.cases)} cases · ${number(found.events)} events${written && ` · ${written}`}`], [`Held against what the cases of ${own} did.`]], notes: "", sections };
 }

@@ -19,14 +19,14 @@ export function startSteps({ offsets, steps }: Pick<FlatCases, "offsets" | "step
   return new Set([...counts].filter(([, cases]) => cases >= STARTS * (to - from)).map(([step]) => step));
 }
 
-/** `cases`: so many of each log's began in an earlier one and were read on from there. */
-export interface BegunBeside { table: FlatCases; cases: readonly number[]; }
+/** `cases`: so many of each log's began in an earlier one and were read on from there; `on`: which these are, by their places. */
+export interface BegunBeside { table: FlatCases; cases: readonly number[]; on: ReadonlySet<number>; }
 /**
  * `table`: the cases of several logs, one log after the other; `until`: where those of each end. A case whose id an earlier log has as
  * well, and that begins there, gets the steps it lacks. Not one that starts as cases do: a file may number its cases from 1 again.
  */
 export function* begunBesideSlices(table: FlatCases, until: readonly number[]): Slices<BegunBeside> {
-  const { offsets, steps, ends, ids } = table, none: BegunBeside = { table, cases: until.map(() => 0) };
+  const { offsets, steps, ends, ids } = table, none: BegunBeside = { table, cases: until.map(() => 0), on: new Set() };
   const firsts = new Float64Array(ids.length).fill(NaN), spans = until.map(() => [Infinity, -Infinity]), logOf = (index: number) => until.findIndex((end) => index < end);
   yield* inChunks(ids.length, (from, to) => {
     let log = logOf(from);
@@ -69,5 +69,5 @@ export function* begunBesideSlices(table: FlatCases, until: readonly number[]): 
     for (let index = from; index < stop; index++) { for (const place of before.get(index) ?? []) put(place); for (let at = offsets[index]; at < offsets[index + 1]; at++) put(at); out.offsets[index + 1] = to; }
   });
   const begun = table.begun && Uint8Array.from(table.begun, (is, index) => before.has(index) ? 0 : is);
-  return { cases, table: { ...table, offsets: out.offsets, steps: out.steps, ends: out.ends, starts: out.starts, ...(out.of ? { people: { ...table.people!, of: out.of } } : {}), ...(begun ? { begun } : {}) } };
+  return { cases, on: new Set(before.keys()), table: { ...table, offsets: out.offsets, steps: out.steps, ends: out.ends, starts: out.starts, ...(out.of ? { people: { ...table.people!, of: out.of } } : {}), ...(begun ? { begun } : {}) } };
 }

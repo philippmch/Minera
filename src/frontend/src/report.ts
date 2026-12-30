@@ -25,7 +25,7 @@ import { OWNER_KEY } from "./owner-key";
 import { endsInShort, onlyTheseEndSo, slightInShort, strongInShort, toldOfEnds, endShare, type EndBoard } from "./how-they-end";
 import { shopGoal, shopGoalSentence } from "./shop-goal";
 import { shareOfCases, shareText } from "./share-words";
-import { amountLines, comparisonSentences, durationFigures, eachTime, eachTimeWhy, timesEach, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
+import { amountLines, comparisonSentences, durationFigures, HELD_BESIDE, eachTime, eachTimeWhy, timesEach, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import { FILTER_NAMES } from "./case-groups";
 import { answersNote } from "./asked-after";
 import type { DaysGroup } from "./days-group";
@@ -109,7 +109,7 @@ export type ReportBlock =
   | { kind: "table"; columns: ReportColumn[]; rows: string[][] }
   | ({ kind: "picture" } & ReportPicture);
 
-export type ReportSectionId = "summary" | "map" | "variants" | "usual" | "durations" | "waits" | "rules" | "work" | "differences" | "groups" | "ends" | "comparison" | "tables" | "steps" | "resources";
+export type ReportSectionId = "summary" | "unusual" | "map" | "variants" | "usual" | "durations" | "waits" | "rules" | "work" | "differences" | "groups" | "ends" | "comparison" | "tables" | "steps" | "resources";
 
 export interface ReportSection { id: ReportSectionId; title: string; blocks: ReportBlock[]; /** Round LM-C272: only if it is asked for: a time sheet's paths and waits. */ asked?: true; }
 
@@ -123,6 +123,7 @@ export interface Report {
 
 export const REPORT_SECTIONS: readonly { id: ReportSectionId; title: string }[] = [
   { id: "summary", title: "In short" },
+  { id: "unusual", title: "Beside the earlier export" },
   { id: "map", title: "Process map" },
   { id: "variants", title: "Most common paths" },
   { id: "usual", title: "Cases that go another way" },
@@ -1498,11 +1499,12 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
   const open = eachTime(compared, given), { far } = compared, each = timed && open ? timesEach(compared).slice(0, ROWS) : [], times = timed && !open ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], kinds = compared.kinds.filter((item) => item.notable).slice(0, ROWS), taken = compared.steps.filter((item) => item.step !== given && (item.notable || item.notableAgain)).slice(0, ROWS);
   const numbers = (compared.numbers ?? []).filter((item) => item.notable).slice(0, ROWS), hands = compared.hands.filter((item) => item.notable).slice(0, ROWS), next = compared.next.filter((item) => item.notable && item.from !== given && item.to !== given).slice(0, ROWS), { ends } = compared;
   return [
-    { kind: "text", text: [`${count(a.cases)} beside ${count(b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
+    { kind: "text", text: [`${count(compared.all?.[0] ?? a.cases)} beside ${count(compared.all?.[1] ?? b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
     { kind: "list", items: comparisonSentences(compared, names, { duration, share: shareText, given, byDuration, byEnd, ...(names[0].words === FILTER_NAMES[0].words ? { keptBy: f.filters } : {}) }) },
     ...(begunBefore ? [{ kind: "text" as const, small: true, text: [begunBefore] }] : []),
     { kind: "table", columns: [{ header: "" }, ...heads], rows: [
-      ["Cases", count(a.cases), count(b.cases)],
+      ...(compared.all ? [["Cases", ...compared.all.map(count)]] : []),
+      [compared.all ? HELD_BESIDE : "Cases", count(a.cases), count(b.cases)],
       ...(timed ? durationFigures(compared, time) : []),
       ["Steps per case", (Math.round(a.steps * 10) / 10).toLocaleString("en-US"), (Math.round(b.steps * 10) / 10).toLocaleString("en-US")],
       ["Do a step more than once", shareCell(a.repeating, a.cases), shareCell(b.repeating, b.cases)],

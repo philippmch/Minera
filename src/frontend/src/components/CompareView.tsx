@@ -4,7 +4,7 @@ import { handsTogether, handSteps } from "../who-did";
 import { useMemo, useState } from "react";
 import { besideAtFirst, EVERY, everyGroup, LOGS, manyGroups, OTHERS, RULES, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { combinedStandIn } from "../combined-log";
-import { amountLines, comparisonSentences, comparisonTables, durationFigures, eachTime, eachTimeWhy, mostlyOpen, timesEach, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
+import { amountLines, HELD_BESIDE, comparisonSentences, comparisonTables, durationFigures, eachTime, eachTimeWhy, mostlyOpen, timesEach, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
 import { numberRow } from "../numbers-by-value";
 import { smallShare } from "../broken-rules";
 import { ruleKey, ruleWords } from "../case-rules";
@@ -141,7 +141,7 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
             Compare with another log…<input type="file" className="visually-hidden" accept={LOG_FILE_ACCEPT} multiple disabled={busy} onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; openOther(files); }} /></label>}
         </div>}
       </section>
-      {joined && picked?.b && <JoinedNote names={[picked.a.name.short, picked.b.name.short]} joined={joined} renamed={state.renamed} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />}
+      {joined && picked?.b && <JoinedNote running={result !== null && !result.begunBefore && !result.compared.soon && result.compared.ends.running.some(Boolean)} names={[picked.a.name.short, picked.b.name.short]} joined={joined} renamed={state.renamed} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />}
       {together && <section className="panel compare-logs reveal" aria-label="The logs">
         <ul>{together.map((log, index) => <li key={index}><strong>{log.name}</strong>{log.span ? `: ${log.span}` : ""}{log.only.length ? `. Only here: ${listed(log.only)}` : ""}{log.begunBefore > 0 ? `. ${counted(log.begunBefore)} of it began in an earlier one of these and ${log.begunBefore === 1 ? "is" : "are"} read on from there` : ""}</li>)}</ul>
         <SameSteps asked={sameStepQuestions(together)} renamed={state.renamed} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />
@@ -187,7 +187,8 @@ function SincePanel({ since: { rows, head, names, day, shown, table }, busy, onF
 }
 
 /** Round LM-C67: the time each log covers, and what does not match between them. */
-function JoinedNote({ names, joined, renamed, same, onSame }: {
+function JoinedNote({ names, joined, running, renamed, same, onSame }: {
+  /** Round QW: cases that still run are among those compared, as it makes no difference. */ running: boolean;
   names: Pair<string>; joined: NonNullable<ReturnType<typeof useComparison>["joined"]>;
   renamed: readonly (readonly [string, string])[];
   /** Steps read as one under two names, and to change them. */
@@ -202,7 +203,7 @@ function JoinedNote({ names, joined, renamed, same, onSame }: {
       <SameSteps asked={only[0].length ? only[1].map((step) => ({ step, log: names[1], others: likeliestFirst(step, only[0]) })) : []} renamed={renamed} same={same} onSame={onSame} />
       {shared > 0 && <p className="filters-hint">{counted(shared)} {shared === 1 ? "has its id" : "have their ids"} in both logs, and {shared === 1 ? "counts" : "count"} in each.{begunBefore[late] > 0 && ` ${begunBefore[late] === shared ? shared === 1 ? "It" : "They" : count(begunBefore[late])} began in ${names[1 - late]} and ${begunBefore[late] === 1 ? "is" : "are"} read on from there, with the steps ${names[late]} lacks.`}</p>}
       {startsLeftOut !== null && <p className="filters-hint">Only “{names[startsLeftOut]}” knows when steps started, so both are read by when steps ended.</p>}
-      <p className="filters-hint">Cases still running where an export ends read shorter than they will be.</p>
+      {running && <p className="filters-hint">Cases still running where an export ends read shorter than they will be.</p>}
     </section>
   );
 }
@@ -215,12 +216,13 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
   const time = (seconds: number) => Number.isNaN(seconds) ? "–" : duration(seconds), typical = Math.max(compared.groups[0].median, compared.groups[1].median), spent = (seconds: number) => hardlyAny(seconds, typical) ? "0" : duration(seconds);
   const timed = a.timed > 0 && b.timed > 0 && (a.max > 0 || b.max > 0);
   const figures: [string, string, string][] = [
-    ["Cases", count(a.cases), count(b.cases)],
+    ...(compared.all ? [["Cases", count(compared.all[0]), count(compared.all[1])]] as [string, string, string][] : []),
+    [compared.all ? HELD_BESIDE : "Cases", count(a.cases), count(b.cases)],
     ...(timed ? durationFigures(compared, time) : []),
     ["Steps per case", oneDecimal(a.steps), oneDecimal(b.steps)],
     ["Do a step more than once", shareCell(a.repeating, a.cases), shareCell(b.repeating, b.cases)],
     ["Different paths", count(a.paths), count(b.paths)],
-    ...(ends.running[0] + ends.running[1] ? [["Probably still running", shareCell(ends.running[0], a.cases), shareCell(ends.running[1], b.cases)]] as [string, string, string][] : []),
+    ...(ends.running[0] + ends.running[1] ? [[compared.soon?.asFar ? "Still running by then" : "Probably still running", shareCell(ends.running[0], a.cases), shareCell(ends.running[1], b.cases)]] as [string, string, string][] : []),
     ...compared.targets.map(({ target, kept }) => [targetHead(target), ...kept.map(({ met, missed }) => met + missed ? shareCell(met, met + missed) : "–")] as [string, string, string]),
     ...(compared.amount ? amountLines(compared.amount) : []),
   ];
@@ -229,7 +231,7 @@ function Findings({ compared, keptBy, rulesLeft, names, both, given, byDuration,
   return (
     <>
       <section className="panel compare-short reveal" aria-label="In short">
-        <div className="panel-head"><h2>In short</h2><span className="panel-meta">{count(a.cases)} against {count(b.cases)} cases</span></div>
+        <div className="panel-head"><h2>In short</h2><span className="panel-meta">{count((compared.all ?? [a.cases])[0])} against {count(compared.all?.[1] ?? b.cases)} cases</span></div>
         <ul className="compare-sentences">{sentences.map((text, index) => <Sentence key={index} text={text} />)}</ul>
         {both > 0 && <p className="filters-hint">{counted(both)} belong to both; they count as {names[0].words}.</p>}
         {begunBefore && <p className="filters-hint">{begunBefore}</p>}

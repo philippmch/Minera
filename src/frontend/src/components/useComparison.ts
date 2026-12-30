@@ -5,9 +5,10 @@ import { tellingColumns } from "../attribute-breakdown";
 import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupNames, groupSides, EVERY, logGroups, LOGS, manyGroups, pickGroups, startingChoice, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { ruleResultSlices, inTables, type RuleResult } from "../case-rules";
 import { laterCaseSlices, runningCaseSlices, targetResultSlices, type TargetResult, type TargetSetting } from "../case-target";
+import { exportSidesSlices } from "../exports-beside";
 import { startSidesSlices } from "../late-starts";
 import { errorsAmong } from "../chance";
-import { compareSlices, QUESTIONS, tooSoonToTell, type Comparison, type GroupName, type Pair } from "../compare";
+import { compareSlices, QUESTIONS, tooSoonToTell, withEvery, type Comparison, type GroupName, type Pair } from "../compare";
 import { besideCell, CELL, useCell } from "../compared-cell";
 import { begunBesideSlices } from "../begun-beside";
 import { flatSpan, joinLogSlices, otherLogs, smallBeside, togetherSlices, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
@@ -85,9 +86,9 @@ const overviewsOf = sharedSlices<{ value: { value: GroupOverview; label: string 
 const OVERLAP = 0.25;
 
 /** Round QV: the cases that began in the one log and go on in the other, read on from there; `begunBefore`: how many of each log's. */
-function* readOn(joined: JoinedLogs): Slices<JoinedLogs & { begunBefore: Pair<number> }> {
-  const { table, cases } = yield* begunBesideSlices(joined.table, [joined.sides.indexOf(2) < 0 ? joined.sides.length : joined.sides.indexOf(2), joined.sides.length]);
-  return { ...joined, table, begunBefore: [cases[0], cases[1]] };
+function* readOn(joined: JoinedLogs): Slices<JoinedLogs & { begunBefore: Pair<number>; on: ReadonlySet<number> }> {
+  const { table, cases, on } = yield* begunBesideSlices(joined.table, [joined.sides.indexOf(2) < 0 ? joined.sides.length : joined.sides.indexOf(2), joined.sides.length]);
+  return { ...joined, table, on, begunBefore: [cases[0], cases[1]] };
 }
 
 /** "1 Jan 2024 to 31 Dec 2024": the days a log covers, on its own clock. */
@@ -176,8 +177,11 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
   const table = byFilter ? whole : byLog ? joined?.table ?? null : flat;
   const grouped = useMemo(() => byFilter ? { sides: rest!, both: 0 } : byLog ? joined && { sides: joined.sides, both: 0 } : picked && !picked.every && flat ? groupSides(flat.ids.length, picked.a, picked.b) : null, [byFilter, rest, byLog, joined, picked, flat]);
   // Round QC: by when they started, the cases of which the log has the last steps only stand all on one side; round QD: and those not over yet on the other.
-  const byDay = !aside && picked?.every === false && picked.grouping.id === "start", begun = useSliced(function* () { return byDay && flat && grouped ? running && (yield* startSidesSlices(flat, grouped.sides, [picked.a.name.words, groupNames(picked.a, picked.b)[1].words], running, end, clock)) : null; }, [byDay, flat, grouped, picked, running, end, clock], small);
-  const sides = useMemo(() => !byDay || !grouped ? grouped : begun && { ...grouped, sides: begun.sides }, [byDay, grouped, begun]);
+  const byDay = !aside && picked?.every === false && picked.grouping.id === "start", begun = useSliced(function* () {
+    // Round QW: of two exports those that had the same chance.
+    if (byLog && joined && picked && !picked.every) return resultsBeside && (yield* exportSidesSlices({ table: joined.table, sides: joined.sides, logs: [logOf(picked.a).table, logOf(picked.b!).table], on: joined.on, running: resultsBeside.running, names: [picked.a.name.short, picked.b!.name.short], duration }));
+    return byDay && flat && grouped ? running && (yield* startSidesSlices(flat, grouped.sides, [picked.a.name.words, groupNames(picked.a, picked.b)[1].words], running, end, clock)) : null; }, [byDay, flat, grouped, picked, running, end, clock, byLog, joined, resultsBeside, duration], byLog ? soon : small);
+  const held = byDay || byLog, sides = useMemo(() => !held || !grouped ? grouped : begun && { ...grouped, sides: begun.sides }, [held, grouped, begun]);
   const overview = useSliced(function* () {
     if (byLog && picked?.every) return together && { value: together.value && { value: together.value, label: "Log" } };
     if (!picked?.every || !flat || !results || !ruleResults || !later) return null;
@@ -196,22 +200,22 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     return when && (yield* stepChangeSlices({ table: flat, running }, [], when, new Set((yield* caseEndingSlices(traces, activities, null)).open?.start?.ids)));
   }, [byStart, flat, running, later, lazy, clock, measure, traces, activities], small);
   const compared = useSliced(function* () { 
-    const held = aside ? resultsBeside : results && ruleResults && { targets: results, rules: ruleResults, running };
-    if (!table || !sides || !held) return null;
-    const amount = chosenAmount(table.amounts, amountPicks), compare = function* () {
+    const asked = aside ? resultsBeside : results && ruleResults && { targets: results, rules: ruleResults, running };
+    if (!table || !sides || !asked) return null;
+    const amount = chosenAmount(table.amounts, amountPicks), asFar = held ? begun?.asFar : undefined, compare = function* () {
       const lacks = aside ? yield* missingInTable(table) : !breakdowns ? [] : yield* missingIn(traces, [breakdowns], () => missingValueSlices(traces, tellingColumns(breakdowns).filter((entry) => entry.level === "case" || entry.perCase)));
-      const own = !aside && picked!.grouping.id === CELL ? besideCell(table, lacks) : { table, missing: lacks, by: aside ? null : picked!.grouping.id };
-      const found = yield* compareSlices(own.table, sides.sides, measure, held.targets, amount, own.by, held.rules, held.running, own.missing), beside = found && (yield* phasesBesideSlices(own.table, sides.sides, held.running, phases, measure)), whole = found && { ...found, ...(beside ? { phases: beside } : {}), ...(yield* atOwnSteps()) };
+      const own = !aside && picked!.grouping.id === CELL ? besideCell(table, lacks) : { table: asFar?.table ?? table, missing: lacks, by: aside ? null : picked!.grouping.id };
+      const running = asFar?.running ?? asked.running, found = yield* compareSlices(own.table, sides.sides, measure, asked.targets, amount, own.by, asked.rules, running, own.missing), beside = found && (yield* phasesBesideSlices(own.table, sides.sides, running, phases, measure)), told = found && { ...found, ...(beside ? { phases: beside } : {}), ...(yield* atOwnSteps()) }, whole = told && byLog ? withEvery(told, sides.sides, grouped!.sides, amount) : told;
       if (!whole) return null;
-      if (byDay && begun?.soon) return tooSoonToTell(whole, begun.soon);
+      if (held && begun?.soon) return tooSoonToTell(whole, begun.soon);
       // Round QD: whoever came by a machine at any step is a case of many steps: only what is there among cases alike in that is told.
       const alike = aside ? null : yield* alikeSidesSlices(traces, table.names.length, sides.sides, picked!.a, picked!.b);
       if (!alike) {
         // Round QR: picked by how long they take, one group has all the slow cases.
-        const slow = held.running && (aside || picked!.grouping.id !== "duration") ? yield* slowBesideSlices({ table: own.table, running: held.running }, sides.sides, measure, aside ? null : picked!.a.given ?? null) : null;
+        const slow = asked.running && (aside || picked!.grouping.id !== "duration") ? yield* slowBesideSlices({ table: own.table, running: asked.running }, sides.sides, measure, aside ? null : picked!.a.given ?? null) : null;
         return slow ? { ...whole, slow } : whole;
       }
-      const again = yield* compareSlices(own.table, alike, measure, [], amount, own.by, held.rules, held.running, own.missing), phased = again && (yield* phasesBesideSlices(own.table, alike, held.running, phases, measure));
+      const again = yield* compareSlices(own.table, alike, measure, [], amount, own.by, asked.rules, asked.running, own.missing), phased = again && (yield* phasesBesideSlices(own.table, alike, asked.running, phases, measure));
       return stillThere(whole, phased ? { ...again, phases: phased } : again);
     };
     // Round QE: and what it takes at the machine's own steps.
@@ -221,13 +225,13 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
       const [told] = (yield* ownStepsSlices(table!, traces, measure, groups, { errors: errorsAmong(QUESTIONS * groups.length), asked: { group: 0, errors: errorsAmong(QUESTIONS) } }, b !== null)) ?? [];
       return told ? { ownSteps: told.found } : {};
     }
-    return { value: aside ? yield* compare() : yield* comparisonsOf(table, [picked!.grouping, picked!.a.id, picked!.b?.id, end, measure, held.running, JSON.stringify(phases), ...amountKey(amount), held.targets.length, ...held.targets, ...held.rules], compare) };
-  }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id, traces, breakdowns, phases, byDay, begun], soon);
+    return { value: aside ? yield* compare() : yield* comparisonsOf(table, [picked!.grouping, picked!.a.id, picked!.b?.id, end, measure, asked.running, JSON.stringify(phases), ...amountKey(amount), asked.targets.length, ...asked.targets, ...asked.rules], compare) };
+  }, [table, sides, measure, aside, resultsBeside, results, ruleResults, amountPicks, picked?.grouping.id, traces, breakdowns, phases, held, begun], soon);
   const result = useMemo(() => compared?.value && table && sides ? {
     compared: compared.value, names: byFilter ? FILTER_NAMES : groupNames(picked!.a, picked!.b), both: sides.both,
     ids: () => table.ids.filter((_, index) => grouped!.sides[index] === 1),
-    given: byFilter ? null : picked!.a.given ?? null, byDuration: picked?.grouping.id === "duration", byEnd: picked?.grouping.id === "end" && picked.a.given !== undefined, ...(byDay && begun?.note ? { begunBefore: begun.note } : {}),
-  } : null, [compared, table, sides, grouped, byFilter, picked, byDay, begun]);
+    given: byFilter ? null : picked!.a.given ?? null, byDuration: picked?.grouping.id === "duration", byEnd: picked?.grouping.id === "end" && picked.a.given !== undefined, ...(held && begun?.note ? { begunBefore: begun.note } : {}),
+  } : null, [compared, table, sides, grouped, byFilter, picked, held, begun]);
   return {
     clock, schedule, duration, targetSettings, setTargets, groupings, rulesLeft: aside && rules.some((rule) => !inTables(rule)), canFilter: rest !== null, byFilter, picked, result, logs, flat,
     overview: overview?.value ?? null, stepChanges,

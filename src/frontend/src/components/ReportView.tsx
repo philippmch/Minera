@@ -5,6 +5,7 @@ import { shownLogName } from "../opened-log-file";
 import type { OverdueRows } from "../overdue-rows";
 import { downloadBlob } from "../download";
 import { figuresCover, sheetWords } from "../workbook-cover";
+import { heldBeside } from "../held-beside";
 import { exportBaseName } from "../log-csv";
 import type { GraphLayout } from "../layout";
 import { loadedTraces, useTraces } from "../mine-traces";
@@ -137,10 +138,12 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const answers = useCrossTables(tables, ownTables, true), waiting = ownTables.length > 0 && !answers;
   const own = useMemo(() => answers ? ownTablesSection(answers, tables.duration) : null, [answers, tables.duration]);
   const many = tooManySteps(data);
+  // Round QW: which cases of a later export are unusual, where that was asked.
+  const held = filtered ? null : heldBeside(data.dataset, data.trace_count);
   const usual = useUsualWay({ data, requests: many ? null : checks, traces, ready, logEnd: logSpan?.[1] ?? null, clock: findings?.clock ?? null, small });
   // Round QM: the groups of Clustering.
   const groups = useGroupsSection({ data, available: checks !== null && !many, traces, ready, small }), asking = [usual, groups];
-  const sections = useMemo(() => findings && !waiting ? withSection(withSection(withOwnTables(many ? firstSections(findings) : reportSections(findings), own), usual.section), groups.section) : null, [findings, many, waiting, own, usual.section, groups.section]);
+  const sections = useMemo(() => findings && !waiting ? withSection(withSection(withSection(withOwnTables(many ? firstSections(findings) : reportSections(findings), own), usual.section), groups.section), held?.section ?? null) : null, [held, findings, many, waiting, own, usual.section, groups.section]);
   const written = (from: ReportFindings, all: readonly ReportSection[]): Report => ({
     title: title?.trim() || `${name}: process report`, about: reportAbout(from, shownLogName(data.dataset), new Date()), notes,
     sections: all.filter((section) => !isOff(section)),

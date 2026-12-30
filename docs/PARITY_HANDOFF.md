@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–QV (2026-11-05 to 2026-12-30, cloud container)
+## Review-fix loop, rounds T–QW (2026-11-05 to 2026-12-30, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,44 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round QW, the hundred-seventy-third usability round: two exports held side by side by the cases that had the same chance in both, and the unusual cases of a later export named on that export itself
+(big logs/speed/memory line, on QV). Frontend only.
+
+QV's first two ideas. A later export has of the cases before its time only those still open when it begins, the slow ones, and of those begun in its last weeks only what they have done so far. Beside eight months of the same process it read as quicker, where nothing had changed. And whoever went on to the newer file from "Newer events against this log" left behind which of its cases are unusual.
+
+| | before | now |
+|---|---|---|
+| Concrete lots, two months against ten | "On average they take 8.3 days shorter: 7.6 days less between “Moulds removed” and “Strength tested”" | "Within 28.8 days of their start 56% … had come to “Certificate issued”, 49% …: no notable difference" |
+| Claims, one month against seven | "typically take 15 days, … 18.4 days", "70% go through “Repair approved”, 77%" | neither; what is new stays: "24% go through “Assessor ordered”, 14%" |
+| Payouts | "On average they take 2.4 days shorter" | "Within 14.5 days of their start 51% …, 50% …" |
+| Steps per case, claims | 6.8 against 7.5 | 5.8 against 5.9 |
+| Orders (873,248 + 84,256 events) | all 16,564 against all 146,308 cases | 6,596 against 134,772 of them held side by side, Compare after 1.8 s |
+| "Open the newer file" | nothing of what was found | "17 cases of payouts_new.csv are unusual beside it", "Keep only these cases", and a part of the report "Beside the earlier export" with their tables |
+
+What changed:
+- **exports-beside.ts** (new): `exportSidesSlices` leaves out of either export the cases that had begun before it does (read on by begun-beside.ts, or under way or carried over by their looks) and those that started too late for nearly all to be over (late-starts.ts, now with an end for each log). Where an export is too short for that, the two are held to the same time. Each case of the longer one is read no further than one of the shorter could be by then (`asFar`), so that steps, ways on and waits compare. Where both are off by as much (two years of the same length) nothing is left out.
+- compare.ts: `all`, how many cases each has, beside "Of them held side by side"; amounts are still those of all cases. `tooSoonToTell` keeps what compares where both are read equally far.
+- **held-beside.ts** (new): what the page of newer events found, by the name of the file and how many cases it has, for the notice and the report of that file while the page is open. `newerSections` (newer-report.ts) writes it for both documents.
+
+Checked: in Chrome on payouts, claims, desk tickets, concrete, cultures, permits, two exports that are alike and the big pair; phone width and dark. Counts written apart in Python: “Assessor ordered” in 14 to 17% of the claims begun from January to July, 21% in August, 26% in September; the average order by the month it began (5.7 to 6.0 days, 8.0 in May). All 18 views walked on three logs, 955,032 events among them: no page error, no stop above 0.3 s. The whole frontend test run passes on the final code with LM-C312 (16,660 of 16,660, this round's own seven among them). No C++ changed.
+
+Known: targets are still counted by the whole of an earlier export's cases where the later one is short. "Every log, side by side" counts all cases, as before. What was found of a later export is forgotten with a reload.
+
+Lessons:
+- Leaving out the late cases on one side is not enough: the few very slow ones are over in the longer export only. Reading both equally far makes every figure comparable at once.
+- A gap that is left over is not always a bias: the big log's average was longer for one slow month. Count it apart before explaining it.
+
+Ideas for QX, biggest first:
+- "Every log, side by side" by the same rule, and with it "What each file shares" for more than two exports: since which one is DHL slow?
+- Targets by the same rule where the later export is short.
+- For targets that were missed: who did the late step.
+- What was found of a later export kept over a reload, and in "Save analysis".
+- The answer for split steps carries counts for every case (C++), so that the log need not be fetched to name them.
+- "Case paths as a prefix tree", "Event streams with every method" and the acquisition form still speak of methods; they are for those who look for them by name.
+- A diagram for POWL (it shows its own graph).
+- The workload of each person where some cells are empty: the backend refuses it ("workload resource must be a string", log_to_features.cpp).
+- The rest of the list under round QV.
 
 Round QV, the hundred-seventy-second usability round: whether what a newer export's unusual cases share is new or was always so, that page in a few sentences and as a Word document, and Compare for exports that hold only what happened since the last one
 (big logs/speed/memory line, on QU and LM-C311). Frontend only.

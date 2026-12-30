@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { withUnits } from "../unit-words";
 import { carriedFiltersOffer, type CarriedFilters } from "../carry-filters";
+import type { HeldBeside } from "../held-beside";
 import type { LogClock } from "../log-clock";
 
 /**
@@ -9,7 +10,7 @@ import type { LogClock } from "../log-clock";
  * them this log does not have. Round LM-C76: also those of an earlier export
  * of the same process, with its targets and what was compared on it.
  */
-export function CarriedFiltersNotice({ carried, dataset, activities, resources, columns, span, clock, caseIds, onApply, onHold, onCompare, onTogether, onDismiss }: {
+export function CarriedFiltersNotice({ carried, dataset, activities, resources, columns, span, clock, caseIds, onApply, held, onKeep, onHold, onCompare, onTogether, onDismiss }: {
   carried: CarriedFilters;
   dataset: string;
   activities: readonly string[];
@@ -21,6 +22,9 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   /** Round LM-C254: the ids of this log's cases, once they are loaded. */
   caseIds?: readonly string[] | null;
   onApply: (filters: CarriedFilters["filters"]) => void;
+  /** Round QW: what was found of this log's cases when they were held against the earlier export; `onKeep` filters it to the unusual ones. */
+  held?: Pick<HeldBeside, "ids" | "against"> | null;
+  onKeep?: () => void;
   /** Round QU: holds the cases of the later export against the earlier one's: which do what none did there, which take far longer. */
   onHold?: { later: string; earlier: string; go: () => void };
   /** Puts the two logs side by side, while the earlier one is still held by the page. */
@@ -48,6 +52,7 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
         {nothing ? <><strong>{carried.from}</strong> has the same columns and steps: another export of this process.</> : <><strong>{same ? `${carried.from} was ${did} before it was opened again` : `${carried.from} was ${did}`}:</strong>{" "}
         {onlyColumns ? added.map(({ name }) => `“${name}”`).join(", ") : offer.phrases.length ? offer.phrases.map(withUnits).join(" · ") : "its settings were changed"}.</>}
         {offer.missing.length > 0 && <> This log {offer.missing.join(" and ")}{offer.keepsNothing ? ", so the same filters would keep no case" : onlyColumns ? ", so cases may have nothing in them" : ""}.</>}
+        {held && held.against === carried.from && <> {held.ids.length ? <><strong>{held.ids.length.toLocaleString("en-US")} {held.ids.length === 1 ? "case" : "cases"}</strong> of {dataset} {held.ids.length === 1 ? "is" : "are"} unusual beside it; the <a href="#/view/report">report</a> says why.</> : <>No case of {dataset} is unusual beside it.</>}</>}
       </p>
       <span className="carried-filters-actions">
         {!nothing && offer.keepsNothing && moved}
@@ -55,6 +60,7 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
           ? button(moved ? "Leave out the time frame" : "Apply them without the time frame", offer.withoutTimeFrame, `${as}, leaving out its time frame${shown}`)
           : !(offer.keepsNothing && moved) && button(more ? "Set this log up the same way" : onlyColumns ? added.length === 1 ? "Add the same column" : "Add the same columns" : "Apply the same filters", offer.filters, `${as}${shown}`)}
         {!offer.keepsNothing && moved}
+        {onKeep && held && held.against === carried.from && held.ids.length > 0 && <button type="button" className="lifecycle-steps-action" onClick={onKeep} title="Filter the log to these cases, on every view">Keep only {held.ids.length === 1 ? "this case" : "these cases"}</button>}
         {onHold && <button type="button" className="lifecycle-steps-action" onClick={onHold.go} title={`Which cases of ${onHold.later} do what no case of ${onHold.earlier} does, take far longer, or go against the rules and targets set on it`}>What is unusual in {onHold.later === dataset ? "this one" : onHold.later}?</button>}
         {onCompare && <button type="button" className="lifecycle-steps-action" onClick={onCompare} title={`Put ${dataset} and ${carried.from} side by side: their times, steps and targets`}>Compare the two</button>}
         {onTogether && <button type="button" className="lifecycle-steps-action" onClick={onTogether} title={`Put ${carried.from} and ${dataset} together in one log. A case that is in both is read once, as the later one has it`}>Open both as one log</button>}

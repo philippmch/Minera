@@ -186,6 +186,7 @@ import { CELL, pickCell, type PickedCell } from "./compared-cell";
 import { keepEarlierLog, otherLogs, wholeFlatCases } from "./flat-cases";
 import { exportsBeside, exportsTogether, fileBefore, keptExports, laterExport } from "./exports-together";
 import { holdNewer } from "./components/NewerEvents";
+import { heldBeside } from "./held-beside";
 import { analysisBlob, analysisFileName, analysisLog, readAnalysisFile, type Analysis } from "./analysis-file";
 import { keepReportWords, reportWords } from "./report-words";
 import { keepWorkCalendar, setWorkingHours, shownCalendar, showWorkCalendar, workingHours } from "./working-hours";
@@ -2547,6 +2548,7 @@ export default function App() {
       {!emptied && (shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source?.baseline} filtered={Boolean(source && appliedFilters)} logSpan={source?.nearSpan ?? source?.span} wholeId={wholeId} />}
       {source && !mining && carriedFilters && !filtersActive && (hasSomethingCarried(carriedFilters) || comparesCarried(carriedFilters) && !comparingLogs) && (
         <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span} clock={source.clock} caseIds={wholeFlatCases(wholeId)?.ids}
+          held={heldBeside(data.dataset, data.trace_count)} onKeep={() => { const held = heldBeside(data.dataset, data.trace_count); if (held) filterCases([...held.ids], true, `cases unusual beside ${held.against}`); }}
           onHold={holdBeside(carriedFilters.from, carriedLater)}
           onCompare={comparesCarried(carriedFilters) && !comparingLogs ? () => { setCompareChoice({ ...NO_CHOICE, by: LOGS }); selectView("compare"); } : undefined}
           onTogether={comparesCarried(carriedFilters) && !(source && holdsTableRows(source.file)) ? openTogether([carriedFilters.from]) : undefined}

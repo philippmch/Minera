@@ -153,8 +153,10 @@ export interface Comparison {
   ownSteps?: OwnSteps;
   /** Round QD: the durations are only apart as cases of more steps are likelier to come to what the first group is told by (as-many-steps.ts); "partly": among cases of as many they still are, but no more than chance would have them. */
   asManySteps?: "wholly" | "partly";
+  /** Round QW: how many cases each group has, where only those of them that had the same chance are held side by side (exports-beside.ts). */
+  all?: Pair<number>;
   /** Round QD: the cases of one group started so late that only the quick ones are over (late-starts.ts): how many were over within the time they had, null in a list of closed cases. */
-  soon?: { within: WithinTime | null; /** In place of "of those that started late the log has only the quick ones". */ why?: string };
+  soon?: { within: WithinTime | null; /** In place of "of those that started late the log has only the quick ones". */ why?: string; /** Round QW: the cases of the one are read no further than those of the other could be by then: what they come to compares. */ asFar?: true };
 }
 
 export interface ComparedFar extends HowFar { apart: FarApart; typical: Pair<number>; durationsApart: boolean; /** Round QD: more or fewer of the one get to the end, as do others that go through as many steps. */ asManySteps?: true; }
@@ -214,11 +216,19 @@ export const mostlyOpen = ({ ends: { running }, groups: [a, b], soon }: Pick<Com
  * Round QD: two groups one of which had too little time: what its cases take, go through and end with so far is that of the quick ones, and no
  * finding. What kind of cases they are is.
  */
-export const tooSoonToTell = (compared: Comparison, soon: NonNullable<Comparison["soon"]>): Comparison => ({
+export const tooSoonToTell = (compared: Comparison, soon: NonNullable<Comparison["soon"]>): Comparison => soon.asFar ? { ...compared, soon, far: null, durationsApart: false, meansApart: false, ends: { ...compared.ends, behind: undefined } } : ({
   ...compared, soon, far: null, durationsApart: false, meansApart: false, ends: { ...compared.ends, early: true, behind: undefined, steps: compared.ends.steps.map((step) => ({ ...step, notable: false })) },
   steps: compared.steps.map((step) => ({ ...step, notable: false, notableAgain: false })), times: compared.times.map((time) => ({ ...time, notable: false })), next: compared.next.map((way) => ({ ...way, notable: false })),
   ...(compared.phases ? { phases: compared.phases.map((phase) => ({ ...phase, notable: false, notableAgain: false })) } : {}),
 });
+
+/** Round QW: cases of two exports held side by side by those of `sides`, with what all of them are (`every`) counted and worth. */
+export const withEvery = (compared: Comparison, sides: CaseSides, every: CaseSides, amount: ChosenAmount | null): Comparison => {
+  const all: Pair<number> = [0, 0].map((_, side) => every.reduce((sum, own) => sum + Number(own === side + 1), 0)) as [number, number];
+  return sides === every ? compared : { ...compared, all, ...(compared.amount && amount ? { amount: { ...compared.amount, groups: [1, 2].map((side) => amountFigures(amount.values, (index) => every[index] === side)) as unknown as Pair<AmountFigures> } } : {}) };
+};
+/** What the rows on how many cases there are are headed. */
+export const HELD_BESIDE = "Of them held side by side";
 
 /** How long the cases of each take, a row a figure: of those that mostly still run, how long they have taken so far. */
 export function durationFigures(compared: Pick<Comparison, "ends" | "groups" | "far" | "names" | "soon">, shown: (seconds: number) => string): [string, string, string][] {
@@ -1015,7 +1025,7 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
   const written = <Row,>(rows: Row[], kind: SheetColumnKind | undefined): Row[] => rows.map((own) => as(kind, own));
   return [
     { name: "Comparison", lines, columns: [{ header: "" }, { header: first, kind: "number" }, { header: second, kind: "number" }], rows: [
-      row("Cases", (f) => f.cases), row("Steps per case", (f) => f.steps),
+      ...(compared.all ? [as("count", ["Cases", ...compared.all])] : []), row(compared.all ? HELD_BESIDE : "Cases", (f) => f.cases), row("Steps per case", (f) => f.steps),
       row(`Typical duration${soFar} (${unit})`, (f) => hours(f.median)), row(`Average duration${soFar} (${unit})`, (f) => hours(f.mean)),
       ...(open ? [as("count", ["Probably still running", ...compared.ends.running])] : [row(`Nine in ten finish within (${unit})`, (f) => hours(f.p90))]), row(`Longest case${soFar} (${unit})`, (f) => hours(f.max)),
       ...(compared.far ? [as("count", [`Cases that get to “${names[compared.far.steps[compared.far.steps.length - 1]]}”`, ...compared.far.groups.map(({ came }) => came[came.length - 1])]), as("hours", [`Typical duration of those that get to the end (${unit})`, ...compared.far.typical.map(hours)])] : []),

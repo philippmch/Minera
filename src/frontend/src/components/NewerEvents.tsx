@@ -8,6 +8,7 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { newerCaseSlices } from "../newer-case";
 import { newerOdditySlices, newerTableCases, newerTables, newerTimesSlices, newerXesCases, oddityWords, type NewerCase, type NewerTable } from "../newer-events";
 import { newerReasonWords, newerSlowSlices, slowCaseWords, slowNowTables, type NewerSlow } from "../newer-slow";
+import { keepHeld } from "../held-beside";
 import { columnsToKeep, keptTables, newerJoinedSlices, newerKeptSlices } from "../newer-kept";
 import { KINDS, keptHead, keptSaid, kindSaid, LINES, longerSaid, newerReport, oddHead, partsOf, plainText, sharedSaid, slowHead, slowReasons, slowShared, thereSaid, unusualHead, unusualIn, type NewerAll, type NewerShares, type Said } from "../newer-report";
 import { newerSharedSlices, sharedTables, withTelling, type NewerGroup, type NewerShare, type SharedLine } from "../newer-shared";
@@ -167,6 +168,8 @@ export function NewerEvents({ data, columns, busy, onAdd, onOpen }: { data: Mine
   const parts = partsOf(own), told = shares ?? NO_SHARES;
   // Round QV: what is unusual stands first, once all of it is known, and can be passed on.
   const all: NewerAll | null = found && file && times && slow && shares && (!set || kept) ? { file: file.name, own, found, kept: set ? kept : null, slow: slow.found, times, shares, words } : null;
+  // Round QW: and is known of the newer file when that is opened by itself.
+  useEffect(() => { if (all) keepHeld(all, nameOf); }, [found, file, times, slow, shares, kept, set]); // eslint-disable-line react-hooks/exhaustive-deps
   const unusual = all && unusualIn(all), base = file ? `${file.name.replace(/\.[^.]+$/, "")} - new beside ${own.replace(/\.[^.]+$/, "")}` : "";
   const held = found && found.cases > 0 && !found.strange && <section key="kept" className="panel">
     <div className="panel-head"><h2>{parts.kept}</h2>{set && working && <span className="panel-meta">In working hours</span>}</div>
