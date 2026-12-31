@@ -24,8 +24,10 @@ import type { Trace } from "./types";
 /**
  * before: `b` only after `a`. has: every case has `a`. after: after `a` comes `b`. people: `a` and `b` by different
  * people. never: not both `a` and `b`. once: `a` at most once. unlike: no two cases with the same values in `columns`.
+ * Round RL: model: what a drawing of the process says (model-rules.ts): `a` in words, `b` the cases that do not keep to it;
+ * never set by hand, and its cases are found there.
  */
-export type RuleKind = "before" | "has" | "after" | "people" | "never" | "once" | "unlike";
+export type RuleKind = "before" | "has" | "after" | "people" | "never" | "once" | "unlike" | "model";
 export const RULE_KINDS: readonly RuleKind[] = ["before", "has", "after", "people", "never", "once", "unlike"];
 export const TWO_STEPS: ReadonlySet<RuleKind> = new Set(["before", "after", "people", "never"]);
 
@@ -57,7 +59,7 @@ export const ruleReady = ({ kind, a, b, columns, when }: CaseRule): boolean =>
   whenReady(when) && (kind === "unlike" ? (columns?.length ?? 0) > 0 : a !== "" && (!TWO_STEPS.has(kind) || b !== "" && (a !== b || kind === "after")));
 export const sameRule = (x: CaseRule, y: CaseRule): boolean => ruleKey(x) === ruleKey(y);
 export const ruleKey = ({ kind, a, b, columns, when }: CaseRule): string => JSON.stringify(kind === "unlike" ? [kind, [...columns ?? []].sort(), when?.column, when?.test, when?.value]
-  : [kind, ...(TWO_STEPS.has(kind) ? kind === "people" || kind === "never" ? [a, b].sort() : [a, b] : [a]), when?.column, when?.test, when?.value]);
+  : [kind, ...(TWO_STEPS.has(kind) || kind === "model" ? kind === "people" || kind === "never" ? [a, b].sort() : [a, b] : [a]), when?.column, when?.test, when?.value]);
 
 /** A list of stored rules, without what cannot be read. */
 export function readRules(value: unknown): CaseRule[] {
@@ -118,6 +120,7 @@ export function whenWords({ column, test, value }: RuleWhen): string {
 
 /** The rule in words: "“Paid” only after “Approved”, where Amount is 10,000 or more". */
 export function ruleWords({ kind, a, b, columns, when }: CaseRule): string {
+  if (kind === "model") return a;
   const said = kind === "before" ? `“${b}” only after “${a}”` : kind === "has" ? `Every case has “${a}”` : kind === "after" ? a === b ? `“${a}” is done again` : `After “${a}” comes “${b}”`
     : kind === "people" ? `“${a}” and “${b}” by different people` : kind === "never" ? `Never both “${a}” and “${b}”` : kind === "once" ? `“${a}” at most once`
       : `No two cases with the same ${list((columns ?? []).map(columnLabel))}`;
@@ -126,6 +129,7 @@ export function ruleWords({ kind, a, b, columns, when }: CaseRule): string {
 
 /** The cases that break it, in words, as the filters name them. */
 export function brokenWords({ kind, a, b, columns, when }: CaseRule): string {
+  if (kind === "model") return b;
   const said = kind === "before" ? `“${b}” without “${a}” before it` : kind === "has" ? `no “${a}”` : kind === "after" ? `“${a}” and no “${b}” after it`
     : kind === "people" ? `“${a}” and “${b}” by the same person` : kind === "never" ? `both “${a}” and “${b}”` : kind === "once" ? `“${a}” more than once`
       : `the same ${list((columns ?? []).map(columnLabel))} as another`;

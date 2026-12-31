@@ -20,6 +20,8 @@ export interface CheckedLog extends PickedLog {
   /** The first and last time (ms) of the log as opened. */
   logSpan?: readonly [number, number] | null;
   fileBase: string;
+  /** Round RL: every month beside the others, on Compare. */
+  onCompareMonths?: () => void;
 }
 
 /** Round QJ: how many cases do what a model says, what the others do instead, and which cases those are. */

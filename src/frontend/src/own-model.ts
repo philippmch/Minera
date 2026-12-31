@@ -108,6 +108,8 @@ export function modelToCheck(own: OwnModel): { file: File; left: string[] } {
 }
 
 const inLog = ({ match }: Pick<OwnModel, "match">, names: Names) => { const has = new Set(names); return [...match].filter(([, to]) => to.some((name) => has.has(name))); };
+/** Round RL: the log's steps a model draws. */
+export const matchedStepsOf = (own: Pick<OwnModel, "match">, names: Names): Set<string> => { const has = new Set(names); return new Set([...own.match.values()].flat().filter((name) => has.has(name))); };
 /** Whether so few of its steps were found that a check would say nothing: who opened it is asked for the names first. */
 export function tooFewFound(own: OwnModel, names: Names): boolean {
   const work = own.steps.filter(({ event }) => !event), of = work.length ? work : own.steps, found = new Set(inLog(own, names).map(([step]) => step));
@@ -132,6 +134,8 @@ export function rememberedModel(): RememberedModel | null {
   } catch { return null; }
 }
 export const forgetSessionModel = (): void => { session = null; };
+/** Round RL: the one checked since the page was opened. */
+export const sessionModel = (): RememberedModel | null => session;
 /** The model checked last, where this log has at least half of its steps: another export of the same process, or a part of it. */
 export function modelForLog(names: Names): RememberedModel | null {
   const held = rememberedModel();
@@ -146,7 +150,8 @@ const quoted = (names: readonly string[], most = 3) => { const shown = names.sli
 
 /** Which of the model's steps the log has, in sentences. */
 export function matchWords(own: OwnModel, names: Names): { head: string; lines: string[] } {
-  const all = own.steps.length, found = inLog(own, names), other = found.filter(([step, to]) => !to.includes(step)).length, held = new Set(found.map(([step]) => step)), asked = own.steps.filter(({ name }) => !held.has(name) && own.match.get(name)!.length).map(({ name }) => name), none = own.steps.filter(({ name }) => !own.match.get(name)!.length).map(({ name }) => name), lines: string[] = [];
+  // Round RL: a clock the log does not have is no step that was not found.
+  const steps = own.steps.filter(({ name, clock }) => !clock || own.match.get(name)!.length), all = steps.length, found = inLog(own, names), other = found.filter(([step, to]) => !to.includes(step)).length, held = new Set(found.map(([step]) => step)), asked = steps.filter(({ name }) => !held.has(name) && own.match.get(name)!.length).map(({ name }) => name), none = steps.filter(({ name }) => !own.match.get(name)!.length).map(({ name }) => name), lines: string[] = [];
   const head = found.length === all ? `${all === 1 ? "The model's one step is" : `All ${count(all)} steps of the model are`} in the log` : found.length ? `${count(found.length)} of the model's ${count(all)} steps ${found.length === 1 ? "is" : "are"} in the log` : `None of the model's ${count(all)} steps is in the log`;
   if (other) lines.push(other === found.length ? found.length === 1 ? "It has another name there." : "All of them have another name there." : `${count(other)} of them ${other === 1 ? "has" : "have"} another name there.`);
   if (none.length) lines.push(`${quoted(none)} ${none.length === 1 ? "was" : "were"} not found there, so no case is asked for ${none.length === 1 ? "it" : "them"}.`);
@@ -179,6 +184,7 @@ export function stepFigures(own: OwnModel, told: ReadonlyMap<string, StepCases>,
   for (const node of own.bpmn?.nodes ?? []) {
     if (node.process !== own.process || !isStep(node, own.bpmn!)) continue;
     const to = own.match.get(node.name) ?? [], held = told.get(node.name), other = to.filter((name) => has.has(name) && name !== node.name);
+    if (!to.length && node.sign === "timer") continue;
     if (!to.length || !held) { figures.set(node.id, { figure: null, wrong: null, tint: 0, absent: true, title: `${node.name}\nNot in the log: no case is asked for it.` }); continue; }
     const { done, left, more, moved, begin, stop } = held;
     figures.set(node.id, {

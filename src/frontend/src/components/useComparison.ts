@@ -22,6 +22,7 @@ import { endBoardSlices, withBoard } from "../how-they-end";
 import { groupOverviewSlices, OVERVIEW_GROUPS, type GroupOverview } from "../group-overview";
 import { clockDay, type LogClock } from "../log-clock";
 import { casePeriodSlices } from "../log-parts";
+import { comparedRuleSlices } from "../model-rules";
 import { missingInTable, missingValueSlices, type MissingValues } from "../missing-values";
 import { caseEndingSlices } from "../open-cases";
 import { stepChangeSlices, type ShareChange } from "../share-changes";
@@ -115,7 +116,7 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
   const found = otherLogs(wholeId), others = useMemo(() => found, [found.map((log) => `${log.id}\u0000${log.filtered}`).join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
   const byLog = asked.by === LOGS && others.length > 0;
   const needed = ready && (lazy ? !byFilter && asked.by !== "filter" && (asked.by !== LOGS || byLog) : true);
-  const { clock, end, schedule, measure, duration, small, activities, flat, breakdowns, amountPicks, name, targetSettings, setTargets, targets, running, later, results, rules, ruled, ruleResults, groupings: read, resources, systems, outsiders } =
+  const { clock, end, schedule, measure, duration, small, activities, flat, breakdowns, amountPicks, name, targetSettings, setTargets, targets, running, later, results, rules, ruled, ruleResults, counted, modelChanges, groupings: read, resources, systems, outsiders } =
     useGroupings({ data, traces, ready, filtered, wholeId, needed, listed: !(lazy && byLog), since: asked.since });
   const phases = usePhases(name);
   const groupings = useCell(name, flat, read), choice = useMemo(() => cellAsked && groupings && !groupings.some(({ id }) => id === CELL) ? { ...asked, by: null, a: null } : asked, [asked, cellAsked, groupings]);
@@ -137,14 +138,14 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
   // Round LM-C71: all of them, the earliest first.
   const together = useSliced(function* () {
     if (!byLog || !picked?.every) return null;
-    const { value, shown, all, begunBefore } = yield* everyLogSlices(picked.grouping.groups.map((group) => ({ group, log: logOf(group) })), choice.same, { targets, rules: ruled ? rules : [], measure, duration, amountPicks });
+    const { value, shown, all, begunBefore } = yield* everyLogSlices(picked.grouping.groups.map((group) => ({ group, log: logOf(group) })), choice.same, { targets, rules: ruled ? rules : [], counted, measure, duration, amountPicks });
     return { value, renamed: yield* renamedIn(all.table), logs: shown.map(({ group, log }, place) => ({ name: group.name.short, span: spanOf(log), only: all.only[place], lacks: all.lacks[place], begunBefore: begunBefore[place] })) };
-  }, [byLog, picked, choice.same, targets, rules, measure, amountPicks, duration], soon);
+  }, [byLog, picked, choice.same, targets, rules, measure, amountPicks, duration, counted, modelChanges], soon);
   // Of both logs, or of the whole one beside its filtered cases, each against its own end.
   const resultsBeside = useSliced(function* (): Slices<{ targets: TargetResult[]; rules: RuleResult[]; running: Uint8Array | null; /** Of two logs: up to which place each goes in the joined table, and when it ends (ms). */ logEnds?: readonly { until: number; end: number }[] } | null> {
     if (byFilter && whole) {
       const still = yield* runningCaseSlices(whole);
-      return { running: still, targets: targets.length ? yield* targetResultSlices(whole, targets, measure, still) : [], rules: ruled ? yield* ruleResultSlices(null, whole, still, rules) : [] };
+      return { running: still, targets: targets.length ? yield* targetResultSlices(whole, targets, measure, still) : [], rules: [...ruled ? yield* ruleResultSlices(null, whole, still, rules) : [], ...yield* comparedRuleSlices({ table: whole, running: still, end: flatSpan(whole)?.[1] ?? NaN }, counted)] };
     }
     if (!byLog || !picked || !joined) return null;
     // In the joined table, which knows the second log's steps by the first one's names and its times on the first one's clock.
@@ -154,8 +155,8 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice: 
     let last = NaN;
     for (let at = joined.table.offsets[one.length]; at < joined.table.ends.length; at++) if (!(joined.table.ends[at] <= last)) last = Number.isNaN(joined.table.ends[at]) ? last : joined.table.ends[at];
     const end = flatSpan(first)?.[1] ?? NaN, logEnds = [{ until: one.length, end }, { until: size, end: last }];
-    return { running: both, logEnds, targets: targets.length ? yield* targetResultSlices(joined.table, targets, measure, both, logEnds, (index) => index < one.length ? end : last) : [], rules: ruled ? yield* ruleResultSlices(null, joined.table, both, rules) : [] };
-  }, [targets, rules, measure, byFilter, whole, byLog, picked, joined], soon);
+    return { running: both, logEnds, targets: targets.length ? yield* targetResultSlices(joined.table, targets, measure, both, logEnds, (index) => index < one.length ? end : last) : [], rules: [...ruled ? yield* ruleResultSlices(null, joined.table, both, rules) : [], ...yield* comparedRuleSlices({ table: joined.table, running: both, end: NaN }, counted)] };
+  }, [targets, rules, measure, byFilter, whole, byLog, picked, joined, counted, modelChanges], soon);
   // Round LM-C152: exports that follow each other hold the open cases of the one before again.
   const since = useSliced(function* (): Slices<{ value: SinceState | null } | null> {
     if (!byLog || !picked || !logs || !picked.every && !joined) return null;

@@ -75,7 +75,7 @@ export function modelFlow(file: BpmnFile, process: string, match: StepMatch, nam
     }
     return { steps, ends };
   };
-  const notes = notesOf(file);
+  const notes = notesOf(file, process);
   const choices = nodes.flatMap((node): ModelChoice[] => {
     const flows = out.get(node.id) ?? [];
     // Two arrows out of a step with what decides written on them are a choice drawn without its diamond.
@@ -97,10 +97,29 @@ export function modelFlow(file: BpmnFile, process: string, match: StepMatch, nam
   return { choices, before: (id) => inLog.has(id) ? reachBack(id) : null, comes: reachBack, goes: (id) => { const node = byId.get(id); return node ? reach(after(node)) : { steps: new Set(), ends: false }; } };
 }
 
-/** Round RK: the remarks tied to a step, a choice or an arrow, by its id. */
-export function notesOf({ notes, links }: Pick<BpmnFile, "notes" | "links">): Map<string, string[]> {
+/** So far from a step a remark still stands beside it, in heights of a step; and so much farther the next one must be. */
+const BESIDE = 1.2, FARTHER = 1.5;
+/** Round RL: remarks no line ties to anything, by the step or choice they are drawn beside. Most who draw leave the dotted line out. */
+function looseNotes(file: BpmnFile, process: string, tied: ReadonlySet<string>): [note: string, node: string][] {
+  const shapes = planeOf(file, process)?.shapes;
+  if (!shapes) return [];
+  const all = file.nodes.flatMap(({ id, kind, process: own }) => { const box = shapes.get(id); return own === process && box && box.w > 0 && kind !== "subprocess" ? [{ id, kind, box }] : []; });
+  const heights = all.filter(({ kind }) => kind === "task").map(({ box }) => box.h).sort((a, b) => a - b), high = heights[heights.length >> 1] ?? 80;
+  return file.notes.flatMap(({ id, text }): [string, string][] => {
+    const own = shapes.get(id);
+    if (!text || !own || !(own.w > 0) || tied.has(id)) return [];
+    const near = all.map(({ id: node, box }) => ({ node, gap: Math.hypot(Math.max(0, box.x - own.x - own.w, own.x - box.x - box.w), Math.max(0, box.y - own.y - own.h, own.y - box.y - box.h)) })).sort((a, b) => a.gap - b.gap);
+    return near.length && near[0].gap <= BESIDE * high && (near.length < 2 || near[1].gap >= Math.max(FARTHER * near[0].gap, near[0].gap + 0.1 * high)) ? [[id, near[0].node]] : [];
+  });
+}
+
+/** Round RK: the remarks tied to a step, a choice or an arrow, by its id. `process`: also those only drawn beside one of its steps. */
+export function notesOf(file: BpmnFile, process: string): Map<string, string[]> {
+  const { notes, links } = file;
   const said = new Map(notes.filter(({ text }) => text).map(({ id, text }) => [id, text])), found = new Map<string, string[]>();
   for (const { from, to } of links) for (const [note, other] of [[from, to], [to, from]]) { const text = note === undefined ? undefined : said.get(note); if (text !== undefined && other !== undefined && !said.has(other)) { const held = found.get(other); if (held) held.push(text); else found.set(other, [text]); } }
+  const tied = new Set(links.flatMap(({ from, to }) => [from, to]).filter((id) => id !== undefined && said.has(id)) as string[]);
+  for (const [note, node] of looseNotes(file, process, tied)) { const held = found.get(node); if (held) held.push(said.get(note)!); else found.set(node, [said.get(note)!]); }
   return found;
 }
 

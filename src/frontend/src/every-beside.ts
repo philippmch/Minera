@@ -10,6 +10,8 @@ import { begunBesideSlices, startSteps, type BegunBeside } from "./begun-beside"
 import { chosenAmount, type AmountPick } from "./case-amounts";
 import type { CaseGroup } from "./case-groups";
 import { ruleResultSlices, type CaseRule } from "./case-rules";
+import type { DeadlineClock } from "./model-deadlines";
+import { comparedRuleSlices } from "./model-rules";
 import { laterCaseSlices, runningCaseSlices, RUNNING, targetResultSlices, type CaseTarget, type TargetResult } from "./case-target";
 import type { CaseSides, Pair } from "./compare";
 import { ALIKE, asFarSlices, begunEarlierSlices, exportSidesSlices, HAVING, KEPT, LEFT, type ExportsBeside } from "./exports-beside";
@@ -241,8 +243,8 @@ export interface EveryLogs {
   /** The logs, the earliest first, their cases in one table, and how many of each began in an earlier one. */ shown: readonly EveryLog[]; all: LogsTogether; begunBefore: readonly number[];
 }
 /** Round LM-C71: several logs side by side, the earliest first: by when they end, as the cases closed in May may have begun before those closed in April. `same`: steps that are one under two names. */
-export function* everyLogSlices(logs: readonly Omit<EveryLog, "span">[], same: readonly (readonly [string, string])[] | undefined, { targets, rules, measure, duration, amountPicks }: {
-  targets: readonly CaseTarget[]; rules: readonly CaseRule[]; measure: SpanMeasure; duration: (seconds: number) => string; amountPicks?: readonly AmountPick[];
+export function* everyLogSlices(logs: readonly Omit<EveryLog, "span">[], same: readonly (readonly [string, string])[] | undefined, { targets, rules, counted, measure, duration, amountPicks }: {
+  targets: readonly CaseTarget[]; rules: readonly CaseRule[]; /** Round RL: how the times a drawing of one's own gives are counted; without it nothing is held against one. */ counted?: DeadlineClock; measure: SpanMeasure; duration: (seconds: number) => string; amountPicks?: readonly AmountPick[];
 }): Slices<EveryLogs> {
   const shown = logs.map((item): EveryLog => ({ ...item, span: flatSpan(item.log.table) })).sort((a, b) => (a.span?.[1] ?? Infinity) - (b.span?.[1] ?? Infinity) || (a.span?.[0] ?? 0) - (b.span?.[0] ?? 0));
   const apart = yield* togetherSlices(shown.map(({ log }) => log), same), read = yield* begunBesideSlices(apart.table, apart.until), all: LogsTogether = { ...apart, table: read.table }, { until, ends } = all, size = all.table.ids.length, still = new Uint8Array(size), coming = new Float32Array(size), firstOf = (place: number) => place ? until[place - 1] : 0;
@@ -252,7 +254,7 @@ export function* everyLogSlices(logs: readonly Omit<EveryLog, "span">[], same: r
   const inOrder = followEachOther(shown.map(({ span }) => span));
   const tried = ends.every(Number.isFinite) ? yield* everyBesideSlices({ logs: shown.map(({ log }) => log.table), names: shown.map(({ group }) => group.name.short), read, until, ends, running: still, duration }) : null, beside = tried === "short" ? null : tried;
   const held = targets.length ? yield* targetResultSlices(all.table, targets, measure, still, until.map((stop, place) => ({ until: stop, end: ends[place] })), beside?.untilOf ?? ((index) => ends[until.findIndex((stop) => index < stop)])) : [];
-  const kept = rules.length ? yield* ruleResultSlices(null, all.table, still, rules) : [], amount = chosenAmount(all.table.amounts, amountPicks);
+  const kept = [...rules.length ? yield* ruleResultSlices(null, all.table, still, rules) : [], ...counted ? yield* comparedRuleSlices({ table: all.table, running: still, end: NaN }, counted) : []], amount = chosenAmount(all.table.amounts, amountPicks);
   const groups = shown.map(({ group }, place): CaseGroup => ({ ...group, holds: (index) => index < until[place] && index >= firstOf(place) })), found = (value: GroupOverview | null): EveryLogs => ({ value, shown, all, begunBefore: read.cases });
   if (!beside) {
     const value = yield* groupOverviewSlices(all.table, groups, measure, inOrder, { running: still, later: coming, targets: held, rules: kept, amount, ...(tried ? { untold: true } : {}) }), every = new Uint8Array(size);

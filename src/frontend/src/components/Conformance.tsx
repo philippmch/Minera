@@ -6,6 +6,7 @@ import { CheckedCases, type CheckedLog } from "./CheckedCases";
 import { modelCheck, type ModelCheck } from "../model-check";
 import { keepCheck, keptCheck, pathsModelName, type CheckStep } from "../kept-checks";
 import { knownOf, modelForLog, modelToCheck, openOwnModel, rememberModel, tooFewFound, withUndrawn, type OwnModel } from "../own-model";
+import { keepFormer, knownOfVersion } from "../model-versions";
 import { OwnModelNames, OwnModelResult, type OwnModelView } from "./OwnModel";
 import { modelPaths } from "../model-paths";
 import { MainStepsOffer } from "./MainStepsOffer";
@@ -321,7 +322,7 @@ export function Conformance({
       setImportedFile(model?.name ?? file.name);
       setOwn(model);
       setAsked(null);
-      if (model) rememberModel(model);
+      if (model) { keepFormer(model, logNames); rememberModel(model); }
       setMinerId(IMPORTED);
       chooseMethod(method ?? "alignments");
     } catch (cause) {
@@ -342,7 +343,7 @@ export function Conformance({
     setImporting(true);
     setImportError(null);
     setPathsError(null);
-    const read = await openOwnModel(file, logNames, before).catch(() => null), model = read && !before.uncounted && !tooFewFound(read, logNames) ? withUndrawn(read, data) : read;
+    const read = await openOwnModel(file, logNames, before).catch(() => null), version = read && knownOfVersion(read, logNames), model = version !== read ? version : read && !before.uncounted && !tooFewFound(read, logNames) ? withUndrawn(read, data) : read;
     if (sequence !== uploadSequence.current || requestedAnalysis !== analysisIdentity.current.id) return;
     if (!model) return otherwise();
     if (tooFewFound(model, logNames)) { setAsked(model); setImporting(false); setStep("miner"); return; }
@@ -539,7 +540,7 @@ export function Conformance({
           ) : method.artifact === "alignments" ? (
             <Alignments
               key={isImported ? `${minerId}-${importedGeneration}` : minerId}
-              own={isImported && currentImported && own ? { own, left: modelToCheck(own).left, busy: importing, error: importError, onChange: (next) => { setOwn(next); rememberModel(next); }, onCheck: (next) => void checkOwn(next) } : undefined}
+              own={isImported && currentImported && own ? { own, left: modelToCheck(own).left, busy: importing, error: importError, onChange: (next) => { setOwn(next); rememberModel(next); }, onCheck: (next) => void checkOwn(next), ...(own.bpmn ? { onVersion: (file: File) => void openModel(file) } : {}) } : undefined}
               data={viewData}
               minerId={minerId}
               minerName={minerName}

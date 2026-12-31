@@ -38,6 +38,7 @@ const SHOWN = 10, MORE = 40;
 const KIND_WORDS: Record<RuleKind, string> = {
   before: "A step only after another", people: "Two steps by different people", unlike: "Nothing twice", has: "A step in every case",
   after: "A step after another", never: "Never both of two steps", once: "A step at most once",
+  model: "",
 };
 const KIND_ORDER: readonly RuleKind[] = ["before", "people", "unlike", "has", "after", "never", "once"];
 const TEST_WORDS: Record<RuleTest, string> = { is: "is", not: "is not", from: "is at least", below: "is below", holds: "holds", lacks: "does not hold" };

@@ -6,7 +6,7 @@
 import type { StepFigure } from "./bpmn-picture";
 import { amountKind, amountTextOf, amountValues, type AmountColumn } from "./case-amounts";
 import { NO_VALUE, saysOutcome } from "./case-columns";
-import { MET, MISSED, NOT_FOR, OPEN, RUNNING } from "./case-target";
+import { MET, MISSED, NOT_FOR, RUNNING } from "./case-target";
 import type { RuleResult } from "./case-rules";
 import { foundRuleSlices, type FoundRule } from "./choice-found";
 import { choiceTexts, conditionWords, meets, numberConditions, saysNo, saysYes, valuesSaid } from "./choice-words";
@@ -191,10 +191,13 @@ const valueWords = ({ label, words }: ChoiceRule, way: number) => `${label} ${wo
 /** The cases meant, as a filter and the comparison name them. */
 export const brokenWords = ({ choice: { branches }, rule }: ChoiceTaken, way: number | null): string => way === null || !rule ? "cases that go another way than the model says" : `cases with ${valueWords(rule, way)} that do not go ${wayWords(branches[way])}`;
 
-/** The choice as a rule the cases are held to, for with which value it is broken most often and since when. */
-export function choiceRule({ rule, ways, kept }: ChoiceTaken, running: Uint8Array): RuleResult {
+/**
+ * The choice as a rule the cases are held to, for with which value it is broken most often and since when. Round RL: a case that has
+ * not come to it yet says nothing of how it will go: taken for one that may yet go wrong, a change of the last weeks was never told.
+ */
+export function choiceRule({ rule, ways, kept }: ChoiceTaken): RuleResult {
   const broken = brokenAt({ kept }), wrong = new Set(broken), asked = new Set(kept.map(({ way }) => way));
-  const met = Int8Array.from(ways, (went, index) => wrong.has(index) ? MISSED : !rule || !asked.has(rule.want[index]) ? NOT_FOR : went ? MET : running[index] === RUNNING ? OPEN : NOT_FOR);
+  const met = Int8Array.from(ways, (went, index) => wrong.has(index) ? MISSED : !rule || !asked.has(rule.want[index]) ? NOT_FOR : went ? MET : NOT_FOR);
   return { rule: { kind: "has", a: "", b: "" }, met, kept: { met: met.reduce((sum, how) => sum + Number(how === MET), 0), missed: broken.length }, broken, how: null, groups: null, missing: null, cut: 0 };
 }
 

@@ -102,7 +102,7 @@ describe("round RJ: whether the choices are kept to", () => {
     expect(keptWords(one).line).toBe("92 of 100 cases go the way Loan amount says.");
     expect(waysWords(one)).toBe("Of 100 cases 67 go “no”, to “File the papers” (67%), 33 “yes”, to “Second vote” (33%).");
     expect(brokenAt(one)).toHaveLength(8);
-    const { met, kept } = choiceRule(one, new Uint8Array(100));
+    const { met, kept } = choiceRule(one);
     expect([kept, met[0], met[90], met.includes(NOT_FOR)]).toEqual([{ met: 92, missed: 8 }, MET, MISSED, false]);
   });
   it("says so where all are, and asks nothing of cases that never came to it", () => {

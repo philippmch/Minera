@@ -17502,6 +17502,45 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RL, the hundred-eighty-eighth usability round: a company's own process drawing (BPMN) is held against groups, periods and two logs, a new version of it is put beside the former one, and more of what stands in it is read
+(big logs/speed/memory line, on RK, with LM-C325 merged). Frontend only.
+
+RI to RK told how a log keeps to a drawing. The next questions are where and since when: does Köln keep to it less often than the others, did it get better since the training, and once the process is drawn anew, since when is the new way lived and who still goes the old one? Compare knew the rules set by hand and nothing of the drawing, and Conformance forgot a drawing the moment the next one was opened.
+
+| | before | now |
+|---|---|---|
+| Compare, after a drawing was checked on Conformance | without it | its steps, times and choices are rules there: groups, months side by side, filter against the rest, two logs, "The rules they break", the report's comparison and Excel. "Leave it out" takes them away |
+| Since when a time or a choice is kept to better | only after "Show the cases" | at the finding and in the report: "Fewer since May 2025: 3% of the cases started since then, 22% before"; "Month by month" leads to Compare |
+| neu.bpmn after zeit.bpmn, 3,778 loans | zeit.bpmn was forgotten | "neu.bpmn beside zeit.bpmn": 1,202 cases take the steps of the one, 1,800 of the other, 451 of both; "Since May 2025 at least 52% … 11% before"; each group to compare or keep; a table of what changed (steps, names, lanes, order, times, choices), each with how the cases keep to it; back to the other one with a click |
+| "max. 5 Tage" beside a step without a line | not read | read, where one step is clearly the nearest |
+| "Durchlaufzeit gesamt max. 30 Tage" | not read, or taken for the time of the step it is tied to | held against the whole case: 1,122 of 2,876 |
+| A clock ("Every Monday", "Widerrufsfrist 5 Tage") | "was not found" in the log | not missed |
+
+What changed:
+- model-rules.ts (new): `keepModelCheck` keeps what each check found of each path; `modelFitSlices` finds the cases of any log again by their paths and says nothing where under 98% of them are known; `sharedModelRules`, `comparedRuleSlices` give at most eight rules (kind "model" in case-rules.ts, never stored or picked by hand).
+- model-versions.ts (new): `keepFormer` (called before the new one is remembered; both must draw most of the same steps of the log), `knownOfVersion` (names, columns and what does not count are taken over, but not for a step the new one draws), `versionsSlices`, `versionLines`, `versionGroups`, `versionTables`.
+- model-choices.ts: a case that has not come to a choice says nothing of it. Counted as one that may yet go wrong, no change of the last months was ever told.
+- model-flow.ts: `looseNotes`; model-deadlines.ts: `whole`; model-steps.ts: `clock`.
+
+Checked against counts made apart from the app in Python (rl/mkneu.py, mklose.py): 405, 408, 298 and 1,313 loans, 1,018 ended after more than 30 days and 104 still open. In Chrome: desktop, phone, dark, both ways round, after a filter, two logs, the report as a web page, the Excel file. On 855,064 events the first drawing takes 3.4 s, the second beside it 3.8 s, month by month 1.7 s, the longest stop of the page 0.12 s. No C++ changed. The whole frontend test run with LM-C325 merged: 17,141 of 17,141, in two shards side by side with `--testTimeout=20000` (under 11 minutes, 14 as one run). Eighteen rules of this round switched off one at a time: a test fails for each, for four of them only after the tests were sharpened.
+
+Lessons:
+- What is still open must be weighed by what it can say: for a time it is the late ones that are open, for a choice nobody is.
+- The same time counted from another step is another time ("max. 5 Tage" after "Geldwäsche geprüft"); the table names the step where it differs.
+- The report's check boxes carry a blank before their words: `getByLabel(/^Cases/)` does not find them.
+
+Ideas for RM, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- A time whose step before was skipped is not counted ("max. 5 Tage" for cases without the money laundering check): count from the last drawn step they did, and say so.
+- The former version is only checked against a log if it was opened in it; the page asks for it. It could check both by itself.
+- Compare holds groups against one version, not against both.
+- A way that ends everything (a "terminate" end) while others go on: the others are still asked for.
+- Token replay, footprints and decisions of a drawing use the log's names; "Simulate this model" still takes the drawing's own.
+- Without places in the file there is no picture, and so no switch to the waits and no buttons for another version or month by month.
+- The folded expert forms, the pages under Reference API and "Complete … results" still speak of adapters, native responses and typed values; Relate logs, Event streams and "Simulate a log" were not redone.
+- Object-centric comparison: nothing is said of how kinds go together, and it has no download.
+- The smaller ones under "Ideas for RJ" below stand.
+
 Round RK, the hundred-eighty-seventh usability round: the times written in a company's own process drawing (BPMN) are held against the log, the limit people really go by is told, and nearly every drawing can be checked
 (big logs/speed/memory line, on RJ). Frontend only.
 

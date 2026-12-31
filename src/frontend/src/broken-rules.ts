@@ -59,6 +59,7 @@ export function breaches({ rule, broken, how, groups }: RuleResult, traces: read
       case "people": { const who = personOfBoth(traces[index], a, b); return { index, at: Math.max(...[firstA, firstB].map(time)), who, what: `both by ${who}` }; }
       case "never": return { index, at: Math.max(...[firstA, firstB].map(time)), who: doer(index, time(firstA) > time(firstB) ? a : b, "first"), what: `“${time(firstA) > time(firstB) ? rule.b : rule.a}”, then “${time(firstA) > time(firstB) ? rule.a : rule.b}”` };
       case "once": return { index, at: time(secondA), who: doer(index, a, "last"), what: `${count(timesA)} times` };
+      case "model": return { index, at: time(last), who: "", what: rule.b };
       case "unlike": {
         const others = groups!.get(index)!.filter((other) => other !== index), values = rule.columns!.map((id) => caseText(traces[index], id)).join(", ");
         return { index, at: time(offsets[index]), who: "", what: `${values}: as ${others.slice(0, NAMED).map((other) => ids[other]).join(", ")}${others.length > NAMED ? ` and ${count(others.length - NAMED)} more` : ""}` };

@@ -9,7 +9,7 @@ import { likeliestFirst } from "./same-steps";
 import { stepSpelling } from "./step-names";
 
 /** A step of the model, by its name; `event`: drawn as an event ("Vertrag unterschrieben") and not as work. */
-export interface ModelStep { name: string; event: boolean; }
+export interface ModelStep { name: string; event: boolean; /** Round RL: a clock, "Cooling-off 5 days" or "Every Monday": the log need not know it. */ clock?: true; }
 /** The log's steps each of the model's steps stands for: several where it is any of them, none where the log does not have it. */
 export type StepMatch = ReadonlyMap<string, readonly string[]>;
 export interface GuessedSteps { match: StepMatch; /** Steps taken for one another that are named rather differently. */ unsure: ReadonlySet<string>; }
@@ -124,7 +124,7 @@ export function drawnSteps(file: BpmnFile, process: string): ModelStep[] {
       const node = byId.get(waiting[at]);
       if (!node || come.has(node.id)) continue;
       come.add(node.id);
-      if (isStep(node, file)) { const event = node.kind !== "task" && node.kind !== "subprocess", held = steps.get(node.name); if (!held) steps.set(node.name, { name: node.name, event }); else held.event &&= event; }
+      if (isStep(node, file)) { const event = node.kind !== "task" && node.kind !== "subprocess", clock = node.sign === "timer", held = steps.get(node.name); if (!held) steps.set(node.name, { name: node.name, event, ...(clock ? { clock: true as const } : {}) }); else { held.event &&= event; if (!clock) delete held.clock; } }
       waiting.push(...after.get(node.id) ?? []);
     }
   };

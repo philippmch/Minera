@@ -15,6 +15,7 @@ import { keepLog } from "../flat-cases";
 import { exportBaseName } from "../log-csv";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { overviewTables } from "../group-overview";
+import { comparedModel, leaveModelOut, stepsRule, useModelChanges, type ComparedModel } from "../model-rules";
 import { likeliestFirst, sameStepQuestions, type StepQuestion } from "../same-steps";
 import { shownLogName } from "../opened-log-file";
 import { pathWords, shareCell, shareText } from "../report";
@@ -74,6 +75,7 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
   const state = useComparison({ data, traces, ready, filtered: part, wholeId, choice: given }), choice = given.by === "filter" && given.before && !state.canFilter ? given.before : given;
   const { groupings, picked, result, overview, joined, together, logs, byFilter, canFilter, duration } = state, byLog = picked?.grouping.id === LOGS;
   const amount = useChosenAmount(state.flat?.amounts);
+  const modelChanges = useModelChanges(), model = useMemo(() => state.flat ? comparedModel(state.flat.names) : null, [state.flat, modelChanges]);
   // Round QV: of two exports of one process: the later one's cases held against the earlier one.
   const other = byLog && picked && !picked.every && picked.b ? [picked.a, picked.b].find(({ id }) => id !== "this") : byLog && picked?.every && picked.grouping.groups.length === 2 ? picked.grouping.groups.find(({ id }) => id !== "this") : undefined, besideName = onHold && (picked?.a.id === "this" || picked?.b?.id === "this" || picked?.every) ? other?.name.short : undefined;
   const later = useMemo(() => besideName ? laterExport(besideName, wholeId) : null, [besideName, wholeId, state.flat]);
@@ -138,6 +140,7 @@ export function CompareView({ data, filtered, part = filtered, filterWords, whol
           <TargetControl settings={state.targetSettings} onChange={state.setTargets} working={state.schedule !== null} steps={data.activities} columns={state.flat?.columns} table={state.flat ?? undefined} />
           <AmountSelect amounts={state.flat?.amounts} amount={amount} />
         </div>
+        {model && <ModelNote model={model} unknown={byLog && !model.out && (result !== null || overview !== null) && !(result?.compared.rules.map(({ rule }) => rule) ?? overview?.value.rules ?? []).some((rule) => rule.a === stepsRule(model.own).a)} />}
         {(result || overview || onOpenOther) && <div className="query-actions">
           {result && !byFilter && !byLog && onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to ${result.names[0].words}, on every view`}
             onClick={() => keepCases!(result.ids(), result.names[0].words.replace(/^the (?=(?:slowest|fastest))/, ""))}>Keep only {result.names[0].words.startsWith("the ") ? result.names[0].short.toLowerCase() : `“${result.names[0].short}”`}</button>}
@@ -181,6 +184,12 @@ function SameSteps({ asked: every, renamed, same, onSame }: { asked: readonly St
     </>}
     {same.length > 0 && <p className="compare-same-done">Read as one step: {same.map((pair, index) => <span key={index}>“{pair[0]}” and “{pair[1]}” <button type="button" className="link-button" aria-label={`Read “${pair[0]}” and “${pair[1]}” as two steps again`} onClick={() => onSame(same.filter((_, at) => at !== index))}>Undo</button></span>)}</p>}
   </>;
+}
+
+/** Round RL: the drawing the log was checked against is among what the cases are compared by. `unknown`: not of every log which steps of it its cases take. */
+function ModelNote({ model: { own, out }, unknown }: { model: ComparedModel; unknown: boolean }) {
+  return <p className="filters-hint compare-model">{out ? <>The cases are not held against <strong>{own.name}</strong>. </> : <>The cases are held against <strong>{own.name}</strong> too, as checked on Conformance. {unknown && "Which of them take its steps is told once each log was checked there. "}</>}
+    <button type="button" className="link-button" onClick={() => leaveModelOut(own, !out)}>{out ? "Hold them against it" : "Leave it out"}</button></p>;
 }
 
 /** Round LM-C152: the later export holds the cases of the earlier one again: what became of them, and what is new. */

@@ -9,8 +9,10 @@ import { caseTargets, laterCaseSlices, runningCaseSlices, targetResultSlices, us
 import { casesOfLogSlices, flatSpan, wholeFlatCases, type FlatCases } from "../flat-cases";
 import { eventsOf } from "../lean-cases";
 import { dataClock } from "../log-clock";
+import { comparedRuleSlices, useModelChanges } from "../model-rules";
 import { begunCaseSlices } from "../open-cases";
 import { shownLogName } from "../opened-log-file";
+import type { DeadlineClock } from "../model-deadlines";
 import { known, SLICED_EVENTS, type Slices } from "../slices";
 import { handsGrouping, outsideAmong, systemsAmong, systemWorkSlices, useSystemMarks, type SystemWork } from "../system-work";
 import { calendarSeconds, dayDuration, longDuration, workingWords, type Measure } from "../timing-overview";
@@ -68,11 +70,16 @@ export function useGroupings({ data, traces, ready, filtered, wholeId, needed, l
   // Round LM-C110: the rules set on Rules, for the cases shown; a step missing from a case under way before the log starts is no breach.
   const [allRules] = useCaseRules(name), rules = useMemo(() => allRules.filter(ruleReady), [allRules]), ruled = rules.length > 0;
   const begun = useSliced(function* () { return flat && ruled ? filtered && all?.begun ? begunOf(flat.ids, all) : yield* begunCaseSlices(traces, activities) : null; }, [flat, ruled, filtered, all, traces, activities], small);
-  const ruleResults = useSliced(function* (): Slices<RuleResult[] | null> { return !flat || !running ? null : !ruled ? [] : begun && (yield* ruleResultSlices(traces, flat, running, rules, begun)); }, [flat, running, ruled, begun, rules, traces], small);
+  // Round RL: and what a drawing of one's own says, where the log was checked against one.
+  const counted = useMemo<DeadlineClock>(() => ({ clock, hours: working.text, ...(working.daysOff ? { daysOff: working.daysOff } : {}) }), [clock, working.text, working.daysOff]), modelChanges = useModelChanges();
+  const ruleResults = useSliced(function* (): Slices<RuleResult[] | null> {
+    const own = !flat || !running ? null : !ruled ? [] : begun && (yield* ruleResultSlices(traces, flat, running, rules, begun));
+    return own && [...own, ...yield* comparedRuleSlices({ table: flat!, running: running!, end: end ?? flatSpan(flat!)?.[1] ?? NaN }, counted)];
+  }, [flat, running, ruled, begun, rules, traces, end, counted, modelChanges], small);
   // Round LM-C112: the cases that went through without a person.
   const [marks] = useSystemMarks(name), resources = useMemo(() => (data.resources?.resources ?? []).map((resource) => resource.name), [data.resources]), systems = useMemo(() => systemsAmong(resources, marks), [resources, marks]), outsiders = useMemo(() => outsideAmong(resources, marks), [resources, marks]);
   const hands = useSliced(function* () { const work = flat && running && later && (systems.length || outsiders.length || marks[""]) ? yield* systemWorkSlices({ table: flat, running, later }, systems, marks[""] === true, clock, measure, outsiders) : null; return flat && running && later ? { grouping: groupsByHands(work, activities) } : null; }, [flat, running, later, systems, outsiders, marks, clock, measure, activities], small);
   const groupings = useSliced(() => flat && breakdowns && results && ruleResults && hands && running ? groupingSlices(traces, flat, breakdowns, { measure, clock, duration, since, targets: results, rules: ruleResults, hands: hands.grouping, running }) : known(null),
     [traces, flat, breakdowns, results, ruleResults, hands, running, measure, clock, duration, since], small);
-  return { clock, end, schedule, measure, duration, small, activities, flat, breakdowns, amountPicks, name, targetSettings, setTargets, targets, all, running, later, results, rules, ruled, ruleResults, groupings, resources, systems, outsiders };
+  return { clock, end, schedule, measure, duration, small, activities, flat, breakdowns, amountPicks, name, targetSettings, setTargets, targets, all, running, later, results, rules, ruled, ruleResults, counted, modelChanges, groupings, resources, systems, outsiders };
 }

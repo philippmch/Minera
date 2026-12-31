@@ -3015,7 +3015,7 @@ export default function App() {
             onRequestEmd={requestEmd}
             onRequestConceptDrift={requestConceptDriftCached}
             playoutSourceId={sourceAvailable && source ? source.source_id : undefined}
-            checkedLog={foundLog}
+            checkedLog={{ ...foundLog, onCompareMonths: compareMonths }}
           />
         </main>
       )}
