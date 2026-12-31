@@ -7,7 +7,7 @@
 // others, no finding of what comes of the cases said a word about it. Here the hours are added up by the column that parts them best,
 // and its values are held against those of the other columns.
 import { saysNothing, type SpanMeasure } from "./attribute-breakdown";
-import { NO_VALUE, saysDelay, saysInTime, saysWhen, type CaseColumn } from "./case-columns";
+import { NO_VALUE, saysDelay, saysInTime, saysOutcome, saysWhen, type CaseColumn } from "./case-columns";
 import { beyondLuck, errorsAmong, fewestOf } from "./chance";
 import type { ComparisonText } from "./compare";
 import type { LogCases } from "./over-time";
@@ -74,8 +74,20 @@ export function* oneWaySlices({ table, running }: LogCases, measure: SpanMeasure
   // Where the steps' own work is known, the time lies in them or between them, which is told of each.
   if ((!goes || !by) && starts && wide > 1) return null;
   if (!goes || !by) return { from, to, goes: null, with: [], took: all };
-  return { from, to, goes, with: yield* goesWithSlices(size, kinds.filter((column) => !saysOver(column, running, size)), by), took: all };
+  const causes = kinds.filter((column) => !saysOver(column, running, size) && !saysLate(column)), late = kinds.find(saysLate);
+  const goesWith = late && late !== by ? yield* goesWithSlices(size, causes, late, true) : [];
+  return { from, to, goes, with: goesWith.length ? goesWith : yield* goesWithSlices(size, causes, by), took: all };
 }
+
+/** Values that say a case was late. */
+const CAME_LATE = /(^|[^\p{L}])(?<!not )(late|delayed|overdue|versp[äa]tet|en retard|con retraso|in ritardo|atrasad[oa]|te laat)([^\p{L}]|$)/iu;
+/** How much more often the cases with a value are late: as many of all may be, less than for the other findings. */
+const TIMES_LATE = 1.5;
+/**
+ * Round LM-C325: a list of orders says of each whether it came late. "30% of the cases with Delivery Status “Late delivery” have Shipping Mode “First Class”, 3% of the
+ * others" had it the wrong way round: nearly every order sent first class was late. Whether a case came late is held against its other columns, never named as what brings them about.
+ */
+const saysLate = ({ label, values }: CaseColumn): boolean => saysOutcome(label) && values.length <= 8 && values.some((value) => CAME_LATE.test(value));
 
 /** The part of a value's cases that must all be over, or all still go on. */
 const ALL_ALIKE = 0.95;
@@ -91,7 +103,7 @@ function saysOver({ of, values }: CaseColumn, running: ArrayLike<unknown>, size:
 }
 
 /** The values of the other columns that go with one of `by`. */
-function* goesWithSlices(size: number, kinds: readonly CaseColumn[], by: CaseColumn): Slices<GoesWith[]> {
+function* goesWithSlices(size: number, kinds: readonly CaseColumn[], by: CaseColumn, late = false): Slices<GoesWith[]> {
   const { of: what, values: whats, label } = by, all = new Int32Array(whats.length), fewest = fewestOf(size), found: (GoesWith & { weight: number })[] = [];
   let looked = 0;
   for (const other of kinds) {
@@ -105,10 +117,10 @@ function* goesWithSlices(size: number, kinds: readonly CaseColumn[], by: CaseCol
       const others = counted - cases[own];
       if (cases[own] < fewest || others < fewest || saysNothing(other.values[own])) continue;
       for (const [has, times] of held.entries()) {
-        if (saysNothing(whats[has])) continue;
+        if (saysNothing(whats[has]) || late && !CAME_LATE.test(whats[has])) continue;
         looked++;
         const share = times / cases[own], rest = all[has] - times, beside = rest / others;
-        if (share - beside < GAP || share < TIMES * beside || share >= PART_OF) continue;
+        if (share - beside < GAP || share < (late ? TIMES_LATE : TIMES) * beside || !late && share >= PART_OF) continue;
         found.push({ label: other.label, value: other.values[own], of: { label, value: whats[has] }, held: times, cases: cases[own], othersHeld: rest, others, ids: placesOf(size, (index) => other.of[index] === own && what[index] === has), weight: (share - beside) * Math.sqrt(cases[own]) });
       }
     }

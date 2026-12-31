@@ -6,6 +6,7 @@ import {isGroupColumn} from "./code-groups";
 import {isDomainColumn} from "./mail-domains";
 import {conversationRoles} from "./reply-threads";
 import {tripRoles} from "./trips";
+import {signerRoles} from "./csv-signers";
 import {BOOKING_DAY, BOOKING_STEP} from "./bookings";
 import {DID_COLUMN, purchaseColumns, SALE_COLUMN, salesColumns} from "./sales-lines";
 import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn, writtenTimeText} from "./csv-date-time";
@@ -118,7 +119,9 @@ const FIRM_OPERATOR = /(^|[^a-z])(?:donor|recipient|losing|gaining|network|mobil
 const OR_ENDING = /(\p{L}{4,})(?:[/:*]-?(?:in|[aeo]|trice|euse|rice)|\((?:in|[aeo])\))(?!\p{L})/iu;
 /** Whether a column is named for a person ("Clerk", "opened_by"). */
 export const personNamed = (name: string): boolean => OR_ENDING.test(name) && namesPerson(name.replace(OR_ENDING, "$1")) || namesPerson(name);
-const namesPerson = (name: string) => !/(^|[^a-z])domain$/.test(folded(name).trim()) && !hinted(name, FIRM_OPERATOR) && !BOUGHT.test(folded(name).trim()) && !hinted(name, NOT_THEM) && (hinted(name, TRADE) || hinted(name, PROFESSION) || hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD) || hinted(name, PERSON_ABROAD) || hinted(name, PERSON_CALLED) || hinted(name, CARE_PERSON) || ASKS_WHO.test(folded(name).trim()) || CUT_SHORT.test(folded(name).trim()));
+/** Round LM-C325: a door in English is one of a place's ("Dock Door" of a yard), where in Dutch it says by whom ("Gewijzigd door"). */
+const A_DOOR = /^(?:.*[^a-z])?(?:dock|bay|loading|warehouse|garage|front|back|rear|side|main|entry|entrance|exit|fire|car|access|store|room|cold|gate|receiving|shipping|assigned|which|the|van|truck|trailer|inbound|outbound|staging)[ _-]?door$/;
+const namesPerson = (name: string) => !/(^|[^a-z])domain$/.test(folded(name).trim()) && !A_DOOR.test(folded(name.replace(/([a-z\d])([A-Z])/g, "$1 $2")).trim()) && !hinted(name, FIRM_OPERATOR) && !BOUGHT.test(folded(name).trim()) && !hinted(name, NOT_THEM) && (hinted(name, TRADE) || hinted(name, PROFESSION) || hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD) || hinted(name, PERSON_ABROAD) || hinted(name, PERSON_CALLED) || hinted(name, CARE_PERSON) || ASKS_WHO.test(folded(name).trim()) || CUT_SHORT.test(folded(name).trim()));
 /** What a customer is to a company. */
 const CUSTOMER_KIND = /^(?:(?:new|returning|existing|registered|annual|day|monthly|casual|single|free|paid|premium|business|private) )?(?:member|non[- ]?member|casual|customer|subscriber|guest|visitor|registered|unregistered|anonymous|rider|pass ?holder|tourist)s?$/;
 /** Round LM-C262: by which way a case came in: an ambulance service's "Called by" is "Phone", "Alarm button" or "Police", and was taken for who did every step. */
@@ -511,6 +514,9 @@ export function withoutOther(roles: CsvRoleColumns, names: readonly string[], ro
   // Round LM-C308: and customers with the days they bought on.
   const bought = names.at(-1) === SALE_COLUMN || names.at(-1) === DID_COLUMN ? purchaseColumns(names.slice(0, -1), rows.map(row => row.slice(0, -1))) : null;
   if (bought) return {caseColumn: bought.customer, activityColumn: names.at(-1)!, timestampColumn: bought.date};
+  // Round LM-C325: who signs a document, a row each, by the part each has in it (csv-signers.ts).
+  const signers = signerRoles(names, rows);
+  if (signers) return {...signers};
   const engine = engineRoles(names, rows) ?? clinicalRoles(names, rows);
   if (engine) return {...roles, ...engine};
   if (roles.resourceColumn && (calledForItsKind(names, rows, roles.resourceColumn) || names.includes(roles.resourceColumn) && kindsOfTasks(rows, names.indexOf(roles.resourceColumn)))) { const {resourceColumn: _, ...rest} = roles; roles = rest; }

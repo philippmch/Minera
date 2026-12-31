@@ -1294,7 +1294,8 @@ export function stepNameOf(name: string): string {
   const [, short, rest] = /^([A-Z]{2,5})([A-Z][a-z]{2,}\w*)$/.exec(name.trim()) ?? [];
   if (short && !DATE_WORD.test(plain(rest))) { const step = stepNameOf(rest); return `${short} ${step.charAt(0).toLowerCase()}${step.slice(1)}`; }
   // Round LM-C246: "Unit En Route Date/Time" (ImageTrend) says twice that it is a date, so neither word is the step's.
-  const whole = zoneless(name), said = whole.replace(/(\S)\s+(?:date|datum|fecha)\s*(?:&|\+|\/|and|und|y)\s*(?:time|uhrzeit|zeit|hora)$/i, "$1");
+  // Round LM-C325: "order date (DateOrders)" of the DataCo supply chain says what table the date is from.
+  const whole = zoneless(name).replace(/(\S[ _]?(?:date|time|datetime|timestamp))\s*\([^()]*(?:date|time)[^()]*\)$/i, "$1"), said = whole.replace(/(\S)\s+(?:date|datum|fecha)\s*(?:&|\+|\/|and|und|y)\s*(?:time|uhrzeit|zeit|hora)$/i, "$1");
   if (said !== whole && /\s/.test(said)) return said;
   // Round LM-C324: "Call 1 Date" is the first call: "Call 1: No answer", not "Call 1 Date: No answer".
   const [, numbered] = /^(\p{L}.*\s#?\d{1,2})\s+(?:date|time|date\/time|datetime|datum|fecha|data|zeit)$/iu.exec(whole) ?? [];
@@ -1376,8 +1377,12 @@ function sameAct(a: string, b: string): boolean {
 const PERSON_WORD = /^(operator|user|worker|employee|staff|agent|clerk|nurse|doctor|surgeon|technician|person|mitarbeiter|bearbeiter|werker)$/;
 
 /** Round LM-C245: who did a step, in one word: "Approver" beside "Approval Date". Not a "Receiver" or a "Shipper", who are companies as often. */
-const DOER = /^(?:approver|interviewer|reviewer|verifier|validator|inspector|assessor|auditor|checker|examiner|tester|packer|picker|assigner|dispatcher|genehmiger|freigeber|prufer|approbateur|valideur|verificateur|aprobador|revisor|aprovador)$/;
+const DOER = /^(?:approver|interviewer|reviewer|verifier|validator|inspector|assessor|auditor|checker|examiner|tester|grader|packer|picker|assigner|dispatcher|genehmiger|freigeber|prufer|approbateur|valideur|verificateur|aprobador|revisor|aprovador)$/;
 const DECIDER = /^(?:approver|decider)$/;
+/** Round LM-C325: what is done to a reviewer, not by them: "Reviewer 1 Assigned", "Inspector notified". */
+const DONE_TO_THEM = /^(?:re)?(?:assign|invit|ask|request|sent|send|notif|due|deadline|select|appoint|nominat|remind|contact|chosen|zugewiesen|beauftragt|eingeladen|asignad|invitad|assegnat|toegewezen|uitgenodigd)/;
+/** Who a person's column stands for, by their number or their name. */
+const THEIR_ID = /^(?:id|name|login|email|user|username)$/;
 /** Round LM-C245: names in capitals without a gap: "INITIATEDBY" beside "DATETIMEINIT", "DISPATCHTO" beside "DATEDISPATCHTO" (Cityworks). */
 const gluedBy = (word: string): string[] => { const found = /^([a-z]{4,})(by)$/.exec(word); return found ? [found[1], found[2]] : [word]; };
 const gluedStep = (stem: string): string => /^(?:datetime|date)([a-z]{4,})$/.exec(stem)?.[1] ?? stem;
@@ -1396,7 +1401,10 @@ export function stepByColumns(names: readonly string[], rows: readonly string[][
   }));
   const notes = new Set(names.filter((_, index) => { const values = rows.map((row) => (row[index] ?? "").trim()).filter(Boolean); return areDatedNotes(values) && values.some((value) => datedNotes(value).some((note) => note.who)); }));
   const filled = (name: string) => rows.some((row) => (row[names.indexOf(name)] ?? "").trim() !== "");
-  const people = names.filter((name) => !dated.has(name) && !notes.has(name) && !steps.includes(name) && !skip.includes(name) && filled(name));
+  const free = names.filter((name) => !dated.has(name) && !notes.has(name) && !steps.includes(name) && !skip.includes(name) && filled(name));
+  // Round LM-C325: "Reviewer 1" is a person, and "Reviewer 1 Score" beside it what they gave: it was who returned the review.
+  const persons = free.flatMap((name) => { const words = nameWords(name); return DOER.test(words[0]) && (words.length === 1 || words.length === 2 && /^\d+$/.test(words[1])) ? [{ name, said: words.join(" ") }] : []; });
+  const people = free.filter((name) => { const said = nameWords(name).join(" "); return !persons.some((person) => said.startsWith(`${person.said} `) && !THEIR_ID.test(said.slice(person.said.length + 1))); });
   const byStem = new Map<string, string>();
   for (const name of people) {
     const said = nameWords(name), words = said.length === 1 ? gluedBy(said[0]) : said;
@@ -1404,6 +1412,8 @@ export function stepByColumns(names: readonly string[], rows: readonly string[][
     if (words.length === 1 && DECIDER.test(words[0]) && steps.some((step) => /^deci(?:sion|ded)$/.test(stepStem(step)))) { if (!byStem.has("decision")) byStem.set("decision", name); continue; }
     if (words.length === 1 && (DOER.test(words[0]) || /^(?:dispatch|assign|refer)(?:ed)?to$/.test(words[0]))) { if (!byStem.has(words[0])) byStem.set(words[0], name); continue; }
     if (words.length > 1 && words[words.length - 1] === "id" && words[words.length - 2] === "by") words.pop();
+    // Round LM-C325: "grader_id" beside "graded_at": the student had graded their own work.
+    if (words.length === 2 && DOER.test(words[0]) && THEIR_ID.test(words[1])) { if (!byStem.has(words[0]) || words[1] === "name") byStem.set(words[0], name); continue; }
     // Round LM-C324: "Approver 2", "Interviewer 2" beside "Approval 2 date", and "Agent 2" beside "Call 2".
     if (words.length === 2 && /^\d+$/.test(words[1]) && DOER.test(words[0])) { const stem = words.join(" "); if (!byStem.has(stem)) byStem.set(stem, name); continue; }
     const last = words[words.length - 1], leading = words.length > 1 && !PERSON_WORD.test(last) && PERSON_WORD.test(words[0]);
@@ -1419,6 +1429,9 @@ export function stepByColumns(names: readonly string[], rows: readonly string[][
     const pair = pairs.find((item) => item.start === step || item.end === step);
     if (pair && found.has(pair.start === step ? pair.end : pair.start)) { found.set(step, found.get(pair.start === step ? pair.end : pair.start)!); continue; }
     const stem = pair ? nameWords(pair.name).join(" ") : gluedStep(stepStem(step));
+    // Round LM-C325: "Reviewer 1 Returned" was done by "Reviewer 1", and "Reviewer 1 Assigned" by somebody the table does not name.
+    const theirs = persons.find((person) => stem.startsWith(`${person.said} `) && !/^\d/.test(stem.slice(person.said.length + 1)));
+    if (theirs) { found.set(step, DONE_TO_THEM.test(stem.slice(theirs.said.length + 1)) ? null : theirs.name); continue; }
     const own = [...byStem].find(([by]) => sameAct(by, stem))?.[1];
     // Round LM-C119: "Contract signed, Signed by, Laptop ordered, Ordered by": beside its date, what was done is enough.
     const beside = names[names.indexOf(step) + 1], act = stem.split(" ").pop()!;
@@ -1930,8 +1943,32 @@ const recordedJob = tableJob("milestones recorded", ({ delimiter, still, dayFirs
   while (rows.next()) read.forEach((_, place) => { const time = fileTime(rows.cell(place) ?? "", dayFirst); if (Number.isNaN(time)) return; if (own.has(place)) planned.push(time); else if (time > last) last = time; });
   return Float64Array.from([last, planned.length, ...planned.filter((time) => time > last)]);
 });
+const SLASHED = /^(\d{1,2})\/(\d{1,2})\//;
+/** Round LM-C325: whether dates of a piece begin with a number over 12, or have one in the second place. */
+const orderJob = tableJob("milestone date order", ({ delimiter, columns }: { delimiter: string; columns: readonly string[] }) => (piece) => {
+  const header = csvHeaderNames(csvRecords(piece, false, 1)[0] ?? "", delimiter), read = [...new Set(columns.map((name) => header.indexOf(name)))].filter((at) => at >= 0).sort((a, b) => a - b), rows = new CellRows(piece, delimiter, read);
+  let first = 0, second = 0;
+  rows.next();
+  while (!first && !second && rows.next()) for (let place = 0; place < read.length; place++) { const date = SLASHED.exec((rows.cell(place) ?? "").trim()); if (!date) continue; if (Number(date[1]) > 12) first = 1; else if (Number(date[2]) > 12) second = 1; }
+  return Float64Array.from([first, second]);
+});
+/**
+ * Round LM-C325: the plan with the dates' order as the whole file shows it. The first rows of a file sorted by day end before the 13th ("02/03/2026" to
+ * "09/03/2026"): read month first there, a patient who left a dialysis session after midnight on 4 March did so on 5 April.
+ */
+async function ordered(file: File, delimiter: string, plan: MilestonePlan): Promise<MilestonePlan> {
+  if (plan.dayFirst) return plan;
+  const columns = [...plan.steps, ...(plan.caseDay ? [plan.caseDay] : []), ...(plan.days ?? []).filter((day): day is string => day !== null)];
+  const [header, ...sample] = csvRecords(await file.slice(0, 1 << 16).text(), file.size > 1 << 16, 200), names = csvHeaderNames(header ?? "", delimiter), places = columns.map((name) => names.indexOf(name)).filter((at) => at >= 0);
+  const dates = sample.flatMap((record) => { const row = csvHeaderNames(record, delimiter); return places.flatMap((at) => { const date = SLASHED.exec((row[at] ?? "").trim()); return date ? [date] : []; }); });
+  if (!dates.length || dates.some((date) => Number(date[2]) > 12)) return plan;
+  let dayFirst: boolean | null = null;
+  await eachPieceBy(file, orderJob, { delimiter, columns }, ([first, second]) => { if (first || second) dayFirst = !!first; return dayFirst === null; });
+  return dayFirst ? { ...plan, dayFirst } : plan;
+}
 /** The plan with the day the file was made (`until`), where planned dates lie well after it; else at least with today. */
 async function untilOf(file: File, delimiter: string, plan: MilestonePlan): Promise<MilestonePlan> {
+  plan = await ordered(file, delimiter, plan);
   const { still } = plan, now = Date.now();
   if (!still) return plan;
   if (!still.recorded.length) return { ...plan, still: { ...still, until: now } };

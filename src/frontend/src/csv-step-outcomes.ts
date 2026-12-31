@@ -72,14 +72,18 @@ function closedAs(names: readonly string[], rows: readonly (readonly string[])[]
   });
 }
 
-const DECIDED = /^(?:decision|decided|entscheidung|entschieden|besluit|beslissing|decidido|decisione)$/, STATUS = /^(?:(?:request|application|approval|leave|current) )?(?:status|state)$/;
-/** Round LM-C319: "Approved" and "Refused" of a "Status" are what was decided on the "Decision Date", where every row that has one says so. */
+const DECIDED = /^(?:(?:final )?(?:decision|decided|determination)(?: (?:letter|notice))?(?: (?:sent|made|issued|communicated|notified|given|announced|taken))?|entscheidung|entschieden|besluit|beslissing|decidido|decisione)$/, OUTCOME = /^(?:(?:final|overall|application|review) )?(?:outcome|result|decision|ergebnis|resultado|resultat|esito|uitkomst)$/, STATUS = /^(?:(?:request|application|approval|leave|current) )?(?:status|state)$/;
+/**
+ * Round LM-C319: "Approved" and "Refused" of a "Status" are what was decided on the "Decision Date", where every row that has one says so.
+ * Round LM-C325: and the "Outcome" ("Awarded", "Ineligible") what was in the letter of the day a "Decision Sent" has: that column says by its name what came of it.
+ */
 function statusSaysIt(names: readonly string[], rows: readonly (readonly string[])[], own: number, dated: ReadonlySet<string>): string | undefined {
   const decided = rows.filter((row) => (row[own] ?? "").trim());
   return names.find((name, at) => {
-    if (dated.has(name) || !STATUS.test(nameWords(name).join(" "))) return false;
+    const said = nameWords(name).join(" "), outcome = OUTCOME.test(said);
+    if (dated.has(name) || !outcome && !STATUS.test(said)) return false;
     const texts = decided.map((row) => (row[at] ?? "").trim()), all = new Set(texts);
-    return all.size > 1 && all.size <= MOST && texts.length >= AGAIN * all.size && [...all].every((text) => text.length <= LONGEST && isVerdict(text));
+    return all.size > 1 && all.size <= MOST && texts.length >= AGAIN * all.size && [...all].every((text) => text.length <= LONGEST && (outcome ? /\p{L}{2}/u.test(text) && !STAND_IN.test(text) : isVerdict(text)));
   });
 }
 

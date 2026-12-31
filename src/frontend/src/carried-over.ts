@@ -32,6 +32,11 @@ const MISSING = 0.7;
  * usual in the first TENTH of the time. Where a process only began with the log its first cases end one by one.
  */
 const FAR_UNLIKELIER = 3, AT_ONCE = 0.7, TENTH = 0.1;
+/**
+ * Round LM-C325: this many times as many begun before as in the time after are a wave, of which none is missing: a class of 220 hands in its first essay in one
+ * week, and "205 cases are older than the log's own time" offered to leave all the essays out.
+ */
+const WAVE = 1.6;
 
 /**
  * The cases carried over into the log from before its time, or null where the log has none. In any log a few cases start
@@ -92,7 +97,7 @@ function* findCarried({ first, last, seconds }: CaseSpans, surely = false): Slic
     sum -= Math.log(1 - low / (took.length + 1));
   }
   const usual = after.length / (latest - at) * (at - earliest);
-  if (sum <= UNLIKELY || surely && !(sum > FAR_UNLIKELIER * UNLIKELY && endAtOnce()) || before.length >= MISSING * usual && (surely || !(sum > FAR_UNLIKELIER * UNLIKELY && endAtOnce()))) return null;
+  if (sum <= UNLIKELY || before.length > WAVE * usual || surely && !(sum > FAR_UNLIKELIER * UNLIKELY && endAtOnce()) || before.length >= MISSING * usual && (surely || !(sum > FAR_UNLIKELIER * UNLIKELY && endAtOnce()))) return null;
   // As the median case duration of the log.
   const median = (places: Iterable<number>) => { const taken = ascending(Array.from(places, (index) => seconds[index]).filter((value) => !Number.isNaN(value))), half = taken.length >> 1; return taken.length % 2 ? taken[half] : (taken[half - 1] + taken[half]) / 2; };
   const old = new Set(before);

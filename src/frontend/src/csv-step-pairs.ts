@@ -29,7 +29,10 @@ const EDGES: ReadonlyArray<{ start: RegExp; end: RegExp }> = [
   { start: /^(entered|entry|enter)$/, end: /^(exited|exit|left)$/ },
   { start: /^in$/, end: /^out$/ },
   { start: /^(arrival|arrived)$/, end: /^(departure|departed)$/ },
+  { start: /^(assigned|invited|requested|sent|asked)$/, end: /^(returned|received|submitted)$/ },
 ];
+/** Round LM-C325: only somebody asked for an answer has the last of them: "Reviewer 1 Assigned" and "Reviewer 1 Returned" are one review; "Invoice sent" and "Invoice received" are two steps. */
+const ASKED = EDGES.length - 1, ANSWERS = /^(reviewer|referee|assessor|evaluator|examiner|approver|juror|panelist|expert|gutachter|gutachten|prufer)\s*\d+$/;
 /** Words that join a start or end to its step ("Start of surgery"). */
 const FILLER_WORD = /^(of|der|des|die|das|the)$/;
 /** A name that says the whole case ("Order start"), or nothing but that it happened ("Actual start"): no step of its own. */
@@ -76,6 +79,7 @@ function edgeOf(name: string): Edge | null {
     while (rest.length && NO_STEP.test(plain(words[rest[rest.length - 1]])) && rest.length > 1) rest = rest.slice(0, -1);
     if (!rest.length || rest.length === 1 && NO_STEP.test(plain(words[rest[0]]))) return null;
     if (EDGES[kind].start.test("in") && IN_OUT_VERB.test(plain(words[rest[rest.length - 1]]))) return null;
+    if (kind === ASKED && !ANSWERS.test(rest.map((index) => plain(words[index])).join(" "))) return null;
     // Words next to each other keep what was written between them ("X-Ray"), an underscore read as a space.
     const written = rest.map((index, order) => order === 0 ? words[index] : `${rest[order - 1] === index - 1 ? parts[index * 2 - 1].replace(/_+/g, " ") : " "}${words[index]}`).join("");
     const program = !/\s/.test(name.trim()) && (name.includes("_") || /[a-z][A-Z]/.test(name) || name === name.toLowerCase());

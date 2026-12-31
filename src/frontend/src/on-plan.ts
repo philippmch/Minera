@@ -109,7 +109,7 @@ function firstTime({ offsets, steps, ends, starts }: FlatCases, index: number, s
  * The step whose times lie nearest to the planned ones, by name where the column's says which one it is. Round LM-C272: of days the one that keeps
  * to them best: a loan is closed a few days after it was returned, which may be as near to the day it ends.
  */
-function* nearestStep(table: FlatCases, { label, at, days }: CaseDate, named = true): Slices<{ step: number; begun: boolean; apart: number } | null> {
+function* nearestStep(table: FlatCases, { label, at, days }: CaseDate, named = true, taken: readonly { step: number; begun: boolean }[] = []): Slices<{ step: number; begun: boolean; apart: number } | null> {
   const { names, offsets, steps, ends, starts } = table, size = table.ids.length, like = named ? stepsNamedLike(label, names) : null, stride = Math.max(1, size / SAMPLED);
   const apart = Array.from({ length: 2 * names.length }, (): number[] => []);
   let dated = 0;
@@ -129,7 +129,7 @@ function* nearestStep(table: FlatCases, { label, at, days }: CaseDate, named = t
   yield;
   let best: { step: number; begun: boolean; apart: number } | null = null, least = Infinity;
   apart.forEach((own, place) => {
-    if (!own.length || own.length < COME_TO_IT * dated) return;
+    if (!own.length || own.length < COME_TO_IT * dated || taken.some(({ step, begun }) => 2 * step + Number(begun) === place)) return;
     const typical = middle(own.map(Math.abs)), usual = days ? middle(own) : 0, spread = days ? middle(own.map((off) => Math.abs(off - usual))) : typical;
     if (days && typical > LEEWAYS.at(-1)![0] || best && spread >= least) return;
     best = { step: place >> 1, begun: place % 2 === 1, apart: typical }; least = spread;
@@ -233,6 +233,8 @@ function* stepsAround(table: FlatCases, at: ArrayLike<number>, planned: (agreed:
 /** Round LM-C314: "Exchange (target)" is held to "Exchange" or to nothing; "Planned end of loan" not to "On loan". */
 const ITS_END = /(?:^|[^a-z])(?:end|ende|until|bis|back|fin|fine)(?:[^a-z]|$)/i;
 
+const isAt = (one: { step: number; begun: boolean }, other: { step: number; begun: boolean }) => one.step === other.step && one.begun === other.begun;
+
 function* findPlans(table: FlatCases, when: CasePeriods | null, clocks: readonly ClockPlan[]): Slices<OnPlan[]> {
   const found: OnPlan[] = [];
   for (const date of table.dates?.values() ?? []) {
@@ -249,7 +251,10 @@ function* findPlans(table: FlatCases, when: CasePeriods | null, clocks: readonly
     // Of a day alone nobody can say whether nine o'clock was late: the day after it is.
     const { days } = date, planned = plannedColumnName(date.label);
     if (!planned && !(days && (date.named || OVER_NAMED.test(plainName(date.label))))) continue;
-    const near = (yield* nearestStep(table, date)) ?? (days && !(planned && !ITS_END.test(date.label) && stepsNamedSo(date.label, table.names)) ? yield* nearestStep(table, date, false) : null), leeway = near && (days ? 0 : LEEWAYS.find(([typical]) => near.apart <= typical)?.[1]);
+    const first = (yield* nearestStep(table, date)) ?? (days && !(planned && !ITS_END.test(date.label) && stepsNamedSo(date.label, table.names)) ? yield* nearestStep(table, date, false) : null);
+    // Round LM-C325: an order of SAP is planned from one day to another, and starts about as steadily before the second as it ends around it: held to the start as well, the end
+    // was held to nothing, and that one kind of orders is done late in half of them stood nowhere. Of a step that has its plan already, the next one that lies nearer.
+    const again = first && days && found.some((other) => isAt(other, first)) ? yield* nearestStep(table, date, false, found) : null, near = again && again.apart < first!.apart ? again : first, leeway = near && (days ? 0 : LEEWAYS.find(([typical]) => near.apart <= typical)?.[1]);
     if (!near || leeway === undefined || leeway === null || found.some(({ step, begun }) => step === near.step && begun === near.begun)) continue;
     const held = yield* heldTo(table, date.label, (index) => date.at[index], near, leeway, days, when);
     if (held) found.push(held);

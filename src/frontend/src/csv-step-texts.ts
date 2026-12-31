@@ -7,6 +7,7 @@
 // beside it (the computer's name) was taken for the step. A program's own log
 // file has been read without such values since round LM-C79; the texts of a
 // table are now too, in a column beside the texts, which stay as they are.
+import { signerRoles } from "./csv-signers";
 import { MESSAGE_COLUMN } from "./reply-threads";
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
 import { CellRows, csvCell as cell, eachOnce } from "./csv-cells";
@@ -329,7 +330,8 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
   const lines = csvDataRows(sample, truncated, SAMPLE_ROWS), delimiter = delimiterForHeader(file.name, header, lines) ?? ",";
   const names = csvHeaderNames(header, delimiter), rows = lines.map((row) => csvHeaderNames(row, delimiter));
   // Round LM-C228: a log that names its cases and activities has its steps; an issue's subject beside them is no step.
-  if (namesItsSteps(names, rows) || names.includes(MESSAGE_COLUMN)) return null;
+  // Round LM-C325: nor is an envelope's beside whoever has to sign it.
+  if (namesItsSteps(names, rows) || names.includes(MESSAGE_COLUMN) || signerRoles(names, rows)) return null;
   const pagesAt = pagesColumn(names, rows), found = pagesAt < 0 ? null : await pagesReading(file, delimiter, pagesAt);
   if (found) return withStepColumn(file, delimiter, names, pagesAt, found);
   const textsAt = (looked: readonly string[][]) => names.findIndex((name, at) => tellsSteps(name, looked.map((row) => (row[at] ?? "").trim()).filter(Boolean)));
