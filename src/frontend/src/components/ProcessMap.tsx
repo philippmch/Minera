@@ -1,6 +1,7 @@
 import { longDuration, workingDuration } from "../timing-overview";
 import { NodeName } from "./NodeName";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { MadeOfSteps } from "./DetailStepsNote";
 import { StepRenameAction } from "./StepRenameFields";
 import { type GraphLayout, type ViewBox, edgeKey } from "../layout";
 import { outOfView, outOfViewWords, panViewBox, readableViewBox, readableViewBoxAt, zoomViewBoxAt } from "../graph-viewport";
@@ -118,6 +119,7 @@ export function DetailsCard({ picked, source, onClose, format = longDuration, wo
             <button className="btn-ghost" disabled={source.busy} onClick={() => filter({ kind: "activity", name: info.name, keep: false })}>Remove cases with it</button>
           </div>
         )}
+        <MadeOfSteps key={`of-${info.name}`} name={info.name} />
         {filter && <StepRenameAction key={info.name} name={info.name} names={source.stepNames ?? []} busy={source.busy} onRename={(to) => filter({ kind: "rename", name: info.name, to })} />}
       </div>
     );

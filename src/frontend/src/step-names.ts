@@ -1,3 +1,4 @@
+import { numberFormat } from "./types";
 /**
  * Round LM-C43: steps given another name ("Reminder 1" and "Reminder 2" both
  * "Reminder", a misspelt "Pruefung" named "Prüfung"). The server renames each
@@ -48,6 +49,12 @@ export function renameShownStep(renames: StepRenames | undefined, base: readonly
   return [...map].map(([from, target]) => [from, target]);
 }
 
+/** Round RV: the renames without those that made `name` of several steps: each has its own name again. */
+export const takenApart = (renames: StepRenames | undefined, name: string): [string, string][] => cleanRenames(renames).filter(([, to]) => to !== name);
+
+/** Steps named one by one where they were merged, and the names they may be told to be merged as. */
+const MOST_NAMED = 4, MERGED_NAMED = 6;
+
 /**
  * How the summary says the renames: "“Reminder 1”, “Reminder 2” as “Reminder”", or a count past three. Round LM-C44:
  * resources the same way ("“huber” named “Huber”", "4 resources renamed").
@@ -57,9 +64,16 @@ export function renamesPhrase(renames: StepRenames | undefined, noun: "steps" | 
   if (!map.size) return null;
   const groups = new Map<string, string[]>();
   for (const [from, to] of map) groups.set(to, [...(groups.get(to) ?? []), from]);
+  // Round RV: thirty steps read as one were all named, a paragraph above every view.
+  if (groups.size <= MERGED_NAMED && [...groups.values()].some((group) => group.length > MOST_NAMED)) {
+    const merged = [...groups].filter(([, group]) => group.length > 1), single = groups.size - merged.length;
+    return `${merged.reduce((sum, [, group]) => sum + group.length, 0)} ${noun} read as ${merged.map(([to]) => `“${to}”`).join(", ").replace(/, (?=[^,]*$)/, " and ")}${single ? `; ${single} renamed` : ""}`;
+  }
   if (groups.size > 3) {
     const merged = [...groups.values()].filter(group => group.length > 1).length;
-    return `${map.size} ${noun} renamed${merged ? ` (${merged} merged)` : ""}`;
+    // Round RV: "1,800 steps read as 15".
+    if (merged === groups.size && map.size >= MOST_NAMED * merged) return `${numberFormat.format(map.size)} ${noun} read as ${numberFormat.format(merged)}`;
+    return `${numberFormat.format(map.size)} ${noun} renamed${merged ? ` (${merged} merged)` : ""}`;
   }
   return [...groups].map(([to, from]) => `${from.map(name => `“${name}”`).join(", ")} ${from.length > 1 ? "merged as" : "named"} “${to}”`).join("; ");
 }
@@ -118,9 +132,19 @@ export function lookalikeSteps(counts: ReadonlyMap<string, number> | readonly { 
 
 /** The renames that merge the lookalikes (names as shown now) into their target, added to `renames`. */
 export function mergeLookalikes(renames: StepRenames | undefined, base: readonly string[], groups: readonly LookalikeSteps[]): [string, string][] {
-  let current = cleanRenames(renames);
-  for (const group of groups) for (const name of group.names) if (name !== group.target) current = renameShownStep(current, base, name, group.target);
-  return current;
+  const map = renameMap(renames), behind = new Map<string, string[]>();
+  // Round RV: as renameShownStep does for one name, without going through all of them for each: 5,000 steps took 4 s.
+  const put = (shown: string, olds: readonly string[]) => { const own = behind.get(shown); if (own) for (const old of olds) own.push(old); else behind.set(shown, [...olds]); };
+  for (const old of new Set(base)) put(map.get(old) ?? old, [old]);
+  for (const { names, target } of groups) for (const name of names) {
+    const to = target.trim();
+    if (!to || name === to) continue;
+    const olds = behind.get(name) ?? [...[...map].filter(([, own]) => own === name).map(([from]) => from), ...(map.has(name) ? [] : [name])];
+    for (const old of olds) if (old === to) map.delete(old); else map.set(old, to);
+    behind.delete(name);
+    put(to, olds);
+  }
+  return cleanRenames([...map]);
 }
 
 /**

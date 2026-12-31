@@ -54,11 +54,15 @@ export function StepRenameFields({ base, renames, onChange, kind = "step" }: {
     const mates = renames.filter(([other, target], at) => at !== index && other && target.trim() === name).map(([other]) => other);
     return [...(base.includes(name) && !taken.has(name) ? [name] : []), ...mates];
   };
+  // Round RV: thirty steps read as one were thirty rows of the form.
+  const together = manyAsOne(renames);
   const set = (index: number, pair: [string, string]) => onChange(renames.map((current, at) => at === index ? pair : current));
   return <div className={`filters-activities step-renames ${kind}-renames`} data-place={`${kind}-names`}>
     <span className="filters-field-label">{words.label} <small>({words.hint})</small></span>
     {!long && <NameOptions id={listId} names={shown} typed="" />}
-    {renames.map(([from, to], index) => <div className="step-rename-row" key={index}>
+    {[...together].map(([to, own]) => <MergedRow key={own[0]} from={own.map((index) => renames[index][0])} to={to} kind={kind} listId={long ? undefined : listId}
+      onName={(name) => onChange(renames.map(([from, other]) => [from, other === to ? name : other]))} onApart={() => onChange(renames.filter(([, other]) => other !== to))} />)}
+    {renames.map(([from, to], index) => together.has(to) ? null : <div className="step-rename-row" key={index}>
       {long ? <span className="step-rename-from">{from}</span> : <select aria-label={`${words.pick} (${index + 1})`} value={from} onChange={event => set(index, [event.target.value, to])}>
         {!base.includes(from) && <option value={from}>{from || words.choose}</option>}
         {base.filter(name => name === from || !taken.has(name)).map(name => <option key={name} value={name}>{name}</option>)}
@@ -74,6 +78,25 @@ export function StepRenameFields({ base, renames, onChange, kind = "step" }: {
       : free.length > 0 && <button type="button" className="btn-ghost" onClick={() => onChange([...renames, [free[0], ""]])}>{words.add}</button>}
       {base.length > 2 && !listing && <button type="button" className="btn-ghost" title={`Where a sheet or a manual says what each ${kind} is called`} onClick={() => setListing(true)}>Take the names from a list…</button>}</div>
     {listing && <NameListForm steps={base} kind={kind} action="Use these names" onNames={(named) => { onChange(withListedNames(renames, named)); setListing(false); }} onCancel={() => setListing(false)} />}
+  </div>;
+}
+
+/** Rows that give one name from this many on are one row. */
+const ONE_ROW = 5;
+/** The names that many are merged as, with their places among the renames. */
+function manyAsOne(renames: readonly [string, string][]): Map<string, number[]> {
+  const rows = new Map<string, number[]>();
+  renames.forEach(([from, to], index) => { if (from) rows.set(to, [...(rows.get(to) ?? []), index]); });
+  return new Map([...rows].filter(([, own]) => own.length >= ONE_ROW));
+}
+
+/** Round RV: many steps under one name: the name can be changed, the steps read, and all of them taken apart. */
+function MergedRow({ from, to, kind, listId, onName, onApart }: { from: readonly string[]; to: string; kind: RenamedKind; listId?: string; onName: (name: string) => void; onApart: () => void }) {
+  return <div className="step-rename-row step-rename-many">
+    <details><summary>{numberFormat.format(from.length)} {kind}s</summary><small>{from.map((name) => cutName(name)).join(", ")}</small></details>
+    <span aria-hidden="true">→</span>
+    <input type="text" list={listId} aria-label={`New name of ${from.length} ${kind}s`} value={to} placeholder={WORDS[kind].placeholder} onChange={(event) => onName(event.target.value)} />
+    <button type="button" className="btn-ghost" title="Each keeps its own name" onClick={onApart}>Take apart</button>
   </div>;
 }
 

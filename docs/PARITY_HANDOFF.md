@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–RR (2026-11-05 to 2026-12-31, cloud container)
+## Review-fix loop, rounds T–RV (2026-11-05 to 2026-12-31, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,41 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round RV, the hundred-ninety-eighth usability round: a log whose steps are written in detail ("Lab: Sodium" and 29 more) is offered to be read as the few steps it has
+(big logs/speed/memory line, on RU). Frontend only.
+
+Three large logs were walked first (claims 471,650 events, clicks 392,805, hospital 417,939): they open in 2.4 to 4 s, and nothing was slow enough for a round. What large exports of clinics, laboratories and machines do have is steps that name which test and not what is done. A made ward log (12,000 stays, 457,959 events) has 69 steps: 30 "Lab: …", 16 "Medication: …", 8 "Imaging: …", 7 "Consultation: …" and 8 others.
+
+| Ward log | as it is | read as 12 steps |
+|---|---|---|
+| Arrows of the process map | 2,595 | 35 |
+| "In short" | which single test one diagnosis has more often | that Ward 3 waits 18 hours from "Discharge letter" to "Discharge", the others 3.5, among the first lines |
+| A log of 1,802 steps, Process models | refused (limit 1,000 steps) | opens; read as 17 steps after 3.7 s |
+
+What changed:
+- detail-steps.ts (new): the kinds that the names tell of (up to one of `: | > / \ - ( [ .`, up to the end of a word, or in brackets at the end) or a column that says one thing of each step ("Category"). It is offered only where the steps of a kind come in no order of their own, cases have several of them, cases do not end with them, and at least 6 steps and 30% of all fewer are left. So "A_SUBMITTED", "A_ACCEPTED", "Reminder: 1", "Payment: card" and "Rejected: too late" stay as they are. A step with a place of its own ("Lab: ordered") is left out of its kind. Up to 5,000 steps.
+- DetailStepsNote.tsx (new): the offer on the Event log, Process map, Process models and Timing: "61 of the 69 steps are 4 steps in detail … Read them as 4", each kind can be unticked, "Not now". Nothing is changed unasked. It is a merge of steps as there was before: a filter chip, Undo, kept for the next export.
+- The next export has a test the last one had not: "2 more steps are “Lab” in detail: Zinc, Copper. Read them as “Lab” too".
+- The step's card on the map says "Made of 30 steps" with their names and "Take apart". In the filters more than five steps read as one are one row, not thirty.
+- step-names.ts: `mergeLookalikes` goes over the renames once (5,000 steps 3,686 -> 14 ms), `renamesPhrase` is short for many ("4,200 steps read as 15").
+
+Timed: the search takes 0.3 s on 458,000 events with 69 steps, 0.33 s with 1,802 steps, 0.49 s with 4,202, in slices that do not stop the page.
+
+Checked: some 20 made logs and 18 public ones (BPIC 2012, 2013, 2017, 2019, 2020, Sepsis, Hospital Billing, helpdesk, receipt and others): every kind that was put in is found, and nothing is offered on any public log. The whole frontend test run in three shards: 17,406 of 17,407; the one was this round's own test, edited during the run, and passes since. Sources were still changed after that run began (thousands of steps, `mergeLookalikes`, `renamesPhrase`, where the note stands), so the 844 tests of the 72 files near the change were run again on the final source: all pass. Twenty-three rules switched off one at a time: a test fails for each, for five of them only after cases were added. In Chrome: merging, unticking one, "Take apart", Undo, the next quarter's export, 4,202 steps on the Event log and on Timing.
+
+Not checked: the note on Process models of the 4,202 steps in the browser; on a phone in dark the offer was seen, but the step's card on the map was not. RU's app_folder.hpp now compiles for Windows as well (mingw, syntax only); its macOS lines have still never been compiled.
+
+Lessons:
+- No public log has such steps, or they are the process itself: a rule like this one is to be tried mostly on what it must leave alone.
+- A rule that a test seems to hold may be held by its neighbour: switch each one off alone.
+
+Ideas for RW, biggest first:
+- The same step several times right after one another as one step: with that the ward's 12,000 stays go from 11,257 paths to 8,512.
+- After the merge, keep which test it was as a column, to filter and compare by.
+- Offer it in the report too.
+- Two exports with new ids each time (open since RO, judged rare); "Cost of a typical case" on Compare only follows the number of steps; Process map and models of a log without a usual way still open on "Main paths".
+- The rest under "Ideas for RU" below stands.
 
 Round RU, the hundred-ninety-seventh usability round: the app starts without asking another server for its typefaces, its server runs from any folder, a log whose cases take longer the more is done in them is told so, and a log without a usual way is not held against one
 (big logs/speed/memory line, on RT). Frontend, and the start of `minera_server` (C++).

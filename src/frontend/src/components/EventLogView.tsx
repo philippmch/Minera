@@ -36,6 +36,7 @@ import { allAtOnceSlices } from "../all-at-once";
 import { FarDatesNote } from "./FarDatesNote";
 import { CarriedCasesNote, CaseEndNotes } from "./OpenCasesNote";
 import { useManyRounds } from "./PauseNotice";
+import { DetailStepsNote } from "./DetailStepsNote";
 import { CodedStepsNote, LookalikeStepsNote, OtherWordsNote, RenamedStepsNote } from "./StepRenameFields";
 import { otherWordsSlices } from "../other-words";
 import { renamedMidwaySlices } from "../renamed-midway";
@@ -981,6 +982,7 @@ export function EventLogView({ data, onDropSteps, onFilterSteps, onKeepPeriod, o
     )}
     {!mixedCodes && <CodedStepsNote activities={data.activities} column={columnNames?.activity} words={stepWords} onName={onMergeSteps} busy={busy} />}
     <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} />
+    <DetailStepsNote data={data} />
     {otherWords && <OtherWordsNote found={otherWords} names={activityNames} counts={new Map(data.activities.map(({ name, count }) => [name, count]))} onMerge={onMergeSteps} busy={busy} />}
     {renamed && <RenamedStepsNote renamed={renamed} names={activityNames} day={(time) => dayWords(clockDay(clock, time))} onMerge={onMergeSteps} busy={busy} />}
     {data.resources && <LookalikeStepsNote kind="resource" activities={data.resources.resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={busy} />}

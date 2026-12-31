@@ -94,6 +94,10 @@
 .transformation-aims { margin-top: 22px; }.transformation-aims h3 { margin: 0 0 10px; font-size: 15px; font-weight: 650; }.transformation-back { padding: 16px 0 0; }
 @media (max-width: 900px) { .transformation-aims .landing-sample-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .transformation-aims .landing-sample-grid { grid-template-columns: minmax(0, 1fr); } }
+/* Round RV: steps written in detail, and those that several were read as. */
+.lifecycle-steps-notice.detail-steps-note strong { margin-right: 0; }.detail-steps-groups { display: flex; flex-direction: column; gap: 6px; }.detail-steps-groups label { display: flex; align-items: baseline; gap: 8px; line-height: 1.45; cursor: pointer; }.detail-steps-groups small { color: var(--ink-70); }
+.made-of-steps { margin-top: 10px; font-size: 13px; }.made-of-steps summary { cursor: pointer; }.made-of-steps p { margin: 6px 0; line-height: 1.45; max-height: 130px; overflow: auto; }
+.step-rename-many details { flex: 0 1 260px; min-width: 0; }.step-rename-many summary { cursor: pointer; }.step-rename-many small { display: block; margin-top: 4px; line-height: 1.45; }
 /* Round QN: hardly two cases take the same path; above the map, over both of its columns. */
 .main-steps-note { margin: 0; padding: 12px 0; font-size: 14px; line-height: 1.5; }
 .preparation-graph { min-width:0;padding-bottom:24px; }
