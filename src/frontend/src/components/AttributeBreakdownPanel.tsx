@@ -44,7 +44,7 @@ import type { LookalikeSteps } from "../step-names";
 import { cutName } from "../display-label";
 import { eventsOf } from "../lean-cases";
 import { readNumberSlices } from "../log-findings";
-import { readingCases, readingSentence } from "../readings";
+import { readingCases, readingSentence, saidBeside, withoutBesideCauses } from "../readings";
 import { nextLimitTold, readingWaitCases, readingWaitSentence, withoutNumberCauses, withoutReadNumbers } from "../reading-waits";
 import { bandLimits } from "../number-bands";
 import type { StepsWith } from "../steps-only";
@@ -224,10 +224,10 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       // Round LM-C161: and where a value is missing, or two things come together.
       combined: yield* combinedSlices(asked) };
   }, [asked], false);
-  const readKeys = useMemo(() => new Set(slower?.read.waits.map(({ key }) => key)), [slower]), nextTold = useMemo(() => nextLimitTold(slower?.said ?? [], activities), [slower, activities]), ownValues = useMemo(() => slower && withoutReadNumbers(slower.own, readKeys), [slower, readKeys]);
+  const readKeys = useMemo(() => new Set(slower?.read.waits.filter(({ beside }) => !beside).map(({ key }) => key)), [slower]), nextTold = useMemo(() => nextLimitTold(slower?.said ?? [], activities), [slower, activities]), besideTold = useMemo(() => saidBeside(slower?.read.readings ?? []), [slower]), ownValues = useMemo(() => slower && withoutReadNumbers(slower.own, readKeys), [slower, readKeys]);
   const longer = useMemo(() => slower && ownValues && withoutReadNumbers(withoutOwnLonger(withoutLongerParts(slower.items, slower.combined ?? []), ownValues), readKeys), [slower, ownValues, readKeys]);
   const byStep = useMemo(() => slower && withoutOnesOfValues(slower.steps ?? [], slower.items), [slower]);
-  const outcomes = useMemo(() => slower && withoutCancelled(slower.outcomes, slower.said).filter(({ key, row, step: next }) => row.band || !nextTold(key, next)), [slower, nextTold]), combined = slower?.combined ? pairsWithNewsFirst(withoutSaidAfter(withoutNumberCauses(pairsWithoutCancelled(slower.combined, slower.said), nextTold), outcomes ?? [])) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
+  const outcomes = useMemo(() => slower && withoutCancelled(slower.outcomes, slower.said).filter(({ key, row, step: next }) => (row.band || !nextTold(key, next)) && !besideTold(key, next)), [slower, nextTold, besideTold]), combined = slower?.combined ? pairsWithNewsFirst(withoutSaidAfter(withoutBesideCauses(withoutNumberCauses(pairsWithoutCancelled(slower.combined, slower.said), nextTold), besideTold), outcomes ?? [])) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
   // Round LM-C278: cases that last until something ends them are counted with what they came to so far.
@@ -431,7 +431,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     const name = stepOf(step);
     onFilter?.({ key: item.key, level: item.level, keep, row: item.row, shown: traces, ...(name !== null && step !== null ? { activity: name, activityIndex: step } : {}) });
   };
-  const readNumbers = slower ? [...slower.read.readings.filter(({ key, step: next }) => !nextTold(key, next)).map((item) => ({ line: readingSentence(item, activities), words: readingCases(item, activities), ids: item.ids })),
+  const readNumbers = slower ? [...slower.read.readings.filter(({ key, step: next, beside }) => beside || !nextTold(key, next)).map((item) => ({ line: readingSentence(item, activities), words: readingCases(item, activities), ids: item.ids })),
     ...slower.read.waits.map((item) => ({ line: readingWaitSentence(item, activities, inWords), words: readingWaitCases(item, activities), ids: item.ids }))] : [];
   const waitsTold = waits && withoutReadNumbers(waits, readKeys);
   const standOutKeep = (item: { key: string; level: "case" | "event"; row: AttributeValueRow; label: string }, step: number | null) => {
@@ -551,7 +551,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
           </ul>
         </div>
       )}
-      {slower && [false, true].map((single) => { const told = withoutNextOfCases(slower.said, slower.combined ?? [], activities, outcomes ?? []).filter(({ on }) => (on !== undefined) === single); return told.length > 0 && (
+      {slower && [false, true].map((single) => { const told = withoutNextOfCases(slower.said, slower.combined ?? [], activities, outcomes ?? []).filter(({ on, next, key, value }) => (on !== undefined) === single && !(next && besideTold(key, activities.indexOf(value)))); return told.length > 0 && (
         <div key={String(single)} className="attribute-breakdown-standout attribute-breakdown-said">
           <p className="filters-hint">{single ? `What came of single steps${part ? " (among these cases)" : ""}` : `What came of the cases${part ? last ? " (among these cases)" : " (among these cases, those still running not counted)" : last ? " (those that still go on are counted as well)" : " (those still running are not counted)"}`}:</p>
           <ul>{told.map((item) => <li key={`${item.on ?? ""}:${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{item.keep && (item.on === undefined || activities.includes(item.on)) && standOutKeep({ key: item.key, label: item.label, ...item.keep }, item.on !== undefined && item.keep.level === "event" ? activities.indexOf(item.on) : null)}</li>)}</ul>

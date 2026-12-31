@@ -7,6 +7,7 @@
 import type { AttributeBreakdown } from "./attribute-breakdown";
 import { RUNNING } from "./case-target";
 import { errorsAmong } from "./chance";
+import type { CombinedCause } from "./combined-causes";
 import { sharesApart, type ComparisonText } from "./compare";
 import { caseStarts, codedColumn } from "./event-codes";
 import { cellAt } from "./lean-cases";
@@ -15,10 +16,11 @@ import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import { limitBetween, numberLimitSlices } from "./step-limits";
+import { type Beside, type BesideReading, besideWords } from "./two-numbers";
 import type { Trace } from "./types";
 
 /** `held` of the `cases` that had a value of `key` beyond `from` (`above`: that much or more, else less) before it come to `step`, `othersHeld` of the `others`. `at`: the step nearly all such values are of. `ids`: the cases, by their places. */
-export interface Reading { key: string; from: number; above: boolean; at?: number; step: number; cases: number; held: number; others: number; othersHeld: number; ids: Int32Array; }
+export interface Reading { key: string; from: number; above: boolean; at?: number; step: number; cases: number; held: number; others: number; othersHeld: number; ids: Int32Array; /** Round LM-C345: not the number itself, but how far it is from another one. */ beside?: Beside; }
 
 /** Columns, and steps, looked at; findings told. */
 const MOST_COLUMNS = 6, MOST_STEPS = 16, TOLD = 2;
@@ -51,7 +53,17 @@ export function* numbersReadSlices(traces: readonly Trace[], offsets: ArrayLike<
   return numbers;
 }
 
-export function* readingSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[]): Slices<Reading[]> {
+/** How much clearer than one number by itself two held against each other must be. */
+const CLEARER = 1.1;
+export function* readingSlices(traces: readonly Trace[], cases: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[], beside: readonly BesideReading[] = []): Slices<Reading[]> {
+  if (cases.table.ids.length < 2 * FEWEST || caseStarts(traces)[cases.table.ids.length] !== cases.table.offsets[cases.table.ids.length]) return [];
+  const single = yield* singleReadingSlices(traces, cases, breakdowns), about = (item: Reading, { beside: { key, other } }: BesideReading) => item.key === key || item.key === other;
+  const clearer = beside.filter((two) => !single.some((item) => about(item, two) && two.beyond < CLEARER * item.beyond));
+  return [...single.filter((item) => !clearer.some((two) => about(item, two))), ...clearer.map((item) => ({ ...item, key: item.beside.key, from: item.beside.limit, above: item.beside.above }))]
+    .sort((a, b) => b.beyond - a.beyond).slice(0, TOLD).map(({ beyond: _, ...item }) => item);
+}
+
+function* singleReadingSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[]): Slices<(Reading & { beyond: number })[]> {
   const { names, offsets, steps } = table, size = table.ids.length, width = names.length, columns = breakdowns.filter((entry) => readsNumbers(entry)).slice(0, MOST_COLUMNS);
   if (size < 2 * FEWEST || !columns.length || caseStarts(traces)[size] !== offsets[size]) return [];
   // The steps some cases come to, and how far along these are.
@@ -140,7 +152,7 @@ export function* readingSlices(traces: readonly Trace[], { table, running }: Pic
     if (whole >= 0) found.splice(whole, 1);
     found.push({ key, ...single });
   }
-  return found.sort((a, b) => b.beyond - a.beyond).slice(0, TOLD).map(({ beyond: _, ...item }) => item);
+  return found.sort((a, b) => b.beyond - a.beyond).slice(0, TOLD);
 }
 
 /** Steps a number is read at that are looked at, cases looked at for the limit, and how many times as often the cases beyond it must come to the step later, and in what part. */
@@ -184,7 +196,8 @@ function* atOneStepSlices(numbers: Float64Array, { offsets, steps, names, ids }:
   return best;
 }
 
-const readingWords = ({ key, from, above, at }: Reading, names: readonly string[]): [string, string] => {
+const readingWords = ({ key, from, above, at, beside }: Reading, names: readonly string[]): [string, string] => {
+  if (beside) return besideWords(beside, names);
   const words = above ? fromWords(from) : belowWords(from);
   return [`${key} ${/^\D/u.test(words) && !/^-/u.test(words) ? "" : "of "}${words}`, at === undefined ? " at some step" : ` at “${names[at]}”`];
 };
@@ -195,3 +208,11 @@ export const readingSentence = (item: Reading, names: readonly string[]): Compar
   const [words, where] = readingWords(item, names), { held, cases, others, othersHeld, step } = item;
   return [`${shareText(held, cases)} of the cases with `, { b: words }, `${where} go on to “${names[step]}”, ${othersHeld ? shareText(othersHeld, others) : "none"} of the others.`];
 };
+
+/** Round LM-C345: whether what comes of one value of a column is said by how far it is from another one: "6% of the cases with Priority “P4” on “Assigned” go through “Escalated”" beside those whose priority was changed. */
+export const saidBeside = (readings: readonly Reading[]): ((key: string, step: number | undefined) => boolean) => {
+  const besides = readings.filter(({ beside }) => beside);
+  return (key, step) => besides.some((item) => item.step === step && (item.key === key || item.beside!.other === key));
+};
+/** What goes with one value on a step alone, without that. */
+export const withoutBesideCauses = (combined: readonly CombinedCause[], said: ReturnType<typeof saidBeside>): CombinedCause[] => combined.filter(({ causes: [cause, other], comes }) => other || !comes || cause.kind !== "on" || !said(cause.key, comes.step));

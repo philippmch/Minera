@@ -16,7 +16,7 @@ import { brokenSentences, earlySentence, ownApprovalSentence, ruleSentence, smal
 import { brokenWords, ruleWords, type RuleResult } from "./case-rules";
 import type { EarlyFinding } from "./rule-suggestions";
 import { plainText } from "./log-parts";
-import { readingCases, readingSentence, type Reading } from "./readings";
+import { readingCases, readingSentence, saidBeside, withoutBesideCauses, type Reading } from "./readings";
 import { nextLimitTold, readingWaitCases, readingWaitSentence, withoutNumberCauses, withoutReadNumbers, type ReadingWait } from "./reading-waits";
 import { longTailCases, longTailSentence, type LongTail } from "./long-tails";
 import { computeLayout } from "./layout";
@@ -596,11 +596,12 @@ function readingWaitsTold(f: ReportFindings): readonly ReadingWait[] {
  * as well) left out where it is told from which number on; `ranges`: and what whole cases with a range of them take.
  */
 function withoutReadingParts(f: ReportFindings, ranges: boolean): ReportFindings {
-  const keys = new Set((ranges ? readingWaitsTold(f) : f.readingWaits ?? []).map(({ key }) => key));
+  const keys = new Set((ranges ? readingWaitsTold(f) : f.readingWaits ?? []).filter(({ beside }) => !beside).map(({ key }) => key));
   // And what comes after a step is told of the number from which on it does: not of a number by itself on that step, nor once more by what was read at another.
-  const told = nextLimitTold(f.said ?? [], f.data.activities.map((activity) => activity.name));
-  if (f.said?.length) f = { ...f, ...(f.outcomes ? { outcomes: f.outcomes.filter(({ key, row, step }) => row.band || !told(key, step)) } : {}), ...(f.readings ? { readings: f.readings.filter(({ key, step }) => !told(key, step)) } : {}),
+  const activityNames = f.data.activities.map((activity) => activity.name), told = nextLimitTold(f.said ?? [], activityNames);
+  if (f.said?.length) f = { ...f, ...(f.outcomes ? { outcomes: f.outcomes.filter(({ key, row, step }) => row.band || !told(key, step)) } : {}), ...(f.readings ? { readings: f.readings.filter(({ key, step, beside }) => beside || !told(key, step)) } : {}),
     ...(f.combined ? { combined: withoutNumberCauses(f.combined, told) } : {}) };
+  if (f.readings?.some(({ beside }) => beside)) { const beside = saidBeside(f.readings); f = { ...f, ...(f.combined ? { combined: withoutBesideCauses(f.combined, beside) } : {}), ...(f.outcomes ? { outcomes: f.outcomes.filter(({ key, step }) => !beside(key, step)) } : {}), ...(f.said ? { said: f.said.filter((item) => !item.next || !beside(item.key, activityNames.indexOf(item.value))) } : {}) }; }
   if (!keys.size) return f;
   const kept = <T extends { key: string; row?: AttributeValueRow }>(items: readonly T[]) => withoutReadNumbers(items, keys, ranges);
   return { ...f, longer: kept(f.longer), waitingLonger: kept(f.waitingLonger), ...(f.atOwnSteps ? { atOwnSteps: kept(f.atOwnSteps) } : {}), ...(ranges && f.stepsLonger ? { stepsLonger: f.stepsLonger.filter(({ reason }) => !(reason.kind === "value" && keys.has(reason.name))) } : {}) };

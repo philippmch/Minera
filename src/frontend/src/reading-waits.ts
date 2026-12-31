@@ -18,12 +18,13 @@ import { inChunks, type Slices } from "./slices";
 import { inOrder } from "./sorted";
 import { jumpOfSlices } from "./step-limits";
 import { middleOf } from "./timing-overview";
+import { type Beside, type BesideWait, besideWords } from "./two-numbers";
 import type { Trace } from "./types";
 
-/** From the step with the number to the next one, from the one before to it, and the step itself. */
-export type ReadingWay = "after" | "before" | "work";
+/** From the step with the number to the next one, from the one before to it, and the step itself; round LM-C345: and all of the case. */
+export type ReadingWay = "after" | "before" | "work" | "whole";
 /** With `key` of `from` or more (`above`), of less, or from `from` to under `until`, at `step`: how long it typically takes (seconds) beside the other times. `ids`: the cases, by their places. */
-export interface ReadingWait { key: string; from: number; until?: number; above: boolean; way: ReadingWay; step: number; /** The step at the other end of the wait. */ other: number | null; times: number; median: number; others: number; othersMedian: number; /** All the time beyond the others' (seconds). */ lost: number; ids: Int32Array; }
+export interface ReadingWait { key: string; from: number; until?: number; above: boolean; way: ReadingWay; step: number; /** The step at the other end of the wait. */ other: number | null; times: number; median: number; others: number; othersMedian: number; /** All the time beyond the others' (seconds). */ lost: number; ids: Int32Array; /** Round LM-C345: not the number itself, but how far it is from another one. */ beside?: Beside; }
 
 /** Columns, and pairs of steps, looked at; findings told. */
 const MOST_COLUMNS = 6, MOST_PAIRS = 16, TOLD = 2;
@@ -81,6 +82,13 @@ export function* readingWaitSlices(traces: readonly Trace[], { table }: Pick<Log
   return found.sort((a, b) => b.lost - a.lost).slice(0, TOLD);
 }
 
+/** Round LM-C345: those of two numbers held against each other (two-numbers.ts) among them; of a wait from one step to another the one more time is lost by. */
+export function withBesideWaits(waits: readonly ReadingWait[], beside: readonly BesideWait[]): ReadingWait[] {
+  const all = [...waits, ...beside.map(({ step, ...item }): ReadingWait => ({ ...item, key: item.beside.key, from: item.beside.limit, above: item.beside.above, way: step === null ? "whole" : "after", step: step ?? 0 }))].sort((a, b) => b.lost - a.lost);
+  const sameWait = (one: ReadingWait, two: ReadingWait) => { const [from, to] = [one, two].map(({ way, step, other }) => way === "before" ? `${other} ${step}` : `${step} ${other}`); return from === to && [one, two].every(({ way }) => way === "after" || way === "before"); };
+  return all.filter((item, at) => !all.slice(0, at).some((other) => (item.beside || other.beside) && (other.key === item.key || sameWait(other, item)))).slice(0, TOLD);
+}
+
 /** The cases some events are of, each once. */
 function casesOf(events: readonly number[], offsets: Int32Array): Int32Array {
   const ids: number[] = [];
@@ -90,15 +98,17 @@ function casesOf(events: readonly number[], offsets: Int32Array): Int32Array {
 }
 
 /** "Weight of 25 or more", "Temperature of 2 to under 8". */
-export function readingLimitWords({ key, from, until, above }: Pick<ReadingWait, "key" | "from" | "until" | "above">): string {
+export function readingLimitWords({ key, from, until, above, beside }: Pick<ReadingWait, "key" | "from" | "until" | "above" | "beside">, names: readonly string[] = []): string {
+  if (beside) return besideWords(beside, names, true).join("");
   const number = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
   return `${key} ${until === undefined ? bandWords(above ? fromWords(from) : belowWords(from)) : `of ${number(from)} to under ${number(until)}`}`;
 }
-export const readingWaitCases = (item: ReadingWait, names: readonly string[]): string => `cases with ${readingLimitWords(item)} at “${names[item.step]}”`;
+export const readingWaitCases = (item: ReadingWait, names: readonly string[]): string => `cases with ${item.beside ? besideWords(item.beside, names).join("") : `${readingLimitWords(item, names)} at “${names[item.step]}”`}`;
 
 /** "From “Checked” with Temperature of 70 or more to “Approved” it typically takes 3.8 days, otherwise 1.1 days." */
 export function readingWaitSentence(item: ReadingWait, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] {
-  const { way, step, other, median, othersMedian } = item, own = `“${names[step]}”`, beside = other === null ? "" : other === step ? "doing it again" : `“${names[other]}”`, words = readingLimitWords(item), end = `, otherwise ${duration(othersMedian)}.`;
+  const { way, step, other, median, othersMedian } = item, own = `“${names[step]}”`, beside = other === null ? "" : other === step ? "doing it again" : `“${names[other]}”`, words = readingLimitWords(item, names), end = `, otherwise ${duration(othersMedian)}.`;
+  if (way === "whole") return ["Cases with ", { b: words }, ` typically take ${duration(median)}${end}`];
   return way === "work" ? [`${own} with `, { b: words }, ` typically takes ${duration(median)}${end}`]
     : way === "after" ? [`From ${own} with `, { b: words }, ` to ${beside} it typically takes ${duration(median)}${end}`]
     : [`From ${other === step ? own : beside} to ${other === step ? "doing it again" : own} with `, { b: words }, ` it typically takes ${duration(median)}${end}`];
@@ -109,7 +119,7 @@ export const readingWaitTable = (items: readonly ReadingWait[], names: readonly 
   name: "Longer from a number on",
   about: "From which number on, read at a step, the wait before or after that step or the step itself takes longer",
   columns: [{ header: "Number" }, { header: "Read at" }, { header: "Time" }, { header: "Times", kind: "count" }, { header: "Median (hours)", kind: "hours" }, { header: "Other times", kind: "count" }, { header: "Median of the others (hours)", kind: "hours" }],
-  rows: items.map((item) => { const { step, other, way, times, median, others, othersMedian } = item, beside = other === null ? "" : `“${names[other]}”`; return [readingLimitWords(item), names[step], way === "work" ? "the step itself" : way === "after" ? `from there to ${beside}` : `from ${beside} to there`, times, median / 3600, others, othersMedian / 3600]; }),
+  rows: items.map((item) => { const { step, other, way, times, median, others, othersMedian } = item, beside = other === null ? "" : `“${names[other]}”`; return [readingLimitWords(item, names), way === "whole" ? "" : names[step], way === "whole" ? "the whole case" : way === "work" ? "the step itself" : way === "after" ? `from there to ${beside}` : `from ${beside} to there`, times, median / 3600, others, othersMedian / 3600]; }),
 });
 
 /** Whether what comes next is told of `key` from which number on, of the step `next` where it is given. */
