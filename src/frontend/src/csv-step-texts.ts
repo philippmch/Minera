@@ -27,7 +27,7 @@ const REPLY_OF = /subject|betreff|onderwerp|asunto|objet|oggetto/;
 const MANY_TEXTS = 40, MOST_STEPS = 60;
 const SAMPLE_ROWS = 400;
 
-export interface StepTexts { index: number; name: string; column: string; /** The column of what the texts are about ("SHOP-224"), where most name one. */ about?: string; texts: number; steps: number; /** Round LM-C133: only the persons are left out. */ persons?: true; /** Round LM-C322: the column whose value of the same row is left out ("Assigned to Dry Walls Ltd" beside "Subcontractor"). */ of?: string; /** Round OP: the texts are addresses of pages. */ pages?: true; /** A text and the step it is read as. */ example: [string, string] }
+export interface StepTexts { index: number; name: string; column: string; /** The column of what the texts are about ("SHOP-224"), where most name one. */ about?: string; /** Round LM-C330: the column of whom and what the texts name ("Finance Committee"). */ named?: string; texts: number; steps: number; /** Round LM-C133: only the persons are left out. */ persons?: true; /** Round LM-C322: the column whose value of the same row is left out ("Assigned to Dry Walls Ltd" beside "Subcontractor"). */ of?: string; /** Round OP: the texts are addresses of pages. */ pages?: true; /** A text and the step it is read as. */ example: [string, string] }
 
 /** Whether a column's texts are sentences that differ in the values they name, not names, codes or free comments. */
 function tellsSteps(name: string, values: readonly string[]): boolean {
@@ -64,17 +64,19 @@ function nameEnd(step: string, from: number): number {
 /** The place a name stands at: how the text begins, and the words before it. */
 const placeOf = (step: string, lead: RegExpExecArray) => { const words = step.slice(0, lead.index).trim().split(/\s+/); return [...words.slice(0, 2), ...words.slice(-2), lead[1].toLowerCase()].join(" "); };
 
-interface Names { known: ReadonlySet<string>; places: ReadonlySet<string> }
+/** "Apex Freight Co." is "Apex Freight Co" where a sentence ends with it. */
+const bareName = (name: string) => name.replace(/\.$/, "");
+interface Names { known: ReadonlySet<string>; places: ReadonlySet<string>; /** Round LM-C330: only names at these places are left out. */ only?: ReadonlySet<string> }
 /**
  * Round LM-C221: the names in steps that are still too many. A court's docket says "COMPLAINT against Hall, filed by Garcia",
  * "SUMMONS issued as to Hall", "MOTION to Dismiss by Hall": the parties are others in every case and stand in several places,
  * so no text differs from another in one word only, and 2,900 entries were 1,281 steps. A name stands behind "by" and at
  * another place too ("Dismiss" and "Compel" never stand behind "by"); where many of them stand, any may.
  */
-function namesAmong(steps: ReadonlySet<string>): Names {
+function namesAmong(steps: ReadonlySet<string>, fewest = 1): Names {
   const behind = new Map<string, { by: boolean; places: Set<string> }>();
   for (const step of steps) for (const lead of step.matchAll(LEADS)) {
-    const from = lead.index + lead[0].length, name = step.slice(from, nameEnd(step, from));
+    const from = lead.index + lead[0].length, name = bareName(step.slice(from, nameEnd(step, from)));
     if (name.length < 2) continue;
     const found = behind.get(name) ?? { by: false, places: new Set<string>() };
     if (LEADS_BY.test(lead[1])) found.by = true;
@@ -83,20 +85,31 @@ function namesAmong(steps: ReadonlySet<string>): Names {
   }
   const known = new Set([...behind].filter(([, { by, places }]) => by && places.size > 1).map(([name]) => name)), at = new Map<string, { names: number; known: number }>();
   for (const [name, { places }] of behind) for (const place of places) { const count = at.get(place) ?? { names: 0, known: 0 }; count.names++; if (known.has(name)) count.known++; at.set(place, count); }
-  return { known, places: new Set([...at].filter(([place, { names, known: sure }]) => names >= MANY_NAMES && (sure >= names * 0.3 || LEADS_BY.test(place.slice(place.lastIndexOf(" ") + 1)))).map(([place]) => place)) };
+  return { known, places: new Set([...at].filter(([place, { names, known: sure }]) => names >= MANY_NAMES && (sure >= names * 0.3 || LEADS_BY.test(place.slice(place.lastIndexOf(" ") + 1)))).map(([place]) => place)),
+    ...(fewest > 1 ? { only: new Set([...at].filter(([, { names }]) => names >= fewest).map(([place]) => place)) } : {}) };
 }
+/** Whether a name standing there is one to leave out. */
+const isName = ({ known, places, only }: Names, name: string, place: string): boolean => (known.has(bareName(name)) || places.has(place)) && (!only || only.has(place));
 /** What a text says in brackets at its end: "(Attachments: # 1 Exhibit A)(Rogers, James) (Entered: 08/31/2025)". */
 const ASIDE = /(?:\s*\([^()]*\)[\s.]*)+$/;
 const plainText = (text: string) => { const own = text.trim().replace(REPLY, "") || text.trim(); return own.replace(ASIDE, "") || own; };
 interface NamedReading { varying: ReadonlySet<string>; names: Names }
-function namedReading(texts: Iterable<string>): NamedReading {
-  const said = new Set([...texts].map((text) => stepOf(plainText(text)))), names = namesAmong(said), without = withoutNames(names);
+function namedReading(texts: Iterable<string>, fewest = 1): NamedReading {
+  const said = new Set([...texts].map((text) => stepOf(plainText(text)))), names = namesAmong(said, fewest), without = withoutNames(names);
   return { varying: varyingSteps([...said].map(without).filter(Boolean)), names };
 }
 /** Each text without these names, and without what it ends with in brackets. */
 function unnamed({ varying, names }: NamedReading): (text: string) => string {
   const without = withoutNames(names), merged = mergedBy(varying);
   return (text) => { const step = without(stepOf(plainText(text))); return ((step && merged(step).step) || plainText(text)).replace(BEGINS_VARYING, ""); };
+}
+/** Round LM-C330: whom and what a text names there, each once ("Finance Committee"). */
+function namesIn(names: Names): (text: string) => string {
+  return (text) => {
+    const step = stepOf(plainText(text)), found = new Set<string>();
+    for (const lead of step.matchAll(LEADS)) { const from = lead.index + lead[0].length, name = bareName(step.slice(from, nameEnd(step, from))); if (name && isName(names, name, placeOf(step, lead))) found.add(name); }
+    return [...found].join(", ");
+  };
 }
 function withoutNames(names: Names): (step: string) => string {
   return (step) => {
@@ -105,16 +118,16 @@ function withoutNames(names: Names): (step: string) => string {
       if (lead.index < at) continue;
       const from = lead.index + lead[0].length;
       let end = nameEnd(step, from);
-      if (end === from || !names.known.has(step.slice(from, end)) && !names.places.has(placeOf(step, lead))) continue;
+      if (end === from || !isName(names, step.slice(from, end), placeOf(step, lead))) continue;
       // The point of "Corp." goes with it where the sentence goes on, and so does whoever else is named: "by Acme Corp., Delta LLC and John Hall".
-      const abbreviated = () => { if (/^\.(?=,|\s+\p{Ll})/u.test(step.slice(end, end + 9))) end++; };
+      const abbreviated = () => { if (/^\.(?=[,.]|\s+(?:\p{Ll}|…))/u.test(step.slice(end, end + 9))) end++; };
       abbreviated();
       for (let more = NAME_AND.exec(step.slice(end)); more; more = NAME_AND.exec(step.slice(end))) { const next = end + more[0].length; end = Math.max(next, nameEnd(step, next)); abbreviated(); }
       out += `${step.slice(at, lead.index)}${lead[1]} ${WHO}`; at = end;
     }
     // "Order denied. Signed by …" is "Order denied", "Summons issued as to …" is "Summons issued".
     // "… Hall served on 03/04" begins a sentence with one.
-    const left = `${out}${step.slice(at)}`.replace(/(?<=[.;]\s+)\p{Lu}[^.;]*/gu, (sentence) => { const end = nameEnd(sentence, 0); return names.known.has(sentence.slice(0, end)) ? `${WHO}${sentence.slice(end)}` : sentence; });
+    const left = `${out}${step.slice(at)}`.replace(/(?<=[.;]\s+)\p{Lu}[^.;]*/gu, (sentence) => { const end = nameEnd(sentence, 0); return names.known.has(bareName(sentence.slice(0, end))) ? `${WHO}${sentence.slice(end)}` : sentence; });
     return left.replace(new RegExp(`(?:[,;.]?\\s+(?:(?:signed|filed|entered|submitted|as)\\s+)*(?:${BY}|${TOWARDS})\\s+…[…\\s.,;]*)+$`, "iu"), "").replace(/(?:\s*[,;.]\s*(?:signed|filed|entered|submitted)|\s+as)+$/i, "").replace(/…(?:[\s.,;]*…)+/g, WHO).replace(/…\.(?=\s+\p{Ll})/gu, WHO).trim() || step;
   };
 }
@@ -286,23 +299,25 @@ async function pagesReading(file: File, delimiter: string, index: number): Promi
   return kinds.size < 2 || kinds.size > MOST_STEPS * 2 || kinds.size * 2 > texts.size ? null : { reading: { varying: new Set(), mail: false, first: [], pages }, texts, kinds };
 }
 
+/** Names a place has at least for a step to be read without them, and the part of the steps that may be left. */
+const NAMED_AT = 3, FEWER_STEPS = 2 / 3;
 /** How a column's texts are read: what changes in them, whether they are subjects of mails, and some that tell what they are about. */
 interface StepReading { varying: ReadonlySet<string>; /** Round LM-C221: the people and firms they name. */ names?: Names; mail: boolean; first: readonly string[]; /** Round OP: how addresses of pages are read. */ pages?: PagesRead }
 function stepReader({ varying, names, mail, first, pages }: StepReading) {
-  if (pages) return { about: null, steps: eachOnce(pageStep(pages)) };
+  if (pages) return { about: null, named: null, steps: eachOnce(pageStep(pages)) };
   // "Order … received" of a mail about order 4711 is what was done with it.
   const about = aboutTexts(first), told = names ? unnamed({ varying, names }) : stepsBy(varying);
-  return { about, steps: eachOnce(about && mail ? (text: string) => told(text).replace(/^\p{L}+\.? …[\s:,–-]*(?=\p{L}{3})/u, "") : told) };
+  return { about, named: names?.only ? namesIn(names) : null, steps: eachOnce(about && mail ? (text: string) => told(text).replace(/^\p{L}+\.? …[\s:,–-]*(?=\p{L}{3})/u, "") : told) };
 }
-const stepColumnsJob = tableJob("step columns", ({ delimiter, index, column, aboutColumn, reading }: { delimiter: string; index: number; column: string; aboutColumn: string; reading: StepReading }) => {
-  const { about, steps } = stepReader(reading);
+const stepColumnsJob = tableJob("step columns", ({ delimiter, index, column, aboutColumn, namedColumn, reading }: { delimiter: string; index: number; column: string; aboutColumn: string; namedColumn: string; reading: StepReading }) => {
+  const { about, named, steps } = stepReader(reading);
   // Round NE: both of a text are looked up as one.
-  const added = eachOnce((said: string) => [said.trim() ? steps(said) : "", ...(about ? [about(said)] : [])]);
+  const added = eachOnce((said: string) => [said.trim() ? steps(said) : "", ...(about ? [about(said)] : []), ...(named ? [named(said)] : [])]);
   return (piece) => {
     const records = new CellRows(piece, delimiter, [index]);
     while (records.next()) {
       if (records.index > 0 && records.single) records.keep();
-      else records.insert(records.index === 0 ? [column, ...(about ? [aboutColumn] : [])] : added(records.cell(0) ?? ""));
+      else records.insert(records.index === 0 ? [column, ...(about ? [aboutColumn] : []), ...(named ? [namedColumn] : [])] : added(records.cell(0) ?? ""));
     }
     return records.written();
   };
@@ -357,21 +372,28 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
     reading = { ...reading, ...namedReading(texts) };
     ({ steps } = stepReader(reading)); kinds = new Set([...texts].map(steps));
     if (tooMany()) return null;
+  } else {
+    // Round LM-C330: names that are not too many still part one step in several: 420 bills were "Introduced by" one of eight members and "Referred to" one of
+    // four committees, which made 200 ways of them and said nowhere that one committee sits on its bills. They stand in a column of their own.
+    const without: StepReading = { ...reading, ...namedReading(texts, NAMED_AT) }, fewer = new Set([...texts].map(stepReader(without).steps));
+    if (fewer.size > 1 && fewer.size <= FEWER_STEPS * kinds.size) { reading = without; kinds = fewer; }
   }
   return withStepColumn(file, delimiter, names, index, { reading, texts, kinds });
 }
 
 /** The table with the steps its texts are read as in a column beside them; null where they are the texts as they are. */
 async function withStepColumn(file: File, delimiter: string, names: readonly string[], index: number, { reading, texts, kinds }: { reading: StepReading; texts: ReadonlySet<string>; kinds: ReadonlySet<string> }): Promise<File | null> {
-  const { about, steps } = stepReader(reading);
+  const { about, named, steps } = stepReader(reading);
   let column = `${names[index].trim()} (step)`;
   for (let n = 2; names.includes(column); n++) column = `${names[index].trim()} (step ${n})`;
   let aboutColumn = `${names[index].trim()} (id)`;
   for (let n = 2; names.includes(aboutColumn); n++) aboutColumn = `${names[index].trim()} (id ${n})`;
+  let namedColumn = `${names[index].trim()} (name)`;
+  for (let n = 2; names.includes(namedColumn); n++) namedColumn = `${names[index].trim()} (name ${n})`;
   const changed = [...texts].find((text) => steps(text) !== text);
   if (changed === undefined) return null;
-  const written = await fileRewrittenBy(file, stepColumnsJob, { delimiter, index, column, aboutColumn, reading });
-  read.set(written, { index, name: names[index].trim(), column, ...(about ? { about: aboutColumn } : {}), texts: texts.size, steps: kinds.size, example: [changed, steps(changed)], ...(reading.pages ? { pages: true as const } : {}) });
+  const written = await fileRewrittenBy(file, stepColumnsJob, { delimiter, index, column, aboutColumn, namedColumn, reading });
+  read.set(written, { index, name: names[index].trim(), column, ...(about ? { about: aboutColumn } : {}), ...(named ? { named: namedColumn } : {}), texts: texts.size, steps: kinds.size, example: [changed, steps(changed)], ...(reading.pages ? { pages: true as const } : {}) });
   return written;
 }
 
@@ -382,5 +404,5 @@ export function stepTextsText(file: File | null | undefined): string | null {
   const short = (text: string) => text.length > 90 ? `${text.slice(0, 89)}…` : text;
   if (found.pages) return `The ${found.texts.toLocaleString("en-US")} different addresses in “${found.name}” are of ${found.steps} kinds of page. “${found.column}” holds them without the numbers, names and searches that change in them: “${short(found.example[0])}” is “${short(found.example[1])}”.`;
   if (found.of) return `Some texts in “${found.name}” end with the “${found.of}” of their row, which made one step several. “${found.column}” holds them without it: “${short(found.example[0])}” is “${short(found.example[1])}”.`;
-  return `The ${found.texts.toLocaleString("en-US")} different texts in “${found.name}” say ${found.steps} kind${found.steps === 1 ? "" : "s"} of step ${found.persons ? "and who did each" : "with changing values in them"}. “${found.column}” holds them without the ${found.persons ? "names" : "values"}: “${short(found.example[0])}” is “${short(found.example[1])}”.${found.about ? ` “${found.about}” holds the number most of them name.` : ""}`;
+  return `The ${found.texts.toLocaleString("en-US")} different texts in “${found.name}” say ${found.steps} kind${found.steps === 1 ? "" : "s"} of step ${found.persons ? "and who did each" : "with changing values in them"}. “${found.column}” holds them without the ${found.persons ? "names" : "values"}: “${short(found.example[0])}” is “${short(found.example[1])}”.${found.about ? ` “${found.about}” holds the number most of them name.` : ""}${found.named ? ` “${found.named}” holds who or what they name.` : ""}`;
 }

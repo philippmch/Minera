@@ -173,9 +173,19 @@ export function* stepOutcomeSlices(traces: readonly Trace[], { names }: Pick<Fla
     for (const entry of counted) yield () => readerOf(traces, entry, starts, true);
     for (const entry of [...changing, ...columns.filter((entry) => !changing.includes(entry) && (entry.level === "case" || entry.perCase))]) yield () => readerOf(traces, entry, starts);
   });
-  const further = next.filter(({ item }) => !outcomes.some((other) => other.step === item.step && other.key === item.reason.key)).slice(0, NEXT_TOLD);
+  const further = next.filter(({ item }) => !outcomes.some((other) => other.step === item.step && other.key === item.reason.key) && !namesTheValue(names[thens[item.step][item.value]], item)).slice(0, NEXT_TOLD);
   return [...outcomes, ...(yield* atTheirLimits(log, counts.came, further)).map((line): StepOutcome => ({ ...toTell(line), next: true, column: "", value: names[thens[line.item.step][line.item.value]] }))];
 }
+
+/**
+ * Round LM-C330: whether the step that comes next only says the value itself: "After “Third Reading, Passed” with Chamber “House”, “Received from
+ * House” comes next in 68% of the times, after the others in 0%" was the second line of a parliament's bills.
+ */
+const namesTheValue = (step: string, { reason: { entry, labels }, place, others, othersHeld }: Found): boolean => {
+  const value = entry && !entry.numeric ? labels[place].slice(entry.key.length + 1).replace(/^“|”$/gu, "") : "";
+  return value.length >= 3 && othersHeld <= NEVER * others && ` ${plainStep(step)} `.includes(` ${plainStep(value)} `);
+};
+const plainStep = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /** Round LM-C316: whether a limit parts the times as the result does. */
 const decides = ({ cases, held, others, othersHeld }: NonNullable<Kept["limit"]>): boolean => { const [own, beside] = [held / cases, othersHeld / others]; return Math.min(own, beside) <= NEVER && Math.max(own, beside) >= 1 - NEVER; };

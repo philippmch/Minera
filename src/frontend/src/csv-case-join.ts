@@ -10,7 +10,7 @@ import { machineNamed } from "./csv-column-guess";
 import { fileRewrittenInPieces, looksLikeDateOnly } from "./csv-date-time";
 import { mailColumns } from "./csv-mailings";
 import { otherHalfOfName } from "./csv-split-names";
-import { comesBack, readComings, type VisitColumns } from "./csv-visits";
+import { comesBack, pauseStarts, readComings, type VisitColumns } from "./csv-visits";
 
 /** Columns beside the first that can be read with it. */
 export const MOST_BESIDE = 3;
@@ -45,6 +45,8 @@ const FEWEST = 5, EVENTS = 4, SEVERAL = 0.6, OWN_WAY = 0.75, MOST_PARTS = 50;
 const UNSURE = 0.4, LEFT = 0.6;
 /** The share of the steps done again in a case, and how much of that may be left within the parts. */
 const AGAIN = 0.3, STILL_AGAIN = 1 / 3;
+/** Round LM-C330: the share of a day's numbers that two sites gave out: the higher ones only the busier one gets to. */
+const SOME = 0.3;
 /** What numbers its cases by itself, so that the same numbers come in each of them. Round LM-C299: and the period a company's books are closed for, every month anew. */
 const NUMBERS_ITS_OWN = /(^|[^a-z])(site|standort|plant|werk|branch|filiale|company|bukrs|mandant|tenant|store|shop|depot|warehouse|lager|location|clinic|hospital|school|office|agency|agence|region|country|land|year|jahr|gjahr|sede|sucursal|sito|(?:fiscal |posting |closing |accounting |buchungs)?period[eoa]?|month|monat|monate?s?abschluss|quarter|quartal|mes|mois|maand|mese|trimestre|semester|cycle|season)([^a-z]|$)/;
 /** Round OT: train 1000 runs again every day, and a kitchen's order 17 comes again tomorrow: the day such a number is of, by its name, and what runs daily, where any day beside it is that. */
@@ -91,16 +93,16 @@ function findingOn(names: readonly string[], rows: readonly (readonly string[])[
  * (nearly) the whole way: an order's items, a case's people and rooms do not. Orders whose items do are asked about once
  * the log is open (case-parts.ts), as an order is a case too.
  */
-export async function guessedCaseBeside(file: File, delimiter: string, names: readonly string[], rows: readonly (readonly string[])[], roles: { caseColumn?: string; activityColumn?: string; resourceColumn?: string; lifecycleColumn?: string }, columns: Omit<VisitColumns, "of">): Promise<string | null> {
+export async function guessedCaseBeside(file: File, delimiter: string, names: readonly string[], rows: readonly (readonly string[])[], roles: { caseColumn?: string; activityColumn?: string; resourceColumn?: string; lifecycleColumn?: string }, columns: Omit<VisitColumns, "of">, /** Round LM-C330: the pause after which a number that starts over is another case's. */ pause?: number): Promise<string | null> {
   const { caseColumn, activityColumn } = roles, id = names.indexOf(caseColumn ?? ""), step = names.indexOf(activityColumn ?? "");
   if (id < 0 || step < 0 || caseColumn === activityColumn) return null;
-  // What became of one newsletter at one reader.
-  const mails = mailColumns(names, rows);
-  if (mails && mails.recipient === caseColumn) return mails.mailing;
-  const other = otherHalfOfName(names, rows, caseColumn!);
-  if (other) return other;
-  const finding = findingOn(names, rows, caseColumn!, [columns.time].flat()[0]);
-  if (finding) return finding;
+  if (pause === undefined) {
+    // What became of one newsletter at one reader.
+    const mails = mailColumns(names, rows);
+    if (mails && mails.recipient === caseColumn) return mails.mailing;
+    const other = otherHalfOfName(names, rows, caseColumn!) ?? findingOn(names, rows, caseColumn!, [columns.time].flat()[0]);
+    if (other) return other;
+  }
   const thing = machineNamed(caseColumn!) || comesBack(caseColumn!) || /(^|[^a-z])(charge ?point|charger|evse|station|line|linie|unit|terminal|pump|press|oven|tank)([^a-z]|$)/.test(plain(caseColumn!).replace(/[_-]/g, " "));
   const cell = (row: readonly string[], at: number) => (row[at] ?? "").trim(), times = new Set([columns.time, columns.start ?? []].flat());
   const daily = RUNS_DAILY.test(plain(caseColumn!)), dayOf = (name: string, at: number) => (daily || DAY_OF.test(plain(name))) && rows.every((row) => !cell(row, at) || looksLikeDateOnly(cell(row, at)));
@@ -114,7 +116,10 @@ export async function guessedCaseBeside(file: File, delimiter: string, names: re
   });
   if (!candidates.length) return null;
   const text = await (file.size <= READ ? file : file.slice(0, READ)).text(), ahead = new File([file.size <= READ ? text : text.slice(0, text.lastIndexOf("\n") + 1)], file.name);
-  const { groups } = await readComings(ahead, delimiter, { ...columns, of: caseColumn! }, activityColumn), long = groups.filter((group) => group.steps.length >= EVENTS);
+  const { groups: found } = await readComings(ahead, delimiter, { ...columns, of: caseColumn! }, activityColumn);
+  // Round LM-C330: a town hall's two branches both call "A001" each morning: each number of a day is looked at, not of all days.
+  const groups = pause === undefined ? found : found.flatMap((group) => pauseStarts(group, pause).map((from, at, starts) => ({ steps: group.steps.slice(from, starts[at + 1]), rows: group.rows.slice(from, starts[at + 1]) })));
+  const long = groups.filter((group) => group.steps.length >= EVENTS);
   if (long.length < FEWEST) return null;
   const records = csvRecords(await ahead.text(), false, Number.POSITIVE_INFINITY).slice(1).map((record) => csvHeaderNames(record, delimiter));
   const whole = readingOf(long.map((group) => group.steps));
@@ -129,7 +134,7 @@ export async function guessedCaseBeside(file: File, delimiter: string, names: re
       if (own.size > 1 && own.size <= most) { const kinds = new Set(group.steps).size; several++; for (const run of own.values()) { parts++; ways += new Set(run).size / kinds; } }
       runs.push(...own.values());
     }
-    if (several < SEVERAL * long.length || ways < OWN_WAY * parts || owners.size > long.length * 2 && [...owners.values()].every((count) => count === 1)) continue;
+    if (several < (pause === undefined ? SEVERAL : SOME) * long.length || ways < OWN_WAY * parts || owners.size > long.length * 2 && [...owners.values()].every((count) => count === 1)) continue;
     const { unsure, again } = readingOf(runs);
     const mixed = thing && whole.unsure >= UNSURE && unsure <= LEFT * whole.unsure, numbered = numbers && whole.again >= AGAIN && again <= STILL_AGAIN * whole.again;
     if ((mixed || numbered) && (!best || unsure < best.unsure)) best = { name, unsure };

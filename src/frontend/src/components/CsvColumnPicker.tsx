@@ -588,8 +588,9 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
         } else if (visits && visits.roles.caseColumn !== roles.caseColumn) Object.assign(roles, visits.roles);
         // Round LM-C217: how long a call took, or the week a guest came, is no case: each call and each booking is.
         // Round LM-C222: a machine's connectors, or sites that each number their cases, stand in a column beside it.
-        if (visits?.pause === undefined) {
-          const beside = await guessedCaseBeside(file, delimiter, result.names, rows, roles, {time, ...(start ? {start} : {})}).catch(() => null);
+        // Round LM-C330: nor do the tickets of two branches that both begin with "A001" each morning belong together.
+        if (visits?.pause === undefined || visits.again === true) {
+          const beside = await guessedCaseBeside(file, delimiter, result.names, rows, roles, {time, ...(start ? {start} : {})}, visits?.pause).catch(() => null);
           if (!live) return;
           if (beside !== null) {setCaseBeside([beside]); setBesideFound(beside); if (roles.resourceColumn === beside) delete roles.resourceColumn;}
         }

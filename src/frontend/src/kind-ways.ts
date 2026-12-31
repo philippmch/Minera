@@ -49,7 +49,11 @@ export function* kindWaySlices({ table, running }: Pick<LogCases, "table" | "run
     }
   } });
   let best: KindWays | null = null, from: CaseColumn | null = null;
+  const over = size - (yield* countedSlices(running, size));
   for (const [at, { label, values }] of columns.entries()) {
+    // Round LM-C330: the reason of an exception, which most items do not have, says of no process: "“Successful” only with “Element not found”" stood
+    // there, though nearly all items end so, with no reason to name.
+    if (2 * counted[at] < over) continue;
     const kinds = values.flatMap((value, own) => {
       const its = cases[at][own], others = counted[at] - its;
       if (its < fewest || others < fewest || saysNothing(value)) return [];
@@ -66,6 +70,11 @@ export function* kindWaySlices({ table, running }: Pick<LogCases, "table" | "run
   const own = new Set(best.kinds.map(({ value }) => value));
   const plain = values.flatMap((value, at) => held[at] >= fewest && !own.has(value) && !saysNothing(value) ? [{ value, held: held[at] }] : []).sort((a, b) => b.held - a.held);
   return { ...best, kinds: best.kinds.map((kind) => ({ ...kind, held: held[values.indexOf(kind.value)] })), ...(plain.length ? { plain } : {}), ...(coarser.length ? { coarser } : {}), ...(id ? { level: id.startsWith("case:") ? "case" as const : "event" as const, key: id.slice(id.indexOf(":") + 1) } : {}) };
+}
+function* countedSlices(of: ArrayLike<number>, size: number): Slices<number> {
+  let marked = 0;
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (of[index]) marked++; });
+  return marked;
 }
 /** Whether all cases of a kind (`of`) have the same value in another column (`other`), and no case only one of the two. */
 function follows(other: ArrayLike<number>, of: ArrayLike<number>, kinds: number): boolean {

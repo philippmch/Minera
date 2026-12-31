@@ -15,7 +15,7 @@ import { withoutDonePlans } from "./plan-words";
 import { askedAfterOf, asksCustomer } from "./asked-after";
 import { givenAfter, givenAtTheEnd } from "./given-late";
 import { cellAt, eventsOf, firstOf, leanLog, LeanTrace, stepAt, stepsIn, type LeanCases, eventsIn } from "./lean-cases";
-import { leastGap } from "./least-gap";
+import { leastGap, leastOfWaits } from "./least-gap";
 import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
@@ -225,6 +225,22 @@ export function restatesSpan(cases: number, valueOf: (index: number) => string |
   // order of the days booked could never be that of the days taken to more than 0.975. A number that is the time in a unit of
   // it is held to what it could be; one the time only grows with (the pieces of a batch) says what makes it longer.
   return both / own >= RESTATE && (price && both / Math.sqrt(own * other) >= PRICED || inUnits(values, spans, second));
+}
+
+/** Numeric columns looked at in pairs for what the time costs. */
+const COSTS_ASKED = 12;
+/**
+ * Round LM-C330: a number that is another one for each day (hour, week) the case took: the "Rent Loss" of an empty home is its weekly rent times the
+ * weeks it stood empty. "Cases with Rent Loss of 900 or more take longer" was the second line of that log, and "Contractor “Birch & Co” have higher
+ * Rent Loss" said the contractor's long works once more.
+ */
+function* costOfTimeSlices(numbers: readonly AttributeBreakdown[], size: number, valueOf: (entry: AttributeBreakdown) => (index: number) => string | null | undefined, spanOf: (index: number) => number): Slices<void> {
+  const asked = numbers.slice(0, COSTS_ASKED), read = asked.map((entry) => { const own = valueOf(entry); return (index: number) => { const text = own(index)?.trim(); return text && NUMBER.test(text) ? Number(text) : NaN; }; });
+  for (const [cost, entry] of asked.entries()) for (const rate of asked.keys()) {
+    if (rate === cost || entry.restates) continue;
+    yield;
+    if (restatesSpan(size, (index) => { const each = read[rate](index), much = read[cost](index); return each > 0 && !Number.isNaN(much) ? String(much / each) : null; }, spanOf, 1000, true)) entry.restates = "duration";
+  }
 }
 
 /** Round LM-C276: an amount of money, which may be what the time costs. */
@@ -1333,6 +1349,7 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.dates && !entry.list && entry.values.length > 1 && numbersPieces(traces, entry.key)) entry.restates = "piece";
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
     && restatesSpan(size, valueOf(entry), spanOf, 1000, false, isPrice(entry)))) entry.restates = "duration";
+  yield* costOfTimeSlices(result.filter((entry) => entry.numeric && entry.values.length > 0 && (entry.level === "case" || entry.perCase)), size, valueOf, spanOf);
   yield* saysTimeApartSlices(result.filter((entry) => !entry.restates && entry.numeric && entry.values.length > 0 && (entry.level === "case" || entry.perCase) && (MEASURED_TIME.test(entry.key.replace(/_/g, " ")) || TOOK.test(spacedKey(entry.key)))), traces, valueOf);
   yield* saysResultSlices(result, traces);
   // Columns worth breaking down first: a value per case (a region, a channel), then
@@ -3020,13 +3037,13 @@ export const DURATION_CASES = 10;
  * apart, at least `least` seconds (leastGap, for durations), and beyond chance (three standard errors of the
  * two medians, from their spreads, and by Mood's test; more among many looked at, chance.ts); else null.
  */
-export function compareMedians(all: Float64Array, part: Float64Array | undefined, least: number, spreads = true, looked = 1): { cases: number; median: number; others: number; othersMedian: number } | null {
+export function compareMedians(all: Float64Array, part: Float64Array | undefined, least: number | ((one: number, other: number) => number), spreads = true, looked = 1): { cases: number; median: number; others: number; othersMedian: number } | null {
   if (!part || part.length < DURATION_CASES || all.length - part.length < DURATION_CASES) return null;
   const others = othersQuartiles(all, part);
   if (!others) return null;
   const valueMedian = median(part)!, othersMedian = others[1];
   const gap = valueMedian - othersMedian, rank = () => rankScore(all, part) * Math.sign(gap);
-  if (Math.abs(gap) < least || Math.abs(gap) < 0.1 * Math.max(valueMedian, othersMedian)) return null;
+  if (Math.abs(gap) < (typeof least === "number" ? least : least(valueMedian, othersMedian)) || Math.abs(gap) < 0.1 * Math.max(valueMedian, othersMedian)) return null;
   // Round LM-C22: steps go by Mood's test alone (a rare step's cases spread over weeks, yet nearly all lie above the typical case).
   if (!spreads) return { cases: part.length, median: valueMedian, others: all.length - part.length, othersMedian };
   const spread = (q1: number, q3: number, size: number) => 1.2533 * ((q3 - q1) / 1.349) / Math.sqrt(size);
@@ -4451,7 +4468,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       inOrder(part);
       const base = given;
       if (base !== all && !valued && !apartInOrder(base, part, looked)) continue;
-      const compared = compareMedians(base, part, least);
+      const compared = compareMedians(base, part, leastOfWaits(least));
       if (compared && valued) amongValued.set(valuedId(entry, step, way), valued);
       if (compared) keep({ key: entry.key, level: entry.level, step, direction: "before", neighbour: way, onStep: false, label: `${entry.key} ${valueWords(row)}`, value: row.band ? row.label : row.value, ...compared, ...(valued ? { among: `with ${withArticle(entry.key)}` } : {}), row }, part.slice());
       }
@@ -4495,7 +4512,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
           const part = samples[direction].all();
           if (!apart(all, part, looked)) continue;
           inOrder(part);
-          const compared = compareMedians(all, part, least);
+          const compared = compareMedians(all, part, leastOfWaits(least));
           if (compared) keep({ key, level: "event", step, direction, neighbour: null, onStep: true, label: `${key} “${value}” on “${name}”`, value, ...compared, ...(valuedOn.has(onStepId(key, step, direction)) ? { among: `with ${withArticle(key)} on “${name}”` } : {}), row: stepRow(value, samples.cases) }, part);
         }
       }
@@ -4523,7 +4540,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const own = [...new Map(joinedOnStep.map((item) => [ranged(item), item])).values()].flatMap((asked) => fromTheNumber(inARow(least, asOneFinding(least, joinedOnStep.filter((item) => ranged(item) === ranged(asked)), perCase, traces.length, partOf, allOfItem), perCase, partOf, allOfItem), perCase, (entry, rows) => {
     const { cases, times } = wayOf(asked)?.noted ?? allBefore.get(asked.step)!, row = rowsOfCases(traces, entry), within = new Set(rows);
     return inOrder(times.filter((_, at) => within.has(row[cases[at]])));
-  }, (times, item) => compareMedians(allOfItem(item), times, least))).sort(byGap).slice(0, WAITS_TOLD_APART);
+  }, (times, item) => compareMedians(allOfItem(item), times, leastOfWaits(least)))).sort(byGap).slice(0, WAITS_TOLD_APART);
   // Round LM-C158: the wait after a step with one column's value and the wait before the next with another's may be the same waits of the same cases.
   const between = ({ step, neighbour, direction }: WaitStandOut) => neighbour === null ? `${step}:${direction}` : direction === "after" ? `${step}>${neighbour}` : `${neighbour}>${step}`;
   // Round LM-C199: and every number of a column with few of them by how long its cases wait there, as for how long they take (LM-C190): "affected_systems “6”"
@@ -4842,7 +4859,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     if (part.length < DURATION_CASES || between < WAY_BY_WAY * item.others) return false;
     const all = new Float64Array(part.length + others.length), mine = inOrder(part.all());
     all.set(mine); all.set(others.all(), mine.length); inOrder(all);
-    const compared = apartInOrder(all, mine) ? compareMedians(all, mine, leastGap(traces)) : null;
+    const compared = apartInOrder(all, mine) ? compareMedians(all, mine, leastOfWaits(leastGap(traces))) : null;
     return !compared || compared.median - compared.othersMedian < WAY_BY_WAY * (item.median - item.othersMedian);
   };
   /** The most of its cases that come on one way hardly any of the others take. */
@@ -4880,7 +4897,7 @@ function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut
     if (sides.others.length < DURATION_CASES) { if (!comesFromElsewhere(item) && item.median > item.othersMedian) kept.push(item); return; }
     const all = new Float64Array(sides.part.length + sides.others.length), part = inOrder(sides.part.all());
     all.set(part); all.set(sides.others.all(), part.length); inOrder(all);
-    const compared = apartInOrder(all, part) ? compareMedians(all, part, leastGap(traces)) : null;
+    const compared = apartInOrder(all, part) ? compareMedians(all, part, leastOfWaits(leastGap(traces))) : null;
     if (compared && Math.sign(compared.median - compared.othersMedian) === Math.sign(item.median - item.othersMedian)) kept.push({ ...item, ...compared, neighbour: way });
   });
   // Round LM-C207: a repair that cost little is one not worth doing: which way its case came says how long the wait was, not the cost.

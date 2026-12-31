@@ -23,7 +23,7 @@ import { numbersOf } from "./number-list";
 import { bothWays } from "./where-longer";
 import { limitRow } from "./limit-sides";
 import { forOneSide, limitText, movedWords, MOVING, partsFew, type StepLimit } from "./step-limits";
-import { caseValues, itemColumns, requestTest, saysNothing, tellingColumns, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
+import { caseValues, itemColumns, requestTest, saysNothing, tellingColumns, withArticle, type AttributeBreakdown, type AttributeValueRow } from "./attribute-breakdown";
 import { bySizeAlone, countsPieces, rateOfPieces } from "./by-size";
 import { cameOfCases } from "./case-columns";
 import { paidForSteps } from "./paid-for";
@@ -81,6 +81,8 @@ export interface OutcomeStandOut {
   within?: { label: string; there: OutcomeShares; elsewhere: OutcomeShares; by?: string };
   /** Round LM-C145: the step the cases part after, as many of either side come to it: the same counted among those that come to it. */
   after?: OutcomeShares & { step: number };
+  /** Round LM-C330: most cases have no value of the column ("Exception Reason"): the others are those with another. */
+  seldom?: true;
 }
 /** A step cases come to, and one they had been at before it; `some`: not all of them had. */
 interface Way { step: number; gate: number; some?: true }
@@ -228,7 +230,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     wayFrom[index + 1] = went.length;
   } });
 
-  interface Column { entry: AttributeBreakdown; /** Each finished case's row, the number of rows for a value that is not listed, -1 without a value. */ of: Int16Array; cases: Float64Array; held: Float64Array; all: number; allHeld: Float64Array; /** Round LM-C201: rows more, or fewer, of whose cases still run, each with the steps it goes through more or less often whatever becomes of these. */ unsure: Map<number, Set<number>>; /** Those that went each of the ways (`ways`), by row. */ then: Float64Array; allThen: Float64Array; }
+  interface Column { entry: AttributeBreakdown; /** Finished cases without a value. */ none: number; /** Each finished case's row, the number of rows for a value that is not listed, -1 without a value. */ of: Int16Array; cases: Float64Array; held: Float64Array; all: number; allHeld: Float64Array; /** Round LM-C201: rows more, or fewer, of whose cases still run, each with the steps it goes through more or less often whatever becomes of these. */ unsure: Map<number, Set<number>>; /** Those that went each of the ways (`ways`), by row. */ then: Float64Array; allThen: Float64Array; }
   const read: Column[] = [], limited: OutcomeStandOut[] = [];
   const months = startPeriods(numbersOf(Float64Array, size, (_, index) => offsets[index] < offsets[index + 1] ? started[offsets[index]] : NaN));
   let looked = 0, alsoLooked = 0;
@@ -238,7 +240,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     if (entry.limits) limited.push(...yield* limitsOf(entry, entry.limits));
     const of = new Int16Array(size).fill(-1), cases = new Float64Array(rows.length), open = new Float64Array(rows.length), held = new Float64Array(rows.length * asked.length), allHeld = new Float64Array(asked.length), then = new Float64Array(rows.length * ways.length), allThen = new Float64Array(ways.length), told = rows.map((row) => !saysNothing(row.value));
     const openHeld = new Float64Array(rows.length * asked.length), allOpenHeld = new Float64Array(asked.length), openAt = new Float64Array(rows.length * standing.length), allOpenAt = new Float64Array(standing.length), mayGoOn = new Float64Array(rows.length);
-    let all = 0, allOpen = 0, allMayGoOn = 0;
+    let all = 0, none = 0, allOpen = 0, allMayGoOn = 0;
     yield* inChunks(size, (start, to) => { for (let index = start; index < to; index++) {
       // Of a column with many values only the most frequent are listed. The cases with the rest are "the others" too: 7% of
       // the cases with one product were held against 45% of 651 others, those with the products listed, not 37% of all 1,432.
@@ -246,6 +248,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
       if (offsets[index] === offsets[index + 1]) continue;
       let row = rows.length, without = false;
       grouping.placesOf!(index, (at) => { if (at >= rows.length) without = !entry.list; else if (row === rows.length) row = at; });
+      if (without && running[index] !== OPEN) none++;
       if (without || row < rows.length && !told[row]) continue;
       if (running[index] === OPEN) {
         if (row < rows.length) { open[row]++; openAt[row * standing.length + standAt[steps[offsets[index + 1] - 1]]]++; } allOpen++; allOpenAt[standAt[steps[offsets[index + 1] - 1]]]++;
@@ -280,7 +283,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
     });
     looked += [...cases].filter((count) => count >= fewest && all - count >= fewest).length * asked.length;
     for (const { gate, some } of ways) for (let row = 0; row < rows.length; row++) if (cases[row] && held[row * asked.length + gate] >= fewest && allHeld[gate] - held[row * asked.length + gate] >= fewest) { if (some) alsoLooked++; else looked++; }
-    read.push({ entry: { ...entry, values: rows }, of, cases, held, all, allHeld, unsure, then, allThen });
+    read.push({ entry: { ...entry, values: rows }, none, of, cases, held, all, allHeld, unsure, then, allThen });
   }
 
   const pairs = new Map<number, "same" | "either" | null>();
@@ -450,7 +453,7 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   const twins = new Map<number, number | undefined>();
   for (const { step } of [...told, ...further.values()]) if (!twins.has(asked[step])) { twins.set(asked[step], firstTwin(table, asked[step])); yield; }
   return [...limited.filter((item, at) => !byItsKindAlone(item) && limited.findIndex((other) => other.step === item.step || other.key === item.key && other.level === item.level && other.row.value === item.row.value) === at), ...told.filter((item) => !follows(item)).map((item): OutcomeStandOut => allFrom(item) ?? ({
-    key: item.column.entry.key, level: item.column.entry.level, row: parts.get(item)?.from?.row ?? item.column.entry.values[item.row], label: parts.get(item)?.from?.label ?? labelOf(item), step: asked[item.step], cases: item.cases, held: item.held,
+    key: item.column.entry.key, level: item.column.entry.level, row: parts.get(item)?.from?.row ?? item.column.entry.values[item.row], label: parts.get(item)?.from?.label ?? labelOf(item), step: asked[item.step], cases: item.cases, held: item.held, ...(item.column.none > item.column.all ? { seldom: true as const } : {}),
     ...othersOf(item), ...(twins.get(asked[item.step]) === undefined ? {} : { twin: twins.get(asked[item.step]) }), ...lastThere(table, asked[item.step]), ...(more.has(item) ? { more: more.get(item)!.map((other) => ({ row: other.column.entry.values[other.row], label: valueOf(other), cases: other.cases, held: other.held })) } : {}), ...(also.has(item) ? { also: also.get(item) } : {}),
     ...(further.has(item) && !more.has(item) ? { further: furtherOf(further.get(item)!) } : {}), ...(within.has(item) && !parts.has(item) ? { within: within.get(item) } : {}), ...(came.has(item) ? came.get(item) : parts.has(item) ? { after: afterOf(parts.get(item)!) } : {}),
   })).map(byTheYes)];
@@ -1049,6 +1052,8 @@ export const comesWords = ({ comes }: Pick<OutcomeStandOut, "comes">, activities
 export const outcomeShares = (item: OutcomeShares & Pick<OutcomeStandOut, "after">, starts = false): readonly [string, string] => { const { held, cases, othersHeld, others } = outcomeCounts(item); return [shareOfCases(held, cases, starts), shareOfCases(othersHeld, others)]; };
 /** Round LM-C145: the cases it is told of: those that come to the step they part after, or all. */
 export const outcomeCounts = (item: OutcomeShares & Pick<OutcomeStandOut, "after">): OutcomeShares => item.after ?? item;
+/** Round LM-C330: "the others": "none of the others" of the items with one exception's reason read as if no item without any reason did it. */
+export const outcomeOthers = ({ seldom, key, after }: Pick<OutcomeStandOut, "seldom" | "key" | "after">): string => seldom && !after ? `the others with ${withArticle(key)}` : "the others";
 /** " that come to “payment_failed”" behind "60% of the 268 cases", or nothing. */
 export const outcomeAmong = (item: OutcomeStandOut, activities: readonly string[]): string => someHaveBoth(item) ? ` that go through both “${activities[item.step]}” and “${activities[item.before!]}”` : item.after ? ` that come to “${activities[item.after.step]}”` : "";
 const beforeLimit = ({ was }: NonNullable<OutcomeStandOut["moved"]>) => was === null ? "no case did" : `the limit was ${was}`;

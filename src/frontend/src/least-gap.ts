@@ -27,6 +27,14 @@ export const leastGapBeside = (typical: number): number => typical > 0 ? Math.mi
 /** Whether a time is as good as none beside a typical case: under a second where cases take a quarter of an hour, a millisecond where they take one. */
 export const hardlyAny = (seconds: number, typical: number): boolean => Math.abs(seconds) < (typical > 0 ? Math.min(1, HARDLY * typical) : 1);
 
+/** How many times as long as the others' a wait is that is told though it is short, and the part of the least difference it must come to. */
+const MANY_TIMES = 6, SHORT_PART = 1 / 3;
+/**
+ * Round LM-C330: the least difference between two waits. At one site drivers wait 48 seconds for their card to be accepted, 4 seconds elsewhere:
+ * little beside an hour of charging, and twelve times as long for whoever stands there. Not where times are whole minutes.
+ */
+export const leastOfWaits = (least: number) => (one: number, other: number): number => least <= ALWAYS && Math.max(one, other) >= MANY_TIMES * Math.min(one, other) ? SHORT_PART * least : least;
+
 const known = new WeakMap<object, number>();
 /** The least difference between two durations (seconds) worth telling in this log. */
 export function leastGap(log: readonly Trace[] | FlatCases): number {

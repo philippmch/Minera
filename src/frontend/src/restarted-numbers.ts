@@ -33,16 +33,16 @@ export const withoutBeginning = (name: string): string => String(name).replace(B
 
 /**
  * Whether a column holds the number each case is named after: "cases with Ticket # of 80 or more take longer" was told of a
- * kitchen, though the 80th ticket is like any other. Whose events they are is another matter: a machine or a user is a kind of case.
+ * kitchen, though the 80th ticket is like any other. Round LM-C330: also beside the branch that gave it out ("A012 · South"). Whose events they are is another matter: a machine or a user is a kind of case.
  */
 export function namesCases(traces: readonly Trace[], key: string): boolean {
   const every = Math.max(1, Math.floor(traces.length / SAMPLE));
   const counts = new Map<string, number>();
   let read = 0;
   for (let index = 0; index < traces.length; index += every) {
-    const { case_id: name, events } = traces[index], of = withoutBeginning(name), value = events.length ? cellAt(events[0], key)?.trim() : undefined;
-    if (value === undefined || of === String(name) || value !== of || !HANDED_OUT.test(value)) return false;
-    counts.set(value, (counts.get(value) ?? 0) + 1);
+    const { case_id: name, events } = traces[index], of = withoutBeginning(name), value = events.length ? cellAt(events[0], key)?.trim() : undefined, number = value?.split(" · ")[0] ?? "";
+    if (value === undefined || of === String(name) || value !== of && !of.startsWith(`${value} · `) || !HANDED_OUT.test(number)) return false;
+    counts.set(number, (counts.get(number) ?? 0) + 1);
     read++;
   }
   return read >= FEWEST && !numbersOfThings(counts);
