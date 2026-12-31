@@ -1030,7 +1030,13 @@ const gapOf = ({ cases, held, others, othersHeld }: OutcomeShares): number => he
 const errorOf = ({ cases, held, others, othersHeld }: OutcomeShares): number => [[held, cases], [othersHeld, others]].reduce((sum, [does, of]) => { const share = (does + 0.5) / (of + 1); return sum + share * (1 - share) / of; }, 0);
 
 /** "; and 17% go through “Withdrawn”, 6% of the others", or nothing. */
-export const furtherStep = ({ further, cases, others }: OutcomeStandOut, activities: readonly string[]): string => further ? `; and ${shareOfCases(further.held, cases)} ${comesTo(activities, further)}, ${shareOfCases(further.othersHeld, others)} of the others` : "";
+export const furtherStep = (item: OutcomeStandOut, activities: readonly string[]): string => {
+  const { further, cases, others } = item;
+  if (!further) return "";
+  // Round LM-C338: "73% never come to “Estimate received”, 8% of the others; and 24% go through “Estimate checked”, 81% of the others" turned about within the sentence.
+  if (neverCome(item) && further.held * others < further.othersHeld * cases) return `; and ${shareOfCases(cases - further.held, cases)} never come to “${activities[further.twin ?? further.step]}”, ${shareOfCases(others - further.othersHeld, others)} of the others`;
+  return `; and ${shareOfCases(further.held, cases)} ${comesTo(activities, further)}, ${shareOfCases(further.othersHeld, others)} of the others`;
+};
 /** "Above all with Trade “Plumbing”: 34%, the others there 9%. Elsewhere 10% and 9%.", or nothing. */
 export const whereWords = ({ within }: Pick<OutcomeStandOut, "within">): string => within ? within.by !== undefined ? `Above all ${within.label}: ${shareText(within.there.held, within.there.cases)}; elsewhere ${shareText(within.elsewhere.held, within.elsewhere.cases)}.` : `Above all with ${within.label}: ${shareText(within.there.held, within.there.cases)}, the others there ${shareText(within.there.othersHeld, within.there.others)}; elsewhere ${bothWays(shareText(within.elsewhere.held, within.elsewhere.cases), shareText(within.elsewhere.othersHeld, within.elsewhere.others))}.` : "";
 
@@ -1050,6 +1056,20 @@ export const comesWords = ({ comes }: Pick<OutcomeStandOut, "comes">, activities
   comes ? `; “${activities[comes.step]}” typically comes ${duration(comes.own)} after the start there, ${duration(comes.others)} with the others` : "";
 /** "24% go through “Hired”", and "6%" of the others. */
 export const outcomeShares = (item: OutcomeShares & Pick<OutcomeStandOut, "after">, starts = false): readonly [string, string] => { const { held, cases, othersHeld, others } = outcomeCounts(item); return [shareOfCases(held, cases, starts), shareOfCases(othersHeld, others)]; };
+/** From which share of the others on a step is what cases usually come to, and the least share of a value's own for it to be told of those that do not. */
+const USUALLY = 0.85, SOME_DO = 0.02;
+/**
+ * Round LM-C338: "63% of the cases with Visitor Type “Contractor” end with “Signed Out”, 96% of the others" leaves it to the reader to find that a third of
+ * the contractors never sign out. Of a step nearly all others come to, those that do not are told of: "37% … never come to “Signed Out”, 4% of the others".
+ */
+export const neverCome = (item: OutcomeStandOut): boolean => !item.after && item.before === undefined && !item.limit && !item.moved && !item.within && !item.more?.length
+  && item.othersHeld >= USUALLY * item.others && item.othersHeld < item.others && item.held >= SOME_DO * item.cases && item.held * item.others < item.othersHeld * item.cases;
+/** A finding in words: the share of its cases, what they do, and the share of the others. */
+export const outcomeSays = (item: OutcomeStandOut, activities: readonly string[], starts = false): { share: string; deed: string; others: string; more: boolean } => {
+  if (!neverCome(item)) { const [share, others] = outcomeShares(item, starts); return { share, deed: outcomeDeed(item, activities), others, more: moreOften(item) }; }
+  // Of two steps the same cases take the first says it: whoever does not come to it does not come to the other.
+  return { share: shareOfCases(item.cases - item.held, item.cases, starts), deed: `never come to “${activities[item.twin ?? item.step]}”`, others: shareOfCases(item.others - item.othersHeld, item.others), more: true };
+};
 /** Round LM-C145: the cases it is told of: those that come to the step they part after, or all. */
 export const outcomeCounts = (item: OutcomeShares & Pick<OutcomeStandOut, "after">): OutcomeShares => item.after ?? item;
 /** Round LM-C330: "the others": "none of the others" of the items with one exception's reason read as if no item without any reason did it. */

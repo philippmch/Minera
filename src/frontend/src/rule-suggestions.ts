@@ -110,6 +110,10 @@ const allows = (name: string) => ALLOWED.test(name) && !NOT_YET.test(name);
 const GONE_BACK = /(?<!\p{L})back(?!\p{L})|return|resubmi|remind|zurück|retour|devol|terug/iu;
 /** Round LM-C301: a contract signed before the lawyers approved it. Not "Sent for signature", nor "Signed off", which is an approval itself. */
 const SIGNED = /(?<!\p{L})(?:(?:counter|e-?)?signed(?! ?-?off)|unterschrieben|unterzeichnet|signée?|firmad[oa]|firmat[oa]|assinad[oa]|ondertekend|undertecknat|underskrevet|podpisan[oey]?)(?!\p{L})/iu;
+/** Round LM-C338: that something was turned down. */
+const REFUSED = /reject|refus|declin|denied|(?<!\p{L})dis-?approv|(?<!\p{L})not approv|abgelehn|verweiger|rechaz|deneg|rejeit|rifiut|respint|afgewezen|afgekeur|avslag|odrzuc|zamít/iu;
+/** What follows a refusal as well as a grant: the answer goes out, the case is closed. Goods that leave all the same are another matter. */
+const ANSWERED = /(?<!\p{L})(?:send|sent|clos|respon|abgeschl|envoy|envi|verzond|verstuur)/iu;
 const tooLate = (name: string) => ALLOWED.test(name) || GONE_BACK.test(name) || NOT_YET.test(name) ? 0 : PAYMENT.test(name) ? 3 : SIGNED.test(name) || BEGUN.test(name) ? 2 : FINAL.test(name) ? 1 : 0;
 function* findEarly(traces: readonly Trace[], table: FlatCases, running: Uint8Array, cut: readonly string[]): Slices<EarlyFinding | null> {
   const { names } = table, size = table.ids.length;
@@ -123,9 +127,10 @@ function* findEarly(traces: readonly Trace[], table: FlatCases, running: Uint8Ar
     each[at]++;
     granting.forEach((other, beside) => { if (!Number.isNaN(first[index * width + other])) together[at][beside]++; });
   }); });
+  const refusing = ids.map((_, at) => at).filter((at) => REFUSED.test(names[ids[at]]));
   const insteadOf = granting.map((_, at) => (step: string) => granting.filter((one, other) => other !== at && (together[other][at] < BESIDE * each[other] || forStep(names[ids[one]], step))));
   for (let b = 0; b < width; b++) {
-    const weight = tooLate(names[ids[b]]);
+    const weight = tooLate(names[ids[b]]), answers = weight === 1 && ANSWERED.test(names[ids[b]]);
     if (!weight) continue;
     for (const [at, a] of granting.entries()) {
       let kept = 0, late = 0, never = 0, otherwise = 0;
@@ -134,6 +139,9 @@ function* findEarly(traces: readonly Trace[], table: FlatCases, running: Uint8Ar
         const row = index * width, own = first[row + b], allowed = first[row + a];
         if (!whole[index] || Number.isNaN(own)) continue;
         if (allowed <= own) { kept++; continue; }
+        // Round LM-C338: "In 48 of 500 cases “response sent” came without “authorisation granted”" was told of the payments the bank declines: that a customer is told so, or a
+        // request is closed, takes no approval. That something was paid, begun or shipped after it was turned down stays the first thing to know.
+        if (Number.isNaN(allowed) && answers && refusing.some((other) => first[row + other] <= own)) continue;
         if (Number.isNaN(allowed)) never++; else late++;
         if (instead.some((other) => first[row + other] <= own)) otherwise++;
       } });

@@ -377,6 +377,8 @@ const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)|^to[ _-](state|status|st
 const TEAM_WORD = /(^|[^a-z])(teams?|crew|gang|squad|department|dept|division|abteilung|arbeitsgruppe|kolonne|schicht|afdeling|ploeg|equipe|service(?![ _-]?(?:desc|name|type|plan|id|area|level))|departamento|setor|reparto|ufficio|avdelning|afdeling|avdeling|dzial|отдел)([^a-z]|$)|^(assignment|assigned|support|work|working|user|resolver)?[ _-]?(group|queue)$|^gruppe$|отдел/;
 /** Round LM-C184: the companies that each do some of a case's steps ("provider" of an aircraft's turnaround). One that stays through each case is whose case it is. */
 const COMPANY_WORD = /(^|[^a-z])(?:service[ _-]?)?(?:provider|contractor|subcontractor|carrier|dienstleister|spediteur|prestataire|transporteur|proveedor|transportista|fornitore|leverancier|leverandor|firma|unternehmen|company|empresa|entreprise|societe|azienda|impresa|ditta|bedrijf|foretag|virksomhed|yritys|sirket|spolecnost|ceg)$/;
+/** Whether a column is named for the company that carries things, which does one part of the way. A contractor does the work that is asked for. */
+export const carrierNamed = (name: string): boolean => hinted(name, /(^|[^a-z])(?:carrier|courier|haulier|spediteur|spedition|transporteur|transportista|vervoerder|corriere)$/);
 /** Round LM-C239: the id of what an entry of an audit log is about. */
 const AUDITED = /^(?:resource|object|target|entity|record|document)[ _-]?(?:id|uuid|guid|key)$/;
 /** Round LM-C165: the hours a shift has ("Früh", "Nachtschicht", "Late shift"), rather than its people ("Schicht A"); and cases that are people themselves. */

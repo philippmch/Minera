@@ -25,7 +25,7 @@ import { endedOtherwiseWords } from "../ended-otherwise";
 import { whereLongerWords } from "../where-longer";
 import { caseEndingSlices, casesLast } from "../open-cases";
 import { pairsWithoutCancelled, saidOutcomeSentence, withoutCancelled, withoutNextOfCases } from "../said-outcomes";
-import { furtherStep, comesWords, furtherValues, moreOften, movedLimit, newsFirst, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeStandOutTable, whereWords } from "../outcomes";
+import { furtherStep, comesWords, furtherValues, movedLimit, newsFirst, outcomeAmong, outcomeCounts, outcomeSays, outcomeStandOutTable, whereWords } from "../outcomes";
 import { useAskAhead } from "./useAskAhead";
 import { useSliced } from "./useSliced";
 import { type Trace } from "../types";
@@ -520,14 +520,14 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
           <p className="filters-hint">Cases go notably more or less often through some steps{outcomesTold.some(({ before }) => before !== undefined) ? ", or take them in another order," : ""} with{part ? last ? " (among these cases)" : " (among these cases, those still running not counted)" : last ? " (those that still go on are counted as well)" : " (those still running are not counted)"}:</p>
           <ul>
             {outcomesTold.map((item) => {
-              const [share, others] = outcomeShares(item);
+              const { share, deed, others, more } = outcomeSays(item, activities);
               return (
                 <li key={`${item.level}:${item.key}:${item.step}:${item.before ?? ""}:${item.label}`}>
                   <button type="button" className="link-button" title={`Show ${item.key}`}
                     onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(null); }}>{withUnits(item.label)}</button>
                   {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.map(withUnits).join(", ")})`}</span>}
-                  {": "}{movedLimit(item)[0]}<strong>{share}</strong> of the {count(outcomeCounts(item).cases)} cases{outcomeAmong(item, activities)} {outcomeDeed(item, activities)}, {others} of the {count(outcomeCounts(item).others)} others{movedLimit(item)[1]}{" "}
-                  {!item.limit && !item.moved && <span className={moreOften(item) ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{moreOften(item) ? "more often" : "less often"}</span>}{furtherValues(item)}{furtherStep(item, activities)}{comesWords(item, activities, duration)}
+                  {": "}{movedLimit(item)[0]}<strong>{share}</strong> of the {count(outcomeCounts(item).cases)} cases{outcomeAmong(item, activities)} {deed}, {others} of the {count(outcomeCounts(item).others)} others{movedLimit(item)[1]}{" "}
+                  {!item.limit && !item.moved && <span className={more ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{more ? "more often" : "less often"}</span>}{furtherValues(item)}{furtherStep(item, activities)}{comesWords(item, activities, duration)}
                   {item.within && <span className="attribute-breakdown-also">{`. ${whereWords(item)}`}</span>}
                   {standOutKeep(item, null)}
                 </li>

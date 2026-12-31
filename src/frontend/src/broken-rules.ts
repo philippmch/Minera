@@ -116,12 +116,14 @@ export function brokenApart(a: TargetCount, b: TargetCount, looked = 1): boolean
 
 export interface OftenBroken { label: string; value: string; broken: number; of: number; others: { broken: number; of: number }; }
 
-/** The value of a column, or the person at the step, whose cases break the rule most often; null where none does beyond chance. `skip`: values that say nothing of it. */
-export function brokenMostOften({ rule, met, broken }: RuleResult, traces: readonly Trace[], table: FlatCases, skip?: (value: string) => boolean): OftenBroken | null {
+/** Of the values found, how many are asked whether they only write down a step before nothing is said at all. */
+const MOST_ECHOES = 40;
+/** The value of a column, or the person at the step, whose cases break the rule most often; null where none does beyond chance. `skip`: values that say nothing of it; `echo`: those whose cases (`holds`) do not, by the column's id. */
+export function brokenMostOften({ rule, met, broken }: RuleResult, traces: readonly Trace[], table: FlatCases, skip?: (value: string) => boolean, echo?: (holds: (index: number) => boolean, column: string | null, value: string) => boolean): OftenBroken | null {
   if (broken.length < FEWEST) return null;
-  const found: { often: OftenBroken; chance: number }[] = [];
+  const found: { often: OftenBroken; chance: number; holds: (index: number) => boolean; column: string | null }[] = [];
   let looked = 0;
-  const look = (label: string, values: readonly string[], of: (index: number) => number) => {
+  const look = (label: string, values: readonly string[], of: (index: number) => number, column: string | null = null) => {
     const own = new Int32Array(values.length), all = new Int32Array(values.length);
     let missed = 0, held = 0;
     for (let index = 0; index < met.length; index++) {
@@ -136,12 +138,12 @@ export function brokenMostOften({ rule, met, broken }: RuleResult, traces: reado
       looked++;
       const others = { broken: missed - own[place], of: held - all[place] };
       if (own[place] < FEWEST || own[place] / all[place] < TIMES * others.broken / others.of) return;
-      found.push({ often: { label, value, broken: own[place], of: all[place], others }, chance: atLeastByChance(own[place], missed, all[place] / held) });
+      found.push({ often: { label, value, broken: own[place], of: all[place], others }, chance: atLeastByChance(own[place], missed, all[place] / held), holds: (index) => of(index) === place, column });
     });
   };
   for (const [id, column] of table.columns ?? []) {
     if (!column.tells || id === rule.when?.column || rule.columns?.includes(id)) continue;
-    look(column.label, column.values, (index) => column.of[index] === NO_VALUE ? -1 : column.of[index]);
+    look(column.label, column.values, (index) => column.of[index] === NO_VALUE ? -1 : column.of[index], id);
   }
   // Who did the step: the one that must not come yet, the one that checks what another did.
   const step = table.names.indexOf(rule.kind === "once" || rule.kind === "after" ? rule.a : rule.b);
@@ -150,8 +152,8 @@ export function brokenMostOften({ rule, met, broken }: RuleResult, traces: reado
     traces.forEach((trace, index) => { for (const event of trace.events) if (event.activity === step && event.resource) { let place = names.get(event.resource); if (place === undefined) names.set(event.resource, place = names.size); who[index] = place; break; } });
     if (names.size > 1) look(`“${table.names[step]}” by`, [...names.keys()], (index) => who[index]);
   }
-  const [first] = found.filter(({ chance }) => chance <= CHANCE / looked).sort((x, y) => x.chance - y.chance);
-  return first?.often ?? null;
+  const sure = found.filter(({ chance }) => chance <= CHANCE / looked).sort((x, y) => x.chance - y.chance);
+  return (echo ? sure.slice(0, MOST_ECHOES).find(({ holds, column, often: { value } }) => !echo(holds, column, value)) : sure[0])?.often ?? null;
 }
 
 /** A period's cases the rule is for, and those that break it; `open`: those still running that may yet do either. */

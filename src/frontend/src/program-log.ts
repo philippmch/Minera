@@ -658,6 +658,8 @@ function pagesFolded(entries: readonly Entry[]): ((entry: Entry) => void) | null
   };
 }
 
+/** A program that begins anew after so long under the same number is another run of it (ms). */
+const RUN_PAUSE = 3_600_000;
 /** A message's words alone: "O-12 received!" says no more than its order and its step. */
 const bare = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 /** The table of a log whose lines `read` understands; null (or, for one that is `sure` a log, an error) where nothing says which belong together. */
@@ -699,6 +701,16 @@ async function linesTable(file: File, filled: readonly string[], read: Reader, k
   /** The case each request (or other id by which lines are linked) is about; null where it is about several. */
   const linked = new Map<string, string | null>();
   let within = 0, rows = 0, without = 0, continued = 0, aside = 0, written = `${header.map(cell).join(",")}\n`;
+  /** Round LM-C338: the lines of a program's own runs, by its number alone, which a machine gives again to another. */
+  const runs = new Map<string, { last: number; began: string; run: string }>(), numbered = new Map<string, number>();
+  const runOf = (number: string, entry: Entry): string => {
+    const key = [entry.fields.get("host") ?? "", entry.source, number].join("\u0000"), at = Date.parse(entry.time), open = runs.get(key);
+    if (open && !(at - open.last > RUN_PAUSE && entry.step === open.began)) { open.last = Math.max(at, open.last); return open.run; }
+    const times = (numbered.get(number) ?? 0) + 1, run = times === 1 ? number : `${number} (${times})`;
+    numbered.set(number, times);
+    runs.set(key, { last: at, began: entry.step, run });
+    return run;
+  };
   const visitOf = (visitor: string, time: string) => {
     const at = Date.parse(time), open = visitors.get(visitor);
     if (open && at - open.last <= VISIT_PAUSE) { open.last = Math.max(at, open.last); return open.visit; }
@@ -715,6 +727,7 @@ async function linesTable(file: File, filled: readonly string[], read: Reader, k
     folded?.(entry);
     const { fields } = entry;
     let id = by === null ? visitOf(fields.get(VISIT) ?? "", entry.time) : fields.get(by);
+    if (id && by === "process" && !links.length) id = runOf(id, entry);
     const keys = links.flatMap((name, index) => { const value = fields.get(name); return value ? [`${index}${value}`] : []; });
     // The line that says which order a request is about may come later: the case is written in at the end.
     if (!id && keys.length) id = `\u0001${keys.join("\u0002")}\u0001`;

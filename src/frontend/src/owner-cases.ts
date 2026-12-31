@@ -6,7 +6,7 @@ import { attributeBreakdownSlices, OWNER_KEY, type AttributeBreakdown, type Attr
 import type { ComparisonText } from "./compare";
 import { longerCaseSlices, outcomeSlices, type FindingsAsked } from "./log-findings";
 import { caseEndingSlices, runningIds } from "./open-cases";
-import { furtherStep, comesWords, furtherValues, outcomeAmong, outcomeDeed, outcomeShares, whereWords } from "./outcomes";
+import { furtherStep, comesWords, furtherValues, outcomeAmong, outcomeSays, whereWords } from "./outcomes";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
 import type { MineraExport, Trace } from "./types";
@@ -109,7 +109,7 @@ export function* ownerCaseSlices(asked: Omit<FindingsAsked, "breakdowns">, durat
   return {
     ends,
     lines: [
-      ...outcomes.map((item): ComparisonText[] => { const [share, others] = outcomeShares(item, true); return [`${share} of the cases of `, { b: item.row.value }, `${outcomeAmong(item, activities)} ${outcomeDeed(item, activities)}, ${others} of the others${furtherValues(item)}${furtherStep(item, activities)}${comesWords(item, activities, duration)}.${item.within ? ` ${whereWords(item)}` : ""}`]; }),
+      ...outcomes.map((item): ComparisonText[] => { const { share, deed, others } = outcomeSays(item, activities, true); return [`${share} of the cases of `, { b: item.row.value }, `${outcomeAmong(item, activities)} ${deed}, ${others} of the others${furtherValues(item)}${furtherStep(item, activities)}${comesWords(item, activities, duration)}.${item.within ? ` ${whereWords(item)}` : ""}`]; }),
       ...longer.map((item): ComparisonText[] => ["The cases of ", { b: item.row.value }, `${item.reached ? " that get to the end" : ""} typically take ${duration(item.median)}, the others ${duration(item.othersMedian)}.${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}`]),
     ],
   };

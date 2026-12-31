@@ -172,13 +172,13 @@ describe("round LM-C303: operations that are cancelled", () => {
   it("are said to be, and not to come no further as well", () => {
     const lines = about(operations());
     expect(lines).toContainEqual(expect.stringMatching(/^2\d% of the cases with Specialty “Orthopaedics” have Outcome “Cancelled”, \d% of the others\./u));
-    expect(lines.filter((line) => line.includes("go through"))).toEqual([]);
+    expect(lines.filter((line) => /go through|never come to/u.test(line))).toEqual([]);
   });
   it("are told of a step they lack for more than that", () => {
     expect(about(operations({ briefed: 0.5 })).some((line) => line.includes("go through “Briefed”"))).toBe(true);
   });
   it("come no further where the column says no more than that something else came of them", () => {
-    expect(about(operations({ status: "Conservative" })).some((line) => line.includes("go through “In theatre”"))).toBe(true);
+    expect(about(operations({ status: "Conservative" })).some((line) => line.includes("never come to “In theatre”"))).toBe(true);
   });
 });
 

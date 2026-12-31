@@ -8,7 +8,7 @@ import {stepTablesText} from "../step-tables";
 import {LongNote} from "./LongNote";
 import {callTime, callWentTo, pieceBeside} from "../csv-call-legs";
 import {itemBeside} from "../csv-shifts-and-prospects";
-import {anotherEachRow, caseLevelDate, momentBeside, twinWithinCases, codeNameColumn, finerStep, partOfStep, reasonOfStep, statusOfStep, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, runnerBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
+import {carrierNamed, anotherEachRow, caseLevelDate, momentBeside, twinWithinCases, codeNameColumn, finerStep, partOfStep, reasonOfStep, statusOfStep, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, runnerBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, looksLikeTimeOfDay, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn, startNamed} from "../step-durations";
@@ -398,6 +398,8 @@ export function whoDidTheRest(names: readonly string[], rows: readonly string[][
   if (!own.includes(guessed) || own.every(name => name !== null)) return guessed;
   return peopleColumn(names, rows, [table.caseColumn ?? undefined, ...own.map(name => name ?? undefined)]);
 }
+/** Round LM-C338: a shop's orders were "done by" their carrier from the purchase on: of a list with one row a case it does a step of it, not the whole. */
+export const ofOneStep = (guessed: string | undefined, caseColumn: string | null): boolean => guessed !== undefined && guessed !== caseColumn && carrierNamed(guessed);
 /** Round LM-C72: who the steps are read as done by: "Opened by opened_by; the others by Team". */
 export function stepByText(steps: ReadonlyArray<{name: string; by?: string}>, resource?: string): string {
   const own = steps.filter(step => step.by), others = steps.length - own.length;
@@ -544,6 +546,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       else if (table?.caseColumn && !initial && byFile === undefined) {roles.caseColumn = table.caseColumn; roles.activityColumn = MILESTONE_ACTIVITY; roles.timestampColumn = MILESTONE_TIME;
         // Round LM-C87: "Employee ID" names people and is the case (a joiners' list): both at once kept the log from opening.
         if (!table.caseDay && roles.resourceColumn === table.caseColumn) delete roles.resourceColumn;
+        if (ofOneStep(roles.resourceColumn, table.caseColumn)) delete roles.resourceColumn;
         // Round LM-C320: "Current Status" of a list of permits ("complete", "withdrawn") says how the row stands, not whether a step begins or ends.
         delete roles.lifecycleColumn;
         roles.resourceColumn ??= peopleColumn(result!.names, rows, [table.caseColumn]);

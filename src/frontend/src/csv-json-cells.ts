@@ -174,8 +174,10 @@ export async function fileWithJsonCells(file: File, sample: string, truncated: b
   for (const index of found) {
     const held = rows.map((row) => csvHeaderNames(row, delimiter)).flatMap((values) => { const record = cellRecord(values[index] ?? ""); return record ? [{ values, fields: flattenRecord(record) }] : []; });
     for (const field of new Set(held.flatMap(({ fields }) => [...fields.keys()]))) {
-      const own = names.findIndex((name, at) => !found.includes(at) && same(name) === same(field));
-      if (own >= 0 && held.every(({ values, fields }) => !fields.get(field) || fields.get(field)!.trim() === (values[own] ?? "").trim())) twice.get(index)!.add(field);
+      const as = (own: number) => own >= 0 && held.every(({ values, fields }) => !fields.get(field) || fields.get(field)!.trim() === (values[own] ?? "").trim());
+      // Round LM-C338: Grafana's download holds a line's labels beside the line ("fields.level" and "level=info" in it): one column, not two to compare by.
+      if (as(names.findIndex((name, at) => !found.includes(at) && same(name) === same(field)))
+        || as(names.findIndex((name, at) => !found.includes(at) && name.includes(".") && same(name.slice(name.lastIndexOf(".") + 1)) === same(field)))) twice.get(index)!.add(field);
     }
   }
   const paired = new Set(found.filter((index) => rows.some((row) => /^(?!["\s]*(?:\{|\[\s*[{\]]))./.test((csvHeaderNames(row, delimiter)[index] ?? "").trim()))));

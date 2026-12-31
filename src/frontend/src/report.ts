@@ -61,7 +61,7 @@ import { lateCasesWords, lateOutcomeSentence, type LateOutcome } from "./late-ou
 import { extraStepCases, skippedStepSentence, type SkippedStep } from "./skipped-steps";
 import { cameOutSentence, cameToNothing, saidAsStopped, saidOutcomeSentence, withoutNextOfCases, withoutNextOfPeople, type CameOut, type SaidOutcome } from "./said-outcomes";
 import { ownDaysWords, slowHandsLines, slowOnlyThen, overlap, weekCasesWords, weekLines, weekSentence, type WeekFinding, windowWords } from "./week-times";
-import { alwaysThere, forSomeOnly, furtherStep, comesWords, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeOthers, rarelyApart, whereWords, type OutcomeStandOut } from "./outcomes";
+import { alwaysThere, forSomeOnly, furtherStep, comesWords, furtherValues, movedLimit, outcomeAmong, outcomeCounts, outcomeShares, outcomeDeed, outcomeOthers, outcomeSays, rarelyApart, whereWords, type OutcomeStandOut } from "./outcomes";
 import { otherNumbersWords } from "./numbers-in-order";
 import { numberFigures, numberLine, numberRow, numberSentence, roundsDeed, type NumberStandOut } from "./numbers-by-value";
 import { sameWords } from "./step-pace";
@@ -992,7 +992,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
     return again.after === undefined ? `; ${shareOfCases(again.held, again.cases)} do “${activityNames[again.step]}” more than once, ${shareOfCases(again.othersHeld, again.others)} of the others`
       : `; of those that come to “${activityNames[again.after]}” ${shareOfCases(again.held, again.cases)} do it more than once, ${shareOfCases(again.othersHeld, again.others)} of the others`;
   };
-  const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "longer" | "here" | "slight") => { const [share, others] = outcomeShares(item, true); tell({ view: "log", kind }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${outcomeDeed(item, activityNames)}, ${others} of ${outcomeOthers(item)}${furtherValues(item)}${furtherStep(item, activityNames)}${comesWords(item, activityNames, duration)}${againToo(item)}.${item.within ? ` ${whereWords(item)}` : ""}`]); of(casesWithValue(item, total)); if (item.also?.length) items.at(-1)!.also = item.also; };
+  const tellOutcome = (item: OutcomeStandOut, kind: "plain" | "longer" | "here" | "slight") => { const { share, deed, others } = outcomeSays(item, activityNames, true); tell({ view: "log", kind }, [`${share} of the cases with `, { b: item.label }, `${outcomeAmong(item, activityNames)} ${deed}, ${others} of ${outcomeOthers(item)}${furtherValues(item)}${furtherStep(item, activityNames)}${comesWords(item, activityNames, duration)}${againToo(item)}.${item.within ? ` ${whereWords(item)}` : ""}`]); of(casesWithValue(item, total)); if (item.also?.length) items.at(-1)!.also = item.also; };
   // Round LM-C166: that fewer phones with the long form come to the price is that more of them leave off at the step before.
   const leftSooner = ({ causes, comes }: CombinedCause) => along && comes && board?.together.some(({ words, among }) => causes.every((cause) => cause.kind === "value" && [words, among].some((side) => side.endsWith(` with ${cause.key} ${cause.words}`) || side === `with ${cause.key} ${cause.words}`)));
   // Round LM-C175: that inspections of cars below 150,000 km need no parts is how the process is laid out, and stood first of all.
@@ -1282,7 +1282,7 @@ export function inShort(f: ReportFindings): { shown: SummaryItem[]; more: number
 }
 /** The steps that lines tell the cases of a value go through or end with. */
 export const stepsNamed = (items: readonly SummaryItem[]): Set<string> =>
-  new Set(items.flatMap(({ text }) => [...text.map((run) => typeof run === "string" ? run : run.b).join("").matchAll(/of the cases (?:with|that|by) .*?(?:go through|end with) “([^”]+)”/gu)].map(([, name]) => name)));
+  new Set(items.flatMap(({ text }) => [...text.map((run) => typeof run === "string" ? run : run.b).join("").matchAll(/of the cases (?:with|that|by) .*?(?:go through|end with|never come to) “([^”]+)”/gu)].map(([, name]) => name)));
 /** Whether the cases that do a step more than once are those that go through one of these steps. */
 function goesOnThrough({ variants, activities }: Pick<MineraExport, "variants" | "activities">, names: ReadonlySet<string>): boolean {
   return [...names].some((name) => {
@@ -1506,9 +1506,8 @@ export function reportSections(found: ReportFindings): ReportSection[] {
     return [{ b: item.label }, `: ${movedLimit(item)[0]}${share} of the ${counted(item.cases, "case")} ${outcomeDeed(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${movedLimit(item)[1]}.`];
   }) });
   if (outcomes.length) differences.push({ kind: "text", text: [`Cases go notably more or less often through some steps${outcomes.some(({ before }) => before !== undefined) ? ", or take them in another order," : ""} with (${stillCounted(f)}):`] }, { kind: "list", items: outcomes.map((item) => {
-    const [share, others] = outcomeShares(item);
-    const { cases, others: rest } = outcomeCounts(item), names = data.activities.map((activity) => activity.name);
-    return [{ b: item.label }, `: ${share} of the ${counted(cases, "case")}${outcomeAmong(item, names)} ${outcomeDeed(item, names)}, ${others} of the ${count(rest)} ${outcomeOthers(item).slice(4)}${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}${comesWords(item, names, duration)}.${item.within ? ` ${whereWords(item)}` : ""}`];
+    const { cases, others: rest } = outcomeCounts(item), names = data.activities.map((activity) => activity.name), { share, deed, others } = outcomeSays(item, names);
+    return [{ b: item.label }, `: ${share} of the ${counted(cases, "case")}${outcomeAmong(item, names)} ${deed}, ${others} of the ${count(rest)} ${outcomeOthers(item).slice(4)}${furtherValues(item)}${furtherStep(item, data.activities.map((activity) => activity.name))}${comesWords(item, names, duration)}.${item.within ? ` ${whereWords(item)}` : ""}`];
   }) });
   const ofCases = f.said?.filter(({ on }) => on === undefined) ?? [], ofSteps = withoutNextOfCases(f.said ?? [], f.combined ?? [], data.activities.map((activity) => activity.name), f.outcomes ?? []).filter(({ on }) => on !== undefined);
   if (ofCases.length) differences.push({ kind: "text", text: [`What came of the cases (${stillCounted(f)}):`] }, { kind: "list", items: ofCases.map(saidOutcomeSentence) });
