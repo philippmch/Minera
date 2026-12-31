@@ -4,7 +4,7 @@ import type { RuleResult } from "../case-rules";
 import type { ComparisonText } from "../compare";
 import { durationWords } from "../duration-words";
 import type { LogClock } from "../log-clock";
-import { brokenAt, brokenWords, choiceName, choiceRule, choiceTables, foundOtherWords, foundWords, keptWords, waysWords, wayWords, type ChoiceTaken } from "../model-choices";
+import { brokenAt, brokenWords, choiceName, choiceRule, choiceTables, foundOtherWords, foundWords, hasWords, keptWords, waysWords, wayWords, type ChoiceTaken } from "../model-choices";
 import { deadlineCaseWords, deadlineName, deadlinePicked, deadlineRule, deadlineTables, deadlineWords, setAside, type Deadline, type DeadlineKept } from "../model-deadlines";
 import { handsPicked, handsTables, sameWords, whoWords, wrongWords, type ModelHands } from "../model-hands";
 import { brokenByAny, ruleAside, saidRuleName, saidRulePicked, saidRuleTables, saidRuleWordsOf, type ModelRuleKept } from "../model-said-rules";
@@ -145,7 +145,7 @@ export function ModelChoices({ taken: all, of, busy, onColumn }: { taken: readon
           </span>
         </div>
         {astray && found && <Cases words={foundOtherWords(one)} found={found.other} of={of} header="The way it goes" says={(index) => `${found.label} ${found.has(index)}: ${choice.branches.filter((_, way) => one.ways[index] >> way & 1).map(wayWords).join(" and ")}`} />}
-        {shown && <Cases words={ways.length === 1 ? brokenWords(one, ways[0].way) : brokenWords(one, null)} found={wrong} of={of} header="The way it goes" says={(index) => `${rule!.label} ${rule!.has(index)}: ${choice.branches.filter((_, way) => one.ways[index] >> way & 1).map(wayWords).join(" and ")}, not ${wayWords(choice.branches[rule!.want[index]])}`}>
+        {shown && <Cases words={ways.length === 1 ? brokenWords(one, ways[0].way) : brokenWords(one, null)} found={wrong} of={of} header="The way it goes" says={(index) => `${hasWords(rule!, index)}: ${choice.branches.filter((_, way) => one.ways[index] >> way & 1).map(wayWords).join(" and ")}, not ${wayWords(choice.branches[rule!.want[index]])}`}>
           <WhoseLines rule={choiceRule(one)} traces={traces} table={table} clock={clock} small={small} does={["go another way", "goes another way"]} />
         </Cases>}
       </li>;

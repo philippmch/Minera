@@ -10,6 +10,8 @@ import { someCasesIn } from "./not-every-case";
 import { sameStep, spokenOf, wordStem } from "./model-steps";
 import { sayTimes, timeSaid } from "./time-said";
 import { ANY_TIME_LINE, anyTimeIn } from "./any-time";
+import { allowedLine } from "./allowed-order";
+import { allowedEarlier, conditionWithout, doneWith, goesWithout, lineFor, needsStep, saidValues, saysAll, stepWords, whomIn, whomOfBefore, type NamedColumn } from "./for-whom";
 import { askedIn, ruleLine, settledRules, stepOfRule, type AskedRules } from "./said-rules";
 
 export interface SaidLine { text: string; depth: number; number: number; /** A number or dot stands before it. */ marked: boolean; /** Round RP: an empty line stands below it. */ apart?: boolean; }
@@ -19,7 +21,7 @@ export interface ToldLines { lines: SaidLine[]; title: string; read: ReadLine[];
 /** `lost`: a rule all the same, of which these words name no step of the log; `untimed`: said to be done at once. */
 export interface Aside { number: number; text: string; lost?: string; untimed?: true; }
 /** What is known of the log: its steps, and those after which nearly every case is over. */
-export interface SaidLog { names: readonly string[]; over?: ReadonlySet<string>; }
+export interface SaidLog { names: readonly string[]; over?: ReadonlySet<string>; /** Round RS: what its cases are told by. */ columns?: readonly NamedColumn[]; }
 
 const END_WORDS = String.raw`(?:the |das |der )?(?:(?:process|procedure|case|claim|prozess|vorgang|verfahren|ablauf|fall)\s+)?(?:ends?(?: here| there)?|stops?|is over|is closed|done|finished|endet|ende|ist (?:beendet|zu ende)|stoppt)`;
 const ENDS = new RegExp(String.raw`\s*(?:[,;.–—-]|\s(?:and|und|so))\s*(?:then |dann )?${END_WORDS}\s*\.?$`, "iu");
@@ -63,7 +65,7 @@ const foundBefore = new WeakMap<readonly string[], Map<string, Found | null>>();
 function foundIn(names: readonly string[]): Map<string, Found | null> { let own = foundBefore.get(names); if (!own || own.size > 50_000) foundBefore.set(names, own = new Map()); return own; }
 
 /** The lines in the plain form. */
-export function toldLines(all: readonly SaidLine[], { names, over = new Set() }: SaidLog): ToldLines {
+export function toldLines(all: readonly SaidLine[], { names, over = new Set(), columns = [] }: SaidLog): ToldLines {
   // Round RP: "Not in every case: CT report" is said of the list and no line of it.
   const lines = names.length ? all.filter(({ text }) => someCasesIn(text) === null) : all;
   const told: ToldLines = { lines: [], title: "", read: [], aside: [] };
@@ -84,6 +86,9 @@ export function toldLines(all: readonly SaidLine[], { names, over = new Set() }:
     return best;
   };
   const found = (text: string, least = FOUND) => { const own = stepIn(text); return own && own.like >= least ? own : null; };
+  /** Round RS: whether some words name a kind of case the log knows: "standard changes", "interns". */
+  const words_ = stepWords(names), kinds = new Map<string, ReturnType<typeof saidValues>>(), kindOf = (words: string) => { let own = kinds.get(words); if (!own) kinds.set(words, own = columns.length ? saidValues(words.replace(/^not\s/iu, ""), columns, words_) : []); return own; }, isKind = (words: string) => kindOf(words).length > 0;
+  const exempt: { step: string; whom: string; line: SaidLine; read: string[] }[] = [];
   /** A step by the words that stand there, where it is found by them again; else as the log has it. */
   const wordsFor = (text: string, { name }: Found) => { const { words, time } = withoutTime(tidy(text)), own = `${tidy(words.replace(HELPS, ""))}${time ? ` (${time})` : ""}`, bare = tidy(own.replace(/\([^()]*\)|\[[^[\]]*\]/g, " ")); return bare.split(" ").length <= 5 && sameStep(bare, name) >= 0.85 && stepIn(own)?.name === name ? own : `${name}${/(?:\s*(?:\([^()]*\)|\[[^[\]]*\]))+$/.exec(own)?.[0] ?? ""}`; };
 
@@ -188,7 +193,7 @@ export function toldLines(all: readonly SaidLine[], { names, over = new Set() }:
   if (titled) told.title = tidy(head.text);
   const own = titled ? others : [...lines], out = told.lines, numbered = own.filter(({ marked, depth }) => marked && depth === top), firstOf = new Map<number, SaidLine>();
   /** Round RP: what sentences ask for besides the steps, settled once these are known. */
-  const rules: { line: SaidLine; asked: AskedRules; last: readonly string[]; earlier: readonly string[]; read: string[]; said: string }[] = [];
+  const rules: { line: SaidLine; asked: AskedRules; /** Round RS: for these cases alone. */ whom?: string; last: readonly string[]; earlier: readonly string[]; read: string[]; said: string }[] = [];
   const later: { after: number; line: SaidLine; text: string }[] = [];
   const say = (line: SaidLine, as: string[], at = out.length) => {
     const next = as.map((text): SaidLine => { const inside = text.length - text.trimStart().length; return { ...line, text: text.trimStart(), depth: line.depth + inside * 0.2 }; });
@@ -200,15 +205,30 @@ export function toldLines(all: readonly SaidLine[], { names, over = new Set() }:
   own.forEach((line, index) => {
     const deeper = (own[index + 1]?.depth ?? -1) > line.depth, more = !inWay(index) && own.slice(index + 1).some(({ depth, text }) => depth <= line.depth && askedIn(text, names)?.step !== null);
     // "Unterlagen prüfen. Fehlt etwas, werden Unterlagen nachgefordert": two sentences are two lines.
-    const sentences = isStep(line.text) ? [line.text] : line.text.split(/(?<=\p{L}{3}|\)|\])\.\s+(?=\p{Lu})/u), cut = sentences.length > 1 && (sentences.filter((one) => found(one.replace(/^[^:]{1,60}:\s+/u, ""), 0.6)).length > 1 || sentences.some((one) => askedIn(one, names))) ? sentences : [line.text];
+    const sentences = isStep(line.text) ? [line.text] : line.text.split(/(?<=\p{L}{3}|\)|\])\.\s+(?=\p{Lu})/u), cut = sentences.length > 1 && (sentences.filter((one) => found(one.replace(/^[^:]{1,60}:\s+/u, ""), 0.6)).length > 1 || sentences.some((one) => askedIn(one, names) || whomOfBefore(one))) ? sentences : [line.text];
     const before = out.length, whole: string[] = readAs = [];
     cut.forEach((sentence, place) => {
-      const as = plain(line, sentence, deeper && place === cut.length - 1, more || place < cut.length - 1, index);
+      const as = forWhom(line, sentence, deeper && place === cut.length - 1, more || place < cut.length - 1, index);
       if (as) whole.push(...as);
     });
     if (!firstOf.has(line.number) && out.length > before) firstOf.set(line.number, out[before]);
     if (whole.length !== 1 || whole[0] !== line.text) told.read.push({ number: line.number, said: line.text, as: whole });
   });
+  // Round RS: "Standard changes need no CAB approval" is said of that step, wherever the list has it.
+  for (const { step, whom, line, read } of exempt) {
+    const at = out.find(({ text }) => !text.startsWith(ANY_TIME_LINE) && !BACK_WORDS.test(text) && namesIn(text.replace(/^[^:?]{1,80}[:?]\s+/u, "")).includes(step));
+    if (!at) {
+      // Told of nowhere else, it has its place where it stands; behind all steps it has none.
+      const next = out.findIndex(({ number }) => number > line.number);
+      if (next < 1) { told.aside.push({ number: line.number, text: line.text }); continue; }
+      const own_ = { ...line, text: lineFor(step, whom), depth: Math.min(line.depth, out[next].depth) };
+      out.splice(next, 0, own_);
+      read.push(own_.text);
+      continue;
+    }
+    at.text = at.text.split(" -> ").length > 1 ? at.text.split(" -> ").map((part) => found(part)?.name === step ? lineFor(part, whom) : part).join(" -> ") : lineFor(at.text, whom);
+    read.push(at.text);
+  }
   for (const { after, line, text } of later) {
     // Behind the line it names and all that is below it.
     const marked = numbered[after - 1];
@@ -239,7 +259,7 @@ export function toldLines(all: readonly SaidLine[], { names, over = new Set() }:
   // "Back to 3" is back to the line with that number, however many steps stand before it.
   for (const line of out) line.text = line.text.replace(BACK_TO_NUMBER, (whole, back: string, number: string) => { const to = numbered[Number(number) - 1], first = to && firstOf.get(to.number)?.text; return first && !IF.test(first) && !/[:?]$/.test(first) ? `${back}${tidy(first.split(/\s*->\s*|\s*[([]|,\s/)[0])}` : whole; });
   const listed = new Set(stepsBefore()), written = new Set<string>(), of = (number: number) => { const to = (numbered.length ? numbered : own.filter(({ depth }) => depth === top))[number - 1]; return to ? out.filter((line) => line.number === to.number).flatMap(({ text }) => namesIn(text)) : []; };
-  const asRules = rules.map((one) => ({ ...one, settled: settledRules(one.asked, { line: of, last: one.last, earlier: one.earlier, listed }) }));
+  const asRules = rules.map((one) => ({ ...one, settled: settledRules(one.asked, { line: of, last: one.last, earlier: one.earlier, listed }).map((rule) => one.whom === undefined || rule.only !== undefined ? rule : { ...rule, only: one.whom }) }));
   // "A report must not be sent before validation" at the end of a list that stops there: what comes only after its last step comes next.
   const final = out[out.length - 1];
   if (final && final.depth === top && !isWay(final.text) && !final.text.startsWith(ANY_TIME_LINE) && !/, (?:end|back to .+)$/iu.test(final.text)) for (const { line, settled, read } of asRules) {
@@ -253,6 +273,52 @@ export function toldLines(all: readonly SaidLine[], { names, over = new Set() }:
   if (rules.length) told.read = told.read.filter(({ said, as }) => as.length !== 1 || as[0] !== said);
   return told;
 
+  /** Round RS: a sentence that says for whom its step is, put into lines as `plain` does and then for these alone. */
+  function forWhom(line: SaidLine, sentence: string, deeper: boolean, more: boolean, index: number): string[] | null {
+    const text = sentence.trim(), all = () => plain(line, sentence, deeper, more, index);
+    if (isStep(text) || !text.includes(" ")) return all();
+    const held = conditionWithout(text, isKind);
+    if (held && held !== text) return plain(line, held, deeper, more, index);
+    /** The lines from here on are for these alone. */
+    const only = (from: number, whom: string): string[] => {
+      const own_ = out.slice(from).filter((one) => !one.text.startsWith(ANY_TIME_LINE));
+      if (!own_.length) return [];
+      const least = Math.min(...own_.map(({ depth }) => depth)), heads = own_.filter(({ depth }) => depth === least);
+      if (heads.length === own_.length || own_.length > 1 && IF.test(own_[0].text) && heads.length === 1) for (const one of heads) one.text = lineFor(one.text, whom);
+      else { for (const one of own_) one.depth += 0.1; out.splice(from, 0, { ...line, text: `If ${whom}:`, depth: least }); }
+      return out.slice(from).map((one) => `${"  ".repeat(Math.round((one.depth - least) * 5))}${one.text}`);
+    };
+    const before = whomOfBefore(text);
+    if (before && !deeper) {
+      const last = out[out.length - 1];
+      if (!last) return all();
+      const from = out.findIndex(({ number }) => number === last.number), said = only(from, before);
+      // Said of the line before in one of its own: what that one is read as changes with it.
+      if (last.number !== line.number) { const held = told.read.find(({ number }) => number === last.number); if (held) held.as = said; } else readAs.length = 0;
+      return said;
+    }
+    const allowed = allowedEarlier(text), first = allowed && (found(allowed.first) ?? found(`${allowed.whom} ${allowed.first}`)), then = first && (found(allowed!.then.replace(THAT, "")) ?? found(`${allowed!.whom} ${allowed!.then.replace(THAT, "")}`));
+    // "Customs may inspect the container before clearance" is where that step is told, unless another line has it.
+    if (first && then && first.name !== then.name && own.some((other) => other !== line && askedIn(other.text, names)?.step !== null && namesIn(other.text).includes(first.name))) { const whom = allowed!.whom, of = whom && !isKind(whom) && saysAll(whom, words_) ? null : whom, as = allowedLine(first.name, then.name, of); out.push({ text: as, depth: top, number: line.number, marked: false }); return [as]; }
+    const without = goesWithout(text), step = without && (isKind(without.whom) || numbersSaid(without.whom)) ? found(without.step) ?? found(`${without.whom} ${without.step}`) : null;
+    if (step && !deeper) { const read = readAs; exempt.push({ step: step.name, whom: `not ${without!.whom}`, line, read }); return []; }
+    for (const [who, needs] of [[needsStep(text), true], [doneWith(text), false]] as const) {
+      const kind = who && !IF.test(text) ? kindOf(who.whom)[0] : undefined, number = needs && who && !IF.test(text) && numbersSaid(who.whom) !== null && !timeSaid(who.whom) && !/^(?:ab|über|unter|bis|mehr|weniger|von|above|over|from|under|below|up to|at|more|less|exceeding)(?!\p{L})/iu.test(who.whom);
+      if (!who || !kind && !number || !needs && kind!.bare || !(found(who.step) || severalIn(who.step) || found(who.step.replace(/\s+(?:before|prior to|within|after|vor|nach|innerhalb)\s.*$/iu, "")))) continue;
+      const from = out.length;
+      plain(line, who.step, deeper, more, index);
+      if (out.length > from) return only(from, who.whom);
+    }
+    const some_ = askedIn(text, names) && !isKind(whomIn(text, () => false, isKind)?.whom ?? "") ? null : whomIn(text, (words) => !isKind(words) && found(words) !== null, isKind);
+    if (some_ && (found(some_.rest, 0.6) || severalIn(some_.rest) || isKind(some_.whom) || numberFirst(some_.rest))) {
+      const from = out.length, asked_ = rules.length, read = forWhom(line, some_.rest, deeper, more, index);
+      // "Whoever implements it must not approve it, except for emergency changes": the rule is for the others alone.
+      for (const rule of rules.slice(asked_)) rule.whom ??= some_.whom;
+      if (read && out.length > from) return only(from, some_.whom);
+      if (rules.length > asked_) return read;
+    }
+    return all();
+  }
   /** One sentence put into plain lines; what it was read as, or null for nothing. */
   function plain(line: SaidLine, sentence: string, deeper: boolean, more: boolean, index: number): string[] | null {
     const as = (text: string[]): string[] => { say(line, text); return text; }, text = sentence.trim(), base = tidy(text.replace(ENDS, ""));
@@ -264,13 +330,16 @@ export function toldLines(all: readonly SaidLine[], { names, over = new Set() }:
       const before = stepsBefore(), own_ = ruled.step === null ? undefined : settledRules(ruled, { last: before.slice(0, 1), earlier: before.slice(0, 1) })[0], named = ruled.step === null ? [] : namesIn(ruled.step), name = own_ ? stepOfRule(own_) : named[0];
       // "A payment block must be removed" is "Block removed", whatever else is called like it.
       const step = ruled.step !== null && name && named.length < 2 && named[0] !== name ? name : ruled.step;
+      // "Emergency changes must not be approved before the test".
+      const about = /^(?:for |bei |für )?(\S.*?),?\s+(?:must|may|can|should|shall|are|is|have to|has to|need|dürfen|darf|müssen|muss|sollen|werden|wird)\s/iu.exec(text)?.[1], whose = about && kindOf(about)[0] && !kindOf(about)[0].bare ? about : null;
       if (ruled.lost !== undefined) told.aside.push({ number: line.number, text, lost: ruled.lost });
-      rules.push({ line, asked: ruled, last: before.slice(0, 1), earlier: name ? earlierThan(name, before) : before.slice(1, 2), read: readAs, said: text });
+      rules.push({ line, asked: ruled, last: before.slice(0, 1), earlier: name ? earlierThan(name, before) : before.slice(1, 2), read: readAs, said: text, ...(whose ? { whom: whose } : {}) });
       // A step that has its place in another line is not done twice; one said of only behind the numbered steps has none.
       if (step === null || name && own.some((other) => other !== line && askedIn(other.text, names)?.step !== null && namesIn(other.text).includes(name))) return [];
       return name && !line.marked && line.depth === top && numbered.length > 2 && !own.slice(index + 1).some(({ marked }) => marked) ? as([`${ANY_TIME_LINE} ${name}`]) : plain(line, step, deeper, more, index);
     }
-    const any = anyTimeIn(text);
+    // Round RS: "… can be rejected at any time; it then ends".
+    const any = anyTimeIn(text) ?? anyTimeIn(text.replace(/(?:[;,]\s*|\s+)(?:(?:and|it|this|that|which|the|process|case|then|und|es|sie|er|der|die|das|damit|dann|vorgang|prozess|fall)\s+)+(?:ends?|stops?|endet|closes?|is over|is closed)(?:\s+(?:then|there|it|the (?:process|case)|dann|damit|der (?:prozess|vorgang|fall)|den (?:prozess|vorgang|fall)))?\.?$/iu, ""));
     if (any !== null) {
       const below: string[] = [];
       if (!any && deeper) { for (let at = index + 1; at < own.length && own[at].depth > line.depth; at++) below.push(own[at].text); own.splice(index + 1, below.length); }

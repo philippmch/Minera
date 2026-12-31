@@ -2,6 +2,12 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { isStep, mayLack } from "../bpmn-file";
 import { bpmnDrawing, type StepFigure } from "../bpmn-picture";
 import { downloadText } from "../download";
+import { namedColumns, type NamedColumn } from "../for-whom";
+import { loadedTraces, useTraces } from "../mine-traces";
+import { logCasesSlices, type LogCases } from "../over-time";
+import { known, SLICED_EVENTS } from "../slices";
+import type { MineraExport } from "../types";
+import { useSliced } from "./useSliced";
 import { DrawingError, drawingAsBpmn } from "../drawing-file";
 import { isMermaid } from "../mermaid-file";
 import { onlyInLog } from "../model-steps";
@@ -10,7 +16,7 @@ import { shareText } from "../share-words";
 import { writeStored } from "../storage";
 import { ANY_TIME_LINE } from "../any-time";
 import { notInEvery, pathSteps, withSomeCases } from "../not-every-case";
-import { ruleLine, saidRuleWords } from "../said-rules";
+import { onlyWords, ruleLine, saidRuleWords } from "../said-rules";
 import { withText, WRITTEN_KEY, writtenProcess } from "../written-process";
 import { BpmnPanel } from "./OwnModel";
 
@@ -20,6 +26,7 @@ const CHIPS = 12;
 const HOW: readonly [string, string][] = [
   ["Second approval (if needed)", "a step not every case has"],
   ["If Amount over 25,000: Second approval", "only for some; “Otherwise: …” on the next line for the others"],
+  ["Laptop ordered (not for interns)", "not for these; also “(only for …)” or “except …”, as the log's columns name them"],
   ["Goods ordered?\n  yes: Goods receipt\n  no: go on", "a question with its answers, a little further in"],
   ["In any order:\n  Check credit\n  Value the house", "steps side by side"],
   ["Approve invoice (max. 5 days)", "a time to hold the cases to"],
@@ -31,10 +38,18 @@ const HOW: readonly [string, string][] = [
 /** A whole model in the text: what an assistant or a wiki gives (Mermaid), or a file opened in an editor. */
 const isModel = (text: string) => isMermaid(text) || /^\s*(?:<\?xml|<(?:[\w.-]+:)?(?:definitions|mxfile|mxGraphModel)\b)/.test(text);
 
+const NONE: readonly NamedColumn[] = [];
+/** Round RS: what the log's cases are told by, once its cases are there. */
+function useNamedColumns(data: MineraExport, names: readonly string[]): readonly NamedColumn[] {
+  const load = useTraces(data), traces = loadedTraces(load), ready = load.status === "ready" && traces.length > 0;
+  const read = useSliced<LogCases | null>(() => ready ? logCasesSlices(traces, names, null) : known(null), [ready, traces, names], !(data.event_count >= SLICED_EVENTS));
+  return useMemo(() => read ? namedColumns(read.table) : NONE, [read]);
+}
+
 /** Round RN: the process written down step by step, drawn while it is written, and then checked like a drawing. */
-export function WrittenSteps({ start, names, over, paths, busy, error, usual, onCheck, onClose }: { start: string; names: readonly string[]; /** Steps after which cases are over. */ over?: ReadonlySet<string>; /** The ways cases take, to see which steps not all have. */ paths?: readonly { activities: readonly number[]; count: number }[]; busy: boolean; error: string | null; /** The way most cases take, to start from. */ usual: string; onCheck: (file: File) => void; onClose: () => void }) {
+export function WrittenSteps({ start, names, over, data, paths, busy, error, usual, onCheck, onClose }: { start: string; names: readonly string[]; /** Steps after which cases are over. */ over?: ReadonlySet<string>; /** The log, to know "standard changes" for some of its cases. */ data: MineraExport; /** The ways cases take, to see which steps not all have. */ paths?: readonly { activities: readonly number[]; count: number }[]; busy: boolean; error: string | null; /** The way most cases take, to start from. */ usual: string; onCheck: (file: File) => void; onClose: () => void }) {
   const [text, setText] = useState(start), later = useDeferredValue(text), [all, setAll] = useState(false), area = useRef<HTMLTextAreaElement>(null);
-  const written = useMemo(() => isModel(later) ? null : writtenProcess(later, names, over), [later, names, over]);
+  const columns = useNamedColumns(data, names), written = useMemo(() => isModel(later) ? null : writtenProcess(later, names, over, columns), [later, names, over, columns]);
   // Mermaid and the like go the way a file goes.
   const [pasted, setPasted] = useState<{ of: string; bpmn: string | null; problem: string | null } | null>(null);
   useEffect(() => {
@@ -74,7 +89,7 @@ export function WrittenSteps({ start, names, over, paths, busy, error, usual, on
     </div>
     {(written?.problems ?? []).map((line) => <p className="written-steps-problem" key={line}>{line}</p>)}
     {(written?.aside ?? []).map((line) => <p className="written-steps-aside" key={line}>{line}</p>)}
-    {rules.length > 0 && <p className="written-steps-aside">{rules.length === 1 ? "A rule is read from it, which" : `${count(rules.length)} rules are read from it, which`} the cases are held to: {rules.map((rule, at) => <span key={ruleLine(rule)}>{at > 0 && "; "}{saidRuleWords(rule)}{rule.only ? `, only for ${rule.only}` : ""}</span>)}.</p>}
+    {rules.length > 0 && <p className="written-steps-aside">{rules.length === 1 ? "A rule is read from it, which" : `${count(rules.length)} rules are read from it, which`} the cases are held to: {rules.map((rule, at) => <span key={ruleLine(rule)}>{at > 0 && "; "}{saidRuleWords(rule)}{rule.only ? `, ${onlyWords(rule.only)}` : ""}</span>)}.</p>}
     {read.length > 0 && <details className="written-steps-read"><summary>{read.length === 1 ? "1 line was" : `${count(read.length)} lines were`} not read word for word</summary>
       <table className="activity-table"><thead><tr><th>As it is written</th><th>As it is read</th></tr></thead><tbody>{read.map(({ number, said, as }, at) => <tr key={`${number} ${at}`}><td>{said}</td><td>{as.map((one, place) => <code key={place}>{one}{"\n"}</code>)}</td></tr>)}</tbody></table>
       <p><button type="button" className="link-button" title="Puts the lines there as they are read, to go on from" onClick={() => write(written!.plain)}>Write them like that</button></p>

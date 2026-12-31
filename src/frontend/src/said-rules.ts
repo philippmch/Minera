@@ -9,6 +9,9 @@ import { sameStep, spokenOf } from "./model-steps";
 import { timeSaid } from "./time-said";
 
 export const RULE_LINE = "Rule:";
+/** Round RS: what a procedure gives leave to (allowed-order.ts) is no rule. */
+export const ALLOWED_LINE = "Allowed:";
+export const isAllowedLine = (text: string): boolean => text.startsWith(ALLOWED_LINE);
 /** A rule with its steps as the log has them; `only`: for these cases alone, as it is written ("Old Town"). */
 export interface SaidRule { rule: CaseRule; only?: string; /** Of `before`: said of the first step, "Price differences must be settled before payment": where most cases never have it, it is not asked of these. */ loose?: true; }
 
@@ -60,7 +63,10 @@ function placeOf(clause: string, names: readonly string[], about = ""): RulePlac
   if (best.names.length) return { names: best.names };
   // "An invoice is paid" where the log only has "Payment run": what is done says more than to what.
   const words = tidy(clause.replace(MODAL, " ")).replace(/\s+(?:werden|sein|ist|wird|sind)$/iu, "").split(" "), alone = words.length > 1 && /(?:ed|en|t|id|ade|one|eld)$/iu.test(words[words.length - 1]) ? stepsLike(words[words.length - 1], names) : null;
-  return alone?.names.length ? { names: alone.names } : null;
+  if (alone?.names.length) return { names: alone.names };
+  // Round RS: "Whoever implements a change must not approve it" where the log has "CAB approval".
+  const verb = words.length === 2 && new RegExp(`^${PRONOUN.source}$`, "iu").test(words[1]) ? stepsLike(words[0], names) : null;
+  return verb?.names.length ? { names: verb.names } : null;
 }
 /** "Whoever measured the metals or counted the germs": either of them. */
 function placesOf(clause: string, names: readonly string[], about = ""): RulePlace[] {
@@ -81,7 +87,7 @@ const people = (a: readonly RulePlace[], b: readonly RulePlace[]): AskedRule => 
 const before = (first: RulePlace, then: RulePlace, only?: string): AskedRule => ({ kind: "before", a: [first], b: [then], ...(only ? { only } : {}) });
 
 /** Conditions, ways and questions are read as such. */
-const NO_RULE = /^(?:(?:if(?! you )|when|whenever|in case|wenn|falls|sofern|otherwise|else|sonst|andernfalls)(?!\p{L}))|->|→|[?？:]\s*$/iu;
+const NO_RULE = /^(?:Allowed:|(?:if(?! you )|when|whenever|in case|wenn|falls|sofern|otherwise|else|sonst|andernfalls)(?!\p{L}))|->|→|[?？:]\s*$/iu;
 /** Reads what a sentence asks for; null where it is no rule. `names`: the log's steps. */
 export function askedIn(sentence: string, names: readonly string[]): AskedRules | null {
   // A procedure is read again with each letter typed.
@@ -112,7 +118,7 @@ function readAsked(sentence: string, names: readonly string[]): AskedRules | nul
 
 /** As ruleWords has it, with or without its quotes: what "Write them like that" puts there. */
 function written(text: string, names: readonly string[]): AskedRule | null {
-  const cut = /^(.*), only for (.+)$/u.exec(text), only = cut?.[2], own = cut ? cut[1] : text, q = "[“\"]?(.+?)[”\"]?";
+  const cut = /^(.*), (only|not) for (.+)$/u.exec(text), only = cut ? `${cut[2] === "not" ? "not " : ""}${cut[3]}` : undefined, own = cut ? cut[1] : text, q = "[“\"]?(.+?)[”\"]?";
   const forms: readonly [RegExp, AskedRule["kind"], 1 | 2][] = [[new RegExp(`^${q} only after ${q}$`, "iu"), "before", 2], [/^[“"](.+)[”"] before [“"](.+)[”"]$/u, "before", 1], [new RegExp(`^${q} and ${q} by different people$`, "iu"), "people", 1], [new RegExp(`^Never both ${q} and ${q}$`, "iu"), "never", 1], [new RegExp(`^${q} at most once$`, "iu"), "once", 1], [new RegExp(`^Every case has ${q}$`, "iu"), "has", 1], [new RegExp(`^After ${q} comes ${q}$`, "iu"), "after", 1]];
   for (const [form, kind, first] of forms) {
     const found = form.exec(own);
@@ -227,7 +233,9 @@ export function settledRules({ rules }: AskedRules, { line, last = [], earlier =
 
 /** "Rule: “Permit issued” only after “Heritage review”, only for Old Town". */
 export const saidRuleWords = ({ rule, loose }: SaidRule): string => loose ? `“${rule.a}” before “${rule.b}”` : ruleWords(rule);
-export const ruleLine = (said: SaidRule): string => `${RULE_LINE} ${saidRuleWords(said)}${said.only ? `, only for ${said.only}` : ""}`;
+/** Round RS: "only for Old Town", "not for emergency changes". */
+export const onlyWords = (only: string): string => /^(?:not|nicht) /iu.test(only) ? `not for ${only.replace(/^\S+ /u, "")}` : `only for ${only}`;
+export const ruleLine = (said: SaidRule): string => `${RULE_LINE} ${saidRuleWords(said)}${said.only ? `, ${onlyWords(said.only)}` : ""}`;
 export const isRuleLine = (text: string): boolean => text.startsWith(RULE_LINE);
 
 /** The rules a drawing's remarks say. `at`: the log's steps each stands at and those right before, where it is tied to one. */

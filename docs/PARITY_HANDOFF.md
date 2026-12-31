@@ -17502,6 +17502,50 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RS, the hundred-ninety-fifth usability round: a procedure may say for whom a step or a rule is ("except standard changes", "not for interns", "unless it is a framework order"), and what it only allows is no rule any more
+(big logs/speed/memory line, on RR). Frontend only.
+
+Hardly a real procedure says of a step only what is done. Four were written as companies write them, with logs to go with them. "All changes are approved by the CAB, except standard changes" became one box with all these words in it, and the standard changes were told to leave out a step. "High-risk changes need a tested back-out plan" was not found. "Emergency changes may be implemented before the CAB has approved them" was read as a rule for everybody, the opposite of what it says.
+
+Now it is read for whom a step is, and the log's own columns say which cases those are: "standard changes" are those with Change type "Standard", "unless the customer has discarded it" those with Device discarded "No", "somebody was harmed" those with Harm other than "None". It is drawn as a choice, and the cases are held to it.
+
+| Log and procedure | before | now |
+|---|---|---|
+| IT changes (5,200): who needs the CAB | not read | 148 of the 2,862 that are not Standard have no approval, 46 of the 2,338 Standard have one |
+| The same: back-out plan for high risk | not read | 39 of 403 without, 227 of the 4,797 others with one |
+| Requisitions (6,000): above 10,000 EUR, not framework orders | not read | 205 of 1,704 without the department head, 66 of the 4,296 others with one |
+| "Whoever implements a change must not approve it, except for emergency changes" | asked of all changes | asked of the 2,341 others, 69 break it |
+| Onboarding (1,500), "Before the first day, in any order:" with its steps below | 13% fit: read as who does them, one after the other | 73% |
+
+What changed:
+- for-whom.ts (new): which cases some words mean (`saidValues`: the values of a column, or yes and no, or "None" and what else), and the forms in which a sentence says for whom something is (`whomIn`, `whomOfBefore`, `goesWithout`, `needsStep`, `doneWith`), English and German. A word nothing in the log accounts for means the cases are not known: nothing is guessed.
+- model-choices.ts `bySaid`: a choice decided by several columns at once ("Amount EUR and Order type"), with what is excepted. This was a lead of RR ("over 25,000, but not for the parent company").
+- allowed-order.ts (new): "may be done before" is written down as "Allowed: “A” before “B”, for X" and taken as fine for X once, when the model is opened. Taken back, it stays so (`OwnModel.settled`). A step that is told of nowhere else stays a step.
+- said-rules.ts, model-said-rules.ts: a rule "only for" or "not for" some, also where several values are meant. A case the log says nothing of is held to none.
+- "A requisition can be rejected at any time; it then ends" is a step at any time that ends the case.
+
+The way a step is written may say "(not for interns)", "(only for employees)", "except …"; the help beside the text shows one.
+
+Timed: 889,694 events (135,200 cases) are opened, the procedure written and checked, all in half a minute, as many cases on each side as in the small log times 26. A letter typed takes 50 ms with 400 steps and 60 sentences, pasting them 2.3 s, as before.
+
+Checked: the whole frontend test run (17,352 tests, three shards, 11 minutes): 17,347 passed, five hit the 5 s limit under load and pass alone. After it "If above 10,000, but not for framework orders: …" was added and six tests were written or sharpened; the 1,665 tests that reach the check against a model, with the newest of the import line, pass on this and LM-C328 to LM-C331 (1a983b0) merged in a copy, without a conflict. Thirty-two rules of this round switched off one at a time: a test fails for each, for eight of them only after these were sharpened; one check that changed nothing was taken out. Counted apart from the app in Python, the same: all figures in the table but the shares of cases that fit, and of the complaints (3,400) 86 of 2,758 not discarded and not asked back, 127 of 2,352 in warranty and neither replaced nor refunded. In Chrome: the four logs, onboarding on a phone in dark, the changes also with a reload, with the allowed order taken back, and the downloaded file opened in a fresh browser. The 21 texts of RO and RP are read as before, but for "Invoices over 25,000 need a second approval", which is now a step "only for" these. No C++ changed. GitHub's build has not run on RO to RS: it starts when they reach main.
+
+Lessons:
+- A sentence with "may" is no "must". Look for what a procedure allows before looking for rules in it.
+- The 21 texts of RO and RP read by the old and the new code side by side showed two mistakes at once that no test did: a container that customs "may inspect" had lost that step.
+- "In any order" behind a comma was read as somebody's name. A figure as low as 13% is worth a look at the drawing first.
+
+Ideas for RT, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart. Open since RO.
+- "46 of the 2,338 cases with “Standard” do not go “no”" is hard to read. With two ways it could say what they do: "have “CAB approval” all the same".
+- A rule for some by an amount ("Orders above 10,000 must not be paid before …") is held against all cases, and says so.
+- The boxes carry the sentence's words ("tested back-out plan", "All changes are approved by the CAB"); the log's name of the step would be shorter.
+- The former version is only checked against a log if it was opened in it; Compare holds groups against one version, not against both.
+- What is fine is in the BPMN file, not in the list's text, but for "Allowed: …".
+- A rule read from a text cannot be taken over to the page Rules.
+- Token replay and Footprints on the same page still count by the letter.
+- The sentences not found yet, listed under "Ideas for RR" below, and the smaller ones under "Ideas for RP" stand.
+
 Round RR, the hundred-ninety-fourth usability round: a case that goes past a choice where it should not is told, something can be fine for some cases only, and the file of a model carries what was taken as fine
 (big logs/speed/memory line, on RQ). Frontend only.
 

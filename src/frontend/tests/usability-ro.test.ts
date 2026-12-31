@@ -157,7 +157,7 @@ describe("round RO: times counted from a step that is named, for a value, or for
 });
 
 describe("round RO: the list and the way to it", () => {
-  const names = ["Received", "Checked", "Refused", "Paid", "Customer called"], shown = (start: string) => renderToStaticMarkup(createElement(WrittenSteps, { start, names, busy: false, error: null, usual: "", onCheck: () => {}, onClose: () => {} })).replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+  const names = ["Received", "Checked", "Refused", "Paid", "Customer called"], shown = (start: string) => renderToStaticMarkup(createElement(WrittenSteps, { start, names, busy: false, error: null, usual: "", data: { event_count: 0 } as unknown as MineraExport, onCheck: () => {}, onClose: () => {} })).replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
   it("shows how a line was read, and what may be left to come at any time", () => {
     const page = shown("Received\nChecked and paid\n");
     expect(page).toContain("1 line was not read word for word");

@@ -1,4 +1,6 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { saysAllowed, withAllowed } from "../allowed-order";
+import { namedColumns } from "../for-whom";
 import { bpmnSvg, PAGE_PALETTE, type BpmnDrawing, type StepFigure } from "../bpmn-picture";
 import { processName } from "../bpmn-file";
 import { readableViewBoxAt, type ViewportRect } from "../graph-viewport";
@@ -112,6 +114,8 @@ export function OwnModelResult({ asGiven, own, left, busy, error, onChange, onCh
   const [times, setTimes] = useState(false), load = useTraces(data, !!own.bpmn), traces = loadedTraces(load), ready = !!own.bpmn && load.status === "ready" && traces.length > 0, small = !(data.event_count >= SLICED_EVENTS);
   const [marks] = useSystemMarks(shownLogName(data.dataset ?? "")), [working] = useWorkingHours(), clock = useMemo(() => dataClock(data, traces), [data, traces]), schedule = useMemo(() => workingSchedule(working, clock), [working, clock]);
   const read = useSliced<LogCases | null>(() => ready ? logCasesSlices(traces, names, log?.logSpan?.[1] ?? null) : known(null), [ready, traces, names, log?.logSpan?.[1]], small);
+  // Round RS: what it allows some cases is fine for them.
+  useEffect(() => { if (read && saysAllowed(own)) onChange(withAllowed(own, names, namedColumns(read.table))); }, [read, own, names]); // eslint-disable-line react-hooks/exhaustive-deps
   const taken = useSliced<ChoiceTaken[] | null>(() => read ? modelChoicesSlices(own, read.table, read.running) : known(null), [read, own.bpmn, own.process, own.match, own.columns], small);
   const hands = useSliced<ModelHands | null>(() => read ? modelHandsSlices(own, read.table, (name) => doerOf(name, marks) === "person") : known(null), [read, own.bpmn, own.process, own.match, marks], small);
   const waited = useSliced<ModelTimes | null>(() => read ? modelTimesSlices(own, read.table, schedule?.measure ?? calendarSeconds) : known(null), [read, own.bpmn, own.process, own.match, schedule], small);

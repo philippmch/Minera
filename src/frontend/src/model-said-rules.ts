@@ -7,9 +7,10 @@ import { countTarget, MISSED, NOT_FOR, OPEN } from "./case-target";
 import { ruleTables, smallShare } from "./broken-rules";
 import type { FlatCases } from "./flat-cases";
 import type { LogClock } from "./log-clock";
+import { namedColumns, saidValues, stepWords, type SaidValues } from "./for-whom";
 import { valueColumn } from "./model-deadlines";
 import type { OwnModel } from "./own-model";
-import { ruleLine, saidRuleWords, type SaidRule } from "./said-rules";
+import { onlyWords, ruleLine, saidRuleWords, type SaidRule } from "./said-rules";
 import type { SheetTable } from "./sheet-export";
 import type { Slices } from "./slices";
 import type { Trace } from "./types";
@@ -31,11 +32,21 @@ export interface ModelRuleKept {
 export function* modelSaidRulesSlices(own: Pick<OwnModel, "rules">, { table, running }: { table: FlatCases; running: Uint8Array }, begun: Uint8Array | readonly string[] = table.begun ?? []): Slices<ModelRuleKept[]> {
   const found: ModelRuleKept[] = [], one = !!own.rules?.some(({ rule: { kind } }) => kind === "people") && onePersonCases(table);
   for (const said of own.rules ?? []) {
-    const column = said.only === undefined ? null : valueColumn([said.only], table.columns), value = column?.at.get(said.only!), rule: CaseRule = column && value !== undefined ? { ...said.rule, when: { column: column.id, test: "is", value: column.values[value] } } : said.rule;
-    const [result] = yield* ruleResultSlices(null, table, running, [rule], begun);
-    if (result) found.push({ id: ruleLine(said), said, ...(said.loose ? loosened(result) : { result, without: 0 }), ...(said.only !== undefined && value === undefined ? { unknown: said.only } : {}), ...(one && said.rule.kind === "people" ? { onePerson: true as const } : {}) });
+    const column = said.only === undefined ? null : valueColumn([said.only], table.columns), value = column?.at.get(said.only!), spoken = said.only === undefined || value !== undefined ? undefined : saidValues(said.only, namedColumns(table), stepWords(table.names))[0];
+    const rule: CaseRule = column && value !== undefined ? { ...said.rule, when: { column: column.id, test: "is", value: column.values[value] } } : spoken?.values.length === 1 ? { ...said.rule, when: { column: spoken.id, test: "is", value: spoken.values[0] } } : said.rule;
+    const [every] = yield* ruleResultSlices(null, table, running, [rule], begun), result = every && spoken && spoken.values.length > 1 ? heldFor(every, table, spoken) : every;
+    if (result) found.push({ id: ruleLine(said), said, ...(said.loose ? loosened(result) : { result, without: 0 }), ...(said.only !== undefined && value === undefined && !spoken ? { unknown: said.only } : {}), ...(one && said.rule.kind === "people" ? { onePerson: true as const } : {}) });
   }
   return found;
+}
+
+/** Round RS: a rule that is for several values of a column, "not for emergency changes". A case the log says nothing of is held to none. */
+function heldFor(result: RuleResult, { columns }: FlatCases, { id, values }: SaidValues): RuleResult {
+  const column = columns?.get(id), these = new Set(values.map((value) => column?.values.indexOf(value)));
+  if (!column) return result;
+  const met = result.met.slice(), for_ = (index: number) => these.has(column.of[index]);
+  for (let index = 0; index < met.length; index++) if (!for_(index)) met[index] = NOT_FOR;
+  return { ...result, met, kept: countTarget({ met }), broken: result.broken.filter(for_) };
 }
 
 /** Whether nearly every case has one name at all its steps: "Recruiter" is who answers for the case, not who did each step. */
@@ -64,7 +75,7 @@ const count = (value: number) => value.toLocaleString("en-US");
 const cases = (value: number) => `${count(value)} ${value === 1 ? "case" : "cases"}`;
 
 /** "“Permit issued” only after “Heritage review”, for District “Old Town”". */
-export function saidRuleName({ said, result: { rule: { when } } }: ModelRuleKept): string { return `${saidRuleWords(said)}${when ? `, for ${when.column.slice(when.column.indexOf(":") + 1)} “${when.value}”` : ""}`; }
+export function saidRuleName({ said, unknown, result: { rule: { when } } }: ModelRuleKept): string { return `${saidRuleWords(said)}${when ? `, for ${when.column.slice(when.column.indexOf(":") + 1)} “${when.value}”` : said.only !== undefined && unknown === undefined ? `, ${onlyWords(said.only)}` : ""}`; }
 
 /** What the cases do about it: `broken` where some do not keep to it, `line` what else there is to say. */
 export function saidRuleWordsOf({ said: { rule: { kind, a, b } }, result, without, unknown, onePerson }: ModelRuleKept): { broken: string | null; line: string } {

@@ -54,9 +54,11 @@ export interface OwnModel {
   fineFor?: readonly FineFor[];
   /** Its file brought all this along (model-carried.ts): nothing is guessed besides. */
   carried?: true;
+  /** Round RS: what its remarks allow some cases (allowed-order.ts) was looked at: what is no longer fine after that was taken back by hand. */
+  settled?: true;
 }
 /** What is remembered of a model besides its file. */
-export interface RememberedModel { name: string; text: string; process: string; steps: string[]; chosen: [string, string[]][]; uncounted: string[]; columns?: [string, string][]; fine?: string[]; fineFor?: readonly FineFor[]; }
+export interface RememberedModel { name: string; text: string; process: string; steps: string[]; chosen: [string, string[]][]; uncounted: string[]; columns?: [string, string][]; fine?: string[]; fineFor?: readonly FineFor[]; settled?: true; }
 
 export interface DrawnProcess { id: string; name: string; steps: number; }
 /** The processes of a drawing that have steps. */
@@ -90,7 +92,7 @@ export function drawnModel(name: string, text: string, names: Names, before: Par
   // Of several pools the one the log is of: with the most of its steps in it.
   const pool = all.some(({ id }) => id === before.process) ? before.process! : all.map(({ id, steps }) => ({ id, steps, found: all.length > 1 ? matchedSteps(read(id).match) : 0 })).sort((a, b) => b.found - a.found || b.steps - a.steps)[0].id;
   const found = read(pool), rules = saidRulesOf(bpmn, pool, found.match, names);
-  return { name, text, bpmn, process: pool, pnml: null, ...found, ...(rules.length ? { rules } : {}), uncounted: uncountedIn(names, [...before.uncounted ?? [], ...before.uncounted && before.text === text ? [] : any]), ...(any.size ? { any, over } : {}), ...(before.columns?.length ? { columns: new Map(before.columns) } : {}), ...fineBefore(before) };
+  return { name, text, bpmn, process: pool, pnml: null, ...found, ...(rules.length ? { rules } : {}), uncounted: uncountedIn(names, [...before.uncounted ?? [], ...before.uncounted && before.text === text ? [] : any]), ...(any.size ? { any, over } : {}), ...(before.columns?.length ? { columns: new Map(before.columns) } : {}), ...fineBefore(before), ...(before.text === text || before.settled ? { settled: true as const } : {}) };
 }
 
 /** Opens a model file, or throws a DrawingError in words; null where it is checked as it is: a net whose steps are all named as in the log, or a file only the server can say what is wrong with. */
@@ -98,7 +100,7 @@ export async function openOwnModel(file: File, names: Names, before: Partial<Rem
   // Round RM: a page of draw.io, Visio or a presentation is a process too, written down as one first.
   const { text, carried } = carriedIn(await drawingAsBpmn(file) ?? markupText(new Uint8Array(await file.arrayBuffer())));
   // Round RR: what a file brings goes before what was said here of one of its name.
-  if (/<(?:[\w.-]+:)?definitions\b/.test(text.slice(0, 8192))) { const own = drawnModel(file.name, text, names, carried ?? before); return own && carried ? { ...own, carried: true } : own; }
+  if (/<(?:[\w.-]+:)?definitions\b/.test(text.slice(0, 8192))) { const own = drawnModel(file.name, text, names, carried ?? before); return own && carried ? { ...own, carried: true, settled: true } : own; }
   const format = /<pnml\b/.test(text.slice(0, 8192)) ? "pnml" as const : /<ptml\b/.test(text.slice(0, 8192)) ? "ptml" as const : null;
   if (!format) return null;
   try {
