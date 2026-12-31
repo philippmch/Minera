@@ -44,8 +44,9 @@ function climbs(codes: ArrayLike<number>, starts: ArrayLike<number>, texts: read
 /**
  * Round LM-C312: a column called for the round of a case: a journal's "Revision Number" 0, 1, 2. Only a third of the papers come back, so
  * the values alone did not tell it from a level of support, and "Revision Number “3” on “Submitted”: typically 260 days, the others 43" was told.
+ * Round LM-C332: or "RetryNo" 1, which goes "an unusual way in 100% of its cases": a second try is one.
  */
-const ROUND_NAMED = /(?:^|[^\p{L}])(?:revisions?|versions?|versionen|rounds?|attempts?|iterations?|cycles?|runden?|versuche?|tours?|tentativas?|intentos?)(?:$|[^\p{L}])/iu, ROUNDS_GO_ON = 0.05;
+const ROUND_NAMED = /(?:^|[^\p{L}])(?:revisions?|versions?|versionen|rounds?|attempts?|iterations?|cycles?|runden?|versuche?|tours?|tentativas?|intentos?|retr(?:y|ies)|tr(?:y|ies)|wiederholung(?:en)?|reintentos?)(?:$|[^\p{L}])/iu, ROUNDS_GO_ON = 0.05;
 
 /** `codes`: the number of each event's value, counted from 1 (0: none); `starts`: where each case's events begin; `name`: what the column is called. */
 export function countsOn(codes: ArrayLike<number>, starts: ArrayLike<number>, texts: readonly string[], name = ""): boolean {

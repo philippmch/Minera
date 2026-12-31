@@ -163,10 +163,14 @@ export function cameOutSentence({ column, cases, values }: CameOut): ComparisonT
 
 /** How far two shares may lie apart to be the same told at two steps. */
 const SAME_SHARE = 0.03;
+/** And how far two numbers of the same step's times, of two columns, for these to be the same ones. */
+const SAME_ONES = 0.05;
 /** Round PF: without what comes next where the cases say it already: that 37% of those moved out of "ICU-2" are readmitted to intensive care, which mostly is their very next step. */
 export const withoutNextOfCases = (said: readonly SaidOutcome[], combined: readonly CombinedCause[], names: readonly string[], outcomes: readonly OutcomeStandOut[] = []): SaidOutcome[] => said.filter((item) => !item.next || !combined.some(({ causes: [cause, other], comes }) =>
   // Round LM-C327: nor that a tray is washed again after "Washer Unload" with machine "WD3" in 24% of the times, where 24% of those with it on "Washer Load" are.
   comes && !other && cause.kind === "on" && names[comes.step] === item.value && (names[cause.step] === item.on || Math.abs(comes.held / comes.cases - item.held / item.cases) <= SAME_SHARE) && item.label === `${cause.key} ${cause.words}`)
+  // Round LM-C332: nor that a parcel cannot be handed over after "out for delivery" with unit "CDD Rio de Janeiro", where the same ones with state "RJ" there are told of.
+  && !combined.some(({ causes: [cause, other], comes }) => comes && !other && cause.kind === "on" && names[comes.step] === item.value && names[cause.step] === item.on && item.held > item.cases * item.othersHeld / item.others && Math.abs(comes.held - item.held) <= SAME_ONES * item.held)
   // Round LM-C300: that 20% of the bags with transfer "CDG" are mishandled once unloaded, and that "Mishandled" comes next in 21% of the times after "Unloaded" with airport "CDG".
   && !outcomes.some(({ after, step, twin, label }) => after && names[after.step] === item.on && [step, twin].some((own) => own !== undefined && names[own] === item.value) && quotedValue(label) !== null && quotedValue(label) === quotedValue(item.label)));
 /** Round LM-C305: nor that "On Hold" comes next after "In Progress" with company "Halden Services" where the same is told of the person of that name. */

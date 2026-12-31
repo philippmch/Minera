@@ -121,13 +121,29 @@ export function csvGroupHeader(records: readonly string[], at = 0): CsvGroupHead
 }
 
 /**
+ * Round LM-C332: a sheet with a title, and under it a header over two rows of which neither names (nearly) every column: "Site", "Country",
+ * "Contract" and "Comments" over an empty cell or "Planned" and "Actual". No row looked like the header, so the title named the first
+ * column and the others were "Column 2" to "Column 19".
+ */
+function belowTitle(records: readonly string[]): {count: number; grouped: CsvGroupHeader} | null {
+  for (let i = 1; i <= Math.min(10, records.length - 3); i += 1) {
+    const grouped = csvGroupHeader(records, i);
+    if (!grouped) continue;
+    const above = records.slice(0, i).every(record => filled(csvHeaderNames(record, grouped.delimiter)) <= Math.max(2, grouped.names.length / 4));
+    return above && grouped.groups.length > 1 && grouped.renamed.length > 1 ? {count: i, grouped} : null;
+  }
+  return null;
+}
+
+/**
  * Round LM-C308: how many records stand above the header, and the header where it is two rows made one. A title over both ("Orders of
  * work 2025") hid the group row: it counted as one more line above the names, and "Quote", "Approval" and "Handover" over a "Date"
  * each left four columns called "Date", "Date (2)" … that nobody could tell apart. Two titles at least, over names that come again.
  */
 function headerOf(records: readonly string[]): {count: number; grouped: CsvGroupHeader | null} {
   const {count} = csvPreambleRecords(records), grouped = csvGroupHeader(records, count);
-  if (grouped || !count) return {count, grouped};
+  if (grouped) return {count, grouped};
+  if (!count) return belowTitle(records) ?? {count, grouped};
   const above = csvGroupHeader(records, count - 1);
   return above && above.groups.length > 1 && above.renamed.length > 1 && !above.groups.some(title => NUMBER_LIKE.test(title) || looksLikeDate(title)) ? {count: count - 1, grouped: above} : {count, grouped: null};
 }

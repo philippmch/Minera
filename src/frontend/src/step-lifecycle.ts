@@ -8,6 +8,7 @@
 
 import { csvHeaderNames, csvRecords } from "./app-logic";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
+import { runState, runStatesText } from "./csv-run-states";
 import { keepStepsTogether, stepMark } from "./csv-step-marks";
 import { textPieces } from "./log-sample";
 import { parseInstant } from "./log-clock";
@@ -120,12 +121,17 @@ export function livesText(moments: ReadonlySet<StepMoment>): string {
 
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
-export interface LifecycleColumns { id: string; step: string; time: string; lifecycle: string }
+export interface LifecycleColumns {
+  id: string; step: string; time: string; lifecycle: string;
+  /** Round LM-C332: the column holds the states of a scheduler's runs ("Queued", "Failed") and stays, as how each one ended; `run` names the run, `started` is when it began where the table says so itself. */
+  states?: { run?: string; started?: string };
+}
 
 /** The table with one row for each step, or null where some row tells no moment of a step. `apart` is the file to go back to. */
 export async function fileWithLivedSteps(file: File, delimiter: string, columns: LifecycleColumns, apart: File): Promise<File | null> {
+  const { states } = columns, momentOf = states ? runState : stepMoment, words = new Set<string>();
   const cases = new Map<string, { row: number; step: string; moment: StepMoment; time: string }[]>(), moments = new Set<StepMoment>(), sample: string[] = [];
-  const at = (names: readonly string[]) => ({ id: names.indexOf(columns.id), step: names.indexOf(columns.step), time: names.indexOf(columns.time), lifecycle: names.indexOf(columns.lifecycle) });
+  const at = (names: readonly string[]) => ({ id: names.indexOf(columns.id), step: names.indexOf(columns.step), time: names.indexOf(columns.time), lifecycle: names.indexOf(columns.lifecycle), run: states?.run ? names.indexOf(states.run) : -1 });
   let row = 0, other = false;
   await forEachPieceOf(file, (text) => {
     if (other) return;
@@ -133,15 +139,16 @@ export async function fileWithLivedSteps(file: File, delimiter: string, columns:
     for (const record of records) {
       const index = row++;
       if (!record.trim()) continue;
-      const values = csvHeaderNames(record, delimiter), moment = stepMoment(values[where.lifecycle] ?? ""), id = (values[where.id] ?? "").trim();
+      const values = csvHeaderNames(record, delimiter), said = values[where.lifecycle] ?? "", moment = momentOf(said), id = (values[where.id] ?? "").trim();
       if (!moment) { other = true; return; }
       moments.add(moment);
-      const item = { row: index, step: (values[where.step] ?? "").trim(), moment, time: (values[where.time] ?? "").trim() }, own = cases.get(id);
+      if (states) words.add(said.trim());
+      const step = (values[where.step] ?? "").trim(), item = { row: index, step: where.run < 0 ? step : `${step}\u0000${values[where.run] ?? ""}`, moment, time: (values[where.time] ?? "").trim() }, own = cases.get(id);
       if (own) own.push(item); else cases.set(id, [item]);
       if (sample.length < 1000) sample.push(item.time);
     }
   });
-  if (other || !wholeLife(moments)) return null;
+  if (other || !(states ? moments.has("complete") && moments.size > 1 : wholeLife(moments))) return null;
   const dayFirst = dayFirstColumn(sample), kept = new Map<number, LivedStep>(), all = [...cases.values()];
   cases.clear();
   await inSlices(inChunks(all.length, (from, to) => {
@@ -155,13 +162,13 @@ export async function fileWithLivedSteps(file: File, delimiter: string, columns:
   }));
   // A column only where it says something.
   const used = { waiting: false, held: false, outcome: false };
-  for (const step of kept.values()) { used.waiting ||= step.waiting !== undefined; used.held ||= step.paused; used.outcome ||= step.outcome !== "completed"; }
+  for (const step of kept.values()) { used.waiting ||= step.waiting !== undefined; used.held ||= step.paused; used.outcome ||= !states && step.outcome !== "completed"; }
   row = 0;
   const written = await fileRewrittenInPieces(file, (text) => {
     const [header, ...records] = csvRecords(text, false, Number.POSITIVE_INFINITY), names = csvHeaderNames(header, delimiter), where = at(names);
     const own = (name: string) => names.includes(name) ? `${name} (step)` : name;
     const line = (values: readonly string[], start: string, waiting: string, held: string, outcome: string) =>
-      [...values.filter((_, index) => index !== where.lifecycle), start, ...(used.waiting ? [waiting] : []), ...(used.held ? [held] : []), ...(used.outcome ? [outcome] : [])].map((value) => cell(value, delimiter)).join(delimiter);
+      [...values.filter((_, index) => states || index !== where.lifecycle), ...(states?.started ? [] : [start]), ...(used.waiting ? [waiting] : []), ...(used.held ? [held] : []), ...(used.outcome ? [outcome] : [])].map((value) => cell(value, delimiter)).join(delimiter);
     const lines = [line(names, START_COLUMNS.find((name) => !names.includes(name)) ?? "begun", own(WAIT_COLUMN), own(HOLD_COLUMN), own(OUTCOME_COLUMN))];
     for (const record of records) {
       const step = kept.get(row++);
@@ -172,7 +179,7 @@ export async function fileWithLivedSteps(file: File, delimiter: string, columns:
     }
     return lines.join("\n") + "\n";
   });
-  keepStepsTogether(written, { apart, text: livesText(moments) });
+  keepStepsTogether(written, { apart, text: states ? runStatesText(columns.lifecycle, [...words]) : livesText(moments) });
   return written;
 }
 

@@ -25,6 +25,7 @@ import {keepLeftOutColumns} from "./opened-log-file";
 import {fileWithoutEnclosing} from "./enclosing-steps";
 import {jsonTableNote} from "./json-table";
 import {sampleEndColumn, sampleStartColumn} from "./step-durations";
+import {runStatesOf} from "./csv-run-states";
 import {fileWithLivedSteps, tellsWholeLives} from "./step-lifecycle";
 
 export interface TableToOpen {
@@ -141,6 +142,19 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
       if (choice) rememberJoinedFile(picked, choice);
       options = without(options);
       miningOptions = without(miningOptions);
+    }
+  }
+  // Round LM-C332: nor is a run that a scheduler writes down as queued, in progress and failed three steps.
+  if (joinSteps && id && step && time && !lifecycle && !keepsEveryEvent(picked) && !stepsReadTogether(picked)) {
+    const states = runStatesOf(names, rows, {id, step, time});
+    const runs = states && await fileWithLivedSteps(file, delimiter, {id, step, time, lifecycle: states.state, states: {run: states.run, started: begun ?? undefined}}, picked);
+    if (!live()) return null;
+    if (runs) {
+      const choice = joinedFileChoice(picked);
+      asPicked = picked;
+      if (miningOptions?.caseColumn) keepStepsTogether(runs, {...stepsReadTogether(runs)!, roles: Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn"] as const).flatMap(role => miningOptions![role] ? [[role, miningOptions![role]!]] : []))});
+      picked = file = keepLeftOutColumns(file, runs);
+      if (choice) rememberJoinedFile(picked, choice);
     }
   }
   // Round LM-C229: a table that keeps each version of a record says its state again whenever something else changed.

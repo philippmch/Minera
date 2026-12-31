@@ -36,6 +36,8 @@ const MOST_PAIRS = 20_000;
 
 /** Groups told of, and those set aside at most before the one that is asked of. */
 const TOLD = 4, ASIDE = 8;
+/** Round LM-C332: how many of those apart the other way are asked whether they are the odd one. */
+const RIVALS = 4;
 
 /** Standard errors a group must be apart by, of many looked at and of the one asked of. */
 export interface OwnBar {
@@ -155,14 +157,24 @@ export function* ownStepsSlices(table: FlatCases, traces: readonly Trace[], meas
     return Math.abs(there - 1) > Math.abs(mean / others - 1) / 2 || !(longer ? mean >= LONGER * usually : usually >= LONGER * mean) || Math.abs(mean - usually) * told.times < errors * spreadOf.get(told)!;
   }
   const told: { group: number; found: OwnSteps }[] = [], waiting = new Set(groups.keys());
+  const barOf = (group: number) => group === asked?.group ? asked.errors : errors;
+  /** Whether `group` is still apart from the others with `left` out of them. */
+  const without = (left: number, group: number): boolean => { aside.push(left); const still = found(group, barOf(group)) !== null; aside.pop(); return still; };
   if (among && asked) { const one = found(asked.group, asked.errors); return one ? [{ group: asked.group, found: one }] : []; }
   while (waiting.size && aside.length < (asked ? ASIDE : TOLD)) {
-    let best: { group: number; found: OwnSteps; weight: number } | null = null;
+    const apartOnes: { group: number; found: OwnSteps; weight: number }[] = [];
     for (const group of waiting) {
-      const one = found(group, group === asked?.group ? asked.errors : errors), weight = one ? Math.abs(one.mean - one.others) * one.times : 0;
-      if (one && weight > (best?.weight ?? 0)) best = { group, found: one, weight };
+      const one = found(group, barOf(group)), weight = one ? Math.abs(one.mean - one.others) * one.times : 0;
+      if (one && weight > 0) apartOnes.push({ group, found: one, weight });
     }
+    apartOnes.sort((one, two) => two.weight - one.weight);
+    let best = apartOnes[0];
     if (!best) break;
+    // Round LM-C332: of three zones the two that were as they should be were told to take "12 minutes on average, with others 1.3 hours", as the third
+    // one kept its orders waiting. The odd one is the one without which the other is as usual, and that stays apart without it or, of two
+    // alone, is the rarer.
+    const odd = apartOnes.slice(1, 1 + RIVALS).find((rival) => !without(rival.group, best.group) && (rival.found.times < best.found.times || without(best.group, rival.group)));
+    if (odd) best = odd;
     if (apart && (yield* longCases(best.group, best.found))) { waiting.delete(best.group); continue; }
     if (!asked || best.group === asked.group) told.push({ group: best.group, found: best.found });
     if (best.group === asked?.group) break;

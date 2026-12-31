@@ -264,6 +264,8 @@ const TAG_NAME = /^(?:checkpoint|tracking|shipment)?[ _-]?tag$/, TRACKED = /trac
 const SPEAKER = /^(?:sender|author|speaker|participant|message|actor|from|user)[ _-]?(?:type|role|kind)$|^role$/, SPOKEN = /^(?:(?:message|chat)[ _-]?)?(?:message|text|body|content|utterance|transcript|nachricht)$/;
 /** Values that read as numbers of something ("REQ-001", "PO 4711"). */
 const NUMBERED = /^\p{L}{1,8}[-_ /]?\d{2,}$/u;
+/** Round LM-C332: a parcel's number as every post office writes it ("QB123456789BR"): under "Objeto", a word nobody knew, the parcels were no cases and the sorting offices were. */
+const PARCEL_NUMBER = /^[A-Z]{2} ?\d{3} ?\d{3} ?\d{3} ?[A-Z]{2}$/;
 /** Round LM-C134: "DECISION_CODE" says which kind of row it is, and "Description" what was done ("Draft complaint"): rows sorted by time hold the same one for a while, and were its cases. */
 const SAYS_WHAT = /(^|[^a-z])(?:(?:decision|status|event|action|step|reason|result|activity|scan|movement|transaction)[ _-]?(?:code|cd)|description|beschreibung|descripcion|descrizione|descricao)$/;
 /** Round LM-C134: half of a person's name ("Last Name" beside "Username"). */
@@ -822,6 +824,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     const kept = (column: ColumnProfile) => repeating.some(other => other !== column && other.together && whichCase(other.name) && !personNamed(other.name) && !hinted(other.name, MACHINE_WORD) && other.filled >= most * 0.9 && other.distinct >= 3 * column.distinct && within(rows, other.index, column.index));
     const machine = (column: ColumnProfile) => states && hinted(column.name, MACHINE_WORD) && !kept(column) ? 4 : 0;
     // Round LM-C111: the number of a run under its plain name ("job" 22001 beside "host_name"), not where it ran.
+    const parcel = (column: ColumnProfile) => rows.filter(row => PARCEL_NUMBER.test((row[column.index] ?? "").trim())).length >= column.filled * 0.9;
     const run = (column: ColumnProfile) => /^(?:job|run|build|execution|deployment)$/.test(folded(column.name).trim()) && rows.every(row => /^\d*$/.test((row[column.index] ?? "").trim()));
     // Round LM-C118: nor who did the steps, beside what they were done for: one person's rows stand together in a log sorted by time ("Opérateur" beside "N° retour").
     const about = repeating.some(column => !personNamed(column.name) && column.distinct >= 5 && column.filled >= most * 0.9 && (whichCase(column.name) || plain(column) > 0)) || toldBy.length > 0;
@@ -835,7 +838,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Round LM-C329: nor is a machine by its id beside the lots it works on: of the first 200 rows of a chip factory's history "EQP_ID" named 30
     // machines and "LOT_ID" 27 lots, so the machines were the cases and the lots their steps. Nor is an operation's number, of which 20 rows have few.
     const worksOn = (column: ColumnProfile) => !machine(column) && (hinted(column.name, MACHINE_WORD) || OPERATION_NO.test(folded(column.name).trim())) && repeating.some(other => other !== column && subjectNamed(other.name) && whichCase(other.name) && !hinted(other.name, MACHINE_WORD) && other.filled >= most * 0.9) ? 1 : 0;
-    const score = (column: ColumnProfile) => machine(column) - worksOn(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || ownStaff(column) || trialSubject(rows, column) ? thingNamed(column.name) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column) - kind(column) - (parts.get(column)!.length ? 3 : 0) + (described.has(column) ? 1 : 0);
+    const score = (column: ColumnProfile) => machine(column) - worksOn(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || parcel(column) || ownStaff(column) || trialSubject(rows, column) ? thingNamed(column.name) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column) - kind(column) - (parts.get(column)!.length ? 3 : 0) + (described.has(column) ? 1 : 0);
     // An id that every step has of its own, shared by its start and its end alone (bupaR's "handling_id" beside "patient"), is no case.
     const single = marks ? repeating.filter(column => stepOfItsOwn(rows, column.index, marks.index) && repeating.some(other => other !== column && score(other) > 0 && !personNamed(other.name) && other.distinct < column.distinct && within(rows, column.index, other.index))) : [];
     // Round LM-C149: with nothing else to go by, a temperature is no case either: the log is one of a machine's or a person's, split at its pauses.
