@@ -27,6 +27,7 @@ import { sameEndSlices } from "./same-ends";
 import { inChunks, sharedSlices, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
 import { hasMonths, hourAndDay, monthPlace, WEEKDAYS as LONG_WEEKDAYS, weekUnits } from "./week-times";
+import { longByStepsSlices, type LongBySteps } from "./long-by-steps";
 
 /** One group to pick: its cases are found when it is picked (`holds`, by the case's position). */
 export interface CaseGroup {
@@ -111,6 +112,13 @@ export function caseSpanSlices(cases: FlatCases, measure: SpanMeasure): Slices<C
   return spanCasesOf(cases, [measure], () => spanCases(cases, measure));
 }
 const spanCasesOf = sharedSlices<CaseSpans>();
+/** Round RU: whether the cases of the log take longer by how many steps they have, whichever these are (long-by-steps.ts). */
+export const longByStepsOf = (cases: FlatCases, measure: SpanMeasure): Slices<LongBySteps | null> => byStepsOf(cases, [measure], function* () {
+  const { offsets, steps, names } = cases, { seconds } = yield* caseSpanSlices(cases, measure), timed: number[] = [];
+  for (let index = 0; index < seconds.length; index++) if (!Number.isNaN(seconds[index])) timed.push(index);
+  return yield* longByStepsSlices(timed, (index) => steps.subarray(offsets[index], offsets[index + 1]), seconds, names.length);
+});
+const byStepsOf = sharedSlices<LongBySteps | null>();
 
 function* spanCases(cases: FlatCases, measure: SpanMeasure): Slices<CaseSpans> {
   const size = cases.ids.length, { offsets, ends, starts } = cases;

@@ -15,7 +15,8 @@ import { overSteps, pathsAsText, textOf, writtenBefore } from "../written-proces
 import { WrittenSteps } from "./WrittenSteps";
 import { useFineForSome } from "./useFineForSome";
 import { OwnModelNames, OwnModelResult, type OwnModelView } from "./OwnModel";
-import { modelPaths } from "../model-paths";
+import { mainSteps } from "../main-steps";
+import { noUsualWay, usualPaths } from "../model-paths";
 import { MainStepsOffer } from "./MainStepsOffer";
 import { alignProgressText, useAlignProgress, type AlignProgress } from "../align-progress";
 import { DurationValue } from "./DurationValue";
@@ -366,7 +367,8 @@ export function Conformance({
   const again = useMemo(() => onCheckModel ? modelForLog(logNames) : null, [logNames, onCheckModel, own]);
 
   // Round QJ: who has no model to check against still has the way most cases take.
-  const mainPaths = useMemo(() => onCheckModel ? modelPaths(data).find(({ label }) => label === "Main paths") ?? null : null, [data, onCheckModel]);
+  const noWay = useMemo(() => Boolean(onCheckModel) && noUsualWay(data) && !mainSteps(data), [data, onCheckModel]);
+  const mainPaths = useMemo(() => onCheckModel ? usualPaths(data) : null, [data, onCheckModel]);
   const usual = useMemo(() => mainPaths ? pathsAsText(mainPaths.variants, logNames, data.variants ?? undefined) : "", [mainPaths, logNames, data.variants]);
   const over = useMemo(() => overSteps(data.variants ?? [], logNames), [data.variants, logNames]);
   // Round RO: come here from "Check against how it should go" (ask-to-write.ts).
@@ -461,6 +463,7 @@ export function Conformance({
             <h3>{mainPaths ? "Which cases do not go the usual way?" : "Which cases do not go as they should?"}</h3>
             <p>{mainPaths ? <>Holds every case against {mainPaths.variants.length === 1 ? "the one path" : `the ${numberFormat.format(mainPaths.variants.length)} most common paths, which`} {shareText(mainPaths.variants.reduce((sum, own) => sum + own.count, 0), data.trace_count)} of the cases take, and says what the others do instead.</> : "Holds every case against a model of how the process should go, and says what the cases do instead."}</p>
             <MainStepsOffer data={data} />
+            {noWay && <p className="main-steps-note" role="note">This log has no usual way to compare with: its {numberFormat.format(data.trace_count)} cases take {numberFormat.format(data.variants.length)} different paths. What should always or never happen, such as one step before another, can be checked on Rules.</p>}
             <div className="query-actions">
               {mainPaths && <button type="button" className="btn-open" disabled={importing} onClick={() => void checkMainPaths()}>{importing ? "Checking…" : "Check against the main paths"}</button>}
               <label className="btn-ghost stream-file" title="A process drawn in draw.io, Visio, PowerPoint or Mermaid, a BPMN 2.0 process, a PNML workflow net or a PTML process tree">

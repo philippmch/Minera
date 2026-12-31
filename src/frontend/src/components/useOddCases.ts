@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useShownEndMarks } from "../end-marks";
 import { dataClock } from "../log-clock";
-import { MAIN_PATHS } from "../kept-checks";
-import { modelPaths } from "../model-paths";
+import { usualPaths } from "../model-paths";
 import { logCasesSlices } from "../over-time";
 import { inSlices } from "../slices";
 import { requestStepTimes, unusualTimesCsv } from "../temporal-overview";
@@ -37,7 +36,7 @@ export function useOddCases({ data, traces, wanted, logEnd }: { data: MineraExpo
 /** Either is left out where the server or the page cannot say it: nobody asked for it, and its view says why. */
 async function findOddCases(data: MineraExport, traces: readonly Trace[], logEnd: number | null, signal: AbortSignal): Promise<OddCases[]> {
   const names = data.activities.map(({ name }) => name), clock = dataClock(data, traces), read = () => logCasesSlices(traces, names, logEnd);
-  const main = modelPaths(data).find(({ label }) => label === MAIN_PATHS), source = data.source_id;
+  const main = usualPaths(data), source = data.source_id;
   const way = async () => {
     if (!main) return null;
     const { tree } = await (await import("../common-paths")).pathsModel(names, main, signal);
@@ -61,7 +60,7 @@ function wayOf(whole: FlatCases): Promise<{ tree: ProcessTreeNode; variants: Var
   let way = waysOf.get(whole);
   if (!way) {
     way = (async () => {
-      const variants = await inSlices(tablePathSlices(whole), undefined, undefined, true), main = modelPaths({ variants, trace_count: whole.ids.length }).find(({ label }) => label === MAIN_PATHS);
+      const variants = await inSlices(tablePathSlices(whole), undefined, undefined, true), main = usualPaths({ variants, trace_count: whole.ids.length });
       return main ? { tree: (await (await import("../common-paths")).pathsModel(whole.names, main)).tree, variants } : null;
     })();
     way.catch(() => waysOf.delete(whole));

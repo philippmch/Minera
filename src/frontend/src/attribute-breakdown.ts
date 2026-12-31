@@ -19,6 +19,7 @@ import { leastGap } from "./least-gap";
 import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
+import { longByStepsSlices, manyStepsWords } from "./long-by-steps";
 import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
 import { saysStepLength } from "./step-lengths";
 import { cutShort, givenUpSooner, givesOpinion, saysDelay, saysDoneYet, saysInTime, namedOutcome, saysOutcome, saysWhether, verdicts, WENT_WRONG } from "./case-columns";
@@ -4933,8 +4934,8 @@ export function inWorkingHours(table: SheetTable): SheetTable {
  */
 export interface StepStandOut {
   step: number;
-  kind: "through" | "again" | "ends";
-  /** "through “Send for Credit Collection”", "“Check credit” more than once", "ending with “Refused”". */
+  kind: "through" | "again" | "ends" | "many";
+  /** "through “Send for Credit Collection”", "“Check credit” more than once", "ending with “Refused”". Round RU: "64 steps or more", where cases take longer by how many steps they have, whichever these are (long-by-steps.ts); its `step` is -1. */
   label: string;
   cases: number;
   median: number;
@@ -4944,6 +4945,8 @@ export interface StepStandOut {
   among?: string;
   /** Steps whose cases are (nearly) the same, named once in this line. */
   also?: string[];
+  /** Of "many": the fifth of the cases with the fewest steps has so many or fewer, and typically takes so long. */
+  few?: { upTo: number; median: number };
   /** The ids of its cases (a Keep or Leave out of a repeated step sends them). */
   ids: string[];
 }
@@ -4996,6 +4999,13 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
   durations.forEach((value, index) => { if (value !== null) timed.push(index); });
   if (timed.length < 2 * DURATION_CASES) return [];
   const all = inOrder(numbersOf(Float64Array, timed, (index) => durations[index]!));
+  // Round RU: where any step more makes a case longer, that is told in place of the steps it is told by.
+  const bySteps = yield* longByStepsSlices(timed, (index) => stepsIn(traces[index]), durations, activities.length), manySteps: StepStandOut[] = [];
+  if (bySteps) {
+    const members = timed.filter((index) => stepsIn(traces[index]).length >= bySteps.from), part = inOrder(numbersOf(Float64Array, members, (index) => durations[index]!)), compared = apart(all, part) ? compareMedians(all, part, least, false) : null;
+    if (compared) manySteps.push({ step: -1, kind: "many", label: manyStepsWords(bySteps.from), ...compared, few: { upTo: bySteps.upTo, median: bySteps.fewMedian }, ids: members.map((index) => traces[index].case_id) });
+  }
+  const nothingMore = (deed: number) => manySteps.length > 0 && bySteps!.nothingMore[deed] === 1;
   // The (timed) cases through each step, and those taking it more than once, by position in `traces`.
   const through = new Map<number, number[]>(), again = new Map<number, number[]>();
   const seen = new Map<number, number>();
@@ -5025,7 +5035,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
   // Round LM-C211: that orders somebody rates take longer is the hour until they do.
   const asked = activities.some(asksCustomer) ? (yield* askedAfterOf(yield* casesOfLogSlices(traces, activities)))?.asked : undefined;
   for (const [step, members] of through) {
-    if (members.length < DURATION_CASES || timed.length - members.length < DURATION_CASES || asked?.includes(step)) continue;
+    if (members.length < DURATION_CASES || timed.length - members.length < DURATION_CASES || asked?.includes(step) || nothingMore(step)) continue;
     const part = sortedOf(members);
     const compared = apart(all, part, looked) ? compareMedians(all, part, least, false) : null;
     // Round LM-C188: "through “Phone screen”: typically 9.1 days, the other cases 0 seconds" is that the others were rejected in their only move.
@@ -5035,7 +5045,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
   for (const [step, members] of again) {
     const base = through.get(step)!;
     // Round OQ: 11,918 of 11,989 accounts have more than one "Transfer in"; the 71 others were opened in the last weeks.
-    if (members.length < DURATION_CASES || base.length - members.length < Math.max(DURATION_CASES, ONCE_ONLY * base.length)) continue;
+    if (members.length < DURATION_CASES || base.length - members.length < Math.max(DURATION_CASES, ONCE_ONLY * base.length) || nothingMore(activities.length + step)) continue;
     const baseSorted = sortedOf(base), part = sortedOf(members);
     const compared = apart(baseSorted, part, looked) ? compareMedians(baseSorted, part, least, false) : null;
     if (compared) found.push({ step, kind: "again", label: `${name(step)} more than once`, ...compared, ...(base.length < timed.length ? { among: `with ${name(step)}` } : {}), ids: [], members, base });
@@ -5146,7 +5156,7 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
   const kept: Found[] = [];
   const marks = new Uint8Array(traces.length);
   for (const item of found) {
-    if (kept.length >= limit) break;
+    if (kept.length >= limit - manySteps.length) break;
     yield;
     let echo = false;
     for (const lead of kept) {
@@ -5200,9 +5210,9 @@ export function* stepStandOutSlices(traces: readonly Trace[], activities: readon
     yield;
   }
   // Round LM-C320: "Cases ending with “Cancelled” take less time: typically 7.1 minutes, the others 33 minutes": nothing more was done for them.
-  return kept.filter((item) => item.kind !== "ends" || gap(item) > 0 || !stepGivenUp(activities[item.step] ?? ""))
+  return [...manySteps, ...kept.filter((item) => item.kind !== "ends" || gap(item) > 0 || !stepGivenUp(activities[item.step] ?? ""))
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(gap(b)) - Math.abs(gap(a)))
-    .map(({ members, base: _base, ...item }) => ({ ...item, ids: members.map((index) => traces[index].case_id) }));
+    .map(({ members, base: _base, ...item }) => ({ ...item, ids: members.map((index) => traces[index].case_id) }))];
 }
 
 /** Round LM-C22: the steps' stand-outs as a sheet (durations in hours). */

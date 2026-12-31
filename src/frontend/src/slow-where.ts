@@ -14,6 +14,7 @@ import { bandLabel, bandWords } from "./number-bands";
 import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import type { SheetTable } from "./sheet-export";
+import { longByStepsSlices } from "./long-by-steps";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { inOrder, orderOf } from "./sorted";
 import { jumpOfSlices } from "./step-limits";
@@ -29,8 +30,8 @@ export type SlowReason = { cases: number[]; also?: number[] } & (
   | { kind: "wait"; step: number; after: number[]; here: number; usual: number; who: { name: string; share: number; otherwise: number } | null }
   /** They go through a step, or do it more than once, as only this share of all cases does. */
   | { kind: "through"; step: number; share: number } | { kind: "again"; step: number; share: number }
-  /** More steps than most cases have; or neither: a little longer at many steps, or one wait that few of them share. */
-  | { kind: "steps" } | { kind: "rest" });
+  /** More steps than most cases have (round RU: `mostly`: which is what makes any case of this log take longer, whichever steps they are: long-by-steps.ts); or neither: a little longer at many steps, or one wait that few of them share. */
+  | { kind: "steps"; mostly?: true } | { kind: "rest" });
 export interface SlowCases {
   /** The slowest cases took longer than this; half of all that are over took less than `median` (seconds). */ limit: number; median: number;
   /** Round QS: they are no tenth of the cases but the few that took far longer than the others, who all take about as long. */ far: boolean;
@@ -138,10 +139,12 @@ export function* reasonsOf(table: FlatCases, seconds: Float64Array, measure: Spa
     const theirs = there.map((place) => stretches[place]!), after = counted(theirs.map((one) => one.after));
     reasons.push({ kind: "wait", step, after: after.filter(([, cases], rank) => !rank || rank < AFTERS && cases >= AFTER_PART * there.length).map(([name]) => name), cases: casesAt(there), here: middle(theirs.map((one) => one.seconds)), usual: middle(theirs.map((one) => one.usual)), who: people ? yield* whoOf(table, theirs, pairOf, base) : null });
   }
+  // Round RU: "doing “Lab: Albumin” again, as 42% of all cases do: 94%" was the reason given for hospital stays in which more of everything is done.
+  const bySteps = yield* longByStepsSlices(usually.over, (index) => base.steps.subarray(base.offsets[index], base.offsets[index + 1]), (yield* caseSpanSlices(base, measure)).seconds, base.names.length);
   // Round QS: also those with no more steps than others: 12,000 of the slowest traffic fines went to credit collection, which takes as many steps as paying does.
-  const others = casesAt([...more, ...rest].sort((a, b) => a - b)), byStep = others.length >= enough ? yield* stepReasonSlices(table, usually, others, enough) : { reasons: [], left: others };
+  const others = casesAt([...more, ...rest].sort((a, b) => a - b)), byStep = others.length >= enough ? yield* stepReasonSlices(table, usually, others, enough, bySteps?.nothingMore) : { reasons: [], left: others };
   reasons.push(...byStep.reasons);
-  if (!reasons.length) return { ...picked, over: over.length, reasons, stretches };
+  if (!reasons.length && (!bySteps || picked.far)) return { ...picked, over: over.length, reasons, stretches };
   // Round QT: a slow case with two reasons is counted under the first: 79% of the slow traffic fines go through credit collection, and more that wait long for it.
   const beside: number[][] = reasons.map(() => []), counts = reasons.map(({ cases }) => new Set(cases)), wanted = reasons.flatMap((reason, at) => "step" in reason ? [{ at, reason }] : []);
   yield* inChunks(slow.length, (start, stop) => {
@@ -158,7 +161,7 @@ export function* reasonsOf(table: FlatCases, seconds: Float64Array, measure: Spa
   reasons.forEach((reason, at) => { if (beside[at].length >= Math.max(ALSO_CASES, ALSO_PART * reason.cases.length)) reason.also = beside[at]; });
   const longer = new Set(casesAt(more)), [withMore, neither] = [byStep.left.filter((index) => longer.has(index)), byStep.left.filter((index) => !longer.has(index))];
   reasons.sort((a, b) => b.cases.length - a.cases.length);
-  if (withMore.length) reasons.push({ kind: "steps", cases: withMore });
+  if (withMore.length) reasons.push({ kind: "steps", cases: withMore, ...(bySteps ? { mostly: true as const } : {}) });
   if (neither.length) reasons.push({ kind: "rest", cases: neither });
   return { ...picked, over: over.length, reasons, stretches };
 }
@@ -181,7 +184,7 @@ function* whoOf({ people }: FlatCases, theirs: readonly SlowStretch[], pairOf: I
 }
 
 /** Cases no one wait made slow, by the step that most of them take, or do again, and few others: one after another, each of those the ones before leave. */
-function* stepReasonSlices({ offsets, steps, names }: FlatCases, { table: base, over }: OverCases, slow: readonly number[], enough: number): Slices<{ reasons: SlowReason[]; left: number[] }> {
+function* stepReasonSlices({ offsets, steps, names }: FlatCases, { table: base, over }: OverCases, slow: readonly number[], enough: number, nothingMore?: Uint8Array): Slices<{ reasons: SlowReason[]; left: number[] }> {
   const wide = names.length, seen = new Int32Array(wide).fill(-1), again = new Int32Array(wide).fill(-1), all = new Int32Array(2 * wide);
   /** Hears each step of a case once, and once more (`+ wide`) if it is done again. */
   const each = ({ offsets, steps }: Pick<FlatCases, "offsets" | "steps">, index: number, tell: (deed: number) => void) => {
@@ -200,7 +203,7 @@ function* stepReasonSlices({ offsets, steps, names }: FlatCases, { table: base, 
     const telling: { deed: number; beyond: number }[] = [];
     for (let deed = 0; deed < 2 * wide; deed++) {
       const share = all[deed] / over.length;
-      if (theirs[deed] >= enough && share <= RARE && theirs[deed] >= OFTENER * share * left.length) telling.push({ deed, beyond: theirs[deed] - share * left.length });
+      if (!nothingMore?.[deed] && theirs[deed] >= enough && share <= RARE && theirs[deed] >= OFTENER * share * left.length) telling.push({ deed, beyond: theirs[deed] - share * left.length });
     }
     if (!telling.length) break;
     // “Damage assessed” only follows from “Assessor ordered”: of deeds that go together the first one is the reason.
@@ -330,7 +333,7 @@ function deedWords(reason: SlowReason, names: readonly string[]): string {
     case "wait": return `The wait for “${names[reason.step]}”`;
     case "through": return `Going through “${names[reason.step]}”`;
     case "again": return `Doing “${names[reason.step]}” again`;
-    case "steps": return "More steps than most cases";
+    case "steps": return reason.mostly ? "Many more steps than most cases, whichever they are" : "More steps than most cases";
     default: return "A little longer at many steps, or one long wait elsewhere";
   }
 }

@@ -14,6 +14,7 @@ import {
 import { NO_VALUE_GROUP } from "../case-groups";
 import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, withoutWaitParts, type CombinedCause } from "../combined-causes";
 import { tooManySteps, type WhoElse } from "../finding-help";
+import { ANY_STEP } from "../long-by-steps";
 import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, reachByValueSlices } from "../log-findings";
 import { amountPerQuantity, numberLine, numberStandOutTable } from "../numbers-by-value";
 import { sameWords } from "../step-pace";
@@ -281,6 +282,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C22: a Keep / Leave out of a step's stand-out: the cases through the step (by the
   // activity filter), or those taking it more than once (by id).
   const stepKeep = (item: StepStandOut) => {
+    if (item.kind === "many") return keepCases(`cases with ${item.label}`, item.cases, () => item.ids);
     if (!onFilter) return null;
     const words = item.kind === "through" ? `going through “${stepOfName(item.step)}”` : item.kind === "ends" ? `ending with “${stepOfName(item.step)}”` : `taking “${stepOfName(item.step)}” more than once`;
     const send = (keep: boolean) => {
@@ -368,6 +370,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
             {": typically "}<strong>{inWords(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {part ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {inWords(item.othersMedian)} ({count(item.others)})
             <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
             {stepKeep(item)}
+            {item.few && <span className="attribute-breakdown-also"> {`Those with ${count(item.few.upTo)} or fewer: ${inWords(item.few.median)}. ${ANY_STEP}`}</span>}
           </li>
         ))}
       </ul>

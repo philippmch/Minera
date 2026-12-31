@@ -87,6 +87,7 @@
 // Settings in a form's body: the groups of an organization of 10,000 people (round PM; 8 KiB ended at about 300).
 #define CPPHTTPLIB_FORM_URL_ENCODED_PAYLOAD_MAX_LENGTH (4 * 1024 * 1024)
 #include "httplib.h"
+#include "app_folder.hpp"  // after httplib.h: windows.h must not come before winsock2.h
 #include "../alignment_variant_search.hpp"
 #include "../secure_temp.hpp"
 #include "../gzip_codec.hpp"
@@ -22790,7 +22791,8 @@ int usage(const char* program) {
             << " [options]\n"
                "  --port <port>      Listen port (default: 8484)\n"
                "  --frontend <dir>   Static frontend directory"
-               " (default: src/frontend/dist, relative to the working directory)\n"
+               " (default: src/frontend/dist under the working directory,\n"
+               "                     or the one this program was built with)\n"
                "  --embedding-runtime-url <url> HTTP transformer runtime (POST /embed)\n"
                "  --llm-runtime-url <url> Optional language-model runtime (POST /complete)\n"
                "  --query-runtime-url <url> Optional DuckDB query runtime (POST /query)\n"
@@ -22859,7 +22861,7 @@ int main(int argc, char** argv) {
   watch_memory_from_now_on(physical_memory_bytes(), minera_release_free_memory, out_of_watched_memory);
   minera::set_analysis_trace_run_id(new_analysis_trace_run_id());
   int port = 8484;
-  std::filesystem::path frontend_dir = "src/frontend/dist";
+  std::optional<std::filesystem::path> frontend_dir;
   std::string embedding_runtime_url;
 
   for (int i = 1; i < argc; ++i) {
@@ -23448,9 +23450,19 @@ int main(int argc, char** argv) {
     response.set_content(out.str(), "application/json");
   });
 
-  const bool has_frontend = std::filesystem::is_directory(frontend_dir);
+  if (!frontend_dir) {
+    std::error_code ignored;
+    frontend_dir = minera::app_folder::find_app(std::filesystem::current_path(ignored),
+                                                minera::app_folder::program_folder());
+  }
+  const bool has_frontend = frontend_dir && std::filesystem::is_directory(*frontend_dir);
   if (has_frontend) {
-    server.set_mount_point("/", frontend_dir.string());
+    server.set_mount_point("/", frontend_dir->string());
+  } else {
+    server.Get("/", [port](const httplib::Request&, httplib::Response& response) {
+      response.status = 404;
+      response.set_content(minera::app_folder::missing_app_page(port), "text/html; charset=utf-8");
+    });
   }
 
   // The port belongs to this server alone (the vendored httplib binds without
@@ -23475,9 +23487,11 @@ int main(int argc, char** argv) {
             << '.' << minera::version_patch << " - listening on http://localhost:"
             << port << '\n';
   if (!has_frontend) {
-    std::cout << "note: frontend directory not found (" << frontend_dir.string()
-              << "); serving the API only\n";
+    std::cout << "note: no built app found"
+              << (frontend_dir ? " in " + frontend_dir->string() : std::string())
+              << "; serving the API only. Build it with: cd src/frontend && npm ci && npm run build\n";
   }
+  std::cout.flush();
 
   // SIGTERM/SIGINT remove in-flight temporary uploads, then end the process
   // as the default action would.

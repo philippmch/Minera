@@ -25,6 +25,17 @@ export function modelPaths(data: Pick<MineraExport, "variants" | "trace_count">)
   return all.length > 1 ? all : [];
 }
 
+/** Round RU: with more paths than this, held by less than `USUAL` of the cases, nothing is usual in a log. */
+const MOST_USUAL = 100, USUAL = 0.5;
+/** The paths that the cases of a log can be held against as its usual way; null where it has none: 34,015 different visits of a web site for 60,000 visitors, of which 2,070 happened twice, are no way that somebody left. */
+export function usualPaths(data: Pick<MineraExport, "variants" | "trace_count">): ModelPaths | null {
+  const main = modelPaths(data).find(({ label }) => label === SHARES[0][0]) ?? null;
+  return main && main.variants.length > MOST_USUAL && main.variants.reduce((sum, { count }) => sum + count, 0) < USUAL * data.trace_count ? null : main;
+}
+
+/** Whether every path of a log is known, they are many, and none of them is usual. */
+export const noUsualWay = (data: Pick<MineraExport, "variants" | "trace_count">): boolean => (data.variants?.length ?? 0) > MOST_USUAL && !usualPaths(data) && data.variants.reduce((sum, { count }) => sum + count, 0) === data.trace_count;
+
 /** Forks from which on a model of every path is no picture to begin with. */
 const THICKET = 12;
 /** Round QK: the paths a model opens on, of those offered: the ones chosen before, or the main ones where every path makes more than a few forks (round QN: the main steps, where hardly a path is common); null: every path. */

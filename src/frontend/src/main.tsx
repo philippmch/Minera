@@ -9,6 +9,7 @@ import { usePackHelper } from "./pack";
 import { useHelpers } from "./table-work";
 import { useWorkbookHelper } from "./workbook-work";
 import { showPageLog } from "./page-log";
+import "./fonts.css";
 import "./styles.css";
 import "./shell.css";
 import "./print.css";

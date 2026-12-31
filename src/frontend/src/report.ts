@@ -17,6 +17,7 @@ import { brokenWords, ruleWords, type RuleResult } from "./case-rules";
 import type { EarlyFinding } from "./rule-suggestions";
 import { plainText } from "./log-parts";
 import { readingCases, readingSentence, type Reading } from "./readings";
+import { ANY_STEP, manyStepsTimes } from "./long-by-steps";
 import { longTailCases, longTailSentence, type LongTail } from "./long-tails";
 import { computeLayout } from "./layout";
 import { phaseFigures, phaseGraph, type Phase, type PhaseStays } from "./phases";
@@ -472,6 +473,13 @@ export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round 
 
 /** Round LM-C309: the part of the cases that must have waited between two steps for that to be where cases wait, up to three of them. */
 const HARDLY_ANY_WAIT = 0.005;
+/** Round RU: a wait is told as where cases spend most time from this part of it on, or where the slowest ones lost theirs there. */
+const MOST_AT_ALL = 0.1;
+/** Round RU: "The more steps a case has, the longer it takes: with 65 or more typically 11.2 days, those with 22 or fewer 1.9 days." */
+const manyStepsSentence = (item: StepStandOut, duration: (seconds: number) => string): ReportText[] => {
+  const [median, few] = manyStepsTimes(item.median, item.few!, duration);
+  return [{ b: "The more steps a case has, the longer it takes" }, `: those with ${item.label} typically `, { b: median }, `${few}. ${ANY_STEP}`];
+};
 /** Round LM-C136: of all the cases' time, what must go by for somebody's being slower for it to be told among the first things. */
 const HOLDS_UP = 0.02;
 /** Round RB: or how many times as long as for the others is waited for them, where there is room. */
@@ -797,6 +805,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   for (const item of itsDays.slice(0, 1)) tell({ view: "timing", kind: forItsDay || stand ? "wait" : "minor", part: ITS_DAY_PART }, itsDaySentence(item, activityNames, duration));
   // Round LM-C309: "Cases spend most time between “Grove St PATH” and “North St”: typically 3.8 days, 10%" was of one bike trip in 4,268.
   const ofHardlyAny = wait !== undefined && wait.count < Math.min(3, total * HARDLY_ANY_WAIT);
+  // Round RU: "Cases spend most time between “Discharge letter” and “Discharge”: typically 2.1 hours, 2% of all the time" was said of hospital stays that take longer the more is done in them.
+  const manySteps = f.byStep.find((item) => item.kind === "many"), slowWords = wait && f.slowCases ? mostSlowWords(f.slowCases, activityNames, duration, wait.to) : "", hardlyMost = wait !== undefined && wait.share < MOST_AT_ALL && !slowWords;
+  if (manySteps) { tell({ view: "log", kind: "wait", strong: true }, manyStepsSentence(manySteps, duration)); of(casesWithIds(manySteps.ids, `cases with ${manySteps.label}`, total)); }
   // Round LM-C275: that all the time of a machine's stops goes from “Stopped” to “Running again” is what a stop is.
   if (f.oneWay && !stand) tell({ view: "log", kind: "wait" }, timeGoesSentence(f.oneWay, activityNames, duration));
   for (const item of f.oneWay?.with ?? []) { tell({ view: "log", kind: "plain" }, goesWithSentence(item)); of(casesAt(item.ids, goesWithCases(item), total)); }
@@ -805,8 +816,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C275: that a donor's gifts come a month apart left no room for whose cancel twice as often.
   // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
   // Round LM-C157: nor what is said again with its reason: that “Paid with payroll” comes on the 25th only.
-  if (wait && !stand && !inSteps && !forDays && !forItsDay && !f.oneWay && !ofHardlyAny && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: wait.from === wait.to ? "here" : "wait", part: "Where cases wait longest" }, [
-    ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.${f.slowCases ? mostSlowWords(f.slowCases, activityNames, duration, wait.to) : ""}`,
+  if (wait && !stand && !inSteps && !forDays && !forItsDay && !f.oneWay && !ofHardlyAny && !hardlyMost && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: wait.from === wait.to ? "here" : "wait", part: "Where cases wait longest" }, [
+    ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.${slowWords}`,
   ]);
   // Round LM-C93: a step that mostly rests is no work.
   if (inSteps || stand) { /* told above */ }
@@ -876,7 +887,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round PF: that "Reserve stock" takes three times as long with one version is a line of its own: the cases with it there taking longer by just that stood in the place of the region whose cases do.
   const inTheStep = ({ step: at, label, median, othersMedian }: DurationStandOut) => at !== null && Boolean(f.stepsLonger?.some(({ reason, when }) => !when && reason.label === label && (reason.median - reason.othersMedian) * Math.sign(median - othersMedian) >= MOST_OF_IT * Math.abs(median - othersMedian)));
   const longerCases = withoutLongerParts(f.longer, combined).filter((item) => !endsSooner(item) && !item.ends && !isHandsGroup(team, item)), besideSteps = longerCases.filter((item) => !inTheStep(item));
-  const main = mainDifference(besideSteps.length ? besideSteps : longerCases), [step] = f.byStep;
+  const main = mainDifference(besideSteps.length ? besideSteps : longerCases), [step] = f.byStep.filter(({ kind }) => kind !== "many");
   // Round LM-C214: "Cases with Instrument “GC-2” take longer" stood beside the wait of those with “GC-2” or “GC-4”, as if the second were none of them.
   const value = main && !main.row.values && f.waitingLonger.some(({ key, level, row, median, othersMedian }) => key === main.key && level === main.level && row.values?.includes(main.value) && (median > othersMedian) === (main.median > main.othersMedian)) ? undefined : main;
   // Round LM-C141: that loans from 250,000 on take ten days longer is what a log is opened for, and stood below its first lines.

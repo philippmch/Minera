@@ -103,7 +103,8 @@ to use that backend on any POSIX system, or `OFF` to require the standard one.
 
 `minera_server` serves the app and its API. It answers only browsers on its
 own origin and on the Vite dev and preview ports (5173 and 4173). Add other
-origins with `--allow-origin https://example.org`, which you can repeat.
+origins with `--allow-origin https://example.org`, which you can repeat. It can
+be started from any folder; `--frontend DIR` names another build of the app.
 
 ### Command line
 

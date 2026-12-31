@@ -17502,6 +17502,40 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RU, the hundred-ninety-seventh usability round: the app starts without asking another server for its typefaces, its server runs from any folder, a log whose cases take longer the more is done in them is told so, and a log without a usual way is not held against one
+(big logs/speed/memory line, on RT). Frontend, and the start of `minera_server` (C++).
+
+After six rounds on the check against one's own process this one went back to opening the app and large logs: German claims (110,000 cases, 864,295 events), hospital stays (9,000, 417,939 events), visits of a web site (60,000, 392,805 events), a machine's ticks. Speed and memory showed nothing worth a round: the claims open in 2.3 to 4.0 s, the first lines of "In short" are there after 5.4 s and all of it after 17.9 s, a view settles within 1.5 s after that, a reload takes 1.8 s, and a server stopped and started again is found again by all nine views tried. What was wrong was the start, and what the page said.
+
+| | before | now |
+|---|---|---|
+| Google Fonts does not answer (a company's firewall, a train) | nothing on the screen in 8 s | drawn after 0.5 s |
+| `minera_server` started from another folder | an empty page (404) | the app; where it is not built, a page that says how |
+| Hospital stays, "In short" | "Cases spend most time between “Discharge letter” and “Discharge”: typically 2.1 hours, 2% of all the time"; 94% of the slowest cases "do “Lab: Albumin” more than once, 42% of all" | "The more steps a case has, the longer it takes: those with 63 steps or more typically 10.5 days, those with 22 or fewer 2 days. Which steps they are hardly matters." |
+| Hospital stays, Compare of the slowest with the others | six lines on single tests | one: "They have more steps: 90.9 on average, the other cases 31.6 …" |
+| Web visits, Conformance | "Holds every case against the 2,070 most common paths, which 47% of the cases take"; the search it starts stops after 60 s at the latest | "This log has no usual way to compare with: its 60,000 cases take 34,015 different paths." and to Rules |
+
+What changed:
+- src/fonts.css, src/fonts (new): the two typefaces come with the app (268 KB, only the parts a page needs are loaded). They are under the SIL Open Font License, see NOTICE. index.html names no other server any more; a test holds it to that.
+- tools/app_folder.hpp (new): the server looks for the app in `src/frontend/dist` of the folder it is started in, then in `frontend` beside the program, then in `src/frontend/dist` up to three folders above it. `--frontend DIR` goes before all of them.
+- long-by-steps.ts (new): whether how long a case takes goes by how many steps it has (rank correlation 0.8 or more, the fifth with the most steps has twice as many as the fifth with the fewest), and whether single steps say nothing more than that: held against cases of as many steps, nine in ten of what they seemed to do is gone. Only then the number is told in their place, on the Event log, in the report, on Timing ("Many more steps than most cases, whichever they are") and on Compare. A step that does hold cases up is still named. At least three repeats must be among those that say nothing, so it is not said of applicants, who have more steps because they got further.
+- report.ts `MOST_AT_ALL`: "Cases spend most time between …" is not said, on any log, of a wait that is under a tenth of all time, unless the slowest cases are held up there.
+- model-paths.ts `usualPaths`: more than 100 paths that not even half of the cases take are no usual way. Conformance, the report's "Cases that go another way" and the lines of "In short" on it go by that. The choice "Main paths" of a drawn model is unchanged.
+
+Checked: the whole frontend test run in three shards (15 minutes, with a browser beside it), 17,390 of 17,390; it is the first whole run that has RT's last changes. After it one import moved, so that this merges with LM-C333 (03336bb3) without a conflict, and the new tests were sharpened: checked with the 4,348 tests of the 319 files near the change on both merged in a copy, all pass. Twelve rules of this round switched off one at a time: a test fails for each, for four of them only after tests were added. The three server start tests (ctest) pass. Counted apart from the app in Python, the same: 1,853 stays from 63 steps on (10.5 days, the others 3.7), 13,459 visits from 10 pages on (8.8 minutes, the others 1.4), 337 of a ward's (5.5 days, the others 2.3). The rule tried on some 24 logs: these three meet it, all others stay as they were. In Chrome: the three logs on the Event log, the stays on Timing and Compare, the visits on Conformance, a phone in dark.
+
+Not checked: app_folder.hpp was compiled on Linux only; its Windows (GetModuleFileNameW) and macOS (_NSGetExecutablePath) lines have never been compiled, so look at these two in the first CI run that has this round. The backend's other tests were not run: nothing of the library changed.
+
+Lessons:
+- Try the app as somebody has it at work: no Internet, another folder. Neither shows in a container where both are there.
+- Of a finding that lists many steps, ask what they have in common before listing them.
+
+Ideas for RV, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns. Open since RO, judged rare.
+- "Cost of a typical case" on Compare only follows the number of steps too, where it says so of the time.
+- Process map and Process models of a log without a usual way still open on "Main paths".
+- The rest under "Ideas for RU" below stands, none of it was touched.
+
 Round RT, the hundred-ninety-sixth usability round: the check of a model counts the cases that do all it says and not only its steps, a rule may be for some cases by an amount, and a choice is told by what the cases do
 (big logs/speed/memory line, on RS). Frontend only.
 

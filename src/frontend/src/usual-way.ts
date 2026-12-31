@@ -12,7 +12,7 @@ import { HELD_WORDS, heldPartWords, modelVerdict, verdictTables, verdictWords } 
 import { asRule, checkedCaseSlices, checkTables, KIND_WORDS, modelCheck, settledCheck, stepsWords, type DifferenceKind, type ModelCheck } from "./model-check";
 import { begunCaseSlices } from "./open-cases";
 import { modelFindingsSlices, type ReadLog } from "./model-report";
-import { modelPaths } from "./model-paths";
+import { usualPaths } from "./model-paths";
 import { fineByKind, fineIn, fineOf, fineWords } from "./model-fine";
 import { alignedForSome, someWords } from "./fine-for-some";
 import { fineForIn, matchWords, modelDrawing, stepCases, stepFigures, type OwnModel } from "./own-model";
@@ -37,16 +37,15 @@ export interface UsualWay { check: ModelCheck; model: string | null; tree: Proce
 const TITLE = REPORT_SECTIONS.find(({ id }) => id === "usual")!.title;
 /** The model that was loaded on Conformance and is not the log's main paths. */
 const ownModel = (data: MineraExport): string | null => { const kept = keptCheck(data); return kept?.imported && kept.importedName !== MAIN_PATHS ? kept.importedName ? `the ${kept.importedName.toLowerCase()}` : `“${kept.importedFile ?? "the loaded model"}”` : null; };
-const mainPaths = (data: MineraExport) => modelPaths(data).find(({ label }) => label === MAIN_PATHS) ?? null;
 
 /** What the section is called where these cases can be checked; null where there is nothing to hold them against. */
-export const usualWayTitle = (data: MineraExport): string | null => ownModel(data) ? "Cases against the model" : mainPaths(data) ? TITLE : null;
+export const usualWayTitle = (data: MineraExport): string | null => ownModel(data) ? "Cases against the model" : usualPaths(data) ? TITLE : null;
 /** Whether a check was made on Conformance: its report has the section without being asked. */
 export const usualWayChecked = (data: MineraExport): boolean => { const kept = keptCheck(data); return !!kept?.imported && kept.step === "result"; };
 
 /** Makes the check, or takes the one Conformance made. */
 export async function checkUsualWay(data: MineraExport, { onCheckModel, onRequestAlignment }: CheckRequests, signal: AbortSignal): Promise<UsualWay> {
-  const model = ownModel(data), paths = model ? null : mainPaths(data), names = data.activities.map(({ name }) => name);
+  const model = ownModel(data), paths = model ? null : usualPaths(data), names = data.activities.map(({ name }) => name);
   if (!model && !paths) throw new Error("No way through the process is common enough to hold the cases against.");
   const main = paths && await (await import("./common-paths")).pathsModel(names, paths, signal);
   let imported = keptCheck(data)?.imported ?? null;
