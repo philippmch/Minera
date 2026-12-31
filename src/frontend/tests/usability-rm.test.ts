@@ -101,6 +101,11 @@ describe("round RM: a drawing that is not BPMN", () => {
     expect(got.planes[0].shapes.get(pay.id)).toMatchObject({ x: 740, y: 370, w: 120, h: 60 });
     expect(bpmnDrawing(got, got.processes[0].id)!.laid).toBeUndefined();
   });
+  it("reads an arrow tied to nothing that ends a little short of the next box", async () => {
+    // Boxes 60 high: it starts 5 beside the first and ends 40 before the second.
+    const loose = edge("w", "", "", "", "html=1;", '<mxPoint x="125" y="30" as="sourcePoint"/><mxPoint x="260" y="30" as="targetPoint"/>');
+    expect(ways(await read(file("a.drawio", mxfile(page(vertex("a", "Check", STYLE.box, [0, 0, 120, 60]), vertex("b", "Pay", STYLE.box, [300, 0, 120, 60]), loose)))))).toContain("Check --> Pay");
+  });
   it("draws an arrow glued to the middle of a shape from edge to edge", async () => {
     const got = await read(await visio()), { points } = got.planes[0].lines.get(got.flows.find(({ from }) => nameOf(got, from) === "Register invoice")!.id)!, [box, diamond] = ["Register invoice", "Goods ordered?"].map((name) => got.planes[0].shapes.get(got.nodes.find((node) => node.name === name)!.id)!);
     expect(Math.abs(points[0].x - box.x - box.w)).toBeLessThan(2);
