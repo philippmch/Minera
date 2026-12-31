@@ -42,11 +42,31 @@ function listedRecord(value: Json, single: boolean): JsonObject | null {
 const PAIR = /(^|[\s,;|])([A-Za-z_][\w.-]{0,40})=("(?:[^"\\]|\\.)*"|'[^']*'|[^\s,;|]*)/g;
 /** Pairs a text has at least to be a record, and what may stand beside them (a time, a level). */
 const PAIRS = 3, BESIDE = 60;
+const LINE_LEVEL = /^[[(<|]?(trace|debug|info|notice|warn|warning|error|fatal|critical)\b[\])>|:]*\s+/i, LINE_TIME = /^\[?\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)?\]?\s+/, LINE_REQUEST = /^\[?([\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})\]?\s+/i;
+/**
+ * Round LM-C336: what a program writes before each of its messages: the level, the time and the request ("[INFO] 2026-01-14T07:37:34.160Z c71e2cf5-… Customer
+ * notified orderId=ORD-880798 provider=stripe", as CloudWatch's Logs Insights downloads it). With it the text was too long to be read as a record, and every
+ * payment provider had steps of its own. Only a level or a time makes a line of it: a text may begin with an id.
+ */
+function lineHead(text: string): { head: JsonObject; rest: string } {
+  const head: JsonObject = {};
+  let rest = text, line = false;
+  const take = (pattern: RegExp): string | undefined => { const found = pattern.exec(rest); if (!found) return undefined; rest = rest.slice(found[0].length); return found[1] ?? found[0]; };
+  for (let part = 0; part < 4; part++) {
+    const level = take(LINE_LEVEL);
+    if (level) { head.level ??= level.toUpperCase(); line = true; continue; }
+    if (take(LINE_TIME)) { line = true; continue; }
+    const request = line || LINE_TIME.test(rest.replace(LINE_REQUEST, "")) ? take(LINE_REQUEST) : undefined;
+    if (request) head.request_id ??= request; else break;
+  }
+  return head.level || head.request_id ? { head, rest } : { head: {}, rest: text };
+}
+
 /** Round LM-C114: a program's line of "name=value" pairs, as Splunk and others keep it in one column ("level=INFO event=order_received order_id=70071"), or null. */
 export function pairedRecord(text: string): JsonObject | null {
-  const fields: JsonObject = {};
-  const beside = text.replace(PAIR, (_, before: string, name: string, value: string) => { fields[name] ??= /^(["']).*\1$/s.test(value) ? value.slice(1, -1) : value; return before; }).replace(/[\s,;|]+/g, " ").trim();
-  if (Object.keys(fields).length < PAIRS || beside.length > BESIDE || beside.includes("=")) return null;
+  const { head, rest } = lineHead(text), fields: JsonObject = { ...head }, own = Object.keys(head).length;
+  const beside = rest.replace(PAIR, (_, before: string, name: string, value: string) => { fields[name] ??= /^(["']).*\1$/s.test(value) ? value.slice(1, -1) : value; return before; }).replace(/[\s,;|]+/g, " ").trim();
+  if (Object.keys(fields).length - own < (own ? 1 : PAIRS) || beside.length > BESIDE || beside.includes("=")) return null;
   return /\p{L}{2}/u.test(beside.replace(/^\S*\d\S*/, "")) && !("text" in fields) ? { ...fields, text: beside } : fields;
 }
 
@@ -158,7 +178,7 @@ export async function fileWithJsonCells(file: File, sample: string, truncated: b
       if (own >= 0 && held.every(({ values, fields }) => !fields.get(field) || fields.get(field)!.trim() === (values[own] ?? "").trim())) twice.get(index)!.add(field);
     }
   }
-  const paired = new Set(found.filter((index) => rows.some((row) => /^(?!["\s]*[{[])./.test((csvHeaderNames(row, delimiter)[index] ?? "").trim()))));
+  const paired = new Set(found.filter((index) => rows.some((row) => /^(?!["\s]*(?:\{|\[\s*[{\]]))./.test((csvHeaderNames(row, delimiter)[index] ?? "").trim()))));
   const taken = names.filter((_, index) => !found.includes(index)).map(same), counts = new Map(found.map((index) => [index, new Map<string, number>()]));
   const planned = () => {
     const own = new Set(taken);

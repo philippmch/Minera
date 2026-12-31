@@ -7,6 +7,7 @@
 // codes are used, so they stand beside the code ("85…") and are found, filtered and compared like any other column.
 import { csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForHeader } from "./app-logic";
 import { CellRows } from "./csv-cells";
+import { guessCsvRoles } from "./csv-column-guess";
 import { rowsAcross } from "./rows-across";
 import { tableJob } from "./table-jobs";
 import { fileRewrittenBy } from "./table-work";
@@ -24,7 +25,7 @@ const PLACE = named("(?:\\w+ )?(?:stands?|gates?|bays?|bins?|slots?|aisles?|shel
 /** An airline by the first two signs of its flights. */
 const FLIGHT = named("flight|flight ?(?:no|nr|number|id|code)|flug|flugnummer|flugnr|vuelo|vol|volo|vlucht|vluchtnummer");
 /** How a column's codes are cut: digits of one length (with the zeros a spreadsheet took from them), the three signs of a diagnosis, or the letters of a British postcode or of a place, and the two signs of an airline. */
-export interface CodeGroup { at: number; kind: "digits" | "signs" | "letters" | "place" | "flight"; first: number; length?: number }
+export interface CodeGroup { at: number; kind: "digits" | "signs" | "letters" | "place" | "flight" | "begin"; first: number; length?: number }
 
 const DIGITS = /^\d{4,10}(?:\.0)?$/, ICD = /^[A-TV-Z]\d[\dA-Z](?:\.?[\dA-Z]{1,4})?$/i, BRITISH = /^[A-Z]{1,2}\d[\dA-Z]? ?\d[A-Z]{2}$/i;
 const PLACED = /^([A-Z]{1,3})[-. ]?\d{1,4}(?:[-./ ]?(?:\d{1,4}|[A-Z]))*$/i, FLOWN = /^([A-Z]{2}|[A-Z]\d|\d[A-Z]) ?\d{1,4}[A-Z]?(?:$|[/ ])/i;
@@ -41,6 +42,9 @@ export const isGroupColumn = (name: string, names: readonly string[]): boolean =
 /** The beginning of a code; empty for a cell that is none. */
 export function codeGroup(cell: string, { kind, first, length = 0 }: Pick<CodeGroup, "kind" | "first" | "length">): string {
   const text = cell.trim().toUpperCase();
+  // As it is written: "SQ040" is a sequence of the film, "HR" a team's queue.
+  // With `first` a day or year in it goes ("CA-2022" is "CA").
+  if (kind === "begin") { const begin = CASE_BEGINS.exec(cell.trim())?.[1] ?? ""; return first ? begin.replace(DATED, "").replace(/^[-_/.:]+|[-_/.:]+$/g, "") : begin; }
   if (kind === "letters") return BRITISH.test(text) ? `${/^[A-Z]+/.exec(text)![0]}…` : "";
   if (kind === "place" || kind === "flight") { const begins = (kind === "place" ? PLACED : FLOWN).exec(text)?.[1]; return begins ? `${begins}…` : ""; }
   if (kind === "signs") return ICD.test(text) ? `${text.slice(0, first)}…` : "";
@@ -75,6 +79,36 @@ export function codeGroups(names: readonly string[], rows: readonly (readonly st
   }).slice(0, MOST_COLUMNS);
 }
 
+/** A case's id that begins with a word, a separator and a number of its own at its end: "SQ040_4980", "HR-1032", "DE/B2B-00417". */
+const DATED = /(?<!\d)(?:(?:19|20)\d\d(?:\d\d){0,2}|[12]\d(?:[01]\d)?|\d{5,})(?!\d)/g;
+const CASE_BEGINS = /^(?=[^\s]*\p{L})([\p{L}\d]{1,12}(?:[-_/.:][\p{L}\d]{1,12})?)[-_/.:#]\d{1,12}$/u;
+/** Cases a sample has at least with ids of one beginning, and beginnings at most. */
+const CASES_EACH = 5, MOST_BEGINNINGS = 15;
+/**
+ * Round LM-C336: a case's id that begins with what the case belongs to. A studio's shots "SQ010_0010" to "SQ070_5190" came back for a retake in 46% of
+ * sequence SQ040 and 12% of the others, a service desk's "HR-…" and "IT-…" are two queues: no column said so, and each id stands alone. Not where the ids
+ * begin with a year or a running number only, nor where a column says the same already ("Project" beside "HR-1032").
+ */
+export function caseBeginnings(names: readonly string[], rows: readonly (readonly string[])[]): CodeGroup | null {
+  if (rows.length < ROWS) return null;
+  const { caseColumn } = guessCsvRoles(names, rows as string[][]), at = names.indexOf(caseColumn ?? "");
+  if (at < 0) return null;
+  const cases = new Map<string, readonly string[]>();
+  for (const row of rows) { const id = (row[at] ?? "").trim(); if (!NOTHING.test(id) && !cases.has(id)) cases.set(id, row); }
+  // "ORD-2025-0012", "S25-014": when a case began is told by its times.
+  const ids = [...cases.keys()], group: CodeGroup = { at, kind: "begin", first: ids.filter((id) => codeGroup(id, { kind: "begin", first: 1 }) !== codeGroup(id, { kind: "begin", first: 0 })).length >= WRITTEN * ids.length ? 1 : 0 };
+  const begins = new Set(ids.map((id) => codeGroup(id, group)));
+  if (begins.has("") || begins.size < 2 || begins.size > MOST_BEGINNINGS || cases.size < CASES_EACH * begins.size) return null;
+  // A column whose values part the cases no less finely, each value on one beginning only, says it already.
+  const said = names.some((_, other) => {
+    if (other === at) return false;
+    const under = new Map<string, string>();
+    for (const [id, row] of cases) { const value = (row[other] ?? "").trim(), begin = codeGroup(id, group); if (!value || (under.get(value) ?? begin) !== begin) return false; under.set(value, begin); }
+    return under.size * 2 <= cases.size;
+  });
+  return said ? null : group;
+}
+
 const read = new WeakMap<File, string>();
 export function keepCodeGroups(from: File, to: File): void { const found = read.get(from); if (found) read.set(to, found); }
 /** What is said of a table read so, or null. */
@@ -97,9 +131,13 @@ export async function fileWithCodeGroups(file: File, sample: string, truncated: 
   const header = csvHeaderLine(sample);
   if (!header) return null;
   const lines = csvDataRows(sample, truncated, 400), delimiter = delimiterForHeader(file.name, header, lines) ?? ",", names = csvHeaderNames(header, delimiter);
-  if (!names.some(codesNamed)) return null;
+  const head = lines.map((line) => csvHeaderNames(line, delimiter)), coded = names.some(codesNamed);
+  // The first rows say whether the ids may begin so, that not every table is looked at to its end.
+  const may = head.length >= ROWS && head.filter((row) => row.some((cell) => CASE_BEGINS.test(cell.trim()))).length >= WRITTEN * head.length;
+  if (!coded && !may) return null;
   // Round LM-C322: a table sorted by its codes has one chapter in its first rows: those from all over it are asked.
-  const groups = codeGroups(names, [...lines.map((line) => csvHeaderNames(line, delimiter)), ...lines.length < 400 && !truncated ? [] : await rowsAcross(file, delimiter, names.length)]);
+  const rows = [...head, ...lines.length < 400 && !truncated ? [] : await rowsAcross(file, delimiter, names.length)], begins = may ? caseBeginnings(names, rows) : null;
+  const groups = [...begins ? [begins] : [], ...(coded ? codeGroups(names, rows) : []).filter(({ at }) => at !== begins?.at)];
   if (!groups.length) return null;
   const written = await fileRewrittenBy(file, groupsJob, { delimiter, groups, width: names.length }), columns = groups.map(({ at }) => `“${groupColumn(names[at])}”`);
   read.set(written, `${columns.join(" and ")} ${columns.length === 1 ? "is" : "are"} added: how each code begins, as codes that begin alike belong together.`);

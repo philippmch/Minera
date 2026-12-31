@@ -3913,6 +3913,8 @@ function* casesHolding(traces: readonly Trace[], key: string, durations: readonl
 
 const withAlso = (item: { label: string; also?: string[] }) => item.also ? `${item.label} (also ${item.also.join(", ")})` : item.label;
 
+/** Where something lies in a cloud or on the web: no name anybody calls it by. */
+const ADDRESS = /^(?:arn|urn|https?):\S{16,}$|^\/(?:subscriptions|projects)\/\S{16,}$/i;
 /**
  * Round LM-C21: values of different columns that hold the same cases (a
  * deadline and a planned end written alike, "deadline in December 2010" and
@@ -3928,6 +3930,12 @@ function sameCasesOnce<T extends { key: string; level: "case" | "event"; label: 
     const id = `${where(item)}\u0000${item.cases}\u0000${item.median}\u0000${item.others}\u0000${item.othersMedian}`;
     const lead = first.get(id);
     // Round LM-C22: or one value on two steps of the same cases (Team “Risk” on “Approve” and on “Escalate”).
+    // Round LM-C336: 'region "eu-south-1"' says what '@log "arn:aws:logs:eu-south-1:…:/aws/lambda/order-flow"' does, and can be read.
+    if (lead && lead.key !== item.key && ADDRESS.test(lead.value ?? "") && !ADDRESS.test(item.value ?? "")) {
+      item.also = [lead.label, ...lead.also ?? []];
+      out[out.indexOf(lead)] = item; first.set(id, item);
+      continue;
+    }
     if (lead && (lead.key !== item.key || (lead.value === item.value && lead.label !== item.label))) {
       const also = lead.also ??= [], values = named.get(lead) ?? named.set(lead, new Map()).get(lead)!, value = `${item.level}:${item.key}\u0000${item.value}`, before = values.get(value);
       if (before) { before.steps++; also[before.at] = `${before.label} and on ${before.steps} more ${before.steps === 1 ? "step" : "steps"}`; }

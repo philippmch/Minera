@@ -15,6 +15,7 @@ import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 import { guessCsvRoles, looksLikeDate } from "./csv-column-guess";
 import { placesInTexts } from "./csv-text-places";
 import { shortBeside } from "./csv-said-in-short";
+import { oldValueColumn } from "./csv-activity-join";
 import { arePages, pageStep, readPages, type PagesRead } from "./page-steps";
 import { mergedBy, stepOf, varyingSteps } from "./program-log";
 import { tableJob } from "./table-jobs";
@@ -352,6 +353,16 @@ async function laterRows(file: File, delimiter: string, width: number): Promise<
   return start ? csvRecords(text.slice(start), from + LATER_BYTES < file.size, SAMPLE_ROWS).map((record) => csvHeaderNames(record, delimiter)).filter((row) => row.length === width) : [];
 }
 
+/**
+ * Round LM-C336: whether a column's sentences say again what the change on their row was: "Hana Mori changed "Status" from "rev" to "apr" on Shot SQ040_4980"
+ * beside its old and its new value. Its steps were "Hana Mori changed … from … to …", which told who did it a second time.
+ */
+function tellsChanges(names: readonly string[], rows: readonly string[][], index: number): boolean {
+  // By the old value alone: the new one stands under its field's name once the history is read as one of changes.
+  const old = names.findIndex(oldValueColumn), told = old < 0 || old === index ? [] : rows.filter((row) => (row[old] ?? "").trim() && (row[index] ?? "").trim());
+  return told.length >= 20 && told.filter((row) => row[index].includes(row[old].trim())).length >= told.length * 0.9;
+}
+
 /** The table with a column of its texts' steps beside them, or null for one whose texts are steps as they are. */
 export async function fileWithStepTexts(file: File, sample: string, truncated: boolean): Promise<File | null> {
   const header = csvHeaderLine(sample);
@@ -372,6 +383,7 @@ export async function fileWithStepTexts(file: File, sample: string, truncated: b
     const placed = await fileWithPlacesApart(file, delimiter, names, rows); if (placed) return placed;
     const beside = textsNamingColumn(names, rows); return beside && await fileWithoutPersons(file, delimiter, names, beside, withoutEnd); }
   if (shortBeside(names, rows, index)) return null;
+  if (tellsChanges(names, rows, index)) return null;
   // Every text decides what changes: a value may come back on the first rows only.
   const texts = new Set<string>();
   await eachPieceBy(file, textsJob, { delimiter, index }, (found) => {

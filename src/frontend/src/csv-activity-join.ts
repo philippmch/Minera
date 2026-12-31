@@ -74,7 +74,7 @@ const NEW_VALUE = /^(?:changes?[ _-]+)?(?:to|to[ _-]?(?:string|value)|new|new[ _
 /** The name of a column of old values: never the activity of a change history. */
 const OLD_VALUE = /^(?:changes?[ _-]+)?(?:removed|from|from[ _-]?(?:string|value)|old|(?:old|previous|before)[ _-]?(?:text[ _-]?|number[ _-]?|date[ _-]?)?value(?:[ _-]?(?:char|text|string))?|value[ _-]?(?:old|from)|alter[ _-]?wert|wert[ _-]?alt|von|before|(?:list|status|state|stage)[ _-]?(?:before|from|old|alt)|(?:previous|old|alter|from)[ _-]?(?:list|status|state|stage)|(?:transitioned|moved|changed)[ _-]?from)$/i;
 /** A field that holds a state: read alone first ("status", "Status", "state", "STAT", "stage", "phase"). */
-const STATE_FIELD = /^(?:status|state|stat|stage|phase|zustand|statut|estado)$/i;
+const STATE_FIELD = /^(?:status|state|stat|stage|phase|zustand|statut|estado|sg_status_list)$/i;
 
 /** Round LM-C229: or written in one word, as HubSpot names its properties ("dealstage", "lifecyclestage"). */
 const WORD_STATE_FIELD = /^(?:deal|life ?cycle|ticket|lead|order|case|issue|contact)(?:status|stage|state)$/i;
@@ -135,8 +135,8 @@ export function changeLogColumns(names: readonly string[], rows: readonly string
     valueAt = added;
     if (fieldAt < 0) fieldAt = names.findIndex((name) => /^what$/i.test(name.trim()));
   }
-  // Smartsheet's cell history: "Column" beside "Old Value" and "New Value".
-  const columnNamed = () => names.findIndex((name) => /^column(?:[ _-]?(?:name|title))?$/i.test(name.trim()));
+  // Smartsheet's cell history: "Column" beside "Old Value" and "New Value". Round LM-C336: "Attribute Name" (ShotGrid, SAP CRM).
+  const columnNamed = () => names.findIndex((name) => /^(?:column|attribute|parameter)(?:[ _-]?(?:name|title))?$/i.test(name.trim()));
   // Round LM-C111: its activity log names the new value alone ("New Value" beside "Column").
   if (valueAt >= 0 && fieldAt < 0) fieldAt = columnNamed();
   // Round LM-C69: "Column" and "Value" beside "Previous value" (monday.com's activity log).

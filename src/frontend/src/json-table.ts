@@ -19,6 +19,7 @@ import { keepEncodingPick } from "./text-encoding";
 import { nameWords } from "./csv-step-pairs";
 import { isJsonFeed, jsonFeed } from "./json-feeds";
 import { answerTable } from "./json-answers";
+import { shownValues } from "./json-odata";
 import { jsonLinesCsv } from "./json-lines";
 import { DATE_TEXT, flattenRecord, GrowingCsvWriter, isObject, isPlain, nests, plainText, recordOf, timed, type Json, type JsonObject } from "./json-records";
 import { inSlices, turnTaker } from "./slices";
@@ -651,7 +652,7 @@ function resolvedRecords(value: Json): Json {
 /** The records of a parsed document as a CSV file (round LM-C82: also of an XML document, read as one). */
 export async function recordsTable(file: File, value: Json, signal?: AbortSignal): Promise<File | null> {
   const name = `${file.name}.csv`, turn = turnTaker(signal);
-  value = resolvedRecords(value);
+  value = resolvedRecords(shownValues(value));
   const feed = picks.get(file) === undefined ? jsonFeed(value) : null;
   if (feed) {
     const writer = new GrowingCsvWriter();

@@ -481,6 +481,10 @@ function clinicalRoles(names: readonly string[], rows: readonly string[][]): Csv
 /** Whose a case is, many of which one has. */
 const OWNER_ID = /customer|client|account|vendor|supplier|partner|company|kunde|lieferant|firma/;
 
+/** Round LM-C336: whether a "Group" is of the blood ("O NEG", "AB+"), not who did a step. */
+const bloodGroups = (rows: readonly string[][], index: number): boolean => { const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean); return values.length > 0 && values.every(value => /^(?:AB|A|B|O|0)[ _-]*(?:Rh[ _-]*)?(?:D[ _-]*)?(?:\+|-|−|pos(?:iti[vf]e?)?|neg(?:ati[vf]e?)?)\.?$/iu.test(value)); };
+/** Round LM-C336: what a history's changes were made to, where it says no more of it than that. */
+const CHANGED_THING = /^(?:link(?:ed)?(?: (?:to|record|item|entity|object))?|entity|record|item|object|asset|element|target|document|parent)$/;
 /** Round LM-C133: "resource" of a payment service's answer says what each record is ("payment" on every row), not who did it. */
 const RECORD_KIND = /^(?:payment|order|refund|invoice|customer|subscription|charge|capture|mandate|settlement|shipment|event|ticket|issue|contact|deal|record|item)s?$/i;
 function calledForItsKind(names: readonly string[], rows: readonly string[][], column: string): boolean {
@@ -786,7 +790,10 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Round OZ: nor an id of 32 hex digits whose rows stand together (a payment's "uetr", a "trace_id"): beside a bank in every row it was not even
     // looked at, and 210,000 payments opened as seven cases, one for each bank.
     const keyed = texts().filter(column => column.together && comesBack(column) && !plainly.includes(column) && !audited.includes(column) && !namesRowBefore(rows, column) && !personNamed(column.name) && !oldValueColumn(column.name) && column.filled >= rows.length * 0.95 && column.distinct >= 5 && column.distinct * 2 <= column.filled);
-    const repeating = plainly.some(likely) ? [...plainly, ...audited, ...keyed] : [...plainly, ...texts().filter(column => comesBack(column) && !plainly.includes(column) && caseNamed(column.name))];
+    // Round LM-C336: nor what a change was made to, by the bare name such histories give it ("Link" beside "Attribute Name", "Old Value" and
+    // "New Value" of a film studio's shots, "SQ040_4980"): the sentence that tells the change was the case, so each shot was as many as it had texts.
+    const changed = changes ? texts().filter(column => CHANGED_THING.test(folded(column.name).trim()) && comesBack(column) && column.filled >= rows.length * 0.8 && column.distinct >= 5 && column.distinct * 1.5 <= column.filled) : [];
+    const repeating = plainly.some(likely) || changed.length ? [...plainly, ...audited, ...keyed, ...changed.filter(column => !plainly.includes(column) && !audited.includes(column) && !keyed.includes(column))] : [...plainly, ...texts().filter(column => comesBack(column) && !plainly.includes(column) && caseNamed(column.name))];
     // Round LM-C84: a row without a case is no event, so a column most rows leave empty is none unless it is named so.
     const most = Math.max(...repeating.map(column => column.filled));
     // Round LM-C88: under a subject's name or with numbered values, ahead of columns that say nothing, never of an id's.
@@ -839,7 +846,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Round LM-C329: nor is a machine by its id beside the lots it works on: of the first 200 rows of a chip factory's history "EQP_ID" named 30
     // machines and "LOT_ID" 27 lots, so the machines were the cases and the lots their steps. Nor is an operation's number, of which 20 rows have few.
     const worksOn = (column: ColumnProfile) => !machine(column) && (hinted(column.name, MACHINE_WORD) || OPERATION_NO.test(folded(column.name).trim())) && repeating.some(other => other !== column && subjectNamed(other.name) && whichCase(other.name) && !hinted(other.name, MACHINE_WORD) && other.filled >= most * 0.9) ? 1 : 0;
-    const score = (column: ColumnProfile) => machine(column) - worksOn(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || parcel(column) || ownStaff(column) || trialSubject(rows, column) ? thingNamed(column.name) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column) - kind(column) - (parts.get(column)!.length ? 3 : 0) + (described.has(column) ? 1 : 0);
+    const score = (column: ColumnProfile) => (changed.includes(column) ? 3 : 0) + machine(column) - worksOn(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || parcel(column) || ownStaff(column) || trialSubject(rows, column) ? thingNamed(column.name) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column) - kind(column) - (parts.get(column)!.length ? 3 : 0) + (described.has(column) ? 1 : 0);
     // An id that every step has of its own, shared by its start and its end alone (bupaR's "handling_id" beside "patient"), is no case.
     const single = marks ? repeating.filter(column => stepOfItsOwn(rows, column.index, marks.index) && repeating.some(other => other !== column && score(other) > 0 && !personNamed(other.name) && other.distinct < column.distinct && within(rows, column.index, other.index))) : [];
     // Round LM-C149: with nothing else to go by, a temperature is no case either: the log is one of a machine's or a person's, split at its pauses.
@@ -1022,7 +1029,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
     // Round LM-C106: with no person anywhere, the team, where the steps of a case are done by several; one that stays through each case is whose case it is.
     // Round LM-C165: "Schicht" with "Früh" and "Spät" is when a patient came, not who saw them; nor is the queue a person waits in.
     const ofPeople = guess.caseColumn !== undefined && PERSON_CASE.test(folded(guess.caseColumn));
-    guess.resourceColumn ??= notDates().find(column => hinted(column.name, TEAM_WORD) && !(ofPeople && /^(?:queue|warteschlange)$/.test(folded(column.name).trim())) && !rows.every(row => { const value = folded(row[column.index] ?? "").trim(); return !value || SHIFT_TIME.test(value); }) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= Math.min(TEAMS, column.filled * 0.5) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index))?.name;
+    guess.resourceColumn ??= notDates().find(column => hinted(column.name, TEAM_WORD) && !bloodGroups(rows, column.index) && !(ofPeople && /^(?:queue|warteschlange)$/.test(folded(column.name).trim())) && !rows.every(row => { const value = folded(row[column.index] ?? "").trim(); return !value || SHIFT_TIME.test(value); }) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= Math.min(TEAMS, column.filled * 0.5) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index))?.name;
     // Round LM-C144: or the station of a workshop, a laboratory or a kitchen, where a case goes from one to the next and a step is done at several.
     guess.resourceColumn ??= notDates().find(column => STATION.test(folded(column.name).trim()) && column.numbers < column.filled * 0.5 && column.filled >= rows.length * TEAM_ROWS && column.distinct > 1 && column.distinct <= Math.min(TEAMS, column.filled * 0.5) && caseIndex >= 0 && !caseLevelDate(rows, caseIndex, column.index)
       && guess.activityColumn !== undefined && !within(rows, names.indexOf(guess.activityColumn), column.index)

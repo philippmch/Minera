@@ -82,7 +82,7 @@ import { casesTogether, type HandsCases } from "./hands-cases";
 import { handsNextSentence, type HandsNext } from "./hands-next";
 import type { StepDuration, StepWait } from "./step-durations";
 import type { StepSpan } from "./step-spans";
-import { leftLyingSentence, LYING_PART, lyingIntro, type LeftLying } from "./left-lying";
+import { leftLyingSentence, LYING_PART, lyingIntro, whoseLyingSentence, type LeftLying } from "./left-lying";
 import type { FlatCases } from "./flat-cases";
 import type { SinceRow } from "./since-export";
 import { handWords, systemSentences, withoutPersonSentence, type SystemWork } from "./system-work";
@@ -810,6 +810,10 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C335: a review that lies for four days beside two others waits for whoever does it, not for "“Security Review”", which happened to end last before it.
   const lies = !stand && f.lying ? leftLyingSentence(f.lying, activityNames, duration) : null, forLying = lies !== null && !inSteps && activityNames[f.lying!.odd!.step] === wait?.to;
   if (lies) tell({ view: "timing", kind: forLying ? "wait" : "here", part: LYING_PART }, lies);
+  // Round LM-C336: and whose tasks they are, where one administrator's lie for four days and the others' for half of one.
+  const whoseLies = !stand && f.lying ? whoseLyingSentence(f.lying, activityNames, duration) : null, lain = whoseLies ? f.lying!.whose! : null;
+  if (whoseLies) { tell({ view: "timing", kind: "longer", part: LYING_PART }, whoseLies); of(casesWithIds(lain!.reason.ids, `cases with ${lain!.reason.label}`, total)); }
+  const liesWith = (step: number, name: string) => lain?.reason.name === "org:resource" && sameName(lain.reason.value, name) && [lain, ...lain.too ?? []].some((item) => item.step === step);
   if (wait && !forLying && !stand && !inSteps && !forDays && !forItsDay && !f.oneWay && !ofHardlyAny && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: wait.from === wait.to ? "here" : "wait", part: "Where cases wait longest" }, [
     ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.${f.slowCases ? mostSlowWords(f.slowCases, activityNames, duration, wait.to) : ""}`,
   ]);
@@ -830,7 +834,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C136: who keeps a step waiting longer than the others who do it.
   // Round RB: "Cases with Branch “Bonn” wait 6 days for “Valued”. Stein does it there, on Wednesdays only" says why, and that Stein is slower does not.
   const onItsDays = (step: number, { label, values }: NonNullable<SlowHands["only"]>) => f.daysGroups?.some((group) => group.step === step && values.some((value) => group.label === `${label} “${value}”`));
-  const holdUps = (f.resourceWaits?.slow ?? []).filter(({ step, people, work, after, alone, only }) => !alone && !(only && onItsDays(step, only)) && !(work && people.length === 1 && partlyLonger(null, step, people[0])) && !(queue?.by && !after && queue.step === step && people.some(({ name }) => name === queue.by!.trim().toLowerCase()))), holding = holdUps.filter(({ lost = 0 }) => lost >= HOLDS_UP), spelledNames = (data.resources?.resources ?? []).map(({ name }) => name);
+  const holdUps = (f.resourceWaits?.slow ?? []).filter(({ step, people, work, after, alone, only }) => !alone && !people.every(({ name }) => liesWith(step, name)) && !(only && onItsDays(step, only)) && !(work && people.length === 1 && partlyLonger(null, step, people[0])) && !(queue?.by && !after && queue.step === step && people.some(({ name }) => name === queue.by!.trim().toLowerCase()))), holding = holdUps.filter(({ lost = 0 }) => lost >= HOLDS_UP), spelledNames = (data.resources?.resources ?? []).map(({ name }) => name);
   const [firstHeld] = slowHandsParts(holding, spelledNames, activityNames, duration), slow = firstHeld?.text;
   /** Round RB: the cases a sentence on somebody's work is about. */
   const theirs = (about: readonly (SlowHands | HandsNext)[]) => { const found = casesTogether(about.map((item) => f.handsCases?.get(item)), total); if (found) of(casesAt(found.places, found.words, total)); };
@@ -916,7 +920,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C212: a wait that has its place there with room is told with the cases it makes longer: neither line stood there, each left to the other.
   const amongFirst = value !== undefined && (opens || apart(value) >= NOTABLY_LONGER || lostAt !== undefined && lostAt === alsoHeld);
   // Round LM-C214: what makes agencies' designs take longer is that they go round five times, not a wait from the first comments to the approval.
-  const goesRound = value && toldNumbers(f).find((item) => item.rounds !== undefined && item.label === value.label && (item.figure > item.othersFigure) === (value.median > value.othersMedian));
+  // Round LM-C336: a step done half a time more than elsewhere is only that some go that way once, where one wait takes most of it.
+  const goesRound = value && toldNumbers(f).find((item) => item.rounds !== undefined && item.label === value.label && !(lostAt && Math.abs(item.figure - item.othersFigure) < 1) && (item.figure > item.othersFigure) === (value.median > value.othersMedian));
   // Round LM-C326: and what such cases have in common, once for each value.
   const withOrigin = new Set<string>(), origin = ({ key, value }: { key: string; value: string }) => { const words = withOrigin.has(`${key} ${value}`) ? "" : originWords(f.origins, key, value); if (words) withOrigin.add(`${key} ${value}`); return words; };
   const stepAt = (index: number | null) => index === null ? null : { index, name: activityNames[index] };
@@ -1019,11 +1024,15 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C274: nor that 31% of the calls with Menu “Other” and Topic “Billing” are answered more than once, where 41% of them are transferred, to be answered again.
   const saidOfPair = ({ causes, comes }: CombinedCause) => causes.length === 2 && comes !== undefined && Boolean(comes.again) && combined.some((other) => other.comes && !other.comes.again && other.comes.held * comes.cases >= comes.held * other.comes.cases && other.causes.length === 2 && JSON.stringify(other.causes) === JSON.stringify(causes));
   const saidByResult = ({ causes: [cause, other], comes }: CombinedCause) => !other && comes !== undefined && !comes.again && (cause.kind === "on" || cause.kind === "who") && followsResult(f.said, activityNames[cause.step], cause.kind === "on" ? `${cause.key} ${cause.words}` : cause.name, comes.held / comes.cases, comes.othersHeld / comes.others);
+  // Round LM-C336: "33% of the cases with Country “Spain” do “Collect documents” more than once" and "25% of the times “Collect documents” is done with Country “Spain” its Result is “Rejected”"
+  // kept the same 76 cases: what is turned down is done again, and the result says why.
+  const againAfterResult = ({ causes: [cause, other], comes }: CombinedCause) => !other && comes?.again === true && cause.kind === "value" && comes.held * comes.others > comes.othersHeld * comes.cases && Boolean(f.said?.some((item) =>
+    item.on === activityNames[comes.step] && !item.next && resultKind(item.value) === "bad" && item.held * item.others > item.othersHeld * item.cases && item.label.toLowerCase() === `${cause.key} ${cause.words}`.toLowerCase()));
   // Round RC: nor that the evening idents with one provider, and then all idents with it, are done again, where a third of those evening ones fail and that is what most are done again after.
   const sameCause = (one: Cause, other: Cause) => one.kind === "when" && other.kind === "when" ? one.step === other.step && one.window.unit === other.window.unit && overlap(one.window, other.window) >= 0.5 : one.kind === "value" && other.kind === "value" ? one.key === other.key && one.words === other.words : JSON.stringify(one) === JSON.stringify(other);
   const againAfterPair = ({ causes, comes }: CombinedCause) => comes !== undefined && Boolean(comes.again) && combined.some((other) => other.causes.length === 2 && other.comes && !other.comes.again && other.comes.held * other.comes.others > other.comes.othersHeld * other.comes.cases
     && causes.every((cause) => other.causes.some((also) => sameCause(cause, also))) && againThrough(data, comes.step, [other.comes.step, other.comes.twin]));
-  const tellPairs = (pairs: readonly CombinedCause[]) => { for (const item of pairs) { tell({ view: "log", kind: !item.comes || endPairs.includes(item) ? "plain" : pairKind(item) }, causeSentence(item, activityNames, duration)); of(casesAt(item.ids, causeCasesWords(item, activityNames), total, item.causes.length === 2 ? (traces) => causeParts(item, traces) : undefined)); } }, pairs = combined.filter((pair) => !saidByResult(pair) && !leftSooner(pair) && !saidAsOutcome(pair) && !saidOfPair(pair) && !againAfterPair(pair));
+  const tellPairs = (pairs: readonly CombinedCause[]) => { for (const item of pairs) { tell({ view: "log", kind: !item.comes || endPairs.includes(item) ? "plain" : pairKind(item) }, causeSentence(item, activityNames, duration)); of(casesAt(item.ids, causeCasesWords(item, activityNames), total, item.causes.length === 2 ? (traces) => causeParts(item, traces) : undefined)); } }, pairs = combined.filter((pair) => !saidByResult(pair) && !againAfterResult(pair) && !leftSooner(pair) && !saidAsOutcome(pair) && !saidOfPair(pair) && !againAfterPair(pair));
   const placed = (item: OutcomeStandOut) => item === cancelled ? "longer" : onlyTheirs(item) ? gap(item) >= FAR_APART && !nightly ? "longer" : "here" : gap(item) >= FAR_APART ? "plain" : timesAsOften(item) ? "longer" : "here";
   // Round PF: 14% of a mailing's readers click on a link in one program, 6% in the others, which is no ten points: told where there is room.
   // Round LM-C289: what is so many times as often is no slight thing: that the volunteers' samples are sent back in 31%, 3% of the others, was told last of all.
@@ -1133,7 +1142,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const written = items.map(({ text }) => text.map((run) => typeof run === "string" ? run : run.b).join(""));
   // Round LM-C280: "“Lesson cancelled” is done again right away more often after Morel (23% of the times)", and below it that his cases do it 5.6 times, the others' 1.8 times.
   const doneAgain = ({ rounds, label }: NumberStandOut) => rounds !== undefined && Boolean(next) && activityNames[next!.then] === rounds && next!.people.some(({ name }) => label.toLowerCase().includes(`“${name.toLowerCase()}”`));
-  const [most, besides] = toldNumbers(f).filter((item) => item.result && item !== goesRound && !doneAgain(item) && !written.some((line) => line.includes(item.label) && line.includes(numberFigures(item).name))), farOff = ({ figure, othersFigure }: NumberStandOut) => Math.max(figure, othersFigure) >= FAR_LONGER * Math.min(figure, othersFigure);
+  const [most, besides] = toldNumbers(f).filter((item) => item.result && item !== goesRound && !(value && lostAt && !goesRound && item.rounds !== undefined && item.label === value.label) && !doneAgain(item) && !written.some((line) => line.includes(item.label) && line.includes(numberFigures(item).name))), farOff = ({ figure, othersFigure }: NumberStandOut) => Math.max(figure, othersFigure) >= FAR_LONGER * Math.min(figure, othersFigure);
   // Round PA: that the restaurant whose orders wait twice as long is rated lower follows from it, and stood in place of it.
   const waitsSo = (item: NumberStandOut) => written.some((line) => line.startsWith(`Cases with ${item.label} typically wait `));
   if (most) tell({ view: "log", kind: most.kind !== "adds" && farOff(most) && !waitsSo(most) ? "longer" : "here" }, numberSentence(most));
@@ -1465,6 +1474,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
   if (f.lying) waits.push(
     { kind: "subheading", text: LYING_PART },
     { kind: "text", small: true, text: [lyingIntro(f.lying)] },
+    ...[whoseLyingSentence(f.lying, data.activities.map((activity) => activity.name), duration)].flatMap((text) => text ? [{ kind: "text" as const, text }] : []),
     { kind: "table", columns: [{ header: "Step" }, { header: "Times", right: true }, { header: "Typical", right: true }, { header: "Average", right: true }, { header: "Nine in ten within", right: true }, { header: "Share of all time lain", right: true }],
       rows: f.lying.steps.slice(0, ROWS).map((step) => [name(step.step), count(step.times), duration(step.median), duration(step.mean), duration(step.p90), shareCell(step.share, 1)]) });
   if (waits.length && measured) waits.unshift({ kind: "text", small: true, text: [measured.trim()] });

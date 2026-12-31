@@ -626,19 +626,20 @@ export function stepDurationStandOutTable(items: readonly StepDurationStandOut[]
   };
 }
 
-/** Round LM-C33: `stepDurationStandOuts` in slices (see slices.ts). */
-export function* stepDurationStandOutSlices(traces: readonly Trace[], activities: readonly string[], source: StartSource, measure: SpanMeasure = calendar, limit = 5): Slices<StepDurationStandOut[]> {
+/** Round LM-C33: `stepDurationStandOuts` in slices (see slices.ts). Round LM-C336: `span` gives another time (seconds, NaN for none) for the nth step of a case, such as how long it lay before its start. */
+export function* stepDurationStandOutSlices(traces: readonly Trace[], activities: readonly string[], source: StartSource, measure: SpanMeasure = calendar, limit = 5, span?: (caseIndex: number, nth: number) => number): Slices<StepDurationStandOut[]> {
   const collectors = new Map<number, ReturnType<typeof reasonCollector>>();
   yield* unevenColumnSlices(traces);
   yield* inChunks(traces.length, (from, to) => {
     for (let caseIndex = from; caseIndex < to; caseIndex++) {
     const trace = traces[caseIndex];
     const instances = caseSteps(trace, source), earlier = stepsDone(trace, instances);
-    for (const instance of instances) {
+    for (let nth = 0; nth < instances.length; nth++) {
+      const instance = instances[nth];
       if (instance.startEvent === undefined) continue;
       let collector = collectors.get(instance.activity);
       if (!collector) collectors.set(instance.activity, collector = reasonCollector(traces, activities, activities[instance.activity] ?? `step ${instance.activity + 1}`, new Set([instance.activity]), true));
-      collector.time(measure(instance.start, instance.end), caseIndex, trace, earlier(instance.start), instance.event, trace.events[instance.startEvent]);
+      collector.time(span ? span(caseIndex, nth) : measure(instance.start, instance.end), caseIndex, trace, earlier(instance.start), instance.event, trace.events[instance.startEvent]);
     }
   } });
   const found: StepDurationStandOut[] = [];

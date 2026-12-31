@@ -29,6 +29,9 @@ const FAR_LATER = 1.5;
 /** The order is the usual one where hardly any of the other cases has it turned, and a value's cases turn it this much more often. */
 const HARDLY = 0.1, MORE_OFTEN = 0.1;
 
+/** A case being written into the system, which is no step of the work; and how soon after the step before it that is (milliseconds). */
+const ENTERED = /^(?:(?:case|ticket|order|job|record|request|repair|file|entry|vorgang|auftrag)[ _-]?)?(?:is |was )?(?:created|entered|registered|opened|logged|recorded|erstellt|angelegt|erfasst|er[öo]ffnet|cr[ée]{1,2}e?|creado|creato|criado|aangemaakt|utworzon[oay]|olu[sş]turuldu)(?: (?:at|on|date|time))?$/iu, SOON = 30 * 60_000;
+
 export function* turnedOrderSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[]): Slices<OutcomeStandOut[]> {
   const { names, offsets, steps, ends } = table, size = traces.length, events = new Int32Array(names.length);
   for (const step of steps) events[step]++;
@@ -58,6 +61,13 @@ export function* turnedOrderSlices(traces: readonly Trace[], { table, running }:
   for (let step = 0; step < width; step++) for (let before = 0; before < width; before++) {
     const times = ways[step * width + before], usual = ways[before * width + step];
     if (step !== before && times >= HOLDERS && usual >= FEWEST && (times < usual || times === usual && step < before)) pairs.push({ step, before, times });
+  }
+  // Round LM-C336: where a case is entered a few minutes after its first step, as at a counter, only the entering is late.
+  const entered = asked.map((step) => ENTERED.test(names[step].trim()));
+  if (pairs.some(({ step, before }) => entered[step] !== entered[before])) {
+    const waits = new Map<number, number[]>(pairs.flatMap(({ step, before }) => entered[step] !== entered[before] ? [[Math.min(step, before) * width + Math.max(step, before), []] as const] : []));
+    yield* read((_, a, b) => { const own = waits.get(a * width + b); if (own) { const late = entered[a] ? first[a] - first[b] : first[b] - first[a]; if (late > 0) own.push(late); } });
+    for (let at = pairs.length; at-- > 0;) { const { step, before } = pairs[at], late = waits.get(Math.min(step, before) * width + Math.max(step, before)); if (late?.length && quantile(ascending(late), 0.5) <= SOON) pairs.splice(at, 1); }
   }
   pairs.sort((a, b) => b.times - a.times).splice(MOST_PAIRS);
   if (!pairs.length) return [];
