@@ -101,7 +101,7 @@ describe("keyboard access to file pickers", () => {
     const input = html.match(/<label class="btn-ghost stream-file"[^>]*>(?:(?!<\/label>).)*?(<input[^>]*type="file"[^>]*>)/s)?.[1];
     expect(input).toBeDefined();
     expect(input).not.toMatch(/\shidden/);
-    expect(input).toContain('aria-label="Upload your model (PNML, BPMN or PTML)"');
+    expect(input).toContain('aria-label="Upload your model (BPMN, a drawing, PNML or PTML)"');
   });
   it("shows the focus of transparent file inputs on their label", async () => {
     // Vitest blanks imported CSS, so the stylesheet is read from disk.

@@ -219,6 +219,6 @@ describe("round RJ: on the page and in the report", () => {
     const y = (text: string) => Number(new RegExp(`y="([-\\d.]+)"[^>]*>${text}`).exec(svg)![1]);
     expect(y("8 other way")).toBeLessThan(y("Over 10,000 €\\?"));
     expect(bpmnSvg(drawing, timeFigures(model, wholly(modelTimesSlices(model, cases.table, seconds)), days, days), PRINT_PALETTE, "x")).toContain(">10 days</text>");
-    expect(bpmnDrawing(readBpmn(LOAN)!, "p")).toBeNull();
+    expect(bpmnDrawing(readBpmn(LOAN)!, "p")).toMatchObject({ laid: true }); // Round RM: laid out where the file has no places.
   });
 });

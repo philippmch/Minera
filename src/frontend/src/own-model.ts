@@ -5,7 +5,8 @@
 // says, 100% of them something it does not have. Which step is which is found here first (model-steps.ts), can be changed, and is
 // remembered for the log's next export; the model is then written with the log's names (bpmn-for-log.ts) and checked.
 import { bpmnForLog, pnmlForLog } from "./bpmn-for-log";
-import { isStep, processName, readBpmn, type BpmnFile } from "./bpmn-file";
+import { isStep, mayLack, processName, readBpmn, type BpmnFile } from "./bpmn-file";
+import { drawingAsBpmn } from "./drawing-file";
 import { bpmnDrawing, type BpmnDrawing, type StepFigure } from "./bpmn-picture";
 import { markupText } from "./markup-sheets";
 import type { ModelCheck } from "./model-check";
@@ -42,7 +43,7 @@ export interface RememberedModel { name: string; text: string; process: string; 
 
 export interface DrawnProcess { id: string; name: string; steps: number; }
 /** The processes of a drawing that have steps. */
-export const drawnProcesses = (file: BpmnFile): DrawnProcess[] => file.processes.map(({ id }) => ({ id, name: processName(file, id), steps: drawnSteps(file, id).length })).filter(({ steps }) => steps > 0);
+export const drawnProcesses = (file: BpmnFile): DrawnProcess[] => file.processes.map(({ id }) => ({ id, name: processName(file, id), steps: drawnSteps(file, id).filter(({ clock }) => !clock).length })).filter(({ steps }) => steps > 0);
 
 type Names = readonly string[];
 function matched(steps: readonly ModelStep[], names: Names, chosen: readonly (readonly [string, readonly string[]])[] = []): Pick<OwnModel, "steps" | "match" | "unsure" | "chosen"> {
@@ -63,9 +64,10 @@ export function drawnModel(name: string, text: string, names: Names, before: Par
   return { name, text, bpmn, process: pool, pnml: null, ...read(pool), uncounted: uncountedIn(names, before.uncounted ?? []), ...(before.columns?.length ? { columns: new Map(before.columns) } : {}) };
 }
 
-/** Opens a model file; null where it is checked as it is: a net whose steps are all named as in the log, or a file only the server can say what is wrong with. */
+/** Opens a model file, or throws a DrawingError in words; null where it is checked as it is: a net whose steps are all named as in the log, or a file only the server can say what is wrong with. */
 export async function openOwnModel(file: File, names: Names, before: Partial<RememberedModel> = {}): Promise<OwnModel | null> {
-  const text = markupText(new Uint8Array(await file.arrayBuffer()));
+  // Round RM: a page of draw.io, Visio or a presentation is a process too, written down as one first.
+  const text = await drawingAsBpmn(file) ?? markupText(new Uint8Array(await file.arrayBuffer()));
   if (/<(?:[\w.-]+:)?definitions\b/.test(text.slice(0, 8192))) return drawnModel(file.name, text, names, before);
   const format = /<pnml\b/.test(text.slice(0, 8192)) ? "pnml" as const : /<ptml\b/.test(text.slice(0, 8192)) ? "ptml" as const : null;
   if (!format) return null;
@@ -112,7 +114,7 @@ const inLog = ({ match }: Pick<OwnModel, "match">, names: Names) => { const has 
 export const matchedStepsOf = (own: Pick<OwnModel, "match">, names: Names): Set<string> => { const has = new Set(names); return new Set([...own.match.values()].flat().filter((name) => has.has(name))); };
 /** Whether so few of its steps were found that a check would say nothing: who opened it is asked for the names first. */
 export function tooFewFound(own: OwnModel, names: Names): boolean {
-  const work = own.steps.filter(({ event }) => !event), of = work.length ? work : own.steps, found = new Set(inLog(own, names).map(([step]) => step));
+  const work = own.steps.filter(({ event, clock, name }) => !event && !(clock && !own.match.get(name)?.length)), of = work.length ? work : own.steps, found = new Set(inLog(own, names).map(([step]) => step));
   return of.filter(({ name }) => found.has(name)).length * 2 < of.length && matchedSteps(own.match) * 2 < own.steps.length;
 }
 
@@ -184,7 +186,7 @@ export function stepFigures(own: OwnModel, told: ReadonlyMap<string, StepCases>,
   for (const node of own.bpmn?.nodes ?? []) {
     if (node.process !== own.process || !isStep(node, own.bpmn!)) continue;
     const to = own.match.get(node.name) ?? [], held = told.get(node.name), other = to.filter((name) => has.has(name) && name !== node.name);
-    if (!to.length && node.sign === "timer") continue;
+    if (!to.length && mayLack(node)) continue;
     if (!to.length || !held) { figures.set(node.id, { figure: null, wrong: null, tint: 0, absent: true, title: `${node.name}\nNot in the log: no case is asked for it.` }); continue; }
     const { done, left, more, moved, begin, stop } = held;
     figures.set(node.id, {

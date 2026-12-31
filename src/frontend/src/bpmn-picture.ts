@@ -1,5 +1,6 @@
 // Round RI: a BPMN file drawn again as its author drew it, with the figures of a log on its steps.
 import { isStep, planeOf, type BpmnFile, type BpmnNode, type Box } from "./bpmn-file";
+import { laidOut } from "./bpmn-layout";
 import { nameLines, type ViewBox } from "./layout";
 import { xmlEscape } from "./sheet-export";
 
@@ -17,6 +18,8 @@ export interface BpmnDrawing {
   steps: { id: string; name: string; x: number; y: number; w: number; h: number; }[];
   /** How large the drawing's boxes are beside the usual 100 by 80. */
   unit: number;
+  /** Round RM: its author gave no places: the steps were put in order here. */
+  laid?: true;
 }
 type Part =
   | { of: "frame"; box: Box; name: string; across: boolean; head: number; dashed: boolean; round: number }
@@ -32,10 +35,14 @@ const at = (value: number) => String(Math.round(value * 10) / 10);
 const middle = ({ x, y, w, h }: Box) => ({ x: x + w / 2, y: y + h / 2 });
 const wrapped = (name: string, width: number, unit: number) => name ? nameLines(name, (text) => wide(text) * unit, Math.max(width, 40 * unit)) : [];
 
-/** Lays out the page that shows `process`; null where the file has no drawing of it. */
+/** Round RM: a diamond or an oval of a flowchart, wide enough for its words, which BPMN writes beside it. */
+const holdsName = ({ kind, name }: BpmnNode, { w, h }: Box, unit: number): boolean => name !== "" && kind !== "boundary" && (GATES[kind] ? w >= 76 * unit && h >= 40 * unit : w > 1.4 * h || h >= 54 * unit);
+const GATES: Record<string, string> = { exclusive: "×", parallel: "+", inclusive: "○", events: "⬠", complex: "✱" };
+
+/** Lays out the page that shows `process`, or draws one where the file has none (bpmn-layout.ts). */
 export function bpmnDrawing(file: BpmnFile, process: string): BpmnDrawing | null {
-  const plane = planeOf(file, process);
-  if (!plane) return null;
+  const own = planeOf(file, process), plane = own ?? laidOut(file, process);
+  if (!plane.shapes.size) return null;
   const { shapes, lines } = plane, byId = new Map(file.nodes.map((node) => [node.id, node])), drawn = (id: string) => { const shape = shapes.get(id); return shape && shape.w > 0 && shape.h > 0 ? shape : null; };
   const holds = new Set(file.nodes.filter(({ id, within }) => within !== null && drawn(id)).map(({ within }) => within!));
   // A call drawn with the process it calls in it is a frame around that, not a step over it.
@@ -77,7 +84,7 @@ export function bpmnDrawing(file: BpmnFile, process: string): BpmnDrawing | null
     const box = drawn(node.id)!;
     const part: Part & { of: "node" } = { of: "node", node, box };
     parts.push(part);
-    if (node.kind === "task" || node.kind === "subprocess" || !node.name) continue;
+    if (node.kind === "task" || node.kind === "subprocess" || !node.name || holdsName(node, box, unit)) continue;
     const own = box.label, below = !/^(?:exclusive|parallel|inclusive|events|complex)$/.test(node.kind), width = Math.max(own?.w ?? 0, 92 * unit), count = wrapped(node.name, width, unit).length;
     const high = own ? own.y : box.y - line * count - 2 * unit;
     if (!below && high < box.y && high + line * count > box.y - 12 * unit && Math.abs((own ? own.x + own.w / 2 : box.x + box.w / 2) - box.x - box.w / 2) < width) part.over = high - 7 * unit;
@@ -92,13 +99,11 @@ export function bpmnDrawing(file: BpmnFile, process: string): BpmnDrawing | null
   }
   if (!(right > left)) return null;
   const edge = 14 * unit;
-  return { unit, parts: [...parts, ...texts], fit: { x: left - edge, y: top - edge, w: right - left + 2 * edge, h: bottom - top + 2 * edge },
+  return { unit, ...(own ? {} : { laid: true as const }), parts: [...parts, ...texts], fit: { x: left - edge, y: top - edge, w: right - left + 2 * edge, h: bottom - top + 2 * edge },
     steps: nodes.filter((node) => node.process === process && isStep(node, file)).map(({ id, name }) => { const box = drawn(id)!; return { id, name, ...middle(box), w: box.w, h: box.h }; }) };
 }
 
 const SIGNS: Record<string, string> = { conditional: "≡", signal: "△", escalation: "↑", compensate: "«", cancel: "×", error: "↯", multiple: "⬠", link: "➔" };
-const GATES: Record<string, string> = { exclusive: "×", parallel: "+", inclusive: "○", events: "⬠", complex: "✱" };
-
 /** The drawing as SVG, its colours from the palette and what is known of each step on it. */
 export function bpmnSvg({ parts, unit }: BpmnDrawing, figures: ReadonlyMap<string, StepFigure> | null, colors: Palette, prefix: string, /** Round RJ: what is said at an arrow, by its id. */ onLines?: ReadonlyMap<string, string>): string {
   const { ink, soft, line, paper, box: plain, accent, accentDeep } = colors, size = FONT * unit, step = LINE * unit, stroke = (width: number) => `stroke-width="${at(width * unit)}"`;
@@ -130,6 +135,11 @@ export function bpmnSvg({ parts, unit }: BpmnDrawing, figures: ReadonlyMap<strin
         const lines = wrapped(node.name, w - 8 * unit, unit), marks = [node.repeats ? "↻" : "", node.kind === "subprocess" ? "⊞" : ""].filter(Boolean).join(" ");
         out.push(words(cx, cy + 4 * unit - step * (lines.length - 1) / 2 - (marks ? 4 * unit : 0), lines, `text-anchor="middle" fill="${ink}"`));
         if (marks) out.push(`<text x="${at(cx)}" y="${at(y + h - (told?.figure ? 12 : 5) * unit)}" text-anchor="middle" font-size="${at(12 * unit)}" fill="${soft}">${marks}</text>`);
+      } else if (holdsName(node, part.box, unit)) {
+        const gate = !!GATES[node.kind], lines = wrapped(node.name, w * (gate ? 0.72 : 0.86), unit), shape = (look: string) => gate ? `<path d="M ${at(cx)} ${at(y)} L ${at(x + w)} ${at(cy)} L ${at(cx)} ${at(y + h)} L ${at(x)} ${at(cy)} Z" ${look}/>` : w > 1.4 * h ? `<rect x="${at(x)}" y="${at(y)}" width="${at(w)}" height="${at(h)}" rx="${at(h / 2)}" ${look}/>` : `<ellipse cx="${at(cx)}" cy="${at(cy)}" rx="${at(w / 2)}" ry="${at(h / 2)}" ${look}/>`;
+        out.push(shape(`fill="${plain}" stroke="${ink}" ${stroke(node.kind === "end" ? 2.4 : 1.3)}${dash}`));
+        if (told && told.tint > 0) out.push(shape(`fill="${accent}" fill-opacity="${(0.08 + told.tint * 0.4).toFixed(2)}"`));
+        out.push(words(cx, cy + 4 * unit - step * (lines.length - 1) / 2, lines, `text-anchor="middle" fill="${ink}"`));
       } else if (GATES[node.kind]) out.push(`<path d="M ${at(cx)} ${at(y)} L ${at(x + w)} ${at(cy)} L ${at(cx)} ${at(y + h)} L ${at(x)} ${at(cy)} Z" fill="${plain}" stroke="${ink}" ${stroke(1.3)}/><text x="${at(cx)}" y="${at(cy)}" dy="0.36em" text-anchor="middle" font-size="${at(Math.min(w, h) * 0.52)}" fill="${ink}">${GATES[node.kind]}</text>`);
       else {
         const r = Math.min(w, h) / 2, twice = node.kind === "event" || node.kind === "boundary";
@@ -144,7 +154,7 @@ export function bpmnSvg({ parts, unit }: BpmnDrawing, figures: ReadonlyMap<strin
       }
       out.push("</g></g>");
       // An event's name stands below it: its figures stand above.
-      const boxed = node.kind === "task" || node.kind === "subprocess";
+      const boxed = node.kind === "task" || node.kind === "subprocess" || holdsName(node, part.box, unit);
       if (told?.figure) pills.push(pill(cx, boxed ? y + h : y - 5 * unit, told.figure, paper, soft, line));
       if (told?.wait) pills.push(pill(cx, boxed ? y : y - (told.figure ? 20 : 5) * unit, told.wait, paper, ink, ink));
       if (told?.wrong) pills.push(pill(cx, part.over ?? (boxed ? told.wait ? y - 16 * unit : y : y - (told.wait ? told.figure ? 35 : 20 : told.figure ? 20 : 5) * unit), told.wrong, accentDeep, paper, accentDeep));

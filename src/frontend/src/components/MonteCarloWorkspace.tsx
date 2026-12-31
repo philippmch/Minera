@@ -11,6 +11,7 @@ import {downloadQueryBlob} from "../log-query";
 import {DiagnosticTableView} from "./ModelDiagnosticsInspection";
 import {Advanced} from "./ui";
 import {modelNet} from "../model-to-net";
+import {DRAWING_FILES} from "../drawing-file";
 import {longDuration} from "../timing-overview";
 import {learnedLogSetup} from "../log-setup";
 
@@ -58,7 +59,7 @@ function SimpleSimulation({initialModel, original, source, onOpenLog}: {initialM
     <p>Open a PNML net, a BPMN diagram or a PTML tree. Minera plays it out case by case, with timing learned from a real log or fixed durations, and writes a new event log you can open and analyse.</p>
     <fieldset className="query-fields" disabled={pending}>
       <div className="query-options">
-        <label className="filters-field"><span>Model</span><input type="file" accept=".pnml,.bpmn,.ptml,.xml" aria-label="Model to simulate" onChange={event => {reset(); setModel(event.target.files?.[0] ?? null);}}/><small>{model ? model.name : "Choose a PNML, BPMN or PTML file"}</small></label>
+        <label className="filters-field"><span>Model</span><input type="file" accept={`.pnml,.bpmn,.ptml,.xml,${DRAWING_FILES}`} aria-label="Model to simulate" onChange={event => {reset(); setModel(event.target.files?.[0] ?? null);}}/><small>{model ? model.name : "Choose a BPMN, PNML or PTML file, or a drawing (draw.io, Visio, PowerPoint, Mermaid)"}</small></label>
         <label className="filters-field"><span>Timing and branch weights</span><select aria-label="Simulation timing" value={timing} onChange={event => {reset(); setTiming(event.target.value as Timing);}}>
           {original && <option value="open-log">Learn from the open log ({original.name})</option>}
           <option value="log-file">Learn from another log file</option>

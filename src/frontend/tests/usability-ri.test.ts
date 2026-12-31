@@ -199,7 +199,7 @@ describe("round RI: the names chosen by hand", () => {
     const read = (await openOwnModel(new File([two], "two.bpmn"), LOG))!;
     expect(read.process).toBe("small");
     expect(withProcess(read, "big", LOG).steps).toHaveLength(5);
-    expect(modelDrawing(read)).toBeNull();
+    expect(modelDrawing(read)).toMatchObject({ laid: true }); // Round RM: laid out where the file has no places.
     expect(await openOwnModel(new File(["hello"], "a.xml"), LOG)).toBeNull();
   });
 });

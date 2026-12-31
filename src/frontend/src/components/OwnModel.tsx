@@ -13,6 +13,7 @@ import { choiceFigures, modelChoicesSlices, type ChoiceTaken } from "../model-ch
 import { modelDeadlinesSlices, tookWords, withDeadlines, type Deadline, type DeadlineClock, type DeadlineKept } from "../model-deadlines";
 import { modelHandsSlices, type ModelHands } from "../model-hands";
 import { modelTimesSlices, timeFigures, timeTable, timeWords, type ModelTimes } from "../model-times";
+import { DRAWING_FILES } from "../drawing-file";
 import { keepModelCheck, useModelChanges } from "../model-rules";
 import { forgetFormer, formerOf, versionsSlices, type Versions } from "../model-versions";
 import { shownLogName } from "../opened-log-file";
@@ -38,7 +39,7 @@ export function BpmnPanel({ drawing, figures, title, onLines, actions, below }: 
   const inside = useMemo(() => bpmnSvg(drawing, figures, PAGE_PALETTE, prefix, onLines), [drawing, figures, prefix, onLines]);
   const told = figures ? [...figures.values()] : [];
   const times = told.some(({ wait }) => wait);
-  return <GraphPanel heading="The model as it was drawn" title={title} actions={actions} below={below} fit={fit} opens={opens} steps={steps} whole="drawing" high={Math.round(Math.min(760, Math.max(340, fit.h / unit / 1.3 + 60)))}
+  return <GraphPanel heading={drawing.laid ? "The model, laid out by Minera" : "The model as it was drawn"} title={title} actions={actions} below={below} fit={fit} opens={opens} steps={steps} whole="drawing" high={Math.round(Math.min(760, Math.max(340, fit.h / unit / 1.3 + 60)))}
     legend={<div className="tree-legend bpmn-legend">
       {times && <span><i className="bpmn-legend-wait">2d</i> typical wait before it</span>}
       {told.some(({ figure }) => figure) && <span><i className="bpmn-legend-done">{times ? "1h" : "12"}</i> {times ? "how long it takes" : "cases that do it"}</span>}
@@ -127,7 +128,7 @@ export function OwnModelResult({ own, left, busy, error, onChange, onCheck, onVe
     {drawing && <BpmnPanel drawing={drawing} figures={figures} onLines={showTimes ? undefined : choices?.lines} below={<>{showTimes && <p className="bpmn-most">{most} {log && <TableExport copy={false} file={`${log.fileBase} - waits in the model`} label="how long the cases wait before each step of the model" tables={() => timeTable(own, waited)} />}</p>}
       {log && (onVersion || log.onCompareMonths && read) && <div className="query-actions own-model-more">
         {onVersion && <label className="btn-ghost stream-file" title="A newer or older drawing of the same process: what changed, and which of the two the cases follow">
-          <input type="file" accept=".bpmn,.xml" aria-label="Upload another version of the model (BPMN)" disabled={busy} onChange={(change) => { const file = change.target.files?.[0]; change.target.value = ""; if (file) onVersion(file); }} />{busy ? "Checking…" : "Compare with another version…"}</label>}
+          <input type="file" accept={`.bpmn,.xml,${DRAWING_FILES}`} aria-label="Upload another version of the model (BPMN or a drawing)" disabled={busy} onChange={(change) => { const file = change.target.files?.[0]; change.target.value = ""; if (file) onVersion(file); }} />{busy ? "Checking…" : "Compare with another version…"}</label>}
         {log.onCompareMonths && read && <button type="button" className="btn-ghost" title="How the cases started in each month keep to the model, side by side on Compare" onClick={log.onCompareMonths}>Month by month</button>}
       </div>}</>}
       actions={waited?.of.size ? <div className="map-mode" role="group" aria-label="What the drawing shows">{([[false, "Cases"], [true, "Waits"]] as const).map(([value, words]) => <button type="button" key={words} className={times === value ? "mode-btn active" : "mode-btn"} aria-pressed={times === value} onClick={() => setTimes(value)}>{words}</button>)}</div> : undefined} title={own.bpmn!.processes.length > 1 ? `${processName(own.bpmn!, own.process)} · ${own.name}` : own.name} />}

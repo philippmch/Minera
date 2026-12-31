@@ -29,6 +29,10 @@ export interface BpmnNode {
   adHoc: boolean;
   /** Round RK: of a timer: how long it waits, as an engine reads it: "P5D". */
   time?: string;
+  /** Round RM: a diamond that names a piece of work ("Approval", then "approved" and "rejected"): a step and a choice in one. */
+  asStep?: true;
+  /** A state between two steps, as an event-driven process chain draws them: "Antrag ist erfasst". A log need not have it. */
+  asState?: true;
 }
 export interface BpmnFlow { id: string; from: string; to: string; name: string; within: string | null; process: string; /** Round RJ: what decides, as an engine reads it: "${amount > 400000}". */ condition?: string; }
 export interface BpmnProcess { id: string; name: string; }
@@ -136,7 +140,7 @@ export function readBpmn(xml: string): BpmnFile | null {
       const within = scopes.length ? scopes[scopes.length - 1] : null, kind = KINDS[local];
       if (kind && own.id && !nodes.has(own.id)) {
         node = { id: own.id, kind, element: local, name: oneName(own.name), within, process, sign: null, on: own.attachedToRef ? own.attachedToRef.slice(own.attachedToRef.indexOf(":") + 1) : null,
-          interrupting: own.cancelActivity !== "false", repeats: false, byEvent: own.triggeredByEvent === "true", adHoc: local === "adHocSubProcess" };
+          interrupting: own.cancelActivity !== "false", repeats: false, byEvent: own.triggeredByEvent === "true", adHoc: local === "adHocSubProcess", ...(own.drawnAs === "step" ? { asStep: true as const } : own.drawnAs === "state" ? { asState: true as const } : {}) };
         nodes.set(own.id, node);
         file.nodes.push(node);
         if (kind === "subprocess" && !alone) scopes.push(own.id);
@@ -174,5 +178,11 @@ export function planeOf({ planes, nodes }: BpmnFile, process: string): BpmnPlane
 }
 
 /** What can stand for a step of a log: a named task or event, and a subprocess that says nothing of what is in it. A link only leads to another place of the page, and a timer named "5 days" says how long is waited. */
-export const isStep = ({ id, kind, name, sign }: BpmnNode, { nodes }: BpmnFile): boolean => name !== "" && sign !== "link" && !(sign === "timer" && timeSaid(name)?.only)
-  && (kind === "task" || kind === "start" || kind === "end" || kind === "event" || kind === "boundary" || kind === "subprocess" && !nodes.some(({ within }) => within === id));
+export const isStep = ({ id, kind, name, sign, asStep }: BpmnNode, { nodes }: BpmnFile): boolean => name !== "" && sign !== "link" && !(sign === "timer" && timeSaid(name)?.only)
+  && (!!asStep || kind === "task" || kind === "start" || kind === "end" || kind === "event" || kind === "boundary" || kind === "subprocess" && !nodes.some(({ within }) => within === id));
+
+/** "Start", "Ende", "Process finished": says where a drawing begins or ends and is no step. */
+const BEGIN_OR_END = /^(?:(?:process|prozess|workflow)\s*)?(?:start|begin|beginn|anfang|end|ende|stop|stopp|finish|finished|fin|fertig|début|debut|inicio|inizio|fine|einde|slut|konec|koniec|开始|结束|開始|結束|終了|시작|종료|끝)(?:\s+(?:of\s+)?(?:process|prozess|workflow))?\s*[.!]?$/iu;
+export const isBeginOrEnd = (name: string): boolean => BEGIN_OR_END.test(name.trim());
+/** Round RM: a step the log need not know, and not worth a word where it does not: a clock, a bare "Start", a choice that may be a step of its own. */
+export const mayLack = ({ kind, sign, name, asStep, asState }: BpmnNode): boolean => sign === "timer" || !!asStep || !!asState || (kind === "start" || kind === "end") && isBeginOrEnd(name);

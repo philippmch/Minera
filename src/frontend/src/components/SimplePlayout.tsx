@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { downloadQueryBlob } from "../log-query";
 import { modelNet } from "../model-to-net";
+import { DRAWING_FILES } from "../drawing-file";
 import { defaultPlayoutForm, playoutGeneratedXesFile, playoutLogOverview, playoutSummary, runPlayoutWorkbench, type PlayoutForm, type PlayoutRun } from "../playout-workbench";
 import { numberFormat } from "../types";
 
@@ -52,7 +53,7 @@ export function SimplePlayout({ onOpenLog }: { onOpenLog?: (file: File) => void 
     <p>Open a BPMN diagram, a PNML net, a PTML tree or a DFG file. Minera walks through it case by case and writes an event log of what the model allows. The times in it are made up; for real ones use Monte Carlo simulation.</p>
     <fieldset className="query-fields" disabled={pending}>
       <div className="query-options">
-        <label className="filters-field"><span>Model</span><input type="file" accept=".pnml,.bpmn,.ptml,.dfg,.xml" aria-label="Model to play out" onChange={(event) => { reset(); setModel(event.target.files?.[0] ?? null); }} /><small>{model?.name ?? "BPMN, PNML, PTML or DFG"}</small></label>
+        <label className="filters-field"><span>Model</span><input type="file" accept={`.pnml,.bpmn,.ptml,.dfg,.xml,${DRAWING_FILES}`} aria-label="Model to play out" onChange={(event) => { reset(); setModel(event.target.files?.[0] ?? null); }} /><small>{model?.name ?? "BPMN, PNML, PTML, DFG or a drawing (draw.io, Visio, PowerPoint, Mermaid)"}</small></label>
         <label className="filters-field"><span>Which cases</span><select aria-label="Which cases to make" value={way} onChange={(event) => { reset(); setWay(event.target.value as PlayoutWay); }}>
           <option value="random">Cases at random</option>
           <option value="every">Every way once</option>

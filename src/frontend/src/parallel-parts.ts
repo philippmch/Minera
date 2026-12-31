@@ -127,3 +127,48 @@ export function ownEnds(part: DrawnPart, fresh: () => string, isTold: (id: strin
 
 /** Two arrows out of a step with what decides written on them: a choice drawn without its diamond. */
 export const namedChoice = (on: readonly PartFlow[]) => on.length > 1 && on.filter(({ name }) => name).length >= on.length - 1;
+
+/**
+ * Round RM: the check takes "one or more of these ways" only where all of them come together again at one place that nothing
+ * else leads to. That place is drawn here where the ways simply end at the same step; where they do not come together, or one
+ * leads back, one way is gone at a time.
+ */
+export function anyWaysPaired(part: DrawnPart, fresh: () => string): DrawnPart {
+  if (!part.nodes.some(({ kind }) => kind === "inclusive")) return part;
+  let { nodes, flows } = part;
+  const out = (id: string) => flows.filter(({ from }) => from === id), into = (id: string) => flows.filter(({ to }) => to === id), paired = new Set<string>();
+  const reach = (from: string, not: string): Set<string> => {
+    const come = new Set<string>([from]);
+    for (const id of come) if (id !== not) { for (const { to } of out(id)) come.add(to); for (const { id: own, on } of nodes) if (on === id) come.add(own); }
+    return come;
+  };
+  const gate = (kind: "inclusive" | "exclusive") => { const own = made(fresh(), kind, `${kind}Gateway`); nodes = [...nodes, own]; return own.id; };
+  for (const { id } of part.nodes.filter(({ kind, beside }) => kind === "inclusive" && !beside)) {
+    if (out(id).length < 2) continue;
+    const ways = out(id).map((flow) => ({ flow, come: reach(flow.to, id) }));
+    // As it was drawn, where the check can tell the place: each way comes to it by an arrow of its own, and no other arrow does.
+    const drawn = nodes.filter((node) => node.kind === "inclusive" && node.id !== id && into(node.id).length === ways.length).filter((node) => { const used = new Set<PartFlow>(); return ways.every(({ flow, come }) => { const by = into(node.id).filter((own) => !used.has(own) && (own === flow || come.has(own.from))); if (by.length === 1) used.add(by[0]); return by.length === 1; }); });
+    if (drawn.length === 1) { paired.add(id); paired.add(drawn[0].id); continue; }
+    if (ways.some(({ come }) => come.has(id))) continue;
+    const common = [...ways[0].come].filter((own) => ways.every(({ come }) => come.has(own))), place = common.find((own) => { const after = reach(own, id); return common.every((other) => after.has(other)); });
+    if (place === undefined) continue;
+    const after = reach(place, id), own = ways.map(({ flow, come }) => ({ flow, held: new Set([...come].filter((step) => !after.has(step))) }));
+    // Each way by itself, nothing leads into it from beside, and all of it leads to the place.
+    if (after.has(id) || own.some(({ held }, at) => [...held].some((step) => !out(step).length && !nodes.some(({ on }) => on === step) || own.some((other, index) => index !== at && other.held.has(step)) || into(step).some(({ from }) => from !== id && !held.has(from)) || part.begins.includes(step)))) continue;
+    const last = own.map(({ flow, held }) => flow.to === place ? [flow] : into(place).filter(({ from }) => held.has(from)));
+    paired.add(id);
+    if (nodes.find((node) => node.id === place)!.kind === "inclusive" && into(place).length === last.length && last.every(({ length }) => length === 1) && out(place).length < 2) { paired.add(place); continue; }
+    const join = gate("inclusive");
+    paired.add(join);
+    for (const ends of last) {
+      const to = ends.length > 1 ? gate("exclusive") : join;
+      flows = flows.map((flow) => ends.includes(flow) ? { ...flow, to } : flow);
+      if (to !== join) flows = [...flows, { from: to, to: join, name: "" }];
+    }
+    flows = [...flows, { from: join, to: place, name: "" }];
+  }
+  nodes = nodes.map((node) => node.kind === "inclusive" && !paired.has(node.id) ? { ...node, kind: "exclusive", element: "exclusiveGateway" } : node);
+  // The check takes no gate that ways come together at and part from.
+  for (const { id, kind } of nodes) if (kind === "inclusive" && out(id).length > 1 && into(id).length > 1) { const before = gate("exclusive"); flows = [...flows.map((flow) => flow.to === id ? { ...flow, to: before } : flow), { from: before, to: id, name: "" }]; }
+  return { ...part, nodes, flows };
+}

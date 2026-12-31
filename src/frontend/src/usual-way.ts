@@ -58,7 +58,7 @@ export async function checkUsualWay(data: MineraExport, { onCheckModel, onReques
   if (!alignments.computed) throw new Error("The search for what the cases do otherwise did not end. Conformance can search for longer.");
   const taken = paths?.variants.reduce((sum, { count }) => sum + count, 0) ?? 0;
   const activities = imported?.activities ?? data.activities, own = model ? keptCheck(data)?.own ?? null : null;
-  return { check: modelCheck(alignments, activities, own?.uncounted), drawn: own && { own, alignments, activities }, model, tree: main?.tree ?? null, paths: paths?.variants.length ?? 0, share: shareText(taken, data.trace_count) };
+  return { check: modelCheck(alignments, activities, own?.uncounted, own ? [...own.match.values()].flat() : undefined), drawn: own && { own, alignments, activities }, model, tree: main?.tree ?? null, paths: paths?.variants.length ?? 0, share: shareText(taken, data.trace_count) };
 }
 
 const USUAL_WORDS: Record<DifferenceKind, string> = { new: "They do a step that is not on the usual way", more: "They do a step more often than usual", missing: "They leave out a step", order: "They do a step at another place", begin: "They begin in the middle, as if begun before the log", stop: "They stop before the end" };

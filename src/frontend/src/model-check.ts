@@ -16,7 +16,7 @@ import type { AlignmentMove, Alignments, MineraExport, Trace } from "./types";
 export type DifferenceKind = "new" | "more" | "missing" | "order" | "begin" | "stop";
 const KIND_ORDER: readonly DifferenceKind[] = ["new", "more", "missing", "order", "begin", "stop"];
 
-export interface PathDifference { kind: DifferenceKind; step: string; times: number; /** Of `order`: whether it comes later than the model has it. */ late?: boolean; /** Of `stop`: the step the model has next. */ next?: string; }
+export interface PathDifference { kind: DifferenceKind; step: string; times: number; /** Of `order`: whether it comes later than the model has it; not told where it is not asked for at all on this path. */ late?: boolean; /** Of `stop`: the step the model has next. */ next?: string; }
 
 /** A path whose cases do not do what the model says, and what they do instead. */
 export interface DifferingPath { steps: readonly string[]; count: number; differs: readonly PathDifference[]; }
@@ -61,11 +61,13 @@ function differencesOf(moves: readonly AlignmentMove[], nameOf: (move: Alignment
     if (!count) own.set(step, count = { log: 0, model: 0, firstLog: -1, firstModel: -1 });
     if (move.type === "log") { count.log++; if (count.firstLog < 0) count.firstLog = at; } else { count.model++; if (count.firstModel < 0) count.firstModel = at; }
   });
-  const found: PathDifference[] = [];
+  const found: PathDifference[] = [], asAsked = new Set(moves.filter((move) => move.type === "sync" && !silent(move)).map(nameOf));
   for (const [step, { log, model, firstLog, firstModel }] of own) {
     // Done, but not where the model has it: neither left out nor one too many.
     const moved = Math.min(log, model);
     if (moved) found.push({ kind: "order", step, times: moved, late: firstLog > firstModel });
+    // Round RM: done once, where the model does not have it, is not too often either.
+    if (log === 1 && !model && inModel.has(step) && !asAsked.has(step)) { found.push({ kind: "order", step, times: 1 }); continue; }
     if (log > moved) found.push({ kind: inModel.has(step) ? "more" : "new", step, times: log - moved });
     if (model > moved) found.push({ kind: "missing", step, times: model - moved });
   }
@@ -73,10 +75,10 @@ function differencesOf(moves: readonly AlignmentMove[], nameOf: (move: Alignment
   return found.sort((x, y) => KIND_ORDER.indexOf(x.kind) - KIND_ORDER.indexOf(y.kind));
 }
 
-/** What the alignments of a log say of its cases. `uncounted`: steps only the log has that are no difference (round RI). */
-export function modelCheck(alignments: Alignments, activities: MineraExport["activities"], uncounted?: ReadonlySet<string>): ModelCheck {
+/** What the alignments of a log say of its cases. `uncounted`: steps only the log has that are no difference (round RI); `has`: steps the model has, also where no case does one as it says (round RM). */
+export function modelCheck(alignments: Alignments, activities: MineraExport["activities"], uncounted?: ReadonlySet<string>, has?: Iterable<string>): ModelCheck {
   const nameOf = (move: AlignmentMove) => move.activity_name ?? (move.activity === null ? "?" : activities[move.activity]?.name ?? "?");
-  const inModel = new Set<string>(), looked = new Set<object>();
+  const inModel = new Set<string>(has), looked = new Set<object>();
   // A step any case does as the model says, or should have done, is one the model has.
   for (const { moves } of alignments.variants) for (const move of moves) if (move.type !== "log" && !silent(move) && !looked.has(move)) { looked.add(move); inModel.add(nameOf(move)); }
   const paths: DifferingPath[] = [];
@@ -153,13 +155,13 @@ export function stepsWords({ kind, steps }: KindDifference): string {
   return `${more > 0 ? "most often " : ""}${after}${shown(first.step)} (${cases(first.cases)}) and ${shown(second.step)} (${count(second.cases)})${more > 0 ? `; ${count(more)} more ${more === 1 ? "step" : "steps"}` : ""}`;
 }
 
-const PATH_WORDS = { new: "not in the model", more: "too often", missing: "left out", early: "earlier than in the model", late: "later than in the model" } as const;
+const PATH_WORDS = { new: "not in the model", more: "too often", missing: "left out", elsewhere: "not where the model has it", early: "earlier than in the model", late: "later than in the model" } as const;
 /** What a case does otherwise, in words: "Not in the model: “T11”, “T12”; left out: “T10”". */
 export function pathWords({ differs }: DifferingPath): string {
   const said = new Map<string, string[]>();
   for (const { kind, step, times, late } of differs) {
     if (kind === "stop" || kind === "begin") continue;
-    const words = PATH_WORDS[kind === "order" ? late ? "late" : "early" : kind], own = `${shown(step)}${times > 1 ? ` ×${count(times)}` : ""}`, held = said.get(words);
+    const words = PATH_WORDS[kind === "order" ? late === undefined ? "elsewhere" : late ? "late" : "early" : kind], own = `${shown(step)}${times > 1 ? ` ×${count(times)}` : ""}`, held = said.get(words);
     if (held) held.push(own); else said.set(words, [own]);
   }
   const stop = differs.find(({ kind }) => kind === "stop"), begin = differs.find(({ kind }) => kind === "begin");

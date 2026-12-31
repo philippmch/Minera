@@ -1,5 +1,6 @@
 // Round RD: what a model file is, and the Petri net it stands for. The simulation, the playout and the conversion of
 // models each take whatever a modeler saves, not only the PNML their requests are made of.
+import { drawingAsFile } from "./drawing-file";
 import { defaultModelExchange, requestModelExchange, type ModelFormat } from "./model-exchange";
 
 export type ModelKind = "pnml" | "bpmn" | "ptml" | "dfg" | "powl";
@@ -19,6 +20,8 @@ export async function modelKind(model: File): Promise<ModelKind | null> {
 
 /** The model as PNML; a PNML file, and one that is not known, is used as it is. */
 export async function modelNet(model: File, signal?: AbortSignal, purpose = "simulate"): Promise<File> {
+  // Round RM: a drawing from draw.io, Visio, PowerPoint or Mermaid is read as BPMN first.
+  model = await drawingAsFile(model);
   const kind = await modelKind(model);
   if (kind !== "bpmn" && kind !== "ptml" && kind !== "dfg") return model;
   const run = await requestModelExchange(model, { ...defaultModelExchange(), format: kind as ModelFormat, output: "inspect" }, signal);

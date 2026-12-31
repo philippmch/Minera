@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { downloadQueryBlob } from "../log-query";
 import { modelConversionArtifactFile, modelConversionGraphs, defaultModelConversionForm, runModelConversionWorkbench, type ModelConversionOperation, type ModelConversionRun } from "../model-conversion-workbench";
+import { DRAWING_FILES, drawingAsFile } from "../drawing-file";
 import { modelKind, modelNet, type ModelKind } from "../model-to-net";
 import { ModelGraph } from "./ModelGraph";
 
@@ -46,11 +47,13 @@ export function SimpleConversion() {
     picked.current = file;
     setModel(null);
     if (!file) return;
-    const kind = await modelKind(file);
+    let read = file;
+    try { read = await drawingAsFile(file); } catch (cause) { if (picked.current === file) setError(cause instanceof Error ? cause.message : String(cause)); return; }
+    const kind = await modelKind(read);
     if (picked.current !== file) return;
-    setModel({ file, kind });
+    setModel({ file: read, kind });
     if (kind) setGoal((before) => CONVERSIONS[kind][before] ? before : Object.keys(CONVERSIONS[kind])[0] as ConversionGoal);
-    else setError(`${file.name} is not a model Minera knows. It reads BPMN, PNML, PTML, DFG and POWL files.`);
+    else setError(`${file.name} is not a model Minera knows. It reads BPMN, PNML, PTML, DFG and POWL files, and drawings from draw.io, Visio, PowerPoint and Mermaid.`);
   };
   const calls = model?.kind ? CONVERSIONS[model.kind] : null, call = calls?.[goal];
   const convert = async () => {
@@ -80,7 +83,7 @@ export function SimpleConversion() {
       <p>Open a BPMN diagram, a PNML net, a PTML tree, a DFG or a POWL file and choose what it should become. To save a model as BPMN, PNML or PTML, use Model files.</p>
       <fieldset className="query-fields" disabled={pending}>
         <div className="query-options">
-          <label className="filters-field"><span>Model</span><input type="file" accept=".pnml,.bpmn,.ptml,.dfg,.powl,.xml,.txt" aria-label="Model to convert" onChange={(event) => void choose(event.target.files?.[0] ?? null)} /><small>{model ? `${model.file.name}${model.kind ? `, ${KIND_WORDS[model.kind]}` : ""}` : "BPMN, PNML, PTML, DFG or POWL"}</small></label>
+          <label className="filters-field"><span>Model</span><input type="file" accept={`.pnml,.bpmn,.ptml,.dfg,.powl,.xml,.txt,${DRAWING_FILES}`} aria-label="Model to convert" onChange={(event) => void choose(event.target.files?.[0] ?? null)} /><small>{model ? `${model.file.name}${model.kind ? `, ${KIND_WORDS[model.kind]}` : ""}` : "BPMN, PNML, PTML, DFG, POWL or a drawing (draw.io, Visio, PowerPoint, Mermaid)"}</small></label>
           {calls && <label className="filters-field"><span>Turn it into</span><select aria-label="What the model should become" value={goal} onChange={(event) => { reset(); setGoal(event.target.value as ConversionGoal); }}>
             {(Object.keys(calls) as ConversionGoal[]).map((id) => <option key={id} value={id}>{CONVERSION_GOALS[id][0]}</option>)}
           </select><small>{CONVERSION_GOALS[goal][1]}</small></label>}

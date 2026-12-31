@@ -134,7 +134,7 @@ describe("a model turned into another kind", () => {
       expect(Object.keys(goals).length).toBeGreaterThan(0);
       for (const goal of Object.keys(goals)) expect(CONVERSION_GOALS).toHaveProperty(goal);
     }
-    expect(renderToStaticMarkup(createElement(SimpleConversion))).toContain("BPMN, PNML, PTML, DFG or POWL");
+    expect(renderToStaticMarkup(createElement(SimpleConversion))).toContain("BPMN, PNML, PTML, DFG, POWL or a drawing");
   });
   it("says how much simpler a net became", () => {
     const run = (places: number, transitions: number) => ({ value: { result: { reduction: { net: { place_count: places, transitions: Array(transitions).fill({}) }, old_to_new_place: Array(15).fill(0), old_to_new_transition: Array(17).fill(0) } } } }) as never;

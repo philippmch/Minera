@@ -17,6 +17,7 @@ import { SoundnessCheck } from "./SoundnessCheck";
 import { readBpmn, type BpmnFile } from "../bpmn-file";
 import { bpmnDrawing } from "../bpmn-picture";
 import { markupText } from "../markup-sheets";
+import { DRAWING_FILES, drawingAsFile } from "../drawing-file";
 import { drawnProcesses } from "../own-model";
 import { BpmnPanel } from "./OwnModel";
 import { Advanced } from "./ui";
@@ -43,8 +44,10 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
   const [activity, setActivity] = useState("");
   const [selectedNode, setSelectedNode] = useState<string>();
   /** Round RI: a BPMN file as it was drawn. */
+  /** Round RM: the drawing the BPMN file was made from. */
+  const [readFrom, setReadFrom] = useState<File | null>(null);
   const [drawn, setDrawn] = useState<BpmnFile | null>(null);
-  const request = useRef<AbortController | null>(null);
+  const request = useRef<AbortController | null>(null), uploads = useRef(0);
   const cancel = () => { request.current?.abort(); request.current = null; setPending(null); };
   useEffect(() => () => request.current?.abort(), []);
   const read = async (source: File, settings: ModelExchangeForm) => {
@@ -72,9 +75,16 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
     setForm(old => ({ ...old, [key]: value, output: "inspect" }));
     setRun(null); setError(null);
   };
-  const upload = async (value: File | null) => {
-    cancel(); setFile(value); setRun(null); setError(null); setPools([]); setDrawn(null);
-    if (!value) return;
+  const upload = async (picked: File | null) => {
+    cancel(); setFile(picked); setReadFrom(null); setRun(null); setError(null); setPools([]); setDrawn(null);
+    if (!picked) return;
+    // Round RM: a drawing from draw.io, Visio, PowerPoint or Mermaid is read as the BPMN file it amounts to, and can be saved as one.
+    const turn = ++uploads.current;
+    let value = picked;
+    try { value = await drawingAsFile(picked); } catch (cause) { if (turn === uploads.current) setError(cause instanceof Error ? cause.message : String(cause)); return; }
+    if (turn !== uploads.current) return;
+    setFile(value);
+    setReadFrom(value === picked ? null : picked);
     const suffix = value.name.split(".").at(-1)?.toLowerCase();
     const head = await value.slice(0, 4096).text().catch(() => "");
     const format: ModelFormat = MODEL_FORMATS.includes(suffix as ModelFormat) ? suffix as ModelFormat
@@ -139,14 +149,14 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
     <section className="panel model-exchange-workspace">
       {purpose === "soundness" ? <>
         <div className="panel-head"><h2>Check a model for soundness</h2><span className="panel-meta">No event log needed</span></div>
-        <p>Open a PNML net, a BPMN diagram or a PTML tree. Minera draws it and checks whether every case can reach the end, ends without leftover work, and whether every step can occur.</p>
+        <p>Open a BPMN diagram, a drawing from draw.io, Visio, PowerPoint or Mermaid, a PNML net or a PTML tree. Minera draws it and checks whether every case can reach the end, ends without leftover work, and whether every step can occur.</p>
       </> : <>
         <div className="panel-head"><h2>Inspect and convert model files</h2><span className="panel-meta">No event log needed</span></div>
-        <p>Open a BPMN diagram from Camunda, Signavio, bpmn.io or another modeler, or a PNML net, PTML tree or DFG file. Minera draws it, converts it to other formats, checks it for soundness, simulates it and can check your open log against it.</p>
+        <p>Open a BPMN diagram from Camunda, Signavio, bpmn.io or another modeler, a drawing from draw.io, Visio, PowerPoint or Mermaid, or a PNML net, PTML tree or DFG file. Minera draws it, converts it to other formats, checks it for soundness, simulates it and can check your open log against it.</p>
       </>}
       <fieldset className="query-fields" disabled={disabled}>
         <div className="query-options">
-          <label className="filters-field"><span>Model file</span><input type="file" accept=".pnml,.bpmn,.ptml,.dfg,.xml,.txt" aria-label="Model document" onChange={event => void upload(event.target.files?.[0] ?? null)} /><small>{file?.name ?? "Choose a model file; no event log is required for inspection."}</small></label>
+          <label className="filters-field"><span>Model file</span><input type="file" accept={".pnml,.bpmn,.ptml,.dfg,.xml,.txt," + DRAWING_FILES} aria-label="Model document" onChange={event => void upload(event.target.files?.[0] ?? null)} /><small>{(readFrom ?? file)?.name ?? "Choose a model file; no event log is required for inspection."}</small></label>
           {pools.length > 1 && <label className="filters-field"><span>Pool</span><select aria-label="BPMN pool" value={form.bpmnProcess ?? ""} onChange={event => { const next = { ...form, bpmnProcess: event.target.value }; setForm(next); if (file) void read(file, next); }}>{pools.map(p => <option key={p.id} value={p.id}>{p.name} · {p.activities} {p.activities === 1 ? "activity" : "activities"}</option>)}</select><small>This diagram has {pools.length} pools. Minera reads one process at a time; message flows between pools are not part of it.</small></label>}
         </div>
         <details><summary>Import settings</summary>
@@ -173,16 +183,17 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
       {error && !run && drawing && onUseModel && available && <div className="query-actions"><button className="btn-open" disabled={disabled} onClick={() => void useModel()}>Check the open log against the drawing all the same</button></div>}
     </section>
     {run && <section className="panel model-exchange-inspection">
-      <div className="panel-head"><h2>{pool ? pool.name : run.source.name}</h2><span className="panel-meta">{FORMAT_NAMES[run.result.format]} · {run.source.name}</span></div>
+      <div className="panel-head"><h2>{pool ? pool.name : run.source.name}</h2><span className="panel-meta">{readFrom ? `Read from ${readFrom.name}` : `${FORMAT_NAMES[run.result.format]} · ${run.source.name}`}</span></div>
       <p>{run.result.net ? exchangeNetSummary(run.result) : "Directly-follows graph"}</p>
       <div className="query-actions">
         {onUseModel && run.result.pnml && <button className="btn-open" disabled={!available || disabled} onClick={() => void useModel()}>Check the open log against this model</button>}
         {onSimulate && run.result.pnml && <button className="btn-ghost" disabled={disabled} onClick={() => onSimulate(new File([run.result.pnml!], baseName + ".pnml", { type: "application/xml" }))}>Simulate this model</button>}
+        {readFrom && file && <button className="btn-ghost" disabled={disabled} title="The drawing as a BPMN file, for Camunda, Signavio, bpmn.io and other modelers" onClick={() => downloadQueryBlob(file, file.name)}>Download as BPMN</button>}
         {conversions.map(format => <button key={format} className="btn-ghost" disabled={disabled} onClick={() => void convert(format)}>Download as {FORMAT_NAMES[format]}</button>)}
       </div>
       {onUseModel && run.result.pnml && !available && <p>Open an event log to check it against this model; the model stays here.</p>}
     </section>}
-    {drawing && <BpmnPanel drawing={drawing} figures={null} title={pool?.name ?? file?.name} />}
+    {drawing && <BpmnPanel drawing={drawing} figures={null} title={pool?.name ?? (readFrom ?? file)?.name} />}
     {run && layout && (drawing ? <Advanced title="As a Petri net" hint="The same process as Minera reads it to simulate it and check its soundness"><PetriNet layout={layout} heading="Model as a Petri net" title={petri!.net.transitions.length + " transitions" + (petri!.resetArcs ? " · " + petri!.resetArcs + " reset arcs of interrupting events not drawn" : "")} disconnectedDescription="transitions with no incident arcs" /></Advanced>
       : <PetriNet layout={layout} heading="Model as a Petri net" title={petri!.net.transitions.length + " transitions" + (petri!.resetArcs ? " · " + petri!.resetArcs + " reset arcs of interrupting events not drawn" : "")} disconnectedDescription="transitions with no incident arcs" />)}
     {run?.result.net && <SoundnessCheck net={run.result.net} auto={purpose === "soundness"} />}
@@ -195,7 +206,7 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
         <button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([run.report_json], { type: "application/json" }), "minera-model-report.json")}>Download model exchange report</button>
         <button className="btn-ghost" onClick={() => downloadText(run.result.canonical, run.result.format, baseName)}>{run.result.format === "bpmn" ? "Download validated BPMN source" : "Download normalized source model"}</button>
         {run.result.pnml && <button className="btn-ghost" onClick={() => downloadText(run.result.pnml!, "pnml", baseName)}>Download native PNML</button>}
-        {file && <button className="btn-ghost" onClick={() => downloadQueryBlob(file, file.name)}>Download original model upload</button>}
+        {file && <button className="btn-ghost" onClick={() => downloadQueryBlob(readFrom ?? file, (readFrom ?? file).name)}>Download original model upload</button>}
       </div>
       {onUseModel && <div className="query-options">
         <label className="filters-field"><span>Log activity field for model check (empty uses current default)</span><input disabled={disabled} value={activity} onChange={event => setActivity(event.target.value)} /></label>

@@ -17502,6 +17502,49 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RM, the hundred-eighty-ninth usability round: a process drawn in draw.io, Visio, PowerPoint or Mermaid is a model like a BPMN file, and a model without places gets a picture
+(big logs/speed/memory line, on RL, with LM-C326 merged). Frontend only.
+
+RI to RL made much of a company's own drawing, but only of a BPMN file. Most companies have none: their processes stand in Visio, on slides and in draw.io, as boxes, diamonds and arrows. Such a file was refused with "expected element definitions" or not offered in the file dialog at all.
+
+| | before | now |
+|---|---|---|
+| ap.drawio, ap.vsdx, ap.pptx, ap.mmd: one process drawn four ways, 5,200 invoices | refused | the same check from each: 3,901 cases go through it, 1,216 do something else; steps, choices ("Amount > 25,000?"), lanes, "max. 5 days" in a note, versions, Compare, report and Excel as for BPMN |
+| A picture exported from draw.io with its diagram in it (.svg, .png), packed pages, a Mermaid block in a .md file | refused | read |
+| An event-driven chain, a table of lanes, "Approval" as a diamond, several arrows out of a box, words lying beside an arrow, arrows that only end near a box | – | read as meant |
+| Old .vsd/.ppt, PDF, a photo, Word, Excel, a drawing without arrows | a message about XML | says what to choose instead |
+| A BPMN file without places (written by a program), Mermaid | no picture, no waits, no buttons for versions and months | laid out from left to right in its lanes: "The model, laid out by Minera" |
+| Model files | BPMN, PNML, PTML, DFG | drawings too, and "Download as BPMN": a Visio or draw.io page becomes a BPMN file for Camunda or Signavio; conversion, playout and simulation take drawings as well |
+| "O" gateways whose ways do not meet again | "has no unambiguous matching join" | checked, one way gone at a time |
+| A step the model has, done where it does not have it | "a step the model does not have" where no case did it as drawn, or "more often than the model allows" for a step done once | "at another place than the model has it" |
+
+What changed:
+- drawing-sketch.ts (new): what boxes and lines mean, whatever program they come from: `Sketch` in, BPMN with places out (`sketchesAsBpmn`). Frames and lanes, loose arrow ends, names of arrows (all arrows of one diamond together; a word that could be either's is left a remark), signs, off-page circles, parts that are processes of their own. Where the file leaves an arrow's way open, `wayBetween` finds one past the other boxes.
+- drawio-file.ts, visio-file.ts, slide-drawing.ts, mermaid-file.ts (new): one reader each, shapes and lines only. drawing-file.ts (new): which program a file is from, `drawingAsBpmn`, `drawingAsFile`, `DRAWING_FILES`, `DrawingError`.
+- bpmn-layout.ts (new): `laidOut`, in ranks with the fewest crossings, a band for each lane; bpmn-picture.ts uses it where a file has no places, and writes the words of a flowchart's wide diamonds and ovals into them.
+- bpmn-file.ts: `asStep` (a diamond that is a step), `asState` (an event of an event-driven chain), `mayLack`: what a log need not have is not counted as missing. They travel as `minera:drawnAs` in the BPMN text.
+- parallel-parts.ts: `anyWaysPaired`. model-check.ts: `has`.
+
+Checked: the seven ways the invoice process is written (rm/mkdraw.py) give the same process and the same figures; the loans in six other ways of drawing (rm/mkvar.py); real files of Visio and of draw.io's Visio export from public packages, the largest with 140 shapes on three pages. In Chrome: Conformance, Model files, two versions (Visio beside draw.io), report, Excel, a filter, a reload and the next export, phone and dark. Counted apart from the app in Python: 2,924 invoices later than 3 days and 1,885 later than 5, 1,094 that go another way at 10,000. No C++ changed. The whole frontend test run with LM-C326 merged: 17,176 of 17,177, the one left held an old wording and passes since; the tests near the two files changed during the run passed again after it. Nineteen rules of this round switched off one at a time: a test fails for each, for four of them only after the tests were sharpened. The public MIWG files (RK) were not run again.
+
+Lessons:
+- Words beside an arrow stand where the program drew it. A nicer way found here lost the "no"; names are looked for on the plain way, the nicer one is only for the picture.
+- A lane with one step in it is no "rectangle with several boxes in it"; it is known by its neighbours.
+- Visio glues arrows to the middle of a shape: cut at the edges, or the heads are hidden.
+- Rotated and flipped connectors as PowerPoint writes them are not what one computes first: look at a real file before trusting a made one.
+
+Ideas for RN, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- A time whose step before was skipped is not counted ("max. 5 Tage" for cases without the money laundering check): count from the last drawn step they did, and say so.
+- Drawings: a process that goes on on another page (off-page references) is read as one process a page; SmartArt, PlantUML, ARIS (.aml) and XPDL are not read; Mermaid text cannot be pasted. A diamond that is a step ("Approval") is one in the check but not in a simulation of the model.
+- The former version is only checked against a log if it was opened in it; the page asks for it. It could check both by itself.
+- Compare holds groups against one version, not against both.
+- A way that ends everything (a "terminate" end) while others go on: the others are still asked for.
+- Token replay, footprints and decisions of a drawing use the log's names; "Simulate this model" still takes the drawing's own.
+- The folded expert forms, the pages under Reference API and "Complete … results" still speak of adapters, native responses and typed values; Relate logs, Event streams and "Simulate a log" were not redone.
+- Object-centric comparison: nothing is said of how kinds go together, and it has no download.
+- The smaller ones under "Ideas for RJ" below stand.
+
 Round RL, the hundred-eighty-eighth usability round: a company's own process drawing (BPMN) is held against groups, periods and two logs, a new version of it is put beside the former one, and more of what stands in it is read
 (big logs/speed/memory line, on RK, with LM-C325 merged). Frontend only.
 

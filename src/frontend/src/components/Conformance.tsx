@@ -5,6 +5,7 @@ import { PathSteps } from "./PathSteps";
 import { CheckedCases, type CheckedLog } from "./CheckedCases";
 import { modelCheck, type ModelCheck } from "../model-check";
 import { keepCheck, keptCheck, pathsModelName, type CheckStep } from "../kept-checks";
+import { DRAWING_FILES, DrawingError } from "../drawing-file";
 import { knownOf, modelForLog, modelToCheck, openOwnModel, rememberModel, tooFewFound, withUndrawn, type OwnModel } from "../own-model";
 import { keepFormer, knownOfVersion } from "../model-versions";
 import { OwnModelNames, OwnModelResult, type OwnModelView } from "./OwnModel";
@@ -343,8 +344,10 @@ export function Conformance({
     setImporting(true);
     setImportError(null);
     setPathsError(null);
-    const read = await openOwnModel(file, logNames, before).catch(() => null), version = read && knownOfVersion(read, logNames), model = version !== read ? version : read && !before.uncounted && !tooFewFound(read, logNames) ? withUndrawn(read, data) : read;
+    let refused: string | null = null;
+    const read = await openOwnModel(file, logNames, before).catch((cause) => { if (cause instanceof DrawingError) refused = cause.message; return null; }), version = read && knownOfVersion(read, logNames), model = version !== read ? version : read && !before.uncounted && !tooFewFound(read, logNames) ? withUndrawn(read, data) : read;
     if (sequence !== uploadSequence.current || requestedAnalysis !== analysisIdentity.current.id) return;
+    if (refused) { setImportError(refused); setImporting(false); return; }
     if (!model) return otherwise();
     if (tooFewFound(model, logNames)) { setAsked(model); setImporting(false); setStep("miner"); return; }
     await checkOwn(model, method);
@@ -446,11 +449,11 @@ export function Conformance({
             <MainStepsOffer data={data} />
             <div className="query-actions">
               {mainPaths && <button type="button" className="btn-open" disabled={importing} onClick={() => void checkMainPaths()}>{importing ? "Checking…" : "Check against the main paths"}</button>}
-              <label className="btn-ghost stream-file" title="A PNML workflow net, a BPMN 2.0 process or a PTML process tree from another tool">
+              <label className="btn-ghost stream-file" title="A process drawn in draw.io, Visio, PowerPoint or Mermaid, a BPMN 2.0 process, a PNML workflow net or a PTML process tree">
                 <input
                   type="file"
-                  accept=".pnml,.bpmn,.ptml,.xml"
-                  aria-label="Upload your model (PNML, BPMN or PTML)"
+                  accept={`.pnml,.bpmn,.ptml,.xml,${DRAWING_FILES}`}
+                  aria-label="Upload your model (BPMN, a drawing, PNML or PTML)"
                   disabled={importing}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
@@ -463,6 +466,7 @@ export function Conformance({
               {again && !(currentImported && own?.name === again.name) && <button type="button" className="btn-ghost" disabled={importing} title="The model checked last, with the names chosen then" onClick={() => void openModel(new File([again.text], again.name), again)}>Check against {again.name}</button>}
               {currentImported && <button type="button" className="btn-ghost" disabled={importing} onClick={() => checkWithAlignments(IMPORTED)}>Back to {importedName ? `the ${importedName.toLowerCase()}` : own?.name ?? "your model"}</button>}
             </div>
+            <p className="check-model-kinds">Your own model can be a drawing from draw.io, Visio, PowerPoint or Mermaid, or a BPMN, PNML or PTML file. Its steps may be named differently from the log's.</p>
             {(pathsError ?? importError) && <p className="miner-card-error" role="alert">{pathsError ?? importError}</p>}
           </section>
           {asked && <OwnModelNames own={asked} names={logNames} busy={importing} onChange={setAsked} onCheck={() => void checkOwn({ ...asked, chosen: new Set([...asked.chosen, ...asked.unsure]), unsure: new Set() })} onClose={() => setAsked(null)} />}
@@ -2768,7 +2772,7 @@ export function AlignmentResultView({
   const negativeScores = (alignments.fitness ?? 0) < 0 || alignments.variants.some((v) => v.fitness < 0);
 
   // Round QJ: what the cases do instead, told by the case; the scores come after it, how many fit first of them.
-  const check = useMemo(() => modelCheck(alignments, data.activities, own?.own.uncounted), [alignments, data.activities, own?.own.uncounted]);
+  const check = useMemo(() => modelCheck(alignments, data.activities, own?.own.uncounted, own ? [...own.own.match.values()].flat() : undefined), [alignments, data.activities, own?.own.uncounted, own?.own.match]);
   const [settled, setSettled] = useState<ModelCheck | null>(null);
   const loose = typeof alignments.precision === "number" && !alignments.precision_incomplete && alignments.precision < 0.5;
 

@@ -7,7 +7,7 @@
 // the end (parallel-parts.ts): the check needs one end.
 import { isStep, type BpmnFile, type BpmnNode } from "./bpmn-file";
 import type { StepMatch } from "./model-steps";
-import { namedChoice, ownEnds, type DrawnPart, type PartNode } from "./parallel-parts";
+import { anyWaysPaired, namedChoice, ownEnds, type DrawnPart, type PartNode } from "./parallel-parts";
 import { xmlEscape } from "./sheet-export";
 
 export interface LogBpmn { xml: string; /** Parts the check cannot hold cases to, by name. */ left: string[]; }
@@ -65,8 +65,8 @@ export function bpmnForLog(file: BpmnFile, process: string, match: StepMatch): L
       return inside + gates(first, again, more, done) + flow(into, first) + flow(first, again) + flow(first, done) + flow(again, id) + flow(id, more) + flow(more, again) + flow(more, done) + flow(done, out);
     }).join("");
   };
-  const written = ({ nodes, flows, begins, fork }: DrawnPart): string => {
-    const out: string[] = [];
+  const written = (part: DrawnPart): string => {
+    const { nodes, flows, begins, fork } = anyWaysPaired(part, fresh), out: string[] = [];
     if (!nodes.length) { const start = fresh(), end = fresh(); return `<startEvent id="${start}"/><endEvent id="${end}"/>${flow(start, end)}`; }
     if (fork || !nodes.some(({ kind, id }) => kind === "start" && begins.includes(id))) {
       const start = fresh();
@@ -95,7 +95,8 @@ export function bpmnForLog(file: BpmnFile, process: string, match: StepMatch): L
         else if (node.adHoc) { const any = [...new Set(inside.flatMap(steps))]; out.push(any.length ? element({ id, element: "subProcess", attributes: "", inside: anyOf(any, true) }) : `<task id="${xmlEscape(id)}"/>`); }
         else if (node.repeats) { const [start, end, into, own_, back] = [fresh(), fresh(), fresh(), fresh(), fresh()]; out.push(element({ id, element: "subProcess", attributes: "", inside: `<startEvent id="${start}"/><endEvent id="${end}"/><exclusiveGateway id="${into}"/><subProcess id="${own_}">${scope(id)}</subProcess><exclusiveGateway id="${back}"/>${flow(start, into)}${flow(into, own_)}${flow(own_, back)}${flow(back, into)}${flow(back, end)}` })); }
         else out.push(element({ id, element: "subProcess", attributes: "", inside: scope(id) }));
-      } else out.push(`<${node.element} id="${xmlEscape(id)}"/>`);
+      } else if (own.length) { from = fresh(); out.push(element(work(id, own, false)), `<${node.element} id="${from}"/>`, flow(id, from)); } // A choice that is a step of the log too.
+      else out.push(`<${node.element} id="${xmlEscape(id)}"/>`);
       if (!on.length) { const end = fresh(); out.push(`<endEvent id="${end}"/>`, flow(from, end)); continue; }
       // Two arrows out of a step with what decides written on them are a choice drawn without its diamond.
       if (!/^(?:exclusive|parallel|inclusive|events|complex)$/.test(kind) && namedChoice(on)) { const choice = fresh(); out.push(`<exclusiveGateway id="${choice}"/>`, flow(from, choice)); from = choice; }

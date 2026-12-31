@@ -124,7 +124,7 @@ export const TOOLS: readonly ToolSpec[] = [
   { id: "quality", group: "conformance", reference: true, title: "Model quality", summary: "Score fitness, precision, generalization and simplicity of a model against a log.", keywords: "evaluation metrics" },
   { id: "emd", group: "conformance", reference: true, title: "Stochastic language distance", summary: "Compare two weighted stochastic languages with the earth mover's distance.", keywords: "emd stochastic" },
 
-  { id: "model-exchange", group: "models", title: "Model files", summary: "Open BPMN, PNML, PTML and DFG files, look at them, save them in another format and check your log against them.", keywords: "import export bpmn pnml" },
+  { id: "model-exchange", group: "models", title: "Model files", summary: "Open BPMN, PNML, PTML and DFG files and drawings from draw.io, Visio, PowerPoint and Mermaid, look at them, save them in another format and check your log against them.", keywords: "import export bpmn pnml drawio visio vsdx powerpoint mermaid drawing flowchart" },
   { id: "model-conversion", group: "models", title: "Convert and reduce models", summary: "Turn a model into a process tree, a POWL model or a simpler Petri net.", keywords: "conversion reduction" },
   { id: "petri-analysis", group: "models", title: "Soundness check", summary: "Check whether a PNML, BPMN or PTML model is sound: every case can finish, cleanly, with every step possible.", keywords: "petri net analysis soundness workflow net reachability deadlock woflan" },
 

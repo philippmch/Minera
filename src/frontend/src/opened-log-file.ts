@@ -181,6 +181,10 @@ export function unsupportedLogFileMessage(name: string): string | null {
     return "a Numbers spreadsheet cannot be opened directly. In Numbers choose File, Export To, Excel (or CSV) and open that file.";
   if (/\.(pnml|bpmn|ptml|dfg)$/i.test(name))
     return "this is a process model, not an event log. Open an event log first; Conformance can then check it against this model, and the Models tools below open models on their own.";
+  if (/\.(drawio|dio|vsd|vsdx|vsdm|mmd|mermaid)(\.(png|svg|xml))?$/i.test(name))
+    return "this is a drawing of a process, not an event log. Open an event log first; Conformance can then check it against this drawing.";
+  if (/\.pptx?$/i.test(name))
+    return "this is a presentation, not an event log. Open a CSV, Excel, XES or OCEL file; if a process is drawn on a slide, Conformance can then check the log against it.";
   if (/\.(mdb|accdb|bak|mdf|frm|ibd|dmp|dump)$/i.test(name))
     return "this database file cannot be opened directly (SQLite files and .sql dumps can). Export the table with the log as CSV, or the database as an .sql dump, and open that file.";
   if (/\.(pst|ost|msg)$/i.test(name))
@@ -191,7 +195,7 @@ export function unsupportedLogFileMessage(name: string): string | null {
     return "a PDF cannot be opened directly. If the program it came from can also export CSV or Excel, use that. Otherwise select its list in the PDF, copy it and paste it here, or let Excel read it (Data, Get Data, From File, From PDF) and open that sheet.";
   if (/\.(doc|odt|rtf|pages)$/i.test(name))
     return "this kind of document cannot be opened directly (.docx can). Save it as .docx, or copy its table into a spreadsheet, and open that file.";
-  if (/\.(pptx?|png|jpe?g|heic|webp|gif|svg)$/i.test(name))
+  if (/\.(png|jpe?g|heic|webp|gif|svg)$/i.test(name))
     return "this is not an event log. Open a CSV, Excel, XES or OCEL file.";
   if (/\.(7z|rar|bz2|xz)$/i.test(name))
     return "this archive format cannot be opened directly (.zip, .tar.gz and .gz can). Extract the log from it and open that file.";

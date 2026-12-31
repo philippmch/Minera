@@ -4,12 +4,12 @@
 // as they are, no case did a single thing the model says: "Each of the 3,778 cases does something else". The names are matched
 // here by their words, whoever knows better can change it, and what the log does not record is left out of the check instead of
 // being missing in every case.
-import { isStep, type BpmnFile } from "./bpmn-file";
+import { isStep, mayLack, type BpmnFile } from "./bpmn-file";
 import { likeliestFirst } from "./same-steps";
 import { stepSpelling } from "./step-names";
 
 /** A step of the model, by its name; `event`: drawn as an event ("Vertrag unterschrieben") and not as work. */
-export interface ModelStep { name: string; event: boolean; /** Round RL: a clock, "Cooling-off 5 days" or "Every Monday": the log need not know it. */ clock?: true; }
+export interface ModelStep { name: string; event: boolean; /** Round RL: a clock, "Cooling-off 5 days" or "Every Monday": the log need not know it. Round RM: nor a bare "Start" or a choice. */ clock?: true; }
 /** The log's steps each of the model's steps stands for: several where it is any of them, none where the log does not have it. */
 export type StepMatch = ReadonlyMap<string, readonly string[]>;
 export interface GuessedSteps { match: StepMatch; /** Steps taken for one another that are named rather differently. */ unsure: ReadonlySet<string>; }
@@ -91,7 +91,8 @@ const TAKEN = 0.6, SURE = 0.85;
 export function guessedSteps(model: readonly ModelStep[], log: readonly string[]): GuessedSteps {
   const pairs = model.flatMap((step, place) => log.map((name, at) => ({ step, place, name, at, like: sameStep(step.name, name) }))).filter(({ like }) => like >= TAKEN);
   // Where the work and its outcome are both drawn, "Darlehen auszahlen" and then the end "Darlehen ausgezahlt", the log's step is the work.
-  pairs.sort((a, b) => b.like - Number(b.step.event) * 0.1 - (a.like - Number(a.step.event) * 0.1) || a.place - b.place || a.at - b.at);
+  const less = ({ event, clock }: ModelStep) => event || clock ? 0.1 : 0;
+  pairs.sort((a, b) => b.like - less(b.step) - (a.like - less(a.step)) || a.place - b.place || a.at - b.at);
   const match = new Map<string, readonly string[]>(model.map(({ name }) => [name, []])), taken = new Set<string>(), unsure = new Set<string>();
   for (const { step, name, like } of pairs) {
     if (taken.has(name) || match.get(step.name)!.length) continue;
@@ -124,7 +125,7 @@ export function drawnSteps(file: BpmnFile, process: string): ModelStep[] {
       const node = byId.get(waiting[at]);
       if (!node || come.has(node.id)) continue;
       come.add(node.id);
-      if (isStep(node, file)) { const event = node.kind !== "task" && node.kind !== "subprocess", clock = node.sign === "timer", held = steps.get(node.name); if (!held) steps.set(node.name, { name: node.name, event, ...(clock ? { clock: true as const } : {}) }); else { held.event &&= event; if (!clock) delete held.clock; } }
+      if (isStep(node, file)) { const event = node.kind !== "task" && node.kind !== "subprocess" && !node.asStep, clock = mayLack(node), held = steps.get(node.name); if (!held) steps.set(node.name, { name: node.name, event, ...(clock ? { clock: true as const } : {}) }); else { held.event &&= event; if (!clock) delete held.clock; } }
       waiting.push(...after.get(node.id) ?? []);
     }
   };
