@@ -8,7 +8,7 @@ import {stepTablesText} from "../step-tables";
 import {LongNote} from "./LongNote";
 import {callTime, callWentTo, pieceBeside} from "../csv-call-legs";
 import {itemBeside} from "../csv-shifts-and-prospects";
-import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, finerStep, partOfStep, reasonOfStep, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, runnerBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
+import {anotherEachRow, caseLevelDate, twinWithinCases, codeNameColumn, finerStep, partOfStep, reasonOfStep, statusOfStep, guessCsvRoles, kindBeside, nameBeside, looksLikeDate, machineBeside, runnerBeside, measures, neverMoves, ofItsCustomers, plannedColumnName, tellsResults, rowCodes, peopleColumn, personNamed, surelyStep, wholeCase, withoutHollow, withoutOther, doerBeside} from "../csv-column-guess";
 import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, joinedDayClock, looksLikeTimeOfDay, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn, startNamed} from "../step-durations";
@@ -568,7 +568,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
         setOnly(history.preferred ?? undefined);
       } else {
         // Round LM-C307: "ACSP" three times in a row is told apart by the reason beside it.
-        setSecond(result && !initial && !inStatus && !table?.caseColumn && !table?.likely && (partOfStep(result.names, rows, roles.activityColumn, held?.between) ?? reasonOfStep(result.names, rows, roles.activityColumn, roles.caseColumn)) || undefined);
+        setSecond(result && !initial && !inStatus && !table?.caseColumn && !table?.likely && (partOfStep(result.names, rows, roles.activityColumn, held?.between) ?? reasonOfStep(result.names, rows, roles.activityColumn, roles.caseColumn) ?? statusOfStep(result.names, rows, roles.activityColumn)) || undefined);
         setOnly(undefined);
       }
       // Round LM-C82: a table with a case and a step and no column of times opens in the order of its rows.

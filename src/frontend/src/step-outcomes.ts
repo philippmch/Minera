@@ -106,6 +106,8 @@ function byWhom(traces: readonly Trace[], starts: Int32Array): Reason {
   } };
 }
 
+/** The part of a step's cases that come to it with a value for that value to be a station on every case's way. */
+const EACH_PASSES = 0.9;
 interface Found { reason: Reason; place: number; step: number; value: number; cases: number; held: number; others: number; othersHeld: number; weight: number; }
 
 const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b); };
@@ -296,6 +298,8 @@ function* clearestSlices({ traces, starts, steps, names }: EventLog, { came, all
           if (!wide(share, beside) || !sharesApart(does * part, cases * part, rest * part, others * part, errors) || share < beside && cases > others) continue;
           // Round PF: where a step never comes at all, as nothing is unloaded in a port ships only call at, the process is another one.
           if (next && !reason.ofCase && (share <= NEVER || cases < NEXT_PART * every || goOwnWays(reason, row, (other) => shareOf(other, value)))) continue;
+          // Round LM-C329: nor where every case comes to the step with that value once, and with others before: "After “Processo recebido na unidade” with Unidade “DIRETORIA”, “Deferido” comes next in 78% of the times, after the others in 0%": it is where all files are decided.
+          if (next && inCases && beside <= NEVER && inCases[row * asked.length + place] >= EACH_PASSES * within[step]) continue;
           const beyond = Math.abs(Math.asin(Math.sqrt(share)) - Math.asin(Math.sqrt(beside))) * 2 * Math.sqrt(part * cases * others / every);
           // Many times as often is worth more than many times over.
           lines.push({ reason, place: row, step, value, cases, held: does, others, othersHeld: rest, weight: beyond * Math.max(share, beside) / Math.max(0.02, Math.min(share, beside)) ** 0.5 * (share > beside ? 1.5 : 1) * (wrong(step, value) ? 2 : 1) });

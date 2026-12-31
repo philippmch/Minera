@@ -56,12 +56,16 @@ const SAID_SO = 0.4;
 /** What a state is called. */
 const STATE = /^(?:status|state|stage|statut|état|estado|stato)$/i;
 
+/** Round LM-C329: which way something went: a charging station's messages go "CP->CS" or "CS->CP", a bus from one stop to the next. Nothing changed. */
+const WHICH_WAY = /(?:^|[^a-z])(?:direction|richtung|sens|direccion|direzione|direcao|route|strecke|relation|leg|lane|od[ _-]?pair|from[ _-]?to)$/i;
+
 /** How a table writes its changes, or null for one that has them in columns, or none. */
 export function writtenChanges(names: readonly string[], rows: readonly string[][]): WrittenChanges | null {
   if (rows.length < 10 || changeLogColumns(names, rows)) return null;
   const cells = (at: number) => rows.map((row) => (row[at] ?? "").trim()).filter(Boolean);
   for (const [change, column] of names.entries()) {
     const texts = cells(change);
+    if (WHICH_WAY.test(column.normalize("NFD").replace(/\p{M}/gu, "").trim())) continue;
     if (texts.length < Math.max(8, rows.length * 0.25)) continue;
     const type = names.findIndex((name) => TYPE.test(name));
     if (type >= 0 && type !== change && texts.filter((text) => /^%%/.test(text)).length >= texts.length * 0.6) return { kind: "percent", field: type, change, column };

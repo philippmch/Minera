@@ -20,7 +20,7 @@ import { onlyOffsets } from "./zoned-times";
 import { amountCell, amountShare } from "./amount-text";
 import { amountKind, amountsOfLogSlices, chosenAmount, shareNamed } from "./case-amounts";
 import { measureNamed, numbersOfThings, readsAsMeasure, writtenAsCodes } from "./measures";
-import { saysStepLength } from "./step-lengths";
+import { saysStayLength, saysStepLength } from "./step-lengths";
 import { cutShort, givenUpSooner, givesOpinion, saysDelay, saysDoneYet, saysInTime, namedOutcome, saysOutcome, saysWhether, verdicts, WENT_WRONG } from "./case-columns";
 import { stepGivenUp } from "./verdict-words";
 import { paidForSteps } from "./paid-for";
@@ -1293,6 +1293,8 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   // take longer is that they went through it.
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.numeric && !entry.dates && !entry.list && entry.values.length > 1 && saysStepBefore(traces, entry.key)) entry.restates = "step";
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.numeric && !entry.dates && !entry.list && saysStepLength(traces, entry.key)) entry.restates = "duration";
+  // Round LM-C329: nor how long a deal stayed at each of its stages.
+  for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.dates && !entry.list && saysStayLength(traces, entry.key)) entry.restates = "duration";
   for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.dates && !entry.list && namesCases(traces, entry.key)) entry.restates = "case";
   // Round LM-C221: nor is the number an item has on its order: "15% of the cases with Position “00010” …" is told of every order's first item.
   if (result.some((entry) => entry.level === "event" && !entry.perCase && !entry.restates && !entry.dates)) {

@@ -306,9 +306,10 @@ export function* outcomeStandOutSlices(traces: readonly Trace[], { table, runnin
   for (const column of read) {
     // From which number on a step is taken is worth knowing: "amount of 5,000 or more: 83% go through “Second approval”, none of the others".
     if (column.entry.list || column.cases.length < 3 || column.entry.values.some(({ band }) => band)) continue;
-    const own = new Set<number>();
+    // Round LM-C329: nor does what was written down after it: a charging session's stop has the reason “EVDisconnected” where the station had failed, and that 18% of the sessions at one model's stations fail, 2% of the others, was told nowhere.
+    const own = new Set<number>(), late = givenAfter(traces, column.entry);
     everyGate.forEach((before, step) => {
-      if (ends.has(asked[step])) return;
+      if (ends.has(asked[step]) || late?.(asked[step])) return;
       if (before.some((gate) => {
         const shares = Array.from(column.cases, (_, row) => [column.held[row * asked.length + gate], column.held[row * asked.length + step]]).filter(([came]) => came >= fewest), came = shares.reduce((sum, [cases]) => sum + cases, 0), each = shares.map(([cases, held]) => held / cases);
         return shares.length >= 3 && came >= ALWAYS * column.allHeld[gate] && each.every((share) => share >= ALWAYS || share <= NEVER) && Math.max(...each) >= ALWAYS && Math.min(...each) <= NEVER;

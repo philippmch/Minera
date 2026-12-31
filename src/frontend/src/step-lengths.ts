@@ -5,6 +5,7 @@
 // Duration “00:00:04” take longer" was that a transfer takes four seconds and only some calls are transferred, and
 // "Since Sep 2025 cases with Duration “00:00:00” …" that something else is the last leg.
 import { DURATION_UNIT_SECONDS, durationColumn, durationSeconds, tookName, type DurationReading, type DurationUnit } from "./csv-durations";
+import { eventTimes } from "./attribute-breakdown";
 import { cellAt } from "./lean-cases";
 import { caseSteps, findStartSource } from "./step-durations";
 import type { Trace } from "./types";
@@ -36,5 +37,39 @@ export function saysStepLength(traces: readonly Trace[], key: string): boolean {
     let same = 0;
     cells.forEach((cell, at) => { const seconds = durationSeconds(cell, reading); if (seconds !== null && Math.abs(seconds - took[at]) <= Math.max(1, least, 0.01 * took[at])) same++; });
     return same >= SAME * cells.length && new Set(cells).size > 1;
+  });
+}
+
+/** "Days in stage", "Time in status", "Hours at step", which name no duration. */
+const STAYED = /(?:^|[^\p{L}])(?:days?|hours?|minutes?|time|tage|stunden|zeit)[\s_-]+(?:spent[\s_-]+)?(?:in|at|im|in der)[\s_-]+(?:the[\s_-]+)?(?:stage|status|state|step|phase|queue|schritt)(?:$|[^\p{L}])/iu;
+/** Stays shorter than so many units agree with any small number. */
+const TELLING = 2;
+
+/**
+ * Round LM-C329: a CRM's history of its deals has a row a stage and "Stage Duration (Calendar Days)", how long the deal stayed there: the
+ * time from the row to the next one of its case (or since the one before). "Cases with Stage Duration (Calendar Days) of 12 or more take
+ * longer" was the second line of that log.
+ */
+export function saysStayLength(traces: readonly Trace[], key: string): boolean {
+  if (!tookName(key) && !STAYED.test(key)) return false;
+  const every = Math.max(1, Math.floor(traces.length / SAMPLED)), cells: string[] = [], until: number[] = [], since: number[] = [];
+  for (let index = 0; index < traces.length; index += every) {
+    const { events } = traces[index], at = eventTimes(traces[index]);
+    for (let place = 0; place < at.length; place++) {
+      const cell = cellAt(events[place], key);
+      if (cell) { cells.push(cell); until.push((at[place + 1] - at[place]) / 1000); since.push((at[place] - at[place - 1]) / 1000); }
+    }
+  }
+  const column = cells.length < FEWEST ? null : durationColumn(key, cells);
+  if (!column) return false;
+  const readings: DurationReading[] = column.reading.unit === null && !column.written ? [...UNITS, "d" as const].map((unit) => ({ ...column.reading, unit })) : [column.reading];
+  return readings.some((reading) => {
+    const least = column.written ? column.twoPart ? 60 : 1 : DURATION_UNIT_SECONDS[reading.unit!], read = cells.map((cell) => durationSeconds(cell, reading));
+    return [until, since].some((spans) => {
+      let same = 0, long = 0;
+      // The last row of a case has nobody after it.
+      read.forEach((seconds, at) => { if (seconds === null || !(spans[at] >= TELLING * least)) return; long++; if (Math.abs(seconds - spans[at]) <= Math.max(1, least, 0.01 * spans[at])) same++; });
+      return long >= FEWEST && same >= SAME * long;
+    });
   });
 }

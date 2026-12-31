@@ -163,7 +163,10 @@ const tellsRuns = (rows: readonly string[][], index: number) => { const texts = 
 const TASK_CLASS = /^(?:[A-Z]\w*(?:Operator|Sensor)|_\w+)?$/;
 const kindsOfTasks = (rows: readonly string[][], index: number) => { const texts = rows.map(row => (row[index] ?? "").trim()); return texts.some(Boolean) && texts.every(text => TASK_CLASS.test(text)); };
 /** Computers and programs a step ran on ("Hostname", "runner_name"), never the step where another column could be. */
-const MACHINE_WORD = /(^|[^a-z])(host|hostname|server|servername|node|machine|computer|workstation|runner|pod|container|cluster|robot|browser|user[ _-]?agent|primary[ _-]referenced[ _-]element)([^a-z]|$)/;
+/** The number of a step on a route ("OPER_NO", "OPN_SEQ"); an "Operation No" may be a hospital's. */
+const OPERATION_NO = /^(?:oper|opn)[ _-]?(?:no|nr|num|number|seq|id)$/;
+/** Round LM-C329: "EQP_ID", "EQPT", as chip factories write equipment. */
+const MACHINE_WORD = /(^|[^a-z])(host|hostname|server|servername|node|machine|eqpt?|computer|workstation|runner|pod|container|cluster|robot|browser|user[ _-]?agent|primary[ _-]referenced[ _-]element)([^a-z]|$)/;
 /** Round LM-C93: whether a column is named for one. */
 export const machineNamed = (name: string) => hinted(name, MACHINE_WORD);
 /** Round LM-C93: what a visitor looks at, the step of their way where nothing says what they did ("page" beside "device"). */
@@ -357,7 +360,7 @@ const PLANNED_HINT = /[a-z][ _-](?:senast|senest)$|^(?:agreed|vereinbart(?:e[rs]
 // Round LM-C71: a warehouse's "TRAN_TYPE" and "TRAN_DESC", a conversation's "part_type".
 // Round LM-C134: "Vorgangscode", "Bewegungsschlüssel": an office's or a laboratory's steps in numbers.
 // Round LM-C238: "Buchungsart" of a time clock ("Kommen", "Pause Beginn"), "Buchungstext" of a bank ("KARTENZAHLUNG").
-const EVENT_KIND = /buchungs(?:art|typ|text)$|(^|[^a-z])(?:milestone|op|operation|stage|phase|step)[ _-]?(?:code|cd|desc|descr|description|name|nm|txt)$|(?:vorgangs?|schritt|ereignis|aktivitats|aktions|bewegungs|prozess|arbeitsgang|meldungs|tatigkeits)[ _-]?(?:code|schlussel|kz)$|(^|[^a-z])(history|event|action|activity|segment|part|tran|trans|transaction|txn|movement|encounter|outcome|intake|disposition)[ _-]?(type|kind|name|code|desc|description)$|^work[ _-]?type$/;
+const EVENT_KIND = /buchungs(?:art|typ|text)$|(^|[^a-z])(?:milestone|op|opn|oper|operation|stage|phase|step)[ _-]?(?:code|cd|desc|descr|description|name|nm|txt)$|(?:vorgangs?|schritt|ereignis|aktivitats|aktions|bewegungs|prozess|arbeitsgang|meldungs|tatigkeits)[ _-]?(?:code|schlussel|kz)$|(^|[^a-z])(history|event|action|activity|segment|part|tran|trans|transaction|txn|movement|encounter|outcome|intake|disposition)[ _-]?(type|kind|name|code|desc|description)$|^work[ _-]?type$/;
 /** A number that says of which kind a row is ("PostHistoryTypeId", "status_id"). */
 const KIND_CODE = /(^|[^a-z])milestone[ _-]?(?:code|cd)$|(?:vorgangs?|schritt|status|ereignis|aktivitats|aktions|bewegungs|prozess|arbeitsgang|meldungs|tatigkeits)[ _-]?(?:code|schlussel|kz)$|(^|[^a-z])(type|kind|status|state|stage|step|event|action|activity|operation)([ _-]?(id|code|no|nr))?$/;
 /** A column of what a value became ("List After" beside "List Before", "New status" beside "Old status"). */
@@ -828,7 +831,10 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
       || surelyStep(column.name) && !caseNamed(column.name) && !subjectNamed(column.name) && column.distinct <= 20 && repeating.some(other => other.distinct >= column.distinct * 3 && other.filled >= most * 0.9 && !personNamed(other.name) && !surelyStep(other.name) && !hinted(other.name, AMOUNT_NAME)) ? 3 : 0;
     // Round LM-C134: a table of careers goes by the staff's numbers, one of orders has them for who did it.
     const ownStaff = (column: ColumnProfile) => hinted(column.name, PERSON_NUMBER) && caseNamed(column.name) && !repeating.some(other => other !== column && (whichCase(other.name) || subjectNamed(other.name) || other.distinct > column.distinct && other.numbers >= other.filled * 0.9 && !hinted(other.name, AMOUNT_NAME) && !hinted(other.name, PART_OF_TIME)));
-    const score = (column: ColumnProfile) => machine(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || ownStaff(column) || trialSubject(rows, column) ? thingNamed(column.name) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column) - kind(column) - (parts.get(column)!.length ? 3 : 0) + (described.has(column) ? 1 : 0);
+    // Round LM-C329: nor is a machine by its id beside the lots it works on: of the first 200 rows of a chip factory's history "EQP_ID" named 30
+    // machines and "LOT_ID" 27 lots, so the machines were the cases and the lots their steps. Nor is an operation's number, of which 20 rows have few.
+    const worksOn = (column: ColumnProfile) => !machine(column) && (hinted(column.name, MACHINE_WORD) || OPERATION_NO.test(folded(column.name).trim())) && repeating.some(other => other !== column && subjectNamed(other.name) && whichCase(other.name) && !hinted(other.name, MACHINE_WORD) && other.filled >= most * 0.9) ? 1 : 0;
+    const score = (column: ColumnProfile) => machine(column) - worksOn(column) - doer(column) - says(column) - measured(column) - state(column) + (whichCase(column.name) || run(column) || ownStaff(column) || trialSubject(rows, column) ? thingNamed(column.name) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column) - kind(column) - (parts.get(column)!.length ? 3 : 0) + (described.has(column) ? 1 : 0);
     // An id that every step has of its own, shared by its start and its end alone (bupaR's "handling_id" beside "patient"), is no case.
     const single = marks ? repeating.filter(column => stepOfItsOwn(rows, column.index, marks.index) && repeating.some(other => other !== column && score(other) > 0 && !personNamed(other.name) && other.distinct < column.distinct && within(rows, column.index, other.index))) : [];
     // Round LM-C149: with nothing else to go by, a temperature is no case either: the log is one of a machine's or a person's, split at its pauses.
@@ -1025,7 +1031,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
   }
   const doer = doerBeside(names, rows, guess);
   if (doer) guess.resourceColumn = doer;
-  if (ofItsCustomers(names, rows, guess)) delete guess.resourceColumn;
+  if (ofItsCustomers(names, rows, guess) || namesHomes(names, rows, guess.resourceColumn)) delete guess.resourceColumn;
   guess.lifecycleColumn ??= guessLifecycleColumn(names, rows, taken(), guess.caseColumn);
   if (!guess.lifecycleColumn) delete guess.lifecycleColumn;
   return guess;
@@ -1038,6 +1044,15 @@ const SORT_OF = /(^|[^a-z])(?:type|category|class|priority|severity|status|kateg
 const SOME_USER = /^(?:(?:app|web|end|external|distinct|anonymous)[ _-]?)?(?:users?|usr|login|member|person|nutzer|benutzer|usuario|utilisateur|utente|gebruiker)[ _-]?(?:id|name|nr|no|number|key|uuid|e-?mail|code)?$/;
 /** So many cases tell that, and this share of them has a user of its own. */
 const CUSTOMERS_CASES = 20, CUSTOMERS_OWN = 0.6;
+const HOME = /^(?:unit|apartment|apt|flat|suite|room|wohnung|wohneinheit|appartement|logement|apartamento|piso|appartamento)(?:[ _-]?(?:no|nr|number|num|id))?\.?$/;
+/** "2C", "104", "B-12". */
+const DOOR = /^(?:\d{1,5} ?[A-Z]?|[A-Z] ?-?\d{1,4})$/i;
+/** Round LM-C329: whether the resource is the flat that something was done in: "Unit" of a property's work orders reads like a team's name. */
+export function namesHomes(names: readonly string[], rows: readonly string[][], column: string | undefined): boolean {
+  if (column === undefined || !HOME.test(folded(column).trim())) return false;
+  const index = names.indexOf(column), told = rows.map(row => (row[index] ?? "").trim()).filter(Boolean);
+  return told.length > 0 && told.filter(value => DOOR.test(value)).length >= told.length * 0.9;
+}
 /**
  * Round LM-C210: 6,000 rentals of 2,205 users opened with those as who did the steps: Resources said for whom of them cases wait and asked
  * which one is a robot. Who has one case, or now and then another, and is on all of its events, is its customer and stays a column of the log.
@@ -1134,6 +1149,27 @@ export function reasonOfStep(names: readonly string[], rows: readonly string[][]
     if (index === at || index === of || !REASON.test(folded(name).trim())) return false;
     const together = new Set(rows.map(row => `${cell(row, at)}\n${cell(row, index)}`)).size;
     return together <= Math.min(FINEST, rows.length / 5) && stays.filter(([last, row]) => cell(last, index) !== cell(row, index)).length >= stays.length * 0.75;
+  }) ?? null;
+}
+
+/** Messages that tell how something stands ("StatusNotification", "status_changed", "State update"), and the column of what they told. */
+const TELLS_STATUS = /(?:^|[^a-z])(?:status|state|zustand|statut|estado|stato)(?:[^a-z]|$)/, STATUS_TOLD = /(?:^|[^a-z.]|\.)(?:status|state|zustand|statut|estado|stato)$/;
+/** States such a message may tell, and rows it must be. */
+const MOST_STATES = 20, TOLD_ROWS = 10;
+/**
+ * Round LM-C329: of a charging station's messages "StatusNotification" comes three times a session, and only the "status" beside it, which no other
+ * message has, says that the car was charging or the plug broke down. That 24% of the sessions of one model end in "Faulted" was told of a column.
+ */
+export function statusOfStep(names: readonly string[], rows: readonly string[][], step: string | undefined): string | null {
+  const at = step === undefined ? -1 : names.indexOf(step);
+  if (at < 0) return null;
+  const cell = (row: readonly string[], index: number) => (row[index] ?? "").trim(), tells = new Set(rows.map(row => cell(row, at)).filter(value => hinted(value, TELLS_STATUS)));
+  const steps = new Set(rows.map(row => cell(row, at)).filter(Boolean)).size;
+  if (!tells.size || tells.size === steps || steps < 3) return null;
+  return names.find((name, index) => {
+    if (index === at || !hinted(name.trim(), STATUS_TOLD) || oldValueColumn(name)) return false;
+    const told = rows.filter(row => cell(row, index));
+    return told.length >= TOLD_ROWS && told.every(row => tells.has(cell(row, at))) && told.length >= 0.9 * rows.filter(row => tells.has(cell(row, at))).length && new Set(told.map(row => cell(row, index))).size > 1 && new Set(told.map(row => cell(row, index))).size <= MOST_STATES;
   }) ?? null;
 }
 

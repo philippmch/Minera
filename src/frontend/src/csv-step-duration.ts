@@ -55,6 +55,36 @@ function timestampSide(names: readonly string[], rows: readonly string[][], time
   return asStart < asEnd ? "start" : "end";
 }
 
+/** Rows of a case with one after them that tell, and the part of them whose days are the ones until it. */
+const STAYS = 8, STAYED = 0.95;
+
+/**
+ * Round LM-C329: "Stage Duration (Calendar Days)" of a CRM's history of its deals only counts the days until the deal's next row, which the times say
+ * to the minute. Read as a step's length it ended every stage at a whole number of days, and what was left over came out as waits: "From “Needs
+ * Analysis” to “Value Proposition” it typically takes 1 day where “Needs Analysis” is on a Sunday".
+ */
+function daysToNextRow(rows: readonly string[][], timeAt: number, caseAt: number, index: number, column: DurationColumn): boolean {
+  if (caseAt < 0 || column.written || column.reading.unit !== "d") return false;
+  const cases = new Map<string, Array<{ time: number; days: number }>>();
+  for (const row of rows) {
+    const time = changeTime(row[timeAt] ?? ""), text = (row[index] ?? "").trim(), days = text === "" ? NaN : Number(text), key = row[caseAt] ?? "";
+    if (!Number.isFinite(time)) continue;
+    if (Number.isFinite(days) && !Number.isInteger(days)) return false;
+    const list = cases.get(key);
+    if (list) list.push({ time, days }); else cases.set(key, [{ time, days }]);
+  }
+  let told = 0, same = 0;
+  for (const list of cases.values()) {
+    list.sort((a, b) => a.time - b.time);
+    for (let i = 1; i < list.length; i++) {
+      const { time, days } = list[i - 1], until = (list[i].time - time) / 86_400_000;
+      if (Number.isNaN(days) || until < 2 && days < 2) continue;
+      told++; if (Math.abs(days - until) <= 1) same++;
+    }
+  }
+  return told >= STAYS && same >= STAYED * told;
+}
+
 /**
  * The columns that may hold how long each step took beside the timestamp column, the likeliest first; none where the
  * log has a start (or an end) beside it, or where its times are dates without a time of day.
@@ -78,7 +108,7 @@ export function stepDurationColumns(names: readonly string[], rows: readonly str
     if (!column || !named && (!column.written || column.clock) || column.largest <= 0) return [];
     // One value a case is the case's duration, not each step's.
     const ofCase = caseAt >= 0 && caseLevelDate(rows, caseAt, index);
-    const picked = named && !ofCase && (column.written || column.reading.unit !== null) && column.filled >= rows.length * 0.2;
+    const picked = named && !ofCase && (column.written || column.reading.unit !== null) && column.filled >= rows.length * 0.2 && !daysToNextRow(rows, at, caseAt, index, column);
     return [{ ...column, name, picked, side: timestampSide(names, rows, timeColumn!, caseColumn, column, index),
       score: (picked ? 4 : 0) + (named ? 2 : 0) + (/durat|dauer|handl/.test(plain(name)) ? 1 : 0) }];
   });

@@ -8,6 +8,7 @@
 import { kindColumns, NO_VALUE, type CaseColumn } from "./case-columns";
 import { beyondLuck, errorsAmong, fewestOf } from "./chance";
 import type { ComparisonText } from "./compare";
+import { plannedColumnName } from "./csv-column-guess";
 import type { OnPlan } from "./on-plan";
 import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
@@ -41,7 +42,7 @@ const GAP = 0.15, TIMES = 2;
 const ENOUGH = 0.5, SAME_FIRST = 0.9;
 const MOST_TOLD = 2;
 /** Cases with a late deadline that have not done a step, and others that have, at most, for the step to be what put it off. */
-const MOVED_IT = 0.02;
+const MOVED_IT = 0.05;
 /** Round LM-C324: a rare one of the others has the step and a date it moved by less: all of the one side and one in twenty of the other are the step's doing as well. */
 const MOVED_LESS = 0.05;
 /** Cases read to see what a date is counted from, the numbers of days that make up nearly all of them where it is, and the part of them that is; and the part with a step on the day itself for it to be a day agreed on. */
@@ -100,8 +101,9 @@ export function* farAheadSlices({ table, running, later, end }: LogCases, plans:
         if (Math.abs(share - beside) < GAP || Math.max(share, beside) < TIMES * Math.min(share, beside)) continue;
         const mean = all[what] / known, weight = Math.abs(share - beside) / Math.sqrt(mean * (1 - mean) * (1 / cases + 1 / others));
         if (top && weight <= top.weight) continue;
+        // Round LM-C329: "Scheduled Start" of a work order as well, which is set anew once an estimate was asked for.
         // Round LM-C320: "100% of the cases whose “Uiterste beslisdatum” is 60 days or more after “Aanvraag ontvangen” go through “Beslistermijn verlengd”, none of the others": the step moved the date.
-        if (!below && what < names.length && share >= 1 - MOVED_IT && beside <= MOVED_LESS && deadlineName(label)) { top = null; break; }
+        if (!below && what < names.length && share >= 1 - MOVED_IT && beside <= MOVED_LESS && (deadlineName(label) || plannedColumnName(label))) { top = null; break; }
         const isLate = what >= names.length;
         top = { label, first, days, below, step: isLate ? plan[what - names.length].step : what, late: isLate, weight, ids: new Int32Array(0),
           ...(below ? { held: fewer, cases: others, othersHeld: more, others: cases } : { held: more, cases, othersHeld: fewer, others }) };

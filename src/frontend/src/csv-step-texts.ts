@@ -19,7 +19,8 @@ import { mergedBy, stepOf, varyingSteps } from "./program-log";
 import { tableJob } from "./table-jobs";
 import { eachPieceBy, fileRewrittenBy } from "./table-work";
 
-const TEXT_NAME = /(?:^|[^a-z])(?:subject|summary|betreff|onderwerp|asunto|objet|oggetto|message|msg|note|notes|text|log|entry|description|desc|details?|event|activity|action|meldung|nachricht|notiz|beschreibung|ereignis|aktivitat|aktion|mensaje|descripcion|libelle|evenement|bericht|omschrijving)(?:$|[^a-z])/;
+/** Round LM-C329: also in Portuguese, Italian, Polish, Czech, the Nordic languages and Turkish: 560 cases of a Brazilian office's "Descrição" had 1,270 steps, "Assinado Documento 1625738 …" each. */
+const TEXT_NAME = /(?:^|[^a-z])(?:subject|summary|betreff|onderwerp|asunto|objet|oggetto|message|msg|note|notes|text|log|entry|description|desc|details?|event|activity|action|meldung|nachricht|notiz|beschreibung|ereignis|aktivitat|aktion|mensaje|descripcion|libelle|evenement|bericht|omschrijving|descricao|andamento|movimentacao|ocorrencia|evento|assunto|mensagem|historico|texto|descrizione|messaggio|attivita|opis|zdarzenie|popis|udalost|beskrivning|beskrivelse|handelse|haendelse|kuvaus|tapahtuma|aciklama)(?:$|[^a-z])/;
 const plain = (name: string) => name.normalize("NFD").replace(/\p{M}/gu, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
 const REPLY_OF = /subject|betreff|onderwerp|asunto|objet|oggetto/;
 /** Different texts from which on they are read without their values, and how many steps may be left. */

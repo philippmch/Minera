@@ -50,6 +50,17 @@ function placesOf(traces: readonly Trace[], { key, values }: AttributeBreakdown)
   return coded ? (index, event) => { const code = coded.codes[coded.starts[index] + event]; return byCode[code] ??= read(coded.texts[code - 1]); } : (index, event) => read(cellIn(traces[index], event, key));
 }
 
+/**
+ * Round LM-C329: whether two values of a column are the two ends of one wait: a bag read again at another reader. "From “SCREENED” with Location
+ * “HBS-L1” to doing it again it takes 1.3 minutes" and "… to doing it again with Location “HBS-L2” it takes 1.3 minutes" are the same times.
+ */
+const sameWait = (one: OwnStandOut, two: OwnStandOut): boolean => {
+  const [a, b] = [one.found, two.found];
+  return one.key === two.key && a.way !== b.way && a.way !== "work" && b.way !== "work" && Boolean(a.at && b.at) && a.at!.from === b.at!.from && a.at!.to === b.at!.to && Math.abs(a.at!.mean - b.at!.mean) <= ALIKE * Math.max(a.at!.mean, b.at!.mean);
+};
+/** The part two averages of the same times may be apart by, as a few of them have another value at one end. */
+const ALIKE = 0.02;
+
 /** The values at whose own steps it takes longer or shorter than at the same steps with others, where the rest of the same cases takes as usual: those that make most of a difference first. */
 export function* ownStandOutSlices(table: FlatCases, traces: readonly Trace[], columns: readonly AttributeBreakdown[], measure: SpanMeasure): Slices<OwnStandOut[]> {
   const entries = asked(columns, traces.length), errors = errorsAmong(WAYS * entries.reduce((sum, { values }) => sum + values.length, 0)), out: OwnStandOut[] = [];
@@ -69,7 +80,7 @@ export function* ownStandOutSlices(table: FlatCases, traces: readonly Trace[], c
     const both = told.map(() => 0);
     let own = 0;
     if (told.length) yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) for (let event = stepsIn(traces[index]).length - 1; event >= 0; event--) if (at(index, event)) { own++; told.forEach((other, number) => { if (other.at(index, event)) both[number]++; }); } });
-    if (!both.some((count) => count >= WITHIN * own)) told.push({ item, at });
+    if (!both.some((count) => count >= WITHIN * own) && !told.some((other) => sameWait(other.item, item))) told.push({ item, at });
     if (told.length === TOLD) break;
   }
   return told.map(({ item }) => item);

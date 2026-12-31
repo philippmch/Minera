@@ -12,6 +12,7 @@ import { chat } from "./json-chats";
 import { supplyFeeds } from "./json-epcis";
 import { planFeeds } from "./json-project";
 import { forgeFeeds } from "./json-forges";
+import { learningFeeds } from "./json-learning";
 import { runFeeds } from "./json-runs";
 import { capital, count, inner, inWords, isObject, known, listed, most, objects, under, word, type Json, type JsonFeed, type JsonObject } from "./json-values";
 
@@ -228,7 +229,7 @@ function inOrder(records: readonly JsonObject[], ordered = false): JsonObject[] 
 
 /** What a parsed document says when it is one of these systems'; null for any other. */
 export function jsonFeed(value: unknown): JsonFeed | null {
-  for (const read of [jira, trello, stripe, kubernetes, zendesk, openTelemetry, zipkin, cloudTrail, freshdesk, ...careFeeds, ...forgeFeeds, ...runFeeds, ...supplyFeeds, ...planFeeds, chat]) {
+  for (const read of [jira, trello, stripe, kubernetes, zendesk, openTelemetry, zipkin, cloudTrail, freshdesk, ...careFeeds, ...forgeFeeds, ...runFeeds, ...supplyFeeds, ...planFeeds, ...learningFeeds, chat]) {
     const feed = read(value as Json);
     if (feed) return { ...feed, records: inOrder(feed.records, feed.ordered) };
   }
