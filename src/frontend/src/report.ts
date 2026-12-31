@@ -1476,7 +1476,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
     ...(f.answers?.length ? [{ kind: "text" as const, small: true, text: [answersNote(f.answers, duration)!] }] : []),
     ...(tied ? [{ kind: "text" as const, small: true, text: [`On an average day of the log, the cases in progress add up to ${namedWithUnit(f.amount!.label).say(amountText(roughly(tied.all)))} (${namedWithUnit(f.amount!.label).name}); the last column says how much of it waits where.`] }] : []),
     { kind: "table", columns: [{ header: "From" }, { header: "To" }, { header: "Times", right: true }, { header: "Typical wait", right: true }, { header: "Average wait", right: true }, { header: "Share of all waiting", right: true }, ...(tied ? [{ header: "Tied up", right: true }] : [])],
-      rows: f.waits.slice(0, ROWS).map((wait) => [wait.from, wait.to, count(wait.count), duration(wait.median), duration(wait.mean), shareCell(wait.share, 1), ...(tied ? [amountText(tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0)] : [])]) });
+      rows: f.waits.slice(0, ROWS).map((wait) => [wait.from, wait.to, count(wait.count), duration(wait.median), duration(wait.mean), shareCell(wait.share, 1), ...(tied ? [amountText(roughly(tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0))] : [])]) });
   if (f.spans?.length) waits.push(
     { kind: "subheading", text: "Steps that wait for each other while others go on" },
     { kind: "text", small: true, text: ["Other steps often come between these, so the waits above show only parts of this time."] },

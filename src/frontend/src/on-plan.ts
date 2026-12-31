@@ -16,6 +16,7 @@
 // can say whether that was late. The day after it is.
 
 import { arrivesWith } from "./agreed-times";
+import { namesTheDoers } from "./doer-ids";
 import type { CaseDate } from "./case-dates";
 import { nearestDay, type ClockPlan } from "./clock-plans";
 import { compareMedians, saysNothing, stepsNamedLike, stepsNamedSo } from "./attribute-breakdown";
@@ -371,7 +372,11 @@ function withPeople({ columns, people }: FlatCases, places: Int32Array): CaseCol
   if (!people || people.names.length > MOST_PEOPLE) return all;
   const of = Uint8Array.from(places, (place) => place < 0 || people.of[place] < 0 ? NO_VALUE : people.of[place]);
   // Where the same one always does it nobody else can be held against them.
-  if (new Set(of.filter((place) => place !== NO_VALUE)).size > 1) all.set(BY, { label: BY, values: people.spelled ?? people.names, of, tells: true });
+  if (new Set(of.filter((place) => place !== NO_VALUE)).size > 1) {
+    // Their ids say no more than their names do.
+    for (const [key, column] of all) if (namesTheDoers(column.label, of.length, (at) => column.of[at], (at) => of[at], NO_VALUE)) all.delete(key);
+    all.set(BY, { label: BY, values: people.spelled ?? people.names, of, tells: true });
+  }
   return all;
 }
 

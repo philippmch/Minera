@@ -8,6 +8,7 @@ import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
 import { kindColumns } from "./case-columns";
 import { alikeInSize, countsOfCases } from "./case-counts";
 import type { ComparisonText } from "./compare";
+import { namesTheDoers } from "./doer-ids";
 import { helped, type HelpWanted } from "./finding-help";
 import type { ItsDay } from "./before-date";
 import type { FlatCases } from "./flat-cases";
@@ -183,7 +184,7 @@ function* waitsOf({ table: asRead, running }: Pick<LogCases, "table" | "running"
       };
       let stays = told;
       // Round LM-C206: the counts first: whoever is no longer slow beside jobs of one size gets the larger ones, which Resources says.
-      const byKind: { kindOf: (at: number) => number; count?: (typeof counts)[number]; column?: { label: string; values: readonly string[] } }[] = [...counts.map((count) => ({ kindOf: (at: number) => count.of[cases[at]], count })), { kindOf: (at) => before[at] }, ...kinds.map(({ of, label, values }) => ({ kindOf: (at: number) => of[cases[at]], column: { label, values } }))];
+      const byKind: { kindOf: (at: number) => number; count?: (typeof counts)[number]; column?: { label: string; values: readonly string[] } }[] = [...counts.map((count) => ({ kindOf: (at: number) => count.of[cases[at]], count })), { kindOf: (at) => before[at] }, ...kinds.filter(({ of, label }) => !namesTheDoers(label, who.length, (at) => of[cases[at]], (at) => who[at])).map(({ of, label, values }) => ({ kindOf: (at: number) => of[cases[at]], column: { label, values } }))];
       const only = new Map<number, NonNullable<SlowHands["only"]>>();
       for (const { kindOf, count, column } of byKind) {
         if (!stays.length) break;

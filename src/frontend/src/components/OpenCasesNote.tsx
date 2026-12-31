@@ -2,6 +2,7 @@ import { useState } from "react";
 import { markEnd, unmarkEnd, useShownEndMarks } from "../end-marks";
 import { cutName } from "../display-label";
 import { howFarTable, likelyEnd, measuresAnswers, mostStop, STOPPED_CASES_TEXT, worstDropOff, type AskedNote, type CaseEndings, type CutSide, type DropOff, type OpenCases, type StoppedCases } from "../open-cases";
+import { openWords } from "../still-open";
 import { durationCell, longDuration } from "../timing-overview";
 import { numberFormat } from "../types";
 import { FoldingNote } from "./FoldingNote";
@@ -23,7 +24,7 @@ function Side({ side, end, when }: { side: CutSide; end: boolean; when: string }
   return (
     <>
       <strong>{numberFormat.format(side.ids.length)} case{one ? " was" : "s were"}{seen && !steps.length ? "" : " probably"} {end ? "still running when the log ends" : "already running when the log begins"}</strong> ({when}):{" "}
-      {openRows > 0 && <>{openRows === side.ids.length ? one ? "it has" : "they have" : `${numberFormat.format(openRows)} of them ${openRows === 1 ? "has" : "have"}`} steps in the file that nobody has done yet.{(there > 0 || steps.length > 0) && " "}</>}
+      {openRows > 0 && <>{openRows === side.ids.length ? one ? "it" : "they" : `${numberFormat.format(openRows)} of them`} {openWords(openRows === 1)}.{(there > 0 || steps.length > 0) && " "}</>}
       {there > 0 && <>
         {there === side.ids.length ? one ? "its" : "their" : `${openRows > 0 ? "Of" : "of"} ${numberFormat.format(there)} the`} {seen ? `last state is one that others go on from, and the file shows ${there === 1 ? "it" : "them"} in it up to its end` : "last step has started and not ended"}:{" "}
         {unended.slice(0, SHOWN_STEPS).map(({ activity, name, cases }, index) => <span key={activity} title={name}>{index > 0 ? ", " : ""}“{cutName(name)}” ({numberFormat.format(cases)})</span>)}

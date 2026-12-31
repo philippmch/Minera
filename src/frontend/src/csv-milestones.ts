@@ -38,7 +38,7 @@ import { datesAndWords, namesNoDay, saysMore, wordsColumn } from "./date-words";
 import { rowHash, RowHashes } from "./row-hash";
 import { ownPart, tableJob, type Told } from "./table-jobs";
 import { eachPieceBy, fileJoinedBy, fileRewrittenBy, helped } from "./table-work";
-import { isGivenUp } from "./verdict-words";
+import { isGivenUp, isRefusal } from "./verdict-words";
 
 /** The picker's Activity and Timestamp choices for "each date column is a step" (never a column's name). */
 export const MILESTONE_ACTIVITY = "\u0000steps from date columns";
@@ -258,7 +258,7 @@ function stillToCome(names: readonly string[], rows: readonly string[][], dates:
 /** What of the rows is still to come, by their status or, where none says so, by the day the file was made. */
 function toCome(...given: Parameters<typeof onlyPlanned>): { planned?: OnlyPlanned; still?: StillToCome; stopped?: GivenUp; away?: StayedAway } {
   const byStatus = { ...onlyPlanned(...given), ...stayedAway(...given) };
-  return byStatus.planned?.ahead.length ? { ...byStatus, ...givenUp(given[0], given[1], given[2]) } : { ...byStatus, ...stillToCome(...given), ...givenUp(given[0], given[1], given[2]) };
+  return byStatus.planned?.ahead.length ? { ...byStatus, ...givenUp(...given) } : { ...byStatus, ...stillToCome(...given), ...givenUp(...given) };
 }
 /** Round LM-C335: a status column, its values that say that nobody came, and the column of when they were expected. */
 export interface StayedAway extends GivenUp { at: string }
@@ -291,26 +291,36 @@ function stayedAway(names: readonly string[], rows: readonly string[][], dates: 
 export interface GivenUp { status: string; values: string[] }
 /** The part of these rows that must lack the last step, and of the others that must have it. */
 const NOT_THERE = 0.9, GET_THERE = 0.5;
+/** Round LM-C339: when somebody said no ("Rejected On", "Ablehnungsdatum"). */
+const REFUSED_ON = /reject|refus|declin|denied|denial|disapprov|turned down|sent back|pushed back|abgelehnt|ablehnung|zuruckgewiesen|rechaz|deneg|respint|rifiut|afgewezen|afwijz|afgekeurd/;
 /**
  * Round LM-C319: a repair or an order that was cancelled after it was made has the dates until then, and in its "Status" that it was cancelled. The
  * table has no time for that, so it stopped as if it were still under way: "92% of the cases end with “Paid” and 8% with “Reserved”". Such a row gets
  * a last step called as its status, at the time of the last thing that was done.
  */
-function givenUp(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[]): { stopped?: GivenUp } {
+function givenUp(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[], dayFirst: boolean): { stopped?: GivenUp } {
   const steps = dates.filter((date) => date.step && !date.notes && !date.day && date.status === undefined);
   if (steps.length < 2 || steps.some((date) => OFF_ON.test(nameWords(date.name).map(plain).join(" ")))) return {};
+  // A list with a date for it, or with what was decided on one, has that step already.
+  const refusedOn = dates.some((date) => REFUSED_ON.test(nameWords(date.name).map(plain).join(" ")) || date.outcome !== undefined && rows.some((row) => isRefusal(row[names.indexOf(date.outcome!)] ?? "")));
   const at = steps.map(({ name }) => names.indexOf(name)), has = (row: readonly string[], column: number) => { const text = (row[column] ?? "").trim(); return text !== "" && !NO_VALUE.test(text); };
   for (const [column, status] of names.entries()) {
     // Round LM-C320: nor a status whose date is a step: a permit was “withdrawn” twice.
     if (dates.some(({ name, outcome, status: now }) => name === status || outcome === status || now === status) || !STATUS_OF_ROW.test(plain(status.trim()))) continue;
     const said = rows.map((row) => (row[column] ?? "").trim()), all = [...new Set(said)].filter(Boolean);
     if (all.length < 2 || all.length > MOST_STATUSES) continue;
-    const others = rows.filter((_, row) => !isGivenUp(said[row]) && !DID_NOT_COME.test(said[row]));
+    // Round LM-C339: or turned down: 44 building permits with the status "Denied" had their dates until the review, and "stop early" was said of them.
+    const over = (value: string) => isGivenUp(value) || !refusedOn && isRefusal(value);
+    const others = rows.filter((_, row) => !over(said[row]) && !DID_NOT_COME.test(said[row]));
+    // A repair whose quote was declined is collected like the others: it is over as they are.
+    const lasts = at.map(() => 0);
+    for (const row of others) { const times = at.map((place) => fileTime(row[place], dayFirst)), most = Math.max(...times.filter(Number.isFinite)); times.forEach((time, place) => { if (time === most) lasts[place]++; }); }
+    const atLast = [at[lasts.indexOf(Math.max(...lasts))]];
     const values = all.filter((value) => {
-      if (!isGivenUp(value)) return false;
+      if (!over(value)) return false;
       const own = rows.filter((row, index) => said[index] === value && at.some((place) => has(row, place)));
       // They never come to a step most others do: a booking keeps its arrival and departure, and says nothing of when it was given up.
-      return own.length >= CALLED_OFF_ROWS && at.some((place) => own.filter((row) => !has(row, place)).length >= NOT_THERE * own.length && others.filter((row) => has(row, place)).length >= GET_THERE * others.length);
+      return own.length >= CALLED_OFF_ROWS && (isGivenUp(value) ? at : atLast).some((place) => own.filter((row) => !has(row, place)).length >= NOT_THERE * own.length && others.filter((row) => has(row, place)).length >= GET_THERE * others.length);
     });
     if (values.length) return { stopped: { status, values } };
   }
@@ -937,7 +947,7 @@ export function clockMilestones(names: readonly string[], rows: readonly string[
   const dayFirst = slashDatesDayFirst([...days, ...columns.filter(({ name }) => whole.some((date) => date.name === name))].flatMap((column) => column.values.filter(Boolean)));
   return {
     caseColumn: caseColumn?.name ?? null, ...(eachRow ? { likely: true, eachRow } : own ? {} : { caseDay: main.name }), ...(again && !lines ? { again: true } : {}), dayFirst,
-    dates, ...calledOffOn(names, rows, dates, main.name, dayFirst), ...givenUp(names, rows, dates),
+    dates, ...calledOffOn(names, rows, dates, main.name, dayFirst), ...givenUp(names, rows, dates, dayFirst),
   };
 }
 

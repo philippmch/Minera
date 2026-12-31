@@ -11,6 +11,7 @@ import { RUNNING, STOPPED, runningCaseSlices, stalledCasesOf } from "./case-targ
 import { flatSpan, type FlatCases } from "./flat-cases";
 import { edgeKey } from "./layout";
 import { OPEN_ROWS, unendedSlices } from "./open-steps";
+import { openWords } from "./still-open";
 import { hours, type SheetTable } from "./sheet-export";
 import { hiddenKey, inChunks, sharedSlices, type Slices } from "./slices";
 import { middleOf } from "./timing-overview";
@@ -169,7 +170,7 @@ export function standingWords(rows: readonly StepStanding[], last = false): stri
   // Round LM-C299: or the file has steps of theirs that nobody has done yet (still-open.ts).
   const undone = rows.reduce((sum, row) => sum + (row.undone ?? 0), 0);
   if (!ongoing && !undone) return `${one ? "has" : "have"} got no further than a step most cases go on from`;
-  const ways = [...(undone ? [`${one ? "has" : "have"} steps in the file that nobody has done yet`] : []), ...(ongoing ? [`${one ? "is" : "are"} at a step that has not ended`] : []), ...(ongoing + undone < cases ? ["have got no further than one most cases go on from,"] : [])];
+  const ways = [...(undone ? [openWords(one)] : []), ...(ongoing ? [`${one ? "is" : "are"} at a step that has not ended`] : []), ...(ongoing + undone < cases ? ["have got no further than one most cases go on from,"] : [])];
   return ways.length > 2 ? `${ways[0]}, ${ways[1]}, or ${ways[2]}` : ways.join(", or ");
 }
 

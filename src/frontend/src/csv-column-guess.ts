@@ -28,6 +28,7 @@ import {sampleEndColumn} from "./step-durations";
 import {BED_STEP} from "./bed-moves";
 import {inOwnLanguage} from "./own-language";
 import {ranBeside} from "./csv-run-states";
+import {operationRoles} from "./operation-numbers";
 
 const MONTH_NAME = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
 const CLOCK = "(?:[ T,]+\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?(?:\\s*[ap]\\.?m\\.?)?)?";
@@ -256,6 +257,8 @@ export function measures(rows: readonly string[][], index: number, name: string)
 const THING_NAME = /(^|[^a-z])(product|produkt|category|kategorie|article|artikel|sku|material|store|filiale|warehouse|lager)([^a-z]|$)/;
 /** Round LM-C196: a "Warehouse task" or a "Material request" is no warehouse and no material: the terminals it was done at were the cases. */
 const TASK_NAME = /(?:task|order|transfer|movement|request|requisition|ticket|job|claim|return|auftrag|umlagerung|anforderung|bestellung|reklamation)$/;
+/** Round LM-C339: the number of what is sold or declared, of which many cases have the same ("Warennummer" of three goods beside the "MRN" of 70 customs declarations). */
+const GOODS_NUMBER = /^(?:waren|artikel|material|produkt|sach|teile|zolltarif|item|article|product|material|part|commodity|tariff|hs)[ _-]?(?:tarif)?(?:nr|no|num|number|nummer|code)\.?$/;
 const thingNamed = (name: string) => hinted(name, THING_NAME) && !TASK_NAME.test(folded(name).trim());
 const taskNamed = (name: string) => hinted(name, THING_NAME) && TASK_NAME.test(folded(name).trim());
 /**
@@ -539,6 +542,9 @@ export function withoutOther(roles: CsvRoleColumns, names: readonly string[], ro
   if (signers) return {...signers};
   const engine = engineRoles(names, rows) ?? clinicalRoles(names, rows);
   if (engine) return {...roles, ...engine};
+  // Round LM-C339: the operations of a plant's orders, by the order (operation-numbers.ts).
+  const operations = operationRoles(names, rows);
+  if (operations) { const {activityColumn: _, ...rest} = roles; return {...rest, ...operations}; }
   if (roles.resourceColumn && (calledForItsKind(names, rows, roles.resourceColumn) || names.includes(roles.resourceColumn) && kindsOfTasks(rows, names.indexOf(roles.resourceColumn)))) { const {resourceColumn: _, ...rest} = roles; roles = rest; }
   const {lifecycleColumn: lifecycle, ...others} = roles, at = lifecycle === undefined ? -1 : names.indexOf(lifecycle);
   const own = at >= 0 && rows.length >= 3 && /^transition$/i.test(lifecycle!.trim()) && !rows.some(row => LIFECYCLE_VALUE.test((row[at] ?? "").trim()) || stepMark(row[at] ?? "") !== null);
@@ -831,7 +837,7 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
       columns.some(step => step !== column && step.filled > 0 && step.numbers < step.filled * 0.5 && step.dates < step.filled * 0.5 && step.distinct <= step.filled * 0.5 && !within(rows, column.index, step.index)));
     // Nor whose case it is where nearly everybody has one ("Customer" or "E-mail" beside "Donation").
     const whose = (column: ColumnProfile) => PERSON_CASE.test(folded(column.name)) || rows.filter(row => /^\S+@\S+$/.test((row[column.index] ?? "").trim())).length >= column.filled * 0.9;
-    const partOf = (column: ColumnProfile) => whose(column) ? wholes.filter(other => !whose(other) && other.distinct >= column.distinct && other.distinct <= 1.2 * column.distinct && within(rows, other.index, column.index)) : column.distinct <= 20 && column.filled >= 40 && !whichCase(column.name) ? wholes.filter(other => other.distinct >= 1.5 * column.distinct && within(rows, other.index, column.index)) : [];
+    const partOf = (column: ColumnProfile) => whose(column) ? wholes.filter(other => !whose(other) && other.distinct >= column.distinct && other.distinct <= 1.2 * column.distinct && within(rows, other.index, column.index)) : column.distinct <= 20 && column.filled >= 40 && (!whichCase(column.name) || GOODS_NUMBER.test(folded(column.name).trim())) ? wholes.filter(other => other.distinct >= 1.5 * column.distinct && within(rows, other.index, column.index)) : [];
     const parts = new Map(repeating.map(column => [column, partOf(column)])), described = new Set([...parts.values()].flat());
     // Round LM-C324: nor is a machine what the rows are of where each id that comes back in one piece has one of it: five parcel machines ("target_machine_id")
     // were the cases of 600 parcels ("tracking_number").

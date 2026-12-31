@@ -15,12 +15,14 @@ export interface StillOpen {
   rows?: number;
   /** Round LM-C310: they are open as the file sees them in their last state up to its end (watched-until.ts), not for a row of theirs. */
   seen?: boolean;
+  /** Round LM-C339: the column that says so of the cases ("STATUS_CURRENT": In Review), not a row of theirs (stated-open.ts). */
+  stated?: string;
   /** Round LM-C310: none of the log's cases is unfinished, begun earlier or stopped early: they are what a timetable says. */
   complete?: boolean;
 }
 
 /** What tells two such lists apart: they are of one log. */
-export const openKey = (open: StillOpen | null | undefined): string => open ? [open.end, open.ids.length, open.ids[0], open.ids[open.ids.length - 1], open.seen, open.complete].join("\u0000") : "";
+export const openKey = (open: StillOpen | null | undefined): string => open ? [open.end, open.ids.length, open.ids[0], open.ids[open.ids.length - 1], open.seen, open.complete, open.stated].join("\u0000") : "";
 
 let shown: StillOpen | null = null, byId: ReadonlyMap<string, number | null> = new Map();
 /** Says which cases of the log on the screen are open; before anything is worked out from its cases. */
@@ -31,6 +33,8 @@ export function showStillOpen(open: StillOpen | null): void {
   byId = new Map(open?.ids.map((id, at) => [id, open.until[at]]));
 }
 export const shownStillOpen = (): StillOpen | null => shown;
+/** What is so of the cases that are open: "have steps in the file that nobody has done yet", "are still open by their “STATUS_CURRENT”". */
+export const openWords = (one: boolean): string => shown?.stated === undefined ? `${one ? "has" : "have"} steps in the file that nobody has done yet` : `${one ? "is" : "are"} still open by ${one ? "its" : "their"} “${shown.stated}”`;
 /** Round LM-C310: whether none of the cases of the log on the screen is unfinished. */
 export const allComplete = (): boolean => shown?.complete === true;
 

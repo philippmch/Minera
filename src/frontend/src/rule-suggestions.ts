@@ -478,6 +478,9 @@ const NUMBERED = /\d/, DATE = /^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}|^\d{1,2}:\d{2}|^
 /** Cases read to find the columns that number something. */
 const SAMPLED = 300;
 
+/** Round LM-C339: where somebody lives or is reached: "No two cases with the same ADDRESS" was made a rule of building permits, though a house may need two. */
+const WHERE_OR_WHOM = /address|adresse|anschrift|stra(?:ss|ß)e|street|direcci[oó]n|domicilio|indirizzo|endere[cç]o|adres|phone|telefon|tel[eé]fono|mobile|e-?mail|correo/iu;
+
 /** A document's number that a few cases share: the same invoice entered twice. */
 function* repeatedIdSlices(traces: readonly Trace[], table: FlatCases): Slices<Found[]> {
   const every = Math.max(1, Math.floor(traces.length / SAMPLED)), seen = new Map<string, { value: string; cases: number; changes: number; numbered: number }>();
@@ -493,7 +496,7 @@ function* repeatedIdSlices(traces: readonly Trace[], table: FlatCases): Slices<F
   }
   const steady = [...seen].filter(([, { cases, changes }]) => cases >= 20 && changes <= 0.02 * cases);
   const amounts = new Set((table.amounts?.columns ?? []).filter((column) => column.likely).map((column) => column.id)), found: Found[] = [];
-  for (const [id] of steady.filter(([id, { cases, numbered }]) => !amounts.has(id) && !amountNamed(columnLabel(id)) && !measureNamed(columnLabel(id)) && numbered >= 0.95 * cases).slice(0, 8)) {
+  for (const [id] of steady.filter(([id, { cases, numbered }]) => !amounts.has(id) && !amountNamed(columnLabel(id)) && !measureNamed(columnLabel(id)) && !WHERE_OR_WHOM.test(columnLabel(id)) && numbered >= 0.95 * cases).slice(0, 8)) {
     const groups = new Map<string, number[]>();
     let having = 0;
     yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) { const value = caseText(traces[index], id).toLowerCase(); if (!value) continue; having++; const group = groups.get(value); if (group) group.push(index); else groups.set(value, [index]); } });

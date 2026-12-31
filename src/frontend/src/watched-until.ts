@@ -10,6 +10,7 @@ import { MADE_UP_DAY } from "./made-up-day";
 import { TIMETABLE_COLUMNS } from "./program-readers";
 import { COMMENT, MESSAGE_COLUMN } from "./reply-threads";
 import { dayFirstColumn, parseStartTime, SEEN_UNTIL } from "./step-durations";
+import { statedOpenIn } from "./stated-open";
 import type { StillOpen } from "./still-open";
 
 /** A step hardly any case goes on from is where cases are over; so many of them must end there. */
@@ -36,7 +37,9 @@ async function readWatched(file: File, delimiter: string, { caseColumn, activity
   if (activityColumn === MESSAGE_COLUMN && csvRecords(head, true, 200).some((record) => csvHeaderNames(record, delimiter)[names.indexOf(MESSAGE_COLUMN)] === COMMENT)) return { ids: [], until: [], end, complete: true };
   const heard = names.includes(SEEN_UNTIL) ? undefined : lastSeenColumn(names);
   const at = [caseColumn, activityColumn, timestampColumn, heard ?? SEEN_UNTIL].map((name) => names.indexOf(name ?? ""));
-  if (at.includes(-1) || file.size > MOST_BYTES) return null;
+  // Round LM-C339: nor is one over that the file's own status calls open.
+  if (at.includes(-1)) return await statedOpenIn(file, delimiter, { caseColumn, activityColumn, timestampColumn }, end);
+  if (file.size > MOST_BYTES) return null;
   const cases = new Map<string, Row[]>();
   await forEachPieceOf(file, (text) => {
     for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) {
