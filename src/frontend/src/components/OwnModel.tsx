@@ -20,6 +20,7 @@ import { DRAWING_FILES } from "../drawing-file";
 import { modelSaidRulesSlices, type ModelRuleKept } from "../model-said-rules";
 import { begunCaseSlices } from "../open-cases";
 import { keepModelCheck, useModelChanges } from "../model-rules";
+import type { Held } from "../model-verdict";
 import { forgetFormer, formerOf, versionsSlices, type Versions } from "../model-versions";
 import { shownLogName } from "../opened-log-file";
 import { logCasesSlices, type LogCases } from "../over-time";
@@ -105,7 +106,7 @@ export interface OwnModelView { own: OwnModel; /** Parts of the drawing the chec
 
 const SHOWN = 14;
 /** Below what the cases do: the drawing with their figures, which step is which, and what only the log has. */
-export function OwnModelResult({ asGiven, own, left, busy, error, onChange, onCheck, onVersion, onRewrite, data, alignments, activities, check, log }: OwnModelView & { /** Round RR: the alignments before cases were set apart. */ asGiven?: Alignments; log?: CheckedLog; data: MineraExport; alignments: Alignments; activities: MineraExport["activities"]; check: ModelCheck }) {
+export function OwnModelResult({ asGiven, onHeld, own, left, busy, error, onChange, onCheck, onVersion, onRewrite, data, alignments, activities, check, log }: OwnModelView & { /** Round RT: how the cases keep to its choices, times and rules, once that is known; null until then. */ onHeld?: (held: Held | null) => void; /** Round RR: the alignments before cases were set apart. */ asGiven?: Alignments; log?: CheckedLog; data: MineraExport; alignments: Alignments; activities: MineraExport["activities"]; check: ModelCheck }) {
   const names = useMemo(() => data.activities.map(({ name }) => name), [data.activities]);
   const [draft, setDraft] = useState(own), [of, setOf] = useState(own), [open, setOpen] = useState(false), [all, setAll] = useState(false);
   if (of !== own) { setOf(own); setDraft(own); }
@@ -124,6 +125,8 @@ export function OwnModelResult({ asGiven, own, left, busy, error, onChange, onCh
   // Round RP: and the rules its remarks say. A case under way before the log starts lacks a step it may have had.
   const begun = useSliced<Uint8Array | null>(() => ready && own.rules?.length ? begunCaseSlices(traces, names, log?.logSpan) : known(null), [ready, !own.rules?.length, traces, names, log?.logSpan?.[0], log?.logSpan?.[1]], small);
   const ruled = useSliced<ModelRuleKept[] | null>(() => read && begun ? modelSaidRulesSlices(own, read, begun) : known(null), [read, begun, own.rules], small);
+  const held = useMemo<Held | null>(() => taken && kept && (ruled || !own.rules?.length) ? { choices: taken, times: kept, rules: ruled ?? [] } : null, [taken, kept, ruled, !own.rules?.length]);
+  useEffect(() => { onHeld?.(held); }, [held, onHeld]);
   const [alone, setAlone] = useState(false), checksMade = useModelChanges(), former = useMemo(() => alone ? null : formerOf(own, names), [alone, own.text, own.process, names]);
   const versions = useSliced<Versions | null>(() => read && former ? versionsSlices(own, former, read, clock, counted, begun ?? undefined) : known(null), [read, former, begun, own.bpmn, own.process, own.match, own.columns, clock, counted, checksMade], small);
   const choices = useMemo(() => taken?.length ? choiceFigures(taken) : null, [taken]), long = useMemo(() => durationWords(traces, clock, schedule), [traces, clock, schedule]), showTimes = times && !!waited?.of.size;
@@ -147,7 +150,7 @@ export function OwnModelResult({ asGiven, own, left, busy, error, onChange, onCh
     {found && versions && <ModelVersions versions={versions} of={found} busy={busy} onOther={() => onCheck(versions.former)} onLeave={() => { forgetFormer(); setAlone(true); }} />}
     {found && kept && <ModelDeadlines kept={kept} of={found} busy={busy} columns={own.columns} words={timed} onSetAside={(id, aside) => onChange(withDeadline(own, id, aside))} />}
     {found && ruled && <ModelSaidRules kept={ruled} of={found} busy={busy} columns={own.columns} onSetAside={(id, aside) => onChange(withDeadline(own, id, aside))} />}
-    {found && taken && <ModelChoices taken={taken} of={found} busy={busy} onColumn={(choice, column) => onChange(withColumn(own, choice, column))} />}
+    {found && taken && <ModelChoices taken={taken} of={found} busy={busy} onColumn={(choice, column) => onChange(withColumn(own, choice, column))} onFine={(way, fine) => onChange(withDeadline(own, way, fine))} />}
     {found && hands && <ModelLanes hands={hands} of={found} />}
     <section className="panel conf-panel own-model" aria-label="The model's steps in the log">
       <div className="panel-head"><h2>{head}</h2><span className="panel-meta">{own.name}</span></div>

@@ -59,6 +59,25 @@ export function numbersSaid(text: string): NumberCondition | null {
   const said = found as NumberCondition | null;
   return said && said.from <= said.to ? said : null;
 }
+/**
+ * Round RT: the amount a sentence is about, and the sentence without it: "Orders above 10,000 EUR must not be placed before …" is
+ * "Orders must not be placed before …", for "orders above 10,000 EUR". Null where it names none, or a count of something else: "at least 2 people".
+ */
+export function amountIn(text: string): { whom: string; rest: string } | null {
+  let first: { from: number; to: number } | null = null;
+  for (const form of [new RegExp(BETWEEN.source, "giu"), ...before.map(([, own]) => new RegExp(own.source, "giu"))]) for (const found of text.matchAll(form)) if (!first || found.index < first.from) first = { from: found.index, to: found.index + found[0].length };
+  if (!first) return null;
+  const money = /^\s*(?:€|\$|£|(?:eur(?:os?)?|usd|chf|gbp|dollars?|pounds?)(?!\p{L}))/iu.exec(text.slice(first.to)), to = first.to + (money?.[0].length ?? 0), said = text.slice(first.from, to).trim(), number = numbersSaid(said);
+  if (!number || !money && !/[€$£]|(?<!\p{L})(?:eur|usd|chf|gbp)(?!\p{L})/iu.test(said) && !(Math.max(...[number.from, number.to].filter(Number.isFinite).map(Math.abs)) >= 100)) return null;
+  const ahead = text.slice(0, first.from), behind = text.slice(to).replace(/^\s*[,:]?\s+/u, " ").trimEnd();
+  // "…, except below 500 EUR", "… if the amount is above 10,000 EUR", "For orders above 10,000 EUR, …", "Orders above 10,000 EUR …".
+  const led = /(?:^|[,;]?\s+)(except(?: for| if| when)?|unless|but not(?: for| if)?|not for|außer(?: bei| wenn)?|ausser(?: bei| wenn)?|es sei denn,?|if|when|where|only if|for|with|in case of|bei|für|wenn|falls)\s+((?:(?:the|a|an|all|any|der|die|das|den|dem|ein|eine|einem|einen|einer)\s+)?(?:\p{L}+\s+){0,2}?(?:\p{L}+\s+)?)$/iu.exec(ahead);
+  if (led) return { whom: `${/^(?:except|unless|but|not|au|es sei)/iu.test(led[1]) ? "not " : ""}${whomOf(led[2])}${said}`, rest: `${ahead.slice(0, led.index)}${behind}`.trim() };
+  const noun = /(?:^|\s)(\p{L}{3,}\s+)$/u.exec(ahead);
+  return { whom: `${noun ? /^(?:über|unter|ab|bis|mehr|weniger|zwischen|mindestens|höchstens)(?!\p{L})/iu.test(said) ? noun[1] : noun[1].toLowerCase() : ""}${noun ? said : said.charAt(0).toLowerCase() + said.slice(1)}`, rest: `${ahead}${behind.trimStart()}`.trim() };
+}
+/** "The amount is" says nothing beside the number. */
+const whomOf = (words: string) => words.replace(/^(?:the|a|an|all|any|der|die|das|den|dem|eine?[nmr]?)\s+/iu, "").replace(/\s*(?:is|are|ist|sind|liegt)\s+$/iu, " ");
 export const meets = ({ from, fromIn, to, toIn, not = false }: NumberCondition, value: number): boolean => ((fromIn ? value >= from : value > from) && (toIn ? value <= to : value < to)) !== not;
 const flipped = (own: NumberCondition): NumberCondition => own.to === Infinity ? { ...EVERY, to: own.from, toIn: !own.fromIn } : own.from === -Infinity ? { ...EVERY, from: own.to, fromIn: !own.toIn } : { ...own, not: !own.not };
 

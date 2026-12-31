@@ -98,9 +98,9 @@ describe("round RJ: whether the choices are kept to", () => {
     const [one] = taken(loan());
     expect([one.came, one.went, one.rule?.label]).toEqual([100, [33, 67], "Loan amount"]);
     expect(one.kept.map(({ way, of, broken }) => [way, of, broken.length])).toEqual([[0, 35, 5], [1, 65, 3]]);
-    expect(keptWords(one).broken.map(({ words }) => words)).toEqual(["5 of the 35 cases with Loan amount of over 10,000 do not go “yes”, to “Second vote”.", "3 of the 65 cases with Loan amount of up to 10,000 do not go “no”, to “File the papers”."]);
+    expect(keptWords(one).broken.map(({ words }) => words)).toEqual(["5 of the 35 cases with Loan amount of over 10,000 have no “Second vote”.", "3 of the 65 cases with Loan amount of up to 10,000 have “Second vote” all the same."]);
     expect(keptWords(one).line).toBe("92 of 100 cases go the way Loan amount says.");
-    expect(waysWords(one)).toBe("Of 100 cases 67 go “no”, to “File the papers” (67%), 33 “yes”, to “Second vote” (33%).");
+    expect(waysWords(one)).toBe("Of 100 cases 33 have “Second vote” (33%), 67 do not.");
     expect(brokenAt(one)).toHaveLength(8);
     const { met, kept } = choiceRule(one);
     expect([kept, met[0], met[90], met.includes(NOT_FOR)]).toEqual([{ met: 92, missed: 8 }, MET, MISSED, false]);

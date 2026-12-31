@@ -5,9 +5,11 @@
 import { brokenWords, LATER, ruleResultSlices, WITHOUT, type CaseRule, type RuleResult } from "./case-rules";
 import { countTarget, MISSED, NOT_FOR, OPEN } from "./case-target";
 import { ruleTables, smallShare } from "./broken-rules";
+import { numbersSaid } from "./choice-words";
 import type { FlatCases } from "./flat-cases";
 import type { LogClock } from "./log-clock";
 import { namedColumns, saidValues, stepWords, type SaidValues } from "./for-whom";
+import { casesSaid } from "./model-choices";
 import { valueColumn } from "./model-deadlines";
 import type { OwnModel } from "./own-model";
 import { onlyWords, ruleLine, saidRuleWords, type SaidRule } from "./said-rules";
@@ -24,6 +26,8 @@ export interface ModelRuleKept {
   without: number;
   /** "Old Town" is no value of the log: the rule is held against all cases. */
   unknown?: string;
+  /** Round RT: of which cases it is asked, as the log says it: "Amount EUR of over 10,000". */
+  whom?: string;
   /** The log names one and the same person at every step of its cases. */
   onePerson?: true;
 }
@@ -32,6 +36,12 @@ export interface ModelRuleKept {
 export function* modelSaidRulesSlices(own: Pick<OwnModel, "rules">, { table, running }: { table: FlatCases; running: Uint8Array }, begun: Uint8Array | readonly string[] = table.begun ?? []): Slices<ModelRuleKept[]> {
   const found: ModelRuleKept[] = [], one = !!own.rules?.some(({ rule: { kind } }) => kind === "people") && onePersonCases(table);
   for (const said of own.rules ?? []) {
+    const amount = said.only !== undefined && numbersSaid(said.only) ? casesSaid(said.only, table) : null;
+    if (amount) {
+      const [every] = yield* ruleResultSlices(null, table, running, [said.rule], begun);
+      if (every) found.push({ id: ruleLine(said), said, whom: amount.words, ...(said.loose ? loosened(heldWhere(every, (index) => amount.is[index] === 1)) : { result: heldWhere(every, (index) => amount.is[index] === 1), without: 0 }), ...(one && said.rule.kind === "people" ? { onePerson: true as const } : {}) });
+      continue;
+    }
     const column = said.only === undefined ? null : valueColumn([said.only], table.columns), value = column?.at.get(said.only!), spoken = said.only === undefined || value !== undefined ? undefined : saidValues(said.only, namedColumns(table), stepWords(table.names))[0];
     const rule: CaseRule = column && value !== undefined ? { ...said.rule, when: { column: column.id, test: "is", value: column.values[value] } } : spoken?.values.length === 1 ? { ...said.rule, when: { column: spoken.id, test: "is", value: spoken.values[0] } } : said.rule;
     const [every] = yield* ruleResultSlices(null, table, running, [rule], begun), result = every && spoken && spoken.values.length > 1 ? heldFor(every, table, spoken) : every;
@@ -43,8 +53,10 @@ export function* modelSaidRulesSlices(own: Pick<OwnModel, "rules">, { table, run
 /** Round RS: a rule that is for several values of a column, "not for emergency changes". A case the log says nothing of is held to none. */
 function heldFor(result: RuleResult, { columns }: FlatCases, { id, values }: SaidValues): RuleResult {
   const column = columns?.get(id), these = new Set(values.map((value) => column?.values.indexOf(value)));
-  if (!column) return result;
-  const met = result.met.slice(), for_ = (index: number) => these.has(column.of[index]);
+  return column ? heldWhere(result, (index) => these.has(column.of[index])) : result;
+}
+function heldWhere(result: RuleResult, for_: (index: number) => boolean): RuleResult {
+  const met = result.met.slice();
   for (let index = 0; index < met.length; index++) if (!for_(index)) met[index] = NOT_FOR;
   return { ...result, met, kept: countTarget({ met }), broken: result.broken.filter(for_) };
 }
@@ -78,7 +90,7 @@ const cases = (value: number) => `${count(value)} ${value === 1 ? "case" : "case
 export function saidRuleName({ said, unknown, result: { rule: { when } } }: ModelRuleKept): string { return `${saidRuleWords(said)}${when ? `, for ${when.column.slice(when.column.indexOf(":") + 1)} “${when.value}”` : said.only !== undefined && unknown === undefined ? `, ${onlyWords(said.only)}` : ""}`; }
 
 /** What the cases do about it: `broken` where some do not keep to it, `line` what else there is to say. */
-export function saidRuleWordsOf({ said: { rule: { kind, a, b } }, result, without, unknown, onePerson }: ModelRuleKept): { broken: string | null; line: string } {
+export function saidRuleWordsOf({ said: { rule: { kind, a, b } }, result, without, unknown, onePerson, whom }: ModelRuleKept): { broken: string | null; line: string } {
   const { kept: { met, missed }, how, broken, missing, cut } = result, all = met + missed, share = smallShare(missed, all), one = missed === 1, lines: string[] = [];
   const open = result.met.reduce((sum, own) => sum + Number(own === OPEN), 0), later = how ? broken.filter((index) => how[index] === LATER).length : 0, never = missed - later;
   let wrong: string | null = null;
@@ -91,10 +103,11 @@ export function saidRuleWordsOf({ said: { rule: { kind, a, b } }, result, withou
     else if (kind === "has") wrong = `${count(missed)} of ${cases(all)} (${share}) ${one ? "does" : "do"} not have it.`;
     else wrong = `${count(missed)} of ${cases(all)} (${share}) ${one ? "does" : "do"} not keep to it.`;
   } else lines.push(all ? all === 1 ? "The one case it is for keeps to it." : `All ${cases(all)} it is for keep to it.` : kind === "people" ? "No case has both steps done by somebody named." : kind === "before" ? `No case comes to ${without ? "both" : `“${b}”`}.` : "No case is one it is for.");
+  if (whom) lines.push(`Asked of the cases with ${whom}.`);
   if (without) lines.push(`${cases(without)} without “${a}” ${without === 1 ? "is" : "are"} not counted.`);
   if (open) lines.push(`${count(open)} still running ${open === 1 ? "is" : "are"} not counted.`);
   if (cut) lines.push(`${count(cut)} already under way when the log starts ${cut === 1 ? "is" : "are"} not counted.`);
-  if (unknown !== undefined) lines.push(`“${unknown}” is no value of the log, so it is asked of all cases.`);
+  if (unknown !== undefined) lines.push(numbersSaid(unknown) ? `No column of the log says which cases are “${unknown}”, so it is asked of all cases.` : `“${unknown}” is no value of the log, so it is asked of all cases.`);
   if (onePerson && missed) lines.push("But the log names the same person at every step of a case: that may be who answers for the case, not who did each step.");
   else if (missed * 2 > all) lines.push("Most cases do not keep to it: it may be meant in another way than it is read here.");
   return { broken: wrong, line: lines.join(" ") };

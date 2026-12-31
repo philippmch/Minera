@@ -4,6 +4,7 @@
 // validation": half of what a procedure says is no step. Each such sentence was a box with a sentence in it, which no case ever did,
 // or a remark "that is not checked". They are the rules of the page Rules (case-rules.ts), said in words: here they are read, by the
 // names of the log's steps, and held against its cases with everything else a model says. A remark in a drawing says them as well.
+import { amountIn } from "./choice-words";
 import { ruleWords, type CaseRule, type RuleKind } from "./case-rules";
 import { sameStep, spokenOf } from "./model-steps";
 import { timeSaid } from "./time-said";
@@ -103,6 +104,9 @@ function readAsked(sentence: string, names: readonly string[]): AskedRules | nul
   if (NO_RULE.test(text)) return null;
   const named = START.exec(text), eyes = FOUR_EYES.exec(text);
   if (named) text = text.slice(named[0].length);
+  // Round RT: "Orders above 10,000 EUR must not be placed before …" was asked of every order.
+  const amount = /[“"]/.test(text) ? null : amountIn(text);
+  if (amount) { const own = written(amount.rest, names), some = own ? { rules: [own], step: null } : asked(amount.rest, names); if (some?.rules.length && some.rules.every(({ only }) => only === undefined)) return { ...some, rules: some.rules.map((one) => ({ ...one, only: amount.whom })) }; }
   const own = written(text, names);
   if (own) return { rules: [own], step: null };
   if (eyes && eyes.index > 0 && FOUR_EYES.test(text)) {
@@ -118,7 +122,7 @@ function readAsked(sentence: string, names: readonly string[]): AskedRules | nul
 
 /** As ruleWords has it, with or without its quotes: what "Write them like that" puts there. */
 function written(text: string, names: readonly string[]): AskedRule | null {
-  const cut = /^(.*), (only|not) for (.+)$/u.exec(text), only = cut ? `${cut[2] === "not" ? "not " : ""}${cut[3]}` : undefined, own = cut ? cut[1] : text, q = "[“\"]?(.+?)[”\"]?";
+  const cut = /^(.*), (only|not) for (.+)$/u.exec(text) ?? (/^.*, (?:only|not) (.+)$/u.exec(text)?.[1].match(AMOUNT_FIRST) ? /^(.*), (only|not) (.+)$/u.exec(text) : null), only = cut ? `${cut[2] === "not" ? "not " : ""}${cut[3]}` : undefined, own = cut ? cut[1] : text, q = "[“\"]?(.+?)[”\"]?";
   const forms: readonly [RegExp, AskedRule["kind"], 1 | 2][] = [[new RegExp(`^${q} only after ${q}$`, "iu"), "before", 2], [/^[“"](.+)[”"] before [“"](.+)[”"]$/u, "before", 1], [new RegExp(`^${q} and ${q} by different people$`, "iu"), "people", 1], [new RegExp(`^Never both ${q} and ${q}$`, "iu"), "never", 1], [new RegExp(`^${q} at most once$`, "iu"), "once", 1], [new RegExp(`^Every case has ${q}$`, "iu"), "has", 1], [new RegExp(`^After ${q} comes ${q}$`, "iu"), "after", 1]];
   for (const [form, kind, first] of forms) {
     const found = form.exec(own);
@@ -140,6 +144,9 @@ function asked(text: string, names: readonly string[]): AskedRules | null {
   let found = is(String.raw`^(?:whoever|who ever|(?:any|every)(?:one|body) who|those who|(?:the|a|an) ${ONE} (?:who|that)|people who|if you)\s+(.+?),?\s+(?:he or she |they |you )?${NOT_TO}\s+(?:also |then )?(?:be the (?:one|person) (?:who |that |to ))?(.+)$`)
     ?? is(String.raw`^(?:wer|(?:der|die|das) \p{L}+, (?:der|die|das))\s+(.+?),?\s+(?:der |die |das )?(?:darf|dürfen|soll|kann)\s+((?:(?:es|sie|ihn|diese[nrs]?|die|den|das|[^,]+?)\s+)?(?:nicht|nie|niemals)\s+.+)$`);
   if (found) return sure(found[1], found[2].replace(/(?<!\p{L})(?:nicht|nie|niemals|auch|selbst|zugleich)(?!\p{L})\s*/giu, ""));
+  // Round RT: "The same person must not create the requisition and approve it", "Dieselbe Person darf nicht …".
+  found = is(String.raw`^(?:the same|one|a single) ${ONE} ${NOT_TO}\s+(?:both\s+)?(.+?)\s+(?:and|or)\s+(?:also |then )?(.+)$`) ?? is(String.raw`^(?:dieselbe|die gleiche|eine) person (?:darf|soll|kann) nicht\s+(?:zugleich |gleichzeitig )?(.+?)\s+und\s+(?:auch )?(.+)$`);
+  if (found) return sure(found[1], found[2]);
   // "Nobody closes an order they created themselves", "Niemand gibt eine Rechnung frei, die er selbst erfasst hat".
   found = is(String.raw`^(?:nobody|no one|no-one|no (?:employee|user|person|clerk|handler|manager|colleague))\s+(?:(?:may|can|should|must|is allowed to|is permitted to)\s+)?(.+?),?\s+(?:that |which |if )?(?:they|he|she|he or she|(?:he|she)\/(?:he|she))\s+(?:(?:themsel(?:f|ves)|himself|herself|personally)\s+)?(?:(?:have|has|had)\s+)?(.+?)(?:\s+(?:themsel(?:f|ves)|himself|herself|personally))?$`)
     ?? is(String.raw`^niemand\s+(?:darf\s+)?(.+?),\s+(?:die|den|das|was|wenn)\s+(?:er|sie|er oder sie)\s+(?:sie |ihn |es )?(?:selbst\s+)?(.+?)(?:\s+hat)?$`);
@@ -193,6 +200,9 @@ function asked(text: string, names: readonly string[]): AskedRules | null {
   // "Before the permit is issued, the fee has to be paid".
   found = is(String.raw`^vor\s+(?:der|dem|den)\s+(.+?)\s+(?:muss|müssen|soll|sollen)\s+(.+)$`) ?? is(String.raw`^(?:before|prior to|bevor|vor)\s+(.+?)(?:,\s*|\s+(?=(?:the|a|an) \p{L}+ (?:must|has to|have to|should)))(.+)$`);
   if (found) { const own = after(found[1], found[2], found[2]); if (own) return own; }
+  // Round RT: "Payment before goods receipt is not allowed": the other way round.
+  found = is(String.raw`^(.+?)\s+(?:before|prior to|without|vor|ohne)\s+(.+?)\s+(?:(?:is|are) (?:not (?:allowed|permitted|possible)|never (?:allowed|permitted)|forbidden|prohibited)|(?:ist|sind) (?:nicht (?:erlaubt|zulässig|gestattet|möglich)|unzulässig|verboten|untersagt))$`);
+  if (found) { const own = after(found[1], found[2]); if (own) return own; }
   // "Goods receipt must be posted before approval", "Medication review before discharge".
   found = is(String.raw`^(.+?)\s+(?:before|prior to|bevor|vor)\s+(.+?)(?:\s+(?:erfolgen|erledigt sein|geschehen|vorliegen|durchgeführt werden))?$`);
   if (found && !/\d$/.test(found[1]) && !/^\d/.test(found[2])) {
@@ -234,7 +244,8 @@ export function settledRules({ rules }: AskedRules, { line, last = [], earlier =
 /** "Rule: “Permit issued” only after “Heritage review”, only for Old Town". */
 export const saidRuleWords = ({ rule, loose }: SaidRule): string => loose ? `“${rule.a}” before “${rule.b}”` : ruleWords(rule);
 /** Round RS: "only for Old Town", "not for emergency changes". */
-export const onlyWords = (only: string): string => /^(?:not|nicht) /iu.test(only) ? `not for ${only.replace(/^\S+ /u, "")}` : `only for ${only}`;
+const AMOUNT_FIRST = /^(?:not |nicht )?(?:above|over|below|under|from|up to|at least|at most|more than|less than|between|exceeding|über|unter|ab|bis|mehr als|weniger als|mindestens|höchstens|zwischen)(?!\p{L})/iu;
+export const onlyWords = (only: string): string => AMOUNT_FIRST.test(only) ? /^(?:not|nicht) /iu.test(only) ? only.replace(/^\S+/u, "not") : `only ${only}` : /^(?:not|nicht) /iu.test(only) ? `not for ${only.replace(/^\S+ /u, "")}` : `only for ${only}`;
 export const ruleLine = (said: SaidRule): string => `${RULE_LINE} ${saidRuleWords(said)}${said.only ? `, ${onlyWords(said.only)}` : ""}`;
 export const isRuleLine = (text: string): boolean => text.startsWith(RULE_LINE);
 

@@ -17502,6 +17502,47 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RT, the hundred-ninety-sixth usability round: the check of a model counts the cases that do all it says and not only its steps, a rule may be for some cases by an amount, and a choice is told by what the cases do
+(big logs/speed/memory line, on RS). Frontend only.
+
+"Every case does what the model says, as far as it has come" stood at the top of a purchasing policy's check. Two screens further down 902 orders above 5,000 EUR had no quotes, 200 above 10,000 no approval of the department head and 15 above 50,000 none of the board. The headline knew the steps and their order only, and so did the report, Compare and the Excel sheet. Who reads the first line and no more takes a process for clean that is not.
+
+| Log and procedure | headline before | now |
+|---|---|---|
+| Requisitions (6,000) | Every case does what the model says | 80%: 4,773 keep to its steps, choices and rules, 1,154 do not |
+| IT changes (5,200) | 87% | 72%: 3,725, the other 1,464 do not |
+| Onboarding (1,500) | 73% | 58%: 870, the other 621 do not |
+| "Orders above 50,000 EUR must not be placed before the board has approved them" | asked of all orders | asked of the 699, 193 break it |
+
+What changed:
+- model-verdict.ts (new): `modelVerdict` holds every case to the steps, the choices, the times and the rules at once; null where the model says nothing but its steps, and then all is as before. Left out is what was set aside, what the log cannot tell (`unknown`, a step that is missing, one name at every step). The headline, the gauge "Cases that fit", "Compare the … that differ", "Keep only …", since when and who, the report, Excel and a new first rule on Compare ("“policy.bpmn”: all it says") go by it. Below the headline each kind has its line with a button to its part of the page.
+- While a big log's choices and rules are still being counted, the headline says "87% of the cases take the steps as the model has them" (`stepsAloneWords`), not yet that they do what the model says.
+- model-choices.ts: "200 of the 1,699 cases with … have no “Department head approval”", "66 … have “Department head approval” all the same", where it was "do not go “no”, to “Order placed”". This was a lead of RS. Each of them can be taken as fine ("These are fine"); it is kept with the model, over a reload and in the downloaded drawing, and can be counted again.
+- "That is fine" for a step says how many more cases would then do all of it, not only the steps.
+- choice-words.ts `amountIn`, model-choices.ts `casesSaid`: a rule for some cases by an amount, before or behind, "except below 500 EUR", "if the amount is above", English and German. The log's number is used; where no column has one, or several might, the rule is asked of all, says so, and does not count in the headline.
+- said-rules.ts: "The same person must not … and …" and "Payment before goods receipt is not allowed" are read. A rule that began with its amount and "whoever" was lost without a word (said-steps.ts).
+- group-overview.ts: "Probably still running: 100% of its cases break the rule" said nothing: such a case cannot have kept to it yet.
+- for-whom.ts `bothSaid`: "Requisitions above 10,000 EUR and not framework orders?", not the other way round.
+
+Timed: 889,694 events (135,200 cases): the steps are told 1.9 s after "Check the cases", all of it after 2.8 s, without a page stop above a quarter of a second; 26 times the figures of the small log.
+
+Checked: the whole frontend test run in three shards (13 minutes), 17,374 of 17,374. After it group-overview.ts, one label and three tests were changed; the 8,836 tests that reach the check against a model or the group overview pass on this with LM-C328 to LM-C332 (e69a1214) merged in a copy, without a conflict. Twenty-four rules of this round switched off one at a time: a test fails for each, for two of them only after a test was added. Counted apart from the app in Python, the same: the requisitions' 1,154, 902, 200, 66 and 15, and the four amount rules (193 of 699, 1,506, 4,772, 1,484). In Chrome: three logs, a phone, dark, reload, the downloaded drawing in a fresh browser, report, Excel, Compare. The texts of RO, RP and RS are read by the old and the new code alike.
+
+Lessons:
+- Read the first line of a page alone and ask whether it is still true with what stands further down.
+- A group that is made by how far its cases have come cannot be held against a rule that is only kept at the end.
+
+Ideas for RU, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns. Open since RO, judged rare.
+- Lanes ("done in another lane than drawn") are not in the headline.
+- "They never have it." and "They never have “Board approval” at all." stand below one another at a rule. A small one.
+- "For emergency orders whoever creates … must not approve", with a kind the log does not know, becomes a step.
+- The boxes carry the sentence's words; the log's name of the step would be shorter.
+- The former version is only checked against a log if it was opened in it; Compare holds groups against one version; versions count the steps only.
+- A rule read from a text cannot be taken over to the page Rules.
+- Token replay and Footprints on the same page still count by the letter.
+- The sentences not found yet under "Ideas for RR", and the smaller ones under "Ideas for RP", stand.
+
 Round RS, the hundred-ninety-fifth usability round: a procedure may say for whom a step or a rule is ("except standard changes", "not for interns", "unless it is a framework order"), and what it only allows is no rule any more
 (big logs/speed/memory line, on RR). Frontend only.
 

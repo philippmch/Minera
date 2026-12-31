@@ -4,7 +4,7 @@ import type { RuleResult } from "../case-rules";
 import type { ComparisonText } from "../compare";
 import { durationWords } from "../duration-words";
 import type { LogClock } from "../log-clock";
-import { brokenAt, brokenWords, choiceName, choiceRule, choiceTables, foundOtherWords, foundWords, hasWords, keptWords, waysWords, wayWords, type ChoiceTaken } from "../model-choices";
+import { brokenAt, brokenWords, choiceName, choiceRule, choiceTables, fineWays, fineWayKey, foundOtherWords, foundWords, keptWords, strayCaseWords, waysWords, wayWords, type ChoiceTaken } from "../model-choices";
 import { deadlineCaseWords, deadlineName, deadlinePicked, deadlineRule, deadlineTables, deadlineWords, setAside, type Deadline, type DeadlineKept } from "../model-deadlines";
 import { handsPicked, handsTables, sameWords, whoWords, wrongWords, type ModelHands } from "../model-hands";
 import { brokenByAny, ruleAside, saidRuleName, saidRulePicked, saidRuleTables, saidRuleWordsOf, type ModelRuleKept } from "../model-said-rules";
@@ -122,11 +122,11 @@ function SaidCases({ one, of }: { one: ModelRuleKept; of: OfLog }) {
 const SaidSince = ({ one, of }: { one: ModelRuleKept; of: OfLog }) => <SinceWhen rule={useMemo(() => () => one.result, [one])} of={of} />;
 
 /** Round RJ: which way the cases go at each choice of the model, and whether it is the one the model says. */
-export function ModelChoices({ taken: all, of, busy, onColumn }: { taken: readonly ChoiceTaken[]; of: OfLog; busy: boolean; onColumn: (choice: string, column: string) => void }) {
+export function ModelChoices({ taken: all, of, busy, onColumn, onFine }: { /** Round RT: that cases do not go a way they should is fine, or is not after all. */ onFine?: (way: string, fine: boolean) => void; taken: readonly ChoiceTaken[]; of: OfLog; busy: boolean; onColumn: (choice: string, column: string) => void }) {
   const [open, setOpen] = useState<string | null>(null), taken = all.filter(({ choice }) => !choice.clock);
   if (!taken.length) return null;
-  const { traces, cases: { table }, clock, small, log } = of, asked = taken.filter(({ kept }) => kept.length), broken = asked.filter((one) => brokenAt(one).length), most = [...broken].sort((a, b) => brokenAt(b).length - brokenAt(a).length)[0];
-  const head = most ? `${count(brokenAt(most).length)} ${brokenAt(most).length === 1 ? "case goes" : "cases go"} another way than the model says` : asked.length ? "Every choice is made as the model says" : "Which way the cases go at the model's choices";
+  const { traces, cases: { table }, clock, small, log } = of, asked = taken.filter(({ kept }) => kept.length), broken = asked.filter((one) => brokenAt(one).length), strays = new Set(broken.flatMap(brokenAt)).size;
+  const head = strays ? `${count(strays)} ${strays === 1 ? "case goes" : "cases go"} another way than the model says` : asked.length ? "Every choice is made as the model says" : "Which way the cases go at the model's choices";
   return <section className="panel conf-panel own-model" aria-label="The model's choices">
     <div className="panel-head"><h2>{head}</h2><TableExport copy={false} file={`${log.fileBase} - the model's choices`} label="how many cases go each way, and each that goes another than the model says" tables={() => choiceTables(taken, traces)} /></div>
     <ul className="rule-list">{[...broken, ...taken.filter((one) => !broken.includes(one))].map((one) => {
@@ -134,7 +134,8 @@ export function ModelChoices({ taken: all, of, busy, onColumn }: { taken: readon
       return <li key={choice.id} className={wrong.length ? "rule-broken" : kept.length ? "rule-kept" : undefined}>
         <div className="rule-row">
           <p><strong>{name}</strong>
-            {ways.map(({ way, words }) => <span key={way}><em>{words}</em></span>)}
+            {ways.map(({ way, words, cases: own }) => <span key={way}><em>{words}</em>{onFine && <> <button type="button" className="link-button" disabled={busy} title="Where they may: they no longer count, here, in the report and on Compare" onClick={() => onFine(fineWayKey(choice.id, way), true)}>{own.length === 1 ? "That is fine" : "These are fine"}</button></>}</span>)}
+            {fineWays(one).map(({ way, words }) => <span key={`fine ${way}`}>{words}, taken as fine. <button type="button" className="link-button" disabled={busy} onClick={() => onFine?.(fineWayKey(choice.id, way), false)}>Count them again</button></span>)}
             {line && <span>{line}</span>}
             <span>{waysWords(one)}</span>
             {found && <span>{foundWords(one)}{found.other.length > 0 && <> <button type="button" className="link-button" aria-expanded={astray} onClick={() => setOpen(astray ? null : others)}>{astray ? "Hide" : `Show the ${found.other.length === 1 ? "one that goes" : `${count(found.other.length)} that go`} otherwise`}</button></>}</span>}
@@ -145,7 +146,7 @@ export function ModelChoices({ taken: all, of, busy, onColumn }: { taken: readon
           </span>
         </div>
         {astray && found && <Cases words={foundOtherWords(one)} found={found.other} of={of} header="The way it goes" says={(index) => `${found.label} ${found.has(index)}: ${choice.branches.filter((_, way) => one.ways[index] >> way & 1).map(wayWords).join(" and ")}`} />}
-        {shown && <Cases words={ways.length === 1 ? brokenWords(one, ways[0].way) : brokenWords(one, null)} found={wrong} of={of} header="The way it goes" says={(index) => `${hasWords(rule!, index)}: ${choice.branches.filter((_, way) => one.ways[index] >> way & 1).map(wayWords).join(" and ")}, not ${wayWords(choice.branches[rule!.want[index]])}`}>
+        {shown && <Cases words={ways.length === 1 ? brokenWords(one, ways[0].way) : brokenWords(one, null)} found={wrong} of={of} header="The way it goes" says={(index) => strayCaseWords(one, index)}>
           <WhoseLines rule={choiceRule(one)} traces={traces} table={table} clock={clock} small={small} does={["go another way", "goes another way"]} />
         </Cases>}
       </li>;

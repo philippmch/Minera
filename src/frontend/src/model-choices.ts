@@ -23,7 +23,7 @@ import type { Trace } from "./types";
 /** What decides, as the log knows it: the way each case should go, by its place among the choice's ways, -1 where that is not said. */
 export interface ChoiceRule { id: string; label: string; want: Int8Array; /** For each way what its cases have in the column: "400,000 or more". */ words: readonly (string | null)[]; /** What a case has in it. */ has: (index: number) => string; /** Round RS: several columns decide together; the words name them. */ several?: true; /** What is said of the cases and found in no column. */ unknown?: readonly string[]; }
 /** The cases that should go a way: how many went any, and which of them did not go this one. */
-export interface WayKept { way: number; of: number; broken: readonly number[]; }
+export interface WayKept { way: number; of: number; broken: readonly number[]; /** Round RT: so many go another way, and that is taken as fine. */ fine?: number; }
 export interface ChoiceTaken {
   choice: ModelChoice;
   /** How many cases went some way, and how many each; null for a way the log cannot tell from another. A case that comes to it twice can go two. */
@@ -216,6 +216,14 @@ function bySaid({ choice, ways }: { choice: ModelChoice; ways: Int32Array }, { c
   });
 }
 
+/** Round RT: which of a log's cases some words with a number mean, "orders above 10,000 EUR, not framework orders": 1 for those, -1 where the log does not say; null where no column has it, or several may. */
+export function casesSaid(text: string, table: FlatCases): { is: Int8Array; words: string } | null {
+  const none = new Set<string>(), way = (name: string): ChoiceBranch => ({ id: name, name, condition: "", next: { steps: none, ends: false }, to: null, far: none }), choice: ModelChoice = { id: "", name: text, several: false, branches: [way("yes"), way("no")], from: none, first: true, earlier: none, around: none };
+  const asked = { choice, ways: new Int32Array(table.offsets.length - 1) }, not = /^(?:not|nicht)\s+(.*)$/iu.exec(text), plainly = not ? [] : byNumber(asked, table.amounts?.columns ?? []), possible = [...bySaid(asked, table, new Set()).filter(({ rule: { unknown } }) => !unknown), ...plainly];
+  const several = possible.filter(({ said = 0 }) => said > 1), left = several.length ? several : possible, named = left.filter((one) => one.named && (one.said !== undefined || one.fits)), fits = left.filter(({ fits: own }) => own), money = fits.filter((one) => one.money), found = named[0] ?? (fits.length === 1 ? fits[0] : money.length === 1 ? money[0] : null);
+  return found && found.rule.words[0] !== null ? { is: Int8Array.from(found.rule.want, (own) => own < 0 ? -1 : own === 0 ? 1 : 0), words: valueWords(found.rule, 0) } : null;
+}
+
 /** Every choice of the drawing the log can tell the ways of. */
 export function* modelChoicesSlices(own: OwnModel, table: FlatCases, running: Uint8Array): Slices<ChoiceTaken[]> {
   if (!own.bpmn) return [];
@@ -232,13 +240,15 @@ export function* modelChoicesSlices(own: OwnModel, table: FlatCases, running: Ui
     const by = own.columns?.get(choice.id), only = possible.filter(({ fits }) => fits).length === 1;
     // Taken unasked: what the drawing names, or what the cases go by; of several amounts of money the one they go by.
     const rule = by === "" ? null : possible.find(({ rule: { id } }) => id === by)?.rule ?? possible.find(({ named, fits, money, agrees }) => named || fits && (agrees >= AGREES || only && !(agrees < (money ? UNKEPT : 0.5))))?.rule ?? null;
-    const kept = rule ? keptWays(rule, ways, told) : [], broken = kept.reduce((sum, one) => sum + one.broken.length, 0);
+    const kept = (rule ? keptWays(rule, ways, told) : []).map((one) => one.broken.length && own.columns?.get(fineWayKey(choice.id, one.way)) === "" ? { ...one, broken: [], fine: one.broken.length } : one), broken = kept.reduce((sum, one) => sum + one.broken.length, 0);
     // Where the drawing's limit is kept to nothing better is looked for.
     const other = !rule || broken >= ASTRAY * came ? yield* foundRuleSlices(ways, choice.branches.length, table) : null, found = other && (!rule || other.other.length <= broken / 2) ? other : null;
     taken.push({ choice, came, ways, went: counted.map((cases, way) => told[way] ? cases : null), rule, columns: possible.map(({ rule: { id, label } }) => ({ id, label })), kept, found });
   }
   return taken;
 }
+/** Round RT: under which key it is kept that cases that should go a way need not: "small orders may have the approval all the same". Among the columns, so that the model's file and the next export have it too. */
+export const fineWayKey = (choice: string, way: number): string => `${choice} way ${way}`;
 function keptWays({ want, words }: ChoiceRule, ways: Int32Array, told: readonly boolean[]): WayKept[] {
   return words.flatMap((said, way) => {
     if (said === null || !told[way]) return [];
@@ -259,31 +269,59 @@ export function wayWords({ name, to, next, past }: Pick<ChoiceBranch, "name" | "
   const steps = [...next?.steps ?? []];
   return to ? `to “${to}”` : !steps.length ? "to the end" : steps.length > 2 ? "on to what comes next" : `on to ${steps.map((step) => `“${step}”`).join(" or ")}`;
 }
+/**
+ * Round RT: "46 of the 2,338 cases with Change type “Standard” do not go “no”, to “The change is scheduled”" had to be read twice to
+ * find that they have an approval nobody asked for. Where one of two ways is a step more and the other goes round it, it is told by
+ * the step: who has none, and who has it all the same. `alone`: the way has no other step.
+ */
+function stepMore({ branches, earlier }: Pick<ModelChoice, "branches" | "earlier">): { way: number; step: string; alone: boolean } | null {
+  if (branches.length !== 2) return null;
+  const own = branches.map((branch) => ownSteps(branches, branch)), way = own.findIndex((steps) => steps.length > 0), step = way < 0 || own[1 - way].length ? null : onlyFirst(branches[way], own[way], earlier);
+  return step === null ? null : { way, step, alone: own[way].length === 1 };
+}
+/** The step a way begins with, where it is one, no other way has it and it does not stand before the choice too. */
+const onlyFirst = ({ next }: Pick<ChoiceBranch, "next">, own: readonly string[], earlier: ReadonlySet<string>): string | null => { const [first] = next.steps; return next.steps.size === 1 && !next.ends && own.includes(first) && !earlier.has(first) ? first : null; };
+/** What cases that go a way do, and what those do that should and do not: "have “CAB approval”", "have no “CAB approval”"; of `many` cases or one. */
+function goWords(choice: ModelChoice, way: number, many: boolean): string {
+  const more = stepMore(choice);
+  if (!more) return `${many ? "go" : "goes"} ${wayWords(choice.branches[way])}`;
+  return more.alone ? `${many ? "have" : "has"} ${way === more.way ? "" : "no "}“${more.step}”` : way === more.way ? `${many ? "go" : "goes"} on to “${more.step}”` : `${many ? "do" : "does"} not go on to “${more.step}”`;
+}
+function astrayWords(choice: ModelChoice, way: number, many: boolean): string {
+  const more = stepMore(choice), { branches, earlier } = choice;
+  if (more) return way === more.way ? goWords(choice, 1 - way, many) : `${goWords(choice, 1 - way, many)} all the same`;
+  const step = onlyFirst(branches[way], ownSteps(branches, branches[way]), earlier);
+  return step !== null ? `${many ? "do" : "does"} not go on to “${step}”` : `${many ? "do" : "does"} not go ${wayWords(branches[way])}`;
+}
 /** What the choice is called: by its own text, or by the ways it leads. */
 export const choiceName = ({ name, from }: Pick<ModelChoice, "name" | "from">): string => name ? `“${name}”` : from.size ? `The choice after ${[...from].slice(0, 2).map((step) => `“${step}”`).join(" or ")}` : "The first choice";
 export const brokenAt = ({ kept }: Pick<ChoiceTaken, "kept">): number[] => [...new Set(kept.flatMap(({ broken }) => broken))].sort((a, b) => a - b);
 
 /** "548 of 3,185 cases go “ja”, to “Zweitvotum einholen” (17%); 2,637 “nein” (83%)". */
-export function waysWords({ choice: { branches }, came, went }: ChoiceTaken): string {
+export function waysWords({ choice, came, went }: ChoiceTaken): string {
+  const { branches } = choice, step = stepMore(choice);
+  if (step && went[0] !== null && went[1] !== null) { const does = went[step.way]!, not = went[1 - step.way]!; return `Of ${cases(came)} ${count(does)} ${goWords(choice, step.way, does !== 1)} (${shareText(does, came)}), ${count(not)} ${not === 1 ? "does" : "do"} not${does + not > came ? "; some come to it more than once" : ""}.`; }
   const known = branches.flatMap((branch, way) => went[way] === null ? [] : [{ words: wayWords(branch), cases: went[way]! }]).sort((a, b) => b.cases - a.cases), shown = known.slice(0, 4), more = known.length - shown.length;
   return `Of ${cases(came)} ${shown.map(({ words, cases: own }, at) => `${count(own)} ${at ? "" : own === 1 ? "goes " : "go "}${words} (${shareText(own, came)})`).join(", ")}${more > 0 ? ` and ${count(more)} more ways` : ""}${known.reduce((sum, { cases: own }) => sum + own, 0) > came ? "; some come to it more than once" : ""}.`;
 }
 /** "71 of the 609 cases with Darlehensbetrag of 400,000 or more do not go “ja”, to “Zweitvotum einholen”." for each way not kept to, the most first; one sentence where all are. */
-export function keptWords({ choice: { branches }, rule, kept }: ChoiceTaken): { broken: { way: number; words: string; cases: readonly number[] }[]; line: string | null } {
+export function keptWords({ choice, rule, kept }: ChoiceTaken): { broken: { way: number; words: string; cases: readonly number[] }[]; line: string | null } {
   if (!rule || !kept.length) return { broken: [], line: null };
-  const broken = kept.filter((one) => one.broken.length).sort((a, b) => b.broken.length - a.broken.length).map(({ way, of, broken: own }) => ({ way, cases: own, words: `${count(own.length)} of the ${cases(of)} with ${valueWords(rule, way)} ${own.length === 1 ? "does" : "do"} not go ${wayWords(branches[way])}.` }));
+  const broken = kept.filter((one) => one.broken.length).sort((a, b) => b.broken.length - a.broken.length).map(({ way, of, broken: own }) => ({ way, cases: own, words: `${count(own.length)} of the ${cases(of)} with ${valueWords(rule, way)} ${astrayWords(choice, way, own.length !== 1)}.` }));
   const all = kept.reduce((sum, { of }) => sum + of, 0), wrong = kept.reduce((sum, one) => sum + one.broken.length, 0);
-  return { broken, line: `${wrong ? `${count(all - wrong)} of ${cases(all)} go` : all === 1 ? "The one case goes" : `All ${cases(all)} go`} the way ${rule.label} ${rule.several ? "say" : "says"}.${unknownWords(rule)}` };
+  return { broken, line: `${wrong ? `${count(all - wrong)} of ${cases(all)} go` : all === 1 ? "The one case goes" : `All ${cases(all)} go`} the way ${rule.label} ${rule.several ? "say" : "says"}${kept.some(({ fine }) => fine) ? " or as is taken as fine" : ""}.${unknownWords(rule)}` };
 }
+/** Round RT: "46 with Change type “Standard” have “CAB approval” all the same": what is taken as fine at a choice. */
+export const fineWays = ({ choice, rule, kept }: Pick<ChoiceTaken, "choice" | "rule" | "kept">): { way: number; words: string }[] => rule ? kept.flatMap(({ way, fine }) => fine ? [{ way, words: `${count(fine)} with ${valueWords(rule, way)} ${astrayWords(choice, way, fine !== 1)}` }] : []) : [];
 /** Round RS: "“low-value parts” is no value of the log": the others of what is said decide alone. */
 const unknownWords = ({ unknown }: ChoiceRule) => unknown?.length ? ` Which cases are “${unknown.join("”, “")}” no column of the log says, so this is not looked at.` : "";
 /** What a case has in what decides. */
 export const hasWords = (rule: ChoiceRule, index: number): string => rule.several ? rule.has(index) : `${rule.label} ${rule.has(index)}`;
 /** Round RK: "In the log Darlehensbetrag decides: 548 of the 619 cases with 400,000 or more go “ja”, to “Zweitvotum einholen”, and 2,542 of the 2,542 with under 400,000 “nein”, to …"; null where nothing was found. */
-export function foundWords({ choice: { branches }, rule, found }: Pick<ChoiceTaken, "choice" | "rule" | "found">): string | null {
+export function foundWords({ choice, rule, found }: Pick<ChoiceTaken, "choice" | "rule" | "found">): string | null {
   if (!found) return null;
   const sides = found.sides.flatMap(({ of, go }, way) => found.words[way] !== null && of ? [{ way, of, go }] : []).sort((a, b) => a.go - b.go || a.way - b.way), shown = sides.slice(0, 3), all = ({ of, go }: { of: number; go: number }) => of === go ? `all ${count(of)}` : `${count(go)} of the ${count(of)}`;
-  const told = shown.map((one, at) => `${all(one)} ${at ? "" : "cases "}with ${found.words[one.way]} go ${wayWords(branches[one.way])}`), more = sides.length - shown.length;
+  const told = shown.map((one, at) => `${all(one)} ${at ? "" : "cases "}with ${found.words[one.way]} ${goWords(choice, one.way, one.go !== 1)}`), more = sides.length - shown.length;
   const lead = rule && rule.id === found.id && found.limit !== null ? `In the log ${rule.label} decides at another limit, ${found.limit.toLocaleString("en-US", { maximumFractionDigits: 6 })}` : rule ? `In the log it is rather ${found.label} that decides` : `In the log ${found.label} decides`;
   return `${lead}: ${told.length > 1 ? `${told.slice(0, -1).join(", ")} and ${told[told.length - 1]}` : told[0]}${more > 0 ? `, and so on for ${count(more)} more ${more === 1 ? "way" : "ways"}` : ""}.`;
 }
@@ -292,7 +330,17 @@ export const foundOtherWords = ({ found }: Pick<ChoiceTaken, "found">): string =
 
 const valueWords = ({ label, words, several }: ChoiceRule, way: number) => several ? words[way]! : `${label} ${words[way]!.startsWith("“") || words[way]!.startsWith("not ") ? "" : "of "}${words[way]}`;
 /** The cases meant, as a filter and the comparison name them. */
-export const brokenWords = ({ choice: { branches }, rule }: ChoiceTaken, way: number | null): string => way === null || !rule ? "cases that go another way than the model says" : `cases with ${valueWords(rule, way)} that do not go ${wayWords(branches[way])}`;
+export const brokenWords = ({ choice, rule }: ChoiceTaken, way: number | null): string => way === null || !rule ? "cases that go another way than the model says" : `cases with ${valueWords(rule, way)} that ${astrayWords(choice, way, true)}`;
+/** Round RT: what the cases that do not go a way do, short: "no “Quotes obtained”"; the choice's name where they go another. */
+export function astrayShort(choice: ModelChoice, way: number): string {
+  const more = stepMore(choice);
+  return more?.alone ? way === more.way ? `no “${more.step}”` : `“${more.step}” all the same` : choiceName(choice);
+}
+/** Round RT: what one of these cases does: "Amount EUR 12,000: no “Quotes obtained”". */
+export function strayCaseWords({ choice, rule, ways }: Pick<ChoiceTaken, "choice" | "rule" | "ways">, index: number): string {
+  const { branches } = choice, want = rule!.want[index], more = stepMore(choice);
+  return `${hasWords(rule!, index)}: ${more?.alone ? want === more.way ? `no “${more.step}”` : `“${more.step}” all the same` : `${branches.filter((_, way) => ways[index] >> way & 1).map(wayWords).join(" and ")}, not ${wayWords(branches[want])}`}`;
+}
 
 /**
  * The choice as a rule the cases are held to, for with which value it is broken most often and since when. Round RL: a case that has

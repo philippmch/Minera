@@ -139,11 +139,11 @@ export const someWords = (all: readonly FineFor[]): string[] => byCases(all).map
 /** What is taken together: each for all cases, or for those meant. */
 export interface Taken { keys: readonly string[]; meant?: Uint8Array | null; }
 /** How many more cases would do what the model says with these, counted by the case where some are for some of them. */
-export function moreForSome({ paths }: Pick<ModelCheck, "paths">, { of }: CheckedCases, taken: readonly Taken[]): number {
+export function moreForSome({ paths }: Pick<ModelCheck, "paths">, { of }: CheckedCases, taken: readonly Taken[], /** Round RT: cases that do something else besides the steps, and would not do all the model says with these either. */ besides?: Uint8Array): number {
   const all = new Set(taken.flatMap(({ keys, meant }) => meant ? [] : keys)), some = taken.filter(({ meant }) => meant).slice(0, MOST), fits = new Map<number, boolean>();
   let more = 0;
   of.forEach((path, index) => {
-    if (path < 0) return;
+    if (path < 0 || besides?.[index]) return;
     let bits = 0;
     some.forEach(({ meant }, at) => { if (meant![index]) bits |= 1 << at; });
     const key = path * 2 ** MOST + bits;

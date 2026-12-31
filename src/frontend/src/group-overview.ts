@@ -283,10 +283,12 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   const ofFinished = ranked.map((entry) => [finished(entry.sum), finished(entry.squares)] as const);
   const rowOf = (group: CaseGroup, index: number): OverviewRow => {
     const parts = ranked.map((entry, at) => against(index, entry.sum, entry.squares, cellErrors, ...ofFinished[at]));
+    // Round RT: a case still running may only have kept to a rule once it ends, so those told by then are all broken: that sets them apart from nothing.
+    const noneKept = group.id === "\u0000running";
     return {
       name: group.name, id: group.id, cases: cases[index], timed: timed[index], median: figures[index].median, mean: figures[index].mean, p90: figures[index].p90, ...against(index, sums, squares, errors),
       perCase: Float64Array.from(added, (entry) => timed[index] ? entry.sum[index] / timed[index] : NaN), gaps: Float64Array.from(parts, (part) => part.gap), notable: parts.map((part) => part.apart),
-      running: running[index], unfinished: unfinished[index], ...(early[index] ? { early: true as const, ...(halfway[index] ? { halfway: true as const } : {}) } : unfinished[index] && running[index] < UNFINISHED * cases[index] ? { recent: true as const } : {}), targets: kept[index], rules: ruled[index].map((own, place) => ({ ...own, apart: brokenApart(own, { met: ruled[every][place].met - own.met, missed: ruled[every][place].missed - own.missed }, every * rules.length) })), ends: { ...endCounts(index), apart: ends.map((step) => endApart(index, step)) }, ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
+      running: running[index], unfinished: unfinished[index], ...(early[index] ? { early: true as const, ...(halfway[index] ? { halfway: true as const } : {}) } : unfinished[index] && running[index] < UNFINISHED * cases[index] ? { recent: true as const } : {}), targets: kept[index], rules: ruled[index].map((own, place) => ({ ...own, apart: !(noneKept && !own.met) && brokenApart(own, { met: ruled[every][place].met - own.met, missed: ruled[every][place].missed - own.missed }, every * rules.length) })), ends: { ...endCounts(index), apart: ends.map((step) => endApart(index, step)) }, ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
     };
   };
   const rows: OverviewRow[] = [];

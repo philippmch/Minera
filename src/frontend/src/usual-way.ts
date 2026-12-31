@@ -8,6 +8,7 @@ import { brokenMostOften, brokenOverTimeSlices, brokenSentences, namingStep, sma
 import { changePicture, drawnPicture, flowPicture, type ReportPicture } from "./report-pictures";
 import { keepCheck, keptCheck, MAIN_PATHS } from "./kept-checks";
 import type { LogClock } from "./log-clock";
+import { HELD_WORDS, heldPartWords, modelVerdict, verdictTables, verdictWords } from "./model-verdict";
 import { asRule, checkedCaseSlices, checkTables, KIND_WORDS, modelCheck, settledCheck, stepsWords, type DifferenceKind, type ModelCheck } from "./model-check";
 import { begunCaseSlices } from "./open-cases";
 import { modelFindingsSlices, type ReadLog } from "./model-report";
@@ -75,7 +76,10 @@ export function* usualWaySlices({ check: first, model, paths, share, drawn }: Us
   // Round RR: what is fine for some cases only is known with the cases.
   const some = drawn ? fineForIn(drawn.own) : [], alignments = drawn && some.length ? yield* alignedForSome(drawn.alignments, drawn.activities, some, traces, (yield* logCasesSlices(traces, names, logEnd)).table) : drawn?.alignments, whole = drawn && alignments !== drawn.alignments ? checkOwn(drawn.own, alignments!, drawn.activities) : first;
   const all = yield* checkedCaseSlices(whole, traces, names), cases = all.whole ? yield* logCasesSlices(traces, names, logEnd) : null;
-  const settled = cases ? settledCheck(whole, all, cases.running) : null, check = settled?.check ?? whole, others = check.cases - check.through - check.waiting, blocks: ReportBlock[] = [];
+  const settled = cases ? settledCheck(whole, all, cases.running) : null, check = settled?.check ?? whole, blocks: ReportBlock[] = [];
+  const findings = drawn && cases && read ? yield* modelFindingsSlices(drawn.own, cases, traces, drawn.own.rules ? { ...read, begun: yield* begunCaseSlices(traces, names, span) } : read) : null;
+  // Round RT: a model that says more than its steps is kept to by the cases that do all of it.
+  const verdict = findings && settled && cases && drawn ? modelVerdict(drawn.own, findings.held, settled, cases) : null, others = check.cases - (verdict ?? check).through - (verdict ?? check).waiting;
   const way = model ? "do what the model says" : "go the usual way";
   blocks.push({ kind: "text", text: model ? [`Every case was held against ${model}, the model loaded on Conformance.`] : [paths === 1 ? `${share} of the cases take the same path. It is the usual way${diagram ? ":" : "."}` : `${share} of the cases take one of the ${count(paths)} most common paths. What these allow is the usual way${diagram ? ":" : "."}`] });
   if (diagram) {
@@ -83,11 +87,11 @@ export function* usualWaySlices({ check: first, model, paths, share, drawn }: Us
     if (diagram.through !== null && diagram.through < check.cases) blocks.push({ kind: "text", small: true, text: [`The diagram counts the ${count(diagram.through)} cases that go this way from start to end.`] });
   }
   if (!check.cases) return { section: { id: "usual", title: model ? "Cases against the model" : TITLE, blocks: [...blocks, { kind: "text", text: ["No case could be checked in the time there was."] }] }, tables: [] };
-  const line: ReportText[] = check.through === check.cases ? [{ b: `All ${count(check.cases)} cases ${way}.` }]
+  const all_ = verdict && verdictWords(verdict);
+  const line: ReportText[] = all_ ? [{ b: `${all_.head}.` }, ` ${all_.line}`] : check.through === check.cases ? [{ b: `All ${count(check.cases)} cases ${way}.` }]
     : [{ b: `${check.through ? shareText(check.through, check.cases) : "None"} of the cases ${way}` }, `, ${count(check.through)} of ${count(check.cases)}.${check.waiting ? ` ${count(check.waiting)} more ${check.waiting === 1 ? "is probably still running and has" : "are probably still running and have"} kept to it so far.` : ""}${others ? ` The other ${count(others)} ${others === 1 ? "does" : "do"} something else at one step or more:` : ""}`];
   blocks.push({ kind: "text", text: line });
-  if (others) blocks.push({ kind: "list", items: check.kinds.map((own) => [{ b: (model ? KIND_WORDS : USUAL_WORDS)[own.kind] }, `: ${count(own.cases)} ${own.cases === 1 ? "case" : "cases"}, ${shareText(own.cases, check.cases)} of all, ${stepsWords(own)}.`]) });
-  const findings = drawn && cases && read ? yield* modelFindingsSlices(drawn.own, cases, traces, drawn.own.rules ? { ...read, begun: yield* begunCaseSlices(traces, names, span) } : read) : null;
+  if (others) blocks.push({ kind: "list", items: [...check.kinds.map((own) => [{ b: (model ? KIND_WORDS : USUAL_WORDS)[own.kind] }, `: ${count(own.cases)} ${own.cases === 1 ? "case" : "cases"}, ${shareText(own.cases, check.cases)} of all, ${stepsWords(own)}.`]), ...(verdict?.parts ?? []).map((own) => [{ b: HELD_WORDS[own.kind] }, `: ${count(own.cases.length)} ${own.cases.length === 1 ? "case" : "cases"}, ${shareText(own.cases.length, check.cases)} of all, ${heldPartWords(own)}.`])] });
   if (drawn) {
     const drawing = modelDrawing(drawn.own), { head, lines } = matchWords(drawn.own, names);
     if (drawing) {
@@ -99,7 +103,7 @@ export function* usualWaySlices({ check: first, model, paths, share, drawn }: Us
     blocks.push({ kind: "text", small: true, text: [`${head}. ${lines.join(" ")}${aside.length ? ` ${aside.map((name) => `“${name}”`).join(", ")} ${aside.length === 1 ? "is" : "are"} only in the log and not counted as a difference.` : ""}`.trim()] });
   }
   if (settled && cases && others) {
-    const rule = asRule(settled.found), often = brokenMostOften(rule, traces, cases.table, namingStep(cases.table.names));
+    const rule = verdict?.result ?? asRule(settled.found), often = brokenMostOften(rule, traces, cases.table, namingStep(cases.table.names));
     yield;
     const over = yield* brokenOverTimeSlices(rule, cases.table, clock);
     for (const text of brokenSentences(rule, often, over)) blocks.push({ kind: "text", text });
@@ -107,7 +111,7 @@ export function* usualWaySlices({ check: first, model, paths, share, drawn }: Us
   }
   if (findings) blocks.push(...findings.blocks);
   if (check.unknown) blocks.push({ kind: "text", small: true, text: [`${count(check.unknown)} more ${check.unknown === 1 ? "case" : "cases"} could not be checked in the time there was.`] });
-  return { section: { id: "usual", title: model ? "Cases against the model" : TITLE, blocks }, tables: [...checkTables(check, settled?.found ?? null, traces, drawn ? fineIn(drawn.own) : undefined, some), ...findings?.tables ?? []] };
+  return { section: { id: "usual", title: model ? "Cases against the model" : TITLE, blocks }, tables: [...checkTables(check, settled?.found ?? null, traces, drawn ? fineIn(drawn.own) : undefined, some, verdict && verdictTables(verdict)), ...findings?.tables ?? []] };
 }
 
 /** The diagram of a check against the main paths; none where it would not fit a page. */

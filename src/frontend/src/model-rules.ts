@@ -104,11 +104,19 @@ export function* modelFitSlices(own: OwnModel, table: Pick<FlatCases, "names" | 
 }
 
 /** One thing the model says, and how the cases keep to it. */
-export interface ModelRule { /** The step, clock, arrow or choice of the drawing; null for the way as a whole. */ id: string | null; kind: "steps" | "time" | "choice" | "rule"; result: RuleResult; }
+export interface ModelRule { /** The step, clock, arrow or choice of the drawing; null for the way as a whole. */ id: string | null; kind: "all" | "steps" | "time" | "choice" | "rule"; result: RuleResult; }
 /** The model's rules a table of groups has room for, those broken most. */
 const MOST = 8;
 
 export const stepsRule = (own: Pick<OwnModel, "name">): CaseRule => ({ kind: "model", a: `“${own.name}”: the steps as drawn`, b: `cases that differ from “${own.name}”` });
+/** Round RT: all it says as one rule, where that is more than its steps. */
+export const everyRule = (own: Pick<OwnModel, "name">): CaseRule => ({ kind: "model", a: `“${own.name}”: all it says`, b: `cases that do not do all “${own.name}” says` });
+/** Whoever breaks one of them breaks it; who may yet break one, or whose steps were not looked at, is not counted yet. */
+function everyOf(own: OwnModel, rules: readonly ModelRule[], steps: Int8Array): ModelRule {
+  const met = steps.slice();
+  for (const { result } of rules) for (let index = 0; index < met.length; index++) if (met[index] !== NOT_FOR && met[index] !== MISSED) { const how = result.met[index]; if (how === MISSED || how === OPEN) met[index] = how; }
+  return { id: null, kind: "all", result: resultOf(everyRule(own), met) };
+}
 const resultOf = (rule: CaseRule, met: Int8Array): RuleResult => { const broken: number[] = []; met.forEach((how, index) => { if (how === MISSED) broken.push(index); }); return { rule, met, kept: countTarget({ met }), broken, how: null, groups: null, missing: null, cut: 0 }; };
 
 /** Everything the model says that the log can tell of, held against its cases: the way as a whole first, then each time and choice. */
@@ -125,8 +133,10 @@ export function* modelRuleSlices(own: OwnModel, { table, running, end }: { table
     const name = choiceName(one.choice);
     found.push({ id: one.choice.id, kind: "choice", result: { ...choiceRule(one), rule: { kind: "model", a: `${name} as ${one.rule.label} says`, b: brokenWords(one, null).replace(/ than the model says$/, ` at ${one.choice.name ? name : name.replace(/^The/, "the")} than the model says`) } } });
   }
-  for (const one of yield* modelSaidRulesSlices(own, { table, running }, begun)) if (!ruleAside(own, one) && one.result.missing === null) found.push({ id: one.id, kind: "rule", result: { ...one.result, rule: { kind: "model", a: saidRuleName(one), b: saidRulePicked(one) } } });
-  return found;
+  // What the log cannot tell for sure stands by itself and does not count here (model-verdict.ts).
+  const sure = [...found];
+  for (const one of yield* modelSaidRulesSlices(own, { table, running }, begun)) if (!ruleAside(own, one) && one.result.missing === null) { const rule: ModelRule = { id: one.id, kind: "rule", result: { ...one.result, rule: { kind: "model", a: saidRuleName(one), b: saidRulePicked(one) } } }; found.push(rule); if (one.unknown === undefined && !one.onePerson) sure.push(rule); }
+  return met && sure.length > 1 ? [everyOf(own, sure, met), ...found] : found;
 }
 const rulesOf = sharedSlices<ModelRule[]>();
 /** The same, once for whichever view asks. */

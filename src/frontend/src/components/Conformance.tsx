@@ -4,6 +4,7 @@ import { CaseLink } from "./CaseLink";
 import { PathSteps } from "./PathSteps";
 import { CheckedCases, type CheckedLog } from "./CheckedCases";
 import { modelCheck, type ModelCheck } from "../model-check";
+import { asksWords, type Held, type ModelVerdict } from "../model-verdict";
 import { keepCheck, keptCheck, pathsModelName, type CheckStep } from "../kept-checks";
 import { DRAWING_FILES, DrawingError } from "../drawing-file";
 import { fineIn } from "../model-fine";
@@ -25,7 +26,7 @@ import { downloadBlob } from "../download";
 import { SERVER_EXTENSIVE_MAX_LENGTH, extensiveTreeTooLong } from "../process-tree-playout-bounds";
 import {OriginalEditDistanceWorkspace} from "./OriginalEditDistanceWorkspace";
 import {LiteralControlsPanel} from "./LiteralControlsPanel";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type UnalignedVariant,
   type Alignments as AlignmentsResult,
@@ -2793,14 +2794,16 @@ export function AlignmentResultView({
   // Round QJ: what the cases do instead, told by the case; the scores come after it, how many fit first of them.
   const check = useMemo(() => modelCheck(found, data.activities, own?.own.uncounted, own ? [...own.own.match.values()].flat() : undefined, own?.own.over, fine), [found, data.activities, own?.own.uncounted, own?.own.match, own?.own.over, fine]);
   const [settled, setSettled] = useState<ModelCheck | null>(null);
+  // Round RT: "100% of the cases" stood above the 902 that go another way: what the model says besides its steps counts as well.
+  const [held, setHeld] = useState<Held | null>(null), [verdict, setVerdict] = useState<ModelVerdict | null>(null), onSettled = useCallback((found: ModelCheck, all: ModelVerdict | null) => { setSettled(found); setVerdict(all); }, []), told = own && verdict?.cases === check.cases ? verdict : check;
   const loose = typeof alignments.precision === "number" && !alignments.precision_incomplete && alignments.precision < 0.5;
 
   const steps = own ? stepsThatFit(alignments) : null, uncountedHere = own ? data.activities.filter(({ name }) => own.own.uncounted.has(name)).map(({ name }) => `“${name}”`) : [];
   const metrics: Gauge[] = [
     own ? {
       label: "Cases that fit",
-      value: check.cases ? check.through / check.cases : 1,
-      hint: `${numberFormat.format(check.through)} of ${numberFormat.format(check.cases)} cases do just what the model says.${unalignedCases > 0 ? ` ${numberFormat.format(unalignedCases)} could not be aligned.` : ""}${uncountedHere.length ? ` ${uncountedHere.length > 3 ? `${numberFormat.format(uncountedHere.length)} steps do` : `${uncountedHere.join(", ")} ${uncountedHere.length > 1 ? "do" : "does"}`} not count.` : ""}${fine?.size || some ? ` ${(fine?.size ?? 0) + some === 1 ? "One thing" : `${numberFormat.format((fine?.size ?? 0) + some)} things`} it is not meant strictly about ${(fine?.size ?? 0) + some === 1 ? "is" : "are"} taken as fine${some ? fine?.size ? ", in part for some cases only" : ", for some cases only" : ""}.` : ""}`,
+      value: check.cases ? told.through / check.cases : 1,
+      hint: `${numberFormat.format(told.through)} of ${numberFormat.format(check.cases)} cases ${told === check ? "do just what the model says" : `keep to ${asksWords(verdict!)}`}.${unalignedCases > 0 ? ` ${numberFormat.format(unalignedCases)} could not be aligned.` : ""}${uncountedHere.length ? ` ${uncountedHere.length > 3 ? `${numberFormat.format(uncountedHere.length)} steps do` : `${uncountedHere.join(", ")} ${uncountedHere.length > 1 ? "do" : "does"}`} not count.` : ""}${fine?.size || some ? ` ${(fine?.size ?? 0) + some === 1 ? "One thing" : `${numberFormat.format((fine?.size ?? 0) + some)} things`} it is not meant strictly about ${(fine?.size ?? 0) + some === 1 ? "is" : "are"} taken as fine${some ? fine?.size ? ", in part for some cases only" : ", for some cases only" : ""}.` : ""}`,
     } : {
       label: "Cases that fit",
       value: fittingShare,
@@ -2831,8 +2834,8 @@ export function AlignmentResultView({
             Alignment activity field: <code>{alignments.activity_attribute}</code>
           </p>
         )}
-      <CheckedCases check={check} log={log} loose={loose} onSettled={own && setSettled} own={own} />
-      {own && log && <OwnModelResult {...own} log={log} data={log.data} alignments={found} asGiven={given} activities={data.activities} check={settled?.cases === check.cases && settled.through === check.through ? settled : check} />}
+      <CheckedCases check={check} log={log} loose={loose} onSettled={own && onSettled} own={own} held={own?.own.bpmn && log ? held : undefined} />
+      {own && log && <OwnModelResult {...own} onHeld={setHeld} log={log} data={log.data} alignments={found} asGiven={given} activities={data.activities} check={settled?.cases === check.cases && settled.through === check.through ? settled : check} />}
       <section className="conf-metrics">
         {metrics.map((metric) => <GaugeTile metric={metric} key={metric.label} />)}
       </section>

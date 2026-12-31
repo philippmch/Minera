@@ -123,7 +123,7 @@ describe("round RS: cases are held to whom a step is for", () => {
       { many: 40, steps: "Raise,Do,Close", values: { Type: "Standard" } }, { many: 3, steps: "Raise,Approve,Do,Close", values: { Type: "Standard" } },
       { many: 30, steps: "Raise,Approve,Do,Close", values: { Type: "Normal" } }, { many: 4, steps: "Raise,Do,Close", values: { Type: "Normal" } }, { many: 9, steps: "Raise,Approve,Do,Close", values: { Type: "Emergency" } }];
     const [one] = taken("Raise\nApprove (not for standard changes)\nDo\nClose", names, kinds).all, { broken, line } = keptWords(one);
-    expect(broken.map(({ words }) => words)).toEqual(expect.arrayContaining(["4 of the 43 cases with Type not “Standard” do not go “yes”, to “Approve”.", "3 of the 43 cases with Type “Standard” do not go “no”, to “Do”."]));
+    expect(broken.map(({ words }) => words)).toEqual(expect.arrayContaining(["4 of the 43 cases with Type not “Standard” have no “Approve”.", "3 of the 43 cases with Type “Standard” have “Approve” all the same."]));
     expect(line).toBe("79 of 86 cases go the way Type says.");
   });
   it("holds to an amount and a kind at once, on every side of both", () => {
@@ -132,7 +132,7 @@ describe("round RS: cases are held to whom a step is for", () => {
       { many: 40, steps: "Create,Order,Pay", values: v("9000", "Single") }, { many: 1, steps: "Create,Approve,Order,Pay", values: v("10000", "Single") }, { many: 11, steps: "Create,Order,Pay", values: v("500", "Framework") }];
     const [one] = taken("Create\nApprove (only above 10,000) (not for framework orders)\nOrder\nPay", names, kinds).all, { broken } = keptWords(one);
     expect(broken.map(({ cases }) => cases.length).sort()).toEqual([3, 5]);
-    expect(broken.map(({ words }) => words).join(" ")).toContain("5 of the 25 cases with Kind not “Framework” and Amount of over 10,000 do not go “yes”, to “Approve”.");
+    expect(broken.map(({ words }) => words).join(" ")).toContain("5 of the 25 cases with Amount of over 10,000 and Kind not “Framework” have no “Approve”.");
   });
   it("leaves open where a case goes that says too little, and goes by all that is said, not by the likeliest alone", () => {
     const names = ["Create", "Approve", "Order", "Pay"], with_ = "Create,Approve,Order,Pay", without = "Create,Order,Pay", kinds: Kind[] = [
@@ -140,7 +140,7 @@ describe("round RS: cases are held to whom a step is for", () => {
       { many: 7, steps: with_, values: { Amount: "25000" } }, { many: 3, steps: with_, values: { Amount: "700" } }, { many: 2, steps: with_, values: { Kind: "Framework" } }];
     const [one] = taken("Create\nIf Amount above 10,000, not framework orders: Approve\nOrder\nPay", names, kinds).all, { broken, line } = keptWords(one);
     // Of the seven it is not known whether they are framework orders; the three are too small either way, and the two are, whatever they cost.
-    expect(broken.map(({ words }) => words)).toEqual(["35 of the 81 cases with Amount of up to 10,000 or Kind “Framework” do not go “no”, to “Order”."]);
+    expect(broken.map(({ words }) => words)).toEqual(["35 of the 81 cases with Amount of up to 10,000 or Kind “Framework” have “Approve” all the same."]);
     expect(line).toBe("66 of 101 cases go the way Amount and Kind say.");
   });
   it("says what no column tells", () => {

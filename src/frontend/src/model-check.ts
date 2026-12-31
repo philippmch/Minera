@@ -165,6 +165,12 @@ export function checkWords({ cases: all, through, waiting }: Pick<ModelCheck, "c
   return { head: through ? `${shareText(through, all)} of the cases do what the model says` : "No case does all the model says", line: `${start}${still ? `; ${still}` : ""}. The other ${count(others)} ${others === 1 ? "does" : "do"} something else at one step or more:` };
 }
 
+/** Round RT: the same while what the model says besides its steps is not known yet. */
+export function stepsAloneWords({ cases: all, through, waiting }: Pick<ModelCheck, "cases" | "through" | "waiting">): { head: string; line: string } {
+  const as = through + waiting;
+  return { head: !as ? "No case takes the steps as the model has them" : as === all ? "Every case takes the steps as the model has them" : `${shareText(as, all)} of the cases take the steps as the model has them`, line: `${count(as)} of ${cases(all)}${waiting ? `, ${count(waiting)} of them probably still running` : ""}.` };
+}
+
 /** "most often “T03” (55 cases) and “T07-1” (45)", or the one step it is. */
 export function stepsWords({ kind, steps }: KindDifference): string {
   const [first, second] = steps, more = steps.length - 2, after = kind === "stop" ? "after " : kind === "begin" ? "with " : "";
@@ -249,12 +255,15 @@ export function pickedCases({ paths }: ModelCheck, { of }: CheckedCases, picked:
   return found;
 }
 
+/** Round RT: what the model says besides its steps, for the same tables: how many do all of it, each thing that is not kept to, and what each case does. */
+export interface TablesBesides { through: number; waiting: number; broken: readonly number[]; lines: readonly { words: string; name: string; cases: number }[]; says: ReadonlyMap<number, readonly string[]>; }
 /** What the cases do otherwise, and each case that does, for a workbook. */
-export function checkTables(check: ModelCheck, found: CheckedCases | null, traces: readonly Trace[], fine?: ReadonlySet<string>, /** Round RR: and for some cases only. */ some: readonly FineFor[] = []): SheetTable[] {
-  const rows = found ? pickedCases(check, found, { kind: null, step: null }).map((index) => { const path = check.paths[found.of[index]]; return [traces[index].case_id, pathWords(path)]; }) : [];
+export function checkTables(check: ModelCheck, found: CheckedCases | null, traces: readonly Trace[], fine?: ReadonlySet<string>, /** Round RR: and for some cases only. */ some: readonly FineFor[] = [], besides?: TablesBesides | null): SheetTable[] {
+  const { through, waiting } = besides ?? check;
+  const rows = found ? (besides?.broken ?? pickedCases(check, found, { kind: null, step: null })).map((index) => { const path = check.paths[found.of[index]]; return [traces[index].case_id, [...path ? [pathWords(path)] : [], ...besides?.says.get(index) ?? []].join("; ")]; }) : [];
   return [
     { name: "Against the model", columns: [{ header: "What cases do" }, { header: "Step" }, { header: "Cases", kind: "count" }, { header: "Share of the cases", kind: "percent" }],
-      rows: [["What the model says", "", check.through, check.cases ? check.through / check.cases : null], ...(check.waiting ? [["Still running, as the model says so far", "", check.waiting, check.waiting / check.cases]] : []), ...check.kinds.flatMap(({ kind, steps }) => steps.map(({ step, cases }) => [KIND_WORDS[kind].replace(/^They (.)/u, (_, first: string) => first.toUpperCase()), kind === "stop" ? `after ${shown(step)}` : kind === "begin" ? `with ${shown(step)}` : step, cases, cases / check.cases])), ...[...fine ?? []].flatMap((key) => { const own = fineOf(key); return own ? [[`Taken as fine: ${fineWords({ kind: own.kind, steps: [own.step] }).replace(/^The/, "the").replace(/^Not/, "not")}`, own.step, null, null]] : []; }), ...some.map((one) => [`Taken as fine: ${someWords([one])[0].replace(/^The/, "the").replace(/^Not/, "not")}`, one.step, null, null])] },
+      rows: [["What the model says", "", through, check.cases ? through / check.cases : null], ...(waiting ? [["Still running, as the model says so far", "", waiting, waiting / check.cases]] : []), ...check.kinds.flatMap(({ kind, steps }) => steps.map(({ step, cases }) => [KIND_WORDS[kind].replace(/^They (.)/u, (_, first: string) => first.toUpperCase()), kind === "stop" ? `after ${shown(step)}` : kind === "begin" ? `with ${shown(step)}` : step, cases, cases / check.cases])), ...(besides?.lines ?? []).map(({ words, name, cases: own }) => [words, name, own, check.cases ? own / check.cases : null]), ...[...fine ?? []].flatMap((key) => { const own = fineOf(key); return own ? [[`Taken as fine: ${fineWords({ kind: own.kind, steps: [own.step] }).replace(/^The/, "the").replace(/^Not/, "not")}`, own.step, null, null]] : []; }), ...some.map((one) => [`Taken as fine: ${someWords([one])[0].replace(/^The/, "the").replace(/^Not/, "not")}`, one.step, null, null])] },
     ...(rows.length ? [{ name: "Cases that differ", columns: [{ header: "Case" }, { header: "What it does otherwise" }], rows, size: rows.length }] : []),
   ];
 }

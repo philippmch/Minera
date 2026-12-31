@@ -20,6 +20,12 @@ export interface FilteredShown { short: string; words: string; busy: boolean; on
 
 const same = (a: readonly Section[], b: readonly Section[]) => a.length === b.length && a.every((one, at) => one.heading === b[at].heading && one.name === b[at].name);
 
+/** Round RT: to a part of the page that is there, by what it is called for a screen reader; its heading may change with its figures. */
+export function goToPart(label: string): void {
+  const page = document.querySelector<HTMLElement>(".shell-main"), heading = [...page?.querySelectorAll<HTMLElement>("section[aria-label]") ?? []].find((part) => part.getAttribute("aria-label") === label)?.querySelector<HTMLElement>("h2, h3");
+  if (heading) scrollToHeading(heading, page!.querySelector(".page-sections"));
+}
+
 function scrollToHeading(heading: HTMLElement, row: HTMLElement | null) {
   const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches, above = row ? row.offsetHeight + (parseFloat(getComputedStyle(row).top) || 0) : 0;
   window.scrollTo({ top: window.scrollY + heading.getBoundingClientRect().top - above - 16, behavior: calm ? "auto" : "smooth" });

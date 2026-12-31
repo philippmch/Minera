@@ -41,14 +41,13 @@ describe("round RR: a choice is read past the steps a case leaves out", () => {
     const kinds = [{ many: 60, steps: "Receive Approve Pay", values: small }, { many: 20, steps: "Receive Approve Pay", values: large }, { many: 4, steps: "Receive Approve Second Pay", values: large }, { many: 6, steps: "Receive Approve Query Settle Pay", values: small }], [one] = taken(kinds);
     expect(one.came).toBe(90);
     expect(one.went).toEqual([4, 86]);
-    expect(keptWords(one)).toMatchObject({ broken: [{ way: 0, words: "20 of the 24 cases with Amount of over 10,000 do not go “yes”, to “Second”." }], line: "70 of 90 cases go the way Amount says." });
-    // Most of them never do what comes next: the way is named by what it goes round.
-    expect(waysWords(one)).toBe("Of 90 cases 86 go “no”, past “Second” (96%), 4 “yes”, to “Second” (4%).");
+    expect(keptWords(one)).toMatchObject({ broken: [{ way: 0, words: "20 of the 24 cases with Amount of over 10,000 have no “Second”." }], line: "70 of 90 cases go the way Amount says." });
+    expect(waysWords(one)).toBe("Of 90 cases 4 have “Second” (4%), 86 do not.");
     expect([...choiceTables([one], logOf(NAMES, kinds))[0].rows].map(([, way]) => way)).toEqual(["“yes”, to “Second”", "“no”, past “Second”"]);
   });
   it("names the way by the step that comes next where most do it", () => {
     const [one] = taken([{ many: 60, steps: "Receive Approve Query Settle Pay", values: small }, { many: 20, steps: "Receive Approve Pay", values: small }, { many: 20, steps: "Receive Approve Second Query Settle Pay", values: large }]);
-    expect(waysWords(one)).toBe("Of 100 cases 80 go “no”, to “Query” (80%), 20 “yes”, to “Second” (20%).");
+    expect(waysWords(one)).toBe("Of 100 cases 20 have “Second” (20%), 80 do not.");
   });
   it("lets the step of one way alone tell, also where it comes late or before the choice", () => {
     const [one] = taken([{ many: 30, steps: "Receive Approve Pay", values: small }, { many: 10, steps: "Receive Approve Query Second Pay", values: large }, { many: 10, steps: "Receive Second Approve Pay", values: large }]);
@@ -85,7 +84,7 @@ describe("round RR: a choice is read past the steps a case leaves out", () => {
   it("takes the log's one sum of money for a limit that nobody keeps to, and no other number", () => {
     const kinds = (label: string) => [{ many: 90, steps: "Receive Approve Pay", values: { [label]: "5000" } }, { many: 10, steps: "Receive Approve Second Pay", values: { [label]: "5000" } }, { many: 30, steps: "Receive Approve Pay", values: { [label]: "20000" } }, { many: 2, steps: "Receive Approve Second Pay", values: { [label]: "20000" } }];
     const model = drawnModel("policy.bpmn", writtenProcess("Receive\nApprove\nInvoices over 10,000?\n  yes: Second\n  no: Pay\nPay", NAMES).bpmn!, NAMES)!;
-    expect(keptWords(taken(kinds("Total (GBP)"), model)[0]).broken[0]?.words).toContain("30 of the 32 cases with Total (GBP) of over 10,000 do not go “yes”");
+    expect(keptWords(taken(kinds("Total (GBP)"), model)[0]).broken[0]?.words).toContain("30 of the 32 cases with Total (GBP) of over 10,000 have no “Second”");
     expect(taken(kinds("Length"), model)[0].rule).toBeNull();
   });
 });

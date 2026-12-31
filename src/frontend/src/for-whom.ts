@@ -104,7 +104,7 @@ export function whomSaid(text: string, loose = false): string | null {
   return only ? withoutMore(only[1]) : null;
 }
 /** Two conditions a step has at once. */
-export const bothSaid = (a: string, b: string): string => `${a.replace(/[?:\s]+$/u, "")} and ${/^(?:not|nicht)\s/iu.test(b) ? "" : "only "}${b}`;
+export const bothSaid = (a: string, b: string): string => /^(?:not|nicht)\s/iu.test(a) && !/^(?:not|nicht)\s/iu.test(b) ? bothSaid(b, a) : `${a.replace(/[?:\s]+$/u, "")} and ${/^(?:not|nicht)\s/iu.test(b) ? "" : "only "}${b}`;
 /** A line of steps for some cases only. */
 export function lineFor(line: string, whom: string): string {
   const led = /^((?:if|when|wenn|falls)\s[^:]*|[^:([]{1,60}(?=:\s))\s*:\s*(.*)$/iu.exec(line);

@@ -80,6 +80,7 @@ describe("round RL: a drawing as rules for Compare", () => {
     rememberModel(own);
     const rules = wholly(comparedRuleSlices(loans.cases, counted(loans)));
     expect(rules.map(({ rule, kept }) => [ruleWords(rule), ruleBroken(rule), kept.met, kept.missed])).toEqual([
+      ["“old.bpmn”: all it says", "cases that do not do all “old.bpmn” says", 80, 120],
       ["“old.bpmn”: the steps as drawn", "cases that differ from “old.bpmn”", 90, 110],
       ["“Value the house”: max. 7 days", "cases that take longer than 7 days to come to “House valued”", 180, 20],
       ["“From 400,000?” as Loan amount says", "cases that go another way at “From 400,000?” than the model says", 175, 25]]);

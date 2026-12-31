@@ -10,6 +10,7 @@ import { formerOf, versionLines, versionNames, versionsSlices, versionTables } f
 import { modelSaidRulesSlices, ruleAside, saidRuleName, saidRuleTables, saidRuleWordsOf } from "./model-said-rules";
 import { modelTimesSlices, timeTable, timeWords } from "./model-times";
 import type { LogCases } from "./over-time";
+import type { Held } from "./model-verdict";
 import type { OwnModel } from "./own-model";
 import type { ReportBlock, ReportText } from "./report";
 import type { SheetTable } from "./sheet-export";
@@ -19,7 +20,7 @@ import type { Trace } from "./types";
 
 /** How the log's times and people are to be read. */
 export interface ReadLog { measure: Measure; duration: (seconds: number) => string; person: (name: string) => boolean; /** Round RP: the cases already under way when the log starts. */ begun?: Uint8Array; /** Round RK: how the times a drawing gives are counted. */ counted?: DeadlineClock; /** These are days of the calendar, also where only working hours count. */ calendar?: (seconds: number) => string; }
-export interface ModelFindings { /** The drawing's figures with what the findings say on them. */ figures: (steps: ReadonlyMap<string, StepFigure>) => ReadonlyMap<string, StepFigure>; lines: ReadonlyMap<string, string>; blocks: ReportBlock[]; tables: SheetTable[]; }
+export interface ModelFindings { /** The drawing's figures with what the findings say on them. */ figures: (steps: ReadonlyMap<string, StepFigure>) => ReadonlyMap<string, StepFigure>; lines: ReadonlyMap<string, string>; /** Round RT: the same findings, for how many cases keep to all of it. */ held: Held; blocks: ReportBlock[]; tables: SheetTable[]; }
 
 const MOST_CHOICES = 8, MOST_LINES = 5, MOST_CHANGES = 12;
 export function* modelFindingsSlices(own: OwnModel, cases: Pick<LogCases, "table" | "running" | "end">, traces: readonly Trace[], { measure, duration, person, counted, begun, calendar = duration }: ReadLog): Slices<ModelFindings> {
@@ -41,7 +42,7 @@ export function* modelFindingsSlices(own: OwnModel, cases: Pick<LogCases, "table
     for (const one of [...held].sort((a, b) => b.broken.length - a.broken.length).slice(0, MOST_CHOICES)) { const { broken, line } = deadlineWords(one, said(one.deadline)); items.push([`${deadlineName(one.deadline)}: `, ...broken.map((words) => ({ b: `${words} ` })), line, ...yield* since(deadlineRule(one, cases))]); }
     blocks.push({ kind: "subheading", text: "The times the model gives" }, { kind: "list", items });
   }
-  const asked = (yield* modelSaidRulesSlices(own, cases, begun)).filter((one) => !ruleAside(own, one)).sort((a, b) => b.result.kept.missed - a.result.kept.missed);
+  const ruled = yield* modelSaidRulesSlices(own, cases, begun), asked = ruled.filter((one) => !ruleAside(own, one)).sort((a, b) => b.result.kept.missed - a.result.kept.missed);
   if (asked.length) {
     const items: ReportText[][] = [];
     for (const one of asked.slice(0, MOST_CHOICES)) { const { broken, line } = saidRuleWordsOf(one); items.push([`${saidRuleName(one)}: `, ...(broken ? [{ b: `${broken} ` }] : []), line, ...yield* since(one.result)]); }
@@ -64,5 +65,5 @@ export function* modelFindingsSlices(own: OwnModel, cases: Pick<LogCases, "table
     if (found.length) blocks.push({ kind: "list", items: found.slice(0, MOST_LINES).map((words) => [`${words}.`]) });
     blocks.push({ kind: "table", columns: [{ header: "Lane" }, { header: "Its steps in the log" }, { header: "Who does them" }], rows: hands.lanes.map((lane) => [lane.lane, lane.steps.join(", "), lane.who.length ? whoWords(lane) : "nobody named"]) });
   }
-  return { figures: (steps) => withDeadlines(new Map([...steps, ...nodes]), held, own, said), lines, blocks, tables: [...(versions ? versionTables(versions, traces) : []), ...timeTable(own, times), ...deadlineTables(held, traces, table.names), ...(counted ? saidRuleTables(asked, traces, table, counted.clock, calendar) : []), ...choiceTables(taken, traces), ...(hands ? handsTables(hands, traces) : [])] };
+  return { held: { choices: taken, times: held, rules: ruled }, figures: (steps) => withDeadlines(new Map([...steps, ...nodes]), held, own, said), lines, blocks, tables: [...(versions ? versionTables(versions, traces) : []), ...timeTable(own, times), ...deadlineTables(held, traces, table.names), ...(counted ? saidRuleTables(asked, traces, table, counted.clock, calendar) : []), ...choiceTables(taken, traces), ...(hands ? handsTables(hands, traces) : [])] };
 }
