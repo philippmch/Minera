@@ -26,6 +26,9 @@ import { useSliced } from "./useSliced";
 import type { MineraExport } from "../types";
 import { cleanRenames, lookalikeValueChoices, mergeLookalikeValues, renamedSteps, valuesAfterRenames } from "../step-names";
 import { ColumnValueFilter, filterColumns } from "./ColumnValueFilter";
+import { OnceStepsField } from "./OnceStepsField";
+import { onceOf } from "../once-steps";
+import type { CaseCondition } from "../case-conditions";
 import { ConditionFilterList, HandoverFilterList, LookalikeStepsNote, StepRenameFields, ValueRenameList } from "./StepRenameFields";
 import { Advanced } from "./ui";
 import {
@@ -1004,6 +1007,8 @@ export function Filters({
   const [conditionLines, setConditionLines] = useState<ConditionDraft[][]>([]);
   // Round LM-C240: and those of the steps that count.
   const [stepLines, setStepLines] = useState<ConditionDraft[][]>([]);
+  // Round RW: which steps count once in a batch, kept as it is: as three conditions nobody would know it again.
+  const [batchLines, setBatchLines] = useState<CaseCondition[][]>([]);
   // Attribute filter: one key, its dropped values, and whether dropping acts
   // on events or whole cases. Values start all-selected, like the chips above.
   const [attributeKey, setAttributeKey] = useState("");
@@ -1759,7 +1764,7 @@ export function Filters({
       removeHandovers: leftHandovers.length ? leftHandovers : undefined,
       attributeConditions: conditions.length ? conditions : undefined,
       caseConditions: caseLines.length ? caseLines : undefined,
-      stepConditions: keptSteps.length ? keptSteps : undefined,
+      stepConditions: keptSteps.length || batchLines.length ? [...keptSteps, ...batchLines] : undefined,
       stepSpan: spanFrom && spanTo ? {
         from: spanFrom, to: spanTo,
         ...(spanMin.trim() ? { min: durationSeconds(spanMin, spanUnit, spanSchedule?.dayHours) } : {}),
@@ -2179,6 +2184,7 @@ export function Filters({
     setConditions([]);
     setConditionLines([]);
     setStepLines([]);
+    setBatchLines([]);
     setSpanFrom(""); setSpanTo(""); setSpanMin(""); setSpanMax(""); setSpanUnit("days"); setSpanRemove(false);
     setAttributeKey("");
     setRemovedValues(new Set());
@@ -2279,7 +2285,7 @@ export function Filters({
       const text = seed.caseConditions.flat().find((condition) => condition.workingText !== undefined)?.workingText;
       if (text !== undefined && text !== workingSetting.text) setWorkingSetting({ ...workingSetting, text });
     }
-    if (seed.stepConditions !== undefined) setStepLines(seed.stepConditions.map((line) => line.map(conditionDraft)));
+    if (seed.stepConditions !== undefined) { setStepLines(seed.stepConditions.filter((line) => !onceOf(line)).map((line) => line.map(conditionDraft))); setBatchLines(seed.stepConditions.filter((line) => onceOf(line))); }
     if (seed.stepSpan) {
       // The search's "> 2d" is a millisecond over 2 days: shown as 2 days.
       const span = seed.stepSpan, whole = (value: number | undefined) => value === undefined ? undefined : Math.abs(value - Math.round(value)) < 0.01 ? Math.round(value) : value;
@@ -2548,6 +2554,7 @@ export function Filters({
     conditions.length > 0 ||
     conditionLines.length > 0 ||
     stepLines.length > 0 ||
+    batchLines.length > 0 ||
     topVariants !== "" ||
     maxActivities !== "" ||
     topActivitiesAttributeKey !== "" ||
@@ -2709,7 +2716,7 @@ export function Filters({
     minimumSelfDistanceCaseIdKey.trim() !== "" ||
     batchVariant !== "log" && batchEventIdAttribute.trim() !== "" || overlap;
   // Round LM-C233: what the panel's filters would keep, counted as they are set.
-  const counting = open && onCount && !mining && (unapplied || caseLines.length > 0 || keptSteps.length > 0);
+  const counting = open && onCount && !mining && (unapplied || caseLines.length > 0 || keptSteps.length > 0 || batchLines.length > 0);
   let wanted: (FilterOptions & MinerOptions) | null = null;
   if (counting) gather((options) => { wanted = options; });
   const counted = useFilterCount(onCount, wanted);
@@ -3119,6 +3126,7 @@ export function Filters({
           </div>
 
           <StepRenameFields base={baseActivities} renames={renames} onChange={setRenames} />
+          <OnceStepsField steps={activities} lines={batchLines} onChange={(lines) => { setBatchLines(lines); setUnapplied(true); }} />
 
           {resources.length > 0 && (
             <div className="filters-activities" data-place="resources">

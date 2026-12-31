@@ -6,6 +6,7 @@ import { findCases, parseCaseQuery } from "./case-search";
 import { LeanTrace, stepsIn, type LeanCases } from "./lean-cases";
 import { traceFacts } from "./mine-traces";
 import { inChunks, type Slices } from "./slices";
+import { onceOf } from "./once-steps";
 import {
   DECLARE_TEMPLATES,
   FOOTPRINTS_DEFAULT_DISCOVERY_VARIANTS,
@@ -225,7 +226,9 @@ export function hasActiveMinerOptions(options: MinerOptions): boolean {
  * only told of a whole log (queues, the first lines of "In short") was gone.
  */
 export const leavesOut = (filters: FilterOptions): boolean =>
-  hasActiveFilters({ ...filters, renameActivities: undefined, renameResources: undefined, renameValues: undefined, addedColumns: undefined });
+  hasActiveFilters({ ...filters, renameActivities: undefined, renameResources: undefined, renameValues: undefined, addedColumns: undefined,
+    // Round RW: a batch of tests read as one is the same log read otherwise, as a rename is.
+    stepConditions: filters.stepConditions?.filter((line) => !onceOf(line)) });
 
 /** Whether any filter constraint is set; drives the "filtered" badge. */
 export function hasActiveFilters(filters: FilterOptions): boolean {

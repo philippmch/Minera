@@ -12,6 +12,7 @@ import { holdsWords } from "./column-doubles";
 import { looksLikeDate } from "./csv-column-guess";
 import { casesOfLogSlices, type FlatCases } from "./flat-cases";
 import { cellAt } from "./lean-cases";
+import { ONCE_WITHIN } from "./once-steps";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import type { LookalikeSteps } from "./step-names";
 import type { Trace } from "./types";
@@ -22,6 +23,8 @@ export interface DetailGroup {
   /** The most frequent first. */
   steps: string[];
   events: number;
+  /** Round RW: of these, how many come right after another one of the group (once-steps.ts): eight tests of one blood sample. */
+  again?: number;
 }
 export interface DetailSteps {
   /** The column that says what they are; null where their names do. */
@@ -238,11 +241,23 @@ function* findDetail(traces: readonly Trace[], names: readonly string[], keys: r
   if (fewer(best.groups) < least) return null;
   const events = new Float64Array(names.length);
   for (const step of table.steps) events[step]++;
+  const again = againIn(table, best.groups, names.length);
   return {
     column: best.column, steps: names.length,
-    groups: best.groups.map(({ name, steps }) => ({ name, steps: [...steps].sort((a, b) => events[b] - events[a] || a - b).map((step) => names[step]), events: steps.reduce((sum, step) => sum + events[step], 0) }))
+    groups: best.groups.map(({ name, steps }, at) => ({ name, again: again[at], steps: [...steps].sort((a, b) => events[b] - events[a] || a - b).map((step) => names[step]), events: steps.reduce((sum, step) => sum + events[step], 0) }))
       .sort((a, b) => b.steps.length - a.steps.length || b.events - a.events),
   };
+}
+
+/** Round RW: of each group's steps, how many follow another one of it within ONCE_WITHIN. */
+function againIn({ offsets, steps, ends }: FlatCases, groups: readonly { steps: readonly number[] }[], size: number): number[] {
+  const groupOf = new Int32Array(size).fill(-1), again = groups.map(() => 0);
+  groups.forEach(({ steps: own }, group) => { for (const step of own) groupOf[step] = group; });
+  for (let index = 0; index + 1 < offsets.length; index++) for (let at = offsets[index] + 1; at < offsets[index + 1]; at++) {
+    const group = groupOf[steps[at]];
+    if (group >= 0 && groupOf[steps[at - 1]] === group && ends[at] - ends[at - 1] <= ONCE_WITHIN * 1000) again[group]++;
+  }
+  return again;
 }
 
 /** How many steps the log has once these groups are one step each; a group may be called as a step that is there. */

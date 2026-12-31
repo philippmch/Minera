@@ -164,6 +164,19 @@ void beside_other_filters() {
   check(none.any() && !whole_case_filter(none), "one that is not a filter of whole cases");
 }
 
+// Round RW: a batch counted once, as the app asks for it (once-steps.ts).
+void batches_once() {
+  EventLog log;
+  const auto lab = [](const char* test, const char* time) { return Step{std::string("Lab: ") + test, time, "", {}}; };
+  log.traces.push_back(trace_of("w", "", {lab("Iron", "2025-01-01T08:00:00Z"), lab("Zinc", "2025-01-01T08:00:00Z"), lab("Iron", "2025-01-01T12:00:00Z"),
+                                          {"Round", "2025-01-01T13:00:00Z", "", {}}, {"Round", "2025-01-01T13:05:00Z", "", {}},
+                                          lab("Zinc", "2025-01-01T14:00:00Z"), lab("Iron", "2025-01-01T18:00:01Z"), lab("Zinc", "2025-01-01T18:00:02Z")}));
+  const std::string once = R"(["1","not","first","Lab"],["1","not","alike","concept:name","before"],["1","is","gap","start","","before","","14400.001",""])";
+  // Four hours are within, a second more is another batch; the first step of the case stays, and so does what is not asked about.
+  expect(left(log, once, {{"rename_activities_json", R"([["Lab: Iron","Lab"],["Lab: Zinc","Lab"]])"}}), "w:Lab,Round,Round,Lab,Lab", "a batch counted once");
+  expect(left(log, once), "w:Lab: Iron,Lab: Zinc,Lab: Iron,Round,Round,Lab: Zinc,Lab: Iron,Lab: Zinc", "steps that have names of their own again");
+}
+
 void counts() {
   const auto log = orders();
   const auto met = events_meeting(log, options_of({{"step_conditions_json", R"([["1","not","repeated"],["1","is","value","org:resource","","Bob"],["2","is","number","Amount","","100",""]])"}}).step_conditions);
@@ -178,6 +191,7 @@ int main() {
   steps_beside();
   starts_and_completions();
   beside_other_filters();
+  batches_once();
   counts();
   for (const char* rows : {"[1]", "{}", R"([["1","is"]])", R"([["1","is","nothing","x"]])", R"([["1","maybe","repeated"]])"}) refused(rows);
   if (failures) return 1;

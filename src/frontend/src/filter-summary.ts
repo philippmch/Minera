@@ -4,6 +4,7 @@
 
 import { renamesPhrase, valueRenamesPhrase } from "./step-names";
 import { wallInputText } from "./log-clock";
+import { onceOf } from "./once-steps";
 import { MADE_UP_DAY } from "./made-up-day";
 import { besideMoment, besideNumber, type CaseCondition, type CaseMoment } from "./case-conditions";
 import { type AttributeCondition, type FilterOptions, type StepSpan } from "./api";
@@ -152,7 +153,9 @@ export function describeFilters(filters: FilterOptions): string[] {
   for (const condition of f.attributeConditions ?? []) phrases.push(...conditionPhrases(condition));
   for (const line of f.caseConditions ?? []) if (line.length) phrases.push(`cases where ${line.map(caseConditionWords).join(" or ")}`);
   // Round LM-C240: the steps that count.
-  for (const line of f.stepConditions ?? []) if (line.length) phrases.push(`only steps where ${line.map((condition) => stepConditionWords(condition).replace(/^the step is (?=done )/, "it is ")).join(" or ")}`);
+  for (const line of f.stepConditions ?? []) {
+    if (!onceOf(line) && line.length) phrases.push(`only steps where ${line.map((condition) => stepConditionWords(condition).replace(/^the step is (?=done )/, "it is ")).join(" or ")}`);
+  }
   if (f.stepSpan) phrases.push(stepSpanPhrase(f.stepSpan));
   if (f.admittedVariantLists?.length) {
     const keep = f.admittedVariantsPositive !== false;
@@ -175,6 +178,8 @@ export function describeFilters(filters: FilterOptions): string[] {
   // Round LM-C45: other columns' values ("“nord”, “Nord ” merged as “Nord” in Region").
   const values = valueRenamesPhrase(f.renameValues);
   if (values) phrases.push(values);
+  // Round RW: steps of a batch counted once, said after what they were read as.
+  for (const once of (f.stepConditions ?? []).map(onceOf)) if (once) phrases.push(`${names(once.steps, "steps")} counted once where ${once.steps.length === 1 ? "it comes" : "they come"} again within ${plainDuration(once.within)}`);
   if (f.addedColumns?.length) phrases.push(`column${f.addedColumns.length === 1 ? "" : "s"} ${names(f.addedColumns.map(({ name }) => name), "columns")} added`);
   if (f.caseAttributeKey && f.keepCaseAttributeValues?.length)
     phrases.push(f.caseAttributeValuesText ? `only cases with ${f.caseAttributeKey} ${inText(f.caseAttributeValuesText)}`

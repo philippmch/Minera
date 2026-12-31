@@ -9,7 +9,7 @@ import type { MineraExport } from "../types";
 export const COMMON_STEPS = 50;
 
 /** Keeps the log's `count` most common steps; null where the log cannot be filtered. */
-export const KeepCommonStepsContext = createContext<{ keep: (count: number) => void; /** Round QN: leaves these steps out. */ drop?: (names: readonly string[]) => void; /** Round RV: reads steps as one, says which a step was made of, and takes it apart. */ merge?: (groups: LookalikeSteps[]) => void; madeOf?: (name: string) => readonly string[]; apart?: (name: string) => void; /** The log's name. */ log?: string; busy: boolean } | null>(null);
+export const KeepCommonStepsContext = createContext<{ keep: (count: number) => void; /** Round QN: leaves these steps out. */ drop?: (names: readonly string[]) => void; /** Round RV: reads steps as one, says which a step was made of, and takes it apart. */ merge?: (groups: LookalikeSteps[], /** Round RW: the steps made so that count once where they come in batches. */ once?: readonly string[]) => void; madeOf?: (name: string) => readonly string[]; apart?: (name: string) => void; /** Round RW: the steps counted once in a batch, and the way to count one so, or each time again. */ once?: readonly string[]; countOnce?: (name: string, once: boolean) => void; /** The log's name. */ log?: string; busy: boolean } | null>(null);
 
 /** What the most common steps make of the log, in words: "46% of the events". */
 export function commonStepsShare(data: Pick<MineraExport, "activities">, count = COMMON_STEPS): string {

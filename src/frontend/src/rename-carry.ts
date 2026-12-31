@@ -4,6 +4,7 @@
 // filters now follow the names: a step by its new name, a merged one by the steps it was made of.
 import type { AttributeCondition, FilterOptions } from "./api";
 import type { CaseCondition, CaseMoment } from "./case-conditions";
+import { countedEachTime, onceOf } from "./once-steps";
 import { columnRenames, renameMap, type StepRenames } from "./step-names";
 
 type Renames = Pick<FilterOptions, "renameActivities" | "renameResources" | "renameValues">;
@@ -102,6 +103,10 @@ export function filtersWithRenames<T extends FilterOptions>(filters: T, next: Re
   for (const family of ["caseConditions", "stepConditions"] as const) if (filters[family]?.length) {
     // Round LM-C233: a line that cannot follow goes as a whole: without one of its conditions it would keep other cases.
     const kept = filters[family]!.flatMap((line): CaseCondition[][] => {
+      // Round RW: a step taken apart into those it was made of is not counted once any more; the others still are.
+      const once = family === "stepConditions" ? onceOf(line) : null, apart = once?.steps.filter((name) => step(name).length > 1) ?? [];
+      if (apart.length) line = countedEachTime([line], apart)?.[0] ?? [];
+      if (!line.length) return [];
       const followed = line.map(conditionFollows);
       if (followed.includes(null)) { if (!lost.includes(family)) lost.push(family); return []; }
       return [followed as CaseCondition[]];

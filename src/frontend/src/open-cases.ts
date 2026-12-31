@@ -41,6 +41,8 @@ import { withoutLasting } from "./lasting";
 import { lateEntrySlices } from "./late-entries";
 import { otherEndSlices, withTurnedDown } from "./other-ends";
 import { numbersOf } from "./number-list";
+import { onceOf } from "./once-steps";
+import type { CaseCondition } from "./case-conditions";
 import type { DurationStats, Trace } from "./types";
 import { calendarSeconds } from "./calendar-seconds";
 import { overSteps, shownEndMarks } from "./end-marks";
@@ -98,7 +100,7 @@ export const STOPPED_CASES_TEXT = "cases that stop early";
  * taken out, not as it stopped there.
  */
 export function stoppedCasesFiltered(filters: { keepCaseIdsText?: string; removeCaseIdsText?: string; stepConditions?: readonly unknown[]; keepResources?: readonly string[]; removeResources?: readonly string[] } | null | undefined): boolean {
-  return Boolean(filters?.stepConditions?.length || filters?.keepResources?.length || filters?.removeResources?.length) || [filters?.keepCaseIdsText, filters?.removeCaseIdsText].some((text) => !!text && text.includes(STOPPED_CASES_TEXT.replace(/^cases /u, "")));
+  return Boolean(filters?.stepConditions?.some((line) => !onceOf(line as readonly CaseCondition[])) || filters?.keepResources?.length || filters?.removeResources?.length) || [filters?.keepCaseIdsText, filters?.removeCaseIdsText].some((text) => !!text && text.includes(STOPPED_CASES_TEXT.replace(/^cases /u, "")));
 }
 
 /** Round LM-C24: the cases that stop early, at a step most cases go on from, long before the log ends. */

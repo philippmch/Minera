@@ -5,6 +5,7 @@ import type { FilterOptions, MinerOptions } from "./api";
 import { hasActiveFilters, hasActiveMinerOptions } from "./app-logic";
 import { carriedWithoutFilters, filterFormSeed } from "./filter-form-seed";
 import { describeFilters } from "./filter-summary";
+import { onceOf } from "./once-steps";
 import { filtersWithRenames, type RenameFamily } from "./rename-carry";
 import { withColumnChanged } from "./added-columns";
 
@@ -64,6 +65,8 @@ const PANEL_PLACES: Partial<Record<Key, string>> = {
 function placeOf(applied: AppliedOptions, first: Key, index: number | undefined, carried: Readonly<Record<string, unknown>>): string | null {
   if (first === "attributeKey") return "attributeKey" in carried ? null : applied.attributeKey === "concept:name" ? "activities" : "values";
   if (FAMILIES.find(([key]) => key === first)!.some((key) => key in carried)) return null;
+  // Round RW: the steps counted once have a line of their own in the panel.
+  if (first === "stepConditions" && onceOf(applied.stepConditions?.[index ?? 0] ?? [])) return "batches";
   const place = PANEL_PLACES[first] ?? null;
   return place && (first === "caseConditions" || first === "stepConditions") ? `${place}-${index ?? 0}` : place;
 }

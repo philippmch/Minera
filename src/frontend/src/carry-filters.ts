@@ -6,6 +6,7 @@
 // names what would match nothing in it (an activity it does not have, a time
 // frame outside its dates).
 import { renamedSteps } from "./step-names";
+import { onceOf } from "./once-steps";
 import { conditionSteps, type CaseCondition } from "./case-conditions";
 import type { FilterOptions, MinerOptions } from "./api";
 import { setupPhrases, type CarriedSetup } from "./log-setups";
@@ -103,7 +104,7 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
     // Round LM-C56: the two steps of the time between them.
     f.stepSpan?.from, f.stepSpan?.to,
     // Round LM-C233: the steps the combined conditions name.
-    ...[...f.caseConditions ?? [], ...f.stepConditions ?? []].flat().flatMap(conditionSteps),
+    ...[...f.caseConditions ?? [], ...(f.stepConditions ?? []).filter((line) => !onceOf(line))].flat().flatMap(conditionSteps),
     // Round LM-C235: and those the reader's own columns are worked out from.
     ...(f.addedColumns ?? []).flatMap(columnSteps),
   ];

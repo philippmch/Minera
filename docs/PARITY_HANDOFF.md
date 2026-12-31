@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–RV (2026-11-05 to 2026-12-31, cloud container)
+## Review-fix loop, rounds T–RW (2026-11-05 to 2026-12-31, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,48 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round RW, the hundred-ninety-ninth usability round: a step that comes in batches ("Lab" eight times for one blood sample) is counted once, on every view
+(big logs/speed/memory line, on RV). Frontend only; a backend test was added.
+
+RV reads "Lab: Sodium", "Lab: Glucose" and 28 more as "Lab". The log then said "Lab" eight times in a row for each blood sample: 33 times per case on average, a loop on the map, and hardly a stay went the way of another one. A warehouse's "Item picked", once per line of an order, reads the same without any merge.
+
+| Ward log (12,000 stays) | read as 12 steps (RV) | and batches counted once |
+|---|---|---|
+| Events | 457,959 | 251,044 |
+| "Lab" | 200,350 | 36,402 |
+| "Medication" | 85,920 | 42,953 |
+| Different paths | 11,257 | 8,967 |
+| Cases on the most common path | 11 | 118 |
+| "In short" | "Lab" 33 times per case on average | gone |
+
+| Warehouse log (845,630 events) | each time | a batch once |
+|---|---|---|
+| "Item picked" | 240,871 | 56,658 |
+| How long an order stays there | 33 s (one line) | 2.5 minutes (the whole picking) |
+
+What changed:
+- once-steps.ts (new): a step that comes again within 4 hours, with nothing else between, is the same one still; the first of them counts. It is said to the server with step conditions it knows since LM-C240, so nothing in C++ changed. The next morning's blood sample is another one. `consecutiveGrouping` stays as it was: it joins every step, whatever time lies between, also an order opened twice.
+- DetailStepsNote.tsx: "Count a batch once", ticked, where at least a fifth of a kind's steps follow one another so. It says the numbers before it is done: "36,402 instead of 200,350". The offer stands on the report too.
+- OnceStepsField.tsx (new): the step's card on the map says "Comes in batches: 184,213 times right after itself" with "Count a batch once", and "Count every time" afterwards; the Filters form has a row for it.
+- It is a filter as any other: a chip ("“Lab” and “Medication” counted once where they come again within 4 hours"), Undo, the next export, a saved analysis, the report's first lines. A step taken apart is no longer counted once, the others are. Cases are not said to be left out by it.
+
+Timed: on 3,093,068 events (165,000 orders) the new map stands 7 s after the click, with other tests running beside it; on the ward log the drawn models are readable after about 2 s.
+
+Checked: counted apart from the app in Python, the same to the last one: events, paths and the most common path of the ward, both steps, and the warehouse's picks. The whole frontend test run on the final source in six shards: 17,419 of 17,419; it is the first whole run that has RV's last changes. The time limit of a test was raised from 5 to 30 s for it, as the backend was built beside it. The C++ library is the one of main (3b43da4, CI green); of the backend the 198 that touch what differs from there, all server tests and the one with this round's case, all pass. Twenty-seven rules switched off one at a time: a test fails for each. Merged in a copy with LM-C334 (a8f0414) there is no conflict, it compiles, and the 1,184 tests near the change and of LM-C330 to LM-C334 pass there. In Chrome, on both logs: every view, the offer, the step's card, the Filters form and back, a reload, a chip taken off, Undo, "Take apart", a saved analysis opened again, the next quarter's export, the report; the card on a phone in dark.
+
+Not checked: the backend's other tests (nothing of the library changed since main). app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only: look at both in the first CI run that has these rounds.
+
+Lessons:
+- Ask what a merge does to the numbers beside it. RV's had made the map readable and "33 times on average" the first thing said.
+- Look whether the server can say it already before writing C++: this is three conditions it knew.
+
+Ideas for RX, biggest first:
+- After the merge, keep which test it was as a column, to filter and compare by.
+- "In short" could offer to count a batch once beside a finding on many rounds of the same step.
+- The 4 hours are fixed. A log of machines (seconds) or of letters (days) might want another time.
+- Two exports with new ids each time (open since RO, judged rare); "Cost of a typical case" on Compare only follows the number of steps; Process map and models of a log without a usual way still open on "Main paths".
+- The rest under "Ideas for RU" below stands.
 
 Round RV, the hundred-ninety-eighth usability round: a log whose steps are written in detail ("Lab: Sodium" and 29 more) is offered to be read as the few steps it has
 (big logs/speed/memory line, on RU). Frontend only.

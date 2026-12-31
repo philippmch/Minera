@@ -53,6 +53,7 @@ import {openEndsText} from "./csv-open-ends";
 import {firstStagesText} from "./csv-first-stages";
 import {fileWithNamesApart, fileWithRepeatedColumnsJoined, type RepeatedColumn} from "./csv-repeated";
 import { describeFilters } from "./filter-summary";
+import { countedEachTime, countedOnce, stepsCountedOnce } from "./once-steps";
 import { mergeLookalikes, mergeLookalikeValues, renameShownStep, renameShownValue, stepsBehind, takenApart, type LookalikeSteps } from "./step-names";
 import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
 import { SavedFilters } from "./components/SavedFilters";
@@ -1492,9 +1493,11 @@ export default function App() {
   const ownNames = () => ({activities: filterActivities, resources: source?.resources ?? []});
   const withRenames = (renames: Pick<FilterOptions, "renameActivities" | "renameResources" | "renameValues">): FilterOptions & MinerOptions => filtersWithRenames(appliedFilters ?? {}, renames, ownNames()).filters;
   // Round LM-C43: steps written in more than one way, merged under the name used most (the Filters form shows the merge).
-  const mergeSteps = (groups: LookalikeSteps[]) => {
+  const mergeSteps = (groups: LookalikeSteps[], once: readonly string[] = []) => {
     if (!source) return;
     const filters: FilterOptions & MinerOptions = withRenames({renameActivities: mergeLookalikes(appliedFilters?.renameActivities, filterActivities, groups)});
+    // Round RW: eight tests of one blood sample, read as "Lab", are one step and not eight.
+    if (once.length) filters.stepConditions = countedOnce(filters.stepConditions, once);
     seedForm(filters);
     applyFilters(filters);
   };
@@ -1764,7 +1767,8 @@ export default function App() {
   // Round ON: where a log has too many different steps for a model.
   const keepCommonSteps = source && data ? { keep: (count: number) => putFilters({...(appliedFilters ?? {}), maxActivities: count, topActivitiesAttributeKey: undefined}), drop: dropSteps, merge: mergeSteps, busy: mining,
     // Round RV: a step that several were read as can be taken apart where it is looked at.
-    madeOf: (name: string) => stepsBehind(name, filterActivities, appliedFilters?.renameActivities), apart: takeStepApart, log: data.dataset } : null;
+    madeOf: (name: string) => stepsBehind(name, filterActivities, appliedFilters?.renameActivities), apart: takeStepApart, once: stepsCountedOnce(appliedFilters),
+    countOnce: (name: string, once: boolean) => putFilters({...(appliedFilters ?? {}), stepConditions: once ? countedOnce(appliedFilters?.stepConditions, [name]) : countedEachTime(appliedFilters?.stepConditions, [name])}), log: data.dataset } : null;
   // Round LM-C45: the cases a resource worked on, kept or left out from its row on the Resources view: through the
   // attribute filter on the resource (beside other resources kept there), or by id when that filter holds another column.
   const keepResource = (name: string, keep: boolean) => {
@@ -2605,7 +2609,7 @@ export default function App() {
       )}
       {source && !mining && stepsState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStepsNotice state={stepsState} timing={shownTab === "timing"} lifecycles={source.lifecycles} onApply={applyStepFilters} />}
       {/* Round RV: on the Event log it stands among the other notes about the steps. */}
-      {source && data && !mining && (shownTab === "dfg" && mapOf !== "phases" || shownTab === "model" || shownTab === "timing" && !crowded) && <DetailStepsNote data={data} />}
+      {source && data && !mining && (shownTab === "dfg" && mapOf !== "phases" || shownTab === "model" || shownTab === "timing" && !crowded || shownTab === "report") && <DetailStepsNote data={data} />}
       {source && !mining && statusState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStatusNotice state={statusState} lifecycles={source.lifecycles} activities={statusState === "merged" && data ? data.activities.map(a => a.name) : source.activities} onApply={applyStatusNames} />}
       {source && !mining && shownTab === "log" && <ReadingNotes key={`notes${cacheGeneration.current}`}>
         {leftOutColumns(source.file).length > 0 && (

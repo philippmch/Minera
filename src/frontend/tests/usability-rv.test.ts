@@ -164,7 +164,8 @@ describe("on the page", () => {
     expect(said).toContain("16 of the 21 steps are 2 steps in detail: “Lab” (10) and “Medication” (6)");
     expect(said).toContain("the log has 7 steps");
     expect(said).toContain("Read them as 2");
-    expect(html.match(/type="checkbox"[^>]*checked/g)).toHaveLength(2);
+    // Both kinds, and (round RW) that a batch of them counts once.
+    expect(html.match(/type="checkbox"[^>]*checked/g)).toHaveLength(3);
     expect(said).toMatch(/Lab 10 steps, done [\d,]+ times: [A-Z]\w+, /);
   });
   it("offers nothing where the log cannot be filtered", () => {
