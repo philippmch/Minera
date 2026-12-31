@@ -17502,6 +17502,46 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RY, the two-hundred-first usability round: two causes that only show together are looked for at every step and not only at the first four, and of paths that look alike each says how it differs
+(big logs/speed/memory line, on RX). Frontend only.
+
+Walked were RX's electronics line (75,000 units, 1,056,674 events) and three new logs: a plant of twelve steps (574,148 events), a bank's applications (608,160) and parcels (981,172). In each of them something had been planted that a person working there would want to know, and for all three "In short" did not say it. The second thing wrong was on the Process map and in the report: the most common paths of a long process look the same at a glance.
+
+| | before | now |
+|---|---|---|
+| Electronics line: boards of one kind fail at one of the testers | nothing | "13% of the cases with Product “X300” and Machine “FT3” on “Function test” do it more than once; with only one of the two it is 2%" |
+| Plant: one machine makes for rework at the leak test, one product on one furnace for scrap | nothing | both: "13% of the cases with Machine “M18-4” on “Leak test” go through “Rework”, 3% of the others", and product K9 on machine M09-2 at "Hardening", 12% scrapped, with only one of the two 1% |
+| Bank: one clerk's data entry of the brokers' applications is corrected | nothing | "22% of the cases with Kanal “Vermittler” where Peters C does “Data entered” go through “Data corrected”" |
+| Parcels: one depot, and express parcels at one hub | nothing | "29% of the cases with location “DE-14” on “Depot in” go through “Not delivered”, 7% of the others", and the hub's express parcels |
+| Second path of the plant | the twelve steps again, cut in the middle in the report | "As 1, but with “Rework” → “Leak test” after “Leak test”", the steps that differ marked |
+
+What changed:
+- combined-causes.ts looked at a changing column (machine, tool, room) at its four busiest steps. Where every unit comes to every station, those are the first four. Of who did a step it looked at the last five. Now each step is first weighed on a sample: how much its values say of what comes later (chi-square) and of the waits beside it (the variance of their logarithms between and within the values). The four, or five, that tell the most are looked at. What comes later goes first, every third place is for waits: every machine of a plant is a little quicker or slower than the next, and that crowded out the one that causes trouble.
+- A changing column may have 300 values, as elsewhere (LISTED_WHOLE), not 60: a plant of twelve steps with six machines each has 72.
+- Since the steps are chosen from more, the bar for what is luck counts those they were chosen from (`among`).
+- path-difference.ts (new): lines two paths up and says in words what one has more, less or instead, against the most common path, or against a more common one it is much nearer to. Nothing is said of paths of five steps or fewer, or where more than three things (two against another path) differ. On the Process map under each path, with the chips that differ marked; in the report's table of the most common paths, where the middle of a path is cut; in the Excel list of paths as the column "How it differs".
+
+Timed (both on the same machine, combined-causes.ts alone): line of 1,056,674 events 1.0 -> 1.4 to 2.2 s, plant 1.2 -> 1.8 to 2.9 s, bank 1.7 -> 1.9 s. It runs in slices, and the parcels' whole report takes as long as before (10.3 and 10.5 s).
+
+Checked: 21 made logs of 9,000 cases and twelve steps with a cause at the 1st, 3rd, 5th, 8th or 10th: before, those of the machines were found at the first and third and those of the clerks at the tenth only, now all 15, and nothing in the six without a cause. 42 logs of pure chance: nothing, before and now. 13 public logs (BPIC 2012, 2013, 2017, 2019, 2020, Sepsis, Hospital Billing, road traffic, helpdesk, receipt and others): the same ten sentences as before. The lists of paths were seen in the browser on eight logs, on a desktop and on a phone in dark. The rules switched off one at a time: a test fails for each but four (from how many errors on an outcome counts, the scale of the errors where steps have different numbers of values, and `among` in its two places), which only move the bar a little. The whole frontend test run on the final source in six shards: 17,458 of 17,458 (afterwards one type in the new test was put right, nothing that runs). The C++ library is the one of main; no backend test was run, as nothing of it changed.
+
+With the import/export line: the newest is LM-C337 (b6af9015, claude/project-thread-4g4i58, which holds LM-C328 to C337). The two conflicts are RX's, resolved as written there; resolve_rx.py does it unchanged, RY adds none. Tried in a copy: type check clean, 4,998 tests in 342 files pass.
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only.
+
+Lessons:
+- "The four busiest" of things that are all as busy is the first four. Ask what a limit keeps where all are alike.
+- What two things do together shows a little in each of them alone: enough to choose where to look, not enough to tell.
+- Type-check again after the last change to a test, not only after the last change to the source.
+
+Ideas for RZ, biggest first:
+- What comes before the first round ("Hired", "Loan approved") becomes a case of another kind and makes "Since May 2024 cases take 2.2 days less" out of nothing.
+- "Where “Cancellation received” is left out, 20% go on to “Second reminder”" stands first after the cut into rounds, and is only that rounds overlap.
+- "“Packing” takes the most work … 7%" says little where all steps take about as long.
+- A rhythm of weekdays (Monday, Wednesday, Friday) is not found.
+- After a merge (RV), keep which test it was as a column; the 4 hours of RW are fixed.
+- The rest under "Ideas for RX" and "Ideas for RU" below stands.
+
 Round RX, the two-hundredth usability round: a step that comes on a rhythm, such as a contract's monthly invoice, is no wait, and each round can be looked at as a case of its own
 (big logs/speed/memory line, on RW). Frontend only.
 

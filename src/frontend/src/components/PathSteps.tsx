@@ -21,18 +21,18 @@ export function pathStepsShown(count: number, full = false): { first: number; la
  * Round LM-C213: a step that comes several times in a row stands there once, with how often ("Saved ×4"). Round LM-C214: so do
  * steps that go round together: "(Proof uploaded → Comments sent) ×5".
  */
-export function PathSteps({ count, nameOf, full = false }: { count: number; nameOf: (index: number) => string; full?: boolean }) {
+export function PathSteps({ count, nameOf, full = false, marks }: { count: number; nameOf: (index: number) => string; full?: boolean; /** Round RY: 1 for each step that sets the path apart from another one. */ marks?: Uint8Array }) {
   const names = Array.from({ length: count }, (_, index) => nameOf(index)), same = (one: number, other: number) => names[one] === names[other];
   const rounds = stepRounds(stepRuns(count, same), same);
   const { first, last, hidden } = pathStepsShown(rounds.length, full);
   const hiddenSteps = hidden > 0 ? rounds[rounds.length - last].runs[0].at - rounds[first].runs[0].at : 0;
   const often = (times: number) => times.toLocaleString("en-US"), arrow = <span className="variant-arrow">→</span>;
   const step = ({ at, times }: StepRun, place: number) => {
-    const name = names[at];
+    const name = names[at], apart = marks?.subarray(at, at + times).includes(1);
     return (
       <Fragment key={at}>
         {place > 0 && arrow}
-        <span className="variant-step" title={times > 1 ? `${name}, ${often(times)} times in a row` : name}>{name}</span>
+        <span className={apart ? "variant-step apart" : "variant-step"} title={times > 1 ? `${name}, ${often(times)} times in a row` : name}>{name}</span>
         {times > 1 && <span className="variant-times">×{often(times)}</span>}
       </Fragment>
     );

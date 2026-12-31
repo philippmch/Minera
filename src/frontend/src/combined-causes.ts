@@ -24,7 +24,7 @@
 // payment plans agreed for 9 instalments or more and 800 or more 40% are broken, of the others 10%, and as most cases never agree on a plan
 // that was lost among all cases. The other way round, that most orders with a discount of 25% go through "Approved" is only that they are asked for.
 import { plannedColumnName } from "./csv-column-guess";
-import { caseValues, stepsNamedLike, compareMedians, countsUp, OWNER_KEY, itemColumns, restatesSpan, rowsOfCases, saysNothing, severalAmounts, tellingColumns, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type SpanMeasure } from "./attribute-breakdown";
+import { caseValues, stepsNamedLike, compareMedians, countsUp, LISTED_WHOLE, OWNER_KEY, itemColumns, restatesSpan, rowsOfCases, saysNothing, severalAmounts, tellingColumns, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type SpanMeasure } from "./attribute-breakdown";
 import { countsPieces, onlyLarger } from "./by-size";
 import { cameOfCases, saysOutcome } from "./case-columns";
 import { leastGap } from "./least-gap";
@@ -124,7 +124,7 @@ const SURER = 0.75, MOST_LOOKED = 20, ADDED = 3;
 /** Round LM-C203: so many times as many of the larger cases come to a step, for it to grow with the size. */
 const GROWS = 1.2;
 /** Round LM-C169: columns that change within the cases, the values one may have, the steps of each looked at, and how many of them are looked at beside another thing. */
-const MOST_CHANGING = 8, MOST_VALUES = 60, MOST_PLACES = 4, MOST_PAIRED = 5;
+const MOST_CHANGING = 8, MOST_VALUES = LISTED_WHOLE, MOST_PLACES = 4, MOST_PAIRED = 5;
 /** A value (nearly) all of whose cases go on to a step says what came of the one it stands at ("Fail"), or where they are sent. */
 const SAYS_IT = 0.9;
 /** Round LM-C171: steps by when they are done, of each unit, and the lengths of the hours asked for. The share of the cases that may do a step again for it to be work done over. */
@@ -152,7 +152,7 @@ const AS_MUCH = 0.85, LEFT_ALIKE = 0.6;
 const wide = (a: number, b: number) => { const gap = Math.abs(a - b); return gap >= 0.05 && gap >= 0.25 * Math.min(a, b, 1 - a, 1 - b); };
 
 /** What the cases are told apart by: each one's place among the bins, -1 for one that says nothing. */
-interface Facet { of: Int16Array; bins: number; picks: readonly { from: number; to: number; cause: Cause; /** Round LM-C287: looked at only within a kind of case. */ within?: true }[]; /** For who did a step: where in the case it was first done. */ at?: Int32Array; step?: number; /** Earlier steps the same people do in the same cases. */ too?: number[]; /** Its values are people: whose case it is, not of what kind. */ people?: true; /** Round LM-C176: it is a number, looked at in ranges. */ number?: true; /** Round LM-C201: it comes of the work (scrap, a rating): no reason for how long that takes. */ result?: true; /** Round LM-C180: the number of each case. */ numbers?: Float64Array; /** Of a few values, each a bin of its own. */ few?: true; /** Round LM-C263: its values are counted through ("5. OG"), each a bin in that order, and told together where they lie side by side. */ counted?: true; /** Round LM-C171: when the step was done, by the hour or the day. */ moment?: "hour" | "day"; /** Round LM-C189: whether the cases get their value only after a step: it is no reason for a wait up to there. */ after?: (step: number) => boolean; }
+interface Facet { of: Int16Array; bins: number; picks: readonly { from: number; to: number; cause: Cause; /** Round LM-C287: looked at only within a kind of case. */ within?: true }[]; /** For who did a step: where in the case it was first done. */ at?: Int32Array; step?: number; /** Earlier steps the same people do in the same cases. */ too?: number[]; /** Its values are people: whose case it is, not of what kind. */ people?: true; /** Round LM-C176: it is a number, looked at in ranges. */ number?: true; /** Round LM-C201: it comes of the work (scrap, a rating): no reason for how long that takes. */ result?: true; /** Round LM-C180: the number of each case. */ numbers?: Float64Array; /** Of a few values, each a bin of its own. */ few?: true; /** Round LM-C263: its values are counted through ("5. OG"), each a bin in that order, and told together where they lie side by side. */ counted?: true; /** Round RY: how much the step's values say of what comes later (tellingPlaces), and of how many steps to each one looked at it was chosen. */ telling?: Telling; among?: number; /** Round LM-C171: when the step was done, by the hour or the day. */ moment?: "hour" | "day"; /** Round LM-C189: whether the cases get their value only after a step: it is no reason for a wait up to there. */ after?: (step: number) => boolean; }
 
 /** Every step's and every way's figures of the cases looked at. */
 interface Read { size: number; /** What is worth telling of a time (least-gap.ts). */ least: number; steps: number[]; /** Round LM-C171: those some cases do more than once, by their places in `steps`: 1 where nearly all cases go through it, so that only doing it again is asked of it, 2 for the others. */ again: Uint8Array; /** What each case that is over did: the step's place in `steps` and the last time it did it. */ start: Int32Array; did: Int16Array; last: Int32Array; /** And the first time. */ first: Int32Array; over: Uint8Array; ways: (Way & { waits: Float64Array; /** Round LM-C204: the times as they are, where `waits` are those at the same count of a column (step-pace.ts). */ raw?: Float64Array; same?: Same })[]; periods: Int32Array; /** The week each case starts in, counted from the first. */ weeks: Int32Array; }
@@ -161,10 +161,10 @@ export function* combinedCauseSlices(traces: readonly Trace[], { table, running,
   if (traces.length < 3 * FEWEST) return [];
   const read = yield* readCases({ table, running }, measure), columns = tellingColumns(breakdowns).filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list && !cameOfCases(entry, traces.length) && !paidForSteps(traces, entry) && entry.key !== OWNER_KEY).slice(0, 60);
   if (!read.steps.length && !read.ways.length) return [];
-  const facets = yield* facetSlices(traces, columns, itemColumns(tellingColumns(breakdowns).filter((entry) => !cameOfCases(entry, traces.length) && !paidForSteps(traces, entry)), traces.length, FEWEST, MOST_TAGS), table, clock), changing = yield* changingSlices(traces, breakdowns, table, facets);
+  const facets = yield* facetSlices(traces, columns, itemColumns(tellingColumns(breakdowns).filter((entry) => !cameOfCases(entry, traces.length) && !paidForSteps(traces, entry)), traces.length, FEWEST, MOST_TAGS), table, clock, read), changing = yield* changingSlices(traces, breakdowns, table, facets, read);
   yield* pacedWays(read, facets);
   const { told, lacking } = yield* gapSlices(traces, columns, table, read, facets.filter(({ at }) => !at));
-  const all = [...facets, ...lacking, ...changing.slice(0, MOST_PAIRED), ...yield* momentFacetSlices(table, read, clock)], pairs = yield* pairSlices(all, read, table, clock), alone = yield* aloneSlices(changing, facets, pairs, read, table);
+  const all = [...facets, ...lacking, ...mostTelling(changing, MOST_PAIRED, ({ telling }) => telling!), ...yield* momentFacetSlices(table, read, clock)], pairs = yield* pairSlices(all, read, table, clock), alone = yield* aloneSlices(changing, facets, pairs, read, table);
   // Round LM-C170: and whose cases do a step again: the columns and the weekday, as who does a step is held against what comes later (hands-next.ts).
   const kinds = facets.filter(({ at, people }) => !at && !people), again = yield* againCauseSlices(traces, { table, running, later }, breakdowns, function* (made) { return yield* pairSlices(kinds, { ...yield* readCases(made, measure), ways: [] }, made.table); });
   // Round LM-C177: that patients without a reminder stay away is said of the new ones among them.
@@ -603,7 +603,7 @@ function partCause(key: string, sought: Extract<Sought, { from: number } | { bel
 /** Round LM-C288: a car's "Énergie" is "Électrique" or "Diesel": what it runs on, and not what the work used up. */
 const FUEL = /energ|énerg/iu;
 /** What two things can be looked for among: the values of the columns, who did a step, the weekday a case starts on. */
-function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], tags: readonly AttributeBreakdown[], table: LogCases["table"], clock: LogClock): Slices<Facet[]> {
+function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], tags: readonly AttributeBreakdown[], table: LogCases["table"], clock: LogClock, read: Read): Slices<Facet[]> {
   const size = traces.length, facets: Facet[] = [], { offsets, steps, ends, starts, people, names } = table, known = new Set(people?.names);
   for (const entry of columns) {
     if (facets.length >= MOST_COLUMNS) break;
@@ -673,7 +673,10 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
   // Round LM-C266: the paper jams on the press that prints, before "Printing" is done: what only some cases go through and the same one does right before a step came of
   // their having it by then. That it is one press with one paper was said nowhere, as what goes wrong there comes before the step they are known by.
   const begun = (index: number, at: number): number => { const last = at; while (at > offsets[index] + 1 && people.of[at - 1] === people.of[at] && steps[at - 1] !== steps[at] && through[steps[at - 1]] <= USUAL * size) at--; return at === last ? at : at - 1; };
-  for (const step of names.map((_, step) => step).filter((step) => does[step] >= 2 * FEWEST).sort((a, b) => spots[b] / does[b] - spots[a] / does[a])) {
+  const latest = names.map((_, step) => step).filter((step) => does[step] >= 2 * FEWEST).sort((a, b) => spots[b] / does[b] - spots[a] / does[a]), order = new Map(latest.map((step, place) => [step, place]));
+  // Round RY: of a process of twelve steps those who do the last five were looked at, and never who had entered the data.
+  const telling = latest.length > MOST_HANDS ? yield* tellingPlaces(latest.map((step) => handsSearched(step, people, table, begun)), read) : [], first = telling.length ? mostTellingFirst(telling).map((place) => latest[place]) : latest;
+  for (const step of first) {
     if (hands.length === MOST_HANDS) break;
     yield;
     const who = new Int32Array(size).fill(-1), where = new Int32Array(size).fill(-1), counts = new Map<number, number>();
@@ -681,11 +684,21 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
     const busy = [...counts].filter(([, cases]) => cases >= FEWEST).sort(([, a], [, b]) => b - a).slice(0, 20).map(([person]) => person);
     if (busy.length < 2) continue;
     const bin = binsOf(people.names.length, busy), of = numbersOf(Int16Array, who, (person) => person < 0 ? -1 : bin[person]);
-    const facet: Facet = { of, bins: busy.length + 1, at: where, step, picks: busy.map((person, at) => ({ from: at, to: at, cause: { kind: "who", name: (people.spelled ?? people.names)[person], step } })) };
+    const facet: Facet = { of, bins: busy.length + 1, at: where, step, among: Math.max(1, latest.length / MOST_HANDS), picks: busy.map((person, at) => ({ from: at, to: at, cause: { kind: "who", name: (people.spelled ?? people.names)[person], step } })) };
     const same = hands.find((other) => { let alike = 0, both = 0; for (let index = 0; index < size; index++) if (who[index] >= 0 && other.of[index] >= 0) { both++; const own = facet.picks[of[index]]?.cause, their = other.picks[other.of[index]]?.cause; if (own?.kind === "who" && their?.kind === "who" && own.name === their.name) alike++; } return both >= 0.9 * does[step] && does[step] - both < FEWEST / 2 && alike >= 0.95 * both; });
-    if (same) (same.too ??= []).push(step); else hands.push(facet);
+    if (!same) { hands.push(facet); continue; }
+    if (order.get(step)! > order.get(same.step!)!) { (same.too ??= []).push(step); continue; }
+    hands[hands.indexOf(same)] = { ...facet, too: [...same.too ?? [], same.step!] };
   }
   return [...facets, ...hands];
+}
+
+/** Round RY: who does a step first, and where, in the cases searched. */
+function handsSearched(step: number, { names, of: who }: NonNullable<LogCases["table"]["people"]>, { offsets, steps }: LogCases["table"], begun: (index: number, at: number) => number): Parameters<typeof tellingPlaces>[0][number] {
+  const every = searchedOf(offsets.length - 1), many = Math.ceil((offsets.length - 1) / every), at = new Int32Array(many).fill(-1), counts = new Map<number, number>();
+  for (let one = 0; one < many; one++) for (let place = offsets[one * every]; place < offsets[one * every + 1]; place++) if (steps[place] === step && who[place] >= 0) { at[one] = place; counts.set(who[place], (counts.get(who[place]) ?? 0) + 1); break; }
+  const busy = [...counts].filter(([, cases]) => cases * every >= FEWEST).sort(([, a], [, b]) => b - a).slice(0, 20).map(([person]) => person), bin = binsOf(names.length, busy);
+  return { step, bins: busy.length + 1, of: numbersOf(Int16Array, at, (place) => place < 0 ? -1 : bin[who[place]]), at: at.map((place, one) => place < 0 ? -1 : begun(one * every, place)) };
 }
 
 /**
@@ -693,7 +706,7 @@ function* facetSlices(traces: readonly Trace[], columns: readonly AttributeBreak
  * what stands at a step the first time a case comes to it. The first time only: a case that comes to it again has been on
  * more of them, and each would seem to lead there. Not one that only says who did the step, or what came of it.
  */
-function* changingSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], { offsets, steps, people, names }: LogCases["table"], known: readonly Facet[]): Slices<Facet[]> {
+function* changingSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], { offsets, steps, people, names }: LogCases["table"], known: readonly Facet[], read: Read): Slices<Facet[]> {
   const size = traces.length, facets: Facet[] = [];
   const columns = tellingColumns(breakdowns).filter((entry) => entry.level === "event" && !entry.perCase && !entry.dates && !entry.list && !saysOutcome(entry.key) && entry.key !== OWNER_KEY && entry.distinct > 1 && entry.distinct <= MOST_VALUES && entry.values.length > 1 && entry.values.every(({ band, period }) => !band && !period));
   for (const { key, values } of columns.slice(0, MOST_CHANGING)) {
@@ -717,18 +730,94 @@ function* changingSlices(traces: readonly Trace[], breakdowns: readonly Attribut
       }
     } });
     const listed = [...codes.keys()], places = [...counts].map(([step, count]) => ({ step, busy: [...count].filter(([code, cases]) => cases >= FEWEST && labels.has(listed[code])).sort(([, a], [, b]) => b - a).slice(0, 20), cases: [...count.values()].reduce((sum, cases) => sum + cases, 0) }))
-      .filter(({ busy }) => busy.length > 1).sort((a, b) => b.cases - a.cases).slice(0, MOST_PLACES), told: Facet[] = [];
-    for (const { step, busy } of places) {
+      .filter(({ busy }) => busy.length > 1).sort((a, b) => b.cases - a.cases), bins = places.map(({ busy }) => binsOf(listed.length, busy.map(([code]) => code))), told: Facet[] = [];
+    // Round RY: of a line of eight stations the four busiest were looked at, and as every unit comes to each of them those were the first four.
+    const telling = places.length > 1 ? yield* tellingPlaces(places.map(({ step, busy }, row) => {
+      const every = searchedOf(size), codes = at.get(step)!, first = numbersOf(Int32Array, Math.ceil(size / every), (_, one) => { for (let place = offsets[one * every]; place < offsets[one * every + 1]; place++) if (steps[place] === step) return place; return -1; });
+      return { step, bins: busy.length + 1, of: numbersOf(Int16Array, first, (_, one) => codes[one * every] < 0 ? -1 : bins[row][codes[one * every]]), at: first };
+    }), read) : [{ comes: 0, waits: 0 }];
+    // Of several steps that say the same (the room a patient is in at each) one is looked at, and then the next that tells something.
+    for (const row of places.length > MOST_PLACES ? mostTellingFirst(telling).slice(0, 3 * MOST_PLACES) : places.keys()) {
+      if (told.length === MOST_PLACES) break;
+      const { step, busy } = places[row], bin = bins[row];
       yield;
-      const bin = binsOf(listed.length, busy.map(([code]) => code)), of = numbersOf(Int16Array, at.get(step)!, (code) => code < 0 ? -1 : bin[code]), where = new Int32Array(size).fill(-1), who = new Int32Array(size).fill(-1);
+      const of = numbersOf(Int16Array, at.get(step)!, (code) => code < 0 ? -1 : bin[code]), where = new Int32Array(size).fill(-1), who = new Int32Array(size).fill(-1);
       for (let index = 0; index < size; index++) for (let place = offsets[index]; place < offsets[index + 1]; place++) if (steps[place] === step) { where[index] = place; who[index] = people?.of[place] ?? -1; break; }
-      const facet: Facet = { of, bins: busy.length + 1, at: where, step, picks: busy.map(([code], place) => ({ from: place, to: place, cause: { kind: "on", key, words: `“${labels.get(listed[code])}”`, step } })) };
+      const facet: Facet = { of, bins: busy.length + 1, at: where, step, telling: telling[row], among: Math.max(1, places.length / MOST_PLACES), picks: busy.map(([code], place) => ({ from: place, to: place, cause: { kind: "on", key, words: `“${labels.get(listed[code])}”`, step } })) };
       // Each one's own bench, the same room at two steps, a column that says for these cases what another does already.
       if (!tellsAlike(of, who) && ![...told, ...facets, ...known].some((other) => tellsAlike(of, other.of))) told.push(facet);
     }
     facets.push(...told);
   }
   return facets;
+}
+
+/** Every how manieth case is searched. */
+const searchedOf = (size: number): number => Math.max(1, Math.ceil(size / SEARCHED));
+
+/** Round RY: how much what a step is done with says of what comes later, and of the waits beside it, in errors beyond luck. */
+interface Telling { comes: number; waits: number; }
+/** From how many errors on something comes of it, and each how manieth one looked at is one with other waits: every machine of a plant is a little quicker or slower than the next, which says less than what comes of it. */
+const COMES_OF_IT = 3, FOR_WAITS = 3;
+/** Their places, those that tell the most first. */
+function mostTellingFirst(telling: readonly Telling[]): number[] {
+  const all = [...telling.keys()], comes = all.filter((at) => telling[at].comes > COMES_OF_IT).sort((a, b) => telling[b].comes - telling[a].comes), waits = all.sort((a, b) => telling[b].waits - telling[a].waits), first = new Set<number>();
+  for (let turn = 1; first.size < all.length; turn++) { const next = (turn % FOR_WAITS ? comes : waits).find((at) => !first.has(at)) ?? waits.find((at) => !first.has(at))!; first.add(next); }
+  return [...first];
+}
+
+/** The `most` of them that tell the most, in the order they are listed in. */
+function mostTelling<T>(from: readonly T[], most: number, telling: (item: T) => Telling): T[] {
+  if (from.length <= most) return [...from];
+  const kept = new Set(mostTellingFirst(from.map(telling)).slice(0, most));
+  return from.filter((_, at) => kept.has(at));
+}
+
+/**
+ * Round RY: what each step is done with, by what comes later and by the waits beside it: what is there of two things together shows in each by itself. 75,000 circuit boards go through eight stations, and that one kind of them fails at one of four testers stood nowhere.
+ */
+function* tellingPlaces(places: readonly { step: number; bins: number; /** The value and the place of the cases searched, one after the other. */ of: Int16Array; at: Int32Array }[], { size, steps: later, start, did, last, over, ways, least }: Read): Slices<Telling[]> {
+  const every = searchedOf(size), wide = later.length;
+  const tallies = places.map(({ step, bins }) => {
+    const own = ways.flatMap((way) => way.from === step || way.to === step ? [way.waits] : []);
+    return { cases: new Float64Array(bins), held: new Float64Array(bins * wide), own, times: new Float64Array(bins * own.length), sums: new Float64Array(bins * own.length), squares: new Float64Array(own.length) };
+  });
+  for (const [row, { of, at }] of places.entries()) {
+    const { cases, held, own: waits, times, sums, squares } = tallies[row];
+    yield* inChunks(of.length, (from, to) => { for (let one = from; one < to; one++) {
+      const own = of[one], index = one * every;
+      if (own < 0) continue;
+      if (over[index]) { cases[own]++; for (let next = start[index]; next < start[index + 1]; next++) if (last[next] > at[one]) held[own * wide + did[next]]++; }
+      for (let way = 0; way < waits.length; way++) {
+        const wait = waits[way][index];
+        if (wait !== wait) continue;
+        const log = Math.log(least + wait), cell = own * waits.length + way;
+        times[cell]++; sums[cell] += log; squares[way] += log * log;
+      }
+    } });
+  }
+  return tallies.map(({ cases, held, own, times, sums, squares }) => {
+    const bins = cases.length, all = cases.reduce((sum, count) => sum + count, 0);
+    // As if each value were like all the others: the squares are as many as there are values less one, give or take.
+    const errors = (sum: number, values: number) => values > 1 ? (sum - (values - 1)) / Math.sqrt(2 * (values - 1)) : 0;
+    let comes = 0, longer = 0;
+    for (let next = 0; next < wide; next++) {
+      let through = 0, sum = 0, values = 0;
+      for (let bin = 0; bin < bins; bin++) through += held[bin * wide + next];
+      const share = through / all;
+      if (!(share > 0 && share < 1)) continue;
+      for (let bin = 0; bin < bins; bin++) if (cases[bin]) { values++; sum += (held[bin * wide + next] - share * cases[bin]) ** 2 / (cases[bin] * share * (1 - share)); }
+      comes = Math.max(comes, errors(sum, values));
+    }
+    for (let way = 0; way < own.length; way++) {
+      let count = 0, total = 0, between = 0, values = 0;
+      for (let bin = 0; bin < bins; bin++) { const cell = bin * own.length + way; if (times[cell]) { values++; count += times[cell]; total += sums[cell]; between += sums[cell] ** 2 / times[cell]; } }
+      if (count <= values) continue;
+      const within = (squares[way] - between) / (count - values);
+      if (within > 0) longer = Math.max(longer, errors((between - total ** 2 / count) / within, values));
+    }
+    return { comes, waits: longer };
+  });
 }
 
 /** Round LM-C171: when the steps after which something comes more often at some hours or on some days than else are done, by the first time a case comes to each. */
@@ -805,7 +894,7 @@ function* aloneSlices(changing: readonly Facet[], kinds: readonly Facet[], pairs
       for (let at = start[index]; at < start[index + 1]; at++) if (last[at] > facet.at![index]) held[bin * steps.length + did[at]]++;
     } });
     tallies.push({ facet, cases, held, over: endedByThen(facet, over, table) });
-    looked += facet.picks.length * steps.length;
+    looked += facet.picks.length * steps.length * (facet.among ?? 1);
   }
   const errors = errorsAmong(Math.max(1, looked)) + SURER;
   const ended = new Map(tallies.map(({ facet, over }) => [facet, over]));
@@ -1029,7 +1118,7 @@ function surelyLonger(those: ArrayLike<number>, others: ArrayLike<number>, scale
 
 /** The two things that together, and neither of them alone, go with a step or a long wait. */
 function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["table"], clock?: LogClock): Slices<CombinedCause[]> {
-  const { size, steps, again, start, did, last, over, ways, periods } = read, every = Math.max(1, Math.ceil(size / SEARCHED));
+  const { size, steps, again, start, did, last, over, ways, periods } = read, every = searchedOf(size);
   interface Candidate { a: Facet; b: Facet; own: Facet["picks"][number]; other: Facet["picks"][number]; step?: number; /** Round LM-C185: its place among the steps: only the cases that come to it are counted. */ gate?: number; way?: number; /** Round LM-C287: the one of the two (0, 1) that is the kind of case the other is held against within. */ kind?: 0 | 1; weight: number; }
   const candidates: Candidate[] = [], logOf = (wait: number) => Math.log(read.least + wait), logs = new Map<number, Float64Array>(), logsOf = (way: number) => logs.get(way) ?? logs.set(way, numbersOf(Float64Array, ways[way].waits, logOf)).get(way)!;
   // Round LM-C171: many times of the day are asked for, which must not hide what lies in the columns alone.
@@ -1087,7 +1176,7 @@ function* pairSlices(facets: readonly Facet[], read: Read, table: LogCases["tabl
       const of = four(casesTo, 1, 0, own, other), inKind = own.within || other.within;
       if (!inKind && Math.min(...of) * every >= FEWEST_BOTH) for (let step = 0; step < steps.length; step++) {
         if (after ? !after[step] : again[step] === 1) continue;
-        if (doer?.moment) timed++; else looked++;
+        if (doer?.moment) timed++; else looked += doer?.among ?? 1;
         const [both, one, two, none] = four(heldTo, steps.length, step, own, other).map((count, side) => count / of[side]);
         if (!together(both, one, two, none) || Math.min(both, 1 - both) <= NEVER && Math.min(Math.max(one, two, none), 1 - Math.min(one, two, none)) <= NEVER) continue;
         const sure = sureOf([both, one, two, none], of);

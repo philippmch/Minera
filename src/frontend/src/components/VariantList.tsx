@@ -7,6 +7,7 @@ import { oncePathTable, variantTable } from "../stat-tables";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { logStartSource } from "../attribute-breakdown";
 import { MapCaseList } from "./MapCaseList";
+import { type PathDifference, pathDifference } from "../path-difference";
 import { PathSteps } from "./PathSteps";
 import { type OncePaths, pathsOnce, repeatedPaths } from "../step-runs";
 import { mayHaveStartColumn, startVariantDurations } from "../start-durations";
@@ -39,6 +40,10 @@ export function maxVariantCount(variants: readonly { count: number }[]): number 
   return max;
 }
 
+const rankOf = (place: number) => String(place + 1).padStart(2, "0");
+/** Round RY: how the path differs from the most common one. */
+const DifferenceLine = ({ of }: { of: PathDifference | null | undefined }) => of ? <span className="variant-difference">{of.words}</span> : null;
+
 export function VariantList({ data, selected, onSelect, onFilter, onCountOnce, busy = false, fileBase }: VariantListProps) {
   const maxCount = useMemo(() => maxVariantCount(data.variants), [data]);
   const repeated = useMemo(() => onCountOnce ? repeatedPaths(data.variants) : null, [data, !onCountOnce]);
@@ -59,8 +64,13 @@ export function VariantList({ data, selected, onSelect, onFilter, onCountOnce, b
   const [shown, setShown] = useState({ data, limit: VARIANT_PAGE_SIZE });
   const limit = shown.data === data ? Math.max(shown.limit, selected === null ? 0 : selected + 1) : VARIANT_PAGE_SIZE;
   const remaining = (grouped ? grouped.groups.length : data.variants.length) - limit;
+  // Round RY: of a hundred steps in a block nobody sees the two that are others than in the block above.
+  const listed: readonly { activities: readonly number[]; count: number }[] = grouped ? grouped.groups : data.variants;
+  const differences = useMemo(() => listed.slice(0, limit).map((_, place) => pathDifference(listed, place, (id) => data.activities[id]?.name ?? "?", rankOf)), [listed, limit, data]);
   const pathOf = (place: number) => data.variants[place].activities.map((id) => data.activities[id].name);
 
+  // The ways of a path with its rounds once stand below it, not below the most common one.
+  const differenceOf = (index: number) => grouped ? null : differences[index];
   const variantItem = (index: number) => {
     const variant = data.variants[index];
     const share = variant.count / data.trace_count;
@@ -76,7 +86,7 @@ export function VariantList({ data, selected, onSelect, onFilter, onCountOnce, b
         >
           <span className="variant-top">
             <span className="variant-rank">
-              {String(index + 1).padStart(2, "0")}
+              {rankOf(index)}
             </span>
             <span className="variant-count">
               {numberFormat.format(variant.count)}{" "}
@@ -94,8 +104,9 @@ export function VariantList({ data, selected, onSelect, onFilter, onCountOnce, b
               <i style={{ width: `${((variant.count / maxCount) * 100).toFixed(1)}%` }} />
             </span>
           </span>
+          <DifferenceLine of={differenceOf(index)} />
           <span className="variant-steps">
-            <PathSteps count={variant.activities.length} nameOf={(i) => data.activities[variant.activities[i]].name} full={selected === index} />
+            <PathSteps count={variant.activities.length} nameOf={(i) => data.activities[variant.activities[i]].name} full={selected === index} marks={differenceOf(index)?.marks} />
           </span>
         </button>
         {/* Round LM-C98: which cases went this way, the longest or the largest first; "Keep" took the log apart to see them. */}
@@ -143,7 +154,7 @@ export function VariantList({ data, selected, onSelect, onFilter, onCountOnce, b
       )}
       <ol className="variant-list">
         {grouped
-          ? grouped.groups.slice(0, limit).map((group, place) => <PathGroupItem key={place} data={data} once={grouped} place={place} open={byRounds!.open === place}
+          ? grouped.groups.slice(0, limit).map((group, place) => <PathGroupItem key={place} data={data} difference={differences[place]} once={grouped} place={place} open={byRounds!.open === place}
             onToggle={() => setByRounds({ data, open: byRounds!.open === place ? null : place })} item={variantItem} busy={busy}
             onFilter={onFilter && group.members.length <= WAYS_FILTERED ? (keep) => onFilter(group.members.map(pathOf), keep) : undefined} />)
           : data.variants.slice(0, limit).map((_, index) => variantItem(index))}
@@ -162,19 +173,20 @@ export function VariantList({ data, selected, onSelect, onFilter, onCountOnce, b
 }
 
 /** Round LM-C215: a path with its rounds once, and below it the ways its cases took, by how often they went round. */
-function PathGroupItem({ data, once, place, open, onToggle, item, onFilter, busy }: { data: MineraExport; once: OncePaths; place: number; open: boolean; onToggle: () => void; item: (index: number) => ReactNode; onFilter?: (keep: boolean) => void; busy: boolean }) {
+function PathGroupItem({ data, difference, once, place, open, onToggle, item, onFilter, busy }: { data: MineraExport; difference: PathDifference | null; once: OncePaths; place: number; open: boolean; onToggle: () => void; item: (index: number) => ReactNode; onFilter?: (keep: boolean) => void; busy: boolean }) {
   const { activities, count, members } = once.groups[place], covered = once.groups.slice(0, place + 1).reduce((sum, group) => sum + group.count, 0);
   return (
     <li className={open ? "variant variant-group open" : "variant variant-group"}>
       <button type="button" className="variant-select" aria-expanded={open} onClick={onToggle}>
         <span className="variant-top">
-          <span className="variant-rank">{String(place + 1).padStart(2, "0")}</span>
+          <span className="variant-rank">{rankOf(place)}</span>
           <span className="variant-count">{numberFormat.format(count)} <small>{(count / data.trace_count * 100).toFixed(1)}%</small></span>
           <span className="variant-duration">{members.length === 1 ? "one way" : `${numberFormat.format(members.length)} ways`}</span>
           <span className="variant-cumulative" title="cumulative share of cases">Σ {(covered / data.trace_count * 100).toFixed(0)}%</span>
           <span className="variant-share" aria-hidden="true"><i style={{ width: `${(count / once.groups[0].count * 100).toFixed(1)}%` }} /></span>
         </span>
-        <span className="variant-steps"><PathSteps count={activities.length} nameOf={(at) => data.activities[activities[at]].name} full={open} /></span>
+        <DifferenceLine of={difference} />
+        <span className="variant-steps"><PathSteps count={activities.length} nameOf={(at) => data.activities[activities[at]].name} full={open} marks={difference?.marks} /></span>
       </button>
       {open && onFilter && (
         <span className="variant-actions">

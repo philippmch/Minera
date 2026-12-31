@@ -20,6 +20,7 @@ import { readingCases, readingSentence, type Reading } from "./readings";
 import { ANY_STEP, manyStepsTimes } from "./long-by-steps";
 import { longTailCases, longTailSentence, type LongTail } from "./long-tails";
 import { computeLayout } from "./layout";
+import { pathDifference } from "./path-difference";
 import { phaseFigures, phaseGraph, type Phase, type PhaseStays } from "./phases";
 import { lateSentences, lateWithText, type LateWhy } from "./target-late";
 import { heldCells, overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
@@ -426,6 +427,12 @@ export function pathWords(names: readonly string[], most = 12, brief = false): s
   if (words.length <= most) return words.join(arrow);
   const head = Math.ceil((most - 1) / 2), tail = most - 1 - head;
   return [...words.slice(0, head), `… ${words.length - head - tail} more …`, ...words.slice(-tail)].join(arrow);
+}
+
+/** Round RY: where the middle of a long path is left out, two of them read the same: "As 1, but with “Rework” → “Leak test” after “Leak test”". */
+function pathCell(paths: readonly { activities: readonly number[]; count: number }[], place: number, name: (id: number) => string): string {
+  const names = paths[place].activities.map(name), words = pathWords(names);
+  return words === pathWords(names, Infinity) ? words : pathDifference(paths, place, name, (at) => String(at + 1))?.words ?? words;
 }
 
 /** "for “Result checked”" where the cases come to it from different steps, "from “Analysed” to “Result checked”" else. */
@@ -1394,7 +1401,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
     add("variants", [
       { kind: "table",
         columns: [{ header: "", right: true }, { header: "Path" }, { header: "Cases", right: true }, { header: "Share", right: true }, ...(timed ? [{ header: "Typical duration", right: true }] : [])],
-        rows: shown.map((variant, index) => [String(index + 1), pathWords(variant.activities.map(name)), count(variant.count), shareCell(variant.count, data.trace_count),
+        rows: shown.map((variant, index) => [String(index + 1), pathCell(data.variants, index, name), count(variant.count), shareCell(variant.count, data.trace_count),
           ...(timed ? [variant.duration && variant.duration.count > 0 ? duration(variant.duration.median) : "–"] : [])]) },
       ...(data.variants.length > ROWS ? [{ kind: "text" as const, small: true, text: [`The ${ROWS} most common of ${count(data.variants.length)} paths; together they cover ${shareText(coverage[ROWS - 1] ?? 0, 1)} of the cases.`] }] : []),
       ...oncePathBlock(data),

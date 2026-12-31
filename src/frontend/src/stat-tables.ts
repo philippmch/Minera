@@ -15,10 +15,13 @@ import type { CaseDuration, WaitingStep } from "./timing-overview";
 import type { StartSource, StepDuration } from "./step-durations";
 import { caseSpan, eventTimes } from "./attribute-breakdown";
 import { edgeKey } from "./layout";
+import { pathDifference } from "./path-difference";
 import { amountCell } from "./amount-text";
 import type { OncePaths } from "./step-runs";
 import { tiedHeader, type TiedColumn } from "./case-worth";
 
+/** Round RY: paths told how they differ from the most common one, in a workbook that may list a hundred thousand. */
+const DIFFERENCES = 2_000;
 const name = (data: MineraExport, id: number) => data.activities[id]?.name ?? "?";
 
 /** Every activity, most frequent first, as the Activities panel lists them. */
@@ -96,13 +99,15 @@ export function variantTable(data: MineraExport, startDurations?: readonly (Dura
   };
   const timed = data.variants.some((variant, index) => durationOf(variant, index) !== undefined);
   const unit = startDurations ? "hours, from the first step's start" : "hours";
+  // Round RY: of the paths somebody may read, by the numbers of the first column.
+  const differs = data.variants.slice(0, DIFFERENCES).map((_, index) => pathDifference(data.variants, index, (id) => name(data, id), (at) => String(at + 1))?.words);
   return {
     name: "Variants",
     columns: [
       { header: "Variant", kind: "count" }, { header: "Cases", kind: "count" }, { header: "Share of cases", kind: "percent" },
       { header: "Cumulative share", kind: "percent" }, { header: "Steps", kind: "count" },
       ...(timed ? [{ header: `Median duration (${unit})`, kind: "hours" as const }, { header: `Mean duration (${unit})`, kind: "hours" as const }] : []),
-      { header: "Path" },
+      ...(differs.some(Boolean) ? [{ header: "How it differs" }] : []), { header: "Path" },
     ],
     rows: data.variants.map((variant, index) => {
       const duration = durationOf(variant, index);
@@ -110,7 +115,7 @@ export function variantTable(data: MineraExport, startDurations?: readonly (Dura
         index + 1, variant.count, data.trace_count > 0 ? variant.count / data.trace_count : null, coverage[index] ?? null,
         variant.activities.length,
         ...(timed ? [hours(duration?.median), hours(duration?.mean)] : []),
-        variant.activities.map((id) => name(data, id)).join(" → "),
+        ...(differs.some(Boolean) ? [differs[index] ?? null] : []), variant.activities.map((id) => name(data, id)).join(" → "),
       ];
     }),
   };
