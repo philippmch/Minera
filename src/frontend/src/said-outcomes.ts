@@ -221,7 +221,7 @@ const stepValues = (item: SaidOutcome): string => item.key === "org:resource" ? 
  */
 export function saidOutcomeSentence(item: SaidOutcome): ComparisonText[] {
   const [share, others] = outcomeShares(item, true);
-  if (item.next) return [`After “${item.on}” with `, { b: item.label }, ", ", { b: item.value === item.on ? "it is done again right away" : `“${item.value}” comes next` }, ` in ${shareText(item.held, item.cases)} of the times, after the others in ${shareText(item.othersHeld, item.others)}${stepValues(item)}.`];
+  if (item.next) return [`After “${item.on}” with `, { b: item.label }, ", ", { b: item.value === item.on ? "it is done again right away" : `“${item.value}” comes next` }, ` in ${shareText(item.held, item.cases)} of the times, after the others ${item.othersHeld ? `in ${shareText(item.othersHeld, item.others)}` : "never"}${stepValues(item)}.`];
   if (item.on !== undefined) return [`${shareText(item.held, item.cases)} of the times “${item.on}” is done ${item.key === "org:resource" ? "by" : "with"} `, { b: item.label }, ` its ${item.column} is `, { b: `“${item.value}”` }, `, ${shareText(item.othersHeld, item.others)} of the other times${stepValues(item)}.`];
   return [`${share} of the cases with `, { b: item.label }, ` have ${item.column} `, { b: `“${item.value}”` }, `, ${others} of the others${furtherValues(item)}.${item.within ? ` ${whereWords(item)}` : ""}`];
 }

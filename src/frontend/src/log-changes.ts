@@ -36,6 +36,7 @@ import { onwardChangeSlices } from "./onward-changes";
 import { partChangeSentence, partChangeSlices, partChangeTold, partReasonSlices, type PartChange } from "./part-changes";
 import { withSameWorkSlices } from "./same-work";
 import { notCutAtEndSlices } from "./cut-at-end";
+import { onlyAsTheyLastSlices } from "./passing-values";
 import { bitByBit, deedSlices, endChangeSlices, kindChangeSlices, orderChangeSlices, goneWithout, mainlyFrom, originTimes, replacedSteps, shareChangeCases, shareChangeSentence, shareChangeTold, shareTakesSlices, stepChangeSlices, targetChangeSlices, withStops, type CaseDeed, type ChangeOrigin, type ShareChange } from "./share-changes";
 import { hours, type SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
@@ -222,6 +223,11 @@ function* findLogChanges(traces: readonly Trace[], given: LogCases, breakdowns: 
   const kinds: ShareChange[] = [];
   // Larger orders are told as what an order is worth; a column that says which step a case took ("approved by: system") is told as that step. Round LM-C137: of a part's cases as well.
   for (const change of yield* kindChangeSlices(cases, all.columns.filter((part) => !ofAmount(part)), when, status)) if (!steps.some((step) => sameCases(step.behind, change.behind) || saysWhoseStep(change, step, (at) => { const by = all.columns.find(({ group }) => change.deed.kind === "of" && group === change.deed.group)?.by ?? ""; return by.startsWith("event:") && givenWith(traces, by.slice(6), at); }))) kinds.push(yield* shareTakesSlices(change, cases, ended));
+  // Round SD: nor that more cases come by the night shift, where they only last longer.
+  for (const change of [...kinds]) {
+    const by = change.deed.kind === "of" ? change.deed.group : null, id = by && all.columns.find(({ group }) => group === by)?.by;
+    if (id?.startsWith("event:") && (yield* onlyAsTheyLastSlices(traces, change, id.slice(6), when))) kinds.splice(kinds.indexOf(change), 1);
+  }
   // Round LM-C291: that more requests for Movilidad are refused is why more of them go no further than the decision.
   // Round LM-C308: what only the end of a list of finished cases makes of them (cut-at-end.ts).
   const stops = yield* notCutAtEndSlices(ends.filter((end) => !kinds.some((change) => saysTheSame(change, end))), cases, when);

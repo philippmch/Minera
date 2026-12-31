@@ -52,6 +52,11 @@ function* spanValued(traces: readonly Trace[], measure: SpanMeasure): Slices<Val
   yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) { const span = caseSpan(traces[index], source); if (span) value[index] = sized(measure(span.first, span.last)); } });
   return value;
 }
+/** Round SD: the same in seconds. */
+export function* caseSecondsSlices(traces: readonly Trace[], measure: SpanMeasure): Slices<Valued> {
+  const value = yield* spanValued(traces, measure);
+  return Float64Array.from(value, Math.expm1);
+}
 function* timeValued(table: LogCases["table"], holds: (from: number | null, to: number) => boolean, measure: SpanMeasure): Slices<Valued> {
   const size = table.ids.length, value = new Float64Array(size).fill(NaN), walk = yield* caseTimesWalk(table, measure);
   yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {

@@ -37,7 +37,7 @@ import { farDateSlices, mainSpanSlices } from "./far-dates";
 import { ACROSS_GAP, computeLayout, edgeKey, type Fold, type GraphLayout, SLIDE_FOLD } from "./layout";
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
-import { combinedSlices, fewSlices, lateBesideFew, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, longWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, tailsBesideFew, weekBesideFew, weekToldSlices, type FindingsAsked } from "./log-findings";
+import { combinedSlices, fewSlices, lateBesideFew, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, onlyTheirsOf, longWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, tailsBesideFew, weekBesideFew, weekToldSlices, type FindingsAsked } from "./log-findings";
 import { caseEndingSlices, caseEndWordSlices, casesLast, howFarTable, mostStop, reachedEnd, type CaseEndings } from "./open-cases";
 import { fewTable, type FewOfMany } from "./few-of-many";
 import { lateOutcomeTable } from "./late-outcomes";
@@ -282,8 +282,9 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const others = () => restSlices(request, { asked: { ...asked, breakdowns }, cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly });
   // Round NK: they see to whom the cases wait for as well, which the page then need not do between the two.
   const byPeople = peopleFindings(request, cases, measure, asked);
+  const kindWays = yield* kindWaySlices(cases), onlyTheirs = yield* onlyTheirsOf({ ...asked, breakdowns });
   const known = {
-    ...first, kindWays: yield* kindWaySlices(cases), stepResults: yield* stepResultSlices(traces, activities.length, breakdowns), cameOut: cameOut(breakdowns, traces.length), oneOwner: oneOwnerLog(data.resources, traces), ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
+    ...first, kindWays, ...(onlyTheirs ? { onlyTheirs } : {}), stepResults: yield* stepResultSlices(traces, activities.length, breakdowns), cameOut: cameOut(breakdowns, traces.length), oneOwner: oneOwnerLog(data.resources, traces), ...(reached ? { reached, bucketsPicture: bucketsPicture(reached.buckets) } : {}),
     repeats, endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings, endMarks: shownEndMarks().filter((step) => activities.includes(step)),
   };
   // Round PC: "In short" said its first two lines and then, for ten seconds or more, that it was looking for the others, most of which were found by then.

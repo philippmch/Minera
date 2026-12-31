@@ -36,6 +36,12 @@ export const errorsOfFew = (errors: number, cases: number): number => cases >= F
  */
 export const BY_ITSELF = 3;
 const PARTS = 12;
+/**
+ * Round SD: a machine stands with each step, so a board that goes through ten of them has ten of the 27 values of that column. The twelve with the most
+ * cases were the ovens and testers every other board comes to; that since October a fifth of what one of six placers placed had to be reworked,
+ * 7% before, was nowhere. So as many times more are looked at as a case has values, up to three; not those (nearly) all cases have.
+ */
+const TIMES_MORE = 3, NEARLY_ALL_HAVE = 0.97;
 /** A period is left out while this share of its cases still runs. */
 export const UNFINISHED = 0.1;
 /** Round LM-C124: and while this share of them is still to go on from where cases may end (`laterCaseSlices`). */
@@ -93,7 +99,8 @@ export function* logPartSlices(groupings: readonly Grouping[], size: number): Sl
   const found: LogPart[] = [];
   for (const { id, label, groups, column, placesOf, toCome } of groupings) {
     if (column && saysWhen(label)) continue;
-    const large = [...groups].filter((item) => (item.cases ?? size) >= 2 * FEWEST).sort((a, b) => (b.cases ?? 0) - (a.cases ?? 0)).slice(0, PARTS), own = large.map((): number[] => []);
+    const each = column ? Math.round(groups.reduce((sum, { cases = 0 }) => sum + cases, 0) / Math.max(1, size)) : 1, more = Math.min(TIMES_MORE, Math.max(1, each));
+    const large = [...groups].filter((item) => (item.cases ?? size) >= 2 * FEWEST && (more === 1 || (item.cases ?? 0) < NEARLY_ALL_HAVE * size)).sort((a, b) => (b.cases ?? 0) - (a.cases ?? 0)).slice(0, more * PARTS), own = large.map((): number[] => []);
     if (!large.length) continue;
     if (placesOf) {
       const lists = groups.map((group) => own[large.indexOf(group)]);

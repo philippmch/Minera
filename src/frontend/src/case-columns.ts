@@ -11,7 +11,7 @@ import { codesSteps, restatesDuration, saysNothing, saysStepBefore } from "./att
 import { saysStepLength } from "./step-lengths";
 import { holdsCodes, holdsWords, namesVariants } from "./column-doubles";
 import { namesCases } from "./restarted-numbers";
-import { columnsOf, leanLog, namedColumns, type LeanCases, type LeanColumn } from "./lean-cases";
+import { cellAt, columnsOf, leanLog, namedColumns, type LeanCases, type LeanColumn } from "./lean-cases";
 import { codedColumn } from "./event-codes";
 import { cameWithAStep, stepItCameWith } from "./given-late";
 import { inChunks, type Slices } from "./slices";
@@ -292,12 +292,13 @@ const SAMPLED = 2_000;
  * Round LM-C274: whether most cases have a value of the column in the first half of their rows already, with two rows or more after it. The
  * "Queue" of a call stands on all of its rows but the first two, so "When “Abandoned” comes more than 10 minutes after “Queued”, “Queue” is
  * “Billing” in 3% of the cases" was told as what came of the wait.
+ * Round SD: a big log's events name their columns apart from what stands in them (`columnsOf`), so of 118,000 parcels it still was.
  */
 function givenOnTheWay(traces: readonly Trace[], key: string): boolean {
   const every = Math.max(1, Math.floor(traces.length / SAMPLED));
   let cases = 0, early = 0;
   for (let index = 0; index < traces.length; index += every) {
-    const { events } = traces[index], first = events.findIndex((event) => Boolean(columnsOf(event)?.[key]));
+    const { events } = traces[index], first = events.findIndex((event) => Boolean(cellAt(event, key)));
     if (first < 0) continue;
     cases++;
     if (2 * first < events.length && events.length - 1 - first >= 2) early++;

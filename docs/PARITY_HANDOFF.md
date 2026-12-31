@@ -17502,6 +17502,47 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SD, the two-hundred-sixth usability round: a step only some countries' parcels go through is one line with what it takes; a big log's column that is filled in on the way is no longer taken for a result; one machine of many is looked at too; more cases with a night shift are none where the cases only last longer; and what never comes is not said to come "in 0%"
+(big logs/speed/memory line, on SC). Frontend only.
+
+Walked were parcels (118,000 cases, 1,113,249 events, German columns, origin, depot, weight) and circuit boards on a line (105,000 cases, 970,540 events with start and end, machine and shift with each step), each with some six to eight planted causes.
+
+| | before | now |
+|---|---|---|
+| Parcels, customs for four of nine countries of origin | "Cases with Depot “Frankfurt” on “Picked up” take longer: typically 3.4 days, the others 2.6 days", "After “Arrived at depot” with Depot “Frankfurt”, “Customs declared” comes next in 44% of the times, after the others in 0%", and in the report a line for each of the four countries | "All cases with Herkunft “CN”, “GB”, “CH” and “US” go through “Customs declared” and “Customs cleared”, none of the others. They typically take 3.8 days, the others 2.6 days." |
+| Parcels, among the first lines | "When “Out for delivery” comes more than 2 days after “Sorted”, “Depot” is “Berlin” in 2% of the cases that have one, otherwise in 13%" | gone |
+| Boards, placer P3 worse since October | nowhere | "Since Oct 2025 21% of the cases with machine “P3” go through “Rework”, 6% before" |
+| Boards, a longer wait for the tester since August | "Since Aug 2025 cases with shift “Night” make up 75% of all, 56% before", and the same of "Early" | gone (as many steps are done at night as ever, the boards are only there for more shifts) |
+| Change requests of an older log | "Cases going through “Change scheduled” take longer: typically 11 days, the others 7 days", and two lines on kinds of change | "All cases but those with Change type “Emergency” go through “Change scheduled”. They typically take 11 days, those with “Emergency” 7 days." |
+
+What changed:
+- only-theirs.ts (new): the values of a column are looked at together. Where 97% of the cases of two or more values go through a step and at most 1% of each other one, that is one line, with how long they take where that is 15% apart. Where only one value does not go there, it is said of that one. Not of numbers from one of which on it is done (a limit, told as such), of columns whose values each have steps of their own (kind-ways.ts), or of a value that is a step by another name (step-values.ts).
+- The same file, `longerBesideTheirs`: what takes longer is asked again among those that go there and among those that do not. Where less than 40% of the difference is left it is not told: the depot where customs is. A value among them that takes longer than the others with the step still is.
+- case-columns.ts, `givenOnTheWay` (LM-C274) read the columns of a big log's events, which hold no values there (`columnsOf`), so on every log from 150,000 events on it answered no. It reads the cells now (`cellAt`).
+- log-parts.ts: of a column that stands with each step up to three times twelve values are looked at for changes, as many times twelve as a case has values, and not those that (nearly) all cases have.
+- passing-values.ts (new): that more cases have a value of such a column is told only where more of the steps have it as well.
+- said-outcomes.ts: "after the others never" for "in 0%".
+
+Timed: whole report of 1,113,249 events 9.5 and 10.0 s before, 9.3 and 10.3 s now; of 970,540 events 10.7 and 10.9 s before, 10.6 and 11.0 s now.
+
+Checked: SC's final code had not had a whole test run: 17,531 of 17,531 pass. 53 logs of the harness, public ones among them, before and now: 47 reports are the same to the letter, the other six have the new line in place of two to four others. (In one of these, RO's permits, "In short" thereby has a line more than fit and moves four under "Also found".) Both large reports were read against what was planted, the parcels seen in the browser on a desktop and on a phone; that all cases of the four countries and no other go through customs was counted apart from the app. The rules switched off one at a time: a test fails for each but two: that the column is not one of kind-ways.ts, and that `longerBesideTheirs` is called (it is tested, and seen on the parcels). The whole frontend test run on the final code in six shards: 17,553 of 17,553.
+
+With the import/export line: the newest is LM-C345 (49ccbf7f, claude/project-thread-v58ea0, which holds LM-C328 to C345). Conflicts in usual-way.ts, how-they-end.ts, report-findings.ts and report.ts (round-sd/resolve_sd.py does these, in place of resolve_sc.py) and csv-column-guess.ts (round-sb/resolve_sb.py). Tried in a copy: type check clean, the newest tests of both lines pass (209 in 11 files).
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only.
+
+Lessons:
+- Four lines that say the same of four values, and a fifth of the place where it happens, mean that nobody looked at the values together.
+- A check that reads events must be tried on a lean log: `columnsOf` gives a big log's columns without what is in them, and the check was silently off since LM-C274 for the logs it matters most for.
+- The whole test run found two slips the 53 logs did not: the first draft hid that one arm of a study takes twice as long, because it was one of the values told of together, and told of patients in no arm.
+
+Ideas for SE, biggest first:
+- "96% of the cases with Depot “Dresden” on “Picked up” go through “Departed depot”, 90% of the others" is among the first lines and says little; so does any line whose two shares are both that high.
+- "“Manual soldering” typically takes 14 minutes on a Saturday" of a log whose Saturdays are the end of Friday's night shift: the hour says it already.
+- A wait that is longer on one weekday in two of six depots only (no Saturday delivery in Berlin and Hamburg) is not found.
+- "Depot “Frankfurt” on “Arrived”, from “Arrived” to the next step: typically 17 hours, the others 12" where the next step is another one there: held against the same way on it says nothing.
+- The ideas for SD below stand, except where this round took them.
+
 Round SC, the two-hundred-fifth usability round: a kind of cases that waits longer than any did before still waits and is not said to have become quicker; a change at the start of long cases is told while the newest still run; a shorter time is put down to what really became shorter; a storm is told of the visit nobody made; and where a town's cases end otherwise only as they wait longer, its line says so
 (big logs/speed/memory line, on SB). Frontend only.
 

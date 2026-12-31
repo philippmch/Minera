@@ -20,7 +20,11 @@ import { causesWithoutWaits, mayBeWaits, weekWithoutWaits } from "./late-reasons
 import { casePeriodSlices } from "./log-parts";
 import { caseEndingSlices, casesLast, leftOffIds, runningIds, unfinishedIds } from "./open-cases";
 import { laidOutByName } from "./named-by-value";
-import { combinedBeyondOwners, foundBeyondOwners, longerBeyondKind, longerBeyondOwners, outcomesBeyondKind, outcomesBeyondOwners, waitsBeyondKind, waitsBeyondOwners } from "./owners-luck";
+import { caseSecondsSlices, combinedBeyondOwners, foundBeyondOwners, longerBeyondKind, longerBeyondOwners, outcomesBeyondKind, outcomesBeyondOwners, waitsBeyondKind, waitsBeyondOwners } from "./owners-luck";
+import { NO_VALUE } from "./case-columns";
+import { kindWaySlices } from "./kind-ways";
+import { stepValues } from "./step-values";
+import { longerBesideTheirs, onlyTheirsSlices, type OnlyTheirs } from "./only-theirs";
 import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
 import { saidOutcomeSlices, type SaidOutcome } from "./said-outcomes";
 import { countedCasesSlices, logCasesSlices, type LogCases } from "./over-time";
@@ -65,13 +69,26 @@ type BesideFew = ReturnType<typeof besideFewSlices> extends Slices<infer T> ? T 
 
 const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepStandOut[]>(), comes = sharedSlices<OutcomeStandOut[]>(), said = sharedSlices<SaidOutcome[]>(), waiting = sharedSlices<WaitStandOut[]>(), steps = sharedSlices<StepDurationStandOut[]>(), combined = sharedSlices<CombinedCause[]>(), numbers = sharedSlices<NumberStandOut[]>(), late = sharedSlices<LateOutcome[]>(), atOwn = sharedSlices<OwnStandOut[]>();
 
+/** Round SD: the steps that only the cases with some values go through (only-theirs.ts). */
+export const onlyTheirsOf = (asked: FindingsAsked): Slices<OnlyTheirs | null> => theirs(asked.traces, keyOf({ ...asked, breakdowns: [] }), function* () {
+  if (noProcess(asked.traces)) return null;
+  const cases = yield* countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null);
+  const only = yield* onlyTheirsSlices(cases, yield* caseSecondsSlices(asked.traces, asked.measure ?? calendarSeconds));
+  // Nothing of a column whose values each have steps of their own, nor of the patients in no arm of a study, whose value is how they end.
+  if (!only || (yield* kindWaySlices(cases))?.label === only.label) return null;
+  const { of, values } = cases.table.columns!.get(`${only.level}:${only.key}`)!, counted = values.map((value) => ({ value, cases: 0 }));
+  for (const value of of) if (value !== NO_VALUE) counted[value].cases++;
+  return (yield* stepValues(asked.traces, counted, asked.activities, (index) => of[index] === NO_VALUE ? null : values[of[index]])).size ? null : only;
+});
+const theirs = sharedSlices<OnlyTheirs | null>();
+
 /** The values whose cases take longer or shorter. */
 export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[]> => longer(asked.traces, keyOf(asked),
   function* () { return yield* besideFew(asked, yield* byHelper("longer", asked, function* () {
     // Round LM-C278: of cases that last until something ends them, longer ones only began earlier.
     if (casesLast(yield* endingsOf(asked))) return [];
     const source = logStartSource(asked.traces), measure = asked.measure ?? calendarSeconds, found = yield* foundBeyondOwners(asked.breakdowns, function* (breakdowns) { return yield* withoutItsDate({ ...asked, breakdowns }, yield* durationStandOutSlices(asked.traces, breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); }, function* () { return leftOffIds(yield* endingsOf(asked)); })); },
-      function* (told) { return yield* longerBeyondKind(yield* longerBeyondOwners(told, asked, measure), asked, measure); });
+      function* (told) { return yield* longerBesideTheirs(yield* longerBeyondKind(yield* longerBeyondOwners(told, asked, measure), asked, measure), yield* onlyTheirsOf(asked), (yield* casesOfLogSlices(asked.traces, asked.activities)), asked.traces, yield* caseSecondsSlices(asked.traces, measure)); });
     return yield* endedOtherwiseSlices(found, asked.breakdowns, () => logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.traces, (index) => { const span = caseSpan(asked.traces[index], source); return span ? measure(span.first, span.last) : NaN; });
   }), (beside) => beside.longer); });
 
