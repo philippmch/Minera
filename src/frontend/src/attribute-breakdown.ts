@@ -903,8 +903,8 @@ function countAmounts(key: string, { values, decimals }: NumbersOfEvents, { star
   }
   if (held.length <= Math.max(FEWEST_APART, width) || days >= DAYS * held.length) return null;
   const column = { level: "event" as const, key, values: new Map<string, Tally>(), cases, events, varies, echo: false, ofStep: false, codes: null, byCase: null };
-  // As for texts: a row's own number, and those of customers who come back.
-  const names = whole && !decimals && !amountKind(key) && (held.length >= EVERY_ROW * events || numbersOfThings(key, held.map(([value]) => value)));
+  // As for texts: a row's own number, and those of customers who come back. Round LM-C344: but not the mileage read at each step.
+  const names = whole && !decimals && !amountKind(key) && (held.length >= EVERY_ROW * events && !readsAsMeasure(key, held.map(([value]) => value)) || numbersOfThings(key, held.map(([value]) => value)));
   return { ...column, apart: names ? { distinct: held.length, whole } : null, ...(names ? {} : { amounts: { values, decimals, held } }) };
 }
 /** Round LM-C69: each step always has the same value, and no two steps share one. */
@@ -1240,7 +1240,7 @@ function* rowsOfColumns(columns: readonly Column[], { traces, durations, starts,
     // Round LM-C128: whole numbers of euros are as different from case to case as ids are; their name tells them.
     const mayName = numeric && !amountKind(entry.key) && tallies.every(([value]) => WHOLE_NUMBER.test(value.trim()));
     // Round OP: nor are the numbers of customers who come back.
-    const idLike = mayName && ((perCase ? tallies.length >= 0.9 * entry.cases && !readsAsMeasure(entry.key, tallies.map(([value]) => Number(value))) : everyRow) || writtenAsCodes(entry.key, tallies.map(([value]) => value.trim())) || numbersOfThings(entry.key, tallies.map(([value]) => Number(value))));
+    const idLike = mayName && ((perCase ? tallies.length >= 0.9 * entry.cases : everyRow) && !readsAsMeasure(entry.key, tallies.map(([value]) => Number(value))) || writtenAsCodes(entry.key, tallies.map(([value]) => value.trim())) || numbersOfThings(entry.key, tallies.map(([value]) => Number(value))));
     let build: () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period?: DatePeriod } = () => ({ values: [], more: null });
     let limits: readonly StepLimit[] = [], jump: number | null = null, after: number | null = null, until: number | undefined;
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.

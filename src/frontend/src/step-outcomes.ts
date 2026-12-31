@@ -20,6 +20,7 @@ import { inChunks, type Slices } from "./slices";
 import { Counts } from "./step-counts";
 import { bandLabel, bandWords, belowWords, fromWords, type NumberBand } from "./number-bands";
 import { jumpOfSlices } from "./step-limits";
+import { numbersReadSlices, readsNumbers } from "./readings";
 import type { FlatCases } from "./flat-cases";
 import type { Trace } from "./types";
 
@@ -196,7 +197,40 @@ export function* stepOutcomeSlices(traces: readonly Trace[], { names }: Pick<Fla
     for (const entry of [...changing, ...columns.filter((entry) => !changing.includes(entry) && (entry.level === "case" || entry.perCase))]) yield () => readerOf(traces, entry, starts);
   });
   const further = next.filter(({ item }) => !outcomes.some((other) => other.step === item.step && other.key === item.reason.key) && !namesTheValue(names[thens[item.step][item.value]], item)).slice(0, NEXT_TOLD);
-  return [...outcomes, ...(yield* atTheirLimits(log, counts.came, further)).map((line): StepOutcome => ({ ...toTell(line), next: true, column: "", value: names[thens[line.item.step][line.item.value]] }))];
+  const limits = yield* nextByNumber(log, counts, thens, breakdowns.filter((entry) => eachNumber(entry) && readsNumbers(entry, FEW_NUMBERS))), own = ({ step, key }: Pick<StepOutcome, "step" | "key">) => limits.some((limit) => limit.step === step && limit.key === key);
+  const others = further.filter(({ item }) => !item.reason.entry || !own({ step: item.step, key: item.reason.key }));
+  return [...outcomes, ...limits.filter(({ step, key }) => !outcomes.some((other) => other.step === step && other.key === key)), ...(yield* atTheirLimits(log, counts.came, others)).map((line): StepOutcome => ({ ...toTell(line), next: true, column: "", value: names[thens[line.item.step][line.item.value]] }))].slice(0, outcomes.length + NEXT_TOLD);
+}
+
+/** Different numbers a column has at least for a limit among them; steps it is looked for at, and steps after each; times looked at for one; how many times as often the next step comes beyond it. */
+const FEW_NUMBERS = 5, LIMIT_STEPS = 16, LIMIT_THENS = 3, LIMIT_TIMES = 20_000, AS_OFTEN = 2;
+/**
+ * Round LM-C344: the pump tests of 8 bar and more are done again in 40% of the times, the others in 9%: of a gauge read from 1 to 12 each number was
+ * asked by itself, none had tests enough, and nothing was told. So the number from which on another step comes next is looked for, one for each column.
+ */
+function* nextByNumber({ traces, starts, steps, names }: EventLog, { came, given, held }: ReturnType<typeof cameOf>, thens: readonly (readonly number[])[], columns: readonly AttributeBreakdown[]): Slices<StepOutcome[]> {
+  const told: (StepOutcome & { apart: number })[] = [], asked = columns.length ? names.map((_, step) => step).filter((step) => given[step] >= 2 * FEWEST).sort((a, b) => given[b] - given[a]).slice(0, LIMIT_STEPS) : [];
+  const eventsOf = new Map(asked.map((step): [number, number[]] => [step, []]));
+  if (asked.length) yield* inChunks(steps.length, (from, to) => { for (let event = from; event < to; event++) if (came[event] >= 0) eventsOf.get(steps[event])?.push(event); });
+  for (const { key } of columns) {
+    const numbers = yield* numbersReadSlices(traces, starts, key);
+    let best: StepOutcome & { apart: number } | null = null;
+    for (const [step, all] of eventsOf) {
+      const events = all.filter((event) => !Number.isNaN(numbers[event])), sampled = events.length > LIMIT_TIMES ? events.filter((_, at) => at % Math.ceil(events.length / LIMIT_TIMES) === 0) : events, read = sampled.map((event) => numbers[event]);
+      const values = thens[step].map((_, value) => value).filter((value) => { const own = held[step * MOST_VALUES + value]; return own >= HOLDERS && own <= RARER * given[step]; }).slice(0, LIMIT_THENS);
+      if (events.length >= 2 * FEWEST) for (const value of values) {
+        yield;
+        const jump = yield* jumpOfSlices(read, (at) => came[sampled[at]] === value ? 1 : 0), sides = [0, 0], times = [0, 0];
+        if (!jump || jump.until !== undefined) continue;
+        for (const event of events) { const side = Number(numbers[event] >= jump.at); times[side]++; if (came[event] === value) sides[side]++; }
+        const above = sides[1] / times[1] > sides[0] / times[0] ? 1 : 0, own = { cases: times[above], held: sides[above], others: times[1 - above], othersHeld: sides[1 - above] }, share = own.held / own.cases, beside = own.othersHeld / own.others, apart = share - beside;
+        if (Math.min(...times) < HOLDERS || !wide(share, beside) || share < AS_OFTEN * beside || apart <= (best?.apart ?? 0) || (yield* besideEachOther({ traces, starts, steps, names }, step, thens[step][value]))) continue;
+        best = { next: true, step, key, label: `${key} ${bandWords(above ? fromWords(jump.at) : belowWords(jump.at))}`, column: "", value: names[thens[step][value]], ...own, keep: { level: "event", row: sideRow(read, jump.at, above === 1, own) }, apart };
+      }
+    }
+    if (best) told.push(best);
+  }
+  return told.sort((a, b) => b.apart - a.apart).slice(0, NEXT_TOLD).map(({ apart: _, ...item }) => item);
 }
 
 /**

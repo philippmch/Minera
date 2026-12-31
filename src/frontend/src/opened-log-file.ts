@@ -19,7 +19,9 @@ import { parquetCsv } from "./parquet-table";
 import { partText, rowsCsvSlices, sheetsTableSlices, workbookParts, type WorkbookSheet } from "./xlsx-table";
 import { isZipHead, sheetsWorkbook } from "./workbook-read";
 import { workbookTable } from "./workbook-work";
+import { keepFilteredFile } from "./filtered-files";
 import { keepOpenedDownload } from "./log-setups";
+import { xesPart } from "./xes-part";
 import { isCompoundHead } from "./xls-sheets";
 import { markupKind } from "./markup-sheets";
 import { ruledListFile } from "./ruled-text";
@@ -473,6 +475,7 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
   if (isObjectCentricFile(file)) return file;
   const before = readBefore.get(file);
   if (before) return before;
+  if (/\.xes(?:\.gz)?$/i.test(file.name)) keepFilteredFile(await xesPart(file), file.name);
   const opened = await openedLogFile(file, signal);
   if (opened !== file) readBefore.set(file, opened);
   return opened;
@@ -611,7 +614,7 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     const found = document ? await sheetsWorkbook({ ...document, page: true }, sheetPicks.get(file), signal) : await workbookTable(file, sheetPicks.get(file), signal);
     signal?.throwIfAborted();
     if (!found) return textTable(await textWorkbook(file), signal);
-    if (found.about !== undefined) keepOpenedDownload(found.about);
+    if (found.about !== undefined) keepOpenedDownload(found.about, file.name);
     const { table } = found, csv = new File(found.csv, `${file.name}.csv`, { type: "text/csv" });
     if (table.own !== undefined) markOwnColumns(csv, table.own);
     if (table.byFile !== undefined) markFileCases(csv, table.byFile);

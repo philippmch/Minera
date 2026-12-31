@@ -19,6 +19,7 @@ import { caseEndingSlices, casesLast, leftOffIds, runningIds, unfinishedIds } fr
 import { laidOutByName } from "./named-by-value";
 import { outcomeStandOutSlices, type OutcomeStandOut } from "./outcomes";
 import { saidOutcomeSlices, type SaidOutcome } from "./said-outcomes";
+import { noProcess } from "./booked-hours";
 import { countedCasesSlices, logCasesSlices, type LogCases } from "./over-time";
 import { stepDurationStandOutSlices, type StepDurationStandOut } from "./path-reasons";
 import { isOwnLonger, ownStandOutSlices, type OwnStandOut } from "./own-standouts";
@@ -27,6 +28,8 @@ import { stepTimesSlices } from "./rounds";
 import { numberStandOutSlices, type NumberStandOut } from "./numbers-by-value";
 import { logClock, type LogClock } from "./log-clock";
 import { sharedSlices, type Slices } from "./slices";
+import { readingSlices, type Reading } from "./readings";
+import { readingWaitSlices, type ReadingWait } from "./reading-waits";
 import type { Measure } from "./timing-overview";
 import type { Trace } from "./types";
 import { weekTimeSlices, type WeekFinding } from "./week-times";
@@ -120,6 +123,14 @@ export function* weekToldSlices(asked: Omit<FindingsAsked, "breakdowns">, cases:
   const found = yield* weekTimeSlices(cases, clock, asked.measure ?? calendarSeconds, dayHours !== null, asked);
   return found.some(({ kind }) => kind === "step") ? yield* weekWithoutWaits(found, yield* longWaitSlices(asked, cases, clock, dayHours), { ...cases, measure: asked.measure ?? calendarSeconds }) : found;
 }
+
+const readAt = sharedSlices<{ readings: Reading[]; waits: ReadingWait[] }>();
+/** Round LM-C344: what comes of the numbers read at the steps, and from which number on it takes longer there. */
+export const readNumberSlices = (asked: FindingsAsked): Slices<{ readings: Reading[]; waits: ReadingWait[] }> => readAt(asked.traces, keyOf(asked), function* () {
+  if (noProcess(asked.traces)) return { readings: [], waits: [] };
+  const cases = yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null);
+  return { readings: yield* readingSlices(asked.traces, cases, asked.breakdowns), waits: yield* readingWaitSlices(asked.traces, cases, asked.breakdowns, asked.measure ?? calendarSeconds) };
+});
 
 /** Round LM-C200: the values whose cases, or whose steps, carry higher or lower numbers. */
 export const numberSlices = (asked: FindingsAsked): Slices<NumberStandOut[]> => numbers(asked.traces, keyOf({ ...asked, measure: undefined }),

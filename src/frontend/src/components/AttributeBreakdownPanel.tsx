@@ -43,6 +43,9 @@ import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
 import { cutName } from "../display-label";
 import { eventsOf } from "../lean-cases";
+import { readNumberSlices } from "../log-findings";
+import { readingCases, readingSentence } from "../readings";
+import { nextLimitTold, readingWaitCases, readingWaitSentence, withoutNumberCauses, withoutReadNumbers } from "../reading-waits";
 import { bandLimits } from "../number-bands";
 import type { StepsWith } from "../steps-only";
 import { type OnFilterSteps, StepsOnlyButton, StepsOnlyChoice } from "./StepsOnly";
@@ -216,12 +219,15 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       outcomes: yield* outcomeSlices(asked),
       // Round OX: and what a column says came of them.
       said: yield* saidSlices(asked),
+      // Round LM-C344: and what of the numbers read at a step; twelve lines stood here for each “Pain Score” by itself.
+      read: yield* readNumberSlices(asked),
       // Round LM-C161: and where a value is missing, or two things come together.
       combined: yield* combinedSlices(asked) };
   }, [asked], false);
-  const longer = useMemo(() => slower && withoutOwnLonger(withoutLongerParts(slower.items, slower.combined ?? []), slower.own), [slower]);
+  const readKeys = useMemo(() => new Set(slower?.read.waits.map(({ key }) => key)), [slower]), nextTold = useMemo(() => nextLimitTold(slower?.said ?? [], activities), [slower, activities]), ownValues = useMemo(() => slower && withoutReadNumbers(slower.own, readKeys), [slower, readKeys]);
+  const longer = useMemo(() => slower && ownValues && withoutReadNumbers(withoutOwnLonger(withoutLongerParts(slower.items, slower.combined ?? []), ownValues), readKeys), [slower, ownValues, readKeys]);
   const byStep = useMemo(() => slower && withoutOnesOfValues(slower.steps ?? [], slower.items), [slower]);
-  const outcomes = useMemo(() => slower && withoutCancelled(slower.outcomes, slower.said), [slower]), combined = slower?.combined ? pairsWithNewsFirst(withoutSaidAfter(pairsWithoutCancelled(slower.combined, slower.said), outcomes ?? [])) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
+  const outcomes = useMemo(() => slower && withoutCancelled(slower.outcomes, slower.said).filter(({ key, row, step: next }) => row.band || !nextTold(key, next)), [slower, nextTold]), combined = slower?.combined ? pairsWithNewsFirst(withoutSaidAfter(withoutNumberCauses(pairsWithoutCancelled(slower.combined, slower.said), nextTold), outcomes ?? [])) : null, outcomesTold = outcomes && newsFirst(withoutPairs(outcomes, combined ?? []));
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
   // Round LM-C278: cases that last until something ends them are counted with what they came to so far.
@@ -425,6 +431,9 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
     const name = stepOf(step);
     onFilter?.({ key: item.key, level: item.level, keep, row: item.row, shown: traces, ...(name !== null && step !== null ? { activity: name, activityIndex: step } : {}) });
   };
+  const readNumbers = slower ? [...slower.read.readings.filter(({ key, step: next }) => !nextTold(key, next)).map((item) => ({ line: readingSentence(item, activities), words: readingCases(item, activities), ids: item.ids })),
+    ...slower.read.waits.map((item) => ({ line: readingWaitSentence(item, activities, inWords), words: readingWaitCases(item, activities), ids: item.ids }))] : [];
+  const waitsTold = waits && withoutReadNumbers(waits, readKeys);
   const standOutKeep = (item: { key: string; level: "case" | "event"; row: AttributeValueRow; label: string }, step: number | null) => {
     if (!onFilter) return null;
     const blocked = item.row.cases === total ? "Every case has it"
@@ -548,10 +557,17 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
           <ul>{told.map((item) => <li key={`${item.on ?? ""}:${item.column}:${item.value}:${item.label}`}>{saidOutcomeSentence(item).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{item.keep && (item.on === undefined || activities.includes(item.on)) && standOutKeep({ key: item.key, label: item.label, ...item.keep }, item.on !== undefined && item.keep.level === "event" ? activities.indexOf(item.on) : null)}</li>)}</ul>
         </div>
       ); })}
-      {slower && slower.own.length > 0 && (
+      {readNumbers.length > 0 && (
+        <div className="attribute-breakdown-standout attribute-breakdown-read">
+          <p className="filters-hint">What goes with a number read at a step{part ? " (among these cases)" : ""}:</p>
+          <ul>{readNumbers.map(({ line, words, ids }, place) => <li key={place}>{line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}
+            {ids.length < total && keepCases(words, ids.length, () => Array.from(ids, (index) => traces[index].case_id))}</li>)}</ul>
+        </div>
+      )}
+      {slower && ownValues && ownValues.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-own-steps">
           <p className="filters-hint">At all steps with a value together it takes notably longer or shorter{part ? " (among these cases)" : ""}:</p>
-          <ul>{slower.own.map((item) => { const line = ownStandOutSentence(item, slower.started, activities, inWords); return line && <li key={item.label}>{line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{standOutKeep(item, null)}</li>; })}</ul>
+          <ul>{ownValues.map((item) => { const line = ownStandOutSentence(item, slower.started, activities, inWords); return line && <li key={item.label}>{line.map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{standOutKeep(item, null)}</li>; })}</ul>
         </div>
       )}
       {longer && longer.length > 0 && (
@@ -576,11 +592,11 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
         </div>
       )}
       {stepsBlock}
-      {waits && waits.length > 0 && (
+      {waitsTold && waitsTold.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-waits">
           <p className="filters-hint">Cases wait notably longer or shorter between steps with{part ? " (among these cases)" : ""}:</p>
           <ul>
-            {waits.map((item) => (
+            {waitsTold.map((item) => (
               <li key={`${item.level}:${item.key}:${item.step}:${item.direction}:${item.label}`}>
                 <button type="button" className="link-button" title={`Show ${item.key} on “${stepOf(item.step)}”`}
                   onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{withUnits(item.label)}</button>

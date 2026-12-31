@@ -104,7 +104,7 @@ export function unusualIn(all: NewerAll): Unusual {
     const all = shares.slow[slow.reasons.length], many = slow.cases.length, reasons = slow.reasons.map((reason, at) => ({ reason, at })).filter(({ reason: { kind } }) => kind !== "steps" && kind !== "rest").sort((a, b) => b.reason.cases.length - a.reason.cases.length).slice(0, 2);
     // The two that hold up most of them, each with what those share.
     const why = reasons.map(({ reason, at }) => {
-      const step = "step" in reason ? `“${slow.names[reason.step]}”` : "", own = reason.cases.length, does = reason.kind === "still" ? `${own === 1 ? "is" : "are"} still at ${step}` : reason.kind === "wait" ? `waited long for ${step}` : reason.kind === "again" ? `did ${step} more than once` : `went through ${step}`;
+      const step = "step" in reason ? `“${slow.names[reason.step]}”` : "", own = reason.cases.length, does = reason.kind === "still" ? `${own === 1 ? "is" : "are"} still at ${step}` : reason.kind === "wait" ? reason.work ? `took long at ${step} itself` : `waited long for ${step}` : reason.kind === "again" ? `did ${step} more than once` : `went through ${step}`;
       return `${own === many ? many === 1 ? "It" : "All of them" : number(own)} ${does}${mostly(shares.slow[at])}`;
     }).join("; ");
     lines.push({ part: parts.slow, said: [bold(slow.cases.length), ` ${slow.cases.length === 1 ? "takes" : "take"} far longer than nearly all of ${own} did (over ${words(slow.limit)})${why ? `. ${why}` : mostly(all)}.`] });

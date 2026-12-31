@@ -48,6 +48,7 @@ import { WorkingHoursControl } from "./WorkingHoursControl";
 import { useWorkingHours, workingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
 import { tableCoverSlices } from "../workbook-cover";
 import { filteredFile, keepFilteredFile } from "../filtered-files";
+import { withXesPart } from "../xes-part";
 import { LogShownContext } from "./LogShown";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { downloadColumns, EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheetSlices, type LogColumnNames } from "../log-csv";
@@ -362,9 +363,10 @@ export function XesButton({ dataset, available = true, filtered = false, events 
     // Round LM-C35: and compressed on several threads (Python's level 9 took 7 s more on a million events).
     fetchXes({ ...buildXesExportOptions(variant, compress, inferMetadata, preserveNulls), keepOffsets: true, standardRoles: true, compressFast: true },
       xesStartRewrite(startSource, stepEvents))
-      .then((blob) => {
-        downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xes${compress ? ".gz" : ""}`);
-        keepFilteredFile(filteredFile(log, shownLogName(dataset)));
+      .then(async (made) => {
+        const part = filteredFile(log, shownLogName(dataset));
+        downloadBlob(await withXesPart(made, part), `${exportBaseName(dataset, filtered)}.xes${compress ? ".gz" : ""}`);
+        keepFilteredFile(part);
       })
       .catch((cause: Error) => setError(cause.message))
       .finally(() => setBusy(false));

@@ -39,8 +39,9 @@ export function filteredFile(log: LogShown | null, of: string): FilteredFile | n
   const { filters } = log, named = filters.length > NAMED ? [...filters.slice(0, NAMED - 1), `${filters.length - NAMED + 1} more filters`] : filters;
   return readFile({ file: exportBaseName(log.data.dataset, true), of, filters: named, cases: log.data.trace_count, allCases: log.allCases });
 }
-export function keepFilteredFile(value: unknown): void {
-  const file = readFile(value);
+/** Round LM-C344: `opened`: the name of the file that says it, which may be another one than it was saved under. */
+export function keepFilteredFile(value: unknown, opened?: string): void {
+  const said = readFile(value), file = said && opened !== undefined ? { ...said, file: plainName(opened) } : said;
   if (file) writeStored(KEY, JSON.stringify([file, ...keptFiles().filter((other) => other.file !== file.file || other.cases !== file.cases)].slice(0, MOST)));
 }
 

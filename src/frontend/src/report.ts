@@ -17,6 +17,7 @@ import { brokenWords, ruleWords, type RuleResult } from "./case-rules";
 import type { EarlyFinding } from "./rule-suggestions";
 import { plainText } from "./log-parts";
 import { readingCases, readingSentence, type Reading } from "./readings";
+import { nextLimitTold, readingWaitCases, readingWaitSentence, withoutNumberCauses, withoutReadNumbers, type ReadingWait } from "./reading-waits";
 import { longTailCases, longTailSentence, type LongTail } from "./long-tails";
 import { computeLayout } from "./layout";
 import { phaseFigures, phaseGraph, type Phase, type PhaseStays } from "./phases";
@@ -237,6 +238,8 @@ export interface ReportFindings {
   longTails?: readonly LongTail[];
   /** Round LM-C301: what comes of readings that went over a limit on the way (readings.ts). */
   readings?: readonly Reading[];
+  /** Round LM-C344: from which number on, read at a step, the wait beside it is longer (reading-waits.ts). */
+  readingWaits?: readonly ReadingWait[];
   /** Round LM-C300: cases that went ahead before the approval came. */
   early?: (EarlyFinding & { often: OftenBroken | null }) | null;
   /** Round LM-C114: whom the finished cases wait for. */
@@ -582,6 +585,26 @@ function ownStepsTold(f: ReportFindings, told: OwnStandOut | null = null): OwnSt
   const slow = (f.atOwnSteps ?? []).filter((item) => item !== told && timeLost(item) > 0 && much(item)), [first] = slow;
   return first ? slow.filter(({ key, found }) => key === first.key && found.way === first.found.way).slice(0, 2) : [];
 }
+/** Round LM-C344: the numbers read at a step from which on it takes longer there, of which much of all the time is made. */
+function readingWaitsTold(f: ReportFindings): readonly ReadingWait[] {
+  if (!f.readingWaits?.length) return [];
+  const all = f.summary ? f.summary.mean * f.summary.count : 0, worked = f.stepDurations.reduce((sum, { total }) => sum + total, 0);
+  return f.readingWaits.filter(({ way, lost }) => lost >= ROOM_LOST * all || way === "work" && lost >= WORK_LOST * worked);
+}
+/**
+ * Round LM-C344: what is told of each number by itself ("From “Received” to “Checked” with Pressure “10” it takes 3.9 days on average", and of 8, 9, 11 and 12
+ * as well) left out where it is told from which number on; `ranges`: and what whole cases with a range of them take.
+ */
+function withoutReadingParts(f: ReportFindings, ranges: boolean): ReportFindings {
+  const keys = new Set((ranges ? readingWaitsTold(f) : f.readingWaits ?? []).map(({ key }) => key));
+  // And what comes after a step is told of the number from which on it does: not of a number by itself on that step, nor once more by what was read at another.
+  const told = nextLimitTold(f.said ?? [], f.data.activities.map((activity) => activity.name));
+  if (f.said?.length) f = { ...f, ...(f.outcomes ? { outcomes: f.outcomes.filter(({ key, row, step }) => row.band || !told(key, step)) } : {}), ...(f.readings ? { readings: f.readings.filter(({ key, step }) => !told(key, step)) } : {}),
+    ...(f.combined ? { combined: withoutNumberCauses(f.combined, told) } : {}) };
+  if (!keys.size) return f;
+  const kept = <T extends { key: string; row?: AttributeValueRow }>(items: readonly T[]) => withoutReadNumbers(items, keys, ranges);
+  return { ...f, longer: kept(f.longer), waitingLonger: kept(f.waitingLonger), ...(f.atOwnSteps ? { atOwnSteps: kept(f.atOwnSteps) } : {}), ...(ranges && f.stepsLonger ? { stepsLonger: f.stepsLonger.filter(({ reason }) => !(reason.kind === "value" && keys.has(reason.name))) } : {}) };
+}
 /** Those lines left out. */
 function withoutOwnParts(f: ReportFindings): ReportFindings {
   const told = ownStepsTold(f);
@@ -605,7 +628,7 @@ function withoutStepTexts(f: ReportFindings): ReportFindings {
 const withoutKindWays = (f: ReportFindings): ReportFindings => f.kindWays && f.outcomes ? { ...f, outcomes: f.outcomes.filter(({ key, step, twin }) => !saidByWays(f.kindWays, key, [step, twin])) } : f;
 
 function summaryItems(found: ReportFindings): SummaryItem[] {
-  const f = withoutOwnParts(withoutStops(withoutLateOrders(withoutStepTexts(withoutKindWays(found))))), { data, duration } = f, items: SummaryItem[] = [];
+  const f = withoutOwnParts(withoutReadingParts(withoutStops(withoutLateOrders(withoutStepTexts(withoutKindWays(found)))), true)), { data, duration } = f, items: SummaryItem[] = [];
   const tell = (at: ToldAt | null, ...lines: ReportText[][]) => { for (const text of lines) items.push({ at, text }); };
   // Round LM-C253: and which cases the line told last is about, so that they can be kept where it is read.
   const total = data.trace_count, of = (cases: FoundCases | undefined) => { if (cases) items[items.length - 1].cases = cases; };
@@ -956,6 +979,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // the others 4, was in the report alone.
   const ownElse = ownWithCases ? ownStepsTold(f, ownFirst)[0] : ownNext ? undefined : ownSecond, elseLine = ownElse && ownElse.value !== ownFirst.value && !newlyLonger(ownElse.label) ? ownStandOutSentence(ownElse, Boolean(f.started), activityNames, duration) : null;
   if (elseLine) tellOwn(ownElse!, elseLine);
+  // Round LM-C344: that parcels of 25 kg or more wait three times as long for the van, a number that each step has its own of.
+  for (const item of readingWaitsTold(f)) { tell({ view: "log", kind: item.lost >= FAR_LOST * (f.summary ? f.summary.mean * f.summary.count : 0) ? "longer" : "here" }, readingWaitSentence(item, activityNames, duration)); of(casesAt(item.ids, readingWaitCases(item, activityNames), total)); }
   if (value) { tell(amongFirst && !newlyLonger(value.label) ? { view: "log", kind: cancelled ? "slight" : opens ? "longer" : "here" } : null, [
     "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${goesRound ? ` They ${roundsDeed(goesRound)}.` : value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${goesRound || f.oneWay ? "" : lostAt ? ` Most of that is the wait ${waitFor(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}${goesRound || f.oneWay || value.within || lostAt || longStep ? "" : extraTimeWords(f.extraTimes, value, activityNames, duration)}${origin(value)}`,
   ]); of(casesWithValue(value, total, stepAt(value.step))); }
@@ -1403,13 +1428,13 @@ function slowBlocks({ slowCases: slow, slowShared, data, duration }: ReportFindi
   return [
     { kind: "subheading", text: SLOW_PART },
     { kind: "text", small: true, text: [slowIntro(slow, duration)] },
-    { kind: "table", columns: [{ header: "What made them slow" }, { header: "Slow cases", right: true }, { header: "After" }, { header: "Their wait", right: true }, { header: "Usual wait", right: true }, ...common ? [{ header: "What many of them share" }] : []],
-      rows: slow.reasons.map((reason, place) => [reasonWords(reason, names), `${count(reason.cases.length)} (${shareText(reason.cases.length, slow.slow.length)})${inAll(reason) === null ? "" : `, in all ${shareText(inAll(reason)!, slow.slow.length)}`}`, ...reason.kind === "wait" ? [afterWords(reason, names), duration(reason.here), duration(reason.usual)] : ["", "", ""], ...common ? [shared[place]] : []]) },
+    { kind: "table", columns: [{ header: "What made them slow" }, { header: "Slow cases", right: true }, { header: "After" }, ...slow.reasons.some((reason) => reason.kind === "wait" && reason.work) ? [{ header: "It took them", right: true }, { header: "Usually", right: true }] : [{ header: "Their wait", right: true }, { header: "Usual wait", right: true }], ...common ? [{ header: "What many of them share" }] : []],
+      rows: slow.reasons.map((reason, place) => [reasonWords(reason, names), `${count(reason.cases.length)} (${shareText(reason.cases.length, slow.slow.length)})${inAll(reason) === null ? "" : `, in all ${shareText(inAll(reason)!, slow.slow.length)}`}`, ...reason.kind === "wait" ? [reason.work ? "" : afterWords(reason, names), duration(reason.here), duration(reason.usual)] : ["", "", ""], ...common ? [shared[place]] : []]) },
   ];
 }
 
 export function reportSections(found: ReportFindings): ReportSection[] {
-  const f = withoutStepTexts(found);
+  const f = withoutReadingParts(withoutStepTexts(found), false);
   const { data, duration } = f, sections: ReportSection[] = [];
   const add = (id: ReportSectionId, blocks: ReportBlock[]) => {
     if (blocks.length) sections.push({ id, title: REPORT_SECTIONS.find((section) => section.id === id)!.title, blocks, ...(f.booked?.noProcess && OF_PROCESS.has(id) ? { asked: true as const } : {}) });
@@ -1525,6 +1550,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
     if (items?.length) differences.push({ kind: "text", text: [head] }, { kind: "list", items: items.map((item) => skippedStepSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.lateOutcomes?.length) differences.push({ kind: "text", text: ["Cases that waited long go on otherwise than the quicker ones of the same kind:"] }, { kind: "list", items: f.lateOutcomes.map((item) => lateOutcomeSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.readings?.length) differences.push({ kind: "text", text: ["What comes of cases by what was read on the way:"] }, { kind: "list", items: f.readings.map((item) => readingSentence(item, data.activities.map((activity) => activity.name))) });
+  if (f.readingWaits?.length) differences.push({ kind: "text", text: ["How long it takes by a number read at a step:"] }, { kind: "list", items: f.readingWaits.map((item) => readingWaitSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (f.standstills?.length) differences.push({ kind: "text", text: ["Steps nobody did for some time, while cases waited for them:"] }, { kind: "list", items: f.standstills.map((item) => standstillSentence(item, data.activities.map((activity) => activity.name), f.clock, duration)) });
   const begun = newStepsBesides(f.newSteps ?? [], f.changes);
   if (begun.length) differences.push({ kind: "text", text: ["Steps that came in while the log went on:"] }, { kind: "list", items: begun.map((item) => newStepSentence(item, data.activities.map((activity) => activity.name), f.clock)) });

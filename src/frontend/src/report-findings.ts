@@ -38,12 +38,12 @@ import { farDateSlices, mainSpanSlices } from "./far-dates";
 import { ACROSS_GAP, computeLayout, edgeKey, type Fold, type GraphLayout, SLIDE_FOLD } from "./layout";
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
-import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, longWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, weekToldSlices, type FindingsAsked } from "./log-findings";
+import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, longWaitSlices, numberSlices, outcomeSlices, ownValueSlices, readNumberSlices, saidSlices, weekToldSlices, type FindingsAsked } from "./log-findings";
 import { caseEndingSlices, caseEndWordSlices, casesLast, howFarTable, mostStop, reachedEnd, type CaseEndings } from "./open-cases";
 import { lateOutcomeTable } from "./late-outcomes";
 import { extraStepTable, skippedStepSlices, skippedStepTable } from "./skipped-steps";
 import { longTailSlices } from "./long-tails";
-import { readingSlices } from "./readings";
+import { readingWaitTable } from "./reading-waits";
 import { ownCheckSlices } from "./own-checks";
 import { earlySlices, ownApprovalSlices } from "./rule-suggestions";
 import { weekTable, withoutSaidOfDay } from "./week-times";
@@ -410,9 +410,9 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   const slowCases = noProcess(traces) || casesLast(endings) || endings.stopped?.along ? null : yield* slowCaseSlices(cases, (yield* caseSpanSlices(cases.table, measure)).seconds, measure);
   const slowShared = slowCases ? yield* slowSharedSlices(cases, slowCases, yield* casePeriodSlices(cases.table, clock, measure, cases.later)) : [];
   const longTails = noProcess(traces) ? [] : yield* longTailSlices(traces, cases, breakdowns, measure, schedule?.dayHours ?? null);
-  const readings = noProcess(traces) ? [] : yield* readingSlices(traces, cases, breakdowns);
+  const { readings, waits: readingWaits } = yield* readNumberSlices({ traces, breakdowns, activities: cases.table.names, logSpan: request.logSpan, measure });
   const found = {
-    rules, ownApprovals, ownChecks, early, longTails, readings, slowCases, slowShared, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+    rules, ownApprovals, ownChecks, early, longTails, readings, readingWaits, slowCases, slowShared, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
       ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods: withoutSetDays(periods, null, setDays).periods, heldUp, setDays, oneWay, farAhead, itsDays, shortBefore, standing, comesNext,
   };
   return { found, changes: function* () { return withoutHeldUp(withoutSetDays(periods, yield* logChangeSlices(traces, cases, breakdowns, clock, measure, results, endings.open?.start?.ids, amount, periods, alone, { traces, activities: cases.table.names, logSpan: request.logSpan, measure: schedule?.measure }), setDays).changes, heldUp); } };
@@ -505,6 +505,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     if (findings.waitingLonger.length) tables.push(inUnit(waitStandOutTable(findings.waitingLonger, activities)));
     if (findings.stepsLonger?.length) tables.push(inUnit(stepDurationStandOutTable(findings.stepsLonger, activities)));
     if (findings.atOwnSteps?.length) tables.push(inUnit(ownStandOutTable(findings.atOwnSteps, activities)));
+    if (findings.readingWaits?.length) tables.push(inUnit(readingWaitTable(findings.readingWaits, activities)));
     if (findings.numbers?.length) tables.push(numberStandOutTable(findings.numbers));
     tables.push(...tables.splice(from).map(sheetWithUnits));
   }

@@ -14,7 +14,7 @@ import { fromWords, belowWords } from "./number-bands";
 import type { LogCases } from "./over-time";
 import { shareText } from "./share-words";
 import { inChunks, type Slices } from "./slices";
-import { limitBetween } from "./step-limits";
+import { limitBetween, numberLimitSlices } from "./step-limits";
 import type { Trace } from "./types";
 
 /** `held` of the `cases` that had a value of `key` beyond `from` (`above`: that much or more, else less) before it come to `step`, `othersHeld` of the `others`. `at`: the step nearly all such values are of. `ids`: the cases, by their places. */
@@ -38,10 +38,21 @@ const LEFT = 0.5;
 const NO_READING = /(^|[^\p{L}])(id|no|nr|num|number|nummer|numero|code|seq|sequence|index|line|row|pos|position|version|attempts?|round|runde|year|month|day|week|hour|jahr|monat|tag|woche|minutes?|mins?|seconds?|secs?|hours?|hrs?|days?|minuten|stunden|tage|dauer|duration|durée|duración|elapsed|zip|postal|plz|phone|total|cumulative|sum|summe|gesamt|balance|saldo|progress|percent complete|remaining|rest)([^\p{L}]|$)/iu;
 const spaced = (key: string): string => key.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/_+/gu, " ");
 
-const reads = (entry: AttributeBreakdown): boolean => entry.level === "event" && !entry.perCase && entry.numeric && !entry.restates && !entry.dates && !entry.list && entry.distinct >= FEWEST_NUMBERS && !NO_READING.test(spaced(entry.key));
+/** Whether a column has a number at single steps that says how much, `fewest` different ones at least. */
+export const readsNumbers = (entry: AttributeBreakdown, fewest = FEWEST_NUMBERS): boolean => entry.level === "event" && !entry.perCase && entry.numeric && !entry.restates && !entry.dates && !entry.list && entry.distinct >= fewest && !NO_READING.test(spaced(entry.key));
+/** The number of each event in a column, NaN without one. */
+export function* numbersReadSlices(traces: readonly Trace[], offsets: ArrayLike<number>, key: string): Slices<Float64Array> {
+  const size = traces.length, numbers = new Float64Array(offsets[size]).fill(NaN), coded = codedColumn(traces, key), read = (text: string | null | undefined) => text && text.trim() !== "" ? Number(text) : NaN, known = coded && Float64Array.from([null, ...coded.texts], read);
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
+    if (known) { for (let at = offsets[index]; at < offsets[index + 1]; at++) numbers[at] = known[coded!.codes[at]]; continue; }
+    const { events } = traces[index];
+    for (let at = 0; at < events.length; at++) numbers[offsets[index] + at] = read(cellAt(events[at], key));
+  } });
+  return numbers;
+}
 
 export function* readingSlices(traces: readonly Trace[], { table, running }: Pick<LogCases, "table" | "running">, breakdowns: readonly AttributeBreakdown[]): Slices<Reading[]> {
-  const { names, offsets, steps } = table, size = table.ids.length, width = names.length, columns = breakdowns.filter(reads).slice(0, MOST_COLUMNS);
+  const { names, offsets, steps } = table, size = table.ids.length, width = names.length, columns = breakdowns.filter((entry) => readsNumbers(entry)).slice(0, MOST_COLUMNS);
   if (size < 2 * FEWEST || !columns.length || caseStarts(traces)[size] !== offsets[size]) return [];
   // The steps some cases come to, and how far along these are.
   const seen = new Int32Array(width).fill(-1), through = new Int32Array(width), places = new Float64Array(width);
@@ -55,12 +66,7 @@ export function* readingSlices(traces: readonly Trace[], { table, running }: Pic
   const placeOf = new Int32Array(width).fill(-1), count = asked.length, errors = errorsAmong(columns.length * count * 40), found: (Reading & { beyond: number })[] = [];
   asked.forEach((step, at) => { placeOf[step] = at; });
   for (const { key } of columns) {
-    const numbers = new Float64Array(offsets[size]).fill(NaN), coded = codedColumn(traces, key), read = (text: string | null | undefined) => text && text.trim() !== "" ? Number(text) : NaN, known = coded && Float64Array.from([null, ...coded.texts], read);
-    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
-      if (known) { for (let at = offsets[index]; at < offsets[index + 1]; at++) numbers[at] = known[coded!.codes[at]]; continue; }
-      const { events } = traces[index];
-      for (let at = 0; at < events.length; at++) numbers[offsets[index] + at] = read(cellAt(events[at], key));
-    } });
+    const numbers = yield* numbersReadSlices(traces, offsets, key);
     const every = Math.max(1, Math.floor(numbers.length / 200_000)), sorted = numbers.filter((value, at) => at % every === 0 && !Number.isNaN(value)).sort();
     if (!sorted.length) continue;
     // `cuts[k]`: the smallest value of the range k + 1; what is smaller than the first one is in range 0.
@@ -127,7 +133,55 @@ export function* readingSlices(traces: readonly Trace[], { table, running }: Pic
     const beyondAll = where.reduce((sum, times) => sum + times, 0), at = where.findIndex((times) => times >= ONE_STEP * beyondAll);
     found.push({ key, from, above, ...(at < 0 ? {} : { at }), step, cases, held, others, othersHeld, ids: Int32Array.from(side.keys()).filter((index) => side[index] === 1), beyond });
   }
+  // Round LM-C344: and what was read at one step alone, where that says it more clearly than the highest or lowest of all.
+  for (const { key } of columns) {
+    const single = yield* atOneStepSlices(yield* numbersReadSlices(traces, offsets, key), table, running, asked, errors), whole = found.findIndex((item) => item.key === key);
+    if (!single || whole >= 0 && found[whole].beyond >= NEARLY * single.beyond) continue;
+    if (whole >= 0) found.splice(whole, 1);
+    found.push({ key, ...single });
+  }
   return found.sort((a, b) => b.beyond - a.beyond).slice(0, TOLD).map(({ beyond: _, ...item }) => item);
+}
+
+/** Steps a number is read at that are looked at, cases looked at for the limit, and how many times as often the cases beyond it must come to the step later, and in what part. */
+const READ_AT = 12, SAMPLED = 20_000, AT_ONE_TIMES = 2.5, AT_ONE_MANY = 0.15;
+/**
+ * Round LM-C344: cheese turned at a humidity under 80% is downgraded in 38% of the cases, 7% of the others: three weeks and three readings later, so that
+ * neither the lowest of all its readings nor what came next said it.
+ */
+function* atOneStepSlices(numbers: Float64Array, { offsets, steps, names, ids }: LogCases["table"], running: Uint8Array, asked: readonly number[], errors: number): Slices<Omit<Reading, "key"> & { beyond: number } | null> {
+  const size = ids.length, width = names.length, readings = new Int32Array(width), seen = new Int32Array(width).fill(-1);
+  yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (running[index] !== RUNNING) for (let at = offsets[index]; at < offsets[index + 1]; at++) if (!Number.isNaN(numbers[at]) && seen[steps[at]] !== index) { seen[steps[at]] = index; readings[steps[at]]++; } });
+  const readAt = names.map((_, step) => step).filter((step) => readings[step] >= 2 * FEWEST).sort((a, b) => readings[b] - readings[a]).slice(0, READ_AT), placeOf = new Map(asked.map((step, place) => [step, place])), all = asked.length;
+  let best: Omit<Reading, "key"> & { beyond: number } | null = null;
+  for (const at of readAt) {
+    // Each case's first number there, and which of the steps it comes to after it.
+    const cases = new Int32Array(readings[at]), values = new Float64Array(readings[at]), came = new Uint8Array(readings[at] * all);
+    let many = 0;
+    yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (running[index] !== RUNNING) {
+      let event = offsets[index];
+      while (event < offsets[index + 1] && (steps[event] !== at || Number.isNaN(numbers[event]))) event++;
+      if (event === offsets[index + 1]) continue;
+      cases[many] = index; values[many] = numbers[event];
+      for (event++; event < offsets[index + 1]; event++) { const place = placeOf.get(steps[event]); if (place !== undefined && steps[event] !== at) came[many * all + place] = 1; }
+      many++;
+    } });
+    const stride = Math.ceil(many / SAMPLED), sampled = Array.from({ length: Math.ceil(many / stride) }, (_, one) => one * stride), starts = new Int32Array(sampled.length + 1), did: number[] = [];
+    sampled.forEach((one, place) => { did.push(0); for (let step = 0; step < all; step++) if (came[one * all + step]) did.push(step + 1); starts[place + 1] = did.length; });
+    const { limits, jump, until } = yield* numberLimitSlices({ starts, steps: Int32Array.from(did), width: all + 1, times: new Float64Array(did.length) }, (place) => String(values[sampled[place]])), from = limits.length ? limits[0].from : jump;
+    if (from === null || until !== undefined) continue;
+    const times = [0, 0], held = [new Float64Array(all), new Float64Array(all)];
+    for (let one = 0; one < many; one++) { const side = Number(values[one] >= from); times[side]++; for (let step = 0; step < all; step++) held[side][step] += came[one * all + step]; }
+    if (Math.min(...times) < FEWEST) continue;
+    for (let place = 0; place < all; place++) for (const side of [0, 1] as const) {
+      const [own, others] = [times[side], times[1 - side]], [ownHeld, othersHeld] = [held[side][place], held[1 - side][place]], share = ownHeld / own, beside = othersHeld / others, middle = (ownHeld + othersHeld) / many;
+      if (share < AT_ONE_MANY || share < AT_ONE_TIMES * beside || !sharesApart(ownHeld, own, othersHeld, others, errors)) continue;
+      const beyond = (share - beside) / Math.sqrt(middle * (1 - middle) * (1 / own + 1 / others));
+      if (beyond <= (best?.beyond ?? 0)) continue;
+      best = { from, above: side === 1, at, step: asked[place], cases: own, held: ownHeld, others, othersHeld, ids: cases.subarray(0, many).filter((_, one) => values[one] >= from === (side === 1)), beyond };
+    }
+  }
+  return best;
 }
 
 const readingWords = ({ key, from, above, at }: Reading, names: readonly string[]): [string, string] => {

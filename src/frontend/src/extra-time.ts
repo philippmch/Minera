@@ -10,6 +10,7 @@ import { fewestOf } from "./chance";
 import { numberList, type Numbers } from "./number-list";
 import type { LogCases } from "./over-time";
 import type { StepDurationStandOut } from "./path-reasons";
+import { workOf } from "./slow-where";
 import { shareOfCases } from "./share-words";
 import { inOrder } from "./sorted";
 import { inChunks, type Slices } from "./slices";
@@ -19,8 +20,8 @@ import type { Trace } from "./types";
 interface Through { step: number; held: number; othersHeld: number }
 export type ExtraTime =
   | { kind: "through"; steps: readonly Through[]; cases: number; others: number }
-  /** Seconds until the step, on average over the cases of each side that come to it; `often`: many come to it more than once, these are all their waits for it. */
-  | { kind: "until"; step: number; mean: number; othersMean: number; often: boolean }
+  /** Seconds until the step, on average over the cases of each side that come to it; `often`: many come to it more than once, these are all their waits for it. Round LM-C344: `work`: it is no wait, these are the seconds the step itself took. */
+  | { kind: "until"; work?: true; step: number; mean: number; othersMean: number; often: boolean }
   /** Of `waits` from one step to the next `apart` take longer (or shorter, as the cases do), most of all the one named: typical seconds. */
   | { kind: "every"; apart: number; waits: number; from: number; to: number; median: number; othersMedian: number };
 /** By the column and value told of. */
@@ -68,7 +69,7 @@ function* extraTimeOf(traces: readonly Trace[], { table, running }: Pick<LogCase
   const { offsets, steps, ends, names } = table, size = traces.length, wide = names.length, holds = rowTest(item.row), valueOf = caseValues(traces, item), up = Math.sign(item.median - item.othersMedian);
   // By side and step: the time until it of all cases, its squares, and the cases that have it.
   const sum = new Float64Array(2 * wide), squares = new Float64Array(2 * wide), held = new Int32Array(2 * wide), taken = new Int32Array(2 * wide), cases = [0, 0], waits = new Map<number, [own: Numbers, others: Numbers]>();
-  const until = new Float64Array(wide), seen = new Int32Array(wide), here: number[] = [];
+  const until = new Float64Array(wide), worked = new Float64Array(2 * wide), seen = new Int32Array(wide), here: number[] = [];
   yield* inChunks(size, (first, end) => { for (let index = first; index < end; index++) {
     if (running[index]) continue;
     const value = valueOf(index);
@@ -82,6 +83,7 @@ function* extraTimeOf(traces: readonly Trace[], { table, running }: Pick<LogCase
       if (at === offsets[index] || !(ends[at] >= ends[at - 1])) continue;
       const seconds = measure(ends[at - 1], ends[at]), wait = steps[at - 1] * wide + step;
       until[step] += seconds;
+      if (table.starts) worked[side * wide + step] += workOf(table, at, measure);
       let times = waits.get(wait);
       if (!times) waits.set(wait, times = [numberList(), numberList()]);
       times[side].push(seconds);
@@ -102,8 +104,11 @@ function* extraTimeOf(traces: readonly Trace[], { table, running }: Pick<LogCase
   if (enough(detour)) return through(detour);
   // Said of the cases that come to it: a reminder that half of them get is not sent after half the time.
   const [step] = byGap, [itsMean, theirMean] = [0, 1].map((side) => sum[side * wide + step] / held[side * wide + step]);
-  if (gaps[step] + saved >= MOST * whole && gaps[step] >= SURE * Math.sqrt(error(0, step) + error(1, step)) && (up > 0 ? itsMean >= LONGER * theirMean : theirMean >= LONGER * itsMean))
-    return { kind: "until", step, mean: itsMean, othersMean: theirMean, often: taken[step] + taken[wide + step] >= OFTEN * (held[step] + held[wide + step]) };
+  if (gaps[step] + saved >= MOST * whole && gaps[step] >= SURE * Math.sqrt(error(0, step) + error(1, step)) && (up > 0 ? itsMean >= LONGER * theirMean : theirMean >= LONGER * itsMean)) {
+    // Printing 800 g takes nine hours; "the time until “Print”" was read as a wait for the printer.
+    const [work, theirWork] = [0, 1].map((side) => worked[side * wide + step] / held[side * wide + step]), itself = (work - theirWork) * up >= MOST_OF_IT * (itsMean - theirMean) * up;
+    return { kind: "until", ...(itself ? { work: itself, step, mean: work, othersMean: theirWork } : { step, mean: itsMean, othersMean: theirMean }), often: taken[step] + taken[wide + step] >= OFTEN * (held[step] + held[wide + step]) };
+  }
   yield;
   return everyWait(waits, own, fewest, wide, up);
 }
@@ -127,6 +132,7 @@ function everyWait(waits: ReadonlyMap<number, readonly [Numbers, Numbers]>, case
 export function extraTimeWords(found: ExtraTimes | undefined, item: DurationStandOut, names: readonly string[], duration: (seconds: number) => string): string {
   const own = found?.get(extraTimeKey(item)), longer = item.median > item.othersMedian;
   if (!own) return "";
+  if (own.kind === "until" && own.work) return ` Most of that is “${names[own.step]}” itself${own.often ? ", all its times together" : ""}: ${duration(own.mean)} on average, the others ${duration(own.othersMean)}.`;
   if (own.kind === "until" && own.often) return ` Most of that is all their waits for “${names[own.step]}” together: ${duration(own.mean)} on average, the others ${duration(own.othersMean)}.`;
   if (own.kind === "until") return ` Most of that is the time until “${names[own.step]}”: ${duration(own.mean)} on average, the others ${duration(own.othersMean)}.`;
   if (own.kind === "every") return ` No single step is why: ${own.apart === own.waits ? `all ${own.waits}` : `${own.apart} of the ${own.waits}`} waits on their way are ${longer ? "longer" : "shorter"}, most of all from “${names[own.from]}” to “${names[own.to]}” (${duration(own.median)}, the others ${duration(own.othersMedian)}).`;

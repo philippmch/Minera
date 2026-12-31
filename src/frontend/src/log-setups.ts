@@ -178,11 +178,11 @@ export function keepDownload(log: string, columns: readonly string[], roles: Rol
   storeDownloads([{ log, columns, roles }, ...downloads().filter((other) => JSON.stringify(other.columns) !== key)]);
 }
 /** Round LM-C105: the same for a workbook that says it was downloaded from Minera, maybe in another browser; columns chosen here since then count more. */
-export function keepOpenedDownload(about: string): void {
+export function keepOpenedDownload(about: string, opened?: string): void {
   if (!about) return;
   let value: unknown;
   try { value = JSON.parse(about); } catch { return; }
-  if (plain(value)) keepFilteredFile(value.part);
+  if (plain(value)) keepFilteredFile(value.part, opened);
   if (!plain(value) || typeof value.log !== "string" || !readChosen(value)) return;
   const columns = texts(value.columns), key = JSON.stringify(columns);
   if (!columns.length || isDownload(columns) || logSetups().some((setup) => setup.chosen && JSON.stringify(setup.columns) === key)) return;

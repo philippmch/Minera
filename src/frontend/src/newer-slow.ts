@@ -157,7 +157,8 @@ export function newerReasonWords(reason: NewerReason, names: readonly string[], 
   const one = reason.cases.length === 1, they = one ? "" : "typically ", share = "share" in reason ? `, as ${reason.share > 0 ? shareText(reason.share, 1) : "none"} of the cases of ${own} do` : "";
   switch (reason.kind) {
     case "still": return `${one ? "has" : "have"} been at “${names[reason.step]}” for ${they}${words(reason.here)} by now; the cases of ${own} usually go on ${reason.usual < 1 ? "at once" : `after ${words(reason.usual)}`}`;
-    case "wait": return `waited for “${names[reason.step]}” after ${afterWords(reason, names)}: ${they}${words(reason.here)}, in ${own} ${reason.usual < 1 ? "hardly any time" : words(reason.usual)}${reason.who ? `. ${shareText(reason.who.share, 1)} of them waited for ${reason.who.name}, in ${own} ${reason.who.otherwise > 0 ? shareText(reason.who.otherwise, 1) : "none"}` : ""}`;
+    case "wait": if (reason.work) return `took long at “${names[reason.step]}” itself: ${they}${words(reason.here)}, in ${own} ${words(reason.usual)}`;
+      return `waited for “${names[reason.step]}” after ${afterWords(reason, names)}: ${they}${words(reason.here)}, in ${own} ${reason.usual < 1 ? "hardly any time" : words(reason.usual)}${reason.who ? `. ${shareText(reason.who.share, 1)} of them waited for ${reason.who.name}, in ${own} ${reason.who.otherwise > 0 ? shareText(reason.who.otherwise, 1) : "none"}` : ""}`;
     case "through": return `went through “${names[reason.step]}”${share}`;
     case "again": return `did “${names[reason.step]}” more than once${share}`;
     default: return `${one ? "has" : "have"} more steps than most cases`;
