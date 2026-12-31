@@ -7,11 +7,12 @@ import { modelCheck, type ModelCheck } from "../model-check";
 import { keepCheck, keptCheck, pathsModelName, type CheckStep } from "../kept-checks";
 import { DRAWING_FILES, DrawingError } from "../drawing-file";
 import { fineIn } from "../model-fine";
-import { countedAlignments, differencesIn, knownOf, modelForLog, modelToCheck, openOwnModel, rememberModel, stepsThatFit, tooFewFound, withUndrawn, type OwnModel } from "../own-model";
+import { fineForIn, countedAlignments, differencesIn, knownOf, modelForLog, modelToCheck, openOwnModel, rememberModel, stepsThatFit, tooFewFound, withUndrawn, type OwnModel } from "../own-model";
 import { keepFormer, knownOfVersion } from "../model-versions";
 import { takeAskToWrite } from "../ask-to-write";
 import { overSteps, pathsAsText, textOf, writtenBefore } from "../written-process";
 import { WrittenSteps } from "./WrittenSteps";
+import { useFineForSome } from "./useFineForSome";
 import { OwnModelNames, OwnModelResult, type OwnModelView } from "./OwnModel";
 import { modelPaths } from "../model-paths";
 import { MainStepsOffer } from "./MainStepsOffer";
@@ -353,7 +354,7 @@ export function Conformance({
     setImportError(null);
     setPathsError(null);
     let refused: string | null = null;
-    const read = await openOwnModel(file, logNames, before).catch((cause) => { if (cause instanceof DrawingError) refused = cause.message; return null; }), version = read && knownOfVersion(read, logNames), model = version !== read ? version : read && !before.uncounted && !tooFewFound(read, logNames) ? withUndrawn(read, data) : read;
+    const read = await openOwnModel(file, logNames, before).catch((cause) => { if (cause instanceof DrawingError) refused = cause.message; return null; }), version = read && (read.carried ? read : knownOfVersion(read, logNames)), model = version !== read ? version : read && !read.carried && !before.uncounted && !tooFewFound(read, logNames) ? withUndrawn(read, data) : read;
     if (sequence !== uploadSequence.current || requestedAnalysis !== analysisIdentity.current.id) return;
     if (refused) { setImportError(refused); setImporting(false); return; }
     if (!model) return otherwise();
@@ -2753,7 +2754,7 @@ export function UnalignedNotice({ unaligned, unalignedCases, alignedCases, searc
 // model-only skip is visible at a glance.
 export function AlignmentResultView({
   data,
-  alignments: found,
+  alignments: given,
   searchLonger,
   log,
   own,
@@ -2770,6 +2771,8 @@ export function AlignmentResultView({
   fieldChosen?: boolean;
 }) {
   // Round RN: with a model of one's own a step that does not count is told of nowhere: "75% of the cases" stood above "0.0% cases that fit".
+  // Round RR: what is fine for some cases only sets these apart on their paths.
+  const found = useFineForSome(given, own?.own, data, log?.logSpan?.[1] ?? null), some = own ? fineForIn(own.own).length : 0;
   const aside = own?.own.uncounted, fine = useMemo(() => own ? fineIn(own.own) : undefined, [own?.own.fine, own?.own.match]), alignments = useMemo(() => aside ? countedAlignments(found, data.activities, aside, own?.own.over, fine) : found, [found, data.activities, aside, own?.own.over, fine]);
   const fittingShare =
     alignments.trace_count > 0
@@ -2797,7 +2800,7 @@ export function AlignmentResultView({
     own ? {
       label: "Cases that fit",
       value: check.cases ? check.through / check.cases : 1,
-      hint: `${numberFormat.format(check.through)} of ${numberFormat.format(check.cases)} cases do just what the model says.${unalignedCases > 0 ? ` ${numberFormat.format(unalignedCases)} could not be aligned.` : ""}${uncountedHere.length ? ` ${uncountedHere.length > 3 ? `${numberFormat.format(uncountedHere.length)} steps do` : `${uncountedHere.join(", ")} ${uncountedHere.length > 1 ? "do" : "does"}`} not count.` : ""}${fine?.size ? ` ${fine.size === 1 ? "One thing" : `${numberFormat.format(fine.size)} things`} it is not meant strictly about ${fine.size === 1 ? "is" : "are"} taken as fine.` : ""}`,
+      hint: `${numberFormat.format(check.through)} of ${numberFormat.format(check.cases)} cases do just what the model says.${unalignedCases > 0 ? ` ${numberFormat.format(unalignedCases)} could not be aligned.` : ""}${uncountedHere.length ? ` ${uncountedHere.length > 3 ? `${numberFormat.format(uncountedHere.length)} steps do` : `${uncountedHere.join(", ")} ${uncountedHere.length > 1 ? "do" : "does"}`} not count.` : ""}${fine?.size || some ? ` ${(fine?.size ?? 0) + some === 1 ? "One thing" : `${numberFormat.format((fine?.size ?? 0) + some)} things`} it is not meant strictly about ${(fine?.size ?? 0) + some === 1 ? "is" : "are"} taken as fine${some ? fine?.size ? ", in part for some cases only" : ", for some cases only" : ""}.` : ""}`,
     } : {
       label: "Cases that fit",
       value: fittingShare,
@@ -2829,7 +2832,7 @@ export function AlignmentResultView({
           </p>
         )}
       <CheckedCases check={check} log={log} loose={loose} onSettled={own && setSettled} own={own} />
-      {own && log && <OwnModelResult {...own} log={log} data={log.data} alignments={found} activities={data.activities} check={settled?.cases === check.cases && settled.through === check.through ? settled : check} />}
+      {own && log && <OwnModelResult {...own} log={log} data={log.data} alignments={found} asGiven={given} activities={data.activities} check={settled?.cases === check.cases && settled.through === check.through ? settled : check} />}
       <section className="conf-metrics">
         {metrics.map((metric) => <GaugeTile metric={metric} key={metric.label} />)}
       </section>

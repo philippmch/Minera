@@ -3415,6 +3415,9 @@ export interface VariantAlignment {
   optimal_alignments?: AlignmentMove[][];
   /** Search work for this trace variant, absent in older exports. */
   diagnostics?: AlignmentDiagnostics;
+  /** Round RR (fine-for-some.ts), never the server's: which of its cases these are, by the bits of `Alignments.meant` that matter here, and what is fine for them. */
+  meant?: { of: number; is: number };
+  fine?: readonly string[];
 }
 
 export interface AlignmentDiagnostics {
@@ -3462,6 +3465,8 @@ export interface Alignments {
   total_cost: number;
   /** Variants worst-fitting first. */
   variants: VariantAlignment[];
+  /** Round RR: whom something is fine for, a bit each, by the log's cases. */
+  meant?: Int32Array;
   /** Search variant selected by the caller (absent in older exports). */
   variant?: AlignmentVariant;
   /** Canonical server spelling, accepted alongside `variant`. */

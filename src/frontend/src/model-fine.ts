@@ -23,6 +23,8 @@ export function fineIn({ fine, match }: { fine?: ReadonlySet<string>; match: Rea
 
 const silent = (move: AlignmentMove) => move.silent === true || (move.activity === null && move.activity_name == null);
 
+/** Round RR: with what is fine for the cases of a path that stands apart for it. */
+export const alsoFine = (fine: ReadonlySet<string> | undefined, also: readonly string[] | undefined): ReadonlySet<string> | undefined => also?.length ? new Set([...fine ?? [], ...also]) : fine;
 /** A path's moves without those that are fine; the same ones where none is. */
 export function withoutFine(moves: AlignmentMove[], nameOf: (move: AlignmentMove) => string, fine: ReadonlySet<string> | undefined): AlignmentMove[] {
   if (!fine?.size || !moves.some((move) => move.type !== "sync" && !silent(move))) return moves;
@@ -45,6 +47,8 @@ export function withoutFine(moves: AlignmentMove[], nameOf: (move: AlignmentMove
     if (says("order")) { for (const at of [...log.slice(0, moved), ...model.slice(0, moved), ...elsewhere ? log : []]) gone.add(at); }
     if (says("more") && !elsewhere) for (const at of log.slice(moved)) gone.add(at);
     if (says("missing")) for (const at of model.slice(moved)) gone.add(at);
+    // Round RR: for some cases only; for all of them it is one of those that do not count (`uncounted`).
+    if (says("new")) for (const at of log) gone.add(at);
   }
   return gone.size ? moves.filter((_, at) => !gone.has(at)) : moves;
 }
@@ -57,7 +61,7 @@ const needs = ({ kind, step, rest }: PathDifference): readonly (readonly string[
   const left = rest?.length ? [rest.map((one) => fineKey({ kind: "missing", step: one }))] : [];
   return kind === "begin" ? left : [[fineKey({ kind, step })], ...left];
 };
-const wouldFit = ({ differs, running }: DifferingPath, fine: ReadonlySet<string>): boolean => !running && differs.every((one) => needs(one).some((all) => all.every((key) => fine.has(key))));
+export const wouldFit = ({ differs, running }: DifferingPath, fine: ReadonlySet<string>): boolean => !running && differs.every((one) => needs(one).some((all) => all.every((key) => fine.has(key))));
 /** How many more cases would do what the model says with all of these. */
 export const moreWith = ({ paths }: Pick<ModelCheck, "paths">, fine: ReadonlySet<string>): number => paths.reduce((sum, path) => path.differs.length && wouldFit(path, fine) ? sum + path.count + (path.waiting ?? 0) : sum, 0);
 

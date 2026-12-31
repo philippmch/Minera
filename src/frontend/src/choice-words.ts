@@ -69,8 +69,11 @@ export function conditionWords({ from, fromIn, to, toIn, not }: NumberCondition)
   return not ? `not ${own}` : own;
 }
 
+/** What is written at a choice and on its ways. */
+type SaidChoice = Pick<ModelChoice, "name" | "note"> & { branches: readonly Pick<ChoiceBranch, "name" | "condition">[] };
+
 /** What has to be true for each of a choice's ways; null for a way of which it is not said. */
-export function numberConditions({ name, branches, note = "" }: Pick<ModelChoice, "name" | "branches" | "note">): (NumberCondition | null)[] | null {
+export function numberConditions({ name, branches, note = "" }: SaidChoice): (NumberCondition | null)[] | null {
   const own = branches.map((branch) => numbersSaid(branch.name) ?? numbersSaid(branch.condition)), asked = own.some(Boolean) ? null : numbersSaid(name) ?? numbersSaid(note);
   if (asked) branches.forEach((branch, at) => { own[at] = saysYes(branch.name) ? asked : saysNo(branch.name) ? flipped(asked) : null; });
   return withTheOther(own, flipped);
@@ -82,7 +85,7 @@ function withTheOther<T>(own: (T | null)[], other: (own: T) => T): (T | null)[] 
   return said.length > 1 || said.length === own.length && said.length ? own : null;
 }
 /** The texts of a choice a column may be named in. */
-export const choiceTexts = ({ name, branches, note = "" }: Pick<ModelChoice, "name" | "branches" | "note">): string[] => [name, note, ...branches.flatMap((branch: ChoiceBranch) => [branch.name, branch.condition])].filter(Boolean);
+export const choiceTexts = ({ name, branches, note = "" }: SaidChoice): string[] => [name, note, ...branches.flatMap((branch) => [branch.name, branch.condition])].filter(Boolean);
 /** The values a way names: "Neukunde", "Standard / Premium", "${kind == 'new'}". */
 export function valuesSaid({ name, condition }: Pick<ChoiceBranch, "name" | "condition">): string[] {
   const quoted = [...condition.matchAll(/==\s*["']([^"']+)["']/g)].map(([, value]) => value);

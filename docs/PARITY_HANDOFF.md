@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–RN (2026-11-05 to 2026-12-31, cloud container)
+## Review-fix loop, rounds T–RR (2026-11-05 to 2026-12-31, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,42 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round RR, the hundred-ninety-fourth usability round: a case that goes past a choice where it should not is told, something can be fine for some cases only, and the file of a model carries what was taken as fine
+(big logs/speed/memory line, on RQ). Frontend only.
+
+Of an invoice process "If over 25,000: Second approval" the page said "Of 229 cases 229 go yes, 0 no". It counted who had the second approval and nobody else. That 220 of the 230 invoices over 25,000 never had one, which is what the check is made for, stood nowhere. And what RQ lets one take as fine was fine for all cases: with "not every case needs a goods receipt" for the sake of services, goods paid without a receipt were hidden too.
+
+| | before | now |
+|---|---|---|
+| Invoices over 25,000 without a second approval | not told, "0 no" | "220 of the 230 cases with Amount (GBP) of over 25,000 do not go “yes”", and 219 of the 4,872 others do |
+| "Is some of this fine?" where it goes by a column | for all or not at all | "It goes by Supplier Group: …", with "Fine for these" and "Fine for all" |
+| Wind turbines, where only blades and gearboxes need a crane | 66% with "not every case needs a crane", for all | 66%, then 77% (1,993 of 2,600) after two "Fine for these", and a blade changed without a crane would still be told |
+| A model given to a colleague | starts anew | "Download the model": the file holds what is fine, for whom, and which step is which |
+
+What changed:
+- model-choices.ts, model-flow.ts: a case is told to have gone past a way by what it did next. A way's own first step says it for sure, a later one of its steps less so, a step after the choice least; `Telling` ranks them. `ChoiceBranch.past` is a way without steps of its own, `far` all that can be reached on it. A case that stops at the choice is counted nowhere, unless one way ends the process.
+- A limit nobody keeps to agrees with the cases by chance only, so the column of a log's one sum of money is taken from 40% on (`UNKEPT`).
+- fine-for-some.ts (new): `offeredForSlices` finds the column that parts who does it, `alignedForSome` splits a path's cases by whom it is fine for. `OwnModel.fineFor`, `RememberedModel.fineFor`. The report, Excel, Compare, the former version and the drawing all follow it.
+- model-carried.ts (new): a documentation element in the checked process, read back by `openOwnModel`. Other BPMN tools show it as a note or pass it over; none was tried. What the file says goes before what the browser remembers of the same model.
+
+Timed on 1.04 million events (208,000 cases): the check 2.6 s, the question 0.2 s, of whom it is asked 1.2 s, taking it 0.4 s. The longest stop of the page is 82 ms.
+
+Checked: the whole frontend test run (17,320 tests, three shards, 11 minutes): all passed; only this text changed after it. Thirty-three rules of this round switched off one at a time: a test fails for each, for four of them only after these were sharpened. Merged with LM-C328 to LM-C330 (86b69f5) in a copy, without a conflict: the 1,417 tests that reach the check against a model pass, and so do the newest of both lines. In Chrome: invoices, wind turbines, grants and reports of citizens; the turbines with report, Compare, a reload and on a phone in dark; the file of a model opened in a fresh browser gives the same figures (turbines, invoices). Counted apart from the app in Python, the same: invoices 220 of 230 and 219, claims 262 of 3,185 and 17 of 758, loans 89 of 929, turbines 1,993 of 2,600. By that count 4,862 invoices up to 25,000 came to the choice, in the app 4,872: the ten were never approved, but went on to a price query. No C++ changed. GitHub's build has not run on RO to RR: it starts when they reach main.
+
+Lessons:
+- A choice that says "0 no" is worth a second look: it had counted only those that left a trace.
+- The first way of telling (any later step counts) put 148 of the claims' 1,003 assessor cases on the wrong side. The logs counted by hand showed it, the tests did not.
+- A test whose cases are all on one side of a limit does not test the limit. Four of the rules switched off showed such gaps.
+
+Ideas for RS, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart. Open since RO.
+- The former version is only checked against a log if it was opened in it; Compare holds groups against one version, not against both.
+- What is fine is in the BPMN file, not in the list's text: "More than once: …" and "In any order" for steps already written are not there.
+- Who goes past a choice is told of one column. "Over 25,000, but not for the parent company" is not found.
+- A rule read from a text cannot be taken over to the page Rules, where it would stay without the model.
+- Token replay and Footprints on the same page still count by the letter.
+- The sentences not found yet, listed under "Ideas for RR" below, and the smaller ones under "Ideas for RP" stand.
 
 Round RQ, the hundred-ninety-third usability round: what a model is not meant that strictly about can be taken as fine, and it is told before how many more cases then do what it says
 (big logs/speed/memory line, on RP). Frontend only.

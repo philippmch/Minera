@@ -10,8 +10,10 @@ import type { StepMatch } from "./model-steps";
 
 /** Where a part of the drawing leads: the log's steps that come next, by their names, and whether a case can be over before any of them. */
 export interface Reach { steps: ReadonlySet<string>; ends: boolean; }
-export interface ChoiceBranch { /** The arrow's id. */ id: string; name: string; condition: string; next: Reach; /** The step (or the next choice, by its question) it leads to in the drawing; null for the end, or where several come at once. */ to: string | null; }
-export interface ModelChoice { id: string; name: string; /** Several of its ways can be gone at once. */ several: boolean; branches: readonly ChoiceBranch[]; /** The log's steps cases come to it from; `first`: a case can begin with it. */ from: ReadonlySet<string>; first: boolean; /** Round RK: a clock stands on one of its ways: the case waits for what comes first, and nothing decides. */ clock?: true; /** What a remark tied to it says: "ab 400.000 € Darlehenssumme". */ note?: string; }
+export interface ChoiceBranch { /** The arrow's id. */ id: string; name: string; condition: string; next: Reach; /** The step (or the next choice, by its question) it leads to in the drawing; null for the end, or where several come at once. */ to: string | null;
+  /** Round RR: every step of the log a case can still come to on it before it is at this choice again; `past`: it has none of its own, only what comes after the other way too, whose first step this is. */ far: ReadonlySet<string>; past?: string; }
+export interface ModelChoice { id: string; name: string; /** Several of its ways can be gone at once. */ several: boolean; branches: readonly ChoiceBranch[]; /** The log's steps cases come to it from; `first`: a case can begin with it. */ from: ReadonlySet<string>; first: boolean; /** Round RK: a clock stands on one of its ways: the case waits for what comes first, and nothing decides. */ clock?: true; /** What a remark tied to it says: "ab 400.000 € Darlehenssumme". */ note?: string;
+  /** Round RR: the log's steps that stand before it, and those a case can come to without being here. */ earlier: ReadonlySet<string>; around: ReadonlySet<string>; }
 
 export interface ModelFlow {
   /** The log's steps right before the step drawn as `id`; null for one the log does not have. */
@@ -81,15 +83,22 @@ export function modelFlow(file: BpmnFile, process: string, match: StepMatch, nam
   };
   /** All there is from a place on, one way or the other. */
   const allFrom = (id: string, next: (id: string) => readonly string[]) => { const come = new Set<string>(), waiting = [...next(id)]; for (let at = 0; at < waiting.length; at++) if (!come.has(waiting[at])) { come.add(waiting[at]); waiting.push(...next(waiting[at])); } return come; };
+  const earlierOf = (id: string) => new Set([...allFrom(id, (own) => back.get(own) ?? [])].flatMap((own) => own === id ? [] : inLog.get(own) ?? []));
   const earlier = (id: string) => { const later = allFrom(id, (own) => byId.has(own) ? follows(own).to : []); return new Set([...allFrom(id, (own) => back.get(own) ?? [])].flatMap((own) => own === id || later.has(own) ? [] : inLog.get(own) ?? [])); };
+  /** Round RR: the log's steps there are from these places on, as far as cases get without coming to `but`. */
+  const allBut = (from: readonly string[], but: string) => { const come = new Set([but]), waiting = [...from], steps = new Set<string>(); for (let at = 0; at < waiting.length; at++) if (!come.has(waiting[at]) && byId.has(waiting[at])) { come.add(waiting[at]); for (const name of inLog.get(waiting[at]) ?? []) steps.add(name); waiting.push(...follows(waiting[at]).to); } return steps; };
   const notes = notesOf(file, process);
   const choices = nodes.flatMap((node): ModelChoice[] => {
     const flows = out.get(node.id) ?? [];
     // Two arrows out of a step with what decides written on them are a choice drawn without its diamond.
     if (flows.length < 2 || !(MAY_CHOOSE.test(node.kind) || node.kind !== "parallel" && flows.filter(({ name, condition }) => name || condition).length >= flows.length - 1)) return [];
     const own = inLog.get(node.id), before: Reach = own ? { steps: new Set(own), ends: false } : reachBack(node.id);
+    const branches = flows.map(({ id, name, condition = "", to }): ChoiceBranch => ({ id, name, condition, next: reach([to]), to: leadsTo(to), far: allBut([to], node.id) }));
+    // A way that only goes round the steps of the one other is told by these: "no" leads past the second approval, whatever comes next.
+    const round = branches.filter((one) => one.far.size && ownSteps(branches, one).length === 0), other = branches.length === 2 && round.length === 1 ? branches.find((one) => one !== round[0])! : null;
+    if (other?.to && ownSteps(branches, other).length) round[0].past = other.to;
     return [{ id: node.id, name: MAY_CHOOSE.test(node.kind) ? node.name : "", several: node.kind === "inclusive" || node.kind === "complex", from: before.steps, first: before.ends, ...(node.kind === "events" && flows.some(({ to }) => byId.get(to)?.sign === "timer") ? { clock: true as const } : {}), ...(notes.has(node.id) ? { note: notes.get(node.id)!.join(" ") } : {}),
-      branches: flows.map(({ id, name, condition = "", to }) => ({ id, name, condition, next: reach([to]), to: leadsTo(to) })) }];
+      earlier: earlierOf(node.id), around: allBut(begins(top), node.id), branches }];
   });
   function leadsTo(id: string): string | null {
     for (let next: string | undefined = id, come = new Set<string>(); next !== undefined && !come.has(next);) {
@@ -103,6 +112,9 @@ export function modelFlow(file: BpmnFile, process: string, match: StepMatch, nam
   }
   return { choices, before: (id) => inLog.has(id) ? reachBack(id) : null, comes: reachBack, earlier, goes: (id) => { const node = byId.get(id); return node ? reach(after(node)) : { steps: new Set(), ends: false }; } };
 }
+
+/** Round RR: the steps only this way of a choice comes to. */
+export const ownSteps = (branches: readonly Pick<ChoiceBranch, "far">[], own: Pick<ChoiceBranch, "far">): string[] => [...own.far].filter((step) => !branches.some((one) => one !== own && one.far.has(step)));
 
 /** So far from a step a remark still stands beside it, in heights of a step; and so much farther the next one must be. */
 const BESIDE = 1.2, FARTHER = 1.5;

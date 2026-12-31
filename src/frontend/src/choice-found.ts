@@ -18,6 +18,8 @@ export interface FoundRule {
   limit: number | null;
   /** For each way what its cases have in the column: "400,000 or more", "“New”"; null for a way too few go. */
   words: readonly (string | null)[];
+  /** Round RR: the same to be held against another case: the values, or the numbers. */
+  takes: readonly (readonly string[] | NumberCondition | null)[];
   /** For each way: how many cases have that, and how many of them go it. */
   sides: readonly { of: number; go: number }[];
   /** The cases that go another way than theirs. */
@@ -75,8 +77,8 @@ function byLimit({ id, label, ...column }: AmountColumn, way: Int8Array, pair: r
   const said: NumberCondition = { from: limit, fromIn: !upto, to: Infinity, toIn: false }, above = pair[best.above], under = pair[1 - best.above];
   const kept = judged((index) => Number.isNaN(values[index]) ? -1 : (upto ? values[index] > limit : values[index] >= limit) ? above : under, way, many);
   if (!kept) return null;
-  const text = amountTextOf(label);
-  return { id, label, limit, words: kept.sides.map((_, at) => at === above ? conditionWords(said) : at === under ? conditionWords({ from: -Infinity, fromIn: false, to: limit, toIn: upto }) : null), ...kept, has: (index) => Number.isNaN(values[index]) ? "" : text(values[index]) };
+  const text = amountTextOf(label), takes = kept.sides.map((_, at): NumberCondition | null => at === above ? said : at === under ? { from: -Infinity, fromIn: false, to: limit, toIn: upto } : null);
+  return { id, label, limit, takes, words: takes.map((one) => one && conditionWords(one)), ...kept, has: (index) => Number.isNaN(values[index]) ? "" : text(values[index]) };
 }
 
 function byValues(id: string, { label, values, of }: CaseColumns extends ReadonlyMap<string, infer C> ? C : never, way: Int8Array, many: number): FoundRule | null {
@@ -88,7 +90,7 @@ function byValues(id: string, { label, values, of }: CaseColumns extends Readonl
   const kept = judged((index) => of[index] === NO_VALUE ? -1 : wayOf[of[index]], way, many);
   if (!kept) return null;
   const named = (at: number) => { const own = values.flatMap((value, place) => wayOf[place] === at ? [{ value, cases: counts[place].reduce((sum, cases) => sum + cases, 0) }] : []).sort((a, b) => b.cases - a.cases); return own.length ? `${own.slice(0, 3).map(({ value }) => `“${value}”`).join(own.length === 2 ? " or " : ", ")}${own.length > 3 ? ` or ${own.length - 3} more` : ""}` : null; };
-  return { id, label, limit: null, words: kept.sides.map((_, at) => named(at)), ...kept, has: (index) => of[index] === NO_VALUE ? "" : values[of[index]] };
+  return { id, label, limit: null, takes: kept.sides.map((_, at) => { const own = values.filter((_, place) => wayOf[place] === at); return own.length ? own : null; }), words: kept.sides.map((_, at) => named(at)), ...kept, has: (index) => of[index] === NO_VALUE ? "" : values[of[index]] };
 }
 
 /** What parts the ways of a choice in the log; null where nothing does nearly without exception. `ways`: those each case went, a bit for each. */

@@ -13,7 +13,8 @@ import { begunCaseSlices } from "./open-cases";
 import { modelFindingsSlices, type ReadLog } from "./model-report";
 import { modelPaths } from "./model-paths";
 import { fineByKind, fineIn, fineOf, fineWords } from "./model-fine";
-import { matchWords, modelDrawing, stepCases, stepFigures, type OwnModel } from "./own-model";
+import { alignedForSome, someWords } from "./fine-for-some";
+import { fineForIn, matchWords, modelDrawing, stepCases, stepFigures, type OwnModel } from "./own-model";
 import { logCasesSlices } from "./over-time";
 import { REPORT_SECTIONS, type ReportBlock, type ReportSection, type ReportText } from "./report";
 import { shareText } from "./share-words";
@@ -60,15 +61,19 @@ export async function checkUsualWay(data: MineraExport, { onCheckModel, onReques
   if (!alignments.computed) throw new Error("The search for what the cases do otherwise did not end. Conformance can search for longer.");
   const taken = paths?.variants.reduce((sum, { count }) => sum + count, 0) ?? 0;
   const activities = imported?.activities ?? data.activities, own = model ? keptCheck(data)?.own ?? null : null;
-  return { check: modelCheck(alignments, activities, own?.uncounted, own ? [...own.match.values()].flat() : undefined, own?.over, own ? fineIn(own) : undefined), drawn: own && { own, alignments, activities }, model, tree: main?.tree ?? null, paths: paths?.variants.length ?? 0, share: shareText(taken, data.trace_count) };
+  return { check: own ? checkOwn(own, alignments, activities) : modelCheck(alignments, activities), drawn: own && { own, alignments, activities }, model, tree: main?.tree ?? null, paths: paths?.variants.length ?? 0, share: shareText(taken, data.trace_count) };
 }
+
+const checkOwn = (own: OwnModel, alignments: Alignments, activities: MineraExport["activities"]): ModelCheck => modelCheck(alignments, activities, own.uncounted, [...own.match.values()].flat(), own.over, fineIn(own));
 
 const USUAL_WORDS: Record<DifferenceKind, string> = { new: "They do a step that is not on the usual way", more: "They do a step more often than usual", missing: "They leave out a step", order: "They do a step at another place", begin: "They begin in the middle, as if begun before the log", stop: "They stop before the end" };
 const count = (value: number) => value.toLocaleString("en-US");
 
 export interface UsualWaySection { section: ReportSection; tables: SheetTable[]; }
 /** The check with the log's cases, written down. `diagram`: the main paths drawn, and what its figures count. */
-export function* usualWaySlices({ check: whole, model, paths, share, drawn }: UsualWay, { traces, names, logEnd, span, clock, diagram, read }: { /** When the log as it was opened begins and ends. */ span?: readonly [number, number] | null; traces: readonly Trace[]; names: readonly string[]; logEnd: number | null; clock: LogClock; diagram: { picture: ReportPicture; through: number | null } | null; /** Round RJ: how its times and people are read, for a drawing of one's own. */ read?: ReadLog }): Slices<UsualWaySection> {
+export function* usualWaySlices({ check: first, model, paths, share, drawn }: UsualWay, { traces, names, logEnd, span, clock, diagram, read }: { /** When the log as it was opened begins and ends. */ span?: readonly [number, number] | null; traces: readonly Trace[]; names: readonly string[]; logEnd: number | null; clock: LogClock; diagram: { picture: ReportPicture; through: number | null } | null; /** Round RJ: how its times and people are read, for a drawing of one's own. */ read?: ReadLog }): Slices<UsualWaySection> {
+  // Round RR: what is fine for some cases only is known with the cases.
+  const some = drawn ? fineForIn(drawn.own) : [], alignments = drawn && some.length ? yield* alignedForSome(drawn.alignments, drawn.activities, some, traces, (yield* logCasesSlices(traces, names, logEnd)).table) : drawn?.alignments, whole = drawn && alignments !== drawn.alignments ? checkOwn(drawn.own, alignments!, drawn.activities) : first;
   const all = yield* checkedCaseSlices(whole, traces, names), cases = all.whole ? yield* logCasesSlices(traces, names, logEnd) : null;
   const settled = cases ? settledCheck(whole, all, cases.running) : null, check = settled?.check ?? whole, others = check.cases - check.through - check.waiting, blocks: ReportBlock[] = [];
   const way = model ? "do what the model says" : "go the usual way";
@@ -86,11 +91,11 @@ export function* usualWaySlices({ check: whole, model, paths, share, drawn }: Us
   if (drawn) {
     const drawing = modelDrawing(drawn.own), { head, lines } = matchWords(drawn.own, names);
     if (drawing) {
-      blocks.push({ kind: "picture", ...drawnPicture(drawing, ((steps) => findings?.figures(steps) ?? steps)(stepFigures(drawn.own, stepCases(drawn.own, drawn.alignments, drawn.activities, check), check.cases, names)), findings?.lines) });
+      blocks.push({ kind: "picture", ...drawnPicture(drawing, ((steps) => findings?.figures(steps) ?? steps)(stepFigures(drawn.own, stepCases(drawn.own, alignments!, drawn.activities, check), check.cases, names)), findings?.lines) });
       blocks.push({ kind: "text", small: true, text: [`Below each step stands how many cases do it, above it how many leave it out (−) or stop after it.${findings?.lines.size ? " At a choice stands how many of the cases go each way." : ""}`] });
     }
     const aside = [...drawn.own.uncounted], fine = [...fineIn(drawn.own) ?? []].flatMap((key) => fineOf(key) ?? []);
-    if (fine.length) blocks.push({ kind: "text", small: true, text: [`Taken as fine, and not counted as a difference: ${fineByKind(fine).map((own) => fineWords(own, true)).map((words, at) => at ? words.replace(/^The/, "the").replace(/^Not/, "not") : words).join("; ")}.`] });
+    if (fine.length || some.length) blocks.push({ kind: "text", small: true, text: [`Taken as fine, and not counted as a difference: ${[...fineByKind(fine).map((own) => fineWords(own, true)), ...someWords(some)].map((words, at) => at ? words.replace(/^The/, "the").replace(/^Not/, "not") : words).join("; ")}.`] });
     blocks.push({ kind: "text", small: true, text: [`${head}. ${lines.join(" ")}${aside.length ? ` ${aside.map((name) => `“${name}”`).join(", ")} ${aside.length === 1 ? "is" : "are"} only in the log and not counted as a difference.` : ""}`.trim()] });
   }
   if (settled && cases && others) {
@@ -102,7 +107,7 @@ export function* usualWaySlices({ check: whole, model, paths, share, drawn }: Us
   }
   if (findings) blocks.push(...findings.blocks);
   if (check.unknown) blocks.push({ kind: "text", small: true, text: [`${count(check.unknown)} more ${check.unknown === 1 ? "case" : "cases"} could not be checked in the time there was.`] });
-  return { section: { id: "usual", title: model ? "Cases against the model" : TITLE, blocks }, tables: [...checkTables(check, settled?.found ?? null, traces, drawn ? fineIn(drawn.own) : undefined), ...findings?.tables ?? []] };
+  return { section: { id: "usual", title: model ? "Cases against the model" : TITLE, blocks }, tables: [...checkTables(check, settled?.found ?? null, traces, drawn ? fineIn(drawn.own) : undefined, some), ...findings?.tables ?? []] };
 }
 
 /** The diagram of a check against the main paths; none where it would not fit a page. */

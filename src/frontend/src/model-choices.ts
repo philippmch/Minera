@@ -11,7 +11,7 @@ import type { RuleResult } from "./case-rules";
 import { foundRuleSlices, type FoundRule } from "./choice-found";
 import { choiceTexts, conditionWords, meets, numberConditions, saysNo, saysYes, valuesSaid } from "./choice-words";
 import type { FlatCases } from "./flat-cases";
-import { modelFlow, type ChoiceBranch, type ModelChoice } from "./model-flow";
+import { modelFlow, ownSteps, type ChoiceBranch, type ModelChoice } from "./model-flow";
 import { sameStep, wordStem } from "./model-steps";
 import type { OwnModel } from "./own-model";
 import { shareText } from "./share-words";
@@ -43,33 +43,68 @@ export type ChoiceColumns = ReadonlyMap<string, string>;
 const MOST_WAYS = 30;
 /** Cases a way needs in the log for its column to be found by how the cases go; and how often they must go it. */
 const ENOUGH = 5, AGREES = 0.7;
+/** Round RR: a limit nobody keeps to agrees with the ways as often as a column that has nothing to do with them, half the time: the log's one sum of money is taken all the same. */
+const UNKEPT = 0.4;
 /** Round RK: from this share of the cases on that go another way than the drawing says it is asked what they go by. */
 const ASTRAY = 0.01;
+
+/** Which way a step of the log tells of at a choice. */
+interface Telling { /** By the step: the way, -1 for none, -2 where several lead to it. */ of: Int32Array; /** How surely: 2 for a step right behind the choice that only this way has, 1 for one of its further steps, 0 for one the others come to later. The less sure ones tell only where no surer one was done. */ surely: Uint8Array; /** 1 for a step no case comes to but through the choice. */ sure: Uint8Array; }
+/**
+ * Round RR: what tells the ways apart. It was only the step right after the choice: "over 25,000: second approval" is followed by
+ * "Price difference queried", which one case in ten needs, and the 220 invoices over 25,000 paid without a second approval were
+ * said nothing of. Any step further on tells as well: one only this way comes to, or one that comes after all of them, of the way
+ * that has no step of its own.
+ */
+function tellingOf({ branches, from, earlier, around }: ModelChoice, names: readonly string[], place: ReadonlyMap<string, number>): Telling {
+  const of = new Int32Array(names.length).fill(-1), surely = new Uint8Array(names.length), sure = new Uint8Array(names.length);
+  branches.forEach(({ next }, way) => { for (const name of next.steps) { const step = place.get(name)!; of[step] = of[step] === -1 ? way : -2; } });
+  const bare = branches.flatMap((own, way) => own.far.size && !ownSteps(branches, own).length ? [way] : []), round = bare.length === 1 ? bare[0] : -1;
+  for (const name of new Set(branches.flatMap(({ far }) => [...far]))) {
+    const step = place.get(name)!, comes = branches.flatMap(({ far }, way) => far.has(name) ? [way] : []);
+    // What stands before the choice too says nothing of where the case went.
+    const next = of[step] !== -1;
+    if (!next && !from.has(name) && !earlier.has(name)) of[step] = comes.length === 1 ? comes[0] : comes.includes(round) ? round : -1;
+    if (of[step] >= 0) { surely[step] = comes.length > 1 ? 0 : next ? 2 : 1; sure[step] = Number(!around.has(name)); }
+  }
+  return { of, surely, sure };
+}
 
 /** The way cases go at each choice, read on their steps. */
 function* waysSlices(choices: readonly ModelChoice[], { names, offsets, steps }: Pick<FlatCases, "names" | "offsets" | "steps">, running: Uint8Array): Slices<{ choice: ModelChoice; ways: Int32Array; told: boolean[] }[]> {
   const place = new Map(names.map((name, step) => [name, step])), size = offsets.length - 1;
   const all = choices.map((choice) => {
-    // Which way a step tells of: none where several lead to it.
-    const of = new Int32Array(names.length).fill(-1), leads = new Uint8Array(names.length);
-    choice.branches.forEach(({ next }, way) => { for (const name of next.steps) { const step = place.get(name)!; of[step] = of[step] === -1 ? way : -2; } });
+    const telling = tellingOf(choice, names, place), { of } = telling, leads = new Uint8Array(names.length), before = new Uint8Array(names.length);
     for (const name of choice.from) leads[place.get(name)!] = 1;
+    for (const name of choice.earlier) before[place.get(name)!] = 1;
     const over = choice.branches.flatMap(({ next }, way) => next.ends ? [way] : []), told = choice.branches.map((_, way) => of.includes(way) || over.length === 1 && over[0] === way);
-    return { choice, of, leads, over: over.length === 1 ? over[0] : -1, told, ways: new Int32Array(size) };
+    return { choice, ...telling, leads, before, over: over.length === 1 ? over[0] : -1, told, ways: new Int32Array(size), nexts: choice.branches.map(({ next }) => new Set([...next.steps].map((name) => place.get(name)!))), come: [0, 0] };
   }).filter(({ choice, told }) => choice.branches.length <= MOST_WAYS && told.some(Boolean));
   yield* inChunks(size, (from, to) => {
-    for (const { choice, of, leads, over, ways } of all) for (let index = from; index < to; index++) {
-      let at = offsets[index], open = choice.first, went = 0;
+    for (const { choice, of, surely, sure, leads, before, over, ways, nexts, come } of all) for (let index = from; index < to; index++) {
+      // `maybe`: the way a less sure step tells of, until a surer one is done; `told`: since the case came here last.
+      let at = offsets[index], open = choice.first, went = 0, maybe = -1, told = false, begun = false, by = 0, here = choice.first;
       for (const end = offsets[index + 1]; at < end; at++) {
-        const step = steps[at];
-        if (open && of[step] !== -1) { if (of[step] >= 0) went |= 1 << of[step]; open = choice.several; }
-        if (leads[step]) open = true;
+        const step = steps[at], way = of[step];
+        // Whoever left out the step right before the choice has been here all the same, once at a step there is no other way to.
+        if (way !== -1 && (open || way >= 0 && begun && !went && maybe < 0 && sure[step] || way >= 0 && maybe >= 0 && surely[step] > surely[by])) {
+          if (way >= 0 && surely[step] < 2) { if (!told) { maybe = way; by = step; } } else if (way >= 0) { went |= 1 << way; maybe = -1; told = true; }
+          open = choice.several;
+        }
+        if (before[step]) begun = true;
+        if (leads[step]) {
+          // Done before the case came here at all, a step tells of its way only where it is one of that way alone.
+          if (here) { if (maybe >= 0) went |= 1 << maybe; told = false; } else told = went !== 0;
+          maybe = -1; here = open = true;
+        }
       }
+      if (maybe >= 0) { went |= 1 << maybe; come[Number(!nexts[maybe].has(by))]++; }
       if (open && !went && over >= 0 && running[index] !== RUNNING) went = 1 << over;
       ways[index] = went;
     }
   });
-  return all;
+  // Where most of those that go round do the step that comes next it is named by that one.
+  return all.map(({ choice, ways, told, come: [next, later] }) => ({ choice: next >= later ? { ...choice, branches: choice.branches.map(({ past: _, ...own }) => own) } : choice, ways, told }));
 }
 
 const plain = (text: string) => text.trim().toLowerCase().replace(/[\s_-]+/g, " ");
@@ -81,7 +116,7 @@ export function speaksOf(texts: readonly string[], label: string): boolean {
 }
 const MONEY = /[€$£]|\b(?:eur|usd|chf|gbp)\b/i;
 
-interface Possible { rule: ChoiceRule; /** Named in the drawing; of the kind the drawing speaks of. */ named: boolean; fits: boolean; /** How often cases go the way it says, the ways counted alike; NaN where too few tell. */ agrees: number; }
+interface Possible { rule: ChoiceRule; /** Named in the drawing; of the kind the drawing speaks of; a sum of money. */ named: boolean; fits: boolean; money?: boolean; /** How often cases go the way it says, the ways counted alike; NaN where too few tell. */ agrees: number; }
 /** How often the cases that should go a way go it. */
 function agreement(want: Int8Array, ways: Int32Array, many: number): number {
   const of = new Int32Array(many), kept = new Int32Array(many);
@@ -99,7 +134,7 @@ function byNumber({ choice, ways }: { choice: ModelChoice; ways: Int32Array }, c
     const values = amountValues(column, { how: column.likely ?? "last" }), want = Int8Array.from(values, (value) => { if (Number.isNaN(value)) return -1; let found = -1; for (let way = 0; way < asked.length; way++) if (asked[way] && meets(asked[way]!, value)) { if (found >= 0) return -1; found = way; } return found; });
     // A number no case lies on the other side of is one of another thing.
     if (new Set(want.filter((way) => way >= 0)).size < 2) return [];
-    return [{ rule: { id: column.id, label: column.label, want, words, has: (index) => Number.isNaN(values[index]) ? "" : amountTextOf(column.label)(values[index]) }, named: speaksOf(texts, column.label), fits: !money || amountKind(column.label) === 2, agrees: agreement(want, ways, asked.length) }];
+    return [{ rule: { id: column.id, label: column.label, want, words, has: (index) => Number.isNaN(values[index]) ? "" : amountTextOf(column.label)(values[index]) }, named: speaksOf(texts, column.label), fits: !money || amountKind(column.label) === 2, money: amountKind(column.label) === 2, agrees: agreement(want, ways, asked.length) }];
   });
 }
 
@@ -136,7 +171,7 @@ export function* modelChoicesSlices(own: OwnModel, table: FlatCases, running: Ui
       .sort((a, b) => Number(b.named) - Number(a.named) || Number(b.fits) - Number(a.fits) || (b.agrees || 0) - (a.agrees || 0));
     const by = own.columns?.get(choice.id), only = possible.filter(({ fits }) => fits).length === 1;
     // Taken unasked: what the drawing names, or what the cases go by; of several amounts of money the one they go by.
-    const rule = by === "" ? null : possible.find(({ rule: { id } }) => id === by)?.rule ?? possible.find(({ named, fits, agrees }) => named || fits && (agrees >= AGREES || only && !(agrees < 0.5)))?.rule ?? null;
+    const rule = by === "" ? null : possible.find(({ rule: { id } }) => id === by)?.rule ?? possible.find(({ named, fits, money, agrees }) => named || fits && (agrees >= AGREES || only && !(agrees < (money ? UNKEPT : 0.5))))?.rule ?? null;
     const kept = rule ? keptWays(rule, ways, told) : [], broken = kept.reduce((sum, one) => sum + one.broken.length, 0);
     // Where the drawing's limit is kept to nothing better is looked for.
     const other = !rule || broken >= ASTRAY * came ? yield* foundRuleSlices(ways, choice.branches.length, table) : null, found = other && (!rule || other.other.length <= broken / 2) ? other : null;
@@ -157,7 +192,8 @@ function keptWays({ want, words }: ChoiceRule, ways: Int32Array, told: readonly 
 const count = (value: number) => value.toLocaleString("en-US");
 const cases = (value: number) => `${count(value)} ${value === 1 ? "case" : "cases"}`;
 /** "“ja”, to “Zweitvotum einholen”"; an arrow without a name by where it leads. */
-export function wayWords({ name, to, next }: Pick<ChoiceBranch, "name" | "to"> & Partial<Pick<ChoiceBranch, "next">>): string {
+export function wayWords({ name, to, next, past }: Pick<ChoiceBranch, "name" | "to"> & Partial<Pick<ChoiceBranch, "next" | "past">>): string {
+  if (name && past && (saysYes(name) || saysNo(name))) return `“${name}”, past “${past}”`;
   if (name) return to && (saysYes(name) || saysNo(name)) ? `“${name}”, to “${to}”` : `“${name}”`;
   // Round RN: past a step that may be left out, to the next that may be.
   const steps = [...next?.steps ?? []];

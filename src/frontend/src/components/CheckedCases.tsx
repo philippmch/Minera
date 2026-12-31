@@ -2,11 +2,12 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { dataClock } from "../log-clock";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { asRule, checkedCaseSlices, checkTables, checkWords, KIND_WORDS, pathWords, pickedCases, pickedWords, settledCheck, stepsWords, type CheckedCases as Found, type ModelCheck, type PickedDifference } from "../model-check";
-import { fineByKind, fineIn, fineKey, fineOf, fineOffers, fineWords, KIND_TAKEN, moreWith, offerKeys, offerWords, type Fine } from "../model-fine";
-import { withFine, type OwnModel } from "../own-model";
-import { logCasesSlices } from "../over-time";
+import { fineByKind, fineIn, fineKey, fineOf, fineOffers, fineWords, KIND_TAKEN, moreWith, offerKeys, offerWords, type Fine, type FineOffer } from "../model-fine";
+import { byCases, fitShare, forWords, moreForSome, offeredForSlices, offeredForWords, offerTaken, someWords, type FineFor, type OfferedFor } from "../fine-for-some";
+import { fineForIn, withFine, withFineFor, type OwnModel } from "../own-model";
+import { logCasesSlices, type LogCases } from "../over-time";
 import { shareText } from "../share-words";
-import { known, SLICED_EVENTS } from "../slices";
+import { known, SLICED_EVENTS, type Slices } from "../slices";
 import type { MineraExport, Trace } from "../types";
 import { CaseLink } from "./CaseLink";
 import { PickActions, WhoseLines, type PickedLog } from "./PickedCases";
@@ -56,15 +57,15 @@ function OfLog({ check, log: { data, logSpan, ...log }, loose, onSettled, own }:
   if (!settled) return <Told check={check} loose={loose}><Kinds check={check} />{own && <FineSteps check={check} model={own} />}{(load.status === "loading" || ready && (!all || all.whole)) && <p className="filters-hint" role="status">Looking these cases up in the log…</p>}</Told>;
   return <Told check={settled.check} loose={loose}>
     {rule && cases && <WhoseLines rule={rule} traces={traces} table={cases.table} clock={clock} small={small} does={["differ", "differs"]} />}
-    <Kinds check={settled.check} found={settled.found} traces={traces} log={log} fine={own && fineIn(own.own)} />
-    {own && <FineSteps check={settled.check} model={own} />}
+    <Kinds check={settled.check} found={settled.found} traces={traces} log={log} fine={own && fineIn(own.own)} some={own && fineForIn(own.own)} />
+    {own && <FineSteps check={settled.check} model={own} of={cases ? { found: settled.found, cases, small } : null} />}
   </Told>;
 }
 
 type Actions = Omit<CheckedLog, "data" | "logSpan">;
 
 /** What the cases do otherwise, a line for each kind; with the cases, each line opens on them. */
-function Kinds({ check, found, traces, log, fine }: { fine?: ReadonlySet<string>; check: ModelCheck; found?: Found; traces?: readonly Trace[]; log?: Actions }) {
+function Kinds({ check, found, traces, log, fine, some }: { fine?: ReadonlySet<string>; some?: readonly FineFor[]; check: ModelCheck; found?: Found; traces?: readonly Trace[]; log?: Actions }) {
   const [open, setOpen] = useState<string | null>(null), differ = check.cases - check.through - check.waiting;
   const all: PickedDifference = { kind: null, step: null };
   return <>
@@ -77,7 +78,7 @@ function Kinds({ check, found, traces, log, fine }: { fine?: ReadonlySet<string>
     </li>)}</ul>
     {found && traces && log && differ > 0 && <div className="query-actions checked-actions">
       <PickActions words={pickedWords(all)} cases={pickedCases(check, found, all)} of={traces.length} traces={traces} log={log} from="Conformance" what={differ === 1 ? "the one that differs" : `the ${count(differ)} that differ`} />
-      <TableExport copy={false} file={`${log.fileBase} - against the model`} label="what the cases do otherwise and every case that does" tables={() => checkTables(check, found, traces, fine)} />
+      <TableExport copy={false} file={`${log.fileBase} - against the model`} label="what the cases do otherwise and every case that does" tables={() => checkTables(check, found, traces, fine, some)} />
     </div>}
   </>;
 }
@@ -107,23 +108,39 @@ function OfKind({ check, own: { kind, steps, cases: every }, found, traces, log 
 }
 
 const OFFERS = 4;
+/** Round RR: the cases, where they were found, to tell of whom something is. */
+interface OfCases { found: Found; cases: LogCases; small: boolean; }
+function* whoseOffers(offers: readonly FineOffer[], check: ModelCheck, { found, cases }: OfCases): Slices<ReadonlyMap<FineOffer, OfferedFor>> {
+  const whose = new Map<FineOffer, OfferedFor>();
+  for (const offer of offers) { const own = yield* offeredForSlices(offer, check, found, cases.table, cases.running); if (own) whose.set(offer, own); }
+  return whose;
+}
+const NOBODY: ReadonlyMap<FineOffer, OfferedFor> = new Map();
 /** Round RQ: what the cases do otherwise and may be allowed to: a model often says less than everybody knows. */
-function FineSteps({ check, model: { own, busy, onChange } }: { check: ModelCheck; model: FineModel }) {
-  const [all, setAll] = useState(false), offers = useMemo(() => fineOffers(check), [check]), listed = all ? offers : offers.slice(0, OFFERS);
-  const taken = useMemo(() => fineByKind([...[...fineIn(own) ?? []].flatMap((key) => fineOf(key) ?? []), ...[...own.uncounted].filter((step) => !own.any?.has(step)).map((step): Fine => ({ kind: "new", step }))]), [own]);
-  const together = useMemo(() => { const more = listed.length > 1 ? moreWith(check, new Set(listed.flatMap(offerKeys))) : 0; return more > Math.max(...listed.map((one) => one.more)) && more >= 0.01 * check.cases ? more : 0; }, [check, listed]);
-  if (!offers.length && !taken.length) return null;
-  const take = (keys: readonly string[], on: boolean) => onChange(withFine(own, keys, on));
+function FineSteps({ check, model: { own, busy, onChange }, of = null }: { check: ModelCheck; model: FineModel; of?: OfCases | null }) {
+  const [all, setAll] = useState(false), offers = useMemo(() => fineOffers(check), [check]), listed = useMemo(() => all ? offers : offers.slice(0, OFFERS), [all, offers]);
+  const taken = useMemo(() => fineByKind([...[...fineIn(own) ?? []].flatMap((key) => fineOf(key) ?? []), ...[...own.uncounted].filter((step) => !own.any?.has(step)).map((step): Fine => ({ kind: "new", step }))]), [own]), some = useMemo(() => byCases(fineForIn(own)), [own]);
+  // Round RR: which cases it is that do it, where a column of the log says so.
+  const whose = useSliced(() => of ? whoseOffers(listed, check, of) : known(NOBODY), [listed, check, of?.found, of?.cases], !of || of.small) ?? NOBODY;
+  const more = (one: FineOffer, for_ = whose.get(one)) => of && for_ ? moreForSome(check, of.found, [offerTaken(one, for_)]) : one.more;
+  const together = useMemo(() => { const all_ = listed.length < 2 ? 0 : of && whose.size ? moreForSome(check, of.found, listed.map((one) => offerTaken(one, whose.get(one)))) : moreWith(check, new Set(listed.flatMap(offerKeys))); return all_ > Math.max(0, ...listed.map((one) => more(one))) && all_ >= 0.01 * check.cases ? all_ : 0; }, [check, listed, whose, of?.found]);
+  if (!offers.length && !taken.length && !some.length) return null;
+  const take = (keys: readonly string[], on: boolean) => onChange(withFine(own, keys, on)), forSome = ({ kind, steps }: FineOffer, { of: cases }: OfferedFor): FineFor[] => steps.map((step) => ({ kind, step, of: cases }));
+  const takeAll = () => onChange(withFineFor(withFine(own, listed.filter((one) => !whose.has(one)).flatMap(offerKeys), true), listed.flatMap((one) => { const for_ = whose.get(one); return for_ ? forSome(one, for_) : []; }), true));
   return <div className="own-extra fine-steps">
     {offers.length > 0 && <>
       <h3>Is some of this fine?</h3>
       <p>A model often says less than everybody knows. What you take as fine is no difference any more, here, in the report and on Compare.</p>
-      <ul className="rule-list">{listed.map((one) => <li key={offerKeys(one).join()}><div className="rule-row">
-        <p><strong title={fineWords(one, true)}>{fineWords(one)}</strong><span>{offerWords(one, check)}</span></p>
-        <span className="rule-actions"><button type="button" className="btn-ghost" disabled={busy} aria-label={`That is fine: ${fineWords(one)}`} onClick={() => take(offerKeys(one), true)}>That is fine</button></span>
-      </div></li>)}</ul>
-      {(offers.length > OFFERS || together > 0) && <p className="filters-hint">{together > 0 && <>With {listed.length === 2 ? "both" : `all ${count(listed.length)} of these`}, {shareText(check.through + together, check.cases)} of the cases would do what the model says. <button type="button" className="link-button" disabled={busy} onClick={() => take(listed.flatMap(offerKeys), true)}>{listed.length === 2 ? "Both are fine" : `All ${count(listed.length)} are fine`}</button> </>}{offers.length > OFFERS && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? "Show fewer" : `${count(offers.length - OFFERS)} more`}</button>}</p>}
+      <ul className="rule-list">{listed.map((one) => { const for_ = whose.get(one), gain = for_ ? more(one, for_) : 0; return <li key={offerKeys(one).join()}><div className="rule-row">
+        <p><strong title={fineWords(one, true)}>{fineWords(one)}</strong><span>{offerWords(for_ ? { ...one, more: 0 } : one, check)}</span>{for_ && <span>{offeredForWords(for_)}{gain >= 0.01 * check.cases && ` Fine for these, ${fitShare(check, gain)} of the cases would do what the model says.`}</span>}</p>
+        <span className="rule-actions">{for_ && <button type="button" className="btn-ghost" disabled={busy} title={`Fine for cases with ${forWords(for_.of, true)}`} aria-label={`Fine for cases with ${forWords(for_.of)}: ${fineWords(one)}`} onClick={() => onChange(withFineFor(own, forSome(one, for_), true))}>Fine for these</button>}
+          <button type="button" className={for_ ? "link-button" : "btn-ghost"} disabled={busy} aria-label={`${for_ ? "Fine for all" : "That is fine"}: ${fineWords(one)}`} onClick={() => take(offerKeys(one), true)}>{for_ ? "Fine for all" : "That is fine"}</button></span>
+      </div></li>; })}</ul>
+      {(offers.length > OFFERS || together > 0) && <p className="filters-hint">{together > 0 && <>With {listed.length === 2 ? "both" : `all ${count(listed.length)} of these`}, {shareText(check.through + together, check.cases)} of the cases would do what the model says. <button type="button" className="link-button" disabled={busy} onClick={takeAll}>{listed.length === 2 ? "Both are fine" : `All ${count(listed.length)} are fine`}</button>{offers.length > OFFERS && " · "}</>}{offers.length > OFFERS && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${count(offers.length - OFFERS)} more`}</button>}</p>}
     </>}
-    {taken.length > 0 && <div className="fine-taken"><h3>Taken as fine</h3>{taken.map(({ kind, steps }) => <div className="written-steps-left" key={kind}><span>{KIND_TAKEN[kind]}</span>{steps.map((step) => <button type="button" className="written-step" key={step} disabled={busy} title="Count it as a difference again" aria-label={`Count it again: ${fineWords({ kind, steps: [step] })}`} onClick={() => take([fineKey({ kind, step })], false)}>{step || "“ ”"} ×</button>)}{steps.length > 1 && <button type="button" className="link-button" disabled={busy} onClick={() => take(offerKeys({ kind, steps }), false)}>Count them again</button>}</div>)}</div>}
+    {taken.length + some.length > 0 && <div className="fine-taken"><h3>Taken as fine</h3>
+      {taken.map(({ kind, steps }) => <div className="written-steps-left" key={kind}><span>{KIND_TAKEN[kind]}</span>{steps.map((step) => <button type="button" className="written-step" key={step} disabled={busy} title="Count it as a difference again" aria-label={`Count it again: ${fineWords({ kind, steps: [step] })}`} onClick={() => take([fineKey({ kind, step })], false)}>{step || "“ ”"} ×</button>)}{steps.length > 1 && <button type="button" className="link-button" disabled={busy} onClick={() => take(offerKeys({ kind, steps }), false)}>Count them again</button>}</div>)}
+      {some.map(({ kind, steps, of: cases }) => { const every = steps.map((step): FineFor => ({ kind, step, of: cases })); return <div className="written-steps-left" key={`${kind} ${steps.join()} ${forWords(cases, true)}`}><span>{KIND_TAKEN[kind]}</span>{every.map((one) => <button type="button" className="written-step" key={one.step} disabled={busy} title="Count it as a difference again" aria-label={`Count it again: ${someWords([one])[0]}`} onClick={() => onChange(withFineFor(own, [one], false))}>{one.step || "“ ”"} ×</button>)}<span title={forWords(cases, true)}>for cases with {forWords(cases)}</span>{every.length > 1 && <button type="button" className="link-button" disabled={busy} onClick={() => onChange(withFineFor(own, every, false))}>Count them again</button>}</div>; })}
+    </div>}
   </div>;
 }

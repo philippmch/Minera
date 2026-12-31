@@ -4,9 +4,10 @@ import { processName } from "../bpmn-file";
 import { readableViewBoxAt, type ViewportRect } from "../graph-viewport";
 import type { ModelCheck } from "../model-check";
 import { matchedSteps, stepsFor } from "../model-steps";
-import { drawnProcesses, extraSteps, guessWords, inNearlyEvery, matchWords, modelDrawing, sameMatch, stepCases, stepFigures, withColumn, withDeadline, withProcess, withStep, withUncounted, type OwnModel } from "../own-model";
+import { drawnProcesses, extraSteps, guessWords, inNearlyEvery, matchWords, modelDrawing, modelToShare, sameMatch, stepCases, stepFigures, withColumn, withDeadline, withProcess, withStep, withUncounted, type OwnModel } from "../own-model";
 import { calendarSeconds } from "../calendar-seconds";
 import { durationWords } from "../duration-words";
+import { downloadText } from "../download";
 import { dataClock } from "../log-clock";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { choiceFigures, modelChoicesSlices, type ChoiceTaken } from "../model-choices";
@@ -102,12 +103,12 @@ export interface OwnModelView { own: OwnModel; /** Parts of the drawing the chec
 
 const SHOWN = 14;
 /** Below what the cases do: the drawing with their figures, which step is which, and what only the log has. */
-export function OwnModelResult({ own, left, busy, error, onChange, onCheck, onVersion, onRewrite, data, alignments, activities, check, log }: OwnModelView & { log?: CheckedLog; data: MineraExport; alignments: Alignments; activities: MineraExport["activities"]; check: ModelCheck }) {
+export function OwnModelResult({ asGiven, own, left, busy, error, onChange, onCheck, onVersion, onRewrite, data, alignments, activities, check, log }: OwnModelView & { /** Round RR: the alignments before cases were set apart. */ asGiven?: Alignments; log?: CheckedLog; data: MineraExport; alignments: Alignments; activities: MineraExport["activities"]; check: ModelCheck }) {
   const names = useMemo(() => data.activities.map(({ name }) => name), [data.activities]);
   const [draft, setDraft] = useState(own), [of, setOf] = useState(own), [open, setOpen] = useState(false), [all, setAll] = useState(false);
   if (of !== own) { setOf(own); setDraft(own); }
   const drawing = useMemo(() => modelDrawing(own), [own.bpmn, own.process]);
-  useEffect(() => keepModelCheck(own, alignments, activities), [own, alignments, activities]);
+  useEffect(() => keepModelCheck(own, asGiven ?? alignments, activities), [own, asGiven, alignments, activities]);
   const [times, setTimes] = useState(false), load = useTraces(data, !!own.bpmn), traces = loadedTraces(load), ready = !!own.bpmn && load.status === "ready" && traces.length > 0, small = !(data.event_count >= SLICED_EVENTS);
   const [marks] = useSystemMarks(shownLogName(data.dataset ?? "")), [working] = useWorkingHours(), clock = useMemo(() => dataClock(data, traces), [data, traces]), schedule = useMemo(() => workingSchedule(working, clock), [working, clock]);
   const read = useSliced<LogCases | null>(() => ready ? logCasesSlices(traces, names, log?.logSpan?.[1] ?? null) : known(null), [ready, traces, names, log?.logSpan?.[1]], small);
@@ -131,10 +132,11 @@ export function OwnModelResult({ own, left, busy, error, onChange, onCheck, onVe
   const some = extra.some((name) => own.uncounted.has(name)), every = extra.every((name) => own.uncounted.has(name));
   return <>
     {drawing && <BpmnPanel drawing={drawing} figures={figures} onLines={showTimes ? undefined : choices?.lines} below={<>{showTimes && <p className="bpmn-most">{most} {log && <TableExport copy={false} file={`${log.fileBase} - waits in the model`} label="how long the cases wait before each step of the model" tables={() => timeTable(own, waited)} />}</p>}
-      {log && (onVersion || onRewrite || log.onCompareMonths && read) && <div className="query-actions own-model-more">
+      {log && (own.bpmn || onVersion || onRewrite || log.onCompareMonths && read) && <div className="query-actions own-model-more">
         {onRewrite && <button type="button" className="btn-ghost" disabled={busy} title="The list of steps this was made from" onClick={onRewrite}>Change the steps…</button>}
         {onVersion && <label className="btn-ghost stream-file" title="A newer or older drawing of the same process: what changed, and which of the two the cases follow">
           <input type="file" accept={`.bpmn,.xml,${DRAWING_FILES}`} aria-label="Upload another version of the model (BPMN or a drawing)" disabled={busy} onChange={(change) => { const file = change.target.files?.[0]; change.target.value = ""; if (file) onVersion(file); }} />{busy ? "Checking…" : "Compare with another version…"}</label>}
+        {own.bpmn && <button type="button" className="btn-ghost" title="As a BPMN file that brings along which step is which, what does not count and what is fine: opened by someone else it gives the same figures" onClick={() => { const { name, text } = modelToShare(own); downloadText(text, name, "application/xml"); }}>Download the model</button>}
         {log.onCompareMonths && read && <button type="button" className="btn-ghost" title="How the cases started in each month keep to the model, side by side on Compare" onClick={log.onCompareMonths}>Month by month</button>}
       </div>}</>}
       actions={waited?.of.size ? <div className="map-mode" role="group" aria-label="What the drawing shows">{([[false, "Cases"], [true, "Waits"]] as const).map(([value, words]) => <button type="button" key={words} className={times === value ? "mode-btn active" : "mode-btn"} aria-pressed={times === value} onClick={() => setTimes(value)}>{words}</button>)}</div> : undefined} title={own.bpmn!.processes.length > 1 ? `${processName(own.bpmn!, own.process)} · ${own.name}` : own.name} />}
