@@ -12,13 +12,14 @@ import { modelCheck, type PathDifference } from "./model-check";
 import { brokenWords, choiceName, choiceRule, modelChoicesSlices } from "./model-choices";
 import { deadlineName, deadlinePicked, deadlineRule, modelDeadlinesSlices, setAside, type DeadlineClock } from "./model-deadlines";
 import { modelSaidRulesSlices, ruleAside, saidRuleName, saidRulePicked } from "./model-said-rules";
+import { fineIn } from "./model-fine";
 import { drawnModel, modelForLog, sessionModel, type OwnModel } from "./own-model";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import type { Alignments, MineraExport } from "./types";
 
 /** What the check of a path found: does what the model says; does something else; only stops early, which a case still running may not; begun before the log. */
 type Fit = "through" | "differs" | "stops" | "begun";
-interface Checked { /** The names it was checked with. */ key: string; alignments: Alignments; activities: MineraExport["activities"]; uncounted: ReadonlySet<string>; over: ReadonlySet<string> | undefined; paths: { steps: readonly string[]; fit: Fit }[] | null; }
+interface Checked { /** The names it was checked with. */ key: string; alignments: Alignments; activities: MineraExport["activities"]; uncounted: ReadonlySet<string>; over: ReadonlySet<string> | undefined; /** Round RQ: what was fine when its paths were judged. */ fine: string; paths: { steps: readonly string[]; fit: Fit }[] | null; }
 
 /** The checks made while the page is open, by model, the latest first: a path is judged the same in whichever log it stands. */
 const checks = new Map<string, Checked[]>();
@@ -32,6 +33,7 @@ const namesKey = ({ match }: Pick<OwnModel, "match">) => JSON.stringify([...matc
 /** Whether both are the same drawing, whatever its steps are called in the log. */
 export const sameDrawing = (a: OwnModel, b: OwnModel): boolean => a === b || a.process === b.process && a.text === b.text;
 
+const fineKeys = (own: Pick<OwnModel, "fine" | "match">): string => JSON.stringify([...fineIn(own) ?? []].sort());
 const listeners = new Set<() => void>();
 let changes = 0;
 const tell = () => { changes++; for (const listener of listeners) listener(); };
@@ -43,9 +45,9 @@ export const useModelChanges = (): number => useSyncExternalStore(subscribe, () 
 export function keepModelCheck(own: OwnModel, alignments: Alignments, activities: MineraExport["activities"]): void {
   if (!alignments.computed || alignments.variants.length > PATHS) return;
   const model = modelKey(own), key = namesKey(own), all = checks.get(model) ?? [], same = all.find((one) => one.alignments === alignments);
-  if (same && same.key === key && same.uncounted.size === own.uncounted.size && [...own.uncounted].every((name) => same.uncounted.has(name))) return;
+  if (same && same.key === key && same.uncounted.size === own.uncounted.size && [...own.uncounted].every((name) => same.uncounted.has(name)) && same.fine === fineKeys(own)) return;
   checks.delete(model);
-  checks.set(model, [{ key, alignments, activities, uncounted: own.uncounted, over: own.over, paths: null }, ...all.filter((one) => one !== same)].slice(0, CHECKS));
+  checks.set(model, [{ key, alignments, activities, uncounted: own.uncounted, over: own.over, fine: fineKeys(own), paths: null }, ...all.filter((one) => one !== same)].slice(0, CHECKS));
   while (checks.size > MODELS) checks.delete(checks.keys().next().value!);
   tell();
 }
@@ -53,9 +55,11 @@ export function keepModelCheck(own: OwnModel, alignments: Alignments, activities
 export function forgetModelChecks(): void { checks.clear(); left = null; tell(); }
 
 const fitOf = (differs: readonly PathDifference[]): Fit => differs.every(({ kind }) => kind === "begin") ? "begun" : differs.every(({ kind }) => kind === "stop" || kind === "begin") ? "stops" : "differs";
-function pathsOf(one: Checked): NonNullable<Checked["paths"]> {
-  if (one.paths) return one.paths;
-  const { alignments, activities, uncounted, over } = one, keyOf = (steps: readonly string[]) => steps.join("\u0000"), others = new Map(modelCheck(alignments, activities, uncounted, undefined, over).paths.map(({ steps, differs }) => [keyOf(steps), fitOf(differs)]));
+/** Judged by what is fine now: another version of the drawing is held to no more than this one. */
+function pathsOf(one: Checked, fine: string): NonNullable<Checked["paths"]> {
+  if (one.paths && one.fine === fine) return one.paths;
+  one.fine = fine;
+  const { alignments, activities, uncounted, over } = one, keyOf = (steps: readonly string[]) => steps.join("\u0000"), others = new Map(modelCheck(alignments, activities, uncounted, undefined, over, new Set(JSON.parse(fine) as string[])).paths.map(({ steps, differs }) => [keyOf(steps), fitOf(differs)]));
   return one.paths = alignments.variants.map(({ activity_names, activities: steps }) => { const names = activity_names ?? steps.map((id) => id === null ? "?" : activities[id]?.name ?? "?"); return { steps: names, fit: others.get(keyOf(names)) ?? "through" }; });
 }
 
@@ -65,9 +69,9 @@ export function* modelFitSlices(own: OwnModel, { names, offsets, steps }: Pick<F
   if (!all || !size) return null;
   const ids = new Map(names.map((name, id) => [name, id])), found = new Map<number, { steps: Int32Array; fit: Fit }[]>(), hash = (from: number, step: number) => Math.imul(from ^ step + 1, 0x01000193) ^ from >>> 15;
   // The check with the names the model has now first, then the latest.
-  const key = namesKey(own);
+  const key = namesKey(own), fine = fineKeys(own);
   for (const one of [...all].sort((a, b) => Number(b.key === key) - Number(a.key === key))) {
-    for (const { steps: path, fit } of pathsOf(one)) {
+    for (const { steps: path, fit } of pathsOf(one, fine)) {
       const own_ = Int32Array.from(path, (name) => ids.get(name) ?? -1);
       if (own_.includes(-1)) continue;
       const at = own_.reduce(hash, own_.length), same = found.get(at);
@@ -115,7 +119,7 @@ export function* modelRuleSlices(own: OwnModel, { table, running, end }: { table
 const rulesOf = sharedSlices<ModelRule[]>();
 /** The same, once for whichever view asks. */
 export const sharedModelRules = (own: OwnModel, cases: { table: FlatCases; running: Uint8Array; end: number }, counted: DeadlineClock, begun?: Uint8Array): Slices<ModelRule[]> =>
-  rulesOf(cases.table, [modelKey(own), namesKey(own), JSON.stringify([...own.columns ?? []]), cases.running, cases.end, JSON.stringify(counted), changes, begun], () => modelRuleSlices(own, cases, counted, begun));
+  rulesOf(cases.table, [modelKey(own), namesKey(own), JSON.stringify([...own.columns ?? []]), fineKeys(own), cases.running, cases.end, JSON.stringify(counted), changes, begun], () => modelRuleSlices(own, cases, counted, begun));
 /** Those that say something of these cases, as Compare holds groups to them. `end`: NaN for cases of two logs, which end each at its own time. */
 export function* comparedRuleSlices(cases: { table: FlatCases; running: Uint8Array; end: number }, counted: DeadlineClock, begun?: Uint8Array): Slices<RuleResult[]> {
   const model = comparedModel(cases.table.names);

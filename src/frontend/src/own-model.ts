@@ -13,6 +13,7 @@ import { drawingAsBpmn } from "./drawing-file";
 import { bpmnDrawing, type BpmnDrawing, type StepFigure } from "./bpmn-picture";
 import { markupText } from "./markup-sheets";
 import { untilOver, type ModelCheck } from "./model-check";
+import { withoutFine } from "./model-fine";
 import { exchangePetriModel, requestModelExchange, defaultModelExchange } from "./model-exchange";
 import { drawnSteps, guessedSteps, matchedSteps, onlyInLog, type ModelStep, type StepMatch } from "./model-steps";
 import { shareText } from "./share-words";
@@ -45,9 +46,11 @@ export interface OwnModel {
   over?: ReadonlySet<string>;
   /** Round RP: the rules its remarks say, "Whoever registers an invoice may not approve it", by the names of the log. */
   rules?: readonly SaidRule[];
+  /** Round RQ: what the model is not meant that strictly about (model-fine.ts), as fineKey writes it. */
+  fine?: ReadonlySet<string>;
 }
 /** What is remembered of a model besides its file. */
-export interface RememberedModel { name: string; text: string; process: string; steps: string[]; chosen: [string, string[]][]; uncounted: string[]; columns?: [string, string][]; }
+export interface RememberedModel { name: string; text: string; process: string; steps: string[]; chosen: [string, string[]][]; uncounted: string[]; columns?: [string, string][]; fine?: string[]; }
 
 export interface DrawnProcess { id: string; name: string; steps: number; }
 /** The processes of a drawing that have steps. */
@@ -80,7 +83,7 @@ export function drawnModel(name: string, text: string, names: Names, before: Par
   // Of several pools the one the log is of: with the most of its steps in it.
   const pool = all.some(({ id }) => id === before.process) ? before.process! : all.map(({ id, steps }) => ({ id, steps, found: all.length > 1 ? matchedSteps(read(id).match) : 0 })).sort((a, b) => b.found - a.found || b.steps - a.steps)[0].id;
   const found = read(pool), rules = saidRulesOf(bpmn, pool, found.match, names);
-  return { name, text, bpmn, process: pool, pnml: null, ...found, ...(rules.length ? { rules } : {}), uncounted: uncountedIn(names, [...before.uncounted ?? [], ...before.uncounted && before.text === text ? [] : any]), ...(any.size ? { any, over } : {}), ...(before.columns?.length ? { columns: new Map(before.columns) } : {}) };
+  return { name, text, bpmn, process: pool, pnml: null, ...found, ...(rules.length ? { rules } : {}), uncounted: uncountedIn(names, [...before.uncounted ?? [], ...before.uncounted && before.text === text ? [] : any]), ...(any.size ? { any, over } : {}), ...(before.columns?.length ? { columns: new Map(before.columns) } : {}), ...(before.fine?.length ? { fine: new Set(before.fine) } : {}) };
 }
 
 /** Opens a model file, or throws a DrawingError in words; null where it is checked as it is: a net whose steps are all named as in the log, or a file only the server can say what is wrong with. */
@@ -93,7 +96,7 @@ export async function openOwnModel(file: File, names: Names, before: Partial<Rem
   try {
     const { result } = await requestModelExchange(file, { ...defaultModelExchange(), format }), net = exchangePetriModel(result), has = new Set(names);
     if (!net || !result.pnml || !net.activities.length || net.activities.every(({ name }) => has.has(name))) return null;
-    return { name: file.name, text, bpmn: null, process: "", pnml: result.pnml, ...matched(net.activities.map(({ name }) => ({ name, event: false })), names, before.chosen), uncounted: uncountedIn(names, before.uncounted ?? []) };
+    return { name: file.name, text, bpmn: null, process: "", pnml: result.pnml, ...matched(net.activities.map(({ name }) => ({ name, event: false })), names, before.chosen), uncounted: uncountedIn(names, before.uncounted ?? []), ...(before.fine?.length ? { fine: new Set(before.fine) } : {}) };
   } catch { return null; }
 }
 
@@ -113,6 +116,13 @@ export function withStep(own: OwnModel, step: string, to: readonly string[]): Ow
   match.set(step, [...new Set(to)]);
   unsure.delete(step);
   return { ...own, match, chosen, unsure };
+}
+/** Round RQ: something is fine, or is a difference after all. */
+export function withFine(own: OwnModel, keys: Iterable<string>, on: boolean): OwnModel {
+  const fine = new Set(own.fine), uncounted = new Set(own.uncounted);
+  // A step only the log has is one that does not count.
+  for (const key of keys) { const set = key.startsWith("new:") ? uncounted : fine, held = key.startsWith("new:") ? key.slice(4) : key; if (on) set.add(held); else set.delete(held); }
+  return { ...own, fine, uncounted };
 }
 export const withUncounted = (own: OwnModel, uncounted: Iterable<string>): OwnModel => ({ ...own, uncounted: new Set(uncounted) });
 /** Round RJ: another column decides a choice, or none. */
@@ -140,8 +150,8 @@ export function tooFewFound(own: OwnModel, names: Names): boolean {
 const KEY = "minera.ownModel", LONGEST = 1_000_000;
 let session: RememberedModel | null = null;
 /** Keeps the model for the log after a filter and for its next export. */
-export function rememberModel({ name, text, process, steps, match, chosen, uncounted, columns }: OwnModel): void {
-  const next: RememberedModel = { name, text, process, steps: steps.map((step) => step.name), chosen: [...chosen].map((step) => [step, [...match.get(step) ?? []]]), uncounted: [...uncounted], ...(columns?.size ? { columns: [...columns] } : {}) };
+export function rememberModel({ name, text, process, steps, match, chosen, uncounted, columns, fine }: OwnModel): void {
+  const next: RememberedModel = { name, text, process, steps: steps.map((step) => step.name), chosen: [...chosen].map((step) => [step, [...match.get(step) ?? []]]), uncounted: [...uncounted], ...(columns?.size ? { columns: [...columns] } : {}), ...(fine?.size ? { fine: [...fine] } : {}) };
   // Another model checked in between does not count what is set aside for this one's log.
   session = next;
   const written = JSON.stringify(next);
@@ -199,10 +209,10 @@ export function stepCases({ match }: Pick<OwnModel, "match">, alignments: Alignm
 }
 
 /** Round RN: the alignments as the cases are told of: a step only the log has that does not count is no difference in the scores and paths either. */
-export function countedAlignments(alignments: Alignments, activities: MineraExport["activities"], uncounted: ReadonlySet<string>, over?: ReadonlySet<string>): Alignments {
-  if (!uncounted.size) return alignments;
+export function countedAlignments(alignments: Alignments, activities: MineraExport["activities"], uncounted: ReadonlySet<string>, over?: ReadonlySet<string>, fine?: ReadonlySet<string>): Alignments {
+  if (!uncounted.size && !fine?.size) return alignments;
   const ended = (moves: AlignmentMove[]) => over?.size ? untilOver(moves, (move) => move.activity_name ?? (move.activity === null ? "" : activities[move.activity]?.name ?? ""), over) : moves;
-  const aside = (move: AlignmentMove) => move.type === "log" && uncounted.has(move.activity_name ?? (move.activity === null ? "" : activities[move.activity]?.name ?? "")), without = (all: AlignmentMove[]) => { const moves = ended(all); return moves.some(aside) ? moves.filter((move) => !aside(move)) : moves; };
+  const aside = (move: AlignmentMove) => move.type === "log" && uncounted.has(move.activity_name ?? (move.activity === null ? "" : activities[move.activity]?.name ?? "")), nameOf = (move: AlignmentMove) => move.activity_name ?? (move.activity === null ? "?" : activities[move.activity]?.name ?? "?"), without = (all: AlignmentMove[]) => { const moves = ended(all); return withoutFine(moves.some(aside) ? moves.filter((move) => !aside(move)) : moves, nameOf, fine); };
   const variants = alignments.variants.map((variant) => { const moves = without(variant.moves); return moves === variant.moves ? variant : { ...variant, moves, ...(variant.alternatives ? { alternatives: variant.alternatives.map(without) } : {}), ...(variant.optimal_alignments ? { optimal_alignments: variant.optimal_alignments.map(without) } : {}) }; });
   return { ...alignments, variants, ...(alignments.activity_deviations ? { activity_deviations: alignments.activity_deviations.filter(({ activity, activity_name }) => !uncounted.has(activity_name ?? (activity === null ? "" : activities[activity]?.name ?? ""))) } : {}) };
 }

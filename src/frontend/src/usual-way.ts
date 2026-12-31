@@ -12,6 +12,7 @@ import { asRule, checkedCaseSlices, checkTables, KIND_WORDS, modelCheck, settled
 import { begunCaseSlices } from "./open-cases";
 import { modelFindingsSlices, type ReadLog } from "./model-report";
 import { modelPaths } from "./model-paths";
+import { fineByKind, fineIn, fineOf, fineWords } from "./model-fine";
 import { matchWords, modelDrawing, stepCases, stepFigures, type OwnModel } from "./own-model";
 import { logCasesSlices } from "./over-time";
 import { REPORT_SECTIONS, type ReportBlock, type ReportSection, type ReportText } from "./report";
@@ -59,7 +60,7 @@ export async function checkUsualWay(data: MineraExport, { onCheckModel, onReques
   if (!alignments.computed) throw new Error("The search for what the cases do otherwise did not end. Conformance can search for longer.");
   const taken = paths?.variants.reduce((sum, { count }) => sum + count, 0) ?? 0;
   const activities = imported?.activities ?? data.activities, own = model ? keptCheck(data)?.own ?? null : null;
-  return { check: modelCheck(alignments, activities, own?.uncounted, own ? [...own.match.values()].flat() : undefined, own?.over), drawn: own && { own, alignments, activities }, model, tree: main?.tree ?? null, paths: paths?.variants.length ?? 0, share: shareText(taken, data.trace_count) };
+  return { check: modelCheck(alignments, activities, own?.uncounted, own ? [...own.match.values()].flat() : undefined, own?.over, own ? fineIn(own) : undefined), drawn: own && { own, alignments, activities }, model, tree: main?.tree ?? null, paths: paths?.variants.length ?? 0, share: shareText(taken, data.trace_count) };
 }
 
 const USUAL_WORDS: Record<DifferenceKind, string> = { new: "They do a step that is not on the usual way", more: "They do a step more often than usual", missing: "They leave out a step", order: "They do a step at another place", begin: "They begin in the middle, as if begun before the log", stop: "They stop before the end" };
@@ -88,7 +89,8 @@ export function* usualWaySlices({ check: whole, model, paths, share, drawn }: Us
       blocks.push({ kind: "picture", ...drawnPicture(drawing, ((steps) => findings?.figures(steps) ?? steps)(stepFigures(drawn.own, stepCases(drawn.own, drawn.alignments, drawn.activities, check), check.cases, names)), findings?.lines) });
       blocks.push({ kind: "text", small: true, text: [`Below each step stands how many cases do it, above it how many leave it out (−) or stop after it.${findings?.lines.size ? " At a choice stands how many of the cases go each way." : ""}`] });
     }
-    const aside = [...drawn.own.uncounted];
+    const aside = [...drawn.own.uncounted], fine = [...fineIn(drawn.own) ?? []].flatMap((key) => fineOf(key) ?? []);
+    if (fine.length) blocks.push({ kind: "text", small: true, text: [`Taken as fine, and not counted as a difference: ${fineByKind(fine).map((own) => fineWords(own, true)).map((words, at) => at ? words.replace(/^The/, "the").replace(/^Not/, "not") : words).join("; ")}.`] });
     blocks.push({ kind: "text", small: true, text: [`${head}. ${lines.join(" ")}${aside.length ? ` ${aside.map((name) => `“${name}”`).join(", ")} ${aside.length === 1 ? "is" : "are"} only in the log and not counted as a difference.` : ""}`.trim()] });
   }
   if (settled && cases && others) {
@@ -100,7 +102,7 @@ export function* usualWaySlices({ check: whole, model, paths, share, drawn }: Us
   }
   if (findings) blocks.push(...findings.blocks);
   if (check.unknown) blocks.push({ kind: "text", small: true, text: [`${count(check.unknown)} more ${check.unknown === 1 ? "case" : "cases"} could not be checked in the time there was.`] });
-  return { section: { id: "usual", title: model ? "Cases against the model" : TITLE, blocks }, tables: [...checkTables(check, settled?.found ?? null, traces), ...findings?.tables ?? []] };
+  return { section: { id: "usual", title: model ? "Cases against the model" : TITLE, blocks }, tables: [...checkTables(check, settled?.found ?? null, traces, drawn ? fineIn(drawn.own) : undefined), ...findings?.tables ?? []] };
 }
 
 /** The diagram of a check against the main paths; none where it would not fit a page. */

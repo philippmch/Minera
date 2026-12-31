@@ -3712,6 +3712,10 @@ a.btn-ghost { text-decoration: none; }
 .own-extra-steps { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 12px; font-size: 14px; }
 .own-extra-steps label { display: inline-flex; align-items: center; gap: 6px; }
 .own-extra-steps small { color: var(--ink-70); }
+.fine-steps .rule-list { margin-bottom: 8px; }
+.fine-steps .rule-row strong { font-weight: 600; }
+.fine-steps .filters-hint { margin: 0; }
+.fine-taken { margin-top: 14px; }
 .system-chip { display: inline-flex; align-items: center; gap: 2px; margin: 0 4px 4px 0; padding: 1px 2px 1px 8px; border: 1px solid var(--line-soft); border-radius: 10px; color: var(--ink); }
 .system-chip button { border: 0; background: none; color: var(--ink-70); cursor: pointer; padding: 0 5px; font-size: 14px; line-height: 1.4; }
 .system-chip button:hover, .system-chip button:focus-visible { color: var(--ink); }

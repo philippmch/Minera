@@ -17502,6 +17502,49 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RQ, the hundred-ninety-third usability round: what a model is not meant that strictly about can be taken as fine, and it is told before how many more cases then do what it says
+(big logs/speed/memory line, on RP). Frontend only.
+
+RO and RP read a procedure rightly and ask about it while it is written. A drawing out of Visio or Signavio was asked nothing, and of either it was said to the letter what cases do otherwise: a check that comes twice, small orders without a goods receipt, a refusal that ends the case. Much of that everybody knows to be fine, and what is not stood among it. Only steps the log alone has could be left out, by a tick far down the page.
+
+Below what the cases do it now says "Is some of this fine?" with what at least 5% of the cases do: "“Eligibility check” may be done more than once. 337 cases do, 18% of all. With this 68% of the cases would do what the model says." One click on "That is fine", and it is no difference any more: in the head line, the scores, the step by step paths, the figures on the drawing, the report, Excel, Compare and beside the other version. "Taken as fine" lists it, and a click takes it back. It is kept with the model over a reload and a change of the steps.
+
+| Log and model | as written | after |
+|---|---|---|
+| Invoices, a draw.io drawing (5,200 cases) | 75% | 95%, two clicks: blocks need not be drawn, not every invoice has a goods receipt |
+| Grants (1,900) | 57% | 87%, three |
+| Wind turbines (2,600) | 0% | 66% after one ("Not every case needs “Crane booked”"), 93% after the four offered next |
+| Reports of citizens (6,000) | 73% | 92%, two; hardly any of the others is more than still running |
+| Hiring (3,600) | 88% | 94%, one |
+| Hospital ward (1,500), whose steps come in any order | 0% | 77% with all that is offered; the rest stop early or lack the discharge letter |
+
+What changed:
+- model-fine.ts (new): five kinds of what may be fine (left out, more than once, another place, the end after a step, not in the model). `withoutFine` takes the moves of a path that are; `fineOffers` what is asked, `moreWith` how many more cases would fit. Steps the same cases leave out are asked about together ("“Reviewers assigned”, “Review submitted” and “Committee meeting”"), and from four steps on the order, or doing steps again, as a whole first.
+- `OwnModel.fine` and `RememberedModel.fine` hold it; `modelCheck` and `countedAlignments` take it; a step only the log has stays in `uncounted`. model-rules.ts judges its paths by what is fine now, so two versions are held to the same.
+- `PathDifference.rest`, `DifferingPath.waiting` and `running`: what the forecast needs to be right where cases stop or still run.
+- CheckedCases.tsx: `FineSteps`.
+- written-process.ts: "Approve or reject" and then "Approved: Sign the contract" is what comes after that step; it was drawn as a lane called "Approved".
+
+It is taken out of the best match the server found, and no new match is searched for. Where a case has two equally good ones, one of them all fine, it may still count as different.
+
+Timed: with 50,000 different paths of 35 steps the question takes 0.3 s, the check itself 0.6 s as before.
+
+Checked: the whole frontend test run (17,297 tests, three shards, 10 minutes): all passed; three tests were added and one sharpened after it (16 of 16). Twenty-three rules of this round switched off one at a time: a test fails for each, for seven of them only after these were written. Merged with LM-C328 and LM-C329 (2c11b19) in a copy, without a conflict: the 2,122 tests near what they share pass. In Chrome: the six logs above, one of them on a phone in dark, two with a reload, one with changed steps, one with a second version, three with report and Compare. Counted apart from the app in Python, all the same: the grants as written (1,079 cases), with each of the three (1,300, 1,278, 1,174) and with all (1,648). Forecast and outcome are the same for every offer in 300 made-up logs. No C++ changed. GitHub's build has not run on RO, RP or RQ: it starts when they reach main.
+
+Lessons:
+- What is left out of a check afterwards works for every kind of model at once; a question that writes into the list only works for lists.
+- Look at the page's lanes and choices too when a text is read: the wrong lane stood there since RP and changed no figure.
+
+Ideas for RR, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart. Open since RO.
+- What was taken as fine is not written into the BPMN file or the list: whoever gets the file starts anew. For a list "Not in every case: …" is there; "More than once: …" and "In any order" for steps already written are not.
+- What is fine is fine for all cases. "Not every case needs a goods receipt" is mostly true of some only (services): the columns could say of which, as the choices do.
+- The former version is only checked against a log if it was opened in it; Compare holds groups against one version, not against both.
+- Not found yet: "If the two reviews disagree a third reviewer is asked", "Details missing: ask the citizen", "Whoever enters an invoice" where the log says "registered", "Blocked invoices must not be paid before the block is removed".
+- A rule read from a text cannot be taken over to the page Rules, where it would stay without the model.
+- Token replay and Footprints on the same page still count by the letter.
+- The smaller ones under "Ideas for RP" below stand.
+
 Round RP, the hundred-ninety-second usability round: a procedure's rules are held against the cases, and it is asked which of its steps only some cases need
 (big logs/speed/memory line, on RO). Frontend only.
 

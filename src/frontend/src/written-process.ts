@@ -272,6 +272,13 @@ export function writtenProcess(text: string, names: readonly string[] = [], over
           // "Ab 400.000 € Darlehensbetrag: Zweitvotum einholen".
           if (!time && numbersSaid(led[1])) { const choice: Item & { kind: "choice" } = { kind: "choice", name: question(led[1]), ways: [{ name: "yes", items: [...chain(led[2], number, who, true), ...read(...inner, who)] }], who }, { last, at: after } = others(choice, depth, at); at = after; if (last.ways.length < 2) last.ways.push({ name: "no", items: [] }); items.push(choice); continue; }
           if (time?.only) loose.push(time.side === null ? `max. ${plain(led[1])}` : plain(led[1]));
+          // Round RQ: "Approve or reject", and then "Approved: Sign the contract": what comes after that step, and nobody's lane.
+          const after = time?.only ? undefined : known(plain(led[1])), split = items[items.length - 1], named = (all: readonly Item[]) => { const end = all[all.length - 1]; return end?.kind === "step" && known(end.name) === after; };
+          if (after !== undefined && split) {
+            const way = split.kind === "choice" ? split.ways.find((own) => named(own.items)) : undefined, behind = [...chain(led[2], number, who), ...read(...inner, who)];
+            if (way) { way.items.push(...behind); continue; }
+            if (named(items)) { items.push(...behind); continue; }
+          }
           const lane = time?.only ? who : plain(led[1]);
           items.push(...chain(led[2], number, lane), ...read(...inner, lane));
           continue;

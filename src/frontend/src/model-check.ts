@@ -6,6 +6,7 @@
 // paths, so that they can be opened, kept, and held against those that do as the model says.
 import { MET, MISSED, NOT_FOR, OPEN, RUNNING } from "./case-target";
 import type { RuleResult } from "./case-rules";
+import { fineOf, fineWords, withoutFine } from "./model-fine";
 import { eventsIn, stepAt } from "./lean-cases";
 import { shareText } from "./share-words";
 import type { SheetTable } from "./sheet-export";
@@ -16,10 +17,10 @@ import type { AlignmentMove, Alignments, MineraExport, Trace } from "./types";
 export type DifferenceKind = "new" | "more" | "missing" | "order" | "begin" | "stop";
 const KIND_ORDER: readonly DifferenceKind[] = ["new", "more", "missing", "order", "begin", "stop"];
 
-export interface PathDifference { kind: DifferenceKind; step: string; times: number; /** Of `order`: whether it comes later than the model has it; not told where it is not asked for at all on this path. */ late?: boolean; /** Of `stop`: the step the model has next. */ next?: string; }
+export interface PathDifference { kind: DifferenceKind; step: string; times: number; /** Of `order`: whether it comes later than the model has it; not told where it is not asked for at all on this path. */ late?: boolean; /** Of `stop`: the step the model has next. */ next?: string; /** Round RQ: of `stop` and `begin`: the steps left out behind or before it. */ rest?: readonly string[]; }
 
 /** A path whose cases do not do what the model says, and what they do instead. */
-export interface DifferingPath { steps: readonly string[]; count: number; differs: readonly PathDifference[]; }
+export interface DifferingPath { steps: readonly string[]; count: number; differs: readonly PathDifference[]; /** Round RQ: more cases of it that only stop because they still run; and whether these cases all do. */ waiting?: number; running?: boolean; }
 
 export interface StepDifference { step: string; cases: number; }
 export interface KindDifference { kind: DifferenceKind; cases: number; /** Those of most cases first. */ steps: readonly StepDifference[]; }
@@ -44,6 +45,7 @@ function differencesOf(moves: readonly AlignmentMove[], nameOf: (move: Alignment
   const own = new Map<string, { log: number; model: number; firstLog: number; firstModel: number }>(), last = moves.reduce((found, move, at) => move.type !== "model" && !silent(move) ? at : found, -1);
   // What the model asks for after the last step of the case is not left out one by one: the case stops there.
   let next: string | null = null;
+  const rest = new Set<string>();
   // Round RI: nor what it asks for before the first one. An export of a year has cases that had begun in the year before: "Vertrag
   // unterschrieben", "Darlehen ausgezahlt" and nothing else left out six steps, or, where a refusal is the shorter way through the
   // model, did two too many and stopped. Neither says what these cases are.
@@ -51,12 +53,12 @@ function differencesOf(moves: readonly AlignmentMove[], nameOf: (move: Alignment
   const before = new Set(moves.slice(0, Math.max(0, first)).filter((move) => move.type === "model" && !silent(move) && !done.includes(nameOf(move)))), apart = first >= 0 && !moves.some((move) => move.type === "sync" && !silent(move)) && moves.some((move) => move.type === "model" && !silent(move));
   if (apart || before.size > 1) {
     const found: PathDifference[] = apart ? [...new Set(done.filter((step) => !inModel.has(step)))].map((step) => ({ kind: "new", step, times: done.filter((own) => own === step).length })) : differencesOf(moves.filter((move) => !before.has(move)), nameOf, inModel);
-    return [...found, { kind: "begin" as const, step: nameOf(moves[first]), times: 1 }].sort((x, y) => KIND_ORDER.indexOf(x.kind) - KIND_ORDER.indexOf(y.kind));
+    return [...found, { kind: "begin" as const, step: nameOf(moves[first]), times: 1, ...(apart ? {} : { rest: [...new Set([...before].map(nameOf))] }) }].sort((x, y) => KIND_ORDER.indexOf(x.kind) - KIND_ORDER.indexOf(y.kind));
   }
   moves.forEach((move, at) => {
     if (move.type === "sync" || silent(move)) return;
     const step = nameOf(move);
-    if (last >= 0 && at > last && !own.get(step)?.log) { next ??= step; return; }
+    if (last >= 0 && at > last && !own.get(step)?.log) { next ??= step; rest.add(step); return; }
     let count = own.get(step);
     if (!count) own.set(step, count = { log: 0, model: 0, firstLog: -1, firstModel: -1 });
     if (move.type === "log") { count.log++; if (count.firstLog < 0) count.firstLog = at; } else { count.model++; if (count.firstModel < 0) count.firstModel = at; }
@@ -71,7 +73,7 @@ function differencesOf(moves: readonly AlignmentMove[], nameOf: (move: Alignment
     if (log > moved) found.push({ kind: inModel.has(step) ? "more" : "new", step, times: log - moved });
     if (model > moved) found.push({ kind: "missing", step, times: model - moved });
   }
-  if (next !== null) found.push({ kind: "stop", step: nameOf(moves[last]), times: 1, next });
+  if (next !== null) found.push({ kind: "stop", step: nameOf(moves[last]), times: 1, next, rest: [...rest] });
   return found.sort((x, y) => KIND_ORDER.indexOf(x.kind) - KIND_ORDER.indexOf(y.kind));
 }
 
@@ -86,8 +88,8 @@ export function untilOver(moves: AlignmentMove[], nameOf: (move: AlignmentMove) 
   return moves.filter((move, at) => at < from || move.type !== "model" || silent(move));
 }
 
-/** What the alignments of a log say of its cases. `uncounted`: steps only the log has that are no difference (round RI); `has`: steps the model has, also where no case does one as it says (round RM); `over`: steps that may end a case anywhere (round RO). */
-export function modelCheck(alignments: Alignments, activities: MineraExport["activities"], uncounted?: ReadonlySet<string>, has?: Iterable<string>, over?: ReadonlySet<string>): ModelCheck {
+/** What the alignments of a log say of its cases. `uncounted`: steps only the log has that are no difference (round RI); `has`: steps the model has, also where no case does one as it says (round RM); `over`: steps that may end a case anywhere (round RO); `fine`: what the reader does not mind (round RQ). */
+export function modelCheck(alignments: Alignments, activities: MineraExport["activities"], uncounted?: ReadonlySet<string>, has?: Iterable<string>, over?: ReadonlySet<string>, fine?: ReadonlySet<string>): ModelCheck {
   const nameOf = (move: AlignmentMove) => move.activity_name ?? (move.activity === null ? "?" : activities[move.activity]?.name ?? "?");
   const inModel = new Set<string>(has), looked = new Set<object>();
   // A step any case does as the model says, or should have done, is one the model has.
@@ -96,7 +98,7 @@ export function modelCheck(alignments: Alignments, activities: MineraExport["act
   let differing = 0;
   for (const { moves: all, count, activities: steps, activity_names } of alignments.variants) {
     const every = over?.size ? untilOver(all, nameOf, over) : all;
-    const moves = uncounted?.size ? every.filter((move) => move.type !== "log" || !uncounted.has(nameOf(move))) : every;
+    const moves = withoutFine(uncounted?.size ? every.filter((move) => move.type !== "log" || !uncounted.has(nameOf(move))) : every, nameOf, fine);
     if (!moves.some((move) => move.type !== "sync" && !silent(move))) continue;
     paths.push({ steps: activity_names ?? steps.map((id) => id === null ? "?" : activities[id]?.name ?? "?"), count, differs: differencesOf(moves, nameOf, inModel) });
     differing += count;
@@ -220,9 +222,9 @@ export function settledCheck(check: ModelCheck, { of, whole }: CheckedCases, run
     if (at < 0 || running[index] !== RUNNING || !check.paths[at].differs.some(({ kind }) => kind === "stop")) return;
     const { steps, differs } = check.paths[at], left = differs.filter(({ kind }) => kind !== "stop");
     paths[at].count--;
-    if (!left.length) { own[index] = WAITING; waiting++; return; }
+    if (!left.length) { own[index] = WAITING; waiting++; paths[at].waiting = (paths[at].waiting ?? 0) + 1; return; }
     let other = others.get(at);
-    if (other === undefined) { others.set(at, other = paths.length); paths.push({ steps, count: 0, differs: left }); }
+    if (other === undefined) { others.set(at, other = paths.length); paths.push({ steps, count: 0, differs: left, running: true }); }
     own[index] = other;
     paths[other].count++;
   });
@@ -244,11 +246,11 @@ export function pickedCases({ paths }: ModelCheck, { of }: CheckedCases, picked:
 }
 
 /** What the cases do otherwise, and each case that does, for a workbook. */
-export function checkTables(check: ModelCheck, found: CheckedCases | null, traces: readonly Trace[]): SheetTable[] {
+export function checkTables(check: ModelCheck, found: CheckedCases | null, traces: readonly Trace[], fine?: ReadonlySet<string>): SheetTable[] {
   const rows = found ? pickedCases(check, found, { kind: null, step: null }).map((index) => { const path = check.paths[found.of[index]]; return [traces[index].case_id, pathWords(path)]; }) : [];
   return [
     { name: "Against the model", columns: [{ header: "What cases do" }, { header: "Step" }, { header: "Cases", kind: "count" }, { header: "Share of the cases", kind: "percent" }],
-      rows: [["What the model says", "", check.through, check.cases ? check.through / check.cases : null], ...(check.waiting ? [["Still running, as the model says so far", "", check.waiting, check.waiting / check.cases]] : []), ...check.kinds.flatMap(({ kind, steps }) => steps.map(({ step, cases }) => [KIND_WORDS[kind].replace(/^They (.)/u, (_, first: string) => first.toUpperCase()), kind === "stop" ? `after ${shown(step)}` : kind === "begin" ? `with ${shown(step)}` : step, cases, cases / check.cases]))] },
+      rows: [["What the model says", "", check.through, check.cases ? check.through / check.cases : null], ...(check.waiting ? [["Still running, as the model says so far", "", check.waiting, check.waiting / check.cases]] : []), ...check.kinds.flatMap(({ kind, steps }) => steps.map(({ step, cases }) => [KIND_WORDS[kind].replace(/^They (.)/u, (_, first: string) => first.toUpperCase()), kind === "stop" ? `after ${shown(step)}` : kind === "begin" ? `with ${shown(step)}` : step, cases, cases / check.cases])), ...[...fine ?? []].flatMap((key) => { const own = fineOf(key); return own ? [[`Taken as fine: ${fineWords({ kind: own.kind, steps: [own.step] }).replace(/^The/, "the").replace(/^Not/, "not")}`, own.step, null, null]] : []; })] },
     ...(rows.length ? [{ name: "Cases that differ", columns: [{ header: "Case" }, { header: "What it does otherwise" }], rows, size: rows.length }] : []),
   ];
 }

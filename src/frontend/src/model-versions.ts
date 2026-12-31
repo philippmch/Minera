@@ -47,7 +47,8 @@ function sameProcess(a: OwnModel, b: OwnModel, names: readonly string[]): boolea
 }
 /** The version before a drawing, its steps found in the log; null where there is none. */
 export function formerOf(own: OwnModel, names: readonly string[]): OwnModel | null {
-  const held = own.bpmn && former && drawnModel(former.name, former.text, names, former);
+  // Round RQ: both are held to the same: what is fine of the one is of the other.
+  const held = own.bpmn && former && drawnModel(former.name, former.text, names, { ...former, fine: [...own.fine ?? []] });
   return held && !sameDrawing(held, own) ? held : null;
 }
 /** What was said by hand of the last drawing, for another version of it: the names chosen, what does not count, what decides. Steps the new one draws are no longer left out. */
