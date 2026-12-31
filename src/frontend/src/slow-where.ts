@@ -12,7 +12,7 @@ import { leastGap } from "./least-gap";
 import type { CasePeriods } from "./log-parts";
 import { bandLabel, bandWords } from "./number-bands";
 import type { LogCases } from "./over-time";
-import { shareText } from "./share-words";
+import { shareOrAll, shareText } from "./share-words";
 import type { SheetTable } from "./sheet-export";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { inOrder, orderOf } from "./sorted";
@@ -348,7 +348,7 @@ export function mostSlowWords({ reasons, slow, limit, far }: SlowCases, names: r
   if (far) return "";
   const [first] = [...reasons].sort((a, b) => b.cases.length - a.cases.length);
   if (first.kind === "steps" || first.kind === "rest" || first.cases.length < HALF * slow.length) return "";
-  const share = shareText(first.kind === "wait" ? first.cases.length : inAll(first) ?? first.cases.length, slow.length), name = `“${names[first.step]}”`, those = `of the slowest cases, which took longer than ${duration(limit)},`;
+  const share = shareOrAll(first.kind === "wait" ? first.cases.length : inAll(first) ?? first.cases.length, slow.length, first.kind !== "wait" || names[first.step] !== told), name = `“${names[first.step]}”`, those = `of the slowest cases, which took longer than ${duration(limit)},`;
   if (first.kind === "wait") return names[first.step] === told ? ` In ${share} ${those} it is typically ${duration(first.here)}.` : ` ${share} ${those} lost most of that time waiting for ${name}, typically ${duration(first.here)} there.`;
   return ` ${share} ${those} ${first.kind === "through" ? `go through ${name}` : `do ${name} more than once`}, ${shareText(first.share, 1)} of all.`;
 }

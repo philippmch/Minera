@@ -56,6 +56,7 @@ import {fileWithNamesApart, fileWithRepeatedColumnsJoined, type RepeatedColumn} 
 import { describeFilters } from "./filter-summary";
 import { mergeLookalikes, mergeLookalikeValues, renameShownStep, renameShownValue, type LookalikeSteps } from "./step-names";
 import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
+import { FilteredFileNotice } from "./components/FilteredFileNotice";
 import { SavedFilters } from "./components/SavedFilters";
 import { nameOwners } from "./owner-key";
 import { breakdownFilters, handoverCaseFilters, OWNER_KEY, resourceCaseFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
@@ -2579,6 +2580,7 @@ export default function App() {
       {data.event_count === 0 && !emptied && <div className="empty-state" role="status"><strong>No events were read from {shownLogName(data.dataset)}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}
       {exportable && !emptied && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} wholeLog onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
       {!emptied && (shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source?.baseline} filtered={Boolean(source && appliedFilters)} logSpan={source?.nearSpan ?? source?.span} wholeId={wholeId} compact={shownTab !== "log"} />}
+      {source && !mining && !filtersActive && <FilteredFileNotice key={wholeId} name={shownLogName(source.file.name)} cases={data.trace_count} />}
       {source && !mining && carriedFilters && !filtersActive && (hasSomethingCarried(carriedFilters) || comparesCarried(carriedFilters) && !comparingLogs) && (
         <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} columns={ownColumnNames} span={source.span} clock={source.clock} caseIds={wholeFlatCases(wholeId)?.ids}
           held={heldBeside(data.dataset, data.trace_count)} onKeep={() => { const held = heldBeside(data.dataset, data.trace_count); if (held) filterCases([...held.ids], true, `cases unusual beside ${held.against}`); }}

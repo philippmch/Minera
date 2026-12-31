@@ -1285,6 +1285,8 @@ function* rowsOfColumns(columns: readonly Column[], { traces, durations, starts,
 
 /** Different values up to which a column may be a status. */
 const STATUSES = 20;
+/** The part of the cases that must have a value from their first row on for it to be known before anything is done. */
+const FROM_START = 0.98;
 /** What the columns say beside each other: those that say again the step, the case, its path or how long it took, or what another one says; and the order they are shown in. */
 /** Round LM-C305: how many cases began last, and how far the share of any value (`values`: its cases) among them lies from that among the others. */
 function newestBeside(values: readonly (readonly number[])[], traces: readonly Trace[]): { count: number; furthest: number } {
@@ -1292,6 +1294,11 @@ function newestBeside(values: readonly (readonly number[])[], traces: readonly T
   if (2 * count > all.length) return { count: 0, furthest: 1 };
   const from = all[all.length - count], news = began.map((own) => own.reduce((sum, time) => sum + Number(time >= from), 0)), size = news.reduce((sum, own) => sum + own, 0), others = began.reduce((sum, own) => sum + own.length, 0) - size;
   return { count: size, furthest: Math.max(...began.map((own, at) => Math.abs(news[at] / size - (own.length - news[at]) / others))) };
+}
+/** Round LM-C343: whether nearly every case has a value of the column, and on its first event where the events hold it. */
+function knownFromStart({ level, key }: AttributeBreakdown, values: readonly (readonly number[])[], traces: readonly Trace[]): boolean {
+  const known = values.reduce((sum, cases) => sum + (level === "case" ? cases.length : cases.filter((index) => { const own = traces[index].events[0]?.attributes?.[key]; return own !== undefined && own !== null && own !== ""; }).length), 0);
+  return known >= FROM_START * traces.length;
 }
 /** Round LM-C305: the most any step is done more, or less, often by the cases of a value than by the others. */
 function widestStep(values: readonly (readonly number[])[], traces: readonly Trace[]): number {
@@ -1339,7 +1346,7 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) { const own = value(index); if (!own) continue; const cases = casesOf.get(own); if (cases) cases.push(index); else casesOf.set(own, [index]); } });
     if (yield* tellsHowFarSlices([...casesOf.values()], (index) => stepsIn(traces[index]))) entry.howFar = true;
     // Round LM-C305: the state a claim is from and what a library's user is are named like how a case stands, and are kinds of cases.
-    if (holdsKinds(entry, { howFar: entry.howFar === true, newest: () => newestBeside([...casesOf.values()], traces), widestStep: () => widestStep([...casesOf.values()], traces) })) { entry.kinds = true; delete entry.howFar; }
+    if (holdsKinds(entry, { howFar: entry.howFar === true, newest: () => newestBeside([...casesOf.values()], traces), widestStep: () => widestStep([...casesOf.values()], traces), fromStart: () => knownFromStart(entry, [...casesOf.values()], traces) })) { entry.kinds = true; delete entry.howFar; }
   }
   // A filter's few cases may not tell; what the column holds is known of the whole log then.
   for (const entry of result) { noteKinds(entry, entry.kinds === true); if (namesKinds(entry.key)) { entry.kinds = true; delete entry.howFar; } }
@@ -3967,7 +3974,8 @@ function toldOnce<T extends { key: string; value: string; cases: number; median:
 }
 
 /** Round LM-C19: the longer and shorter cases' values as a sheet (durations in hours). */
-export function durationStandOutTable(items: readonly DurationStandOut[]): SheetTable {
+/** `where`: what the time of the cases with a value goes on (extra-time.ts). */
+export function durationStandOutTable(items: readonly DurationStandOut[], where: (item: DurationStandOut) => string = () => ""): SheetTable {
   return {
     name: "Longer or shorter cases",
     columns: [
@@ -3977,7 +3985,7 @@ export function durationStandOutTable(items: readonly DurationStandOut[]): Sheet
       { header: "Compared with" }, { header: "Where" }, ...(items.some(({ ends }) => ends) ? [{ header: "Why" }] : []),
     ],
     rows: withNumbers(items).map((item) => [withAlso(item), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter",
-      `the other cases${item.among ? ` ${item.among}` : ""}${item.reached ? ", of those that get to the end" : ""}`, whereLongerWords(item.within, inHours), ...(items.some(({ ends }) => ends) ? [item.ends ? endedOtherwiseWords(item.ends) : ""] : [])]),
+      `the other cases${item.among ? ` ${item.among}` : ""}${item.reached ? ", of those that get to the end" : ""}`, whereLongerWords(item.within, inHours) || where(item), ...(items.some(({ ends }) => ends) ? [item.ends ? endedOtherwiseWords(item.ends) : ""] : [])]),
   };
 }
 

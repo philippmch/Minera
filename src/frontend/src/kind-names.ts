@@ -15,6 +15,13 @@ const EITHER = /(?:^| )(?:status|state|states|estado|statut|stato|staat)(?: |$)/
 const OF_SOMEBODY = /(?:^| )(?:customer|client|patron|borrower|member|membership|student|employment|marital|civil|family|veteran|military|smok(?:ing|er)|loyalty|residen(?:cy|ce|t)|citizenship|immigration|vip|donor|household|housing|flyer) (?:status|state)$/u;
 
 const split = (text: string) => text.toLowerCase().split("|");
+/**
+ * Round LM-C343: "Fehlerart", "Defect type", "Fault code": of a line's parts what came of them, of complaints and repairs what they are about from the first row on.
+ * That 43% of the complaints about a wrong size need rework, 10% of the others, was told nowhere.
+ */
+const WHAT_IS_WRONG = /(?:^| )(?:(?:defects?|errors?|failure|fault|fehler|scrap|reject(?:ion)?|ausschuss) ?(?:codes?|types?|reasons?|causes?|art|grund)|stop types?)$/u;
+/** How such a column says that nothing is. */
+const NOTHING_WRONG = /^(?:none|nothing|no(?: .*)?|not .*|kein(?:e|er)?(?: .*)?|ohne(?: .*)?|aucune?(?: .*)?|ningun[oa]?(?: .*)?|sin .*|n\.?\/?a\.?|nil|null|0+|[-–—.]+|success\w*|pass(?:ed)?|good|gut|ok(?:ay)?|i\.?\s?o\.?)$/iu;
 /** The states and provinces exports name, by their codes and in full: of the United States, Canada, Australia, Brazil, Mexico and India. */
 const PLACES = new Set([
   ...split("al|ak|az|ar|ca|co|ct|de|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|dc|pr|vi|gu|as|mp"),
@@ -29,25 +36,30 @@ const PLACES = new Set([
 const IN_PLACES = 0.9;
 /** The newest cases looked at, the fewest of them, and how far apart from the others' their values' shares may lie. */
 const NEWEST = 0.05, FEWEST_NEW = 40, AS_BEFORE = 0.12;
+/** Round LM-C343: of 40 cases a value's share lies 0.12 off by luck in one log of four: so many standard errors (of a half) are allowed. */
+const BY_LUCK = 1.25;
 /** A value whose cases do a step this much more, or less, often than the others says what became of them. */
 const DECIDES = 0.6;
 
 export interface NamedColumn { key: string; values: readonly { value: string; cases: number }[]; }
 /** What the log says of a bare "Status": whether it says how far the cases have come, the share of each value among the newest cases and the others, and how far apart the values' cases are at any step. */
-export interface KindEvidence { howFar: boolean; newest: () => { count: number; furthest: number }; widestStep: () => number; }
+export interface KindEvidence { howFar: boolean; newest: () => { count: number; furthest: number }; widestStep: () => number; /** Whether (nearly) every case has a value, and has it from its first row on. */ fromStart?: () => boolean; }
 
 /** Whether a column named like a status says what kind of case each is. */
 export function holdsKinds({ key, values }: NamedColumn, evidence: KindEvidence): boolean {
   const name = words(key);
-  if (!EITHER.test(name) || values.length < 2) return false;
+  const wrong = WHAT_IS_WRONG.test(name);
+  if (!wrong && !EITHER.test(name) || values.length < 2) return false;
+  if (wrong && (values.some(({ value }) => NOTHING_WRONG.test(value.trim())) || !evidence.fromStart?.())) return false;
   const all = values.reduce((sum, { cases }) => sum + cases, 0), places = values.filter(({ value }) => PLACES.has(value.trim().toLowerCase()));
   // "OK" is Oklahoma, and what most parts are that are not "NOK".
-  if (places.length > 1 && places.reduce((sum, { cases }) => sum + cases, 0) >= IN_PLACES * all) return true;
-  if (evidence.howFar || values.some(({ value }) => saysHowItStands(value))) return false;
+  if (!wrong && places.length > 1 && places.reduce((sum, { cases }) => sum + cases, 0) >= IN_PLACES * all) return true;
+  // "Timeout" is an error's type and no verdict on the case.
+  if (evidence.howFar || !wrong && values.some(({ value }) => saysHowItStands(value))) return false;
   if (OF_SOMEBODY.test(name)) return true;
   // A bare "Status": a case that has just begun has the value it will end with, and no value goes with a step of its own.
   const { count, furthest } = evidence.newest();
-  return count >= FEWEST_NEW && furthest <= AS_BEFORE && evidence.widestStep() <= DECIDES;
+  return count >= FEWEST_NEW && furthest <= Math.max(AS_BEFORE, BY_LUCK / Math.sqrt(count)) && evidence.widestStep() <= DECIDES;
 }
 export const newestOf = (size: number): number => Math.max(FEWEST_NEW, Math.round(NEWEST * size));
 
@@ -55,7 +67,7 @@ export const newestOf = (size: number): number => Math.max(FEWEST_NEW, Math.roun
 const known = new Map<string, Set<string>>();
 /** Notes of a column of the open log what its values say. */
 export function noteKinds({ key, values }: NamedColumn, kinds: boolean): void {
-  if (!EITHER.test(words(key))) return;
+  if (!EITHER.test(words(key)) && !WHAT_IS_WRONG.test(words(key))) return;
   if (kinds) known.set(key, new Set(values.map(({ value }) => value)));
   else if (known.has(key) && !values.every(({ value }) => known.get(key)!.has(value))) known.delete(key);
 }

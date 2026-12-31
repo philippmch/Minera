@@ -7,7 +7,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import type { FilterOptions } from "../api";
 import {
   attributeBreakdownSlices, attributeBreakdowns, breakdownTable, caseValues, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, findingColumns, startDateRows, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, sameInEveryCase, standOutSlices, wholeCases, wholeLogCounts,
-  wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutTable, waitStandOutTable, withoutOnesOfValues, furtherWaitWords, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
+  wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutTable, waitStandOutTable, withoutOnesOfValues, furtherWaitWords, waitWords, type AttributeBreakdown, type DurationStandOut, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   renamedCounts, type WholeLogCounts, type WholeShares, stepStartKey, OWNER_KEY,
   logStartSource,
 } from "../attribute-breakdown";
@@ -22,7 +22,10 @@ import type { SheetTable } from "../sheet-export";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped, type Slices } from "../slices";
 import { otherNumbersWords } from "../numbers-in-order";
 import { endedOtherwiseWords } from "../ended-otherwise";
-import { whereLongerWords } from "../where-longer";
+import { calendarSeconds } from "../calendar-seconds";
+import { extraTimeBeside, extraTimeSlices } from "../extra-time";
+import { logCasesSlices } from "../over-time";
+import { inHours, whereLongerWords } from "../where-longer";
 import { caseEndingSlices, casesLast } from "../open-cases";
 import { pairsWithoutCancelled, saidOutcomeSentence, withoutCancelled, withoutNextOfCases } from "../said-outcomes";
 import { furtherStep, comesWords, furtherValues, movedLimit, newsFirst, outcomeAmong, outcomeCounts, outcomeSays, outcomeStandOutTable, whereWords } from "../outcomes";
@@ -230,6 +233,9 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const ownTimes = useSliced(() => asked && waits !== null ? longerStepSlices(asked) : known(null), [asked, waits !== null], false);
   // Round LM-C200: and those with which what the cases carry (waste, a rating, costs) is higher or lower.
   const numbers = useSliced(() => asked && waits !== null ? numberSlices(asked) : known(null), [asked, waits !== null], false);
+  // Round LM-C343: "Cases take notably longer with “Secteur: Centre ancien”" ended there, and that they go to the monuments office was told by "In short" alone.
+  const extraTimes = useSliced(function* () { return asked && longer?.length ? yield* extraTimeSlices(traces, yield* logCasesSlices(traces, activities, logSpan?.[1] ?? null), measure ?? calendarSeconds, longer.filter(({ step, within }) => step === null && !within), longer.length) : null; }, [asked, longer], false);
+  const mostOf = (item: DurationStandOut, duration: (seconds: number) => string) => extraTimes && waits && ownTimes ? extraTimeBeside(item, { times: extraTimes, waits, steps: ownTimes }, activities, duration) : "";
   // Round LM-C17: the column (and step) read stay picked when a Keep re-filters the log.
   const [picked, setPickedState] = useState<string | null>(() => remembered.picked);
   const setPicked = (id: string | null) => { remembered.picked = id; setPickedState(id); };
@@ -471,7 +477,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
             tables={function* (only) {
               const shown = breakdownTable(entry, total, stepName, wholeShares(entry, stepShown), sheetAmount, reach);
               if (only) return [working ? inWorkingHours(shown) : shown];
-              return [shown, ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...(yield* sheetsOf(breakdowns.filter((other) => other !== whole && other.values.length > 0))), ...[...(outcomes && outcomes.length ? [outcomeStandOutTable(outcomes, activities)] : []), ...(combined && combined.length ? [causeTable(combined, activities, working !== null)] : []), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : []), ...(ownTimes && ownTimes.length ? [stepDurationStandOutTable(ownTimes, activities)] : []), ...(numbers && numbers.length ? [numberStandOutTable(numbers)] : [])].map(sheetWithUnits)].map((table) => working ? inWorkingHours(table) : table);
+              return [shown, ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...(yield* sheetsOf(breakdowns.filter((other) => other !== whole && other.values.length > 0))), ...[...(outcomes && outcomes.length ? [outcomeStandOutTable(outcomes, activities)] : []), ...(combined && combined.length ? [causeTable(combined, activities, working !== null)] : []), ...(longer && longer.length ? [durationStandOutTable(longer, (item) => mostOf(item, inHours))] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : []), ...(ownTimes && ownTimes.length ? [stepDurationStandOutTable(ownTimes, activities)] : []), ...(numbers && numbers.length ? [numberStandOutTable(numbers)] : [])].map(sheetWithUnits)].map((table) => working ? inWorkingHours(table) : table);
             }} />
         )}
       </div>
@@ -562,6 +568,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                 {numbersToo(item.numbers)}
                 {item.ends && <span className="attribute-breakdown-also">{`, ${endedOtherwiseWords(item.ends)}`}</span>}
                 {item.within && <span className="attribute-breakdown-also">{`. ${whereLongerWords(item.within, duration)}`}</span>}
+                {mostOf(item, inWords) && <span className="attribute-breakdown-also">{`. ${mostOf(item, inWords)}`}</span>}
                 {standOutKeep(item, item.step)}
               </li>
             ))}

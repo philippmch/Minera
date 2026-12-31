@@ -5,10 +5,11 @@
 // of three things: the cases go through steps the others do not (a building in the old town is shown to the monuments office, a repair without a
 // warranty needs a quote and an answer), they take longer until one step, whichever comes before it, or (nearly) every wait of theirs is longer,
 // which asks for another remedy than a single step does.
-import { caseValues, rowTest, saysNothing, type DurationStandOut, type SpanMeasure } from "./attribute-breakdown";
+import { caseValues, rowTest, saysNothing, waitWords, type DurationStandOut, type SpanMeasure, type WaitStandOut } from "./attribute-breakdown";
 import { fewestOf } from "./chance";
 import { numberList, type Numbers } from "./number-list";
 import type { LogCases } from "./over-time";
+import type { StepDurationStandOut } from "./path-reasons";
 import { shareOfCases } from "./share-words";
 import { inOrder } from "./sorted";
 import { inChunks, type Slices } from "./slices";
@@ -39,13 +40,24 @@ const OFTEN = 1.2;
 /** Waits a way has at least; the part of the cases that must have one for it to count; how many of them must be longer. */
 const FEWEST_WAITS = 4, MOSTLY = 0.5, NEARLY_ALL = 0.8;
 
+/** The part of the difference one wait or step takes to be most of it, and of the cases that come to it. */
+const MOST_OF_IT = 0.6, MOST_OF_THEM = 0.8;
+
+const mostOf = (value: DurationStandOut, times: number, apart: number) => times >= MOST_OF_THEM * value.cases && apart * Math.sign(value.median - value.othersMedian) >= MOST_OF_IT * Math.abs(value.median - value.othersMedian);
+/** The wait of those found that makes up most of what the cases with a value take longer. */
+export const waitBehind = (value: DurationStandOut, waits: readonly WaitStandOut[]): WaitStandOut | undefined => value.within ? undefined
+  : waits.find((item) => item.label === value.label && !item.within && mostOf(value, item.cases, item.median - item.othersMedian));
+/** And the step that itself does. */
+export const stepBehind = (value: DurationStandOut, steps: readonly StepDurationStandOut[]): StepDurationStandOut | undefined => value.within ? undefined
+  : steps.find(({ reason, when }) => !when && reason.kind === "value" && reason.short === value.label && mostOf(value, reason.times, reason.median - reason.othersMedian));
+
 const medianOf = (sorted: ArrayLike<number>) => (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
 const weight = ({ cases, median, othersMedian }: DurationStandOut) => cases * Math.abs(median - othersMedian);
 
 /** For each of the values whose cases take longer (or less long): where most of that is, if it lies anywhere. */
-export function* extraTimeSlices(traces: readonly Trace[], { table, running }: LogCases, measure: SpanMeasure, told: readonly DurationStandOut[]): Slices<ExtraTimes> {
+export function* extraTimeSlices(traces: readonly Trace[], { table, running }: LogCases, measure: SpanMeasure, told: readonly DurationStandOut[], asked = ASKED): Slices<ExtraTimes> {
   const found = new Map<string, ExtraTime>();
-  for (const item of [...told].sort((a, b) => weight(b) - weight(a)).slice(0, ASKED)) {
+  for (const item of [...told].sort((a, b) => weight(b) - weight(a)).slice(0, asked)) {
     const own = yield* extraTimeOf(traces, { table, running }, measure, item);
     if (own) found.set(extraTimeKey(item), own);
   }
@@ -120,4 +132,11 @@ export function extraTimeWords(found: ExtraTimes | undefined, item: DurationStan
   if (own.kind === "every") return ` No single step is why: ${own.apart === own.waits ? `all ${own.waits}` : `${own.apart} of the ${own.waits}`} waits on their way are ${longer ? "longer" : "shorter"}, most of all from “${names[own.from]}” to “${names[own.to]}” (${duration(own.median)}, the others ${duration(own.othersMedian)}).`;
   const { steps, cases, others } = own, among = (of: (step: Through) => number, all: number) => [...new Set(steps.map((step) => shareOfCases(of(step), all)))].join(" and ");
   return ` Most of that is ${steps.map(({ step }) => `“${names[step]}”`).join(" and ")}: ${among(({ held }) => held, cases)} of them go through ${steps.length > 1 ? "these" : "it"}, ${among(({ othersHeld }) => othersHeld, others)} of the others.`;
+}
+
+/** Round LM-C343: the same beside a list of such values (Cases by attribute, the workbooks), where the wait or the step that is most of it stands in a list of its own. */
+export function extraTimeBeside(item: DurationStandOut, { times, waits = [], steps = [] }: { times?: ExtraTimes | null; waits?: readonly WaitStandOut[] | null; steps?: readonly StepDurationStandOut[] | null }, names: readonly string[], duration: (seconds: number) => string): string {
+  if (item.within || item.step !== null) return "";
+  const wait = waitBehind(item, waits ?? []), step = !wait && stepBehind(item, steps ?? []);
+  return wait ? `Most of that is the wait ${waitWords(wait, names)}` : step ? `Most of that is “${names[step.step]}” itself` : extraTimeWords(times ?? undefined, item, names, duration).trim().replace(/\.$/, "");
 }

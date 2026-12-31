@@ -188,6 +188,8 @@ const PAGE_WORD = /(^|[^a-z])(page|screen|view|seite|pagina)([^a-z]|$)/;
 const URGENCY = /(^|[^a-z])(?:priority|prioritat|priorite|prioridad|severity|urgency|dringlichkeit)$/;
 /** What a log's line says ("message" beside "service.name"). */
 const SAID_WORD = /(^|[^a-z])(message|msg|display[ _-]?message|meldung|nachricht|mensaje)([^a-z]|$)/;
+/** Round LM-C343: who a message goes to, and by what. */
+const SENT_TO_WHOM = /^(?:(?:target|notified|message)[ _-]?)?(?:recipient|notified (?:user|person))(?:[ _-]?name)?$/, SENT_TO_WHAT = /^(?:(?:target|recipient|contact)[ _-]?)?(?:device|contact[ _-]?method|notification[ _-]?channel)(?:[ _-]?(?:name|type))?$/;
 /** Round LM-C134: "Task Owner", "step_user": who did it. */
 const STEP_PERSON = /(?:task|step|event|action|aktion|activity|status|stage)[ _-]?(?:owner|assignee|user|agent|handler|operator|performer|by|von|durch)$/;
 export const stepNamed = (name: string) => !hinted(name, STEP_PERSON) && (hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD) || hinted(name, CARE_STEP) || hinted(name, MILESTONE_WORD));
@@ -1072,6 +1074,9 @@ function guessRoles(names: readonly string[], rows: readonly string[][], sentenc
   if (maker) guess.resourceColumn = maker;
   const doer = doerBeside(names, rows, guess);
   if (doer) guess.resourceColumn = doer;
+  // Round LM-C343: of an on-call program's messages (xMatters) the "Recipient" gets and answers them, and the "Device" is what they go to: a phone does no step.
+  const answers = guess.resourceColumn === undefined || SENT_TO_WHAT.test(folded(guess.resourceColumn).trim()) ? names.find((name, index) => SENT_TO_WHOM.test(folded(name).trim()) && !Object.values(guess).includes(name) && names.some(other => SENT_TO_WHAT.test(folded(other).trim())) && namedPeople(rows, index)) : undefined;
+  if (answers) guess.resourceColumn = answers;
   if (ofItsCustomers(names, rows, guess) || namesHomes(names, rows, guess.resourceColumn)) delete guess.resourceColumn;
   guess.lifecycleColumn ??= guessLifecycleColumn(names, rows, taken(), guess.caseColumn);
   if (!guess.lifecycleColumn) delete guess.lifecycleColumn;
@@ -1305,6 +1310,8 @@ function addressed(rows: readonly string[][], index: number): boolean {
     // Round LM-C141: "Dallas, TX" is a place.
     && !values.some(value => /, [A-Z]{2}$/.test(value));
 }
+/** Round LM-C343: whether nearly all texts of a column read as names or logins, whichever share a first or a last name. */
+const namedPeople = (rows: readonly string[][], index: number) => { const texts = rows.map(row => (row[index] ?? "").trim()).filter(Boolean); return texts.length > 0 && texts.filter(text => FULL_NAME.test(text) || LOGIN.test(text)).length >= texts.length * 0.9; };
 /** Whether texts read as people: nearly all of them, by at least two different first words ("Check Invoice", "Check Order" are steps). */
 export function peopleValues(values: readonly string[]): boolean {
   if (!values.length || values.filter(value => FULL_NAME.test(value) || LOGIN.test(value)).length < values.length * 0.9) return false;

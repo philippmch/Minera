@@ -24,7 +24,8 @@ import { onlyLate, onPlanSlices, onPlanTable } from "./on-plan";
 import { heldUpSlices, withoutHeldUp } from "./held-up";
 import { kindWaySlices } from "./kind-ways";
 import { valueOriginSlices } from "./value-origins";
-import { extraTimeSlices } from "./extra-time";
+import { extraTimeBeside, extraTimeSlices } from "./extra-time";
+import { inHours } from "./where-longer";
 import { calledOffSlices, overdueSlices, ownDateSlices } from "./overdue";
 import { farAheadSlices } from "./far-ahead";
 import { itsDaySlices, shortBeforeSlices } from "./before-date";
@@ -499,7 +500,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     if (findings.onPlan?.length) tables.push(onPlanTable(findings.onPlan, activities));
     if (findings.queues?.length) tables.push(queueTable(findings.queues, activities, working));
     if (findings.weekTimes?.length) tables.push(weekTable(findings.weekTimes, activities, findings.duration, working));
-    if (findings.longer.length) tables.push(inUnit(durationStandOutTable(findings.longer)));
+    if (findings.longer.length) tables.push(inUnit(durationStandOutTable(findings.longer, (item) => extraTimeBeside(item, { times: findings.extraTimes, waits: findings.waitingLonger, steps: findings.stepsLonger }, activities, inHours))));
     if (findings.byStep.length) tables.push(inUnit(stepStandOutTable(findings.byStep)));
     if (findings.waitingLonger.length) tables.push(inUnit(waitStandOutTable(findings.waitingLonger, activities)));
     if (findings.stepsLonger?.length) tables.push(inUnit(stepDurationStandOutTable(findings.stepsLonger, activities)));

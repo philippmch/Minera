@@ -12,6 +12,7 @@ import { setupPhrases, type CarriedSetup } from "./log-setups";
 import { describeFilters, timeFrameWords } from "./filter-summary";
 import { clockDay, parseInstant, UTC_CLOCK, wallInputText, wallInputWithOffset, type LogClock } from "./log-clock";
 import { hasActiveFilters, hasActiveMinerOptions } from "./app-logic";
+import { sameDownload } from "./filtered-files";
 import { isFilteredDownload } from "./log-csv";
 import { bareColumn, columnSources, columnSteps, withoutOwnedColumns } from "./added-columns";
 
@@ -25,6 +26,8 @@ export interface CarriedFilters {
 
 /** Round LM-C104: what is left to offer on the log `name`: nothing of the filters whose result it is. */
 export function withoutOwnFilters(name: string, carried: CarriedFilters | null): CarriedFilters | null {
+  // Round LM-C343: "orders - filtered.csv has the same columns: open both as one log" was said of the same cases saved as a workbook.
+  if (carried && sameDownload(name, carried.from)) return null;
   if (!carried || !isFilteredDownload(name, carried.from)) return carried;
   return withoutFilters(carried);
 }

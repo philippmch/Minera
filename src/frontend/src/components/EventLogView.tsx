@@ -47,6 +47,7 @@ import { businessHoursText, parseBusinessHours } from "../business-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { useWorkingHours, workingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
 import { tableCoverSlices } from "../workbook-cover";
+import { filteredFile, keepFilteredFile } from "../filtered-files";
 import { LogShownContext } from "./LogShown";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { downloadColumns, EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheetSlices, type LogColumnNames } from "../log-csv";
@@ -351,7 +352,7 @@ export function XesButton({ dataset, available = true, filtered = false, events 
   // Round LM-C41: remembered in this browser, as one who imports into ProM or Disco wants it each time.
   const [stepEvents, setStepEvents] = useState(() => readStored(XES_STEP_EVENTS_KEY) === "true");
   const chooseStepEvents = (on: boolean) => { setStepEvents(on); writeStored(XES_STEP_EVENTS_KEY, String(on)); };
-  const startColumn = startSource?.kind === "column" ? startSource.key : null;
+  const startColumn = startSource?.kind === "column" ? startSource.key : null, log = useContext(LogShownContext);
 
   const download = () => {
     setBusy(true);
@@ -363,6 +364,7 @@ export function XesButton({ dataset, available = true, filtered = false, events 
       xesStartRewrite(startSource, stepEvents))
       .then((blob) => {
         downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xes${compress ? ".gz" : ""}`);
+        keepFilteredFile(filteredFile(log, shownLogName(dataset)));
       })
       .catch((cause: Error) => setError(cause.message))
       .finally(() => setBusy(false));
@@ -401,11 +403,12 @@ export function XesButton({ dataset, available = true, filtered = false, events 
 function CsvButton({ dataset, traces, activities, ready, filtered, names }: {
   dataset: string; traces: readonly Trace[]; activities: readonly string[]; ready: boolean; filtered: boolean; names?: LogColumnNames | null;
 }) {
+  const log = useContext(LogShownContext);
   // Round LM-C34: a big log's CSV is written in slices, the page answering meanwhile (a share from 0 to 1, null when idle).
   const [progress, setProgress] = useState<number | null>(null);
   const stop = useRef<AbortController | null>(null);
   useEffect(() => () => stop.current?.abort(), []);
-  const save = (blob: Blob) => { downloadBlob(blob, `${exportBaseName(dataset, filtered)}.csv`); rememberDownload(dataset, traces, names); };
+  const save = (blob: Blob) => { downloadBlob(blob, `${exportBaseName(dataset, filtered)}.csv`); rememberDownload(dataset, traces, names); keepFilteredFile(filteredFile(log, shownLogName(dataset))); };
   const download = () => {
     if (eventsOf(traces) < SLICED_EVENTS) return save(csvBlob(wholly(logCsvSlices(traces, activities, undefined, names))));
     const controller = new AbortController();
@@ -460,18 +463,18 @@ function ExcelButton({ dataset, traces, activities, ready, filtered, events, nam
     setProgress(0);
     setError(null);
     // Round LM-C105: a workbook is sent on: it says itself which of its columns are which, in whatever browser it is opened.
-    const own = downloadOf(dataset, traces, names), title = exportBaseName(dataset, filtered);
+    const own = downloadOf(dataset, traces, names), title = exportBaseName(dataset, filtered), part = filteredFile(log, shownLogName(dataset));
     // Round LM-C293: and what the filters leave out of it, on a page behind it; the whole log needs no such word.
     const written = function* () {
       const sheet = yield* logSheetSlices(traces, activities, names);
       return { sheet: { ...sheet, about: "Every event: its case, step and time, and the log's other columns" }, cover: filtered && log ? yield* tableCoverSlices([sheet], title, log, traces, workingHours()) : undefined };
     };
     inSlices(written(), controller.signal).then(({ sheet, cover }) => xlsxBlob([sheet], {
-      ...(own ? { about: JSON.stringify(own) } : {}), ...(cover ? { cover } : {}),
+      ...(own || part ? { about: JSON.stringify({ ...own, ...(part ? { part } : {}) }) } : {}), ...(cover ? { cover } : {}),
       signal: controller.signal,
       onProgress: ({ rows, total }) => setProgress(total ? Math.min(1, rows / total) : 0),
     }))
-      .then((blob) => { downloadBlob(blob, `${title}.xlsx`); rememberDownload(dataset, traces, names); })
+      .then((blob) => { downloadBlob(blob, `${title}.xlsx`); rememberDownload(dataset, traces, names); keepFilteredFile(part); })
       .catch((cause: Error) => { if (!controller.signal.aborted) setError(`Could not write the workbook: ${cause.message}`); })
       .finally(() => { if (stop.current === controller) { stop.current = null; setProgress(null); } });
   };

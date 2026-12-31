@@ -58,7 +58,7 @@ import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeCasesWords, causeParts, causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { keepsOfKinds, kindWaysSentence, saidByWays, type KindWays } from "./kind-ways";
 import { originWords, type ValueOrigins } from "./value-origins";
-import { extraTimeWords, type ExtraTimes } from "./extra-time";
+import { extraTimeWords, stepBehind, waitBehind, type ExtraTimes } from "./extra-time";
 import { lateCasesWords, lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { extraStepCases, skippedStepSentence, type SkippedStep } from "./skipped-steps";
 import { cameOutSentence, cameToNothing, saidAsStopped, saidOutcomeSentence, withoutNextOfCases, withoutNextOfPeople, type CameOut, type SaidOutcome } from "./said-outcomes";
@@ -902,9 +902,9 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C192: one of eight suppliers' orders take 27 days, the others 21, all of it waiting to be paid: 4% of the log's time, and that a tenth of the orders have a second delivery stood there instead.
   const longStanding = (item: DurationStandOut) => item.median > item.othersMedian && apart(item) >= NOTABLY_LONGER;
   // Round LM-C185: that rush orders take 9 days, the others 5, leaves open where: the wait that makes up most of it is said with it.
-  const lostAt = value && !value.within ? f.waitingLonger.find((item) => item.label === value.label && !item.within && item.cases >= MOST_OF_THEM * value.cases && (item.median - item.othersMedian) * Math.sign(value.median - value.othersMedian) >= MOST_OF_IT * Math.abs(value.median - value.othersMedian)) : undefined;
+  const lostAt = value && waitBehind(value, f.waitingLonger);
   // Round LM-C187: or the step that does: that builders' rentals take 10.9 days, the others 5.1, is that they keep the machine for 8 days instead of 2.
-  const longStep = value && !value.within && !lostAt ? f.stepsLonger?.find(({ reason, when }) => !when && reason.kind === "value" && reason.short === value.label && reason.times >= MOST_OF_THEM * value.cases && (reason.median - reason.othersMedian) * Math.sign(value.median - value.othersMedian) >= MOST_OF_IT * Math.abs(value.median - value.othersMedian)) : undefined;
+  const longStep = value && !lostAt ? stepBehind(value, f.stepsLonger ?? []) : undefined;
   const opens = value !== undefined && (opensWith(value) || lostAt !== undefined && longestHeld({ ...f, waitingLonger: [lostAt] }, FAR_LOST, longStanding(value) ? FAR_LOST : WAIT_LOST) !== undefined);
   // Round LM-C151: a district whose approvals take 67 days instead of 22 made its cases a third longer: too little for the line above, and the log's first lines were silent about it.
   // Round LM-C168: nor that the loans of one advisor wait longer for an offer, right after that the offers wait longer for that advisor.

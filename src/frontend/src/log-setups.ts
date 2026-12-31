@@ -14,6 +14,7 @@ import type { JoinedFileChoice } from "./csv-activity-join";
 import { storableOptions } from "./last-log";
 import { isSharedCopy } from "./log-csv";
 import type { FilePick } from "./opened-log-file";
+import { keepFilteredFile } from "./filtered-files";
 import { readStored, writeStored } from "./storage";
 
 const ROLES = ["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const;
@@ -181,6 +182,7 @@ export function keepOpenedDownload(about: string): void {
   if (!about) return;
   let value: unknown;
   try { value = JSON.parse(about); } catch { return; }
+  if (plain(value)) keepFilteredFile(value.part);
   if (!plain(value) || typeof value.log !== "string" || !readChosen(value)) return;
   const columns = texts(value.columns), key = JSON.stringify(columns);
   if (!columns.length || isDownload(columns) || logSetups().some((setup) => setup.chosen && JSON.stringify(setup.columns) === key)) return;
