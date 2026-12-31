@@ -640,6 +640,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
             {entry.values.length === 0 && (entry.dates ? " These are dates, different in most cases, so the cases are not broken down by them." : " Too many different values to break the cases down by it (an id or free text).")}
             {entry.restates === "duration" && " It goes up and down with how long the cases take, so it is taken for that and left out of what goes with longer cases."}
             {entry.restates === "code" && ` It says the same as “${entry.sameAs}”, whose words are told instead of its numbers.`}
+            {entry.restates === "piece" && " It numbers the parts of each case, so nothing is told of one number."}
             {entry.restates === "path" && " It says which way a case went, so nothing is told of it by itself."}
             {steps.length > 1 && (entry.perCase ? " Pick a step to see how long each value waits around it." : " Pick a step to see which values it had, and how long each waits around it.")}
             {overTime && <>{" "}<button type="button" className="link-button attribute-breakdown-over-time" onClick={() => overTime(entry.level, entry.key)}

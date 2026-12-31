@@ -1312,6 +1312,26 @@ export function stepNameOf(name: string): string {
   return stem.charAt(0).toUpperCase() + stem.slice(1);
 }
 
+/**
+ * Round LM-C327: that it is a date, written ahead of each step: "timestamps.placed, timestamps.paid" of an order's JSON, "ts_placed", "date_created", an Italian
+ * register's "Data pubblicazione, Data aggiudicazione", "Date dépôt, Date enregistrement". Where all of them say so it is no part of any step, as in "Date Closed".
+ * Not in "Data entry, Data validation", which are done to data, nor where too little is left ("Date in", "Date out").
+ */
+const DATE_BEFORE = /^(?:(?:time[ _]?stamps?|times?|dates?|ts|dt|datum|fecha|data)[ ._]+)+(?=\p{L})/iu, DATE_LEFT = /^(?!(?:from|until|till|after|before|when|start|stop|begin|ends?|out|off|day|time|zone|update|modif)(?![\p{L}])|(?:entry|entered|collect|clean|valid|analy|review|load|extract|import|export|transfer|migrat|process|lock|capture|archiv|back))\p{L}{3}/iu;
+/** Polish has what was done in the genitive behind its "Data": "wpływu" is no step's name. */
+const POLISH_DAY = /^data[ ._].*(?:[ąćęłńśźż]|(?:cji|enia|ania|cia|yzji)(?![\p{L}]))/iu;
+/** How much of each name that is; null where one of them does not begin so. */
+function dateBefore(steps: readonly string[]): number[] | null {
+  if (steps.length < 2 || steps.some((step) => POLISH_DAY.test(step.trim()))) return null;
+  const own = steps.map((step) => { const said = DATE_BEFORE.exec(step.trim())?.[0].length ?? 0; return said && DATE_LEFT.test(step.trim().slice(said)) && !NO_STEP_OF_DATE.test(step.trim().slice(said)) ? said : 0; });
+  return own.every(Boolean) ? own : null;
+}
+/** "OUVERTURE" of "DATE_OUVERTURE" is written as the names of a database are. */
+const withoutCapitals = (step: string, from: number): string => { const own = step.trim().slice(from); return step.includes("_") && !/\p{Ll}/u.test(own) ? own.toLowerCase() : own; };
+/** "dépôt" keeps its accents, which the names of a program have none of. */
+const leftOfDate = (step: string, from: number): string => { const own = withoutCapitals(step, from); return /[^\x00-\x7f]/.test(own) ? own : stepNameOf(own); };
+const beginning = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1);
+
 const ACTUALLY = /(?<=\S)\s*(?:[([]\s*(?:actual|ist|real)\s*[)\]]|\s[-–:]\s*actual|\s+actual)$/i;
 const UNDER_HEADING = /(?<=\S)\s+(?:data|datum|fecha)$/i;
 /** What a form's answers are headed with where each has its moment, in the languages of Google Forms. */
@@ -1333,7 +1353,8 @@ export function stepNames(steps: readonly string[], pairs: readonly StepPair[] =
   const headed = steps.filter((step) => UNDER_HEADING.test(step.trim())).length > 1;
   // Round LM-C314: "Exchange (actual)" beside "Exchange (target)": of steps that all say so, it is no part of any.
   const truly = steps.length > 1 && steps.every((step) => ACTUALLY.test(step.trim()));
-  const named = steps.map((step) => pairOf.get(step)?.name ?? (truly ? stepNameOf(step.trim().replace(ACTUALLY, "")) : null) ?? (headed && UNDER_HEADING.test(step.trim()) ? step.trim().replace(UNDER_HEADING, "") : null) ?? (steps.length > 1 && SENT_IN.test(step.trim()) ? "Submitted" : null) ?? stageStepName(step, steps) ?? (landed(step) ? stepNameOf(step.slice(own)).replace(/(?: on)?$/i, " on") : stepNameOf(dated ? step.slice(own).trim().replace(/ on$/i, "") : step.slice(own))));
+  const before = lead || dated ? null : dateBefore(steps);
+  const named = steps.map((step, index) => pairOf.get(step)?.name ?? (before ? beginning(leftOfDate(step, before[index])) : null) ?? (truly ? stepNameOf(step.trim().replace(ACTUALLY, "")) : null) ?? (headed && UNDER_HEADING.test(step.trim()) ? step.trim().replace(UNDER_HEADING, "") : null) ?? (steps.length > 1 && SENT_IN.test(step.trim()) ? "Submitted" : null) ?? stageStepName(step, steps) ?? (landed(step) ? stepNameOf(step.slice(own)).replace(/(?: on)?$/i, " on") : stepNameOf(dated ? step.slice(own).trim().replace(/ on$/i, "") : step.slice(own))));
   return named.map((name, index) => {
     const pair = pairOf.get(steps[index]);
     if (pair) return name;

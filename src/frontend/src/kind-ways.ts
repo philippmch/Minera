@@ -8,6 +8,7 @@ import { saysNothing } from "./attribute-breakdown";
 import { kindColumns, NO_VALUE, saysDoneYet, saysWhen, type CaseColumn } from "./case-columns";
 import { fewestOf } from "./chance";
 import type { ComparisonText } from "./compare";
+import { casesWithValue, type FoundCases } from "./finding-cases";
 import { isVerdict } from "./verdict-words";
 import type { LogCases } from "./over-time";
 import { inChunks, type Slices } from "./slices";
@@ -16,7 +17,10 @@ export interface KindWays {
   /** The column ("Business Process Type"). */
   label: string;
   /** Its values with steps that (nearly) all of their cases do and (nearly) none of the others, the most cases first. */
-  kinds: readonly { value: string; cases: number; steps: readonly number[] }[];
+  kinds: readonly { value: string; cases: number; steps: readonly number[]; /** Round LM-C327: with those not over yet, as a filter keeps them. */ held?: number }[];
+  /** Round LM-C327: the column as a filter asks for it. */
+  key?: string;
+  level?: "case" | "event";
 }
 
 /** A step is a kind's own where so many of its finished cases do it and no more of all others. */
@@ -40,7 +44,7 @@ export function* kindWaySlices({ table, running }: Pick<LogCases, "table" | "run
       for (const [at, { of }] of columns.entries()) if (of[index] !== NO_VALUE) { through[at][of[index] * width + step]++; all[at][step]++; }
     }
   } });
-  let best: KindWays | null = null;
+  let best: KindWays | null = null, from: CaseColumn | null = null;
   for (const [at, { label, values }] of columns.entries()) {
     const kinds = values.flatMap((value, own) => {
       const its = cases[at][own], others = counted[at] - its;
@@ -49,9 +53,12 @@ export function* kindWaySlices({ table, running }: Pick<LogCases, "table" | "run
       return alone.length ? [{ value, cases: its, steps: alone }] : [];
     }).sort((a, b) => b.cases - a.cases);
     if (kinds.length < KINDS || kinds.reduce((sum, kind) => sum + kind.cases, 0) < HELD * counted[at]) continue;
-    if (!best || kinds.length > best.kinds.length) best = { label, kinds };
+    if (!best || kinds.length > best.kinds.length) { best = { label, kinds }; from = columns[at]; }
   }
-  return best;
+  if (!best || !from) return null;
+  const { of, values } = from, held = new Int32Array(values.length), [id] = [...table.columns!].find(([, column]) => column === from) ?? [];
+  yield* inChunks(size, (first, to) => { for (let index = first; index < to; index++) if (of[index] !== NO_VALUE) held[of[index]]++; });
+  return { ...best, kinds: best.kinds.map((kind) => ({ ...kind, held: held[values.indexOf(kind.value)] })), ...(id ? { level: id.startsWith("case:") ? "case" as const : "event" as const, key: id.slice(id.indexOf(":") + 1) } : {}) };
 }
 /** Whether a column can say which process a case is of: not what came of it, nor when it was. */
 const tellsKinds = ({ label, values, tells, late, changes }: CaseColumn): boolean => tells && !late && !changes && values.length <= MOST_VALUES && !saysWhen(label) && !saysDoneYet(label, values) && 2 * values.filter(isVerdict).length < values.length;
@@ -68,3 +75,11 @@ export function kindWaysSentence({ label, kinds }: KindWays, names: readonly str
     ...told.flatMap((kind, at): ComparisonText[] => [at ? at === told.length - 1 && !more ? " and " : ", " : "", `“${names[kind.steps[kind.steps.length - 1]]}” only with `, { b: `“${kind.value}”` }]),
     ...(more ? [` and ${more} more`] : []), ". Keep one of them to look at it alone."];
 }
+/**
+ * Round LM-C327: "Keep one of them to look at it alone" stood there without a way to do it: the column had to be looked up among the
+ * attributes, and its value there. Each process named has a button of its own.
+ */
+export const keepsOfKinds = ({ label, kinds, key, level }: KindWays, total: number): { name: string; cases: FoundCases }[] => key === undefined || !level ? [] : kinds.slice(0, NAMED).flatMap(({ value, cases, held = cases }) => {
+  const found = casesWithValue({ key, level, label: `${label} “${value}”`, row: { label: value, value, cases: held, events: 0, median: null, mean: null } }, total);
+  return found ? [{ name: value, cases: found }] : [];
+});

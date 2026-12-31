@@ -3745,7 +3745,7 @@ a.btn-ghost { text-decoration: none; }
 .in-short .compare-sentences a { white-space: nowrap; font-size: 13px; }
 .in-short .compare-sentences .btn-ghost { margin-left: 8px; }
 .in-short .in-short-keep, .target-keep { white-space: nowrap; font-size: 13px; }
-.in-short a:has(+ .in-short-keep) { margin-right: 10px; }
+.in-short :is(a, .in-short-keep):has(+ .in-short-keep) { margin-right: 10px; }
 .in-short-more { margin: 0; }
 /* Round QM: how the process goes beside what stands out in it; below it where there is no room. */
 .in-short-parts { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 8px 40px; margin-bottom: 6px; }

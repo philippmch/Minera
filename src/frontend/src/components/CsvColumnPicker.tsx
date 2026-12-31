@@ -77,7 +77,7 @@ import {columnNamesProblem, fileWithColumnNames, numberedColumns} from "../csv-h
 import {stepPairs} from "../csv-step-pairs";
 import {wholeOfTries} from "../csv-tries";
 import {columnDurationUnits, fileWithStepDurations, stepDurationColumns, stepDurationText, type StepDurationChoice} from "../csv-step-duration";
-import {fileWithStatusSteps, STATUS_ACTIVITY, statusName, statusPlan, statusTimes, statusTimesText, type StatusTimes} from "../csv-status-times";
+import {fileWithStatusSteps, STATUS_ACTIVITY, statusNames, statusPlan, statusTimes, statusTimesText, type StatusTimes} from "../csv-status-times";
 import {activityJoinText, carriedFieldsText, longTextFields, changeLogColumns, fileWithJoinedActivity, joinedName, rememberJoinedFile, slashDatesDayFirst, type ActivityJoin, type ChangeLogColumns, type JoinedFileChoice} from "../csv-activity-join";
 
 /** A skipped title line as read: its cells without the empty ones ("Ticket export;;;" reads "Ticket export"), cut at 80 characters. */
@@ -902,8 +902,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
           <option value={EACH_DAY}>{newCaseText(EACH_DAY)}{counted ? ` (${casesText(counted.cases.get(EACH_DAY) ?? 0)})` : ""}</option>
         </select><small>for events of people, machines or visitors who come back{counted?.likely && pause === undefined ? `; here they pause ${newCaseText(counted.likely).replace(/^after /, "").replace(/ without an event$/, "")} or longer between two bursts` : ""}</small></label>}</Fragment>)}
       {stepsFromStatuses && statuses && <div className="filters-field csv-milestone-steps"><span>Steps from</span>
-        <div className="csv-milestone-list">{statuses.columns.map(column => <label key={column.name} className="csv-carry-toggle"><input type="checkbox" checked={statusColumns.includes(column.name)}
-          onChange={event => setStatusColumns(current => event.target.checked ? preview.names.filter(name => name === column.name || current.includes(name)) : current.filter(name => name !== column.name))} />{column.name}{statusName(column.name) !== column.name && <em> as “{statusName(column.name)}”</em>}</label>)}</div>
+        <div className="csv-milestone-list">{statuses.columns.map((column, at, all) => {const step = statusNames(all.map(({name}) => name))[at]; return <label key={column.name} className="csv-carry-toggle"><input type="checkbox" checked={statusColumns.includes(column.name)}
+          onChange={event => setStatusColumns(current => event.target.checked ? preview.names.filter(name => name === column.name || current.includes(name)) : current.filter(name => name !== column.name))} />{column.name}{step !== column.name && <em> as “{step}”</em>}</label>;})}</div>
         <small>each status with time in it is a step that long, in the order of the columns</small></div>}
       {tookColumns.length > 0 && <label className="filters-field csv-step-took"><span>How long each step took</span>
         <select value={took?.column ?? ""} onChange={event => setTookChoice(event.target.value ? tookOf(event.target.value) : null)}>

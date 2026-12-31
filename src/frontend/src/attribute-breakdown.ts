@@ -8,6 +8,7 @@
 import { OWNER_KEY } from "./owner-key";
 import { holdsKinds, namesKinds, newestOf, noteKinds } from "./kind-names";
 import { tellsHowFarSlices } from "./as-soon";
+import { numbersPieces } from "./case-pieces";
 import { countsOn } from "./counts-on";
 import { namedDoBy } from "./do-by";
 import { withoutDonePlans } from "./plan-words";
@@ -146,8 +147,9 @@ export interface AttributeBreakdown {
    * Round LM-C227: nor of the variant a process mining tool wrote down ("path"), nor of a number whose word stands in another column ("code"),
    * round LM-C305: or is the name of whoever did the step.
    * Round LM-C301: nor of a yes or no to whether a step was done, or of the stage a case has come to ("path" as well, done-flags.ts).
+   * Round LM-C327: nor of the number of a case's part ("A1", "A2" of a sample's blocks, "piece"): see case-pieces.ts.
    */
-  restates?: "step" | "duration" | "case" | "path" | "code" | "result";
+  restates?: "step" | "duration" | "case" | "path" | "code" | "result" | "piece";
   /** Round LM-C227: the column with the words of a "code". */
   sameAs?: string;
   /** Round LM-C126: the numbers from which on, or below which, the cases go through a step (step-limits.ts). */
@@ -1324,6 +1326,8 @@ function* besideEachOther(result: AttributeBreakdown[], facts: ReadonlyMap<strin
   // Round LM-C239: and the waits between its steps are all of it; how often a step was done so far says which way it went.
   for (const entry of result) if (!entry.restates && (entry.level === "case" ? holdsTime(entry.key) : timeBetweenSteps(entry.key))) entry.restates = "duration";
   for (const entry of result) if (!entry.restates && entry.level === "event" && saysWay(entry.key)) entry.restates = "path";
+  // Round LM-C327: nor that the first of a case's blocks lies in the processor until all of them are out.
+  for (const entry of result) if (!entry.restates && entry.level === "event" && !entry.perCase && !entry.dates && !entry.list && entry.values.length > 1 && numbersPieces(traces, entry.key)) entry.restates = "piece";
   for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
     && restatesSpan(size, valueOf(entry), spanOf, 1000, false, isPrice(entry)))) entry.restates = "duration";
   yield* saysTimeApartSlices(result.filter((entry) => !entry.restates && entry.numeric && entry.values.length > 0 && (entry.level === "case" || entry.perCase) && (MEASURED_TIME.test(entry.key.replace(/_/g, " ")) || TOOK.test(spacedKey(entry.key)))), traces, valueOf);

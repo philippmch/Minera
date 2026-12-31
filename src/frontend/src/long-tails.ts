@@ -40,6 +40,12 @@ const BESIDE = 0.1;
 /** The step before that so many of the cases come from; and the part of those that go on from it that must come to the step for one still there to be waiting for it. */
 const FROM = 0.5, GOES_THERE = 0.8;
 
+/**
+ * Round LM-C327: 27% of the requests for records without "Expedited Processing Requested" took more than 30 days, hardly any of the others: nine in ten of the
+ * complex ones do, which are never expedited, and that was told. So many of a value's late cases with one other value, late so many times as often, are its cases.
+ */
+const NEARLY_ALL = 0.9, MORE_OFTEN = 1.5;
+
 export function* longTailSlices(traces: readonly Trace[], { table, running, end }: Pick<LogCases, "table" | "running" | "end">, breakdowns: readonly AttributeBreakdown[], measure: SpanMeasure, dayHours: number | null = null): Slices<LongTail[]> {
   const { names, offsets, steps, ends } = table, size = table.ids.length, count = names.length;
   if (size < 2 * FEWEST || count < 2 || count > 200) return [];
@@ -73,6 +79,19 @@ export function* longTailSlices(traces: readonly Trace[], { table, running, end 
   }
   const times = roundTimes(dayHours), bands = times.length + 1, errors = errorsAmong(Math.max(1, pairs.length * placed.reduce((sum, { rows }) => sum + rows, 0) * 3));
   const months = startPeriods(numbersOf(Float64Array, size, (_, index) => offsets[index] < offsets[index + 1] ? ends[offsets[index]] : NaN));
+  /** Whether nearly all of the late cases of a value have one value of another column in common, whose cases are late far more often still. */
+  const saidByAnother = (entry: AttributeBreakdown, late: Uint8Array, holds: Int8Array): boolean => placed.some((other) => {
+    if (other.entry.key === entry.key) return false;
+    const cases = new Int32Array(other.rows + 1), all = new Int32Array(other.rows + 1), own = new Int32Array(other.rows + 1);
+    let held = 0, of = 0;
+    for (let index = 0; index < size; index++) if (holds[index] >= 0) {
+      const row = other.of[index], its = holds[index] === 1;
+      if (its) { of++; held += late[index]; }
+      if (row < 0) continue;
+      cases[row]++; all[row] += late[index]; if (its) own[row] += late[index];
+    }
+    return own.some((count, row) => row < other.rows && count >= NEARLY_ALL * held && all[row] / cases[row] >= MORE_OFTEN * held / of);
+  });
   const found: (LongTail & { beyond: number })[] = [];
   for (const { from, to } of pairs) {
     // How long each case took, NaN where it did not do both, went a longer way round, or cannot be told yet.
@@ -133,7 +152,7 @@ export function* longTailSlices(traces: readonly Trace[], { table, running, end 
         if (!Number.isFinite(slower) || best.held / best.cases < BEYOND_SLOWER * rest.filter((value) => value * slower > times[cut].seconds).length / rest.length) continue;
         const late = new Uint8Array(size), holds = Int8Array.from(of, (at) => at < 0 ? -1 : Number(at === row));
         for (let index = 0; index < size; index++) { if (Number.isNaN(took[index])) holds[index] = -1; else if (band[index] > cut) late[index] = 1; }
-        if (onlyOtherMonths(late, holds, months)) continue;
+        if (onlyOtherMonths(late, holds, months) || saidByAnother(entry, late, holds)) continue;
         const value = { key: entry.key, level: entry.level, row: entry.values[row] };
         found.push({ ...value, label: labelOf({ column: { entry }, row }), from, to, cut: times[cut], ...counts, ids: Int32Array.from(late.keys()).filter((index) => late[index] === 1 && holds[index] === 1) });
       }

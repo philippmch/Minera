@@ -19,13 +19,18 @@ const GOODS = named("hs|hs ?code|hts|htsus|taric|tariff(?: (?:code|no|number|hea
 const DIAGNOSIS = named("icd|icd ?(?:9|10|11)?(?: (?:cm|gm))?(?: ?code)?|(?:\\w+ )?diagnos[ei]s?(?: ?codes?)?|(?:principal|primary|main|admission|discharge) dx|dx|dx ?code|hauptdiagnose|diagnostic|diagnostico|diagnosi|cie ?10");
 const ACCOUNT = named("g l account|gl ?account|gl ?code|general ledger account|hkont|saknr|sachkonto|kostenart|cost element|kostenstelle|kostl|cost cent(?:er|re)|konto|compte|cuenta contable|grootboekrekening");
 
-/** How a column's codes are cut: digits of one length (with the zeros a spreadsheet took from them), the three signs of a diagnosis, or the letters of a British postcode. */
-export interface CodeGroup { at: number; kind: "digits" | "signs" | "letters"; first: number; length?: number }
+/** Round LM-C327: a place by its letter: the stands "C1" to "C24" lie on one pier, the bins "A-12-03" in one aisle. Told one by one, four of 72 stands had a wait of 10 minutes, the others 3, where all of pier C have. */
+const PLACE = named("(?:\\w+ )?(?:stands?|gates?|bays?|bins?|slots?|aisles?|shelf|rack|room|berth|dock|desk|stall|pitch|cell|bed)(?: ?(?:no|nr|number|id|code|location|name))?|(?:storage|bin|shelf|rack|warehouse|pick(?:ing)?|putaway|stock) ?(?:location|position|place|bin)|lgpla|(?:source|destination) (?:location|bin)|(?:stell|lager|park|liege) ?platz|regal|tor|raum|zimmer|emplacement|quai|salle|chambre|ubicacion|muelle|posizione|stanza|locatie|magazijnlocatie");
+/** An airline by the first two signs of its flights. */
+const FLIGHT = named("flight|flight ?(?:no|nr|number|id|code)|flug|flugnummer|flugnr|vuelo|vol|volo|vlucht|vluchtnummer");
+/** How a column's codes are cut: digits of one length (with the zeros a spreadsheet took from them), the three signs of a diagnosis, or the letters of a British postcode or of a place, and the two signs of an airline. */
+export interface CodeGroup { at: number; kind: "digits" | "signs" | "letters" | "place" | "flight"; first: number; length?: number }
 
 const DIGITS = /^\d{4,10}(?:\.0)?$/, ICD = /^[A-TV-Z]\d[\dA-Z](?:\.?[\dA-Z]{1,4})?$/i, BRITISH = /^[A-Z]{1,2}\d[\dA-Z]? ?\d[A-Z]{2}$/i;
+const PLACED = /^([A-Z]{1,3})[-. ]?\d{1,4}(?:[-./ ]?(?:\d{1,4}|[A-Z]))*$/i, FLOWN = /^([A-Z]{2}|[A-Z]\d|\d[A-Z]) ?\d{1,4}[A-Z]?(?:$|[/ ])/i;
 const NOTHING = /^(?:n\/?a|null|none|nan|unknown|unbekannt|-+|\?)?$/i;
 /** Rows a table has at least with such a code, how many different ones, how many groups at most and how many codes each has at least on average. */
-const ROWS = 30, CODES = 15, MOST_GROUPS = 25, EACH = 3, MOST_COLUMNS = 3;
+const ROWS = 30, CODES = 15, PLACES = 8, MOST_GROUPS = 25, EACH = 3, MOST_COLUMNS = 3;
 /** The part of the codes that must be written as such, and of those the part that must have the same length. */
 const WRITTEN = 0.9, SAME_LENGTH = 0.8;
 
@@ -37,6 +42,7 @@ export const isGroupColumn = (name: string, names: readonly string[]): boolean =
 export function codeGroup(cell: string, { kind, first, length = 0 }: Pick<CodeGroup, "kind" | "first" | "length">): string {
   const text = cell.trim().toUpperCase();
   if (kind === "letters") return BRITISH.test(text) ? `${/^[A-Z]+/.exec(text)![0]}…` : "";
+  if (kind === "place" || kind === "flight") { const begins = (kind === "place" ? PLACED : FLOWN).exec(text)?.[1]; return begins ? `${begins}…` : ""; }
   if (kind === "signs") return ICD.test(text) ? `${text.slice(0, first)}…` : "";
   if (!DIGITS.test(text)) return "";
   const digits = text.replace(/\.0$/, ""), whole = digits.length === length - 1 ? `0${digits}` : digits;
@@ -44,19 +50,20 @@ export function codeGroup(cell: string, { kind, first, length = 0 }: Pick<CodeGr
 }
 
 /** Whether a column is called for such codes: only then more of a table is looked at than its first rows. */
-const codesNamed = (name: string) => { const own = words(name); return [POSTAL, GOODS, DIAGNOSIS, ACCOUNT].some((names) => names.test(own)); };
+const codesNamed = (name: string) => { const own = words(name); return [POSTAL, GOODS, DIAGNOSIS, ACCOUNT, PLACE, FLIGHT].some((names) => names.test(own)); };
 
 /** The columns with such codes, and how each is grouped: by as many signs as leave a few codes in each group. */
 export function codeGroups(names: readonly string[], rows: readonly (readonly string[])[]): CodeGroup[] {
   return names.flatMap((name, at): CodeGroup[] => {
-    const own = words(name), postal = POSTAL.test(own), goods = GOODS.test(own), diagnosis = DIAGNOSIS.test(own);
-    if (!postal && !goods && !diagnosis && !ACCOUNT.test(own) || names.includes(groupColumn(name))) return [];
+    const own = words(name), postal = POSTAL.test(own), goods = GOODS.test(own), diagnosis = DIAGNOSIS.test(own), place = PLACE.test(own), flight = FLIGHT.test(own);
+    if (!postal && !goods && !diagnosis && !place && !flight && !ACCOUNT.test(own) || names.includes(groupColumn(name))) return [];
     const cells = rows.map((row) => (row[at] ?? "").trim()).filter((cell) => !NOTHING.test(cell)), codes = new Set(cells);
-    if (cells.length < ROWS || codes.size < CODES) return [];
+    if (cells.length < ROWS || codes.size < (place ? PLACES : CODES)) return [];
     const most = (test: RegExp) => cells.filter((cell) => test.test(cell)).length >= WRITTEN * cells.length;
     const tries: Omit<CodeGroup, "at">[] = [];
     if (postal && most(BRITISH)) tries.push({ kind: "letters", first: 2 });
     else if (diagnosis && most(ICD)) tries.push({ kind: "signs", first: 3 }, { kind: "signs", first: 1 });
+    else if (place || flight) { const kind = place ? "place" as const : "flight" as const; if (most(place ? PLACED : FLOWN)) tries.push({ kind, first: 0 }); }
     else if (!diagnosis && most(DIGITS)) {
       const lengths = cells.filter((cell) => DIGITS.test(cell)).map((cell) => cell.replace(/\.0$/, "").length), length = Math.max(...lengths);
       if (lengths.filter((own) => own === length).length < SAME_LENGTH * lengths.length || lengths.some((own) => own < length - 1)) return [];

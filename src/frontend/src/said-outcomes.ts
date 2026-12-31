@@ -20,6 +20,7 @@ import { inChunks, type Slices } from "./slices";
 import { stepOutcomeSlices, type StepOutcome } from "./step-outcomes";
 import type { ComparisonText } from "./compare";
 import { DID_NOT_COME } from "./not-come";
+import { isRefusal } from "./verdict-words";
 import type { FlatCases } from "./flat-cases";
 import type { Trace } from "./types";
 
@@ -36,7 +37,7 @@ const SAYS_IT = 0.9, MOST_OF_THEM = 0.5;
 const GO_THERE = 0.95, HARDLY = 0.05;
 /** Round LM-C285: the part of a value's cases that end with the same step as those with the most common value, for both to be what came of the cases. */
 const STAND_THERE = 0.8;
-/** "State" is where somebody lives more often than how a case stands. */
+/** "State" is where somebody lives more often than how a case stands. Round LM-C327: but not where one of them is "Deserta" or "Cancelado": 24% of the works tenders have Stato "Deserta", 8% of the others. */
 const A_PLACE = /(^|[^a-z])(state|stato|estado)([^a-z]|$)/i;
 
 /** Round OZ: what was paid, and what is left to pay, is what came of a ticket in money: "60% of the cases with total_payments “0” have ticket_queue “Notice”". */
@@ -58,7 +59,7 @@ export const cameToNothing = (value: string): boolean => WENT_WRONG.test(value) 
 const marks = (entry: AttributeBreakdown, size: number): boolean => entry.distinct === 1 && 2 * entry.cases < size && saysWhether(entry.key, entry.values);
 
 const holdsOutcome = (entry: AttributeBreakdown, size: number): boolean => (entry.level === "case" || Boolean(entry.perCase)) && !entry.restates && !entry.dates && !entry.list && !entry.numeric
-  && (marks(entry, size) || entry.distinct > 1 && entry.distinct <= MOST_VALUES && entry.cases >= GIVEN * size && (saysOutcome(entry.key) || verdicts(entry.values) || saysWhether(entry.key, entry.values))) && !givesOpinion(entry.key, entry.cases, size) && !saysBilled(entry.key) && !A_PLACE.test(entry.key);
+  && (marks(entry, size) || entry.distinct > 1 && entry.distinct <= MOST_VALUES && entry.cases >= GIVEN * size && (saysOutcome(entry.key) || verdicts(entry.values) || saysWhether(entry.key, entry.values))) && !givesOpinion(entry.key, entry.cases, size) && !saysBilled(entry.key) && !(A_PLACE.test(entry.key) && !entry.values.some(({ value }) => cameToNothing(value) || NOT_THERE.test(value)));
 
 /** Round LM-C287: a result is written down once a case is over: with a fifth of them still open, too few had one of the theses for it to be asked who fails. */
 const overOf = (running: Uint8Array): number => running.reduce((sum, state) => sum + Number(state !== RUNNING), 0);
@@ -160,9 +161,12 @@ export function cameOutSentence({ column, cases, values }: CameOut): ComparisonT
   return [...told.flat(), "."];
 }
 
+/** How far two shares may lie apart to be the same told at two steps. */
+const SAME_SHARE = 0.03;
 /** Round PF: without what comes next where the cases say it already: that 37% of those moved out of "ICU-2" are readmitted to intensive care, which mostly is their very next step. */
 export const withoutNextOfCases = (said: readonly SaidOutcome[], combined: readonly CombinedCause[], names: readonly string[], outcomes: readonly OutcomeStandOut[] = []): SaidOutcome[] => said.filter((item) => !item.next || !combined.some(({ causes: [cause, other], comes }) =>
-  comes && !other && cause.kind === "on" && names[comes.step] === item.value && names[cause.step] === item.on && item.label === `${cause.key} ${cause.words}`)
+  // Round LM-C327: nor that a tray is washed again after "Washer Unload" with machine "WD3" in 24% of the times, where 24% of those with it on "Washer Load" are.
+  comes && !other && cause.kind === "on" && names[comes.step] === item.value && (names[cause.step] === item.on || Math.abs(comes.held / comes.cases - item.held / item.cases) <= SAME_SHARE) && item.label === `${cause.key} ${cause.words}`)
   // Round LM-C300: that 20% of the bags with transfer "CDG" are mishandled once unloaded, and that "Mishandled" comes next in 21% of the times after "Unloaded" with airport "CDG".
   && !outcomes.some(({ after, step, twin, label }) => after && names[after.step] === item.on && [step, twin].some((own) => own !== undefined && names[own] === item.value) && quotedValue(label) !== null && quotedValue(label) === quotedValue(item.label)));
 /** Round LM-C305: nor that "On Hold" comes next after "In Progress" with company "Halden Services" where the same is told of the person of that name. */
@@ -174,21 +178,24 @@ const ALL_OF_THEM = 0.02;
  * Round LM-C303: 22% of the orthopaedic operations are cancelled on the day, 4% of the others: beside it stood that 78% of them "go through “In theatre”",
  * and that 74% of the planned ones do. What a column says came of the cases names why; that they come no further then is not told again.
  */
-const cancelledShares = (said: readonly SaidOutcome[]): ReadonlyMap<string, number> => {
-  const shares = new Map<string, number>(), add = (labels: readonly string[], { cases, held, others, othersHeld }: OutcomeShares) => { if (cases && held / cases > othersHeld / Math.max(1, others)) shares.set([...labels].sort().join("\u0000"), held / cases); };
-  for (const item of said) if (item.on === undefined && NOT_THERE.test(item.value)) { add([item.label], item); if (item.within) add([item.label, item.within.label], item.within.there); }
+const cancelledShares = (said: readonly SaidOutcome[]): ReadonlyMap<string, Off> => {
+  const shares = new Map<string, Off>(), add = (labels: readonly string[], value: string, { cases, held, others, othersHeld }: OutcomeShares) => { const alone = NOT_THERE.test(value); if ((alone || cameToNothing(value) || isRefusal(value)) && cases && held / cases > othersHeld / Math.max(1, others)) shares.set([...labels].sort().join("\u0000"), { share: held / cases, ...(alone ? {} : { others: othersHeld / Math.max(1, others) }) }); };
+  for (const item of said) if (item.on === undefined) { add([item.label], item.value, item); if (item.within) add([item.label, item.within.label], item.value, item.within.there); }
   return shares;
 };
+/** Round LM-C327: `others`: of what does not say by itself that a case goes no further, their share must fit, too: 28% of one model's laptops have deploymentState "failure", 2% of the others, and 72% and 98% "end with “Account setup”". */
+interface Off { share: number; others?: number }
+const near = (a: number, b: number): boolean => Math.abs(a - b) <= ALL_OF_THEM;
 /** What is said of a case that did not go on: only this explains steps it lacks. Round LM-C306: or of a tender nobody won. */
-const NOT_THERE = new RegExp(`(?:cancel|annul|storn|withdr|abandon|abgesagt|abgebrochen|ausgefallen|zurückgezogen|afgezegd|geannuleerd|inst[aä]lld|aflyst|avlyst|odwołan|iptal|^aufgehoben$|sans suite|infructueu|desiert|^unieważnion)|${DID_NOT_COME.source}`, "iu");
-const onlyLacks = (shares: ReadonlyMap<string, number>, labels: readonly string[], { cases, held, others, othersHeld }: OutcomeShares): boolean => {
-  const share = shares.get([...labels].sort().join("\u0000"));
-  return share !== undefined && held / cases < othersHeld / others && Math.abs(1 - held / cases - share) <= ALL_OF_THEM;
+const NOT_THERE = new RegExp(`(?:cancel|annul|storn|withdr|abandon|abgesagt|abgebrochen|ausgefallen|zurückgezogen|afgezegd|geannuleerd|inst[aä]lld|aflyst|avlyst|odwołan|iptal|^aufgehoben$|sans suite|infructueu|desiert|^desert[ao]$|^unieważnion)|${DID_NOT_COME.source}`, "iu");
+const onlyLacks = (shares: ReadonlyMap<string, Off>, labels: readonly string[], { cases, held, others, othersHeld }: OutcomeShares): boolean => {
+  const off = shares.get([...labels].sort().join("\u0000"));
+  return off !== undefined && held / cases < othersHeld / others && near(1 - held / cases, off.share) && (off.others === undefined || near(1 - othersHeld / others, off.others));
 };
 /** Round LM-C306: and that 36% of the roofers' tenders "end with “Submission am”" where 36% of them have Status "aufgehoben": where the others go on is where the case was called off. */
-const onlyStops = (shares: ReadonlyMap<string, number>, labels: readonly string[], { cases, held, others, othersHeld }: OutcomeShares): boolean => {
-  const share = shares.get([...labels].sort().join("\u0000"));
-  return share !== undefined && held / cases > othersHeld / others && Math.abs(held / cases - share) <= ALL_OF_THEM;
+const onlyStops = (shares: ReadonlyMap<string, Off>, labels: readonly string[], { cases, held, others, othersHeld }: OutcomeShares): boolean => {
+  const off = shares.get([...labels].sort().join("\u0000"));
+  return off !== undefined && held / cases > othersHeld / others && near(held / cases, off.share) && (off.others === undefined || near(othersHeld / others, off.others));
 };
 /** Whether it is told of the cases with a value (`label`: "Gewerk “Dachdecker”") that they were called off, so that where they end says no more. */
 export const saidAsStopped = (said: readonly SaidOutcome[], label: string, shares: OutcomeShares): boolean => onlyStops(cancelledShares(said), [label], shares);
