@@ -74,6 +74,7 @@ import {bookedOn, EACH_ROW, filledInBy, fileWithRowNumbers, measuresOnly, rowCol
 import {casesByPause, comesBack, EACH_DAY, fileWithVisits, guessedVisits, likelyPause, newCaseText, PAUSES, pausesOffered, READ_AHEAD, readComings, WHOLE_TABLE} from "../csv-visits";
 import {columnNamesProblem, fileWithColumnNames, numberedColumns} from "../csv-headerless";
 import {stepPairs} from "../csv-step-pairs";
+import {wholeOfTries} from "../csv-tries";
 import {columnDurationUnits, fileWithStepDurations, stepDurationColumns, stepDurationText, type StepDurationChoice} from "../csv-step-duration";
 import {fileWithStatusSteps, STATUS_ACTIVITY, statusName, statusPlan, statusTimes, statusTimesText, type StatusTimes} from "../csv-status-times";
 import {activityJoinText, carriedFieldsText, longTextFields, changeLogColumns, fileWithJoinedActivity, joinedName, rememberJoinedFile, slashDatesDayFirst, type ActivityJoin, type ChangeLogColumns, type JoinedFileChoice} from "../csv-activity-join";
@@ -275,6 +276,9 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   if (author) picked.resourceColumn = author;
   const called = nameOfId(names, rows, picked);
   if (called) picked.resourceColumn = called;
+  // Round LM-C324: a permit refused and asked for again under the next number is one piece of work.
+  const tried = wholeOfTries(names, rows, picked.caseColumn);
+  if (tried && !Object.values(picked).includes(tried)) picked.caseColumn = tried;
   return picked;
 }
 /** Round LM-C315: "buyer.name" ("Ministry of Health") beside "buyer.id" ("GB-GOR-1"), "agent_name" beside "agent_id": the same people, by the names one knows them by. */

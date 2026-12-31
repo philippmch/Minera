@@ -29,7 +29,7 @@ export function stepOutcomes(names: readonly string[], rows: readonly (readonly 
     const over = CLOSED.test(step) ? closedAs(names, rows, own, dated) : undefined;
     if (over) { date.outcome = over; continue; }
     const found = says.find(({ words }) => words === step || words.startsWith(`${step} `) && SAYS_IT.test(words.slice(step.length + 1)) || step.startsWith(`${words} `) && SAYS_IT.test(words) && step.slice(words.length + 1) === "made");
-    if (!found) { const status = DECIDED.test(step) ? statusSaysIt(names, rows, own, dated) : undefined; if (status) date.outcome = status; continue; }
+    if (!found) { const status = DECIDED.test(step) ? statusSaysIt(names, rows, own, dated) : statusOfStep(names, rows, own, step, dated); if (status) date.outcome = status; continue; }
     const texts = new Set<string>();
     let on = 0, said = 0;
     for (const row of rows) {
@@ -80,6 +80,25 @@ function statusSaysIt(names: readonly string[], rows: readonly (readonly string[
     if (dated.has(name) || !STATUS.test(nameWords(name).join(" "))) return false;
     const texts = decided.map((row) => (row[at] ?? "").trim()), all = new Set(texts);
     return all.size > 1 && all.size <= MOST && texts.length >= AGAIN * all.size && [...all].every((text) => text.length <= LONGEST && isVerdict(text));
+  });
+}
+
+/** Rows with neither the step's date nor its status, at least, and the part of the others that must have both. */
+const NEITHER = 5, BOTH = 0.95, STATE_WORDS = ["status", "state"];
+/**
+ * Round LM-C324: "ballot_rtn_status" ("ACCEPTED", "WITNESS INFO INCOMPLETE") is what came of "ballot_rtn_dt", where it is filled in once that has its date
+ * and never before. A status that says how the row stands without one ("Pending" beside "Shipping status") is none.
+ */
+function statusOfStep(names: readonly string[], rows: readonly (readonly string[])[], own: number, step: string, dated: ReadonlySet<string>): string | undefined {
+  return names.find((name, at) => {
+    if (dated.has(name) || !STATE_WORDS.some((word) => stem(name) === `${step} ${word}`)) return false;
+    const texts = new Map<string, number>();
+    let both = 0, one = 0, neither = 0;
+    for (const row of rows) {
+      const text = (row[at] ?? "").trim(), says = text !== "" && !STAND_IN.test(text), on = (row[own] ?? "").trim() !== "";
+      if (says && on) { both++; texts.set(text, (texts.get(text) ?? 0) + 1); } else if (says || on) one++; else neither++;
+    }
+    return texts.size > 1 && texts.size <= MOST && neither >= NEITHER && both >= BOTH * (both + one) && both >= AGAIN * texts.size && [...texts.keys()].every((text) => text.length <= LONGEST && /\p{L}{2}/u.test(text));
   });
 }
 

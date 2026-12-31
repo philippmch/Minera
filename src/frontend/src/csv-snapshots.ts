@@ -13,6 +13,7 @@ import { forEachPieceOf } from "./csv-date-time";
 import { keepStepsTogether } from "./csv-step-marks";
 import { codedEvents } from "./event-codes";
 import { leanLog } from "./lean-cases";
+import { holdsState } from "./record-versions";
 import { SEEN_UNTIL } from "./step-durations";
 import { inChunks, inSlices, type Slices } from "./slices";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
@@ -137,6 +138,48 @@ export function* changesSlices(records: readonly string[], delimiter: string, at
   const kept: string[] = [], seen = new Map<number, string>();
   records.forEach((record, place) => { if (gone[place]) return; if (last.has(place)) seen.set(kept.length, last.get(place)!); kept.push(record); });
   return { kept, seen };
+}
+
+/** Round LM-C324: "Current Loan Delinquency Status (in words)" holds a state as well; a file at most that is looked through for it before it is opened (bytes), and the part of the first rows that may have a time of their own. */
+const IN_WORDS = /\s*\([^()]*\)$/;
+const LOOKED_THROUGH = 96 << 20, TIMES_APART = 1 / 3;
+/**
+ * Round LM-C324: a table that writes the state of each customer, loan or finding down every month, week or day is read by what changes as it opens. It
+ * opened with a step for every month: "90% of the cases do a step more than once, most often “active”", 176 different paths for 600 customers, and the way
+ * to the changes was an offer on the page. Null for any other table, and where the step is no state: a payment made every month was made each time.
+ */
+export async function fileWithStatesOnce(file: File, delimiter: string, columns: OrderColumns, apart: File, rows: readonly (readonly string[])[], names: readonly string[]): Promise<File | null> {
+  const [id, step, time] = [columns.id, columns.step, columns.time].map((name) => names.indexOf(name));
+  if (Math.min(id, step, time) < 0 || !holdsState(columns.step.replace(IN_WORDS, "")) || file.size > LOOKED_THROUGH || rows.length < ENOUGH || new Set(rows.map((row) => row[time])).size > TIMES_APART * rows.length) return null;
+  const records: string[] = [];
+  await forEachPieceOf(file, (text) => { for (const row of csvRecords(text, false, Number.POSITIVE_INFINITY)) records.push(row); });
+  const found = await inSlices(statesWritten(records.slice(1), delimiter, { id, step, time }));
+  if (!found) return null;
+  const said = (kept: number, all: number) => `The table writes each case's “${columns.step}” down ${everyText(found.hours)}; only the rows in which it changes are steps (${kept.toLocaleString("en-US")} of ${all.toLocaleString("en-US")}).`;
+  return fileWithChangesOnly(file, delimiter, columns, apart, said);
+}
+function* statesWritten(records: readonly string[], delimiter: string, at: { id: number; step: number; time: number }): Slices<Snapshots | null> {
+  const cases = new Map<string, { activity: number; when: number; timestamp: string }[]>(), steps = new Map<string, number>(), times = new Map<string, { when: number; timestamp: string } | null>();
+  let dayFirst = false;
+  yield* inChunks(records.length, (from, to) => {
+    const cells = records.slice(from, to).map((record) => csvHeaderNames(record, delimiter));
+    if (!from) dayFirst = dayFirstColumn(cells.slice(0, 1000).map((row) => row[at.time] ?? ""));
+    for (const row of cells) {
+      const id = (row[at.id] ?? "").trim(), step = (row[at.step] ?? "").trim(), text = (row[at.time] ?? "").trim();
+      let time = times.get(text);
+      if (time === undefined) { const when = parseStartTime(text, dayFirst); times.set(text, time = Number.isFinite(when) ? { when, timestamp: new Date(when).toISOString() } : null); }
+      if (!id || !time) continue;
+      let activity = steps.get(step);
+      if (activity === undefined) steps.set(step, activity = steps.size);
+      const list = cases.get(id);
+      if (list) list.push({ activity, ...time }); else cases.set(id, [{ activity, ...time }]);
+    }
+  });
+  const traces = [...cases.values()].map((events) => ({ events: events.sort((a, b) => a.when - b.when) }));
+  let events = 0, repeated = 0;
+  for (const { events: own } of traces) { events += own.length; for (let next = 1; next < own.length; next++) if (own[next].activity === own[next - 1].activity) repeated++; }
+  yield;
+  return yield* photographed(traces, { events, next: events - traces.length, repeated });
 }
 
 /** The table with only the rows in which a case's step changes; `apart` is the file as picked, to go back to. */

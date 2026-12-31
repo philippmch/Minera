@@ -977,12 +977,13 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   // record within the record ("author.id" of a service's answer) is that one's; neither has the rows as its events.
   const own = ids.some((id) => id.unique && !id.name.includes(".") && id.filled >= rows.length * 0.95);
   // Round LM-C111: nor has one of two or three values over a table ("number name" of a phone system's calls: Support, Sales), whose rows follow each other by chance.
+  // Round LM-C324: nor is "ballot_request_party" with its one or two values an id, for the "request" in it: a county's list of postal votes was refused.
   // Round LM-C311: an order has an id that never repeats, and three dates or more: that its customers' ids, its shop's or its app's stand together says nothing
   // (a shop's orders as Fivetran writes them, with 90 columns: "partially shipped" was a step, when the order was closed).
   const itself = common >= 3 && ids.some((id) => id.name === suggested.caseColumn && id.unique && id.filled >= rows.length * 0.95);
-  const comeInRuns = itself ? [] : ids.filter((id) => !id.unique && !(own && id.distinct <= 3 && id.filled >= 40) && !(own && (id.distinct === 1 || /^(?!case\b)[^\s.]+\.[^\s]/i.test(id.name))) && runs(id.name) >= (id.filled - id.distinct) * 0.5), repeating = comeInRuns[0];
+  const comeInRuns = itself ? [] : ids.filter((id) => !id.unique && !((own || !caseNamed(id.name)) && id.distinct <= 3 && id.filled >= 40) && !(own && (id.distinct === 1 || /^(?!case\b)[^\s.]+\.[^\s]/i.test(id.name))) && runs(id.name) >= (id.filled - id.distinct) * 0.5), repeating = comeInRuns[0];
   const comesBack = (name: string) => { const values = rows.map((row) => (row[names.indexOf(name)] ?? "").trim()).filter(Boolean), distinct = new Set(values).size; return values.length >= rows.length * 0.95 && distinct > 1 && values.length >= distinct * 1.5; };
-  if (listsTasks(names, rows, dates)) return null;
+  if (listsTasks(names, rows, dates) || tellsEvents(names, rows, dates)) return null;
   // Round LM-C114: an event with when it happened and when it came in (Paddle's "occurred_at" and "received_at", Google
   // Cloud's "timestamp" and "receiveTimestamp") is no case of two steps, whatever id each has of its own.
   const steps = dates.filter((date) => date.step).map((date) => plain(date.name.replace(/([a-z\d])([A-Z])/g, "$1_$2")).trim());
@@ -1050,6 +1051,19 @@ function lastOfClosed(names: readonly string[], rows: readonly string[][], dates
 
 /** When an event happened, and when whoever keeps it got it. */
 const HAPPENED = /^(?:event[ _]?)?(?:timestamp|time|occurred(?:[ _]?(?:at|on))?|happened(?:[ _]?(?:at|on))?)$/, CAME_IN = /^(?:event[ _]?|(?:server|client)[ _]?)?(?:upload(?:ed)?|receive[d]?|ingest(?:ed|ion)?|inserted|indexed|processed|published|delivered|loaded)(?:[ _]?(?:at|on|time|timestamp))?$/;
+
+/** The kind of an event, and when it came about, as a service's messages name both. */
+const EVENT_SAYS = /^(?:event|message|notification|activity|ereignis)[ _.-]?(?:type|name|kind|typ|art)$/, EVENT_AT = /^(?:event|message|notification|activity|ereignis)[ _.-]?(?:time|timestamp|date|datetime|at|zeit|occurred|occurred[ _]?at|created[ _]?at)$/;
+/**
+ * Round LM-C324: whether each row is a message of what happened ("event_type", "event_time") about something that comes back, with the thing's own dates in
+ * it ("object_data.actual_start_date_time" of the works in a street, planned and done): each message was a case of the thing's dates.
+ */
+function tellsEvents(names: readonly string[], rows: readonly string[][], dates: readonly MilestoneDate[]): boolean {
+  const bare = (name: string) => plain(name.replace(/([a-z\d])([A-Z])/g, "$1_$2")).trim(), kinds = (at: number) => new Set(rows.map((row) => (row[at] ?? "").trim()).filter(Boolean)).size;
+  if (rows.length < 20 || !dates.some((date) => EVENT_AT.test(bare(date.name)) && date.filled >= rows.length * 0.95)) return false;
+  return names.some((name, at) => EVENT_SAYS.test(bare(name)) && kinds(at) > 1 && kinds(at) <= rows.length * 0.2) &&
+    names.some((name, at) => caseNamed(name) && !dates.some((date) => date.name === name) && kinds(at) >= 5 && rows.filter((row) => (row[at] ?? "").trim()).length >= Math.max(rows.length * 0.9, 1.2 * kinds(at)));
+}
 
 /** What a list of tasks calls them ("Task subject", "Activity", "Work step"), and what they belong to ("Instance name", "Process ID", "Request"). */
 const TASK_NAME = /(^|[^a-z])(task|activity|step|operation|action|aufgabe|schritt|aktivitat|tatigkeit|tarea|tache|taak)([^a-z]|$)/, TASK_OF = /(^|[^a-z])(instance|process|case|request|order|workflow|vorgang|prozess|auftrag|fall|antrag|instanz|solicitud|proceso|dossier|zaak)([^a-z]|$)/;
@@ -1241,6 +1255,10 @@ export function gluedDate(name: string): string | undefined {
   return stem === undefined || /^(?:real|life|over|down|lead|date|unix|epoch|local|event|start|stop|finish|begin|birth|candi|vali|consoli)$/.test(stem) ? undefined : SHORTENED[stem] ?? stem.charAt(0).toUpperCase() + stem.slice(1);
 }
 
+/** Round LM-C324: how the columns of databases shorten what was done, as the last word before "_dt": "ballot_rtn_dt" is "Ballot returned". */
+const CUT_DONE: Readonly<Record<string, string>> = { rtn: "returned", rtrn: "returned", req: "requested", rqst: "requested", send: "sent", rcvd: "received", recvd: "received", recd: "received", rcv: "received", rcpt: "received", appr: "approved", apprv: "approved", aprv: "approved", cmpl: "completed", cmplt: "completed", compl: "completed", canc: "cancelled", cncl: "cancelled", crt: "created", crtd: "created", shp: "shipped", shpd: "shipped", dlvr: "delivered", dlvd: "delivered", dlvrd: "delivered", iss: "issued", subm: "submitted", sbmt: "submitted", clsd: "closed", rjct: "rejected", rej: "rejected" };
+const saidWhole = (stem: string): string => stem.replace(/[a-z]+$/, (word) => Object.hasOwn(CUT_DONE, word) ? CUT_DONE[word] : word);
+
 /** Round LM-C290: what was done, and the word before its day in another language ("Zurückgegeben am", "Validé le", "Pagado el", "Ontvangen op"). */
 const SAID_ON = /^(.*?(?:\p{L}{4,}(?:t|en)(?= am$| op$)|\p{L}{2,}(?:ée?s?|çue?|ise?|erte?)(?= le$)|\p{L}{2,}(?:[ai]d[oa]s?|ch[oa]|t[oa])(?= el$| em$| il$))) \p{L}{2}$/iu;
 /**
@@ -1278,6 +1296,9 @@ export function stepNameOf(name: string): string {
   // Round LM-C246: "Unit En Route Date/Time" (ImageTrend) says twice that it is a date, so neither word is the step's.
   const whole = zoneless(name), said = whole.replace(/(\S)\s+(?:date|datum|fecha)\s*(?:&|\+|\/|and|und|y)\s*(?:time|uhrzeit|zeit|hora)$/i, "$1");
   if (said !== whole && /\s/.test(said)) return said;
+  // Round LM-C324: "Call 1 Date" is the first call: "Call 1: No answer", not "Call 1 Date: No answer".
+  const [, numbered] = /^(\p{L}.*\s#?\d{1,2})\s+(?:date|time|date\/time|datetime|datum|fecha|data|zeit)$/iu.exec(whole) ?? [];
+  if (numbered) return numbered;
   const trimmed = oneDateWord(whole).replace(/(\S)\s+(?:dttm|datetime|timestamp)$/i, "$1").replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent|won|lost|done))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
   const done = SAID_ON.exec(trimmed)?.[1];
   if (done) return done;
@@ -1285,7 +1306,7 @@ export function stepNameOf(name: string): string {
   if (ahead !== trimmed) return ahead;
   if (/\s/.test(trimmed) || !/[_a-z]/.test(trimmed)) return trimmed;
   if (!/_|[a-z][A-Z]/.test(trimmed) && trimmed !== trimmed.toLowerCase()) return trimmed;
-  const stem = stepStem(trimmed);
+  const stem = saidWhole(stepStem(trimmed));
   if (!stem || DATE_WORD.test(stem)) return trimmed;
   return stem.charAt(0).toUpperCase() + stem.slice(1);
 }
@@ -1341,6 +1362,11 @@ const OPENER_NAME = /^(creator|author|reporter|requester|submitter|ersteller|erf
 /** Two stems for the same act: "approval" and "approved", "ship" and "shipped", "freigabe" and "freigegeben". */
 function sameAct(a: string, b: string): boolean {
   if (a === b) return true;
+  // Round LM-C324: the second of its kind is another one: "Call 1 Agent" did "Call 1 Date", and the agents of a lead's other four calls were nobody's. Those
+  // of one number are compared without it ("Approver 2", "Approval 2 date").
+  const [one, other] = [a, b].map((name) => /^(.*\D)?(\d+)$/.exec(name));
+  if ((one?.[2] ?? "") !== (other?.[2] ?? "")) return false;
+  if (one?.[1]?.trim() && other?.[1]?.trim()) return sameAct(one[1].trim(), other[1].trim());
   let common = 0;
   while (common < a.length && common < b.length && a[common] === b[common]) common++;
   return common >= 4 && common >= Math.min(a.length, b.length) - 3 && !a.slice(common).includes(" ") && !b.slice(common).includes(" ");
@@ -1350,7 +1376,7 @@ function sameAct(a: string, b: string): boolean {
 const PERSON_WORD = /^(operator|user|worker|employee|staff|agent|clerk|nurse|doctor|surgeon|technician|person|mitarbeiter|bearbeiter|werker)$/;
 
 /** Round LM-C245: who did a step, in one word: "Approver" beside "Approval Date". Not a "Receiver" or a "Shipper", who are companies as often. */
-const DOER = /^(?:approver|reviewer|verifier|validator|inspector|assessor|auditor|checker|examiner|tester|packer|picker|assigner|dispatcher|genehmiger|freigeber|prufer|approbateur|valideur|verificateur|aprobador|revisor|aprovador)$/;
+const DOER = /^(?:approver|interviewer|reviewer|verifier|validator|inspector|assessor|auditor|checker|examiner|tester|packer|picker|assigner|dispatcher|genehmiger|freigeber|prufer|approbateur|valideur|verificateur|aprobador|revisor|aprovador)$/;
 const DECIDER = /^(?:approver|decider)$/;
 /** Round LM-C245: names in capitals without a gap: "INITIATEDBY" beside "DATETIMEINIT", "DISPATCHTO" beside "DATEDISPATCHTO" (Cityworks). */
 const gluedBy = (word: string): string[] => { const found = /^([a-z]{4,})(by)$/.exec(word); return found ? [found[1], found[2]] : [word]; };
@@ -1378,6 +1404,8 @@ export function stepByColumns(names: readonly string[], rows: readonly string[][
     if (words.length === 1 && DECIDER.test(words[0]) && steps.some((step) => /^deci(?:sion|ded)$/.test(stepStem(step)))) { if (!byStem.has("decision")) byStem.set("decision", name); continue; }
     if (words.length === 1 && (DOER.test(words[0]) || /^(?:dispatch|assign|refer)(?:ed)?to$/.test(words[0]))) { if (!byStem.has(words[0])) byStem.set(words[0], name); continue; }
     if (words.length > 1 && words[words.length - 1] === "id" && words[words.length - 2] === "by") words.pop();
+    // Round LM-C324: "Approver 2", "Interviewer 2" beside "Approval 2 date", and "Agent 2" beside "Call 2".
+    if (words.length === 2 && /^\d+$/.test(words[1]) && DOER.test(words[0])) { const stem = words.join(" "); if (!byStem.has(stem)) byStem.set(stem, name); continue; }
     const last = words[words.length - 1], leading = words.length > 1 && !PERSON_WORD.test(last) && PERSON_WORD.test(words[0]);
     if (words.length < 2 || !leading && !/^(by|von|door|par|por)$/.test(last) && !PERSON_WORD.test(last)) continue;
     const stem = (leading ? words.slice(1) : words.slice(0, -1)).filter((word, at) => !(at === 0 && PREFIX_WORD.test(word))).join(" ");

@@ -80,6 +80,8 @@ export function* stepResultSlices(traces: readonly Trace[], width: number, break
     if (wrong) badCases.push(index);
   } });
   if (badCases.length < SOME_BAD) return null;
+  // Round LM-C324: "“PERMIT_REFUSED” goes wrong most often, in 100% of its 77 times (“refused”)": where every step always comes out alike, the column says what the steps' names say.
+  if (bad.every((count, step) => count === 0 || count === times[step])) return null;
   const steps = Array.from({ length: width }, (_, step): StepResult => { const [most, often] = [...worst[step]].sort((a, b) => b[1] - a[1])[0] ?? [0, 0]; return { step, times: times[step], bad: bad[step], worst: values[most - 1] ?? null, worstTimes: often, cases: cases[step], firstBad: firstBad[step] }; }).filter((item) => item.times > 0);
   return { column: entry.key, steps, cases: withResult, bad: badCases };
 }

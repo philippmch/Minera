@@ -311,7 +311,8 @@ export function* skippedStepSlices({ table, running }: Pick<LogCases, "table" | 
       if (step === to || step === then || only !== undefined && !(after && step === only) || own < FEWEST || rest < FEWEST || own > SOME * along.length || all < HOLDERS) continue;
       looked++;
       yield;
-      if (comesAfter(step)) continue;
+      // Round LM-C324: "35% of the cases with “Call 1: No answer” go on to “Call 2: No answer”, 7% of those without it": the second is there only after a first that came to nothing.
+      if (nextInNumber(names[step], names[then]) || comesAfter(step)) continue;
       // Round LM-C264: all orders that customers cancel were on back-order. That a case is given up only after a step is laid out in no process.
       const givenUp = GIVEN_UP.test(names[then]) && held[key] >= SOMETIMES * own;
       if (!givenUp && others < Math.max(2, LAID_OUT * rest) || others > COMES_ANYWAY * rest || !wide(held[key] / own, others / rest) || held[key] >= MOST_GO * own && (after || others <= HARDLY * rest)) continue;
@@ -395,6 +396,10 @@ function overlap(a: Int32Array, b: Int32Array): number {
   for (let one = 0, other = 0; one < a.length && other < b.length;) { if (a[one] === b[other]) both++; if (a[one] <= b[other]) one++; else other++; }
   return both / Math.max(1, Math.min(a.length, b.length));
 }
+
+const NUMBERED = /^(\D*)(\d+)(?!\d)/;
+/** Whether two steps are the same thing done once and the next time ("Call 1: No answer", "Call 2: Booked"). */
+export const nextInNumber = (one: string, other: string): boolean => { const [first, second] = [one, other].map((name) => NUMBERED.exec(name)); return Boolean(first && second && first[1] && first[1] === second[1] && Number(second[2]) === Number(first[2]) + 1); };
 
 /** "Where “Test run” is left out before “Order closed”, 30% of the cases go on to “Order reopened”, otherwise 5%." */
 export function skippedStepSentence({ step, to, then, twin, without, rest, straight, half, mostly, branch, extra, after, from, ofThose }: Omit<SkippedStep, "ids">, names: readonly string[]): ComparisonText[] {

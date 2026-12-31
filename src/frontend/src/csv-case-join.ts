@@ -64,6 +64,27 @@ function readingOf(runs: Iterable<readonly string[]>): { unsure: number; again: 
   return { unsure: unsure / Math.max(1, pairs), again: again / Math.max(1, steps) };
 }
 
+/** What a scanner found, by its id or its name, and what it found it on. */
+const FINDING = /^(?:plugin|qid|cve|vuln|vulnerability|weakness|signature|finding|check|control|rule|policy|advisory|misconfiguration)s?[ _.-]?(?:id|no|nr|number|name|title|key|code)?$/, FOUND_ON = /^(?:asset|host|machine|server|computer|device|instance|endpoint|resource|target|dns|netbios|fqdn|system|image|container|repository|repo)(?:[ _.-]?(?:name|id|uuid|arn|identifier|fqdn))?$|^hostname$/, ADDRESS = /^(?:host[ _.-]?|asset[ _.-]?)?ip(?:[ _.-]?(?:v4)?[ _.-]?address)?$/;
+/** Rows of one moment that name another machine each, at least, and those that share it with a row of the same finding. */
+const ONE_EACH = 0.9, AT_ONCE = 0.3;
+/**
+ * Round LM-C324: a scanner's weekly list has a row for each finding on each machine ("Plugin ID", "Asset Name", "Vulnerability State"): the plugin was the
+ * case, six of them with the states of all machines mixed. One finding is a plugin on a machine: at each moment there is one row of the two.
+ */
+function findingOn(names: readonly string[], rows: readonly (readonly string[])[], caseColumn: string, time: string | undefined): string | null {
+  const words = (name: string) => plain(name).trim(), at = names.indexOf(time ?? ""), id = names.indexOf(caseColumn), cell = (row: readonly string[], place: number) => (row[place] ?? "").trim();
+  if (at < 0 || rows.length < 20 || !names.some((name) => FINDING.test(words(name)))) return null;
+  const ways = FINDING.test(words(caseColumn)) ? [FOUND_ON, ADDRESS] : FOUND_ON.test(words(caseColumn)) || ADDRESS.test(words(caseColumn)) ? [FINDING] : [];
+  const held = rows.filter((row) => cell(row, at) && cell(row, id)), moments = (place?: number) => new Set(held.map((row) => [cell(row, at), cell(row, id), place === undefined ? "" : cell(row, place)].join("\0"))).size;
+  if (held.length < rows.length * 0.95 || moments() > (1 - AT_ONCE) * held.length) return null;
+  for (const way of ways) {
+    const found = names.find((name, place) => place !== id && way.test(words(name)) && held.filter((row) => cell(row, place)).length >= held.length * 0.95 && moments(place) >= ONE_EACH * held.length);
+    if (found !== undefined) return found;
+  }
+  return null;
+}
+
 /**
  * The column that parts the cases guessed into those meant: a machine's connectors or spindles, where the steps follow each
  * other far more surely within each, or a site, company or year that numbers its cases by itself. Each part must go
@@ -78,6 +99,8 @@ export async function guessedCaseBeside(file: File, delimiter: string, names: re
   if (mails && mails.recipient === caseColumn) return mails.mailing;
   const other = otherHalfOfName(names, rows, caseColumn!);
   if (other) return other;
+  const finding = findingOn(names, rows, caseColumn!, [columns.time].flat()[0]);
+  if (finding) return finding;
   const thing = machineNamed(caseColumn!) || comesBack(caseColumn!) || /(^|[^a-z])(charge ?point|charger|evse|station|line|linie|unit|terminal|pump|press|oven|tank)([^a-z]|$)/.test(plain(caseColumn!).replace(/[_-]/g, " "));
   const cell = (row: readonly string[], at: number) => (row[at] ?? "").trim(), times = new Set([columns.time, columns.start ?? []].flat());
   const daily = RUNS_DAILY.test(plain(caseColumn!)), dayOf = (name: string, at: number) => (daily || DAY_OF.test(plain(name))) && rows.every((row) => !cell(row, at) || looksLikeDateOnly(cell(row, at)));

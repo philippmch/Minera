@@ -430,17 +430,21 @@ function* gapSlices(traces: readonly Trace[], columns: readonly AttributeBreakdo
   const { size, steps, again, start, did, over, ways, periods } = read, found = yield* missingValueSlices(traces, columns);
   interface Told { gap: (typeof found)[0]; weight: number; comes?: CombinedCause["comes"]; waits?: CombinedCause["waits"]; }
   const counted: { gap: (typeof found)[0]; cases: number[]; sides: number[]; held: Int32Array[] }[] = [], late = new Set<string>();
+  // Round LM-C324: "Call 3: No answer" and "Call 3: Booked" are one call: who made it is known of all who were called a third time.
+  const parted = table.names.map((name) => /^(.+?): /.exec(name)?.[1] ?? ""), whole = [...new Set(parted)].filter((name) => name && parted.indexOf(name) !== parted.lastIndexOf(name)), partOf = Int32Array.from(parted, (name) => whole.indexOf(name));
   for (const gap of found) {
-    const { lacks } = gap, cases = [0, 0], sides = [0, 0], held = [new Int32Array(steps.length), new Int32Array(steps.length)];
+    const { lacks } = gap, any = [new Int32Array(whole.length), new Int32Array(whole.length)], last = new Int32Array(whole.length).fill(-1), cases = [0, 0], sides = [0, 0], held = [new Int32Array(steps.length), new Int32Array(steps.length)];
     yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) {
       const side = lacks[index];
       sides[side]++;
       if (!over[index]) continue;
       cases[side]++;
       for (let at = start[index]; at < start[index + 1]; at++) held[side][did[at]]++;
+      if (whole.length) for (let at = table.offsets[index]; at < table.offsets[index + 1]; at++) { const part = partOf[table.steps[at]]; if (part >= 0 && last[part] !== index) { last[part] = index; any[side][part]++; } }
     } });
     // "Refusal reason" is given once a case is refused, and an invoice number once there is an invoice.
-    if (Math.min(...cases) >= FEWEST && steps.some((_, step) => { const share = held[1][step] / cases[1], beside = held[0][step] / cases[0]; return again[step] !== 1 && (beside >= ALWAYS && share <= FILLED_IN || share >= ALWAYS && beside <= NEVER); })) late.add(gap.key);
+    const comesLate = whole.some((_, part) => any[1][part] <= NEVER * cases[1] && any[0][part] >= ALWAYS * cases[0]);
+    if (Math.min(...cases) >= FEWEST && (comesLate || steps.some((_, step) => { const share = held[1][step] / cases[1], beside = held[0][step] / cases[0]; return again[step] !== 1 && (beside >= ALWAYS && share <= FILLED_IN || share >= ALWAYS && beside <= NEVER); }))) late.add(gap.key);
     else counted.push({ gap, cases, sides, held });
   }
   // What else the cases may differ in: the other columns, and the month they began in.

@@ -15,7 +15,7 @@ import { areYears } from "./number-bands";
 import { codedColumn, codedEvents, readColumns } from "./event-codes";
 import { cellAt, leanLog } from "./lean-cases";
 import { inChunks, sharedSlices, type Slices } from "./slices";
-import { LIFECYCLE_COMPLETE, LIFECYCLE_START, findStartSource } from "./step-durations";
+import { LIFECYCLE_COMPLETE, LIFECYCLE_START, findStartSource, SEEN_UNTIL } from "./step-durations";
 import { readStored, writeStored } from "./storage";
 import { middleOf } from "./timing-overview";
 import type { Trace } from "./types";
@@ -297,8 +297,10 @@ function sidePairs(columns: readonly Seen[]): [Seen, Seen][] {
   return pairs;
 }
 
+/** Round LM-C324: cases looked at for how long their last state was seen: such a log has a row where a state changes (csv-snapshots.ts). */
+const STATES_SEEN = 200;
 export function* caseAmountSlices(traces: readonly Trace[], activities: readonly string[] = []): Slices<CaseAmounts> {
-  const size = traces.length, seen = new Map<string, Seen>();
+  const size = traces.length, seen = new Map<string, Seen>(), ofStates = traces.slice(0, STATES_SEEN).some(({ events }) => events.some((event) => filled(cellAt(event, SEEN_UNTIL))));
   const money = new Map<string, { level: "case" | "event"; key: string }>(), skipped = new Set<string>();
   const others = new Map<string, { level: "case" | "event"; key: string; sums: boolean; filled: number; numbers: number; values: Set<string>; before: string; of: number; varies: boolean }>();
   // Columns of two words at most that name a side ("S", "H"), by the words they hold.
@@ -441,7 +443,8 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     // Round LM-C100: a visit's cost goes up and down with the visits, though many cost the same, and so does each one's
     // "total cost"; a total of the case so far does not fall, and one put right stays near.
     const swings = own.some((word) => FLOWS.test(word)) && !own.some((word) => STANDING.test(word) && !TOTAL.test(word)) && rises >= 0.1 * pairs && falls >= 0.1 * pairs && near - same < 0.5 * (rises + falls);
-    const comes = charged || swings || !own.some((word) => STANDING.test(word)) && (flips >= 0.25 * pairs && flips > 0 || same < 0.5 * pairs && (flows || near < 0.5 * pairs) && (flows || cells >= 0.8 * events || again >= 0.5 * pairs));
+    // Round LM-C324: nor does what a customer pays a month add up over the months in which its state changed.
+    const comes = !(ofStates && level === "event") && (charged || swings || !own.some((word) => STANDING.test(word)) && (flips >= 0.25 * pairs && flips > 0 || same < 0.5 * pairs && (flows || near < 0.5 * pairs) && (flows || cells >= 0.8 * events || again >= 0.5 * pairs)));
     const units = kind === 1 && inUnits && own.some((word) => COUNTED.test(word)) ? inUnits : null, likely = kind && !units ? varies && comes ? "added" as const : "last" as const : null, label = labelOf(key);
     let sides: AmountSides | undefined;
     if (kind && (names || Math.min(above, below) >= A_SIDE * cells && below > 0 && above > 0)) {
@@ -450,7 +453,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
       sides = { in: first, out: second, net: first.map((value, index) => Number.isNaN(value) && Number.isNaN(second[index]) ? last[index] : (value || 0) - (second[index] || 0)), names: names ?? (kind === 2 ? sideNames(label, "money in", "money out", "in less out") : sideNames(label, "in", "out")) };
     }
     // A balance after each booking is a sum already.
-    const running = own.some((word) => RUNNING.test(word));
+    const running = level === "event" && ofStates || own.some((word) => RUNNING.test(word));
     const sum = (list: Float64Array) => list.reduce((total, value) => total + (value || 0), 0), inAll = sides ? sum(sides.in) : 0, outAll = sides ? sum(sides.out) : 0;
     const opposed = likely === "added" && sides && Math.min(inAll, outAll) >= OPPOSED * Math.max(inAll, outAll);
     let atSteps: AmountSteps | undefined;

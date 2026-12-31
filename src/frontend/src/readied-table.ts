@@ -10,7 +10,7 @@ import {logColumnRoles} from "./components/LogColumnsLine";
 import {joinedFileChoice, rememberJoinedFile} from "./csv-activity-join";
 import {fileWithDatesRead} from "./csv-date-order";
 import {fileWithTimesRead, timeColumnRewrite} from "./csv-date-time";
-import {fileWithChangesOnly} from "./csv-snapshots";
+import {fileWithChangesOnly, fileWithStatesOnce} from "./csv-snapshots";
 import {keepsVersions, versionsReadText} from "./record-versions";
 import {fileWithFirstStages} from "./csv-first-stages";
 import {fileWithLastOutcomes} from "./csv-last-outcomes";
@@ -142,8 +142,9 @@ async function readyTable(table: TableToOpen, live: () => boolean): Promise<Read
     }
   }
   // Round LM-C229: a table that keeps each version of a record says its state again whenever something else changed.
-  if (joinSteps && id && step && time && !lifecycle && !keepsEveryEvent(picked) && !stepsReadTogether(picked) && keepsVersions(names, rows, {id, step})) {
-    const changes = await fileWithChangesOnly(file, delimiter, {id, step, time}, picked, (kept, all) => versionsReadText(step, kept, all));
+  if (joinSteps && id && step && time && !lifecycle && !keepsEveryEvent(picked) && !stepsReadTogether(picked)) {
+    // Round LM-C324: nor is what a table writes down of each case every month done again each time.
+    const changes = keepsVersions(names, rows, {id, step}) ? await fileWithChangesOnly(file, delimiter, {id, step, time}, picked, (kept, all) => versionsReadText(step, kept, all)) : await fileWithStatesOnce(file, delimiter, {id, step, time}, picked, rows, names);
     if (!live()) return null;
     if (changes) {
       const choice = joinedFileChoice(picked);
