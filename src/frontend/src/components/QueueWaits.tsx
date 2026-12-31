@@ -108,11 +108,15 @@ export function SetDaySteps({ items, names, duration }: { items: readonly SetDay
 
 /** Round LM-C282: the steps that are done on the day a case names, and not before, however early all else is. */
 export function ItsDaySteps({ items, names, duration }: { items: readonly ItsDay[]; names: readonly string[]; duration: (seconds: number) => string }) {
-  if (!items.length) return null;
+  const own = items.filter(({ every }) => !every), rounds = items.filter(({ every }) => every);
+  return <>{own.length > 0 && <ItsDayList head="Steps that wait for their day" note="Nobody holds these cases up: how long they wait goes by how far ahead they began of that day." {...{ items: own, names, duration }} />}
+    {rounds.length > 0 && <ItsDayList head="Steps that come on a rhythm" note="Nobody holds these cases up: however quickly all else is done, the next one comes in its time. The tables below leave the time up to it out." {...{ items: rounds, names, duration }} />}</>;
+}
+function ItsDayList({ head, note, items, names, duration }: { head: string; note: string; items: readonly ItsDay[]; names: readonly string[]; duration: (seconds: number) => string }) {
   return <div className="what-changed queue-waits">
-    <h3>Steps that wait for their day</h3>
+    <h3>{head}</h3>
     <ul>{items.map((item) => <li key={item.step}><p>{itsDaySentence(item, names, duration).map((run, index) => typeof run === "string" ? withUnits(run) : <strong key={index}>{withUnits(run.b)}</strong>)}</p></li>)}</ul>
-    <p className="query-intro">Nobody holds these cases up: how long they wait goes by how far ahead they began of that day.</p>
+    <p className="query-intro">{note}</p>
   </div>;
 }
 

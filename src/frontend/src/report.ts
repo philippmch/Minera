@@ -46,7 +46,7 @@ import { overdueCases, overdueSentence, type Overdue } from "./overdue";
 import { leftOutOverdueText, type OverdueRows } from "./overdue-rows";
 import { setDaysSentence, type SetDays } from "./set-days";
 import { farAheadCases, farAheadSentence, type FarAhead } from "./far-ahead";
-import { itsDaySentence, shortBeforeCases, shortBeforeSentence, type ItsDay, type ShortBefore } from "./before-date";
+import { itsDaySentence, rhythmNote, shortBeforeCases, shortBeforeSentence, type ItsDay, type ShortBefore } from "./before-date";
 import { goesWithCases, goesWithSentence, timeGoesSentence, type OneWay } from "./one-way";
 import { onPlanCases, onPlanSentence, toldPlans, type OnPlan } from "./on-plan";
 import { standstillCases, standstillSentence, withoutStandstillSpells, type Standstill } from "./standstills";
@@ -467,12 +467,14 @@ const apart = ({ median, othersMedian }: { median: number; othersMedian: number 
 
 /** Where in the app a sentence of the summary has its figures; none: on the Event log itself. */
 interface ToldAt { view: "log" | "timing" | "compare" | "dfg" | "rules" | "resources" | "conformance" | "behavior"; kind?: "news" | "held" | "end" | "path" | "wait" | "work" | "minor" | "slight" | "longer" | "plain" | "here" | "booked"; /** The heading it stands under there. */ part?: string; /** Round LM-C273: it tells cases far apart, which a line of its kind before it is not to hide. */ strong?: boolean; /** Round LM-C322: it says which cases end otherwise than the rest, not how they all do. */ apart?: true; /** Round RO: it tells the usual path, which can be held against how it should go. */ way?: true; }
-const SLOW_PART = "Why the slowest cases take so long", OVERDUE_PART = "Overdue as the log ends", WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait", STANDSTILL_PART = "When a step stood still", NEW_PART = "Steps that are new", PLAN_PART = "Planned and real times", HELD_UP_PART = "Held up as the log ends", SET_DAYS_PART = "Steps on a few set days", ITS_DAY_PART = "Steps that wait for their day";
+const SLOW_PART = "Why the slowest cases take so long", OVERDUE_PART = "Overdue as the log ends", WEEK_PART = "When in the day, the week and the month", QUEUE_PART = "When many cases wait at once", GROWING_PART = "Where ever more cases wait", STANDSTILL_PART = "When a step stood still", NEW_PART = "Steps that are new", PLAN_PART = "Planned and real times", HELD_UP_PART = "Held up as the log ends", SET_DAYS_PART = "Steps on a few set days", ITS_DAY_PART = "Steps that wait for their day", RHYTHM_PART = "Steps that come on a rhythm";
 const CHANGED: ToldAt = { view: "timing", kind: "news", part: "What changed" };
 export interface SummaryItem { at: ToldAt | null; text: ReportText[]; /** Round LM-C136: the targets that hold the cases to it on every view, where they are not set yet. */ hold?: readonly TargetSetting[]; /** Round LM-C253: the cases it is about. */ cases?: FoundCases; /** Round LM-C327: or the parts it names, each to be kept by itself. */ parts?: readonly { name: string; cases: FoundCases }[]; /** Round QN: the main steps of a log whose cases hardly share a path. */ steps?: Pick<MainStepsPaths, "steps" | "without">; /** Round RB: other values the same cases have ("Trade “Damp and mould”", which one contractor does all of), for no other line to tell of them again. */ also?: readonly string[] }
 
 /** Round LM-C309: the part of the cases that must have waited between two steps for that to be where cases wait, up to three of them. */
 const HARDLY_ANY_WAIT = 0.005;
+/** Round RX: and the part of them below which it is said how few they are. */
+const SELDOM_WAIT = 0.02;
 /** Round RU: a wait is told as where cases spend most time from this part of it on, or where the slowest ones lost theirs there. */
 const MOST_AT_ALL = 0.1;
 /** Round RU: "The more steps a case has, the longer it takes: with 65 or more typically 11.2 days, those with 22 or fewer 1.9 days." */
@@ -802,11 +804,13 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   for (const item of setDays) tell({ view: "timing", ...(forDays || stand ? { kind: "wait" } as const : {}), part: SET_DAYS_PART }, setDaysSentence(item, activityNames, duration));
   // Round LM-C282: nor is a month until the evening of the performance a wait for anybody.
   const itsDays = f.itsDays ?? [], forItsDay = !stand && !inSteps && itsDays.some(({ step, share }) => wait ? activityNames[step] === wait.to : share >= 0.5);
-  for (const item of itsDays.slice(0, 1)) tell({ view: "timing", kind: forItsDay || stand ? "wait" : "minor", part: ITS_DAY_PART }, itsDaySentence(item, activityNames, duration));
+  for (const item of itsDays.filter(({ every }) => !every).slice(0, 1)) tell({ view: "timing", kind: forItsDay || stand ? "wait" : "minor", part: ITS_DAY_PART }, itsDaySentence(item, activityNames, duration));
   // Round LM-C309: "Cases spend most time between “Grove St PATH” and “North St”: typically 3.8 days, 10%" was of one bike trip in 4,268.
   const ofHardlyAny = wait !== undefined && wait.count < Math.min(3, total * HARDLY_ANY_WAIT);
   // Round RU: "Cases spend most time between “Discharge letter” and “Discharge”: typically 2.1 hours, 2% of all the time" was said of hospital stays that take longer the more is done in them.
   const manySteps = f.byStep.find((item) => item.kind === "many"), slowWords = wait && f.slowCases ? mostSlowWords(f.slowCases, activityNames, duration, wait.to) : "", hardlyMost = wait !== undefined && wait.share < MOST_AT_ALL && !slowWords;
+  // Round RX: that payments "spend most time between “Settled” and “Recall requested”: typically 6.1 days, 54% of all the time" read as if they all did: 688 of 330,000 are recalled.
+  const seldomWords = wait && wait.count < SELDOM_WAIT * total ? ` That is ${counted(wait.count, "time")} in ${counted(total, "case")}.` : "";
   if (manySteps) { tell({ view: "log", kind: "wait", strong: true }, manyStepsSentence(manySteps, duration)); of(casesWithIds(manySteps.ids, `cases with ${manySteps.label}`, total)); }
   // Round LM-C275: that all the time of a machine's stops goes from “Stopped” to “Running again” is what a stop is.
   if (f.oneWay && !stand) tell({ view: "log", kind: "wait" }, timeGoesSentence(f.oneWay, activityNames, duration));
@@ -816,9 +820,13 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C275: that a donor's gifts come a month apart left no room for whose cancel twice as often.
   // Round LM-C148: where any step follows any other, no two of them hold a share of the time worth telling.
   // Round LM-C157: nor what is said again with its reason: that “Paid with payroll” comes on the 25th only.
-  if (wait && !stand && !inSteps && !forDays && !forItsDay && !f.oneWay && !ofHardlyAny && !hardlyMost && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: wait.from === wait.to ? "here" : "wait", part: "Where cases wait longest" }, [
-    ...(wait.from === wait.to ? ["Cases spend most time from one ", { b: `“${wait.from}”` }, " to the next"] : ["Cases spend most time between ", { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}.${slowWords}`,
+  // Round RX: that contracts "spend most time between “Payment received” and “Invoice sent”: typically 27.1 days, 73% of all the time" said that a month is a month long.
+  const rhythm = stand || inSteps || f.oneWay ? undefined : itsDays.find(({ step, every }) => every && step !== onDays?.step && !setDays.some((item) => item.step === step)), mostTime = rhythm ? "Apart from that, cases spend most time " : "Cases spend most time ";
+  if (wait && !stand && !inSteps && !forDays && !forItsDay && !f.oneWay && !ofHardlyAny && !hardlyMost && wait.share >= 0.02 && !evenTimes(f.waits) && !(onDays && activityNames[onDays.step] === wait.to)) tell({ view: "timing", kind: wait.from === wait.to && !rhythm ? "here" : "wait", part: "Where cases wait longest" }, [
+    ...(rhythm ? [...itsDaySentence(rhythm, activityNames, duration), " "] : []),
+    ...(wait.from === wait.to ? [`${mostTime}from one `, { b: `“${wait.from}”` }, " to the next"] : [`${mostTime}between `, { b: `“${wait.from}” and “${wait.to}”` }]), `: ${typical(f, wait)}, ${shareText(wait.share, 1)} of ${rhythm ? "the rest" : `all the time ${f.stepDurations.length ? "spent waiting" : "between steps"}`}.${slowWords.includes(`“${wait.to}”`) ? "" : seldomWords}${slowWords}`,
   ]);
+  else if (rhythm) tell({ view: "timing", kind: "wait", part: RHYTHM_PART }, itsDaySentence(rhythm, activityNames, duration));
   // Round LM-C93: a step that mostly rests is no work.
   if (inSteps || stand) { /* told above */ }
   else if (work && work.held && work.held >= work.total / 2) tell({ view: "timing", kind: "wait" }, [{ b: `“${work.activity}”` }, ` is open longest: ${typical(f, work)} each time, ${shareText(work.share, 1)} of the time all steps take, but on hold for ${shareText(work.held, work.total)} of it.`]);
@@ -1410,6 +1418,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
     ...standingBlocks(f),
   ]);
 
+  const roundsNote = rhythmNote(f.itsDays, data.activities.map(({ name }) => name));
   const waits: ReportBlock[] = [], even = f.stepDurations.length || f.amount && f.tied ? null : evenTimes(f.waits);
   // Round LM-C93: how much of a step's time it was paused, as Timing shows it.
   const held = f.stepDurations.some((step) => step.held);
@@ -1420,7 +1429,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
   else if (even) waits.push({ kind: "text", text: ["The time is spread evenly: from each step to the next it is typically ", { b: duration(even.shortest) === duration(even.longest) ? duration(even.longest) : `${duration(even.shortest)} to ${duration(even.longest)}` }, ", and no step stands out."] });
   else if (f.stays?.length) waits.push(
     { kind: "subheading", text: "How long cases stay at each step" },
-    { kind: "text", small: true, text: ["From reaching a step to the case's next step, the longest in all first."] },
+    { kind: "text", small: true, text: [`From reaching a step to the case's next step, the longest in all first.${roundsNote ? ` ${roundsNote}` : ""}`] },
     { kind: "table", columns: [{ header: "Step" }, { header: "Times", right: true }, { header: "Typical", right: true }, { header: "Average", right: true }, { header: "Share of the time", right: true }],
       rows: f.stays.slice(0, ROWS).map((stay) => [stay.activity, count(stay.count), duration(stay.median), duration(stay.mean), shareCell(stay.share, 1)]) });
   // Round LM-C95: and what the cases waiting there on an average day are worth.
@@ -1428,6 +1437,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
   if (f.waits.length && !even) waits.push(
     { kind: "subheading", text: "Where cases wait longest" },
     ...(f.answers?.length ? [{ kind: "text" as const, small: true, text: [answersNote(f.answers, duration)!] }] : []),
+    ...(roundsNote ? [{ kind: "text" as const, small: true, text: [roundsNote] }] : []),
     ...(tied ? [{ kind: "text" as const, small: true, text: [`On an average day of the log, the cases in progress add up to ${namedWithUnit(f.amount!.label).say(amountText(roughly(tied.all)))} (${namedWithUnit(f.amount!.label).name}); the last column says how much of it waits where.`] }] : []),
     { kind: "table", columns: [{ header: "From" }, { header: "To" }, { header: "Times", right: true }, { header: "Typical wait", right: true }, { header: "Average wait", right: true }, { header: "Share of all waiting", right: true }, ...(tied ? [{ header: "Tied up", right: true }] : [])],
       rows: f.waits.slice(0, ROWS).map((wait) => [wait.from, wait.to, count(wait.count), duration(wait.median), duration(wait.mean), shareCell(wait.share, 1), ...(tied ? [amountText(tied.waits.get(`${wait.from}\u0000${wait.to}`) ?? 0)] : [])]) });
@@ -1474,7 +1484,8 @@ export function reportSections(found: ReportFindings): ReportSection[] {
   if (f.overdue?.length || f.leftOut) differences.push({ kind: "text", text: ["Cases whose day has passed without what was due:"] }, { kind: "list", items: [...(f.overdue ?? []).map(overdueSentence), ...f.leftOut ? [leftOutOverdueText(f.leftOut)] : []] });
   if (heldUpOf(f).length) differences.push({ kind: "text", text: ["Cases that are still at a step others of their time have gone on from:"] }, { kind: "list", items: heldUpOf(f).map((item) => heldUpSentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (f.setDays?.length) differences.push({ kind: "text", text: ["Steps that all cases take on a few set days:"] }, { kind: "list", items: f.setDays.map((item) => setDaysSentence(item, data.activities.map((activity) => activity.name), duration)) });
-  if (f.itsDays?.length) differences.push({ kind: "text", text: ["Steps that wait for a day the case names:"] }, { kind: "list", items: f.itsDays.map((item) => itsDaySentence(item, data.activities.map((activity) => activity.name), duration)) });
+  for (const [head, own] of [["Steps that wait for a day the case names:", f.itsDays?.filter(({ every }) => !every)], ["Steps that come on a rhythm:", f.itsDays?.filter(({ every }) => every)]] as const)
+    if (own?.length) differences.push({ kind: "text", text: [head] }, { kind: "list", items: own.map((item) => itsDaySentence(item, data.activities.map((activity) => activity.name), duration)) });
   if (f.shortBefore?.length) differences.push({ kind: "text", text: ["What comes of steps done shortly before a day the case names:"] }, { kind: "list", items: f.shortBefore.map((item) => shortBeforeSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.farAhead?.length) differences.push({ kind: "text", text: ["How far ahead cases began of a day they name:"] }, { kind: "list", items: f.farAhead.map((item) => farAheadSentence(item, data.activities.map((activity) => activity.name))) });
   if (f.oneWay?.goes && f.oneWay.with.length) differences.push({ kind: "text", text: [`What ${f.oneWay.goes.label} it is more often:`] }, { kind: "list", items: f.oneWay.with.map(goesWithSentence) });

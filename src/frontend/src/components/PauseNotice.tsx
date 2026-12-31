@@ -4,6 +4,8 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { EACH_DAY, newCaseText, pausesOffered } from "../csv-visits";
 import { burstSlices, casesKeptWhole, keepCasesWhole, pauseCounts, type PauseCounts } from "../log-pauses";
 import { roundSlices, type Rounds } from "../log-rounds";
+import { casesOfLogSlices } from "../flat-cases";
+import { everyWords, rhythmRoundSlices } from "../rhythm";
 import { helpedByCases } from "../finding-help";
 import { known, SLICED_EVENTS, type Slices } from "../slices";
 import { cutName } from "../display-label";
@@ -80,8 +82,22 @@ export function BurstsNotice({ data, of, log, split = false, onApply, onRounds }
   const traces = loadedTraces(useTraces(data, !kept)), start = useMemo(() => findStartSource(traces), [traces]), names = data.activities;
   const bursts = useSliced(() => split ? known(null) : helpedByCases("bursts", traces, () => burstSlices(traces, start)), [traces, start, split], data.event_count <= SLICED_EVENTS);
   const looked = useSliced(() => roundsFound(() => helpedByCases("rounds", traces, () => roundSlices(traces, names.map(({ name }) => name)))), [traces], data.event_count <= SLICED_EVENTS), rounds = looked?.rounds;
+  // Round RX: contracts billed every month begin and end with steps of their own, and are no machine's rounds, but each month can be looked at by itself.
+  const rhythm = useSliced(function* () { return looked && !rounds && !bursts && traces.length ? yield* rhythmRoundSlices(yield* casesOfLogSlices(traces, names.map(({ name }) => name))) : null; }, [looked, rounds, bursts, traces], data.event_count <= SLICED_EVENTS);
   // Round LM-C271: the hours booked on a project come day by day, and are no visits of it.
-  if (kept || !looked || !rounds && !bursts || noProcess(traces)) return null;
+  if (kept || !looked || !rounds && !bursts && !rhythm || noProcess(traces)) return null;
+  if (rhythm && !rounds && !bursts) { const step = names[rhythm.step].name, every = everyWords(rhythm.apart); return (
+    <div className="lifecycle-steps-notice bursts-notice" role="status">
+      <p>
+        <strong>“{cutName(step)}” comes {every} in each case,</strong> typically {rhythm.times.toLocaleString("en-US")} times. With a new case for each round, the {casesText(rhythm.whole)}{of ? <> (one for each “{of}”)</> : ""} are
+        read as {rhythm.rounds.toLocaleString("en-US")}: the map and the variants show how one round goes, and “In short” which rounds go otherwise.
+      </p>
+      <div className="query-actions">
+        <button type="button" className="lifecycle-steps-action" onClick={() => onRounds(step)}>A new case with each “{cutName(step)}”</button>
+        <button type="button" className="btn-ghost" onClick={() => { keepCasesWhole(log); setKept(true); }}>Keep them whole</button>
+      </div>
+    </div>
+  ); }
   const whole = (rounds ?? bursts)!.whole, picked = chosen ?? (rounds ? `${ROUND}${rounds.starts[0].step}` : String(bursts!.pause));
   return (
     <div className="lifecycle-steps-notice bursts-notice" role="status">

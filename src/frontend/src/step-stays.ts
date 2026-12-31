@@ -37,7 +37,9 @@ export const stepStays = (activities: readonly string[], traces: readonly Trace[
   wholly(stepStaySlices(activities, traces, measure, limit));
 
 /** Round LM-C212: `asked` are the steps that only ask the customer once a case is done (asked-after.ts): a case that ends with them stays nowhere until the answer, and is over at the step before. */
-export function* stepStaySlices(activities: readonly string[], traces: readonly Trace[], measure: Measure = calendarSeconds, limit = Number.POSITIVE_INFINITY, asked?: readonly string[]): Slices<StepStay[]> {
+export function* stepStaySlices(activities: readonly string[], traces: readonly Trace[], measure: Measure = calendarSeconds, limit = Number.POSITIVE_INFINITY, asked?: readonly string[], rhythm?: readonly string[]): Slices<StepStay[]> {
+  // Round RX: the month until the next invoice is no time a contract stays at "Payment received".
+  const rounds = rhythm?.length ? new Set(rhythm.map((name) => activities.indexOf(name))) : null;
   const answers = asked?.length ? new Set(asked.map((name) => activities.indexOf(name))) : null;
   const values = new Map<number, number[]>(), last = new Map<number, number>(), soFar = new Map<number, number[]>();
   let dayFirst: boolean | null = null;
@@ -49,7 +51,7 @@ export function* stepStaySlices(activities: readonly string[], traces: readonly 
       for (let index = 0; index < until; index++) {
         const time = times[index];
         if (!Number.isFinite(time)) continue;
-        if (previous >= 0) {
+        if (previous >= 0 && !rounds?.has(trace.events[index].activity)) {
           const activity = trace.events[previous].activity, from = times[previous];
           let list = values.get(activity);
           if (!list) values.set(activity, list = []);

@@ -9,7 +9,7 @@ import { kindColumns } from "./case-columns";
 import { alikeInSize, countsOfCases } from "./case-counts";
 import type { ComparisonText } from "./compare";
 import { helped, type HelpWanted } from "./finding-help";
-import type { ItsDay } from "./before-date";
+import { itsDayWords, type ItsDay } from "./before-date";
 import type { FlatCases } from "./flat-cases";
 import { laidOutByName } from "./named-by-value";
 import { handsNextSlices, type HandsNext } from "./hands-next";
@@ -295,10 +295,10 @@ function withoutItsDays(wait: ResourceWait | undefined, itsDays: readonly ItsDay
 export function longestWaitedSentence(waits: ResourceWaits, resources: readonly string[], names: readonly string[], duration: (seconds: number) => string, itsDays: readonly ItsDay[] = []): ComparisonText[] | null {
   const all = resources.flatMap((name) => { const wait = withoutItsDays(waits.of.get(name.trim().toLowerCase()), itsDays); return wait?.times ? [{ name, wait, share: wait.sum / waits.total }] : []; }).sort((a, b) => b.share - a.share);
   // Round LM-C282: the gates that scan a ticket keep nobody waiting until the evening of the performance.
-  const days = itsDays.map(({ step, label }) => ({ label, sum: [...waits.of.values()].reduce((sum, { steps }) => sum + (steps.find((own) => own.step === step)?.sum ?? 0), 0) })).filter(({ sum }) => sum > 0);
+  const days = itsDays.map((item) => ({ what: itsDayWords(item, names), sum: [...waits.of.values()].reduce((sum, { steps }) => sum + (steps.find((own) => own.step === item.step)?.sum ?? 0), 0) })).filter(({ sum }) => sum > 0);
   if (days.length) {
     const next = all.filter(({ share }) => share >= NEXT).slice(0, NAMED);
-    return ["Of the time cases take, ", ...listed([...days.map(({ label, sum }, at): ComparisonText[] => [{ b: `${shareText(sum, waits.total)} ${at ? "" : "goes by waiting "}for the “${label}”` }]), ...next.map(({ name, wait, share }): ComparisonText[] => [`${shareText(share * waits.total, waits.total)} for `, { b: name }, ` (typically ${duration(wait.typical)} each time)`])]), "."];
+    return ["Of the time cases take, ", ...listed([...days.map(({ what, sum }, at): ComparisonText[] => [{ b: `${shareText(sum, waits.total)} ${at ? "" : "goes by waiting "}for ${what}` }]), ...next.map(({ name, wait, share }): ComparisonText[] => [`${shareText(share * waits.total, waits.total)} for `, { b: name }, ` (typically ${duration(wait.typical)} each time)`])]), "."];
   }
   if (all.length < 3 || all[0].share < Math.max(FIRST, ABOVE_ALL * all.reduce((sum, { share }) => sum + share, 0) / all.length)) return null;
   // Round LM-C219: nor do the five of a rental desk a sixth each, before the same step (the days until a car is fetched), though the assessor and the system have less.

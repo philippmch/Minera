@@ -3287,8 +3287,8 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   const onSteps = asOneOnStep(leastGap(traces), yield* notOfTheCase(traces, told.filter((item) => item.step !== null), own, breakdowns), () => true, (item) => parts.get(item) ?? new Float64Array(), baseOf, (step) => activities[step] ?? `step ${step + 1}`);
   // Round PF: asked last, or another value that says the same would take its place.
   const lines = toldOnce(numbersInOrder([...ranges, ...onSteps].filter((item) => (item.level === "event" && !perCase.has(`${item.level}:${item.key}`) || !givenUpSooner(item.key, item.value, item.median, item.othersMedian)) && (!varying.has(item.key) || item.level !== "event" || !cutShort(item.key, item.value, item.median, item.othersMedian)))
-    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), (item) => inNumbers(item, `${item.step ?? ""}`), (item) => left || item.step !== null ? null : numbersOfColumn(breakdowns.find((entry) => entry.key === item.key && entry.level === item.level))), limit, (item) => item.step === null)
-    .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
+    .sort((a, b) => byFew(traces)(a, b) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), (item) => inNumbers(item, `${item.step ?? ""}`), (item) => left || item.step !== null ? null : numbersOfColumn(breakdowns.find((entry) => entry.key === item.key && entry.level === item.level))), limit, (item) => item.step === null)
+    .sort((a, b) => byFew(traces)(a, b) || Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   return yield* placed(traces, left ? yield* timesOfReached(traces, lines, breakdowns, left, durationsOf) : lines, breakdowns, (item) => {
     const entry = breakdowns.find((other) => other.key === item.key && other.level === item.level);
     if (item.step !== null || !entry || entry.level === "event" && !entry.perCase) return null;
@@ -3296,6 +3296,13 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     return { times: numbersOf(Float64Array, durationsOf, (took, index) => took === null || left?.has(traces[index].case_id) ? NaN : took), own: numbersOf(Int8Array, traces, (_, index) => { const value = valueOf(index); return item.row.item || value && !saysNothing(value) ? Number(holds(value)) : -1; }) };
   });
 }
+
+/**
+ * Round RX: one contract of 16,000 whose 60 months were paid late took all five lines, and that a tenth of all cases, those sold by partners,
+ * are paid after twice the time stood nowhere. What is said of fewer than one case in a thousand comes after what is said of more.
+ */
+const HARDLY_ONE = 0.001;
+const byFew = (traces: readonly Trace[]) => (a: { cases: number }, b: { cases: number }) => Number(a.cases < HARDLY_ONE * traces.length) - Number(b.cases < HARDLY_ONE * traces.length);
 
 /** Round LM-C167: a stand-out as numbersInOrder asks for it. */
 const inNumbers = ({ level, key, value, row, median }: { level: string; key: string; value: string; row: AttributeValueRow; median: number }, at: string): Placed => ({ place: `${level}:${key}\u0000${at}`, value, label: row.label, median, ...(row.band ? { from: row.band.min } : {}) });
@@ -4533,8 +4540,8 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     return waits.every((wait) => wait !== null) ? column.map((own, at) => ({ ...own, median: waits[at]! })) : null;
   };
   const picked = oneLineAValue(numbersInOrder(toldOnce(sameCasesOnce((yield* alongTheSameWay(traces, own, perCase, timesOf, waits)).sort((a, b) => Number(a.onStep) - Number(b.onStep)), between)
-    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), WAITS_TOLD_APART, (item) => !item.onStep), (item) => inNumbers(item, [item.onStep, item.step, item.direction, item.neighbour].join()), numbersOfWait), Infinity);
-  const inPlace = (lines: readonly WaitStandOut[]) => [...lines].sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
+    .sort((a, b) => byFew(traces)(a, b) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), WAITS_TOLD_APART, (item) => !item.onStep), (item) => inNumbers(item, [item.onStep, item.step, item.direction, item.neighbour].join()), numbersOfWait), Infinity);
+  const inPlace = (lines: readonly WaitStandOut[]) => [...lines].sort((a, b) => byFew(traces)(a, b) || Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   const waitsOfItem = (item: WaitStandOut, own: (index: number, value: string | null | undefined, wait: number) => void) => {
     const valueOf = item.onStep ? null : caseValues(traces, item), onReturn = item.onStep ? undefined : again.get(`${item.neighbour}>${item.step}`)?.noted;
     if (onReturn) { onReturn.cases.forEach((index, at) => own(index, valueOf!(index), onReturn.times[at])); return; }

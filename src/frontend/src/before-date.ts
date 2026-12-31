@@ -15,6 +15,7 @@ import { staysWithin, type FarAhead } from "./far-ahead";
 import type { FlatCases } from "./flat-cases";
 import { clockOffset, type LogClock } from "./log-clock";
 import type { LogCases } from "./over-time";
+import { everyWords, rhythmSlices } from "./rhythm";
 import { shareText } from "./share-words";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { ascending } from "./sorted";
@@ -41,6 +42,8 @@ export interface ItsDay {
   /** How long cases typically wait for it (seconds), and its part of all time between steps. */
   typical: number;
   share: number;
+  /** Round RX: it comes on a rhythm (rhythm.ts) and not on a day the case names: so many seconds apart, so often a case. */
+  every?: { apart: number; times: number };
 }
 
 const DAY = 86_400_000;
@@ -51,6 +54,8 @@ const GAP = 0.15, TIMES = 2;
 /** The part of the cases that come to a step, with a date, whose date must still lie ahead of it; and the part that begin with a step for it to be the first one, which far-ahead.ts is about. */
 const AHEAD = 0.6, FIRST = 0.9;
 const MOST_STEPS = 40, MOST_TOLD = 2, LOOKED_AT = 3;
+/** Round RX: the part of a round that typically goes by before the step that begins the next one. */
+const OF_A_ROUND = 0.1;
 /** The part of a step's times on the day of the date for it to be done for that day; of the cases with a date, those that must not (or not yet) have come to it, and how many, for the date to be known before; the part of all time that goes by waiting for it. */
 const ON_THE_DAY = 0.9, WITHOUT = 0.02, FEWEST_WITHOUT = 12, HOLDS = 0.05;
 
@@ -61,9 +66,8 @@ const itsDays = sharedSlices<ItsDay[]>();
 export const itsDaySlices = (table: FlatCases, clock: LogClock, measure: SpanMeasure): Slices<ItsDay[]> => itsDays(table, [clock, measure], () => readItsDays(table, clock, measure));
 
 function* readItsDays({ dates, names, offsets, steps, ends, ids }: FlatCases, clock: LogClock, measure: SpanMeasure): Slices<ItsDay[]> {
-  if (!dates?.size) return [];
-  const size = ids.length, width = names.length, found = new Map<number, string>(), seen = new Int32Array(width).fill(-1);
-  for (const { label, at } of dates.values()) {
+  const size = ids.length, width = names.length, found = new Map<number, string>(), seen = new Int32Array(width).fill(-1), every = new Map<number, { apart: number; times: number }>();
+  for (const { label, at } of dates?.values() ?? []) {
     const on = new Int32Array(width), come = new Int32Array(width);
     let dated = 0;
     seen.fill(-1);
@@ -78,6 +82,7 @@ function* readItsDays({ dates, names, offsets, steps, ends, ids }: FlatCases, cl
       if (!found.has(step) && come[step] >= fewestOf(size) && on[step] >= ON_THE_DAY * come[step] && dated - come[step] >= Math.max(FEWEST_WITHOUT, WITHOUT * dated)) found.set(step, label);
     }
   }
+  for (const { step, apart, times } of yield* rhythmSlices({ names, offsets, steps, ends })) if (!found.has(step)) { found.set(step, everyWords(apart)); every.set(step, { apart, times }); }
   if (!found.size) return [];
   const waits = new Map([...found.keys()].map((step) => [step, [] as number[]]));
   let all = 0;
@@ -86,20 +91,32 @@ function* readItsDays({ dates, names, offsets, steps, ends, ids }: FlatCases, cl
     let last = NaN;
     for (let event = offsets[index]; event < offsets[index + 1]; event++) {
       if (Number.isNaN(ends[event])) continue;
-      if (ends[event] >= last) { const waited = measure(last, ends[event]); all += waited; if (seen[steps[event]] !== index) waits.get(steps[event])?.push(waited); }
+      if (ends[event] >= last) { const waited = measure(last, ends[event]); all += waited; if (seen[steps[event]] !== index || every.has(steps[event])) waits.get(steps[event])?.push(waited); }
       seen[steps[event]] = index; last = ends[event];
     }
   } });
   return [...waits].flatMap(([step, own]): ItsDay[] => {
     const sorted = ascending(own), typical = sorted[Math.ceil(0.5 * sorted.length) - 1] ?? 0, share = all ? sorted.reduce((sum, wait) => sum + wait, 0) / all : 0;
     // Waited for is what comes days later: who comes on the same day has not waited.
-    return share >= HOLDS && typical >= DAY / 1000 ? [{ step, label: found.get(step)!, typical, share }] : [];
+    const rhythm = every.get(step);
+    return share >= HOLDS && typical >= (rhythm ? OF_A_ROUND * rhythm.apart : DAY / 1000) ? [{ step, label: found.get(step)!, typical, share, ...(rhythm ? { every: rhythm } : {}) }] : [];
   }).sort((a, b) => b.share - a.share);
 }
 
+/** What cases wait for there: "the “Performance date”", "the next “Invoice sent” (it comes every month)". */
+export const itsDayWords = ({ step, label, every }: ItsDay, names: readonly string[]): string => every ? `the next “${names[step]}” (it comes ${label})` : `the “${label}”`;
+/** Round RX: the names of the steps that come on a rhythm: the time up to them is no wait (asked-after.ts, step-stays.ts). */
+export const onRhythm = (items: readonly ItsDay[] | null | undefined, names: readonly string[]): string[] => (items ?? []).flatMap(({ step, every }) => every ? [names[step]] : []);
+/** "The time up to “Invoice sent”, which comes every month, is no wait and left out here." */
+export function rhythmNote(items: readonly ItsDay[] | null | undefined, names: readonly string[]): string | null {
+  const own = (items ?? []).filter(({ every }) => every);
+  return own.length ? `The time up to ${own.map(({ step, label }) => `“${names[step]}”, which comes ${label},`).join(" and ")} is no wait and left out here.` : null;
+}
+
 /** "“Tickets scanned” waits for the “Performance date” of each case: typically 28.8 days, 88% of all the time between steps." */
-export const itsDaySentence = ({ step, label, typical, share }: ItsDay, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] =>
-  [{ b: `“${names[step]}” waits for the “${label}”` }, " of each case: typically ", { b: duration(typical) }, `, ${shareText(share, 1)} of all the time between steps.`];
+export const itsDaySentence = ({ step, label, typical, share, every }: ItsDay, names: readonly string[], duration: (seconds: number) => string): ComparisonText[] => every
+  ? [{ b: `“${names[step]}” comes ${label}` }, " in each case: the time up to it, typically ", { b: duration(typical) }, ` and ${shareText(share, 1)} of all the time between steps, is no wait.`]
+  : [{ b: `“${names[step]}” waits for the “${label}”` }, " of each case: typically ", { b: duration(typical) }, `, ${shareText(share, 1)} of all the time between steps.`];
 
 /** `told`: what is told of the days from a case's first step on. */
 export function* shortBeforeSlices({ table, running, later }: LogCases, clock: LogClock, told: readonly FarAhead[] = [], /** Steps that stand for what a column says (said-outcomes.ts). */ said?: ReadonlyMap<number, NonNullable<ShortBefore["said"]>>): Slices<ShortBefore[]> {

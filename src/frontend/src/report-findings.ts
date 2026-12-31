@@ -26,7 +26,7 @@ import { kindWaySlices } from "./kind-ways";
 import { valueOriginSlices } from "./value-origins";
 import { calledOffSlices, overdueSlices, ownDateSlices } from "./overdue";
 import { farAheadSlices } from "./far-ahead";
-import { itsDaySlices, shortBeforeSlices } from "./before-date";
+import { itsDaySlices, onRhythm, shortBeforeSlices } from "./before-date";
 import { oneWaySlices } from "./one-way";
 import { setDaySlices, withoutSetDays } from "./set-days";
 import { comparisonTables } from "./compare";
@@ -156,19 +156,24 @@ export function* firstFindingSlices(request: ReportRequest): Slices<ReportFindin
 }
 
 /** The longest waits, and what takes the most work where the log knows when each step started. */
-function* longestSlices({ data, traces }: ReportRequest, source: ReturnType<typeof logStartSource>, working: boolean, measure: Measure, asked: readonly string[] | undefined): Slices<Pick<ReportFindings, "waits" | "stepDurations" | "answers">> {
+function* longestSlices({ data, traces }: ReportRequest, source: ReturnType<typeof logStartSource>, working: boolean, measure: Measure, asked: readonly string[] | undefined, rhythm: readonly string[] = []): Slices<Pick<ReportFindings, "waits" | "stepDurations" | "answers">> {
   const timing = source ? yield* stepTimingSlices(data, traces, source, Infinity, measure) : null;
   // Round LM-C212: without the time until the customer says how it went.
-  return { ...ownWaits(timing ? timing.waits : working ? yield* traceWaitSlices(data, traces, measure, Infinity) : waitingSteps(data, Infinity), asked, ROWS), stepDurations: timing?.durations.slice(0, ROWS) ?? [] };
+  const { waits, answers } = ownWaits(timing ? timing.waits : working ? yield* traceWaitSlices(data, traces, measure, Infinity) : waitingSteps(data, Infinity), [...asked ?? [], ...rhythm], ROWS);
+  return { waits, answers: answers.filter(({ to }) => asked?.includes(to)), stepDurations: timing?.durations.slice(0, ROWS) ?? [] };
 }
 
+const SO_OFTEN = 3;
 /**
  * Round NI: what "In short" can say of a big log at once (inShortSoon, report.ts): the usual path and the longest wait. On
  * 940,000 events it said for 14 s that it was looking for what stands out. The findings go on from what this works out.
  */
 export function* soonFindingSlices(request: ReportRequest): Slices<ReportFindings> {
   const first = yield* firstFindingSlices(request), schedule = workingSchedule(request.working, first.clock);
-  return { ...first, ...yield* longestSlices(request, logStartSource(request.traces), schedule !== null, schedule?.measure ?? calendarSeconds, request.data.activities.map(({ name }) => name).filter(asksCustomer)) };
+  const longest = yield* longestSlices(request, logStartSource(request.traces), schedule !== null, schedule?.measure ?? calendarSeconds, request.data.activities.map(({ name }) => name).filter(asksCustomer));
+  // Round RX: whether a step that comes this often keeps a rhythm is known in a moment: until then no wait for it is told.
+  const often = new Set(request.data.activities.filter(({ count }) => count >= SO_OFTEN * request.data.trace_count).map(({ name }) => name));
+  return { ...first, ...longest, waits: longest.waits.length && often.has(longest.waits[0].to) ? [] : longest.waits };
 }
 
 const found = sharedSlices<ReportFindings>();
@@ -215,8 +220,10 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   // Round NF: what a section needs is worked out together, the quick ones first, and told once it is complete. Round PD: what needs no more than the table before anything that waits for the cases' ends.
   const table = yield* casesOfLogSlices(traces, activities);
   const answerSteps = (yield* askedAfterOf(table))?.asked.map((step) => activities[step]);
-  const { waits, answers, stepDurations } = yield* longestSlices(request, source, schedule !== null, measure, answerSteps);
-  const stays = source ? null : yield* stepStaySlices(activities, traces, measure, ROWS, answerSteps);
+  // Round RX: nor the time up to a step that comes every month, whatever was done before it.
+  const rounds = noProcess(traces) ? [] : (yield* itsDaySlices(table, clock, measure)).filter(({ every }) => every), rhythm = onRhythm(rounds, activities);
+  const { waits, answers, stepDurations } = yield* longestSlices(request, source, schedule !== null, measure, answerSteps, rhythm);
+  const stays = source ? null : yield* stepStaySlices(activities, traces, measure, ROWS, answerSteps, rhythm);
   yield;
   const amount = chosenAmount(table.amounts), figures = amount && amountFigures(amount.values);
   const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
@@ -249,7 +256,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   const first: ReportFindings = {
     data, clock, dateOnly, duration, fromStarts, summary, buckets, bucketsPicture: durationsPicture, map: null, mapNote: null, filters: [], allCases: request.allCases ?? null,
     workingHours: schedule ? workingHoursWords(request.working) : null, span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far,
-    repeats: null, stepDurations, stays, waits, answers, spans, tied, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, started: table.starts !== null, ...overTime(work), booked,
+    repeats: null, stepDurations, stays, waits, answers, spans, tied, endings: null, longer: [], byStep: [], waitingLonger: [], resourceWork: null, started: table.starts !== null, ...overTime(work), booked, itsDays: rounds,
     ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(table.amounts!, amount), figures, all: all && !amount.difference && all.cases > figures.cases ? all : null, other: otherSide(table.amounts!, amount), plan, share: amountPerQuantity(table.amounts, amount), ...(plan?.far.cases.length ? { furthest: { id: table.ids[plan.far.cases[0]], ...caseAgainstPlan(table.amounts!, plan, plan.far.cases[0]) } } : {}) } } : {}),
   };
   tell({ ...first, complete: ["waits"] });
@@ -464,10 +471,11 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
     if (findings.changes) tables.push(...changeTables(findings.periods, findings.changes, activities, findings.duration, working).map(sheetWithUnits));
   }
   if (sections.has("waits")) {
+    const rhythm = onRhythm(findings.itsDays, activities);
     const timing = source ? yield* stepTimingSlices(data, traces, source, Infinity, measure) : null;
     if (timing?.durations.length) tables.push(stepDurationTable(timing.durations, working));
-    if (findings.stays?.length) tables.push(stepStayTable(yield* stepStaySlices(activities, traces, measure, Infinity, findings.endings?.asked?.asked), working, tied));
-    const waits = answersLast(timing ? timing.waits : working ? yield* traceWaitSlices(data, traces, measure, Infinity) : waitingSteps(data, Infinity), findings.endings?.asked?.asked);
+    if (findings.stays?.length) tables.push(stepStayTable(yield* stepStaySlices(activities, traces, measure, Infinity, findings.endings?.asked?.asked, rhythm), working, tied));
+    const waits = answersLast(timing ? timing.waits : working ? yield* traceWaitSlices(data, traces, measure, Infinity) : waitingSteps(data, Infinity), [...findings.endings?.asked?.asked ?? [], ...rhythm]);
     if (waits.length) tables.push(waitTable(waits, working, undefined, tied));
     if (findings.spans?.length) tables.push(stepSpansTable(findings.spans, activities, Boolean(working)));
   }

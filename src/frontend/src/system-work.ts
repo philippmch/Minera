@@ -22,7 +22,7 @@ import { leastGap } from "./least-gap";
 import type { LogClock } from "./log-clock";
 import { casePeriodSlices, FEWEST, sinceWords, UNFINISHED } from "./log-parts";
 import type { LogCases } from "./over-time";
-import { itsDaySlices } from "./before-date";
+import { itsDaySlices, itsDayWords } from "./before-date";
 import { caseWaitPieces, type ResourceWaits } from "./resource-waits";
 import type { ShareChange } from "./share-changes";
 import { shareText } from "./share-words";
@@ -321,7 +321,7 @@ function* waitedFor(table: FlatCases, running: Uint8Array, by: (who: number) => 
   const days = yield* itsDaySlices(table, clock, measure), itsDays = new Set(days.map(({ step }) => step));
   let day = 0;
   yield* caseWaitPieces(table, running, measure, (at, seconds, wait) => { const waited = Number.isNaN(wait) ? 0 : wait; if (itsDays.has(table.steps[at])) day += waited; else waits[by(of[at])] += waited; worked += seconds - waited; });
-  return { waits, worked, ...(day ? { day: { label: days[0].label, sum: day } } : {}) };
+  return { waits, worked, ...(day ? { day: { label: itsDayWords(days[0], table.names), sum: day } } : {}) };
 }
 
 function* timesApart(table: FlatCases, touched: Int32Array, measure: SpanMeasure): Slices<SystemWork["times"]> {
@@ -370,7 +370,7 @@ const LEAST_WAIT = 0.01;
 /** Round LM-C113: what the cases wait for, where a system or someone outside is part of it: "Of the time cases take, 52% goes by waiting for “Kunde”, 40% for staff and 8% for systems." */
 export function waitSentence(work: SystemWork, outsiders: readonly string[]): ComparisonText[] | null {
   const all = work.waits.system + work.waits.people + work.waits.outside + work.waits.nobody + (work.day?.sum ?? 0) + work.worked;
-  const label: Record<Waited | "day", string> = { day: `the “${work.day?.label}”`, system: "systems", people: handWords(work).people, outside: outsideWords(outsiders), nobody: "steps that name nobody" };
+  const label: Record<Waited | "day", string> = { day: work.day?.label ?? "", system: "systems", people: handWords(work).people, outside: outsideWords(outsiders), nobody: "steps that name nobody" };
   const parts = (Object.keys(label) as (Waited | "day")[]).map((who) => ({ who, share: (who === "day" ? work.day?.sum ?? 0 : work.waits[who]) / all })).filter(({ share }) => share >= LEAST_WAIT).sort((a, b) => b.share - a.share);
   if (!(all > 0) || parts.length < 2) return null;
   const [first, ...rest] = parts.map(({ who, share }) => ({ share: shareText(share, 1), who: label[who] }));

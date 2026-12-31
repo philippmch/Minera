@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–RW (2026-11-05 to 2026-12-31, cloud container)
+## Review-fix loop, rounds T–RX (2026-11-05 to 2026-12-31, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,46 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round RX, the two-hundredth usability round: a step that comes on a rhythm, such as a contract's monthly invoice, is no wait, and each round can be looked at as a case of its own
+(big logs/speed/memory line, on RW). Frontend only.
+
+Three new large logs were walked first: payments (330,000 cases, 1,665,234 events), contracts billed every month (16,000, 774,850) and an electronics line (75,000, 1,056,674). They open in 2.3 to 5.5 s and a view settles in 0.5 to 5 s: nothing was slow enough for a round. What had been planted in the payments and on the line (one bank's week of timeouts, one oven's week) was among the first lines. What was wrong was what the contracts were told.
+
+| Contracts, 774,850 events | before | now |
+|---|---|---|
+| "In short", where the time goes | "Cases spend most time between “Payment received” and “Invoice sent”: typically 27.1 days, 73% of all the time" | "“Invoice sent” comes every 30 days in each case: the time up to it, typically 27.1 days and 79% of all the time between steps, is no wait. Apart from that, cases spend most time between “Invoice sent” and “Payment received”: typically 3 days, 66% of the rest." |
+| Resources | 97% of the time goes by waiting for SYSTEM | 72% for the next “Invoice sent” (it comes every 30 days), 25% for SYSTEM |
+| How a month goes | not to be seen: hardly a contract goes the way of another | a click reads the 16,000 contracts as 360,195 rounds, 86% of them "Invoice sent → Payment received"; those of partners take 7.2 days, the others 3 |
+
+What changed:
+- rhythm.ts (new): a step comes on a rhythm where at least three in four of the times from one to the next lie within 15% of the middle one, that is 20 hours or more, cases typically come to it four times or more, and a fifth of the cases do. Of several steps with the same rhythm (the invoice, and its payment three days later) the most even one is taken, of two as even the one waited for longer. At most 20,000 cases spread over the log are looked at.
+- before-date.ts: such a step stands beside those that wait for a date of their case (LM-C282). It is told where the time up to it is at least 5% of all time and a tenth of its round.
+- The time up to it counts for no wait: in "In short", in the report, on Timing ("Steps that come on a rhythm", and both tables say what is left out), in both workbooks and on Resources. Before the rhythm is known, no wait for a step that comes three times a case is told.
+- PauseNotice.tsx: "A new case with each “Invoice sent”" on the Event log, where rounds of at least 5 days hold 70% of the log. It is the cut LM-C had for machines (log-rounds.ts), which does not find these: contracts begin and end with steps of their own. Nothing is changed unasked; "Keep them whole" is remembered.
+- attribute-breakdown.ts: what is said of fewer than one case in a thousand comes after what is said of more. Five single contracts of 60 rounds each had taken all five lines, and that a tenth of all rounds, those of partners, are paid later stood nowhere.
+- report.ts: a wait fewer than 2 in 100 cases have is told with how few: "between “Settled” and “Recall requested”: typically 6.1 days, 54% of all the time" now ends "That is 671 times in 330,000 cases."
+
+Timed: the rhythm is found in 22 ms on 771,148 events. The offer is there 2.3 to 3.8 s after the contracts are open, and the 360,195 rounds stand with all their first lines 15 to 18 s after the click (the longer times with a second log beside it).
+
+Checked: the contracts' figures counted apart from the app in Python, the same to the last one (27.1 days, 79%, 66% of the rest, 360,195 rounds, 86%). Thirteen made logs: found in pay, dialysis, yearly service, quarterly meters, loan instalments, vital signs every morning and hours booked every day (the last two without the offer); not in reminders, tickets, nightly jobs, inspections, a pension only one case in ten has, or sessions on Monday, Wednesday and Friday. On 21 public logs (BPIC 2012, 2013, 2017, 2019, 2020, Sepsis, Hospital Billing, road traffic, helpdesk and others) and 31 of earlier rounds nothing is found. The offer, the cut, the way back, "Keep them whole" after a reload, and Timing on a phone in dark were tried in the browser, as were the loans from XES and with working hours only. Twenty-eight rules switched off one at a time: a test fails for each, for eight of them only after cases were added. The whole frontend test run on the final source in six shards: 17,438 of 17,438. The C++ library is the one of main; no backend test was run, as nothing of it changed since RW.
+
+With the import/export line: RW's way to resolve its conflict with LM-C335 (218491d8) holds: tried in a copy before anything of RX was written, 3,269 tests in 226 files pass. With RX and LM-C336 (efe351f, which has LM-C335 in it) there are two conflicts. In report.ts take LM-C336's lines from "Round LM-C335" to `liesWith`, then this side's from "Round RX" on, with `!forLying && ` after `if (wait && `. In report-findings.ts take this side's line and add `lying, ` after `spans, `. Tried in a copy: type check clean, 4,465 tests in 328 files pass. resolve_rx.py in the harness (round-rx) does it.
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only.
+
+Lessons:
+- Ask of a wait whether anybody waits. The longest time in a log can be the calendar.
+- After a log is cut into rounds, whose round it is has thousands of values, and the smallest of them are the most extreme.
+- Where a test file does not even load, every rule switched off "fails": see it pass first.
+
+Ideas for RY, biggest first:
+- Two values together at one step: boards of one kind (X300) tested at one place (FT3) fail 11%, others 2%. Neither "In short" nor the report says so.
+- What comes before the first round ("Hired", "Loan approved") becomes a case of another kind and makes "Since May 2024 cases take 2.2 days less" out of nothing: leave it out, or let it count for no trend.
+- "Where “Cancellation received” is left out, 20% go on to “Second reminder”" stands first after the cut, and is only that rounds overlap.
+- A rhythm of weekdays (Monday, Wednesday, Friday) is not found.
+- After a merge (RV), keep which test it was as a column; "In short" could offer to count a batch once; the 4 hours of RW are fixed.
+- The rest under "Ideas for RX" and "Ideas for RU" below stands.
 
 Round RW, the hundred-ninety-ninth usability round: a step that comes in batches ("Lab" eight times for one blood sample) is counted once, on every view
 (big logs/speed/memory line, on RV). Frontend only; a backend test was added.
