@@ -10,6 +10,9 @@ import { combinedCauseSlices, type CombinedCause } from "./combined-causes";
 import { setDaySlices } from "./set-days";
 import { shownEndMarks } from "./end-marks";
 import { endedOtherwiseSlices } from "./ended-otherwise";
+import { noProcess } from "./booked-hours";
+import type { LongTail } from "./long-tails";
+import { besideFewSlices, fewOfManySlices, type FewOfMany } from "./few-of-many";
 import { casesOfLogSlices } from "./flat-cases";
 import { helped, type FindingJob } from "./finding-help";
 import { lateOutcomeSlices, type LateOutcome } from "./late-outcomes";
@@ -51,17 +54,26 @@ const endingsOf = ({ traces, activities, logSpan, measure }: FindingsAsked) => c
 /** Round NH: by a helper thread, where the log has one and it goes by the same columns (`own` where that does not matter). */
 const byHelper = <T>(job: FindingJob, asked: FindingsAsked, own: () => Slices<T>, anyColumns = false): Slices<T> => anyColumns || areUsualColumns(asked.traces, asked.breakdowns, asked.measure) ? helped(job, asked, own) : own();
 
+/** Round SA: what a few of many customers or products make most of; and what is told of other things without what only comes with those (few-of-many.ts). Worked out by the page, once for all of them. */
+export const fewSlices = (asked: FindingsAsked): Slices<FewOfMany[]> => few(asked.traces, keyOf(asked), function* () { return noProcess(asked.traces) ? [] : yield* fewOfManySlices(asked.traces, yield* countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.breakdowns, asked.measure ?? calendarSeconds); });
+const few = sharedSlices<FewOfMany[]>();
+function* besideFew<T>(asked: FindingsAsked, found: T[], which: (beside: BesideFew) => (found: T[]) => Slices<T[]>): Slices<T[]> {
+  if (!found.length || !(yield* fewSlices(asked)).length) return found;
+  return yield* which(yield* besideFewSlices(asked.traces, yield* countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.breakdowns, asked.measure ?? calendarSeconds))(found);
+}
+type BesideFew = ReturnType<typeof besideFewSlices> extends Slices<infer T> ? T : never;
+
 const longer = sharedSlices<DurationStandOut[]>(), through = sharedSlices<StepStandOut[]>(), comes = sharedSlices<OutcomeStandOut[]>(), said = sharedSlices<SaidOutcome[]>(), waiting = sharedSlices<WaitStandOut[]>(), steps = sharedSlices<StepDurationStandOut[]>(), combined = sharedSlices<CombinedCause[]>(), numbers = sharedSlices<NumberStandOut[]>(), late = sharedSlices<LateOutcome[]>(), atOwn = sharedSlices<OwnStandOut[]>();
 
 /** The values whose cases take longer or shorter. */
 export const longerCaseSlices = (asked: FindingsAsked): Slices<DurationStandOut[]> => longer(asked.traces, keyOf(asked),
-  () => byHelper("longer", asked, function* () {
+  function* () { return yield* besideFew(asked, yield* byHelper("longer", asked, function* () {
     // Round LM-C278: of cases that last until something ends them, longer ones only began earlier.
     if (casesLast(yield* endingsOf(asked))) return [];
     const source = logStartSource(asked.traces), measure = asked.measure ?? calendarSeconds, found = yield* foundBeyondOwners(asked.breakdowns, function* (breakdowns) { return yield* withoutItsDate({ ...asked, breakdowns }, yield* durationStandOutSlices(asked.traces, breakdowns, asked.activities, TOLD, asked.measure, function* () { return runningIds(yield* endingsOf(asked)); }, function* () { return leftOffIds(yield* endingsOf(asked)); })); },
       (told) => longerBeyondOwners(told, asked, measure));
     return yield* endedOtherwiseSlices(found, asked.breakdowns, () => logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), asked.traces, (index) => { const span = caseSpan(asked.traces[index], source); return span ? measure(span.first, span.last) : NaN; });
-  }));
+  }), (beside) => beside.longer); });
 
 /**
  * Round LM-C300: nor that those with an “Expiry date” in October and November do: blood keeps for 42 days, so they were given from late August on, and that
@@ -88,14 +100,14 @@ export const longerThroughSlices = (asked: FindingsAsked): Slices<StepStandOut[]
 
 /** What comes of the cases with a value. */
 export const outcomeSlices = (asked: FindingsAsked): Slices<OutcomeStandOut[]> => comes(asked.traces, keyOf({ ...asked, measure: undefined }),
-  () => byHelper("outcomes", asked, function* () {
+  function* () { return yield* besideFew(asked, yield* byHelper("outcomes", asked, function* () {
     const cases = yield* countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), orders = yield* turnedOrderSlices(asked.traces, cases, asked.breakdowns), valuesOf = new Map(asked.breakdowns.map((entry) => [entry.key, entry.values.map(({ value }) => value)])),
       // Round LM-C316: that bills from the House are received in the Senate, and none of the others.
       all = (yield* withoutDoneBefore(asked.traces, cases, asked.breakdowns, yield* foundBeyondOwners(asked.breakdowns, (breakdowns) => outcomeStandOutSlices(asked.traces, cases, breakdowns), (told) => outcomesBeyondOwners(told, asked, cases)))).filter((item) => item.limit || !laidOutByName(asked.activities[item.step], valuesOf.get(item.key) ?? [], item.held / item.cases, item.othersHeld / item.others)),
       { turned, found } = orders.length ? yield* withWhatFollows(asked.traces, cases, orders, all) : { turned: orders, found: all };
     // The limits first, then whose cases take steps the other way round, then what else they come to.
     return turned.length ? [...found.filter(({ limit }) => limit), ...turned, ...found.filter(({ limit }) => !limit)] : found;
-  }));
+  }), (beside) => beside.outcomes); });
 
 /** Round OX: and what a column says came of them. */
 export const saidSlices = (asked: FindingsAsked): Slices<SaidOutcome[]> => said(asked.traces, keyOf({ ...asked, measure: undefined }),
@@ -104,7 +116,7 @@ export const saidSlices = (asked: FindingsAsked): Slices<SaidOutcome[]> => said(
 /** Round LM-C161: what goes with a missing value, and with two things only together. */
 export const combinedSlices = (asked: FindingsAsked): Slices<CombinedCause[]> => combined(asked.traces, keyOf(asked), function* () {
   const casesOf = () => countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), clock = logClock(asked.traces), measure = asked.measure ?? calendarSeconds;
-  const found = yield* byHelper("combined", asked, function* () { const counted = yield* casesOf(); return yield* combinedBeyondOwners(yield* combinedCauseSlices(asked.traces, counted, asked.breakdowns, clock, measure), asked, counted, measure); });
+  const found = yield* besideFew(asked, yield* byHelper("combined", asked, function* () { const counted = yield* casesOf(); return yield* combinedBeyondOwners(yield* combinedCauseSlices(asked.traces, counted, asked.breakdowns, clock, measure), asked, counted, measure); }), (beside) => beside.combined);
   // Round LM-C256: in working hours the round times go by the length of a day, which is not known here.
   if (measure !== calendarSeconds || !mayBeWaits(found)) return found;
   const cases = yield* casesOf();
@@ -130,7 +142,7 @@ export const numberSlices = (asked: FindingsAsked): Slices<NumberStandOut[]> => 
 
 /** The values whose cases wait longer or shorter at a step: whichever steps are marked as an end. */
 export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> => waiting(asked.traces, keyOf({ ...asked, logSpan: null }, null),
-  () => byHelper("waits", asked, function* () {
+  function* () { return yield* besideFew(asked, yield* byHelper("waits", asked, function* () {
     // Round QG: the cases alone: which of them still run, which a helper found out here for a second while another one did, is not asked.
     const table = yield* casesOfLogSlices(asked.traces, asked.activities), clock = logClock(asked.traces), measure = asked.measure ?? calendarSeconds;
     // Round LM-C282: whose papers are corrected late waits less for the same day of the jury: "from “Note saisie” to “Validée par le jury”: typically 13 days, the others 24 days".
@@ -138,7 +150,7 @@ export const longerWaitSlices = (asked: FindingsAsked): Slices<WaitStandOut[]> =
     const found = yield* foundBeyondOwners(asked.breakdowns, (breakdowns) => waitStandOutSlices(asked.traces, breakdowns, asked.activities, days.size ? 2 * TOLD : TOLD, asked.measure,
       function* () { const own = yield* ownValueSlices(asked); return (item) => item.onStep && isOwnLonger(item, own); }), (told) => waitsBeyondOwners(told, asked, table, measure)), forTheDay = ({ step, direction, neighbour }: WaitStandOut) => direction === "before" ? days.has(step) : neighbour !== null && days.has(neighbour);
     return !days.size ? found : found.filter((item) => !forTheDay(item)).slice(0, TOLD).map(({ further, ...item }) => { const left = further?.filter((other) => !forTheDay(other)); return left?.length ? { ...item, further: left } : item; });
-  }));
+  }), (beside) => beside.waits); });
 
 /** Round QF: the values (a machine, a room) at whose own steps it takes longer or shorter, whichever steps they are. */
 export const ownValueSlices = (asked: FindingsAsked): Slices<OwnStandOut[]> => atOwn(asked.traces, keyOf({ ...asked, logSpan: null }, null),
@@ -159,3 +171,8 @@ export const longerStepSlices = (asked: FindingsAsked): Slices<StepDurationStand
   const cases = yield* logCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), week = yield* weekTimeSlices(cases, logClock(asked.traces), measure, measure !== calendarSeconds, asked);
   return found.map((item) => { const when = week.find((other) => other.kind === "work" && other.step === item.step && other.by && (other.by.name === item.reason.value || othersOf(other, item.reason))); return when?.kind === "work" ? { ...item, when } : item; });
 }, true));
+
+/** Round SA: what comes of long waits, and at which times it goes otherwise, that is not only when the few come. */
+export const lateBesideFew = (asked: FindingsAsked, found: LateOutcome[]): Slices<LateOutcome[]> => besideFew(asked, found, (beside) => beside.late);
+export const tailsBesideFew = (asked: FindingsAsked, found: LongTail[]): Slices<LongTail[]> => besideFew(asked, found, (beside) => beside.tails);
+export const weekBesideFew = (asked: FindingsAsked, found: WeekFinding[]): Slices<WeekFinding[]> => besideFew(asked, found, (beside) => beside.week);

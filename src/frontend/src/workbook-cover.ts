@@ -44,6 +44,7 @@ export const SHEET_WORDS: Readonly<Record<string, string>> = {
   "Steps side by side": "Steps that go on at the same time: how far apart they are done",
   Rules: "The rules cases should keep, with how many keep and how many break each",
   "Cases that break a rule": "Every case that breaks a rule, with what happened and when",
+  "A few make much of it": "Which few of many customers, products or the like make much of what some cases come to, or of the longest waits",
   "What cases come to": "Which cases go through a step far more or less often than the others",
   "What came of the cases": "Which cases more or less often have a result that a column names",
   "Gaps, pairs and repeats": "Which cases stand out by a missing value, by two values together, or by a step done again",

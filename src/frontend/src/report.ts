@@ -59,6 +59,7 @@ import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeCasesWords, causeParts, causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { keepsOfKinds, kindWaysSentence, saidByWays, type KindWays } from "./kind-ways";
 import { originWords, type ValueOrigins } from "./value-origins";
+import { fewCases, fewSentence, longerBesideFew, outcomesBesideFew, waitsBesideFew, type FewOfMany } from "./few-of-many";
 import { lateCasesWords, lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { extraStepCases, skippedStepSentence, type SkippedStep } from "./skipped-steps";
 import { cameOutSentence, cameToNothing, saidAsStopped, saidOutcomeSentence, withoutNextOfCases, withoutNextOfPeople, type CameOut, type SaidOutcome } from "./said-outcomes";
@@ -194,6 +195,8 @@ export interface ReportFindings {
   started?: boolean;
   /** Round LM-C200: the values whose cases or steps carry higher or lower numbers (waste, a rating, costs). */
   numbers?: readonly NumberStandOut[];
+  /** Round SA: what a few of many customers or products make much of (few-of-many.ts). */
+  few?: readonly FewOfMany[];
   /** Round LM-C117: the values whose cases go more or less often through a step, those they end with first. */
   outcomes?: readonly OutcomeStandOut[];
   /** Round OX: what a column says came of the cases with a value (said-outcomes.ts). */
@@ -612,8 +615,11 @@ function withoutStepTexts(f: ReportFindings): ReportFindings {
 /** Round LM-C326: that each of several processes in a log has steps of its own is one line, and not one for each of them. */
 const withoutKindWays = (f: ReportFindings): ReportFindings => f.kindWays && f.outcomes ? { ...f, outcomes: f.outcomes.filter(({ key, step, twin }) => !saidByWays(f.kindWays, key, [step, twin])) } : f;
 
+/** Round SA: without what is said with the few already. */
+const withoutFew = (f: ReportFindings): ReportFindings => !f.few?.length ? f : { ...f, ...(f.outcomes ? { outcomes: outcomesBesideFew(f.few, f.outcomes) } : {}), longer: longerBesideFew(f.few, f.longer), waitingLonger: waitsBesideFew(f.few, f.waitingLonger) };
+
 function summaryItems(found: ReportFindings): SummaryItem[] {
-  const f = withoutOwnParts(withoutStops(withoutLateOrders(withoutStepTexts(withoutKindWays(found))))), { data, duration } = f, items: SummaryItem[] = [];
+  const f = withoutFew(withoutOwnParts(withoutStops(withoutLateOrders(withoutStepTexts(withoutKindWays(found)))))), { data, duration } = f, items: SummaryItem[] = [];
   const tell = (at: ToldAt | null, ...lines: ReportText[][]) => { for (const text of lines) items.push({ at, text }); };
   // Round LM-C253: and which cases the line told last is about, so that they can be kept where it is read.
   const total = data.trace_count, of = (cases: FoundCases | undefined) => { if (cases) items[items.length - 1].cases = cases; };
@@ -701,9 +707,11 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
     ofPair = (item: EndBoard, value: number, end: number) => { const words = item.values[value].words, step = item.ends[end].step; return step !== null && words.startsWith("cases with ") && partly(step, { label: words.slice(11) }); },
     // Round LM-C194: nor that 19% of the claims from the South are rejected, right below "Since Aug 2026 29% of the cases with Region “South” go through “Claim rejected”, 11% before".
     isNews = (item: EndBoard, value: number, end: number) => { const step = item.ends[end].step; return step !== null && newly.some((line) => line.includes(item.values[value].words) && line.includes(`“${activityNames[step]}”`)); },
+    // Round SA: nor one or two of the few, whichever way their cases end, where all of them are told together.
+    ofFew = (item: EndBoard, value: number) => Boolean(f.few?.some(({ key, values }) => item.values[value].column === key && values.some((one) => item.values[value].words === `cases with ${key} “${one.value}”`))),
     // Round LM-C182: nor that 85% of the freehold sales are completed, where half of the leasehold ones fall through is told.
     otherWayOut = (item: EndBoard, value: number, end: number) => outcome !== undefined && item.values[value].column === outcome.key && item.ends[end].step !== outcome.step && item.ends.some(({ step }) => step === outcome.step) && tellsMuch(outcome),
-    better = [outcome, further].filter((item) => item?.after), board = all && (better.length || combined.length || outcome || newly.length) ? { ...all, told: all.told.filter(([value, end]) => !isNews(all, value, end) && !ofPair(all, value, end) && !otherWayOut(all, value, end) && !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
+    better = [outcome, further].filter((item) => item?.after), board = all && (better.length || combined.length || outcome || newly.length || f.few?.length) ? { ...all, told: all.told.filter(([value, end]) => !isNews(all, value, end) && !ofFew(all, value) && !ofPair(all, value, end) && !otherWayOut(all, value, end) && !better.some((item) => all.values[value].words === `cases with ${item!.label}` && all.ends[end].step === item!.step)) } : all;
   // Round LM-C164: of a sign-up it is told how many get to the end and where most leave off; the Event log has it above.
   const along = f.endings?.stopped?.along;
   if (along) tell(null, howFarSentence(f.endings!.stopped!, along, f.data));
@@ -1058,6 +1066,8 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   // Round LM-C192: that 76% of the offers with a credit score of 0 are cancelled, under 1% of the others, came after two lines on those with such a score and one thing more.
   const plainer = ({ causes, comes }: CombinedCause) => first !== undefined && comes !== undefined && causes.length > 1 && causes.some((cause) => cause.kind === "value" && cause.key === first.key) && gap(first) >= Math.abs(comes.held / comes.cases - comes.othersHeld / comes.others);
   const leads = !ending && first !== undefined && placed(first) === "plain" && pairs.some(plainer);
+  // Round SA: before what only two things together, or one value alone, come to.
+  for (const item of (f.few ?? []).slice(0, FEW_TOLD)) { tell({ view: "log", kind: "plain" }, fewSentence(item, activityNames, duration)); of(fewCases(item, total)); }
   if (leads) tellOutcome(first, "plain");
   tellPairs(pairs.filter((pair) => !laidOut(pair)));
   if (ending) tellOutcome(ending, "plain");
@@ -1218,6 +1228,8 @@ function againThrough({ variants }: Pick<MineraExport, "variants">, step: number
 const GOES_WITHOUT = 0.02;
 /** Round LM-C182: and from which on nearly all of them go through it. */
 const LAID_OUT = 0.98;
+/** Round SA: of what a few of many make much of, so much is told in short. */
+const FEW_TOLD = 2;
 /** Findings the Event log opens with. */
 const MOST_IN_SHORT = 6, MOST_NEWS = 3;
 /** Round LM-C255: whose cases wait or who leaves a step out is what a log is opened for: so many of these lines more, where the six are taken. "2 more in the report" stood there instead. */
@@ -1462,14 +1474,15 @@ export function reportSections(found: ReportFindings): ReportSection[] {
   const differences: ReportBlock[] = [];
   if (f.kindWays) differences.push({ kind: "list", items: [kindWaysSentence(f.kindWays, data.activities.map((activity) => activity.name))] });
   const cases = [
-    ...withoutOwnLonger(withoutLongerParts(f.longer, f.combined ?? []), f.atOwnSteps ?? []).map((item) => compared(item.reached ? `${item.label}, of those that get to the end` : item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within, item.numbers, item.ends, originWords(f.origins, item.key, item.value))),
+    ...withoutOwnLonger(withoutLongerParts(longerBesideFew(f.few, f.longer), f.combined ?? []), f.atOwnSteps ?? []).map((item) => compared(item.reached ? `${item.label}, of those that get to the end` : item.label, item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others, item.within, item.numbers, item.ends, originWords(f.origins, item.key, item.value))),
     ...f.byStep.map((item) => compared(upper(item.label), item.median, counted(item.cases, "case"), duration(item.othersMedian), item.others)),
   ];
-  const limits = f.outcomes?.filter(({ limit }) => limit) ?? [], outcomes = withoutPairs(outcomesOf(withoutKindWays(f)), f.combined ?? []).filter(({ limit }) => !limit);
+  const limits = f.outcomes?.filter(({ limit }) => limit) ?? [], outcomes = withoutPairs(outcomesOf(withoutFew(withoutKindWays(f))), f.combined ?? []).filter(({ limit }) => !limit);
   if (limits.length) differences.push({ kind: "text", text: [`${limits.length === 1 ? "One step is" : "Some steps are"} for some cases only, by a number they carry:`] }, { kind: "list", items: limits.map((item) => {
     const [share, others] = outcomeShares(item);
     return [{ b: item.label }, `: ${movedLimit(item)[0]}${share} of the ${counted(item.cases, "case")} ${outcomeDeed(item, data.activities.map((activity) => activity.name))}, ${others} of the ${count(item.others)} others${movedLimit(item)[1]}.`];
   }) });
+  if (f.few?.length) differences.push({ kind: "text", text: ["A few make much of it:"] }, { kind: "list", items: f.few.map((item) => fewSentence(item, data.activities.map((activity) => activity.name), duration, 12)) });
   if (outcomes.length) differences.push({ kind: "text", text: [`Cases go notably more or less often through some steps${outcomes.some(({ before }) => before !== undefined) ? ", or take them in another order," : ""} with (${stillCounted(f)}):`] }, { kind: "list", items: outcomes.map((item) => {
     const [share, others] = outcomeShares(item);
     const { cases, others: rest } = outcomeCounts(item), names = data.activities.map((activity) => activity.name);
@@ -1502,7 +1515,7 @@ export function reportSections(found: ReportFindings): ReportSection[] {
   const ownLines = (f.atOwnSteps ?? []).map((item) => ownStandOutSentence(item, Boolean(f.started), data.activities.map((activity) => activity.name), duration)).filter((line) => line !== null);
   if (ownLines.length) differences.push({ kind: "text", text: ["At all steps with a value together it takes notably longer or shorter:"] }, { kind: "list", items: ownLines });
   if (cases.length) differences.push({ kind: "text", text: ["Cases take notably longer or shorter with:"] }, { kind: "list", items: cases });
-  const waiting = withoutWaitParts(f.waitingLonger, f.combined ?? []);
+  const waiting = withoutWaitParts(waitsBesideFew(f.few, f.waitingLonger), f.combined ?? []);
   if (waiting.length) differences.push({ kind: "text", text: ["Cases wait notably longer or shorter with:"] }, { kind: "list", items: waiting.map((item) => [
     { b: item.label }, `, ${waitWords(item, data.activities.map((activity) => activity.name))}: typically ${duration(item.median)} (${counted(item.cases, "case")}), the others ${duration(item.othersMedian)} (${count(item.others)})${item.numbers ? `; ${otherNumbersWords(item.numbers, duration)}` : ""}.${item.further ? ` Also ${item.median > item.othersMedian ? "longer" : "shorter"} ${furtherWaitWords(item, data.activities.map((activity) => activity.name), duration)}.` : ""}${item.within ? ` ${whereLongerWords(item.within, duration)}.` : ""}${f.longer.some(({ key, value }) => key === item.key && value === item.value) ? "" : originWords(f.origins, item.key, item.value)}`,
   ]) });

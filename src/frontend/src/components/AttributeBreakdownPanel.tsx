@@ -15,7 +15,8 @@ import { NO_VALUE_GROUP } from "../case-groups";
 import { causeCasesWords, causeParts, causeSentence, causeTable, combinedHead, pairsWithNewsFirst, withoutLongerParts, withoutPairs, withoutSaidAfter, withoutSentOn, withoutWaitParts, type CombinedCause } from "../combined-causes";
 import { tooManySteps, type WhoElse } from "../finding-help";
 import { ANY_STEP } from "../long-by-steps";
-import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, reachByValueSlices } from "../log-findings";
+import { fewSentence, fewValue, longerBesideFew, outcomesBesideFew, waitsBesideFew } from "../few-of-many";
+import { combinedSlices, fewSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, reachByValueSlices } from "../log-findings";
 import { amountPerQuantity, numberLine, numberStandOutTable } from "../numbers-by-value";
 import { sameWords } from "../step-pace";
 import { paceSentence, stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
@@ -207,11 +208,12 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const asked = useMemo(() => counted && !tooManySteps({ activities }) && { traces, breakdowns: findingColumns(traces, counted, measure), activities, logSpan, measure }, [traces, counted, activities, logSpan, measure]);
   const slower = useSliced(function* () {
     if (!asked) return null;
-    const items = yield* longerCaseSlices(asked);
+    // Round SA: first what a few of many customers or products make much of: what the others say is held against it.
+    const few = yield* fewSlices(asked), items = longerBesideFew(few, yield* longerCaseSlices(asked));
     // Round QF: and the machine or room at whose own steps it takes longer, whichever steps they are.
-    return { items, own: yield* ownValueSlices(asked), started: logStartSource(traces) !== null, steps: yield* longerThroughSlices(asked),
+    return { few, items, own: yield* ownValueSlices(asked), started: logStartSource(traces) !== null, steps: yield* longerThroughSlices(asked),
       // Round LM-C117: and what comes of them.
-      outcomes: yield* outcomeSlices(asked),
+      outcomes: outcomesBesideFew(few, yield* outcomeSlices(asked)),
       // Round OX: and what a column says came of them.
       said: yield* saidSlices(asked),
       // Round LM-C161: and where a value is missing, or two things come together.
@@ -225,7 +227,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   // Round LM-C278: cases that last until something ends them are counted with what they came to so far.
   const last = useSliced(function* () { return asked && slower ? casesLast(yield* caseEndingSlices(traces, activities, logSpan)) : false; }, [asked, slower !== null, traces, activities, logSpan], small) === true;
   const allWaits = useSliced(() => asked && slower ? longerWaitSlices(asked) : known(null), [asked, slower !== null], false);
-  const waits = useMemo(() => allWaits && withoutWaitParts(withoutSentOn(allWaits, slower?.combined ?? [], activities), slower?.combined ?? []), [allWaits, slower, activities]);
+  const waits = useMemo(() => allWaits && withoutWaitParts(withoutSentOn(waitsBesideFew(slower?.few, allWaits), slower?.combined ?? [], activities), slower?.combined ?? []), [allWaits, slower, activities]);
   // Round LM-C29: on a log with step starts, the values with which a step itself takes notably longer or shorter
   // (who did it, what it or an earlier step carried, the case's columns), worked out after the waits.
   const ownTimes = useSliced(() => asked && waits !== null ? longerStepSlices(asked) : known(null), [asked, waits !== null], false);
@@ -510,6 +512,12 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
               ))}
             </ul>
           )}
+        </div>
+      )}
+      {slower && slower.few.length > 0 && (
+        <div className="attribute-breakdown-standout attribute-breakdown-few">
+          <p className="filters-hint">A few make much of it{part ? " (among these cases)" : ""}:</p>
+          <ul>{slower.few.map((item) => <li key={`${item.level}:${item.key}:${item.ids.length}`}>{fewSentence(item, activities, inWords).map((run, at) => typeof run === "string" ? withUnits(run) : <strong key={at}>{withUnits(run.b)}</strong>)}{standOutKeep(fewValue(item), null)}</li>)}</ul>
         </div>
       )}
       {combined && combined.length > 0 && (

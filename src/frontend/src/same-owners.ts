@@ -98,6 +98,13 @@ const barOf = (z: number, free: number) => free < 1 ? Infinity : z + (z ** 3 + z
 /** Fewer owners than this on both sides together: what changed is told of these. */
 const FEW = 10;
 
+/** Whether all that is counted of both sides is one owner's: that is told of them by name ("40% of the cases started in March were ones with customer “C12”"). */
+function ofOneOwner(of: Int32Array, side: ArrayLike<number>, value: ArrayLike<number>): boolean {
+  let only = -1;
+  for (let index = 0; index < of.length; index++) if (side[index] >= 0 && of[index] >= 0 && value[index]) { if (only >= 0 && only !== of[index]) return false; only = of[index]; }
+  return only >= 0;
+}
+
 /** The changes found that hold with an owner's cases counted together; `looked`: how many were asked of each kind. */
 export function* beyondOwnersSlices(found: LogChanges, { of: ownerOf, ...owners }: Owners, { table }: Pick<LogCases, "table">, when: CasePeriods, seconds: Float64Array, measure: SpanMeasure, looked: number): Slices<LogChanges> {
   const size = ownerOf.length, needed = errorsAmong(looked), counted: Owners = { ...owners, of: ownerOf };
@@ -121,6 +128,21 @@ export function* beyondOwnersSlices(found: LogChanges, { of: ownerOf, ...owners 
     }
     return kept;
   };
+  /**
+   * Round SA: months that stood out and passed. Customers who order in bursts, each quick or slow to pay by nature, made each month that of whoever was
+   * there: twelve such logs without any difference had four lines each like "Cases with team “Team 6” started in Apr to Jun 2024 took 5.3 days longer".
+   */
+  const passing = function* <T extends { group: CaseGroup | null; within: readonly number[]; around: readonly number[] }>(list: readonly T[], valueOf: (spell: T) => Slices<ArrayLike<number>>): Slices<T[]> {
+    const kept: T[] = [];
+    for (const spell of list) {
+      const inside = new Set(spell.within), beside = new Set(spell.around), side = new Int8Array(size).fill(-1), value = yield* valueOf(spell);
+      yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) if (!spell.group || spell.group.holds(index)) side[index] = inside.has(when.of[index]) ? 1 : beside.has(when.of[index]) ? 0 : -1; });
+      const apart = apartByOwner(counted, side, value);
+      if (!apart || ofOneOwner(ownerOf, side, value) || apart.errors >= barOf(needed, apart.free)) kept.push(spell);
+      yield;
+    }
+    return kept;
+  };
   const parts: LogChanges["parts"][number][] = [], times: LogChanges["times"][number][] = [];
   // Durations by their size: a few that take far longer make an average of their own.
   const sized = (values: Float64Array) => values.map((value) => Math.log1p(Math.max(0, value)));
@@ -137,7 +159,8 @@ export function* beyondOwnersSlices(found: LogChanges, { of: ownerOf, ...owners 
       if (value.kind !== "time" || stands(yield* sides(change.group, change.started?.at ?? change.at, change.periods), sized(spent))) times.push(change);
     }
   }
-  return { ...found, parts, times, kinds: yield* shares(found.kinds), steps: yield* shares(found.steps), ...(found.ends ? { ends: yield* shares(found.ends) } : {}), ...(found.onward ? { onward: yield* shares(found.onward) } : {}) };
+  const spells = found.spells?.length ? yield* passing(found.spells, function* () { return sized(seconds); }) : null, passed = found.passed?.length ? yield* passing(found.passed, ({ deed }) => deedSlices(deed, table)) : null;
+  return { ...found, ...(spells ? { spells } : {}), ...(passed ? { passed } : {}), parts, times, kinds: yield* shares(found.kinds), steps: yield* shares(found.steps), ...(found.ends ? { ends: yield* shares(found.ends) } : {}), ...(found.onward ? { onward: yield* shares(found.onward) } : {}) };
 }
 
 /**

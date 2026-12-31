@@ -36,8 +36,9 @@ import { farDateSlices, mainSpanSlices } from "./far-dates";
 import { ACROSS_GAP, computeLayout, edgeKey, type Fold, type GraphLayout, SLIDE_FOLD } from "./layout";
 import { dataClock, logSpan, sentenceTime, type LogClock } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
-import { combinedSlices, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, longWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, weekToldSlices, type FindingsAsked } from "./log-findings";
+import { combinedSlices, fewSlices, lateBesideFew, longerCaseSlices, longerStepSlices, longerThroughSlices, longerWaitSlices, longWaitSlices, numberSlices, outcomeSlices, ownValueSlices, saidSlices, tailsBesideFew, weekBesideFew, weekToldSlices, type FindingsAsked } from "./log-findings";
 import { caseEndingSlices, caseEndWordSlices, casesLast, howFarTable, mostStop, reachedEnd, type CaseEndings } from "./open-cases";
+import { fewTable, type FewOfMany } from "./few-of-many";
 import { lateOutcomeTable } from "./late-outcomes";
 import { extraStepTable, skippedStepSlices, skippedStepTable } from "./skipped-steps";
 import { longTailSlices } from "./long-tails";
@@ -276,7 +277,7 @@ function* findingSlices(request: ReportRequest, tell: (findings: ReportFindings)
   yield;
   const found = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure), endings = noProcess(traces) ? { ...found, open: null, stopped: null } : found, reached = request.stoppedFiltered ? null : reachedEnd(durations, buckets, endings);
   const breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
-  const others = () => restSlices(request, { cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly });
+  const others = () => restSlices(request, { asked: { ...asked, breakdowns }, cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly });
   // Round NK: they see to whom the cases wait for as well, which the page then need not do between the two.
   const byPeople = peopleFindings(request, cases, measure, asked);
   const known = {
@@ -310,9 +311,9 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
   // Round NA: what the Event log found already.
   const find = {
     longer: () => longerCaseSlices(asked), through: () => longerThroughSlices(asked), waits: () => longerWaitSlices(asked), steps: () => longerStepSlices(asked), outcomes: () => outcomeSlices(asked), said: () => saidSlices(asked), combined: () => combinedSlices(asked), numbers: () => numberSlices(asked), own: () => ownValueSlices(asked),
-    late: () => longWaitSlices(asked, cases, clock, schedule?.dayHours ?? null),
+    late: function* () { return yield* lateBesideFew(asked, yield* longWaitSlices(asked, cases, clock, schedule?.dayHours ?? null)); },
     skipped: () => helped("skipped", asked, function* () { return yield* skippedStepSlices(yield* countedCasesSlices(asked.traces, asked.activities, asked.logSpan?.[1] ?? null), yield* casePeriodSlices(cases.table, clock, measure, cases.later)); }, clock),
-    week: () => weekToldSlices(asked, cases, clock, schedule?.dayHours ?? null),
+    week: function* () { return yield* weekBesideFew(asked, yield* weekToldSlices(asked, cases, clock, schedule?.dayHours ?? null)); },
     queues: function* () { return filtered ? [] : yield* queueWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },
     growing: function* () { return filtered ? [] : yield* growingWaitSlices(cases, clock, measure, schedule?.dayHours ?? null, asked); },
     ...further,
@@ -321,13 +322,15 @@ function* differenceSlices(asked: FindingsAsked, cases: LogCases, clock: LogCloc
   const standstills = !filtered ? yield* standstillSlices(cases, clock, measure) : whole ? yield* standstillsKeptSlices(whole, cases.table, clock, measure) : [];
   // Round LM-C262: what a filter keeps may begin later than the log.
   const newSteps = filtered ? [] : yield* newStepSlices(cases);
-  const all = yield* foundOf(find, asked, (found) => each({ standstills, newSteps, ...found })), { people, hands, changes } = all;
-  return { found: { ...NOTHING_DIFFERS, ...differencesOf({ standstills, newSteps, ...all }, asked.activities) }, further: { people, hands, changes } };
+  // Round SA: first, as what the others say is held against it.
+  const few = yield* fewSlices(asked);
+  const all = yield* foundOf(find, asked, (found) => each({ standstills, newSteps, few, ...found })), { people, hands, changes } = all;
+  return { found: { ...NOTHING_DIFFERS, ...differencesOf({ standstills, newSteps, few, ...all }, asked.activities) }, further: { people, hands, changes } };
 }
 
 /** What the helpers and the page find of what cases differ by, each finding as its own function gives it. */
 interface Differences {
-  standstills: NonNullable<ReportFindings["standstills"]>; newSteps: NonNullable<ReportFindings["newSteps"]>; longer: Found<typeof longerCaseSlices>; through: Found<typeof longerThroughSlices>; waits: Found<typeof longerWaitSlices>; steps: Found<typeof longerStepSlices>;
+  few: FewOfMany[]; standstills: NonNullable<ReportFindings["standstills"]>; newSteps: NonNullable<ReportFindings["newSteps"]>; longer: Found<typeof longerCaseSlices>; through: Found<typeof longerThroughSlices>; waits: Found<typeof longerWaitSlices>; steps: Found<typeof longerStepSlices>;
   outcomes: Found<typeof outcomeSlices>; said: Found<typeof saidSlices>; combined: Found<typeof combinedSlices>; numbers: Found<typeof numberSlices>; own: Found<typeof ownValueSlices>; late: Found<typeof longWaitSlices>; skipped: Found<typeof skippedStepSlices>;
   week: Found<typeof weekToldSlices>; queues: Found<typeof queueWaitSlices>; growing: Found<typeof growingWaitSlices>; people: ReportFindings["resourceWork"]; hands: ReportFindings["resourceWaits"]; changes: LogChanges;
 }
@@ -335,8 +338,8 @@ type Found<Find extends (...given: never[]) => Slices<unknown>> = ReturnType<Fin
 const NOTHING_DIFFERS = { longer: [], byStep: [], waitingLonger: [] } satisfies Partial<ReportFindings>;
 
 /** Those found so far as the report has them; what is told only beside another one once that is found too. */
-const differencesOf = ({ standstills, newSteps, longer, through, waits, steps, outcomes, said, combined, numbers, own, late, skipped, week, queues, growing }: Partial<Differences>, activities: readonly string[]) => ({
-  ...(standstills && { standstills }), ...(newSteps && { newSteps }), ...(longer && { longer }), ...(through && longer && { byStep: withoutOnesOfValues(through, longer) }), ...(waits && combined && { waitingLonger: withoutSentOn(waits, combined, activities) }),
+const differencesOf = ({ few, standstills, newSteps, longer, through, waits, steps, outcomes, said, combined, numbers, own, late, skipped, week, queues, growing }: Partial<Differences>, activities: readonly string[]) => ({
+  ...(few && { few }), ...(standstills && { standstills }), ...(newSteps && { newSteps }), ...(longer && { longer }), ...(through && longer && { byStep: withoutOnesOfValues(through, longer) }), ...(waits && combined && { waitingLonger: withoutSentOn(waits, combined, activities) }),
   ...(steps && { stepsLonger: steps }), ...(numbers && { numbers }), ...(own && { atOwnSteps: own }), ...(outcomes && { outcomes: withoutCancelled(outcomes, said ?? []) }), ...(said && { said }), ...(combined && outcomes && week && { combined: withoutSaidOfDay(withoutSaidAfter(pairsWithoutCancelled(combined, said ?? []), outcomes), week) }),
   ...(late && { lateOutcomes: late }), ...(skipped && { skippedSteps: skipped }), ...(week && { weekTimes: week }), ...(queues && { queues }), ...(growing && { growing }),
 });
@@ -370,8 +373,8 @@ function peopleFindings(request: ReportRequest, cases: LogCases, measure: Measur
 }
 
 /** What is due, what changed since when, and the rules. */
-function* restSlices(request: ReportRequest, { cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly }: {
-  cases: LogCases; breakdowns: readonly AttributeBreakdown[]; amount: ChosenAmount | null; endings: CaseEndings; clock: LogClock; schedule: WorkingSchedule | null; measure: Measure; dateOnly: boolean;
+function* restSlices(request: ReportRequest, { asked, cases, breakdowns, amount, endings, clock, schedule, measure, dateOnly }: {
+  asked: FindingsAsked;  cases: LogCases; breakdowns: readonly AttributeBreakdown[]; amount: ChosenAmount | null; endings: CaseEndings; clock: LogClock; schedule: WorkingSchedule | null; measure: Measure; dateOnly: boolean;
 }) {
   const { traces } = request;
   const inWhole = yield* casesInWholeSlices(request.whole, cases), results = yield* targetsOfLogSlices(inWhole, caseTargets(request.targets ?? [], schedule), measure);
@@ -410,7 +413,7 @@ function* restSlices(request: ReportRequest, { cases, breakdowns, amount, ending
   // Round QQ: what made the slowest cases slow; not of a log most cases leave on the way, whose slow ones are those that stay.
   const slowCases = noProcess(traces) || casesLast(endings) || endings.stopped?.along ? null : yield* slowCaseSlices(cases, (yield* caseSpanSlices(cases.table, measure)).seconds, measure);
   const slowShared = slowCases ? yield* slowSharedSlices(cases, slowCases, yield* casePeriodSlices(cases.table, clock, measure, cases.later)) : [];
-  const longTails = noProcess(traces) ? [] : yield* longTailSlices(traces, cases, breakdowns, measure, schedule?.dayHours ?? null);
+  const longTails = noProcess(traces) ? [] : yield* tailsBesideFew(asked, yield* longTailSlices(traces, cases, breakdowns, measure, schedule?.dayHours ?? null));
   const readings = noProcess(traces) ? [] : yield* readingSlices(traces, cases, breakdowns);
   const found = {
     rules, ownApprovals, early, longTails, readings, slowCases, slowShared, ownDate: ownDate && { ...ownDate, late: missedPlaces(ownDate.result) }, onPlan, overdue, systems: systemWork && { work: systemWork, named, outsiders }, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), late: missedPlaces(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
@@ -487,6 +490,7 @@ export function* reportTableSlices(request: ReportRequest, findings: ReportFindi
   yield;
   if (sections.has("differences")) {
     const from = tables.length;
+    if (findings.few?.length) tables.push(fewTable(findings.few, activities, findings.duration));
     if (findings.outcomes?.length) tables.push(outcomeStandOutTable(findings.outcomes, activities));
     if (findings.said?.length) tables.push(saidOutcomeTable(findings.said));
     if (findings.combined?.length) tables.push(causeTable(findings.combined, activities, working));

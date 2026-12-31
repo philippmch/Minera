@@ -17502,6 +17502,47 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round SA, the two-hundred-third usability round: when a few of many customers, products or suppliers make much of the returns, the reminders or the longest waits, that is told in one line, and no longer things that only happen to come with them; and months that stood out only because of who ordered then are gone
+(big logs/speed/memory line, on RZ). Frontend only.
+
+Walked were a wholesaler's orders (110,000 cases, 899,792 events, 1,500 customers, 400 products) in which 14 products are returned and 40 customers pay after a reminder and wait for their credit check, the same without any difference, and RZ's made-up orders of 300 customers with and without differences.
+
+| | before | now |
+|---|---|---|
+| Wholesaler: 14 of 400 products are returned | two of them by name | "14 of the 400 products make 37% of the cases that go through “Return registered” and “Refunded”, though only 3% of the cases are theirs: 55% of theirs do, 2% of the others." with their names and "Keep only those 2,810" |
+| 40 of 1,500 customers | "18% of the cases with “Credit check” on a Wednesday between 8:00 and 10:00 go through “Payment reminder”", "when “Shipped” comes more than 4 days after the start, 20% go on to “Payment reminder”", small orders wait 1.3 days: all three only because of these forty | "40 of the 1,500 customers make 34% of the cases that go through “Payment reminder” … They also have 45% of the longest waits from “Order checked” to “Credit check”, those over 2 days: typically 1.3 days, the others 7.2 hours", and the three are gone |
+| Orders of 160 customers who each order within 60 days, no month otherwise | some four lines a log like "Cases with team “Team 6” started in Apr to Jun 2024 took 5.3 days longer than those before and after" (all 12 logs) | none in 12 logs |
+| BPIC 2013, closed problems | "Cases with product “PROD374” typically wait 80.6 days" | "3 of the 337 products have 26% of the longest waits from “Accepted” to “Completed”", and 6 have 35% of the slowest cases |
+
+What changed:
+- few-of-many.ts (new). Of each column of 20 values or more that names somebody or something (numbers only where the header says so), the values whose cases do a thing far more often than the rest are taken together: each beyond luck (exact binomial tail, half a value by luck among all) and with four times the odds, the rest counted anew without them until none is added. Told where they are three or more, a quarter of the values and of the cases at most, and make a quarter of it or more, three times their part of the cases. Things: going through a step, doing it again, the longest waits between two steps, the slowest cases.
+- "Longest" is the slowest tenth, or the slowest twentieth or fiftieth where the tenth is not yet 1.5 times the typical: eight of 200 customers who wait six times as long are no tenth, and were not found at first.
+- Where nearly all of the few are of one region, and whoever else is there does so too (or nobody else is there), it is the region's and told as that. The same cases under two names (a customer and their site) are told once.
+- What is told of other columns, weekdays, long waits, long tails and two things together must be there without the few: 40% of the difference, and a fifth of its cases must be others' (`besideFewSlices`). Whichever of the few was told by name is told with them.
+- It is told in "In short" (two at most), in the report ("A few make much of it"), above "Cases by attribute" with Keep and Leave out, and as an Excel sheet with every one of them on a row.
+- same-owners.ts: months that stood out and passed (slow-spells.ts, share-spells.ts) are held against whose cases they are, as what changed for good is since RZ. What is one owner's alone stays.
+
+Timed: 899,792 events, whole report on a quiet machine: 8.7 and 8.9 s before, 9.4 and 9.5 s now.
+
+Checked: an independent count in Python gives the same figures for the forty customers. The wholesaler's log without differences has no such line. In RZ's logs "without differences" the customers do differ by nature, and "35 of the 300 customers make 47% …" is true there. 53 logs of the harness, public ones among them (BPIC 2012, 2013, 2017, 2019, 2020, Sepsis, Hospital Billing, road traffic, receipt and others): 51 reports are the same to the letter, BPIC 2013 and the receipt log each have one or two lines more. Months in which all orders, or one team's, were really paid later are told in 12 of 12 logs whose customers order all year; where each orders within 60 days only 1 of 12 is, as few customers are there in any month. The line, its Keep (40 values, one chip) and the panel were seen in the browser, on a desktop and on a phone in dark. The rules switched off one at a time: a test fails for each but four (that a step more than a third do is not looked at, which only saves time; and three places where the findings are passed on: the board of ends, durations and waits, seen on the wholesaler's log only). The whole frontend test run on the final source in six shards: 17,491 of 17,491 (a first one showed that a new Excel sheet needs its line in workbook-cover.ts). The C++ library is the one on main, so no backend run.
+
+With the import/export line: the newest is LM-C340 (7c95b025, claude/project-thread-nwfj03, which holds LM-C328 to C340). The three conflicts are RZ's, resolve_rz.py does them unchanged, SA adds none. Tried in a copy: type check clean, 3,058 tests in 220 files pass.
+
+Not checked: app_folder.hpp (RU) has still never been compiled on macOS, and on Windows only with mingw, syntax only.
+
+Lessons:
+- A cause spread over forty customers of seventy orders each is told of none of them, and shows as whatever they have in common. When a line sounds odd (a Wednesday morning), ask whose cases it is about.
+- Write the test for the small case as well: eight customers instead of forty showed that the slowest tenth misses them, a site beside the customer that the same was told twice.
+- A report read while the machine is busy may not be complete: read it again before calling a difference one.
+
+Ideas for SB, biggest first:
+- "Since Dec 2024 cases take 2.8 days longer" of the whole log is not held against whose cases they are (5 of 12 logs with customers who order in bursts). It is true of the average and seen in the chart, but it is who ordered then. It is worked out in group-overview.ts, which does not know the columns.
+- With the few found, "What changed" could say since when they are so.
+- The shop's report shows nothing new between second 3 and second 9: what is found first could show first.
+- "“Packing” takes the most work … 7%" says little where all steps take about as long.
+- After a merge (RV), keep which test it was as a column; the 4 hours of RW are fixed.
+- The rest under "Ideas for RX" and "Ideas for RU" below stands.
+
 Round RZ, the two-hundred-second usability round: what is only the luck of a few customers is no longer told of their region, their team or a month; purchase orders with an "Order value" open as the right cases; what comes three times a week is no wait
 (big logs/speed/memory line, on RY). Frontend only.
 

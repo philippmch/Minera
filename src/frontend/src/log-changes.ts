@@ -91,7 +91,6 @@ export function* logChangeSlices(traces: readonly Trace[], cases: LogCases, brea
 }
 /** Round RZ: without what lies in whose cases they are, where a patient has a hundred of them (same-owners.ts). */
 function* ofManyOwners(found: LogChanges, traces: readonly Trace[], cases: LogCases, breakdowns: readonly AttributeBreakdown[], clock: LogClock, measure: SpanMeasure): Slices<LogChanges> {
-  if (![found.parts, found.times, found.kinds, found.steps, found.ends, found.onward].some((list) => list?.length)) return found;
   const owners = yield* ownersSlices(traces, breakdowns), when = owners && (yield* casePeriodSlices(cases.table, clock, measure, cases.later));
   return when ? yield* beyondOwnersSlices(found, owners!, cases, when, when.seconds, measure, breakdowns.reduce((sum, { values }) => sum + values.length, 0) * cases.table.names.length) : found;
 }
