@@ -11,6 +11,7 @@ import type { FlatCases } from "./flat-cases";
 import { modelCheck, type PathDifference } from "./model-check";
 import { brokenWords, choiceName, choiceRule, modelChoicesSlices } from "./model-choices";
 import { deadlineName, deadlinePicked, deadlineRule, modelDeadlinesSlices, setAside, type DeadlineClock } from "./model-deadlines";
+import { modelSaidRulesSlices, ruleAside, saidRuleName, saidRulePicked } from "./model-said-rules";
 import { drawnModel, modelForLog, sessionModel, type OwnModel } from "./own-model";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import type { Alignments, MineraExport } from "./types";
@@ -87,7 +88,7 @@ export function* modelFitSlices(own: OwnModel, { names, offsets, steps }: Pick<F
 }
 
 /** One thing the model says, and how the cases keep to it. */
-export interface ModelRule { /** The step, clock, arrow or choice of the drawing; null for the way as a whole. */ id: string | null; kind: "steps" | "time" | "choice"; result: RuleResult; }
+export interface ModelRule { /** The step, clock, arrow or choice of the drawing; null for the way as a whole. */ id: string | null; kind: "steps" | "time" | "choice" | "rule"; result: RuleResult; }
 /** The model's rules a table of groups has room for, those broken most. */
 const MOST = 8;
 
@@ -95,7 +96,7 @@ export const stepsRule = (own: Pick<OwnModel, "name">): CaseRule => ({ kind: "mo
 const resultOf = (rule: CaseRule, met: Int8Array): RuleResult => { const broken: number[] = []; met.forEach((how, index) => { if (how === MISSED) broken.push(index); }); return { rule, met, kept: countTarget({ met }), broken, how: null, groups: null, missing: null, cut: 0 }; };
 
 /** Everything the model says that the log can tell of, held against its cases: the way as a whole first, then each time and choice. */
-export function* modelRuleSlices(own: OwnModel, { table, running, end }: { table: FlatCases; running: Uint8Array; end: number }, counted: DeadlineClock): Slices<ModelRule[]> {
+export function* modelRuleSlices(own: OwnModel, { table, running, end }: { table: FlatCases; running: Uint8Array; end: number }, counted: DeadlineClock, /** Cases already under way when the log starts. */ begun: Uint8Array | undefined = table.begun): Slices<ModelRule[]> {
   const found: ModelRule[] = [], met = yield* modelFitSlices(own, table, running);
   if (met) found.push({ id: null, kind: "steps", result: resultOf(stepsRule(own), met) });
   for (const one of yield* modelDeadlinesSlices(own, { table, running, end }, counted)) {
@@ -108,16 +109,17 @@ export function* modelRuleSlices(own: OwnModel, { table, running, end }: { table
     const name = choiceName(one.choice);
     found.push({ id: one.choice.id, kind: "choice", result: { ...choiceRule(one), rule: { kind: "model", a: `${name} as ${one.rule.label} says`, b: brokenWords(one, null).replace(/ than the model says$/, ` at ${one.choice.name ? name : name.replace(/^The/, "the")} than the model says`) } } });
   }
+  for (const one of yield* modelSaidRulesSlices(own, { table, running }, begun)) if (!ruleAside(own, one) && one.result.missing === null) found.push({ id: one.id, kind: "rule", result: { ...one.result, rule: { kind: "model", a: saidRuleName(one), b: saidRulePicked(one) } } });
   return found;
 }
 const rulesOf = sharedSlices<ModelRule[]>();
 /** The same, once for whichever view asks. */
-export const sharedModelRules = (own: OwnModel, cases: { table: FlatCases; running: Uint8Array; end: number }, counted: DeadlineClock): Slices<ModelRule[]> =>
-  rulesOf(cases.table, [modelKey(own), namesKey(own), JSON.stringify([...own.columns ?? []]), cases.running, cases.end, JSON.stringify(counted), changes], () => modelRuleSlices(own, cases, counted));
+export const sharedModelRules = (own: OwnModel, cases: { table: FlatCases; running: Uint8Array; end: number }, counted: DeadlineClock, begun?: Uint8Array): Slices<ModelRule[]> =>
+  rulesOf(cases.table, [modelKey(own), namesKey(own), JSON.stringify([...own.columns ?? []]), cases.running, cases.end, JSON.stringify(counted), changes, begun], () => modelRuleSlices(own, cases, counted, begun));
 /** Those that say something of these cases, as Compare holds groups to them. `end`: NaN for cases of two logs, which end each at its own time. */
-export function* comparedRuleSlices(cases: { table: FlatCases; running: Uint8Array; end: number }, counted: DeadlineClock): Slices<RuleResult[]> {
+export function* comparedRuleSlices(cases: { table: FlatCases; running: Uint8Array; end: number }, counted: DeadlineClock, begun?: Uint8Array): Slices<RuleResult[]> {
   const model = comparedModel(cases.table.names);
-  return model && !model.out ? toCompare(yield* sharedModelRules(model.own, cases, counted)) : [];
+  return model && !model.out ? toCompare(yield* sharedModelRules(model.own, cases, counted, begun)) : [];
 }
 export const toCompare = (rules: readonly ModelRule[]): RuleResult[] => {
   const broken = rules.filter(({ result: { kept } }) => kept.missed > 0), kept = new Set([...broken].sort((a, b) => Number(b.id === null) - Number(a.id === null) || b.result.kept.missed - a.result.kept.missed).slice(0, MOST));

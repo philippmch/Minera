@@ -17502,6 +17502,49 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RP, the hundred-ninety-second usability round: a procedure's rules are held against the cases, and it is asked which of its steps only some cases need
+(big logs/speed/memory line, on RO). Frontend only.
+
+RO reads a procedure's steps. Procedures say more than steps: "Whoever registered an invoice may not approve it", "A report must not be sent before validation", "No invoice is paid twice". Twelve more were written as their authors would, for twelve logs, before looking at the app. Such a sentence became a box no case does, or was passed over. And several lists said "No case does what the model says" where only the reading was wrong.
+
+| | before | now |
+|---|---|---|
+| "may not approve it", "by a second person", "only after", "not before", "never twice", "never both", in English and German | a step nobody does, or a remark that "is not checked" | a rule: "In 1,000 of 4,024 cases (25%) the same person does both.", since when, the cases, whose they are, Excel |
+| Where these are | – | a panel of their own on Conformance ("Leave out" where one is not meant so), the report, Compare (month by month), beside the former version, in the BPMN file as "Rule: …" |
+| "Price differences must be settled before payment" | – | asks nothing of the cases that have none, where these are most: "4,531 cases without … are not counted." |
+| A log that names one person for a whole case (a recruiter) | – | is said to do so, beside the count |
+| A step the text asks of everybody and few have | "No case does …" | asked while writing: "Is it only needed for some? Germs counted 66% have it". A click adds "Not in every case: …" below the text, which stays as it was |
+| Optional steps "in any order" | the join waited for an arrow that never came: **no case could pass** | drawn with a meeting point; so is a choice right before steps side by side |
+| Emergency department (RO's text) / invoices / wind turbines / grants | no case | 77% / 73% / 66% / 57% of the cases (the first three after one click on the question) |
+| Water samples | 6% | 62%, 90% after the question |
+
+What changed:
+- said-rules.ts (new): `askedIn` (a sentence's rules), `settledRules` (which steps they mean), `ruleLine`, `rulesInNotes`. They use the page Rules' own kinds (case-rules.ts). `loose`: "X before Y", where a case without X may be fine. `OwnModel.rules`.
+- model-said-rules.ts (new): `modelSaidRulesSlices` holds the cases to them, `saidRuleWordsOf`, `saidRuleTables`. Set aside through `withDeadline`, as a time is. Cases under way before the log starts are not blamed (`begun` goes through usual-way.ts, model-rules.ts, model-versions.ts, useGroupings.ts).
+- not-every-case.ts (new): `notInEvery` finds the steps no case gets past in the drawing and fewer than eight in ten of those that got further have; `withSomeCases`, `someCasesIn` are the line.
+- written-process.ts: the two meeting points in `sketched`; a title above a numbered list also where sentences follow it.
+- said-steps.ts: "Damaged samples are rejected", "Both submit their review" (may repeat), "…, who resubmits", "the order goes back to planning", "High priority: X within 48 hours". model-steps.ts: "First interview" is "Interview 1", more verb forms ("sees" and "seen", "give" and "given").
+
+Timed: with 400 different steps, pasting a procedure takes 26 to 35 ms (58 to 80 before), a letter typed 2 ms. Sixty long sentences of which no step is found: 2.2 s, once (1.3 before).
+
+Checked: the whole frontend test run (17,284 tests, three shards, 10 minutes): 17,280 passed, four ran into their 5 seconds under the load and pass by themselves. In Chrome: the twelve texts and five of RO's; six with report, reload and the BPMN file opened again; phone, dark, Compare by month. Counted apart from the app in Python, all the same: every rule of the invoices, samples, permits and loans (706 of 706, 1,000 of 4,024, 447 of 6,089, 1,372 cases in all, 2,571 without a goods receipt). Twenty-five rules of this round switched off one at a time: a test fails for each. Merged with LM-C328 and LM-C329 (2c11b19) in a copy, without a conflict: 9,800 of the 9,803 tests near what they share pass, and the three others (time limits again) by themselves. No C++ changed. GitHub's build has not run on RO or RP: it starts when they reach main.
+
+Lessons:
+- "No case does what the model says" was the app's own fault here once more: a join that can never be passed. Look for the reason before writing off a text as a loose one.
+- Adding a line to a text changes how the rest of it is read (the title was lost, a step was dropped). Take such a line out first.
+- The report is in a shadow root: `document.body.innerText` does not have it.
+
+Ideas for RQ, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart. Still open from RO.
+- A step most cases do more than once is a difference each time ("Eligibility check" after a return): ask as for the steps not every case has.
+- Two steps that mostly come the other way round than written: ask whether their order matters. The hospital ward stays at 4% because its steps come in any order.
+- The former version is only checked against a log if it was opened in it; Compare holds groups against one version, not against both.
+- Not found yet: "If the two reviews disagree a third reviewer is asked", "Details missing: ask the citizen", "Whoever enters an invoice" where the log says "registered", "Blocked invoices must not be paid before the block is removed".
+- A rule read from a text cannot be taken over to the page Rules, where it would stay without the model.
+- The question on steps only some cases need is asked of a written list, not of an uploaded drawing.
+- The report does not offer the list; only "In short" does.
+- The smaller ones under "Ideas for RP" below stand.
+
 Round RO, the hundred-ninety-first usability round: a procedure is read as people write it, sentences and all, and steps may come at any time
 (big logs/speed/memory line, on RN). Frontend only.
 

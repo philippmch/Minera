@@ -5,6 +5,8 @@
 // says, 100% of them something it does not have. Which step is which is found here first (model-steps.ts), can be changed, and is
 // remembered for the log's next export; the model is then written with the log's names (bpmn-for-log.ts) and checked.
 import { anyTimeSteps } from "./any-time";
+import { rulesInNotes, type SaidRule } from "./said-rules";
+import { modelFlow, notesOf } from "./model-flow";
 import { bpmnForLog, pnmlForLog } from "./bpmn-for-log";
 import { isStep, mayLack, processName, readBpmn, type BpmnFile } from "./bpmn-file";
 import { drawingAsBpmn } from "./drawing-file";
@@ -41,6 +43,8 @@ export interface OwnModel {
   /** Round RO: the log's steps a remark lets come at any time, and those of them that may end a case wherever it stands. */
   any?: ReadonlySet<string>;
   over?: ReadonlySet<string>;
+  /** Round RP: the rules its remarks say, "Whoever registers an invoice may not approve it", by the names of the log. */
+  rules?: readonly SaidRule[];
 }
 /** What is remembered of a model besides its file. */
 export interface RememberedModel { name: string; text: string; process: string; steps: string[]; chosen: [string, string[]][]; uncounted: string[]; columns?: [string, string][]; }
@@ -58,6 +62,14 @@ function matched(steps: readonly ModelStep[], names: Names, chosen: readonly (re
 }
 const uncountedIn = (names: Names, kept: Iterable<string>) => { const has = new Set(names); return new Set([...kept].filter((name) => has.has(name))); };
 
+/** Round RP: the rules in a drawing's remarks. One tied to a step speaks of that one: "by a different person than the check". */
+function saidRulesOf(bpmn: BpmnFile, process: string, match: StepMatch, names: Names): SaidRule[] {
+  if (!bpmn.notes.length) return [];
+  const { before, comes } = modelFlow(bpmn, process, match, names), tied = notesOf(bpmn, process), has = new Set(names), at = new Map<string, { last: readonly string[]; earlier: readonly string[] }>();
+  for (const node of bpmn.nodes) for (const text of tied.get(node.id) ?? []) if (node.process === process && before(node.id)) { const last = (match.get(node.name) ?? []).filter((name) => has.has(name)); if (last.length) at.set(text, { last, earlier: [...comes(node.id).steps].filter((name) => !last.includes(name)).slice(0, 3) }); }
+  return rulesInNotes(bpmn.notes.map(({ text }) => ({ text, ...(at.has(text) ? { at: at.get(text)! } : {}) })), names);
+}
+
 /** The model of a drawing, its steps found in the log; null where the file is none or shows no steps. */
 export function drawnModel(name: string, text: string, names: Names, before: Partial<RememberedModel> = {}): OwnModel | null {
   const bpmn = readBpmn(text), all = bpmn ? drawnProcesses(bpmn) : [];
@@ -67,7 +79,8 @@ export function drawnModel(name: string, text: string, names: Names, before: Par
   const read = (process: string) => { const steps = drawnSteps(bpmn, process), own = new Set(steps.map(({ name: step }) => step)); return matched(steps, any.size ? names.filter((step) => !any.has(step) || own.has(step)) : names, before.chosen); };
   // Of several pools the one the log is of: with the most of its steps in it.
   const pool = all.some(({ id }) => id === before.process) ? before.process! : all.map(({ id, steps }) => ({ id, steps, found: all.length > 1 ? matchedSteps(read(id).match) : 0 })).sort((a, b) => b.found - a.found || b.steps - a.steps)[0].id;
-  return { name, text, bpmn, process: pool, pnml: null, ...read(pool), uncounted: uncountedIn(names, [...before.uncounted ?? [], ...before.uncounted && before.text === text ? [] : any]), ...(any.size ? { any, over } : {}), ...(before.columns?.length ? { columns: new Map(before.columns) } : {}) };
+  const found = read(pool), rules = saidRulesOf(bpmn, pool, found.match, names);
+  return { name, text, bpmn, process: pool, pnml: null, ...found, ...(rules.length ? { rules } : {}), uncounted: uncountedIn(names, [...before.uncounted ?? [], ...before.uncounted && before.text === text ? [] : any]), ...(any.size ? { any, over } : {}), ...(before.columns?.length ? { columns: new Map(before.columns) } : {}) };
 }
 
 /** Opens a model file, or throws a DrawingError in words; null where it is checked as it is: a net whose steps are all named as in the log, or a file only the server can say what is wrong with. */

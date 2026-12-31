@@ -9,6 +9,7 @@ import { changePicture, drawnPicture, flowPicture, type ReportPicture } from "./
 import { keepCheck, keptCheck, MAIN_PATHS } from "./kept-checks";
 import type { LogClock } from "./log-clock";
 import { asRule, checkedCaseSlices, checkTables, KIND_WORDS, modelCheck, settledCheck, stepsWords, type DifferenceKind, type ModelCheck } from "./model-check";
+import { begunCaseSlices } from "./open-cases";
 import { modelFindingsSlices, type ReadLog } from "./model-report";
 import { modelPaths } from "./model-paths";
 import { matchWords, modelDrawing, stepCases, stepFigures, type OwnModel } from "./own-model";
@@ -66,7 +67,7 @@ const count = (value: number) => value.toLocaleString("en-US");
 
 export interface UsualWaySection { section: ReportSection; tables: SheetTable[]; }
 /** The check with the log's cases, written down. `diagram`: the main paths drawn, and what its figures count. */
-export function* usualWaySlices({ check: whole, model, paths, share, drawn }: UsualWay, { traces, names, logEnd, clock, diagram, read }: { traces: readonly Trace[]; names: readonly string[]; logEnd: number | null; clock: LogClock; diagram: { picture: ReportPicture; through: number | null } | null; /** Round RJ: how its times and people are read, for a drawing of one's own. */ read?: ReadLog }): Slices<UsualWaySection> {
+export function* usualWaySlices({ check: whole, model, paths, share, drawn }: UsualWay, { traces, names, logEnd, span, clock, diagram, read }: { /** When the log as it was opened begins and ends. */ span?: readonly [number, number] | null; traces: readonly Trace[]; names: readonly string[]; logEnd: number | null; clock: LogClock; diagram: { picture: ReportPicture; through: number | null } | null; /** Round RJ: how its times and people are read, for a drawing of one's own. */ read?: ReadLog }): Slices<UsualWaySection> {
   const all = yield* checkedCaseSlices(whole, traces, names), cases = all.whole ? yield* logCasesSlices(traces, names, logEnd) : null;
   const settled = cases ? settledCheck(whole, all, cases.running) : null, check = settled?.check ?? whole, others = check.cases - check.through - check.waiting, blocks: ReportBlock[] = [];
   const way = model ? "do what the model says" : "go the usual way";
@@ -80,7 +81,7 @@ export function* usualWaySlices({ check: whole, model, paths, share, drawn }: Us
     : [{ b: `${check.through ? shareText(check.through, check.cases) : "None"} of the cases ${way}` }, `, ${count(check.through)} of ${count(check.cases)}.${check.waiting ? ` ${count(check.waiting)} more ${check.waiting === 1 ? "is probably still running and has" : "are probably still running and have"} kept to it so far.` : ""}${others ? ` The other ${count(others)} ${others === 1 ? "does" : "do"} something else at one step or more:` : ""}`];
   blocks.push({ kind: "text", text: line });
   if (others) blocks.push({ kind: "list", items: check.kinds.map((own) => [{ b: (model ? KIND_WORDS : USUAL_WORDS)[own.kind] }, `: ${count(own.cases)} ${own.cases === 1 ? "case" : "cases"}, ${shareText(own.cases, check.cases)} of all, ${stepsWords(own)}.`]) });
-  const findings = drawn && cases && read ? yield* modelFindingsSlices(drawn.own, cases, traces, read) : null;
+  const findings = drawn && cases && read ? yield* modelFindingsSlices(drawn.own, cases, traces, drawn.own.rules ? { ...read, begun: yield* begunCaseSlices(traces, names, span) } : read) : null;
   if (drawn) {
     const drawing = modelDrawing(drawn.own), { head, lines } = matchWords(drawn.own, names);
     if (drawing) {

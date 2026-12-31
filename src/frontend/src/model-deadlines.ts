@@ -184,17 +184,17 @@ function readingOf({ amount, unit, working, same }: TimeSaid, { clock, daysOff =
 
 const plain = (text: string) => text.trim().toLowerCase().replace(/[\s_-]+/g, " ");
 /** Round RO: the column whose values the times at one step are for: "P1" there is "P1" or "P1 - critical" in the log, "triage level 1" its "1". */
-function valueColumn(values: readonly string[], columns: FlatCases["columns"]): { label: string; at: Map<string, number>; values: readonly string[]; of: ArrayLike<number> } | null {
-  let best: { label: string; at: Map<string, number>; values: readonly string[]; of: ArrayLike<number>; named: number } | null = null;
-  for (const { label, values: all, of } of columns?.values() ?? []) {
+export function valueColumn(values: readonly string[], columns: FlatCases["columns"]): { /** Its key among the columns. */ id: string; label: string; at: Map<string, number>; values: readonly string[]; of: ArrayLike<number> } | null {
+  let best: { id: string; label: string; at: Map<string, number>; values: readonly string[]; of: ArrayLike<number>; named: number } | null = null;
+  for (const [id, { label, values: all, of }] of columns ?? []) {
     const has = all.map(plain), at = new Map<string, number>();
     let named = 0;
     for (const value of values) {
-      const own = plain(value), last = own.split(" ").at(-1)!, before = own.split(" ").slice(0, -1).join(" "), speaks = before !== "" && plain(label).includes(before), start = (one: string, said: string) => one.startsWith(said) && !/^[\p{L}\d]/u.test(one.slice(said.length));
+      const own = plain(value), parts = own.split(" "), front = parts.length > 1 && plain(label).includes(parts.slice(1).join(" ")) && !plain(label).includes(parts.slice(0, -1).join(" ")), last = front ? parts[0] : parts.at(-1)!, before = (front ? parts.slice(1) : parts.slice(0, -1)).join(" "), speaks = before !== "" && plain(label).includes(before), start = (one: string, said: string) => one.startsWith(said) && !/^[\p{L}\d]/u.test(one.slice(said.length));
       const found = [has.indexOf(own), ...speaks ? [has.indexOf(last)] : [], has.findIndex((one) => start(one, own)), ...speaks ? [has.findIndex((one) => start(one, last))] : [], has.findIndex((one) => one.length > 3 && own.length > 3 && sameStep(one, own) >= 0.85)].find((place) => place >= 0);
       if (found !== undefined && ![...at.values()].includes(found)) { at.set(value, found); named += Number(speaks); }
     }
-    if (at.size && at.size * 2 >= values.length && (!best || at.size > best.at.size || at.size === best.at.size && (named > best.named || named === best.named && all.length < best.values.length))) best = { label, at, values: all, of, named };
+    if (at.size && at.size * 2 >= values.length && (!best || at.size > best.at.size || at.size === best.at.size && (named > best.named || named === best.named && all.length < best.values.length))) best = { id, label, at, values: all, of, named };
   }
   return best;
 }

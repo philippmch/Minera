@@ -14,6 +14,8 @@ import { modelDeadlinesSlices, tookWords, withDeadlines, type Deadline, type Dea
 import { modelHandsSlices, type ModelHands } from "../model-hands";
 import { modelTimesSlices, timeFigures, timeTable, timeWords, type ModelTimes } from "../model-times";
 import { DRAWING_FILES } from "../drawing-file";
+import { modelSaidRulesSlices, type ModelRuleKept } from "../model-said-rules";
+import { begunCaseSlices } from "../open-cases";
 import { keepModelCheck, useModelChanges } from "../model-rules";
 import { forgetFormer, formerOf, versionsSlices, type Versions } from "../model-versions";
 import { shownLogName } from "../opened-log-file";
@@ -23,7 +25,7 @@ import { doerOf, useSystemMarks } from "../system-work";
 import { formatDuration, type Alignments, type MineraExport } from "../types";
 import { shortWorking, useWorkingHours, workingSchedule } from "../working-hours";
 import type { CheckedLog } from "./CheckedCases";
-import { ModelChoices, ModelDeadlines, ModelLanes, ModelVersions } from "./ModelFindings";
+import { ModelChoices, ModelDeadlines, ModelLanes, ModelSaidRules, ModelVersions } from "./ModelFindings";
 import { TableExport } from "./TableExport";
 import { useSliced } from "./useSliced";
 import { GraphPanel } from "./GraphPanel";
@@ -114,8 +116,11 @@ export function OwnModelResult({ own, left, busy, error, onChange, onCheck, onVe
   const waited = useSliced<ModelTimes | null>(() => read ? modelTimesSlices(own, read.table, schedule?.measure ?? calendarSeconds) : known(null), [read, own.bpmn, own.process, own.match, schedule], small);
   const counted = useMemo<DeadlineClock>(() => ({ clock, hours: working.text, ...(working.daysOff ? { daysOff: working.daysOff } : {}) }), [clock, working.text, working.daysOff]);
   const kept = useSliced<DeadlineKept[] | null>(() => read ? modelDeadlinesSlices(own, read, counted) : known(null), [read, own.bpmn, own.process, own.match, counted], small);
+  // Round RP: and the rules its remarks say. A case under way before the log starts lacks a step it may have had.
+  const begun = useSliced<Uint8Array | null>(() => ready && own.rules?.length ? begunCaseSlices(traces, names, log?.logSpan) : known(null), [ready, !own.rules?.length, traces, names, log?.logSpan?.[0], log?.logSpan?.[1]], small);
+  const ruled = useSliced<ModelRuleKept[] | null>(() => read && begun ? modelSaidRulesSlices(own, read, begun) : known(null), [read, begun, own.rules], small);
   const [alone, setAlone] = useState(false), checksMade = useModelChanges(), former = useMemo(() => alone ? null : formerOf(own, names), [alone, own.text, own.process, names]);
-  const versions = useSliced<Versions | null>(() => read && former ? versionsSlices(own, former, read, clock, counted) : known(null), [read, former, own.bpmn, own.process, own.match, own.columns, clock, counted, checksMade], small);
+  const versions = useSliced<Versions | null>(() => read && former ? versionsSlices(own, former, read, clock, counted, begun ?? undefined) : known(null), [read, former, begun, own.bpmn, own.process, own.match, own.columns, clock, counted, checksMade], small);
   const choices = useMemo(() => taken?.length ? choiceFigures(taken) : null, [taken]), long = useMemo(() => durationWords(traces, clock, schedule), [traces, clock, schedule]), showTimes = times && !!waited?.of.size;
   const timed = useMemo(() => { const calendar = durationWords(traces, clock, null); return (deadline: Deadline) => tookWords(deadline, counted, calendar); }, [counted, traces, clock]);
   const figures = useMemo(() => withDeadlines(showTimes ? timeFigures(own, waited, schedule ? (seconds) => shortWorking(seconds, schedule.dayHours) : formatDuration, long) : new Map([...stepFigures(own, stepCases(own, alignments, activities, check), check.cases, names), ...choices?.nodes ?? []]), kept ?? [], own, timed), [own, kept, timed, alignments, activities, check, names, showTimes, waited, schedule, long, choices]);
@@ -135,6 +140,7 @@ export function OwnModelResult({ own, left, busy, error, onChange, onCheck, onVe
       actions={waited?.of.size ? <div className="map-mode" role="group" aria-label="What the drawing shows">{([[false, "Cases"], [true, "Waits"]] as const).map(([value, words]) => <button type="button" key={words} className={times === value ? "mode-btn active" : "mode-btn"} aria-pressed={times === value} onClick={() => setTimes(value)}>{words}</button>)}</div> : undefined} title={own.bpmn!.processes.length > 1 ? `${processName(own.bpmn!, own.process)} · ${own.name}` : own.name} />}
     {found && versions && <ModelVersions versions={versions} of={found} busy={busy} onOther={() => onCheck(versions.former)} onLeave={() => { forgetFormer(); setAlone(true); }} />}
     {found && kept && <ModelDeadlines kept={kept} of={found} busy={busy} columns={own.columns} words={timed} onSetAside={(id, aside) => onChange(withDeadline(own, id, aside))} />}
+    {found && ruled && <ModelSaidRules kept={ruled} of={found} busy={busy} columns={own.columns} onSetAside={(id, aside) => onChange(withDeadline(own, id, aside))} />}
     {found && taken && <ModelChoices taken={taken} of={found} busy={busy} onColumn={(choice, column) => onChange(withColumn(own, choice, column))} />}
     {found && hands && <ModelLanes hands={hands} of={found} />}
     <section className="panel conf-panel own-model" aria-label="The model's steps in the log">

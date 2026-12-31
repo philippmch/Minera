@@ -11,6 +11,7 @@ import { decodedMarkup } from "./markup-sheets";
 import { xmlEscape } from "./sheet-export";
 import { matchedSteps, guessedSteps } from "./model-steps";
 import { ANY_TIME_LINE } from "./any-time";
+import { isRuleLine } from "./said-rules";
 import { asideWords, toldLines, type ReadLine } from "./said-steps";
 import { readStored } from "./storage";
 import { timeFrom, timeOfValue, timeSaid } from "./time-said";
@@ -23,7 +24,7 @@ type Item =
   | { kind: "back"; to: string; line: number }
   | { kind: "end" };
 interface Way { name: string; items: Item[]; }
-interface Line { text: string; depth: number; number: number; /** A number or dot stands before it. */ marked: boolean; }
+interface Line { text: string; depth: number; number: number; /** A number or dot stands before it. */ marked: boolean; apart?: boolean; }
 export interface WrittenProcess {
   /** As the first line names it ("# Accounts payable"); empty where none does. */
   title: string;
@@ -97,11 +98,13 @@ function linesOf(text: string): { title: string; lines: Line[] } {
     const indent = line.slice(0, line.length - line.trimStart().length).replace(/\t/g, "    ").length, mark = MARK.exec(words), level = mark ? (mark[0].match(/\d+/g) ?? []).length : 0;
     if (level === 1) parts = 1;
     const own = mark ? words.slice(mark[0].length).trim() : words;
-    return own ? [{ text: own, depth: 2 * indent + (level > 1 && parts ? level - 1 : 0), number: index + 1, marked: !!mark }] : [];
+    return own ? [{ text: own, depth: 2 * indent + (level > 1 && parts ? level - 1 : 0), number: index + 1, marked: !!mark, ...(!table && index + 1 < all.length && !all[index + 1].trim() ? { apart: true } : {}) }] : [];
   });
   // "Procedure for loans" above its numbered steps is what they are called.
   const [first, ...others] = lines;
-  if (!table && first && !first.marked && others.length > 1 && others[0].marked && others.filter(({ marked, depth }) => marked || depth > 0).length >= 0.7 * others.length && !/[:?？]$/u.test(first.text)) { title ||= plain(first.text); return { title, lines: others }; }
+  // Round RP: what is said behind the numbered lines says nothing of the first.
+  const counted = others.slice(0, others.reduce((last, { marked }, at) => marked ? at + 1 : last, 0));
+  if (!table && first && !first.marked && others.length > 1 && others[0].marked && counted.filter(({ marked, depth }) => marked || depth > 0).length >= 0.7 * counted.length && !/[:?？]$/u.test(first.text)) { title ||= plain(first.text); return { title, lines: others }; }
   return { title, lines };
 }
 
@@ -214,6 +217,7 @@ export function writtenProcess(text: string, names: readonly string[] = [], over
     };
     for (let at = from; at < to;) {
       const { text: words, depth, number } = lines[at];
+      if (isRuleLine(words)) { whole.push(words); at++; continue; }
       if (words.startsWith(ANY_TIME_LINE)) { if (words.length > ANY_TIME_LINE.length + 1) whole.push(words); at++; continue; }
       let next = at + 1;
       while (next < to && lines[next].depth > depth) next++;
@@ -324,8 +328,17 @@ function sketched(name: string, items: readonly Item[], whole: readonly string[]
         open = [{ from: id, name: "" }];
       } else {
         const ways = item.kind === "all" ? item.ways.map((own): Way => ({ name: "", items: own })) : item.ways, fork = item.kind === "all" ? box("bar", "", item.who) : box("diamond", item.name, item.who);
+        // Round RP: a bar waits for every arrow into it, so ways that come from a choice meet before it.
+        if (item.kind === "all" && open.length > 1) { const met = box("diamond", "", item.who); enter(met); open = [{ from: met, name: "" }]; }
         enter(fork);
-        const out = ways.flatMap((way) => draw(way.items, [{ from: fork, name: way.name }]));
+        const out = ways.flatMap((way) => {
+          const ends = draw(way.items, [{ from: fork, name: way.name }]);
+          if (item.kind === "choice" || ends.length < 2) return ends;
+          // Round RP: a step left out beside others came to where these meet by an arrow of its own, and that waits for every arrow: no case went on.
+          const met = box("diamond", "", item.who);
+          for (const exit of ends) line(exit, met);
+          return [{ from: met, name: "" }];
+        });
         if (item.kind === "choice" || out.length < 2) open = out;
         else { const join = box("bar", "", item.who); for (const exit of out) line(exit, join); open = [{ from: join, name: "" }]; }
       }

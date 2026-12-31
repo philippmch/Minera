@@ -41,7 +41,7 @@ const PROCEDURES: readonly [string, string[], string[], string, string][] = [
     "Submit application\nOne of:\n  Pay fee\n  Fee waived\nCheck documents\n  incomplete? request more documents -> Documents uploaded, back to Check documents\nBook interview\nIn any order:\n  Hold interview\n  Background check\nOne of:\n  grant visa (within 15 working days)\n  refuse visa (within 15 working days), end\nReturn passport\nAt any time: Application withdrawn (end)"],
   ["samples", ["Sample received", "Registered", "Prepared", "Metals measured", "Sample rejected", "Germs counted", "Validated", "Report sent"], ["Report sent", "Sample rejected"],
     "1. Sample received at the gate\n2. Register sample (same day)\n   Damaged samples are rejected and the process stops\n3. Prepare\n4. Measure metals (1-2 times) and count germs, in any order\n5. Validate - must be a different person than in step 4\n6. Send report (urgent: 24 h, normal: 5 days)",
-    "Sample received at the gate\nRegister sample (same day)\n  One of:\n    Damaged samples are rejected, end\n    go on\nPrepare\nIn any order:\n  Measure metals (1-2 times)\n  count germs\nValidate\nSend report (urgent: max. 24 h) (normal: max. 5 days)"],
+    "Sample received at the gate\nRegister sample (same day)\n  If Damaged samples: Sample rejected, end\nPrepare\nIn any order:\n  Measure metals (1-2 times)\n  count germs\nValidate\nSend report (urgent: max. 24 h) (normal: max. 5 days)\nRule: “Metals measured” and “Validated” by different people\nRule: “Germs counted” and “Validated” by different people"],
   ["kredit", ["Antrag eingegangen", "Antrag erfasst", "Bonität geprüft", "Unterlagen geprüft", "Unterlagen nachgefordert", "Abgelehnt", "Unterlagen eingegangen", "Objekt bewertet", "Angebot verschickt", "Zweitvotum", "Vertrag unterschrieben", "Darlehen ausgezahlt", "Angebot neu berechnet"], ["Darlehen ausgezahlt", "Abgelehnt"],
     "Ablauf Baufinanzierung (Stand 01/2025)\nDer Antrag kommt über das Portal rein und wird vom Innendienst erfasst.\nBonität prüfen (SCHUFA)\nUnterlagen prüfen. Fehlt etwas, werden Unterlagen nachgefordert, bis alles da ist.\nObjekt bewerten\nAb 400.000 Euro braucht es ein Zweitvotum.\nAngebot verschicken, spätestens 10 Tage nach Antragseingang\nWill der Kunde andere Konditionen: Angebot neu berechnen und nochmal verschicken\nVertrag unterschreiben\nAuszahlung",
     "# Ablauf Baufinanzierung (Stand 01/2025)\nDer Antrag kommt über das Portal rein und wird vom Innendienst erfasst.\nBonität prüfen (SCHUFA)\nUnterlagen prüfen\nFehlt etwas? Unterlagen nachgefordert (may repeat)\nObjekt bewerten\nAb 400.000 Euro: Zweitvotum\nAngebot verschicken, spätestens 10 Tage nach Antragseingang\nWill der Kunde andere Konditionen? Angebot neu berechnen -> Angebot verschicken\nVertrag unterschreiben\nAuszahlung"],
@@ -83,9 +83,10 @@ describe("round RO: single sentences", () => {
     const odd = ["Pick and pack", "If in doubt ask", "Ship or hold"];
     expect(writtenProcess(odd.join("\n"), odd)).toMatchObject({ steps: odd, read: [] });
   });
-  it("says what is a remark and is not checked", () => {
+  it("reads who may not do both as a rule", () => {
     const own = writtenProcess("Received\nChecked - must be a different person than in step 1\nPaid", names);
-    expect(own.aside).toEqual(["Line 2: “must be a different person than in step 1” is a remark and is not checked; “Two steps by different people” on the Rules page does that."]);
+    expect(own.aside).toEqual([]);
+    expect(own.plain).toBe("Received\nChecked\nPaid\nRule: “Received” and “Checked” by different people");
     expect(own.steps).toEqual(["Received", "Checked", "Paid"]);
   });
   it("knows after which steps cases are over", () => {

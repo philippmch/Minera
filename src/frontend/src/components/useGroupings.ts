@@ -9,7 +9,7 @@ import { caseTargets, laterCaseSlices, runningCaseSlices, targetResultSlices, us
 import { casesOfLogSlices, flatSpan, wholeFlatCases, type FlatCases } from "../flat-cases";
 import { eventsOf } from "../lean-cases";
 import { dataClock } from "../log-clock";
-import { comparedRuleSlices, useModelChanges } from "../model-rules";
+import { comparedModel, comparedRuleSlices, useModelChanges } from "../model-rules";
 import { begunCaseSlices } from "../open-cases";
 import { shownLogName } from "../opened-log-file";
 import type { DeadlineClock } from "../model-deadlines";
@@ -69,12 +69,14 @@ export function useGroupings({ data, traces, ready, filtered, wholeId, needed, l
   const results = useSliced(() => flat && running ? targetResultSlices(flat, targets, measure, running, [{ until: flat.ids.length, end: end ?? flatSpan(flat)?.[1] ?? NaN }]) : known(null), [flat, running, targets, measure, end], small);
   // Round LM-C110: the rules set on Rules, for the cases shown; a step missing from a case under way before the log starts is no breach.
   const [allRules] = useCaseRules(name), rules = useMemo(() => allRules.filter(ruleReady), [allRules]), ruled = rules.length > 0;
-  const begun = useSliced(function* () { return flat && ruled ? filtered && all?.begun ? begunOf(flat.ids, all) : yield* begunCaseSlices(traces, activities) : null; }, [flat, ruled, filtered, all, traces, activities], small);
+  // Round RP: nor of a rule the model says.
+  const modelChanges = useModelChanges(), told = useMemo(() => { const model = flat ? comparedModel(flat.names) : null; return !!model && !model.out && !!model.own.rules?.length; }, [flat, modelChanges]);
+  const begun = useSliced(function* () { return flat && (ruled || told) ? filtered && all?.begun ? begunOf(flat.ids, all) : yield* begunCaseSlices(traces, activities) : null; }, [flat, ruled, told, filtered, all, traces, activities], small);
   // Round RL: and what a drawing of one's own says, where the log was checked against one.
-  const counted = useMemo<DeadlineClock>(() => ({ clock, hours: working.text, ...(working.daysOff ? { daysOff: working.daysOff } : {}) }), [clock, working.text, working.daysOff]), modelChanges = useModelChanges();
+  const counted = useMemo<DeadlineClock>(() => ({ clock, hours: working.text, ...(working.daysOff ? { daysOff: working.daysOff } : {}) }), [clock, working.text, working.daysOff]);
   const ruleResults = useSliced(function* (): Slices<RuleResult[] | null> {
-    const own = !flat || !running ? null : !ruled ? [] : begun && (yield* ruleResultSlices(traces, flat, running, rules, begun));
-    return own && [...own, ...yield* comparedRuleSlices({ table: flat!, running: running!, end: end ?? flatSpan(flat!)?.[1] ?? NaN }, counted)];
+    const own = !flat || !running || told && !begun ? null : !ruled ? [] : begun && (yield* ruleResultSlices(traces, flat, running, rules, begun));
+    return own && [...own, ...yield* comparedRuleSlices({ table: flat!, running: running!, end: end ?? flatSpan(flat!)?.[1] ?? NaN }, counted, begun ?? undefined)];
   }, [flat, running, ruled, begun, rules, traces, end, counted, modelChanges], small);
   // Round LM-C112: the cases that went through without a person.
   const [marks] = useSystemMarks(name), resources = useMemo(() => (data.resources?.resources ?? []).map((resource) => resource.name), [data.resources]), systems = useMemo(() => systemsAmong(resources, marks), [resources, marks]), outsiders = useMemo(() => outsideAmong(resources, marks), [resources, marks]);

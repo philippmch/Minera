@@ -1,11 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { brokenOverTimeSlices, brokenSentences } from "../broken-rules";
+import { breaches, brokenOverTimeSlices, brokenSentences } from "../broken-rules";
 import type { RuleResult } from "../case-rules";
 import type { ComparisonText } from "../compare";
+import { durationWords } from "../duration-words";
 import type { LogClock } from "../log-clock";
 import { brokenAt, brokenWords, choiceName, choiceRule, choiceTables, foundOtherWords, foundWords, keptWords, waysWords, wayWords, type ChoiceTaken } from "../model-choices";
 import { deadlineCaseWords, deadlineName, deadlinePicked, deadlineRule, deadlineTables, deadlineWords, setAside, type Deadline, type DeadlineKept } from "../model-deadlines";
 import { handsPicked, handsTables, sameWords, whoWords, wrongWords, type ModelHands } from "../model-hands";
+import { brokenByAny, ruleAside, saidRuleName, saidRulePicked, saidRuleTables, saidRuleWordsOf, type ModelRuleKept } from "../model-said-rules";
 import { versionGroups, versionLines, versionNames, versionTables, type Versions } from "../model-versions";
 import type { LogCases } from "../over-time";
 import type { Trace } from "../types";
@@ -86,6 +88,38 @@ export function ModelDeadlines({ kept: all, of, busy, columns, words, onSetAside
     {aside.length > 0 && <p className="filters-hint">Left out: {aside.map((one, at) => <span key={one.deadline.id}>{at > 0 && ", "}{deadlineName(one.deadline)} <button type="button" className="link-button" disabled={busy} onClick={() => onSetAside(one.deadline.id, false)}>Count it</button></span>)}</p>}
   </section>;
 }
+
+/** Round RP: the rules the model says beside its steps, "Whoever registers an invoice may not approve it", and the cases that break them. */
+export function ModelSaidRules({ kept: all, of, busy, columns, onSetAside }: { kept: readonly ModelRuleKept[]; of: OfLog; busy: boolean; columns: ReadonlyMap<string, string> | undefined; onSetAside: (id: string, aside: boolean) => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  if (!all.length) return null;
+  const { traces, cases: { table }, clock, log } = of, aside = all.filter((one) => ruleAside({ columns }, one)), kept = all.filter((one) => !aside.includes(one)), broken = kept.filter(({ result }) => result.broken.length).sort((a, b) => b.result.broken.length - a.result.broken.length), wrong = brokenByAny(broken);
+  return <section className="panel conf-panel own-model" aria-label="The rules the model gives">
+    <div className="panel-head"><h2>{wrong ? `${count(wrong)} ${wrong === 1 ? "case breaks" : "cases break"} a rule the model gives` : kept.some(({ result }) => result.kept.met) ? "The cases keep to the rules the model gives" : "The rules the model gives"}</h2>{kept.length > 0 && <TableExport copy={false} file={`${log.fileBase} - the model's rules`} label="how many cases keep to each rule the model gives, and each that does not" tables={() => saidRuleTables(kept, traces, table, clock, durationWords(traces, clock, null))} />}</div>
+    <ul className="rule-list">{[...broken, ...kept.filter((one) => !broken.includes(one))].map((one) => {
+      const { id, result } = one, told = saidRuleWordsOf(one), shown = open === id, some = result.broken.length > 0;
+      return <li key={id} className={some ? "rule-broken" : result.kept.met ? "rule-kept" : undefined}>
+        <div className="rule-row">
+          <p><strong>{saidRuleName(one)}</strong>{told.broken && <span><em>{told.broken}</em></span>}{told.line && <span>{told.line}</span>}{!shown && some && <SaidSince one={one} of={of} />}</p>
+          <span className="rule-actions">
+            <button type="button" className="link-button" disabled={busy} title="Where the rule is not meant as it is read here" onClick={() => { setOpen(null); onSetAside(id, true); }}>Leave out</button>
+            {some && <button type="button" className="btn-ghost" aria-expanded={shown} onClick={() => setOpen(shown ? null : id)}>{shown ? "Hide" : "Show the cases"}</button>}
+          </span>
+        </div>
+        {shown && <SaidCases one={one} of={of} />}
+      </li>;
+    })}</ul>
+    {aside.length > 0 && <p className="filters-hint">Left out: {aside.map((one, at) => <span key={one.id}>{at > 0 && ", "}{saidRuleName(one)} <button type="button" className="link-button" disabled={busy} onClick={() => onSetAside(one.id, false)}>Count it</button></span>)}</p>}
+  </section>;
+}
+function SaidCases({ one, of }: { one: ModelRuleKept; of: OfLog }) {
+  const { result } = one, { traces, cases: { table }, clock, small } = of, found = useMemo(() => breaches(result, traces, table, durationWords(traces, clock, null)), [result, traces, table, clock]);
+  const says = useMemo(() => new Map(found.map(({ index, what, who }) => [index, who && !what.includes(who) ? `${what} (${who})` : what])), [found]);
+  return <Cases words={saidRulePicked(one)} found={found.map(({ index }) => index)} of={of} header="What happened" says={(index) => says.get(index) ?? ""}>
+    <WhoseLines rule={result} traces={traces} table={table} clock={clock} small={small} does={["do not keep to it", "does not keep to it"]} />
+  </Cases>;
+}
+const SaidSince = ({ one, of }: { one: ModelRuleKept; of: OfLog }) => <SinceWhen rule={useMemo(() => () => one.result, [one])} of={of} />;
 
 /** Round RJ: which way the cases go at each choice of the model, and whether it is the one the model says. */
 export function ModelChoices({ taken: all, of, busy, onColumn }: { taken: readonly ChoiceTaken[]; of: OfLog; busy: boolean; onColumn: (choice: string, column: string) => void }) {

@@ -10,6 +10,7 @@ import type { LogClock } from "./log-clock";
 import { brokenAt, modelChoicesSlices, type ChoiceTaken } from "./model-choices";
 import { drawnDeadlines, modelDeadlinesSlices, setAside, type Deadline, type DeadlineClock, type DeadlineKept } from "./model-deadlines";
 import { lanesOf, modelFlow, type ModelChoice } from "./model-flow";
+import { modelSaidRulesSlices, ruleAside, saidRuleName, saidRuleWordsOf, type ModelRuleKept } from "./model-said-rules";
 import { modelFitSlices, sameDrawing } from "./model-rules";
 import { sameStep } from "./model-steps";
 import type { LogCases } from "./over-time";
@@ -23,7 +24,7 @@ import type { Trace } from "./types";
 import { textOf } from "./written-process";
 
 /** One thing the two drawings do not have alike, as each has it. */
-export interface VersionChange { kind: "step" | "name" | "lane" | "order" | "time" | "choice"; what: string; own: string; former: string; }
+export interface VersionChange { kind: "step" | "name" | "lane" | "order" | "time" | "choice" | "rule"; what: string; own: string; former: string; }
 /** Which cases take the steps as a drawing has them; `since`: how many do as the one above, by when they started. */
 export interface VersionFits { of: number; both: readonly number[]; own: readonly number[]; former: readonly number[]; neither: readonly number[]; /** Cases still running, or begun before the log, of which it cannot be said. */ open: number; since: BrokenOverTime | null; }
 export interface Versions { own: OwnModel; former: OwnModel; changes: readonly VersionChange[]; /** Null where the former was not checked against these cases. */ fits: VersionFits | null; }
@@ -103,7 +104,7 @@ function paired<T>(own: readonly T[], former: readonly T[], alike: readonly ((a:
 }
 
 /** What the two drawings do not have alike, and how the log's cases keep to either. */
-export function* versionsSlices(own: OwnModel, former: OwnModel, { table, running, end }: Pick<LogCases, "table" | "running" | "end">, clock: LogClock, counted: DeadlineClock): Slices<Versions> {
+export function* versionsSlices(own: OwnModel, former: OwnModel, { table, running, end }: Pick<LogCases, "table" | "running" | "end">, clock: LogClock, counted: DeadlineClock, begun: Uint8Array | undefined = table.begun): Slices<Versions> {
   const { names, offsets, steps } = table, has = new Set(names), size = offsets.length - 1, changes: VersionChange[] = [];
   const { pairs, added, gone } = pairedSteps(own, former, has);
   const doing = (model: OwnModel, step: string): string => {
@@ -139,6 +140,8 @@ export function* versionsSlices(own: OwnModel, former: OwnModel, { table, runnin
     const { from } = (a ?? b)!;
     changes.push({ kind: "choice", what: from.size ? `The choice after ${quoted(from)}` : "The first choice", own: a ? choiceWords(a, ways.taken.get(a.id)) : NOT_DRAWN, former: b ? choiceWords(b, old.taken.get(b.id)) : NOT_DRAWN });
   }
+  const saidOf = function* (model: OwnModel) { return (yield* modelSaidRulesSlices(model, { table, running }, begun)).filter((one) => !ruleAside(model, one)); }, rules = yield* saidOf(own), ruled = yield* saidOf(former), ruleSays = (one: ModelRuleKept) => { const { broken, line } = saidRuleWordsOf(one); return broken ?? line; };
+  for (const [all, other, now_] of [[rules, ruled, true], [ruled, rules, false]] as const) for (const one of all) if (!other.some(({ id }) => id === one.id)) changes.push({ kind: "rule", what: `The rule ${saidRuleName(one)}`, own: now_ ? ruleSays(one) : NOT_DRAWN, former: now_ ? NOT_DRAWN : ruleSays(one) });
   return { own, former, changes, fits: yield* fitsSlices(own, former, { table, running }, clock) };
 }
 

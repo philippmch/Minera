@@ -17,22 +17,23 @@ export interface GuessedSteps { match: StepMatch; /** Steps taken for one anothe
 const SMALL = new Set("a an the to of for and is was are be been has have had in on by with at from der die das den dem des ein eine einen einer und ist sind wird wurde wurden worden hat haben im am zu zur zum von vom fuer mit an auf le la les un une de du des et est sont a ete el los las y es fue del se il lo gli e di da het een en van is werd wordt".split(" "));
 const NOT = new Set("not no non un nicht kein keine ohne without never nie pas ne sans niet geen sin".split(" "));
 /** Verbs whose forms share no beginning. */
-const FORMS = new Map(Object.entries({ sent: "send", paid: "pay", made: "make", done: "do", held: "hold", told: "tell", bought: "buy", chosen: "choose", written: "write", withdrawn: "withdraw", taken: "take", given: "give", built: "build", met: "meet", brought: "bring",
+const FORMS = new Map(Object.entries({ sent: "send", paid: "pay", made: "make", done: "do", held: "hold", told: "tell", registration: "regist", submission: "submi", resubmission: "resubmi", seen: "see", sees: "see", saw: "see", found: "find", kept: "keep", sold: "sell", drawn: "draw", shown: "show", driven: "drive", bought: "buy", chosen: "choose", written: "write", withdrawn: "withdraw", taken: "take", given: "give", built: "build", met: "meet", brought: "bring",
   gesendet: "send", gesandt: "send", versandt: "versend", geschrieben: "schreib", unterschrieben: "unterschreib", eingegangen: "eingeh", ausgegangen: "ausgeh", abgeschlossen: "abschliess", angenommen: "annehm", uebernommen: "uebernehm", vorgenommen: "vornehm", entschieden: "entscheid", beschlossen: "beschliess", getroffen: "treff", gestrichen: "streich", erhalten: "erhalt", angeboten: "anbiet", bezogen: "bezieh", eingezogen: "einzieh", ueberwiesen: "ueberweis", abgewiesen: "abweis", zurueckgewiesen: "zurueckweis", angerufen: "anruf", abgebrochen: "abbrech", besprochen: "besprech", begonnen: "beginn", geliefert: "liefer" }));
 /** Round RK: words for one and the same work, by their stems: "Erinnerung senden" is "Erinnerung verschickt". */
-const ALIKE = new Map(Object.entries({ verschick: "send", versend: "send", schick: "send", zuschick: "send", zusend: "send", abschick: "absend", dispatch: "send", arriv: "receiv", eintreff: "eingeh", eintriff: "eingeh", eintraf: "eingeh", eingetroff: "eingeh" }));
+const ALIKE = new Map(Object.entries({ anoth: "oth", verschick: "send", versend: "send", schick: "send", zuschick: "send", zusend: "send", abschick: "absend", dispatch: "send", arriv: "receiv", eintreff: "eingeh", eintriff: "eingeh", eintraf: "eingeh", eingetroff: "eingeh" }));
 /** "geprüft" has a "ge" of its form, "eingehen" and "freigeben" one of their own. */
 const PREFIXED = /^(ab|an|auf|aus|bei|durch|ein|fest|frei|gegen|her|hin|los|mit|nach|nieder|um|unter|vor|weg|weiter|wieder|zu|zurueck|zusammen|bereit|statt|teil)ge(?![bh]en$)(?=[a-z]{3})/;
-const ENDING = /(?:ations?|ierungen|ierung|ungen|ung|ments?|ings?|ed|ieren|iert|tion|ions?|als?|en|et|te|es|er|e|t|s|n)$/;
+const ENDING = /(?:ations?|ances?|ierungen|ierung|ungen|ung|ments?|ings?|ed|ieren|iert|tion|ions?|als?|en|et|te|es|er|e|t|s|n)$/;
 
 const unprefixed = (word: string) => word.replace(PREFIXED, "$1").replace(/^ge(?=[a-z]{3,}(?:t|en)$)/, "");
 /** Round RO: the "t" of "grant" and "count" is no ending. A word down to what its forms share: "geprüft", "prüfen" and "Prüfung" are "pruef", "approved" and "approval" "approv". */
 export function wordStem(word: string): string {
   const own = stepSpelling(word), known = FORMS.get(own);
-  if (known) return ALIKE.get(known) ?? known;
+  // Round RP: "give" is cut to "giv", and so has to be what "given" stands for.
+  if (known) { const stem = known.length > 3 ? known.replace(/e$/, "") : known; return ALIKE.get(stem) ?? stem; }
   if (/\d/.test(own)) return own;
   let stem = unprefixed(own);
-  for (let turn = 0; turn < 2; turn++) { const cut = stem.replace(ENDING, ""); if (cut.length < 3 || cut.length === stem.length - 1 && /(?<!n)nt$/.test(stem) && !own.startsWith("ge")) break; stem = cut; }
+  for (let turn = 0; turn < 2; turn++) { const cut = stem.replace(ENDING, ""); if (cut.length < 3 || cut.length === stem.length - 1 && /(?<!n)nt$/.test(stem) && !own.startsWith("ge")) break; stem = cut.replace(/([bdfglmnprt])\1$/, "$1"); }
   stem = stem.replace(/([bdfglmnprt])\1$/, "$1");
   return ALIKE.get(stem) ?? stem;
 }
@@ -48,6 +49,9 @@ function joinedVerb(words: string[]): string[] {
   return at < 0 ? words : words.flatMap((word, index) => index === last ? [] : index === at ? [words[last] + word] : [word]);
 }
 
+/** Round RP: "First interview" is the log's "Interview 1". */
+const PLACES = new Map([["first", "1"], ["1st", "1"], ["second", "2"], ["2nd", "2"], ["third", "3"], ["3rd", "3"], ["fourth", "4"], ["4th", "4"], ...["erst", "zweit", "dritt", "viert"].flatMap((word, at) => ["e", "er", "es", "en", "em"].map((end): [string, string] => [word + end, String(at + 1)]))]);
+
 interface Words { stems: string[]; not: boolean; numbers: string; /** Its words as one, for a name written together elsewhere. */ whole: string; }
 /** Round RO: the words of what was looked at lately. A procedure is read again with each letter typed, every part of it beside every step of the log. */
 const lately = new Map<string, Words>(), LATELY = 20_000;
@@ -60,8 +64,8 @@ function wordsIn(name: string): Words {
   // "2.1 Antrag prüfen", "A07 - Check": how a drawing numbers its steps is no part of their names.
   const bare = name.replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2").replace(/^\s*(?:[A-Za-z]{0,2}\d+(?:\.\d+)*[.):]?\s*[-–:.)]*\s+)(?=\p{L})/u, "");
   const all = joinedVerb(bare.split(/[^\p{L}\p{N}]+/u).filter(Boolean)), said = all.map((word) => stepSpelling(word)), kept = all.filter((_, index) => !SMALL.has(said[index]) && !NOT.has(said[index]));
-  const stems = (kept.length ? kept : all).map(wordStem).filter(Boolean);
-  return { stems, not: said.some((word) => NOT.has(word)), numbers: said.filter((word) => /^\d+$/.test(word)).join(" "), whole: kept.map((word) => unprefixed(stepSpelling(word))).join("") };
+  const stems = (kept.length ? kept : all).map((word) => PLACES.get(word.toLowerCase()) ?? wordStem(word)).filter(Boolean);
+  return { stems, not: said.some((word) => NOT.has(word)), numbers: said.map((word) => PLACES.get(word) ?? word).filter((word) => /^\d+$/.test(word)).join(" "), whole: kept.map((word) => unprefixed(stepSpelling(word))).join("") };
 }
 
 const pairsLately = new Map<string, ReadonlyMap<string, number>>();
@@ -84,11 +88,20 @@ function writtenOut(name: string, other: string): string {
   });
 }
 
+/** Round RP: how a name is spelled, and whether letters stand in it that may be short for words: asked of each pair of sixty sentences and 400 steps. */
+const spelledLately = new Map<string, { spelling: string; short: boolean }>();
+function spelledOf(name: string): { spelling: string; short: boolean } {
+  let own = spelledLately.get(name);
+  if (!own) { if (spelledLately.size >= LATELY) spelledLately.clear(); spelledLately.set(name, own = { spelling: stepSpelling(name), short: /(?<![\p{L}\p{N}])\p{Lu}{2,4}(?![\p{L}\p{N}])/u.test(name) }); }
+  return own;
+}
+
 /** How surely two names are of one step, from 0 to 1. */
 export function sameStep(a: string, b: string): number {
   if (a === b) return 1;
-  if (stepSpelling(a) === stepSpelling(b) && stepSpelling(a)) return 0.99;
-  const one = wordsOf(writtenOut(a, b)), two = wordsOf(writtenOut(b, a));
+  const first = spelledOf(a), second = spelledOf(b);
+  if (first.spelling === second.spelling && first.spelling) return 0.99;
+  const one = wordsOf(first.short ? writtenOut(a, b) : a), two = wordsOf(second.short ? writtenOut(b, a) : b);
   if (one.not !== two.not || !one.stems.length || !two.stems.length || one.numbers && two.numbers && one.numbers !== two.numbers) return 0;
   const left = [...two.stems];
   let found = 0;

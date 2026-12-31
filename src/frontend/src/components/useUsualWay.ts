@@ -33,7 +33,7 @@ export interface AskedSection {
  * Round QK: the report's section on the cases that leave the usual way. It costs a check on the server, so it is there where one was
  * made on Conformance, and for who asks for it: then in every later report too, as the sections left out are.
  */
-export function useUsualWay({ data, requests, traces, ready, logEnd, clock, small }: { data: MineraExport; requests: CheckRequests | null; traces: readonly Trace[]; ready: boolean; logEnd: number | null; clock: LogClock | null; small: boolean }): AskedSection {
+export function useUsualWay({ data, requests, traces, ready, logEnd, span, clock, small }: { span?: readonly [number, number] | null; data: MineraExport; requests: CheckRequests | null; traces: readonly Trace[]; ready: boolean; logEnd: number | null; clock: LogClock | null; small: boolean }): AskedSection {
   const title = useMemo(() => requests ? usualWayTitle(data) : null, [data, requests]);
   const [wanted, setWanted] = useState(() => { const asked = readStored(ASKED_KEY); return asked === "1" || asked !== "0" && usualWayChecked(data); });
   const [found, setFound] = useState<{ of: MineraExport; way?: UsualWay; error?: string } | null>(null), of = found?.of === data ? found : null;
@@ -50,7 +50,7 @@ export function useUsualWay({ data, requests, traces, ready, logEnd, clock, smal
   const diagram = useMemo(() => { const flow = way?.tree ? modelFlow(way.tree, data) : null, picture = flow && usualWayDiagram(flow.layout); return picture ? { picture, through: flow!.through } : null; }, [way, data]);
   const [marks] = useSystemMarks(shownLogName(data.dataset ?? "")), [working] = useWorkingHours(), drawn = !!way?.drawn;
   const read = useMemo(() => { if (!drawn || !clock) return undefined; const schedule = workingSchedule(working, clock); return { measure: schedule?.measure ?? calendarSeconds, duration: durationWords(traces, clock, schedule), person: (name: string) => doerOf(name, marks) === "person", counted: { clock, hours: working.text, ...(working.daysOff ? { daysOff: working.daysOff } : {}) }, calendar: durationWords(traces, clock, null) }; }, [drawn, clock, working, traces, marks]);
-  const made = useSliced(() => way && clock ? usualWaySlices(way, { traces, names, logEnd, clock, diagram, read }) : known(null), [way, traces, names, logEnd, clock, diagram, read], small);
+  const made = useSliced(() => way && clock ? usualWaySlices(way, { traces, names, logEnd, span, clock, diagram, read }) : known(null), [way, traces, names, logEnd, span?.[0], span?.[1], clock, diagram, read], small);
   const error = wants ? of?.error ?? null : null;
   return {
     title, wanted: wanted && title !== null, waiting: wanted && title !== null && !made && !error, error, section: way && made ? made.section : null, tables: way && made ? made.tables : [],

@@ -118,7 +118,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const many = tooManySteps(data);
   // Round QW: which cases of a later export are unusual, where that was asked.
   const held = filtered ? null : heldBeside(data.dataset, data.trace_count);
-  const usual = useUsualWay({ data, requests: many ? null : checks, traces, ready, logEnd: logSpan?.[1] ?? null, clock: findings?.clock ?? null, small });
+  const usual = useUsualWay({ data, requests: many ? null : checks, traces, ready, logEnd: logSpan?.[1] ?? null, span: logSpan, clock: findings?.clock ?? null, small });
   // Round QM: the groups of Clustering.
   const groups = useGroupsSection({ data, available: checks !== null && !many, traces, ready, small }), asking = [usual, groups];
   const sections = useMemo(() => findings && !waiting ? withSection(withSection(withSection(withOwnTables(many ? firstSections(findings) : reportSections(findings), own), usual.section), groups.section), held?.section ?? null) : null, [held, findings, many, waiting, own, usual.section, groups.section]);

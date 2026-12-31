@@ -75,7 +75,7 @@ export function timeOfValue(text: string): { value: string; time: TimeSaid } | n
   return time?.only && /[\p{L}\d]/u.test(own![1].replace(FILLING, " ")) && timeSaid(own![1]) === null ? { value: own![1].trim(), time } : null;
 }
 /** Round RO: times for a value each, "P1 within 4 hours, P2 within 1 day", "Send report (urgent: 24 h, normal: 5 days)"; `head`: what stands before them. */
-export function sayTimes(text: string): { head: string; values: string[]; each: string[] } | null {
+export function sayTimes(text: string): { head: string; values: string[]; each: string[]; /** Round RP: "1 immediately": no time to hold it to. */ untimed: string[] } | null {
   const bracket = /^(.*\S)\s*\(([^()]*)\)\s*\.?$/u.exec(text), parts = (bracket ? bracket[2] : text).split(/\s*[,;]\s*(?:and\s+|und\s+)?|\s+(?:and|und)\s+/iu).filter(Boolean);
   if (parts.length < 2) return null;
   const read = parts.map((part) => { const own = /^(.{1,80}?)\s*(?:[:=–—-]\s*|\s)((?:(?:within|in|max\.?|after|under|up to|innerhalb(?: von)?|binnen|unter|bis zu|nach)\s+|[<≤]=?\s*)?\d(?!.*(?:immediately|at once|sofort)$).*|immediately|at once|sofort)$/iu.exec(part.trim()); return own && { value: own[1].replace(/[\s:–—-]+$/u, ""), time: /\d/.test(own[2]) ? timeSaid(own[2]) : null, said: own[2].trim() }; });
@@ -88,7 +88,7 @@ export function sayTimes(text: string): { head: string; values: string[]; each: 
   }
   const values = all.map(({ value }) => value);
   if (new Set(values).size < values.length || values.some((value) => value.split(/\s+/).length > 4 || !value)) return null;
-  return { head: head.trim(), values, each: all.flatMap(({ value, time, said }) => time ? [`${value}: ${time.side === null ? "max. " : ""}${said}`] : []) };
+  return { head: head.trim(), values, each: all.flatMap(({ value, time, said }) => time ? [`${value}: ${time.side === null ? "max. " : ""}${said}`] : []), untimed: all.flatMap(({ value, time, said }) => time ? [] : [`${value} ${said}`]) };
 }
 
 function lengthAt(text: string, found: RegExpExecArray): TimeSaid | null {

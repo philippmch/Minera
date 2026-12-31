@@ -6,7 +6,7 @@
 import { sameStep } from "./model-steps";
 
 export const ANY_TIME_LINE = "At any time:";
-const WORDS = String.raw`(?:at )?any ?(?:time|point|stage|moment)|anytime|at all times|jederzeit|zu jede[rm] (?:zeit(?:punkt)?)|à tout moment|en cualquier momento|in qualsiasi momento|op elk moment`;
+const WORDS = String.raw`(?:at )?any ?(?:time|point|stage|moment)|anytime|at all times|(?:after|at) (?:every|any|each) step|nach jedem schritt|jederzeit|zu jede[rm] (?:zeit(?:punkt)?)|à tout moment|en cualquier momento|in qualsiasi momento|op elk moment`;
 const FIRST = new RegExp(String.raw`^(?:(?:may|can) (?:come|happen|be done) )?(?:${WORDS})(?:\s+(?:in|during|of) (?:the|a) (?:process|case))?(?:\s+(?:possible|möglich))?\s*(?:[:,–—-]\s*|$)(.*)$`, "iu"), LAST = new RegExp(String.raw`^(.+?)[\s,]*\(?(?:${WORDS})(?:\s+(?:in|during) the (?:process|case))?(?:\s+(?:possible|möglich|zulässig|erlaubt))?\)?\s*\.?$`, "iu"), INSIDE = new RegExp(String.raw`^(.+?)\s+(?:kann|können)\s+(?:${WORDS})\s+(.+?)\.?$`, "iu");
 const MODAL = /(?<!\p{L})(?:(?:may|can|might)(?: also)?(?: come| happen| occur| be done| take place)?|is possible|are possible|kann|können|darf|dürfen|ist|sind)(?!\p{L})/giu;
 

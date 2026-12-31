@@ -481,7 +481,7 @@ export function Conformance({
             <p className="check-model-kinds">Your own model can be a drawing from draw.io, Visio, PowerPoint or Mermaid, or a BPMN, PNML or PTML file. Its steps may be named differently from the log's. Without one, write down how the process should go, step by step.</p>
             {(pathsError ?? (writing === null ? importError : null)) && <p className="miner-card-error" role="alert">{pathsError ?? importError}</p>}
           </section>
-          {writing !== null && <WrittenSteps start={writing} names={logNames} over={over} busy={importing} error={importError} usual={usual} onCheck={(file) => void openModel(file)} onClose={() => { setWriting(null); setImportError(null); }} />}
+          {writing !== null && <WrittenSteps start={writing} names={logNames} over={over} paths={data.variants ?? undefined} busy={importing} error={importError} usual={usual} onCheck={(file) => void openModel(file)} onClose={() => { setWriting(null); setImportError(null); }} />}
           {asked && <OwnModelNames own={asked} names={logNames} busy={importing} onChange={setAsked} onCheck={() => void checkOwn({ ...asked, chosen: new Set([...asked.chosen, ...asked.unsure]), unsure: new Set() })} onClose={() => setAsked(null)} />}
           <ModelComparison key={`comparison-${analysisId}-${importedGeneration}`} models={evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported))} onRequestEvaluation={onRequestEvaluation} onCheck={checkWithAlignments} initialRows={qualityRows} />
           <Advanced title="Other ways to check" hint="Pick a mined model, then token replay, alignments, footprints or decision mining" defaultOpen={!qualityRows && !mainPaths}>
