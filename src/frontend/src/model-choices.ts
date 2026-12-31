@@ -8,6 +8,7 @@ import { amountKind, amountTextOf, amountValues, type AmountColumn } from "./cas
 import { NO_VALUE, saysOutcome } from "./case-columns";
 import { MET, MISSED, NOT_FOR, OPEN, RUNNING } from "./case-target";
 import type { RuleResult } from "./case-rules";
+import { foundRuleSlices, type FoundRule } from "./choice-found";
 import { choiceTexts, conditionWords, meets, numberConditions, saysNo, saysYes, valuesSaid } from "./choice-words";
 import type { FlatCases } from "./flat-cases";
 import { modelFlow, type ChoiceBranch, type ModelChoice } from "./model-flow";
@@ -33,6 +34,8 @@ export interface ChoiceTaken {
   /** By the columns that can decide it, the likeliest first. */
   columns: readonly { id: string; label: string }[];
   kept: readonly WayKept[];
+  /** Round RK: by what they go in the log, where the drawing does not say, or its own limit is not the one. */
+  found: FoundRule | null;
 }
 /** By hand: which column decides a choice, "" for none. */
 export type ChoiceColumns = ReadonlyMap<string, string>;
@@ -40,6 +43,8 @@ export type ChoiceColumns = ReadonlyMap<string, string>;
 const MOST_WAYS = 30;
 /** Cases a way needs in the log for its column to be found by how the cases go; and how often they must go it. */
 const ENOUGH = 5, AGREES = 0.7;
+/** Round RK: from this share of the cases on that go another way than the drawing says it is asked what they go by. */
+const ASTRAY = 0.01;
 
 /** The way cases go at each choice, read on their steps. */
 function* waysSlices(choices: readonly ModelChoice[], { names, offsets, steps }: Pick<FlatCases, "names" | "offsets" | "steps">, running: Uint8Array): Slices<{ choice: ModelChoice; ways: Int32Array; told: boolean[] }[]> {
@@ -132,7 +137,10 @@ export function* modelChoicesSlices(own: OwnModel, table: FlatCases, running: Ui
     const by = own.columns?.get(choice.id), only = possible.filter(({ fits }) => fits).length === 1;
     // Taken unasked: what the drawing names, or what the cases go by; of several amounts of money the one they go by.
     const rule = by === "" ? null : possible.find(({ rule: { id } }) => id === by)?.rule ?? possible.find(({ named, fits, agrees }) => named || fits && (agrees >= AGREES || only && !(agrees < 0.5)))?.rule ?? null;
-    taken.push({ choice, came, ways, went: counted.map((cases, way) => told[way] ? cases : null), rule, columns: possible.map(({ rule: { id, label } }) => ({ id, label })), kept: rule ? keptWays(rule, ways, told) : [] });
+    const kept = rule ? keptWays(rule, ways, told) : [], broken = kept.reduce((sum, one) => sum + one.broken.length, 0);
+    // Where the drawing's limit is kept to nothing better is looked for.
+    const other = !rule || broken >= ASTRAY * came ? yield* foundRuleSlices(ways, choice.branches.length, table) : null, found = other && (!rule || other.other.length <= broken / 2) ? other : null;
+    taken.push({ choice, came, ways, went: counted.map((cases, way) => told[way] ? cases : null), rule, columns: possible.map(({ rule: { id, label } }) => ({ id, label })), kept, found });
   }
   return taken;
 }
@@ -168,6 +176,17 @@ export function keptWords({ choice: { branches }, rule, kept }: ChoiceTaken): { 
   const all = kept.reduce((sum, { of }) => sum + of, 0), wrong = kept.reduce((sum, one) => sum + one.broken.length, 0);
   return { broken, line: `${wrong ? `${count(all - wrong)} of ${cases(all)} go` : all === 1 ? "The one case goes" : `All ${cases(all)} go`} the way ${rule.label} says.` };
 }
+/** Round RK: "In the log Darlehensbetrag decides: 548 of the 619 cases with 400,000 or more go “ja”, to “Zweitvotum einholen”, and 2,542 of the 2,542 with under 400,000 “nein”, to …"; null where nothing was found. */
+export function foundWords({ choice: { branches }, rule, found }: Pick<ChoiceTaken, "choice" | "rule" | "found">): string | null {
+  if (!found) return null;
+  const sides = found.sides.flatMap(({ of, go }, way) => found.words[way] !== null && of ? [{ way, of, go }] : []).sort((a, b) => a.go - b.go || a.way - b.way), shown = sides.slice(0, 3), all = ({ of, go }: { of: number; go: number }) => of === go ? `all ${count(of)}` : `${count(go)} of the ${count(of)}`;
+  const told = shown.map((one, at) => `${all(one)} ${at ? "" : "cases "}with ${found.words[one.way]} go ${wayWords(branches[one.way])}`), more = sides.length - shown.length;
+  const lead = rule && rule.id === found.id && found.limit !== null ? `In the log ${rule.label} decides at another limit, ${found.limit.toLocaleString("en-US", { maximumFractionDigits: 6 })}` : rule ? `In the log it is rather ${found.label} that decides` : `In the log ${found.label} decides`;
+  return `${lead}: ${told.length > 1 ? `${told.slice(0, -1).join(", ")} and ${told[told.length - 1]}` : told[0]}${more > 0 ? `, and so on for ${count(more)} more ${more === 1 ? "way" : "ways"}` : ""}.`;
+}
+/** The cases that go otherwise than nearly all with the same value. */
+export const foundOtherWords = ({ found }: Pick<ChoiceTaken, "found">): string => `cases that go another way than most with their ${found!.label}`;
+
 const valueWords = ({ label, words }: ChoiceRule, way: number) => `${label} ${words[way]!.startsWith("“") || words[way]!.startsWith("not ") ? "" : "of "}${words[way]}`;
 /** The cases meant, as a filter and the comparison name them. */
 export const brokenWords = ({ choice: { branches }, rule }: ChoiceTaken, way: number | null): string => way === null || !rule ? "cases that go another way than the model says" : `cases with ${valueWords(rule, way)} that do not go ${wayWords(branches[way])}`;
@@ -185,7 +204,7 @@ export function choiceFigures(taken: readonly ChoiceTaken[]): { nodes: Map<strin
   for (const one of taken) {
     const { choice, came, went } = one, broken = brokenAt(one).length, { broken: words, line } = keptWords(one);
     choice.branches.forEach(({ id }, way) => { if (went[way] !== null) lines.set(id, shareText(went[way]!, came)); });
-    nodes.set(choice.id, { figure: null, wrong: broken ? `${count(broken)} other way` : null, tint: 0, absent: false, title: [choice.name || "A choice", waysWords(one), ...words.map((own) => own.words), ...(line ? [line] : [])].join("\n") });
+    nodes.set(choice.id, { figure: null, wrong: broken ? `${count(broken)} other way` : null, tint: 0, absent: false, title: [choice.name || "A choice", waysWords(one), ...words.map((own) => own.words), ...(line ? [line] : []), ...(one.found ? [foundWords(one)!] : [])].join("\n") });
   }
   return { nodes, lines };
 }
@@ -195,8 +214,8 @@ export function choiceTables(taken: readonly ChoiceTaken[], traces: readonly Tra
   if (!taken.length) return [];
   const wrong = taken.flatMap((one) => one.kept.flatMap(({ way, broken }) => broken.map((index) => [traces[index].case_id, one.choice.name, `${one.rule!.label}: ${one.rule!.has(index)}`, wayWords(one.choice.branches[way]), one.choice.branches.filter((_, other) => one.ways[index] >> other & 1).map(wayWords).join("; ")])));
   return [
-    { name: "The model's choices", columns: [{ header: "Choice" }, { header: "Way" }, { header: "Cases", kind: "count" }, { header: "Share of the cases", kind: "percent" }, { header: "For cases with" }, { header: "Of these go another way", kind: "count" }],
-      rows: taken.flatMap((one) => one.choice.branches.map((branch, way) => { const kept = one.kept.find((own) => own.way === way); return [one.choice.name, wayWords(branch), one.went[way], one.went[way] === null ? null : one.went[way]! / one.came, one.rule?.words[way] ? valueWords(one.rule, way) : "", kept ? kept.broken.length : null]; })) },
+    { name: "The model's choices", columns: [{ header: "Choice" }, { header: "Way" }, { header: "Cases", kind: "count" }, { header: "Share of the cases", kind: "percent" }, { header: "For cases with" }, { header: "Of these go another way", kind: "count" }, { header: "In the log these have" }],
+      rows: taken.flatMap((one) => one.choice.branches.map((branch, way) => { const kept = one.kept.find((own) => own.way === way); return [one.choice.name, wayWords(branch), one.went[way], one.went[way] === null ? null : one.went[way]! / one.came, one.rule?.words[way] ? valueWords(one.rule, way) : "", kept ? kept.broken.length : null, one.found?.words[way] ? `${one.found.label}: ${one.found.words[way]}` : ""]; })) },
     ...(wrong.length ? [{ name: "Another way", columns: [{ header: "Case" }, { header: "Choice" }, { header: "It has" }, { header: "The model says" }, { header: "It went" }], rows: wrong }] : []),
   ];
 }

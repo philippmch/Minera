@@ -17502,6 +17502,51 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RK, the hundred-eighty-seventh usability round: the times written in a company's own process drawing (BPMN) are held against the log, the limit people really go by is told, and nearly every drawing can be checked
+(big logs/speed/memory line, on RJ). Frontend only.
+
+A drawing says more than steps: "innerhalb von 2 Arbeitstagen" at a step, a clock "24 hours" that leads to a reminder, "Widerrufsfrist 14 Tage" before a loan is paid out. RJ read none of it, and called the clock a step the log does not have. And a drawing with a reminder at a step's edge, the plainest use of a clock, was refused as "not a sound workflow net".
+
+| | before | now |
+|---|---|---|
+| "max. 7 Tage" at "Objekt bewerten", 3,778 loans | a remark in the picture | "720 of 3,187 cases take longer than 7 days to come to “Objekt bewertet” after “Unterlagen geprüft”", their list, with which values and since when, compare them, keep only these; "720 late" at the step |
+| "innerhalb von 2 Arbeitstagen" | the same | counted in working days, without weekends and the days off that are set: 203 of 3,254 |
+| A wait of 5 days, then a reminder | "5 Tage" was a step not in the log | 53 of the 118 that wait longer get no reminder, 13 of 84 reminders come too soon |
+| "Widerrufsfrist 5 Tage" on the way to the payment | the same | 386 of 2,321 loans are paid out sooner |
+| "Ab 500.000 €?" where people go by 400,000 | 308 cases go another way | also: "In the log Darlehensbetrag decides at another limit, 400,000: 548 of the 619 …" |
+| "Goods?" with yes and no | how many go each way | also: "In the log Supplier Group decides: all 2,557 cases with “Materials” or “IT” go “yes”" |
+| A reminder at a step's edge that does not stop it; two ways side by side with an end each; ways that meet at a step without a "+"; an "O" without its partner | refused | checked |
+| The report and "Figures for Excel" | without times | with them, and two sheets |
+
+What changed:
+- time-said.ts (new): `timeSaid` reads a length of time in words of six languages and as an engine has it ("P5D"), whether it is a limit or a wait, and what is none ("every 5 days", "ca. 3 days", "24 hours a day").
+- model-deadlines.ts (new): `drawnDeadlines` finds the times at a step, in its name or a note tied to it, on an arrow, a clock on the way, beside an answer (event gateway) or on a step's edge; `modelDeadlinesSlices` holds the cases to them. "After 5 days" is on the fifth day at whatever hour; "within" is to the second. Each can be left out by hand (kept with the chosen columns).
+- choice-found.ts (new): `foundRuleSlices` finds the number or the values that tell the ways of a choice apart, the roundest limit of those that do as well; said where the drawing does not say, or where more than 1% go another way than it says. choice-words.ts reads a limit from a note at the choice too.
+- parallel-parts.ts (new): `ownEnds`, used by bpmn-for-log.ts. What goes on side by side is written as one part that is over when each of its ways is; what does not stop a step goes beside it and need not come.
+- model-steps.ts: "Erinnerung senden" is "Erinnerung verschickt". bpmn-file.ts: a clock named only by its time is no step.
+- components/ModelFindings.tsx: `ModelDeadlines`; report and pictures the same as on the page.
+
+Checked against counts made apart from the app in Python: 720, 203, 386 and 13 on the loans; 442, 3,778 and 1,885 on 5,200 invoices. With the public MIWG files of 40 modelers, each distinct process with all its steps in the log: 408 of 411 are accepted, 298 before. In Chrome on both processes: desktop, phone and dark, a time left out and counted again, the report, its Excel file; 865,500 events take 3.2 s for the whole check. No C++ changed. The whole frontend test run with LM-C324 merged: 17,111 of 17,111. Seventeen rules of this round switched off one at a time: a test fails for each, for two of them only after the tests were sharpened.
+
+Lessons:
+- That the server accepts a rewritten process says nothing of what it allows: the first version was accepted and had lost the short way round a step. The tests walk every way through what is written.
+- A note is read whole: "Net 5 days: paid at the latest 5 days after approval" gives its limit only the second time.
+- A clock on a step's edge often leads to a step the log does not record. Then the cases past the time are the finding.
+- Playwright's `name: "Leave out"` also takes a button about cases that "leave out a step"; use `exact`.
+- Four shards of the suite at once on 4 cores took 14 minutes and 41 tests ran out of time; one run with `--testTimeout=20000` took as long and all pass.
+
+Ideas for RL, biggest first:
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- Two versions of a drawing, or two periods against one: kept to better or worse than before.
+- A note drawn beside a step without a line to it is not read; nor is a time for several steps together ("whole case within 10 days", at the pool or start).
+- A clock that comes again ("daily") is still listed as a step not in the log.
+- A way that ends everything (a "terminate" end) while others go on: the others are still asked for.
+- Token replay, footprints and decisions of a drawing use the log's names; "Simulate this model" still takes the drawing's own.
+- Without places in the file there is no picture, and so no switch to the waits; the report has the sentence.
+- The folded expert forms, the pages under Reference API and "Complete … results" still speak of adapters, native responses and typed values; Relate logs, Event streams and "Simulate a log" were not redone.
+- Object-centric comparison: nothing is said of how kinds go together, and it has no download.
+- The smaller ones under "Ideas for RJ" below stand.
+
 Round RJ, the hundred-eighty-sixth usability round: a company's own process drawing (BPMN) also says where the cases wait, whether its choices are kept to, and who works in its lanes
 (big logs/speed/memory line, on RI). Frontend only.
 

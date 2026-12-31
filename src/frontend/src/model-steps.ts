@@ -19,6 +19,8 @@ const NOT = new Set("not no non un nicht kein keine ohne without never nie pas n
 /** Verbs whose forms share no beginning. */
 const FORMS = new Map(Object.entries({ sent: "send", paid: "pay", made: "make", done: "do", held: "hold", told: "tell", bought: "buy", chosen: "choose", written: "write", withdrawn: "withdraw", taken: "take", given: "give", built: "build", met: "meet", brought: "bring",
   gesendet: "send", gesandt: "send", versandt: "versend", geschrieben: "schreib", unterschrieben: "unterschreib", eingegangen: "eingeh", ausgegangen: "ausgeh", abgeschlossen: "abschliess", angenommen: "annehm", uebernommen: "uebernehm", vorgenommen: "vornehm", entschieden: "entscheid", beschlossen: "beschliess", getroffen: "treff", gestrichen: "streich", erhalten: "erhalt", angeboten: "anbiet", bezogen: "bezieh", eingezogen: "einzieh", ueberwiesen: "ueberweis", abgewiesen: "abweis", zurueckgewiesen: "zurueckweis", angerufen: "anruf", abgebrochen: "abbrech", besprochen: "besprech", begonnen: "beginn", geliefert: "liefer" }));
+/** Round RK: words for one and the same work, by their stems: "Erinnerung senden" is "Erinnerung verschickt". */
+const ALIKE = new Map(Object.entries({ verschick: "send", versend: "send", schick: "send", zuschick: "send", zusend: "send", abschick: "absend", dispatch: "send" }));
 const PREFIXED = /^(ab|an|auf|aus|bei|durch|ein|fest|frei|gegen|her|hin|los|mit|nach|nieder|um|unter|vor|weg|weiter|wieder|zu|zurueck|zusammen|bereit|statt|teil)ge(?=[a-z]{3})/;
 const ENDING = /(?:ations?|ierungen|ierung|ungen|ung|ments?|ings?|ed|ieren|iert|tion|ions?|als?|en|et|te|es|er|e|t|s|n)$/;
 
@@ -26,11 +28,12 @@ const unprefixed = (word: string) => word.replace(PREFIXED, "$1").replace(/^ge(?
 /** A word down to what its forms share: "geprüft", "prüfen" and "Prüfung" are "pruef", "approved" and "approval" "approv". */
 export function wordStem(word: string): string {
   const own = stepSpelling(word), known = FORMS.get(own);
-  if (known) return known;
+  if (known) return ALIKE.get(known) ?? known;
   if (/\d/.test(own)) return own;
   let stem = unprefixed(own);
   for (let turn = 0; turn < 2; turn++) { const cut = stem.replace(ENDING, ""); if (cut.length < 3) break; stem = cut; }
-  return stem.replace(/([bdfglmnprt])\1$/, "$1");
+  stem = stem.replace(/([bdfglmnprt])\1$/, "$1");
+  return ALIKE.get(stem) ?? stem;
 }
 
 interface Words { stems: string[]; not: boolean; numbers: string; /** Its words as one, for a name written together elsewhere. */ whole: string; }

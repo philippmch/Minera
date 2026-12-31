@@ -49,7 +49,7 @@ export function useUsualWay({ data, requests, traces, ready, logEnd, clock, smal
   const way = wants ? of?.way ?? null : null;
   const diagram = useMemo(() => { const flow = way?.tree ? modelFlow(way.tree, data) : null, picture = flow && usualWayDiagram(flow.layout); return picture ? { picture, through: flow!.through } : null; }, [way, data]);
   const [marks] = useSystemMarks(shownLogName(data.dataset ?? "")), [working] = useWorkingHours(), drawn = !!way?.drawn;
-  const read = useMemo(() => { if (!drawn || !clock) return undefined; const schedule = workingSchedule(working, clock); return { measure: schedule?.measure ?? calendarSeconds, duration: durationWords(traces, clock, schedule), person: (name: string) => doerOf(name, marks) === "person" }; }, [drawn, clock, working, traces, marks]);
+  const read = useMemo(() => { if (!drawn || !clock) return undefined; const schedule = workingSchedule(working, clock); return { measure: schedule?.measure ?? calendarSeconds, duration: durationWords(traces, clock, schedule), person: (name: string) => doerOf(name, marks) === "person", counted: { clock, hours: working.text, ...(working.daysOff ? { daysOff: working.daysOff } : {}) }, calendar: durationWords(traces, clock, null) }; }, [drawn, clock, working, traces, marks]);
   const made = useSliced(() => way && clock ? usualWaySlices(way, { traces, names, logEnd, clock, diagram, read }) : known(null), [way, traces, names, logEnd, clock, diagram, read], small);
   const error = wants ? of?.error ?? null : null;
   return {

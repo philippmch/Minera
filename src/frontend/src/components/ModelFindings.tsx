@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { LogClock } from "../log-clock";
-import { brokenAt, brokenWords, choiceName, choiceRule, choiceTables, keptWords, waysWords, wayWords, type ChoiceTaken } from "../model-choices";
+import { brokenAt, brokenWords, choiceName, choiceRule, choiceTables, foundOtherWords, foundWords, keptWords, waysWords, wayWords, type ChoiceTaken } from "../model-choices";
+import { deadlineCaseWords, deadlineName, deadlinePicked, deadlineRule, deadlineTables, deadlineWords, setAside, type Deadline, type DeadlineKept } from "../model-deadlines";
 import { handsPicked, handsTables, sameWords, whoWords, wrongWords, type ModelHands } from "../model-hands";
 import type { LogCases } from "../over-time";
 import type { Trace } from "../types";
@@ -28,27 +29,56 @@ function Cases({ words, found, of: { traces, log }, header, says, children }: { 
   </div>;
 }
 
-/** Round RJ: which way the cases go at each choice of the model, and whether it is the one the model says. */
-export function ModelChoices({ taken, of, busy, onColumn }: { taken: readonly ChoiceTaken[]; of: OfLog; busy: boolean; onColumn: (choice: string, column: string) => void }) {
+/** Round RK: the times the drawing gives, and the cases that do not keep to them. `words`: how a time is said, in the units it is counted in. */
+export function ModelDeadlines({ kept: all, of, busy, columns, words, onSetAside }: { kept: readonly DeadlineKept[]; of: OfLog; busy: boolean; columns: ReadonlyMap<string, string> | undefined; words: (deadline: Deadline) => (seconds: number) => string; onSetAside: (id: string, aside: boolean) => void }) {
   const [open, setOpen] = useState<string | null>(null);
+  if (!all.length) return null;
+  const { traces, cases, clock, small, log } = of, { names } = cases.table, aside = all.filter((one) => setAside({ columns }, one)), kept = all.filter((one) => !aside.includes(one)), broken = kept.filter((one) => one.broken.length).sort((a, b) => b.broken.length - a.broken.length);
+  const wrong = new Set(broken.flatMap((one) => one.broken.map(({ index }) => index))).size;
+  return <section className="panel conf-panel own-model" aria-label="The times the model gives">
+    <div className="panel-head"><h2>{wrong ? `${count(wrong)} ${wrong === 1 ? "case does" : "cases do"} not keep to the times the model gives` : kept.length ? "The cases keep to the times the model gives" : "The times the model gives"}</h2>{kept.length > 0 && <TableExport copy={false} file={`${log.fileBase} - the model's times`} label="how many cases keep to each time the model gives, and each that does not" tables={() => deadlineTables(kept, traces, names)} />}</div>
+    <ul className="rule-list">{[...broken, ...kept.filter((one) => !broken.includes(one))].map((one) => {
+      const { deadline } = one, said = words(deadline), told = deadlineWords(one, said), shown = open === deadline.id, name = deadlineName(deadline), how = new Map(one.broken.map((own) => [own.index, own]));
+      return <li key={deadline.id} className={one.broken.length ? "rule-broken" : "rule-kept"}>
+        <div className="rule-row">
+          <p><strong>{name}</strong>{told.broken.map((line) => <span key={line}><em>{line}</em></span>)}{told.line && <span>{told.line}</span>}</p>
+          <span className="rule-actions">
+            <button type="button" className="link-button" disabled={busy} title="Where the time is not meant as it is read here" onClick={() => { setOpen(null); onSetAside(deadline.id, true); }}>Leave out</button>
+            {one.broken.length > 0 && <button type="button" className="btn-ghost" aria-expanded={shown} onClick={() => setOpen(shown ? null : deadline.id)}>{shown ? "Hide" : "Show the cases"}</button>}
+          </span>
+        </div>
+        {shown && <Cases words={deadlinePicked(one)} found={one.broken.map(({ index }) => index)} of={of} header="What it does" says={(index) => deadlineCaseWords(how.get(index)!, names, said)}>
+          <WhoseLines rule={deadlineRule(one, cases)} traces={traces} table={cases.table} clock={clock} small={small} does={["do not keep to it", "does not keep to it"]} />
+        </Cases>}
+      </li>;
+    })}</ul>
+    {aside.length > 0 && <p className="filters-hint">Left out: {aside.map((one, at) => <span key={one.deadline.id}>{at > 0 && ", "}{deadlineName(one.deadline)} <button type="button" className="link-button" disabled={busy} onClick={() => onSetAside(one.deadline.id, false)}>Count it</button></span>)}</p>}
+  </section>;
+}
+
+/** Round RJ: which way the cases go at each choice of the model, and whether it is the one the model says. */
+export function ModelChoices({ taken: all, of, busy, onColumn }: { taken: readonly ChoiceTaken[]; of: OfLog; busy: boolean; onColumn: (choice: string, column: string) => void }) {
+  const [open, setOpen] = useState<string | null>(null), taken = all.filter(({ choice }) => !choice.clock);
   if (!taken.length) return null;
   const { traces, cases: { table, running }, clock, small, log } = of, asked = taken.filter(({ kept }) => kept.length), broken = asked.filter((one) => brokenAt(one).length), most = [...broken].sort((a, b) => brokenAt(b).length - brokenAt(a).length)[0];
   const head = most ? `${count(brokenAt(most).length)} ${brokenAt(most).length === 1 ? "case goes" : "cases go"} another way than the model says` : asked.length ? "Every choice is made as the model says" : "Which way the cases go at the model's choices";
   return <section className="panel conf-panel own-model" aria-label="The model's choices">
     <div className="panel-head"><h2>{head}</h2><TableExport copy={false} file={`${log.fileBase} - the model's choices`} label="how many cases go each way, and each that goes another than the model says" tables={() => choiceTables(taken, traces)} /></div>
     <ul className="rule-list">{[...broken, ...taken.filter((one) => !broken.includes(one))].map((one) => {
-      const { choice, rule, columns, kept } = one, { broken: ways, line } = keptWords(one), wrong = brokenAt(one), shown = open === choice.id, name = choiceName(choice);
+      const { choice, rule, columns, kept } = one, { broken: ways, line } = keptWords(one), wrong = brokenAt(one), shown = open === choice.id, name = choiceName(choice), { found } = one, others = `${choice.id} found`, astray = open === others;
       return <li key={choice.id} className={wrong.length ? "rule-broken" : kept.length ? "rule-kept" : undefined}>
         <div className="rule-row">
           <p><strong>{name}</strong>
             {ways.map(({ way, words }) => <span key={way}><em>{words}</em></span>)}
             {line && <span>{line}</span>}
-            <span>{waysWords(one)}</span></p>
+            <span>{waysWords(one)}</span>
+            {found && <span>{foundWords(one)}{found.other.length > 0 && <> <button type="button" className="link-button" aria-expanded={astray} onClick={() => setOpen(astray ? null : others)}>{astray ? "Hide" : `Show the ${found.other.length === 1 ? "one that goes" : `${count(found.other.length)} that go`} otherwise`}</button></>}</span>}</p>
           <span className="rule-actions">
             {columns.length > 0 && <label className="own-choice-by">Decided by <select value={rule?.id ?? ""} disabled={busy} aria-label={`The column that decides ${name}`} onChange={(change) => { setOpen(null); onColumn(choice.id, change.target.value); }}>{columns.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}<option value="">no column of the log</option></select></label>}
             {wrong.length > 0 && <button type="button" className="btn-ghost" aria-expanded={shown} onClick={() => setOpen(shown ? null : choice.id)}>{shown ? "Hide" : "Show the cases"}</button>}
           </span>
         </div>
+        {astray && found && <Cases words={foundOtherWords(one)} found={found.other} of={of} header="The way it goes" says={(index) => `${found.label} ${found.has(index)}: ${choice.branches.filter((_, way) => one.ways[index] >> way & 1).map(wayWords).join(" and ")}`} />}
         {shown && <Cases words={ways.length === 1 ? brokenWords(one, ways[0].way) : brokenWords(one, null)} found={wrong} of={of} header="The way it goes" says={(index) => `${rule!.label} ${rule!.has(index)}: ${choice.branches.filter((_, way) => one.ways[index] >> way & 1).map(wayWords).join(" and ")}, not ${wayWords(choice.branches[rule!.want[index]])}`}>
           <WhoseLines rule={choiceRule(one, running)} traces={traces} table={table} clock={clock} small={small} does={["go another way", "goes another way"]} />
         </Cases>}

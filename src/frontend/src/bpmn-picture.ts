@@ -147,7 +147,7 @@ export function bpmnSvg({ parts, unit }: BpmnDrawing, figures: ReadonlyMap<strin
       const boxed = node.kind === "task" || node.kind === "subprocess";
       if (told?.figure) pills.push(pill(cx, boxed ? y + h : y - 5 * unit, told.figure, paper, soft, line));
       if (told?.wait) pills.push(pill(cx, boxed ? y : y - (told.figure ? 20 : 5) * unit, told.wait, paper, ink, ink));
-      if (told?.wrong) pills.push(pill(cx, part.over ?? (boxed || !told.figure ? y : y - 20 * unit), told.wrong, accentDeep, paper, accentDeep));
+      if (told?.wrong) pills.push(pill(cx, part.over ?? (boxed ? told.wait ? y - 16 * unit : y : y - (told.wait ? told.figure ? 35 : 20 : told.figure ? 20 : 5) * unit), told.wrong, accentDeep, paper, accentDeep));
     }
   }
   return out.join("") + pills.join("");

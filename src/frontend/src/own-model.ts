@@ -96,6 +96,8 @@ export function withStep(own: OwnModel, step: string, to: readonly string[]): Ow
 export const withUncounted = (own: OwnModel, uncounted: Iterable<string>): OwnModel => ({ ...own, uncounted: new Set(uncounted) });
 /** Round RJ: another column decides a choice, or none. */
 export const withColumn = (own: OwnModel, choice: string, column: string): OwnModel => ({ ...own, columns: new Map(own.columns).set(choice, column) });
+/** Round RK: a time of the drawing is not meant as it is read, or is after all. */
+export function withDeadline(own: OwnModel, id: string, aside: boolean): OwnModel { const columns = new Map(own.columns); if (aside) columns.set(id, ""); else columns.delete(id); return { ...own, columns }; }
 export const sameMatch = (a: StepMatch, b: StepMatch): boolean => a.size === b.size && [...a].every(([step, to]) => { const other = b.get(step); return !!other && other.length === to.length && to.every((name, at) => name === other[at]); });
 
 /** The model as it is sent to be checked, and what of it cannot be. */

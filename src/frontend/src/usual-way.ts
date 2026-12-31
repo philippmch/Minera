@@ -84,7 +84,7 @@ export function* usualWaySlices({ check: whole, model, paths, share, drawn }: Us
   if (drawn) {
     const drawing = modelDrawing(drawn.own), { head, lines } = matchWords(drawn.own, names);
     if (drawing) {
-      blocks.push({ kind: "picture", ...drawnPicture(drawing, new Map([...stepFigures(drawn.own, stepCases(drawn.own, drawn.alignments, drawn.activities, check), check.cases, names), ...findings?.nodes ?? []]), findings?.lines) });
+      blocks.push({ kind: "picture", ...drawnPicture(drawing, ((steps) => findings?.figures(steps) ?? steps)(stepFigures(drawn.own, stepCases(drawn.own, drawn.alignments, drawn.activities, check), check.cases, names)), findings?.lines) });
       blocks.push({ kind: "text", small: true, text: [`Below each step stands how many cases do it, above it how many leave it out (−) or stop after it.${findings?.lines.size ? " At a choice stands how many of the cases go each way." : ""}`] });
     }
     const aside = [...drawn.own.uncounted];

@@ -3,9 +3,11 @@
 // The server reads a BPMN file by pm4py's rules: events are no steps, and a process without a drawn start or end is refused. A
 // drawing somebody made for people is written anew here for it. Events the log records become steps, what the log does not
 // record is passed without being asked for, and what the BPMN rules say goes without drawing is drawn: a step nothing leads to
-// begins the process, one that leads nowhere ends it.
+// begins the process, one that leads nowhere ends it. Ways that go side by side and are not brought together again are, before
+// the end (parallel-parts.ts): the check needs one end.
 import { isStep, type BpmnFile, type BpmnNode } from "./bpmn-file";
 import type { StepMatch } from "./model-steps";
+import { namedChoice, ownEnds, type DrawnPart, type PartNode } from "./parallel-parts";
 import { xmlEscape } from "./sheet-export";
 
 export interface LogBpmn { xml: string; /** Parts the check cannot hold cases to, by name. */ left: string[]; }
@@ -31,11 +33,13 @@ export function bpmnForLog(file: BpmnFile, process: string, match: StepMatch): L
   const work = (id: string, own: readonly string[], repeats: boolean): Out => own.length > 1 || own.length && repeats ? { id, element: "subProcess", attributes: "", inside: anyOf(own, false) } : { id, element: "task", attributes: own.length ? named(own[0]) : "", inside: "" };
 
   const scope = (within: string | null): string => {
-    const all = file.nodes.filter((node) => node.process === process && node.within === within), out: string[] = [];
+    const all = file.nodes.filter((node) => node.process === process && node.within === within);
     for (const node of all) if (node.byEvent) left.push(node.name || "a part begun by an event");
     let nodes = all.filter(({ byEvent }) => !byEvent);
     const ids = new Set(nodes.map(({ id }) => id));
-    let flows = file.flows.filter((own) => own.process === process && ids.has(own.from) && ids.has(own.to)).map(({ from, to, name }) => ({ from, to, name }));
+    const edges = new Set(nodes.filter(({ kind }) => kind === "boundary").map(({ id }) => id));
+    // An arrow to what stands at a step's edge says nothing: that comes from the step.
+    let flows = file.flows.filter((own) => own.process === process && ids.has(own.from) && ids.has(own.to) && !edges.has(own.to)).map(({ from, to, name }) => ({ from, to, name }));
     // A link goes on where the other one of its name stands.
     for (const node of nodes) if (node.sign === "link" && !flows.some(({ from }) => from === node.id)) { const other = nodes.find((own) => own !== node && own.sign === "link" && own.name === node.name && !flows.some(({ to }) => to === own.id)); if (other) flows.push({ from: node.id, to: other.id, name: "" }); }
     const starts = nodes.filter(({ kind }) => kind === "start"), entered = () => new Set(flows.map(({ to }) => to));
@@ -45,18 +49,37 @@ export function bpmnForLog(file: BpmnFile, process: string, match: StepMatch): L
     for (let at = 0; at < go.length; at++) if (!come.has(go[at])) { come.add(go[at]); for (const { from, to } of flows) if (from === go[at]) go.push(to); for (const { id, on, sign } of nodes) if (on === go[at] && sign !== "compensate") go.push(id); }
     nodes = nodes.filter(({ id }) => come.has(id));
     flows = flows.filter(({ from, to }) => come.has(from) && come.has(to));
+    if (!nodes.length) return written({ nodes, flows, begins: [], fork: null });
+    const part: DrawnPart = { nodes, flows, begins: begins.map(({ id }) => id), fork: starts.length ? null : "parallel" };
+    return written(ownEnds(part, fresh, (id) => nodes.some((node) => node.id === id && steps(node).length > 0)));
+  };
+  /** Ways side by side as one part that ends when all of them have. */
+  const beside = ({ how, parts }: NonNullable<PartNode["beside"]>): string => {
+    const [start, end, into, out] = [fresh(), fresh(), fresh(), fresh()], gate = how === "inclusive" ? "inclusiveGateway" : "parallelGateway";
+    return `<startEvent id="${start}"/><endEvent id="${end}"/><${gate} id="${into}"/><${gate} id="${out}"/>${flow(start, into)}${flow(out, end)}` + parts.map((own) => {
+      const id = fresh(), inside = `<subProcess id="${id}">${written(own)}</subProcess>`;
+      if (!own.may) return inside + flow(into, id) + flow(id, out);
+      const [first, done] = [fresh(), fresh()], gates = (...ids: string[]) => ids.map((gate) => `<exclusiveGateway id="${gate}"/>`).join("");
+      if (own.may === "once") return inside + gates(first, done) + flow(into, first) + flow(first, id) + flow(first, done) + flow(id, done) + flow(done, out);
+      const [again, more] = [fresh(), fresh()];
+      return inside + gates(first, again, more, done) + flow(into, first) + flow(first, again) + flow(first, done) + flow(again, id) + flow(id, more) + flow(more, again) + flow(more, done) + flow(done, out);
+    }).join("");
+  };
+  const written = ({ nodes, flows, begins, fork }: DrawnPart): string => {
+    const out: string[] = [];
     if (!nodes.length) { const start = fresh(), end = fresh(); return `<startEvent id="${start}"/><endEvent id="${end}"/>${flow(start, end)}`; }
-    if (!starts.length) {
+    if (fork || !nodes.some(({ kind, id }) => kind === "start" && begins.includes(id))) {
       const start = fresh();
       out.push(`<startEvent id="${start}"/>`);
-      if (begins.length > 1) { const fork = fresh(); out.push(`<parallelGateway id="${fork}"/>`, flow(start, fork), ...begins.map(({ id }) => flow(fork, id))); } else out.push(flow(start, begins[0].id));
+      if (begins.length > 1) { const split = fresh(); out.push(`<${fork === "inclusive" ? "inclusiveGateway" : "parallelGateway"} id="${split}"/>`, flow(start, split), ...begins.map((id) => flow(split, id))); } else out.push(flow(start, begins[0]));
     }
     const leadsOn = new Map<string, typeof flows>();
     for (const own of flows) { const held = leadsOn.get(own.from); if (held) held.push(own); else leadsOn.set(own.from, [own]); }
     for (const node of nodes) {
-      const { id, kind } = node, own = steps(node), on = leadsOn.get(id) ?? [];
+      const { id, kind } = node, own = node.beside ? [] : steps(node), on = leadsOn.get(id) ?? [];
       let from = id;
-      if (kind === "start") { out.push(`<startEvent id="${xmlEscape(id)}"/>`); if (own.length) { from = fresh(); out.push(element(work(from, own, false)), flow(id, from)); } }
+      if (node.beside) out.push(element({ id, element: "subProcess", attributes: "", inside: beside(node.beside) }));
+      else if (kind === "start") { out.push(`<startEvent id="${xmlEscape(id)}"/>`); if (own.length) { from = fresh(); out.push(element(work(from, own, false)), flow(id, from)); } }
       else if (kind === "end" && !on.length) {
         // The flows that end here go to the step first.
         if (own.length) { const end = fresh(); out.push(element(work(id, own, false)), `<endEvent id="${end}"/>`, flow(id, end)); } else out.push(`<endEvent id="${xmlEscape(id)}"/>`);
@@ -75,7 +98,7 @@ export function bpmnForLog(file: BpmnFile, process: string, match: StepMatch): L
       } else out.push(`<${node.element} id="${xmlEscape(id)}"/>`);
       if (!on.length) { const end = fresh(); out.push(`<endEvent id="${end}"/>`, flow(from, end)); continue; }
       // Two arrows out of a step with what decides written on them are a choice drawn without its diamond.
-      if (on.length > 1 && !/^(?:exclusive|parallel|inclusive|events|complex)$/.test(kind) && on.filter(({ name }) => name).length >= on.length - 1) { const choice = fresh(); out.push(`<exclusiveGateway id="${choice}"/>`, flow(from, choice)); from = choice; }
+      if (!/^(?:exclusive|parallel|inclusive|events|complex)$/.test(kind) && namedChoice(on)) { const choice = fresh(); out.push(`<exclusiveGateway id="${choice}"/>`, flow(from, choice)); from = choice; }
       out.push(...on.map(({ to }) => flow(from, to)));
     }
     return out.join("");

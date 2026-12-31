@@ -4,12 +4,13 @@ import { processName } from "../bpmn-file";
 import { readableViewBoxAt, type ViewportRect } from "../graph-viewport";
 import type { ModelCheck } from "../model-check";
 import { matchedSteps, stepsFor } from "../model-steps";
-import { drawnProcesses, extraSteps, guessWords, inNearlyEvery, matchWords, modelDrawing, sameMatch, stepCases, stepFigures, withColumn, withProcess, withStep, withUncounted, type OwnModel } from "../own-model";
+import { drawnProcesses, extraSteps, guessWords, inNearlyEvery, matchWords, modelDrawing, sameMatch, stepCases, stepFigures, withColumn, withDeadline, withProcess, withStep, withUncounted, type OwnModel } from "../own-model";
 import { calendarSeconds } from "../calendar-seconds";
 import { durationWords } from "../duration-words";
 import { dataClock } from "../log-clock";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { choiceFigures, modelChoicesSlices, type ChoiceTaken } from "../model-choices";
+import { modelDeadlinesSlices, tookWords, withDeadlines, type Deadline, type DeadlineClock, type DeadlineKept } from "../model-deadlines";
 import { modelHandsSlices, type ModelHands } from "../model-hands";
 import { modelTimesSlices, timeFigures, timeTable, timeWords, type ModelTimes } from "../model-times";
 import { shownLogName } from "../opened-log-file";
@@ -19,7 +20,7 @@ import { doerOf, useSystemMarks } from "../system-work";
 import { formatDuration, type Alignments, type MineraExport } from "../types";
 import { shortWorking, useWorkingHours, workingSchedule } from "../working-hours";
 import type { CheckedLog } from "./CheckedCases";
-import { ModelChoices, ModelLanes } from "./ModelFindings";
+import { ModelChoices, ModelDeadlines, ModelLanes } from "./ModelFindings";
 import { TableExport } from "./TableExport";
 import { useSliced } from "./useSliced";
 import { GraphPanel } from "./GraphPanel";
@@ -40,8 +41,9 @@ export function BpmnPanel({ drawing, figures, title, onLines, actions, below }: 
       {times && <span><i className="bpmn-legend-wait">2d</i> typical wait before it</span>}
       {told.some(({ figure }) => figure) && <span><i className="bpmn-legend-done">{times ? "1h" : "12"}</i> {times ? "how long it takes" : "cases that do it"}</span>}
       {told.some(({ wrong }) => wrong?.startsWith("−")) && <span><i className="bpmn-legend-left">−3</i> leave it out</span>}
-      {told.some(({ wrong }) => wrong?.endsWith("stop")) && <span><i className="bpmn-legend-left">3 stop</i> end after it, too early</span>}
-      {told.some(({ wrong }) => wrong?.endsWith("way")) && <span><i className="bpmn-legend-left">3 other way</i> than the choice says</span>}
+      {told.some(({ wrong }) => wrong && /\d stop\b/.test(wrong)) && <span><i className="bpmn-legend-left">3 stop</i> end after it, too early</span>}
+      {told.some(({ wrong }) => wrong && /\bway\b/.test(wrong)) && <span><i className="bpmn-legend-left">3 other way</i> than the choice says</span>}
+      {told.some(({ wrong }) => wrong && /(?:late|soon)$/.test(wrong)) && <span><i className="bpmn-legend-left">3 late</i> not in the time the model gives</span>}
       {told.some(({ absent }) => absent) && <span><i className="bpmn-legend-absent" /> not in the log</span>}
     </div>}>
     <g className="bpmn-drawing" dangerouslySetInnerHTML={{ __html: inside }} />
@@ -106,8 +108,11 @@ export function OwnModelResult({ own, left, busy, error, onChange, onCheck, data
   const taken = useSliced<ChoiceTaken[] | null>(() => read ? modelChoicesSlices(own, read.table, read.running) : known(null), [read, own.bpmn, own.process, own.match, own.columns], small);
   const hands = useSliced<ModelHands | null>(() => read ? modelHandsSlices(own, read.table, (name) => doerOf(name, marks) === "person") : known(null), [read, own.bpmn, own.process, own.match, marks], small);
   const waited = useSliced<ModelTimes | null>(() => read ? modelTimesSlices(own, read.table, schedule?.measure ?? calendarSeconds) : known(null), [read, own.bpmn, own.process, own.match, schedule], small);
+  const counted = useMemo<DeadlineClock>(() => ({ clock, hours: working.text, ...(working.daysOff ? { daysOff: working.daysOff } : {}) }), [clock, working.text, working.daysOff]);
+  const kept = useSliced<DeadlineKept[] | null>(() => read ? modelDeadlinesSlices(own, read, counted) : known(null), [read, own.bpmn, own.process, own.match, counted], small);
   const choices = useMemo(() => taken?.length ? choiceFigures(taken) : null, [taken]), long = useMemo(() => durationWords(traces, clock, schedule), [traces, clock, schedule]), showTimes = times && !!waited?.of.size;
-  const figures = useMemo(() => showTimes ? timeFigures(own, waited, schedule ? (seconds) => shortWorking(seconds, schedule.dayHours) : formatDuration, long) : new Map([...stepFigures(own, stepCases(own, alignments, activities, check), check.cases, names), ...choices?.nodes ?? []]), [own, alignments, activities, check, names, showTimes, waited, schedule, long, choices]);
+  const timed = useMemo(() => { const calendar = durationWords(traces, clock, null); return (deadline: Deadline) => tookWords(deadline, counted, calendar); }, [counted, traces, clock]);
+  const figures = useMemo(() => withDeadlines(showTimes ? timeFigures(own, waited, schedule ? (seconds) => shortWorking(seconds, schedule.dayHours) : formatDuration, long) : new Map([...stepFigures(own, stepCases(own, alignments, activities, check), check.cases, names), ...choices?.nodes ?? []]), kept ?? [], own, timed), [own, kept, timed, alignments, activities, check, names, showTimes, waited, schedule, long, choices]);
   const most = showTimes ? timeWords(own, waited, long) : null, found = read && log ? { cases: read, traces, log, clock, small } : null;
   const { head, lines } = matchWords(own, names), guess = guessWords(own), extra = useMemo(() => extraSteps(own, data.activities), [own, data.activities]), changed = draft.process !== own.process || !sameMatch(draft.match, own.match);
   const cases = useMemo(() => new Map(data.activities.map((one) => [one.name, one.count])), [data.activities]);
@@ -116,6 +121,7 @@ export function OwnModelResult({ own, left, busy, error, onChange, onCheck, data
   return <>
     {drawing && <BpmnPanel drawing={drawing} figures={figures} onLines={showTimes ? undefined : choices?.lines} below={showTimes && <p className="bpmn-most">{most} {log && <TableExport copy={false} file={`${log.fileBase} - waits in the model`} label="how long the cases wait before each step of the model" tables={() => timeTable(own, waited)} />}</p>}
       actions={waited?.of.size ? <div className="map-mode" role="group" aria-label="What the drawing shows">{([[false, "Cases"], [true, "Waits"]] as const).map(([value, words]) => <button type="button" key={words} className={times === value ? "mode-btn active" : "mode-btn"} aria-pressed={times === value} onClick={() => setTimes(value)}>{words}</button>)}</div> : undefined} title={own.bpmn!.processes.length > 1 ? `${processName(own.bpmn!, own.process)} · ${own.name}` : own.name} />}
+    {found && kept && <ModelDeadlines kept={kept} of={found} busy={busy} columns={own.columns} words={timed} onSetAside={(id, aside) => onChange(withDeadline(own, id, aside))} />}
     {found && taken && <ModelChoices taken={taken} of={found} busy={busy} onColumn={(choice, column) => onChange(withColumn(own, choice, column))} />}
     {found && hands && <ModelLanes hands={hands} of={found} />}
     <section className="panel conf-panel own-model" aria-label="The model's steps in the log">

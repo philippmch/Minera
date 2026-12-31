@@ -9,11 +9,14 @@ import type { StepMatch } from "./model-steps";
 /** Where a part of the drawing leads: the log's steps that come next, by their names, and whether a case can be over before any of them. */
 export interface Reach { steps: ReadonlySet<string>; ends: boolean; }
 export interface ChoiceBranch { /** The arrow's id. */ id: string; name: string; condition: string; next: Reach; /** The step (or the next choice, by its question) it leads to in the drawing; null for the end, or where several come at once. */ to: string | null; }
-export interface ModelChoice { id: string; name: string; /** Several of its ways can be gone at once. */ several: boolean; branches: readonly ChoiceBranch[]; /** The log's steps cases come to it from; `first`: a case can begin with it. */ from: ReadonlySet<string>; first: boolean; }
+export interface ModelChoice { id: string; name: string; /** Several of its ways can be gone at once. */ several: boolean; branches: readonly ChoiceBranch[]; /** The log's steps cases come to it from; `first`: a case can begin with it. */ from: ReadonlySet<string>; first: boolean; /** Round RK: a clock stands on one of its ways: the case waits for what comes first, and nothing decides. */ clock?: true; /** What a remark tied to it says: "ab 400.000 € Darlehenssumme". */ note?: string; }
 
 export interface ModelFlow {
   /** The log's steps right before the step drawn as `id`; null for one the log does not have. */
   before(id: string): Reach | null;
+  /** Round RK: the log's steps cases come to any place of the drawing from, and those that come next after it. */
+  comes(id: string): Reach;
+  goes(id: string): Reach;
   choices: readonly ModelChoice[];
 }
 
@@ -72,12 +75,13 @@ export function modelFlow(file: BpmnFile, process: string, match: StepMatch, nam
     }
     return { steps, ends };
   };
+  const notes = notesOf(file);
   const choices = nodes.flatMap((node): ModelChoice[] => {
     const flows = out.get(node.id) ?? [];
     // Two arrows out of a step with what decides written on them are a choice drawn without its diamond.
     if (flows.length < 2 || !(MAY_CHOOSE.test(node.kind) || node.kind !== "parallel" && flows.filter(({ name, condition }) => name || condition).length >= flows.length - 1)) return [];
     const own = inLog.get(node.id), before: Reach = own ? { steps: new Set(own), ends: false } : reachBack(node.id);
-    return [{ id: node.id, name: MAY_CHOOSE.test(node.kind) ? node.name : "", several: node.kind === "inclusive" || node.kind === "complex", from: before.steps, first: before.ends,
+    return [{ id: node.id, name: MAY_CHOOSE.test(node.kind) ? node.name : "", several: node.kind === "inclusive" || node.kind === "complex", from: before.steps, first: before.ends, ...(node.kind === "events" && flows.some(({ to }) => byId.get(to)?.sign === "timer") ? { clock: true as const } : {}), ...(notes.has(node.id) ? { note: notes.get(node.id)!.join(" ") } : {}),
       branches: flows.map(({ id, name, condition = "", to }) => ({ id, name, condition, next: reach([to]), to: leadsTo(to) })) }];
   });
   function leadsTo(id: string): string | null {
@@ -90,7 +94,14 @@ export function modelFlow(file: BpmnFile, process: string, match: StepMatch, nam
     }
     return null;
   }
-  return { choices, before: (id) => inLog.has(id) ? reachBack(id) : null };
+  return { choices, before: (id) => inLog.has(id) ? reachBack(id) : null, comes: reachBack, goes: (id) => { const node = byId.get(id); return node ? reach(after(node)) : { steps: new Set(), ends: false }; } };
+}
+
+/** Round RK: the remarks tied to a step, a choice or an arrow, by its id. */
+export function notesOf({ notes, links }: Pick<BpmnFile, "notes" | "links">): Map<string, string[]> {
+  const said = new Map(notes.filter(({ text }) => text).map(({ id, text }) => [id, text])), found = new Map<string, string[]>();
+  for (const { from, to } of links) for (const [note, other] of [[from, to], [to, from]]) { const text = note === undefined ? undefined : said.get(note); if (text !== undefined && other !== undefined && !said.has(other)) { const held = found.get(other); if (held) held.push(text); else found.set(other, [text]); } }
+  return found;
 }
 
 /** The lane each step of the drawing stands in, by the step's id: the one the file says, or the one it is drawn in; only lanes with a name. */

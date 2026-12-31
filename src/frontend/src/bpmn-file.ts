@@ -4,6 +4,7 @@
 // process in Camunda, Signavio or Visio gets their own picture back here, and each of its steps and events can be held against
 // a step of the log (model-steps.ts).
 import { decodedMarkup } from "./markup-sheets";
+import { timeSaid } from "./time-said";
 
 export type BpmnKind = "task" | "start" | "end" | "event" | "boundary" | "exclusive" | "parallel" | "inclusive" | "events" | "complex" | "subprocess";
 
@@ -26,6 +27,8 @@ export interface BpmnNode {
   /** Of `subprocess`: begun by an event and in no flow; its steps in any order. */
   byEvent: boolean;
   adHoc: boolean;
+  /** Round RK: of a timer: how long it waits, as an engine reads it: "P5D". */
+  time?: string;
 }
 export interface BpmnFlow { id: string; from: string; to: string; name: string; within: string | null; process: string; /** Round RJ: what decides, as an engine reads it: "${amount > 400000}". */ condition?: string; }
 export interface BpmnProcess { id: string; name: string; }
@@ -44,7 +47,7 @@ export interface BpmnFile {
   /** What else is drawn: remarks, documents and stores, groups; and the dotted and dashed lines. */
   notes: { id: string; text: string }[];
   things: { id: string; kind: "data" | "store" | "group"; name: string }[];
-  links: { id: string; kind: "message" | "note"; name: string }[];
+  links: { id: string; kind: "message" | "note"; name: string; /** Round RK: what a dotted line ties together. */ from?: string; to?: string }[];
   planes: BpmnPlane[];
 }
 
@@ -66,6 +69,8 @@ const attributesOf = (text: string): Record<string, string> => {
 const oneName = (name: string | undefined) => (name ?? "").replace(/\s+/g, " ").trim();
 const number = (value: string | undefined) => { const own = Number(value); return Number.isFinite(own) ? own : 0; };
 
+const bareId = (id: string) => id.slice(id.indexOf(":") + 1);
+
 /** Reads a BPMN file's text; null where it holds no process. */
 export function readBpmn(xml: string): BpmnFile | null {
   const file: BpmnFile = { processes: [], nodes: [], flows: [], pools: [], lanes: [], notes: [], things: [], links: [], planes: [] };
@@ -85,7 +90,7 @@ export function readBpmn(xml: string): BpmnFile | null {
       const at = open.lastIndexOf(local);
       if (at < 0) continue;
       open.length = at;
-      if (said && /^(?:text|flowNodeRef|conditionExpression)$/.test(local)) { said(oneName(text)); said = null; }
+      if (said && /^(?:text|flowNodeRef|conditionExpression|timeDuration|timeCycle)$/.test(local)) { said(oneName(text)); said = null; }
       else if (local === "process") process = null;
       else if (KINDS[local] === "subprocess") scopes.pop();
       else if (local === "BPMNShape") shape = null;
@@ -104,11 +109,12 @@ export function readBpmn(xml: string): BpmnFile | null {
       if (alone) process = null; else scopes.length = 0;
     } else if (local === "participant" && own.id) file.pools.push({ id: own.id, name: oneName(own.name), process: own.processRef ? own.processRef.slice(own.processRef.indexOf(":") + 1) : null });
     else if (local === "messageFlow" && own.id) file.links.push({ id: own.id, kind: "message", name: oneName(own.name) });
-    else if ((local === "association" || local === "dataInputAssociation" || local === "dataOutputAssociation") && own.id) file.links.push({ id: own.id, kind: "note", name: "" });
+    else if ((local === "association" || local === "dataInputAssociation" || local === "dataOutputAssociation") && own.id) file.links.push({ id: own.id, kind: "note", name: "", ...(own.sourceRef && own.targetRef ? { from: bareId(own.sourceRef), to: bareId(own.targetRef) } : {}) });
     else if (local === "textAnnotation" && own.id) file.notes.push({ id: own.id, text: "" });
     else if (local === "text" && open[open.length - 1] === "textAnnotation" && !alone) { const note = file.notes[file.notes.length - 1]; said = (words) => { note.text = words; }; text = ""; }
     else if (local === "flowNodeRef" && !alone && file.lanes.length) { const { holds } = file.lanes[file.lanes.length - 1]; said = (id) => { holds.push(id.slice(id.indexOf(":") + 1)); }; text = ""; }
     else if (local === "conditionExpression" && !alone && file.flows.length && open[open.length - 1] === "sequenceFlow") { const flow = file.flows[file.flows.length - 1]; said = (words) => { flow.condition = words; }; text = ""; }
+    else if (/^time(?:Duration|Cycle)$/.test(local) && !alone && node && open[open.length - 1] === "timerEventDefinition") { const timer = node; said = (words) => { if (words) timer.time = words; }; text = ""; }
     else if (local === "group" && own.id) file.things.push({ id: own.id, kind: "group", name: oneName(own.categoryValueRef ? "" : own.name) });
     else if (/^data(?:Object|ObjectReference|StoreReference|Input|Output)$/.test(local) && own.id) file.things.push({ id: own.id, kind: local === "dataStoreReference" ? "store" : "data", name: oneName(own.name) });
     else if (local === "BPMNPlane") file.planes.push({ shapes: shapes = new Map(), lines: lines = new Map() });
@@ -167,6 +173,6 @@ export function planeOf({ planes, nodes }: BpmnFile, process: string): BpmnPlane
   return most * 2 >= own.filter(({ within }) => within === null).length ? best : null;
 }
 
-/** What can stand for a step of a log: a named task or event, and a subprocess that says nothing of what is in it. A link only leads to another place of the page. */
-export const isStep = ({ id, kind, name, sign }: BpmnNode, { nodes }: BpmnFile): boolean => name !== "" && sign !== "link"
+/** What can stand for a step of a log: a named task or event, and a subprocess that says nothing of what is in it. A link only leads to another place of the page, and a timer named "5 days" says how long is waited. */
+export const isStep = ({ id, kind, name, sign }: BpmnNode, { nodes }: BpmnFile): boolean => name !== "" && sign !== "link" && !(sign === "timer" && timeSaid(name)?.only)
   && (kind === "task" || kind === "start" || kind === "end" || kind === "event" || kind === "boundary" || kind === "subprocess" && !nodes.some(({ within }) => within === id));
