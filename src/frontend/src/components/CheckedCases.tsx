@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { dataClock } from "../log-clock";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { asRule, checkedCaseSlices, checkTables, checkWords, KIND_WORDS, pathWords, pickedCases, pickedWords, settledCheck, stepsWords, type CheckedCases as Found, type ModelCheck, type PickedDifference } from "../model-check";
@@ -23,8 +23,8 @@ export interface CheckedLog extends PickedLog {
 }
 
 /** Round QJ: how many cases do what a model says, what the others do instead, and which cases those are. */
-export function CheckedCases({ check, log, loose = false }: { check: ModelCheck; log?: CheckedLog; /** The model allows much that no case does. */ loose?: boolean }) {
-  return check.cases > check.through && log ? <OfLog check={check} log={log} loose={loose} /> : <Told check={check} loose={loose}>{check.cases > check.through && <Kinds check={check} />}</Told>;
+export function CheckedCases({ check, log, loose = false, onSettled }: { check: ModelCheck; log?: CheckedLog; /** Round RI: the check once cases that still run are set aside. */ onSettled?: (check: ModelCheck) => void; /** The model allows much that no case does. */ loose?: boolean }) {
+  return check.cases > check.through && log ? <OfLog check={check} log={log} loose={loose} onSettled={onSettled} /> : <Told check={check} loose={loose}>{check.cases > check.through && <Kinds check={check} />}</Told>;
 }
 
 function Told({ check, loose, children }: { check: ModelCheck; loose: boolean; children?: ReactNode }) {
@@ -37,13 +37,14 @@ function Told({ check, loose, children }: { check: ModelCheck; loose: boolean; c
 }
 
 /** With the log's cases at hand: whose differ and since when, and each of them. */
-function OfLog({ check, log: { data, logSpan, ...log }, loose }: { check: ModelCheck; log: CheckedLog; loose: boolean }) {
+function OfLog({ check, log: { data, logSpan, ...log }, loose, onSettled }: { check: ModelCheck; log: CheckedLog; loose: boolean; onSettled?: (check: ModelCheck) => void }) {
   const load = useTraces(data), traces = loadedTraces(load), ready = load.status === "ready" && traces.length > 0, small = !(data.event_count >= SLICED_EVENTS);
   const names = useMemo(() => data.activities.map(({ name }) => name), [data.activities]), clock = useMemo(() => dataClock(data, traces), [data, traces]);
   const all = useSliced<Found | null>(() => ready ? checkedCaseSlices(check, traces, names) : known(null), [ready, check, traces, names], small);
   const cases = useSliced(() => all?.whole ? logCasesSlices(traces, names, logSpan?.[1] ?? null) : known(null), [all, traces, names, logSpan?.[1]], small);
   const settled = useMemo(() => all?.whole && cases ? settledCheck(check, all, cases.running) : null, [check, all, cases]);
   const rule = useMemo(() => settled ? asRule(settled.found) : null, [settled]);
+  useEffect(() => { if (settled) onSettled?.(settled.check); }, [settled, onSettled]);
   // Where the paths cannot be found among the cases (another field was checked), the check is told without them.
   if (!settled) return <Told check={check} loose={loose}><Kinds check={check} />{(load.status === "loading" || ready && (!all || all.whole)) && <p className="filters-hint" role="status">Looking these cases up in the log…</p>}</Told>;
   return <Told check={settled.check} loose={loose}>
@@ -82,8 +83,8 @@ function OfKind({ check, own: { kind, steps, cases: every }, found, traces, log 
   return <div className="rule-cases">
     {steps.length > 1 && <div className="checked-steps" role="group" aria-label="The step it is">
       {found && <button type="button" className="btn-ghost" aria-pressed={step === null} onClick={() => choose(null)}>Any step <small>{count(every)}</small></button>}
-      {(all ? steps : steps.slice(0, STEPS)).map((one) => found ? <button type="button" key={one.step} className="btn-ghost" aria-pressed={step === one.step} onClick={() => choose(one.step)}>{kind === "stop" && "after "}{one.step || "“ ”"} <small>{count(one.cases)}</small></button>
-        : <span key={one.step}>{kind === "stop" && "after "}{one.step || "“ ”"} <small>{count(one.cases)}</small></span>)}
+      {(all ? steps : steps.slice(0, STEPS)).map((one) => found ? <button type="button" key={one.step} className="btn-ghost" aria-pressed={step === one.step} onClick={() => choose(one.step)}>{kind === "stop" ? "after " : kind === "begin" && "with "}{one.step || "“ ”"} <small>{count(one.cases)}</small></button>
+        : <span key={one.step}>{kind === "stop" ? "after " : kind === "begin" && "with "}{one.step || "“ ”"} <small>{count(one.cases)}</small></span>)}
       {!all && steps.length > STEPS && <button type="button" className="link-button" onClick={() => setAll(true)}>{count(steps.length - STEPS)} more</button>}
     </div>}
     {found && traces && log && <>

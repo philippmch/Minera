@@ -3,6 +3,7 @@
 // page, a printer and a Word document (as PNG, see pictureBytes) all show
 // them without the app's style sheet.
 
+import { bpmnSvg, PRINT_PALETTE, type BpmnDrawing, type StepFigure } from "./bpmn-picture";
 import { cutName, oneLine } from "./display-label";
 import { chartMarks, periodMark, type CrossChart } from "./cross-chart";
 import { barPlaces, barTicks, type CrossBars } from "./cross-bars";
@@ -76,6 +77,35 @@ export function flowPicture(layout: FlowLayout): ReportPicture {
   for (const { x, y, text: words, before } of labels) parts.push(text(x, y + 3.5, words, `font-size="10.5" fill="${COPPER}"${before ? ` text-anchor="end"` : ""}`));
   const names = steps.map(({ name }) => name);
   return picture(fit.w, fit.h, `Diagram of the process with ${numberFormat.format(names.length)} ${names.length === 1 ? "step" : "steps"}: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`, parts.join(""), `${at(fit.x)} ${at(fit.y)} ${at(fit.w)} ${at(fit.h)}`);
+}
+
+/** Round RI: a model as its author drew it, with how many cases do each step. */
+export function drawnPicture(drawing: BpmnDrawing, figures: ReadonlyMap<string, StepFigure>): ReportPicture {
+  const { fit, steps, unit } = drawing, names = steps.map(({ name }) => name).filter(Boolean);
+  const inside = bpmnSvg(drawing, figures, PRINT_PALETTE, "bpmn-"), width = fit.w / unit, high = fit.h / unit;
+  const alt = `The model as it was drawn, with ${numberFormat.format(names.length)} ${names.length === 1 ? "step" : "steps"}: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`;
+  const rows = drawnRows(drawing);
+  if (rows.length < 2) return picture(width, high, alt, inside, `${at(fit.x)} ${at(fit.y)} ${at(fit.w)} ${at(fit.h)}`);
+  // Side by side it would be a page wide and too small to read: cut between steps, and set in rows.
+  const most = Math.max(...rows.map(({ w }) => w)) / unit, GAP = 26;
+  return picture(most, rows.length * (high + GAP) - GAP, alt, `<defs><g id="bpmn-whole">${inside}</g></defs>${rows.map(({ x, w }, row) => `<svg x="0" y="${at(row * (high + GAP))}" width="${at(w / unit)}" height="${at(high)}" viewBox="${at(x)} ${at(fit.y)} ${at(w)} ${at(fit.h)}"><use href="#bpmn-whole"/></svg>`).join("")}`);
+}
+/** Where a drawing too wide for a page is cut, at a place no step or event stands. */
+export function drawnRows({ fit, parts, unit }: Pick<BpmnDrawing, "fit" | "parts" | "unit">): { x: number; w: number }[] {
+  const PAGE = 950 * unit, whole = [{ x: fit.x, w: fit.w }];
+  let many = Math.min(5, Math.ceil(fit.w / PAGE - 0.15));
+  // Nor may it get much higher than it is wide.
+  while (many > 1 && many * fit.h > 1.4 * fit.w / many) many--;
+  if (many < 2) return whole;
+  const boxes = parts.flatMap((part) => part.of === "node" || part.of === "thing" ? [part.box] : []), clear = (x: number) => !boxes.some((box) => x > box.x - 14 * unit && x < box.x + box.w + 14 * unit), cuts: number[] = [];
+  for (let row = 1; row < many; row++) {
+    const wanted = fit.x + fit.w * row / many;
+    let cut: number | null = null;
+    for (let off = 0; off < 150 * unit && cut === null; off += 5 * unit) cut = clear(wanted - off) ? wanted - off : clear(wanted + off) ? wanted + off : null;
+    if (cut === null) return whole;
+    cuts.push(cut);
+  }
+  return [fit.x, ...cuts].map((x, row) => ({ x, w: (cuts[row] ?? fit.x + fit.w) - x }));
 }
 
 /** Round LM-C314: how the objects of an object-centric log move from step to step, the flows of one type in its colour, with the colours named above. */

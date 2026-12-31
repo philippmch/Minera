@@ -14,6 +14,12 @@ import { ModelGraph } from "./ModelGraph";
 import { PetriNet } from "./PetriNet";
 import { computePetriLayout } from "../petri-layout";
 import { SoundnessCheck } from "./SoundnessCheck";
+import { readBpmn, type BpmnFile } from "../bpmn-file";
+import { bpmnDrawing } from "../bpmn-picture";
+import { markupText } from "../markup-sheets";
+import { drawnProcesses } from "../own-model";
+import { BpmnPanel } from "./OwnModel";
+import { Advanced } from "./ui";
 
 const FORMAT_NAMES: Record<ModelFormat, string> = { pnml: "PNML", bpmn: "BPMN", ptml: "PTML", dfg: "DFG" };
 
@@ -23,7 +29,7 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
   onSimulate?: (pnml: File) => void;
   /** "soundness": the Petri net analysis page, which checks every model it opens. */
   purpose?: "inspect" | "soundness";
-  onUseModel?: (file: File, sourceId: string, activityKey?: string, inferLegacyBoundaries?: boolean) => void;
+  onUseModel?: (file: File, sourceId: string, activityKey?: string, inferLegacyBoundaries?: boolean, process?: string) => void;
 }) {
   const [form, setForm] = useState(defaultModelExchange);
   const [file, setFile] = useState<File | null>(null);
@@ -36,6 +42,8 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
   const [columnPage, setColumnPage] = useState(0);
   const [activity, setActivity] = useState("");
   const [selectedNode, setSelectedNode] = useState<string>();
+  /** Round RI: a BPMN file as it was drawn. */
+  const [drawn, setDrawn] = useState<BpmnFile | null>(null);
   const request = useRef<AbortController | null>(null);
   const cancel = () => { request.current?.abort(); request.current = null; setPending(null); };
   useEffect(() => () => request.current?.abort(), []);
@@ -65,14 +73,18 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
     setRun(null); setError(null);
   };
   const upload = async (value: File | null) => {
-    cancel(); setFile(value); setRun(null); setError(null); setPools([]);
+    cancel(); setFile(value); setRun(null); setError(null); setPools([]); setDrawn(null);
     if (!value) return;
     const suffix = value.name.split(".").at(-1)?.toLowerCase();
     const head = await value.slice(0, 4096).text().catch(() => "");
     const format: ModelFormat = MODEL_FORMATS.includes(suffix as ModelFormat) ? suffix as ModelFormat
       : /<(\w+:)?definitions\b/.test(head) ? "bpmn" : /<pnml\b/.test(head) ? "pnml" : /<ptml\b/.test(head) ? "ptml" : form.format;
     let found: BpmnPool[] = [];
-    if (format === "bpmn") found = bpmnPools(await value.text().catch(() => ""));
+    if (format === "bpmn") {
+      const text = markupText(new Uint8Array(await value.arrayBuffer().catch(() => new ArrayBuffer(0))));
+      found = bpmnPools(text);
+      setDrawn(readBpmn(text));
+    }
     setPools(found);
     const next = { ...form, format, output: "inspect" as const, bpmnProcess: found.length > 1 ? defaultBpmnPool(found)?.id ?? "" : "" };
     setForm(next);
@@ -94,13 +106,16 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
     }
   };
   const useModel = async () => {
-    if (!run || !onUseModel) return;
+    const asDrawn = drawing && file && !activity ? file : null;
+    if (!run && !asDrawn || !onUseModel) return;
     cancel(); const controller = new AbortController(); request.current = controller;
     setPending("Opening the check…"); setError(null);
     try {
       const schema = await requestLogQuerySchema(controller.signal);
       if (request.current === controller && !controller.signal.aborted)
-        onUseModel(exchangedPnml(run), schema.source_id, activity || undefined, false);
+        // Round RI: a drawing goes to the check as it is, which finds its steps in the log; any other model as the net that was read.
+        if (asDrawn) onUseModel(asDrawn, schema.source_id, undefined, undefined, form.bpmnProcess || undefined);
+        else onUseModel(new File([exchangedPnml(run!)], `${baseName}.pnml`, { type: "application/xml" }), schema.source_id, activity || undefined, false);
     } catch (cause) {
       if (request.current === controller && !controller.signal.aborted)
         setError(cause instanceof Error ? cause.message : String(cause));
@@ -111,6 +126,10 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
   const selected = run?.tables[selection], firstColumn = columnPage * 8;
   const petri = useMemo(() => run ? exchangePetriModel(run.result) : null, [run]);
   const layout = useMemo(() => petri ? computePetriLayout(petri.net, { activities: petri.activities }) : null, [petri]);
+  const drawing = useMemo(() => {
+    const processes = drawn ? drawnProcesses(drawn) : [], process = processes.find(({ id }) => id === form.bpmnProcess) ?? processes.sort((a, b) => b.steps - a.steps)[0];
+    return drawn && process ? bpmnDrawing(drawn, process.id) : null;
+  }, [drawn, form.bpmnProcess]);
   const graph = run && !layout ? modelExchangeGraph(run.result) : null;
   const baseName = (file?.name ?? "model").replace(/\.[^.]+$/, "") || "model";
   const pool = pools.find(p => p.id === form.bpmnProcess);
@@ -151,6 +170,7 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
       </fieldset>
       {pending && <p role="status">{pending} <button className="btn-ghost" onClick={cancel}>Cancel</button></p>}
       {error && <div className="error-banner" role="alert">{error}</div>}
+      {error && !run && drawing && onUseModel && available && <div className="query-actions"><button className="btn-open" disabled={disabled} onClick={() => void useModel()}>Check the open log against the drawing all the same</button></div>}
     </section>
     {run && <section className="panel model-exchange-inspection">
       <div className="panel-head"><h2>{pool ? pool.name : run.source.name}</h2><span className="panel-meta">{FORMAT_NAMES[run.result.format]} · {run.source.name}</span></div>
@@ -162,7 +182,9 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
       </div>
       {onUseModel && run.result.pnml && !available && <p>Open an event log to check it against this model; the model stays here.</p>}
     </section>}
-    {run && layout && <PetriNet layout={layout} heading="Model as a Petri net" title={petri!.net.transitions.length + " transitions" + (petri!.resetArcs ? " · " + petri!.resetArcs + " reset arcs of interrupting events not drawn" : "")} disconnectedDescription="transitions with no incident arcs" />}
+    {drawing && <BpmnPanel drawing={drawing} figures={null} title={pool?.name ?? file?.name} />}
+    {run && layout && (drawing ? <Advanced title="As a Petri net" hint="The same process as Minera reads it to simulate it and check its soundness"><PetriNet layout={layout} heading="Model as a Petri net" title={petri!.net.transitions.length + " transitions" + (petri!.resetArcs ? " · " + petri!.resetArcs + " reset arcs of interrupting events not drawn" : "")} disconnectedDescription="transitions with no incident arcs" /></Advanced>
+      : <PetriNet layout={layout} heading="Model as a Petri net" title={petri!.net.transitions.length + " transitions" + (petri!.resetArcs ? " · " + petri!.resetArcs + " reset arcs of interrupting events not drawn" : "")} disconnectedDescription="transitions with no incident arcs" />)}
     {run?.result.net && <SoundnessCheck net={run.result.net} auto={purpose === "soundness"} />}
     {graph && <ModelGraph graph={graph} title={run!.result.net ? "Petri net" : "Directly-follows graph"} selected={selectedNode} onSelect={setSelectedNode} minimumLabel="Minimum displayed occurrence weight" />}
     {run?.result.tree && <><p className="model-graph-note">Tree edges show child positions and containment; they are distinct from Petri arcs and event order.</p><ModelGraph graph={modelExchangeTreeGraph(run.result.tree)} title="Process tree" /></>}

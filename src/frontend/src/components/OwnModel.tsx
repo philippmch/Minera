@@ -1,0 +1,112 @@
+import { useId, useMemo, useState } from "react";
+import { bpmnSvg, PAGE_PALETTE, type BpmnDrawing, type StepFigure } from "../bpmn-picture";
+import { processName } from "../bpmn-file";
+import { readableViewBoxAt, type ViewportRect } from "../graph-viewport";
+import type { ModelCheck } from "../model-check";
+import { matchedSteps, stepsFor } from "../model-steps";
+import { drawnProcesses, extraSteps, guessWords, inNearlyEvery, matchWords, modelDrawing, sameMatch, stepCases, stepFigures, withProcess, withStep, withUncounted, type OwnModel } from "../own-model";
+import type { Alignments, MineraExport } from "../types";
+import { GraphPanel } from "./GraphPanel";
+
+const count = (value: number) => value.toLocaleString("en-US");
+
+/** Round RI: a BPMN file as it was drawn, with the log's figures on its steps where there are any. */
+export function BpmnPanel({ drawing, figures, title }: { drawing: BpmnDrawing; figures: ReadonlyMap<string, StepFigure> | null; title?: string }) {
+  const prefix = `bpmn-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}-`;
+  const { fit, steps, unit } = drawing;
+  const first = steps.reduce<(typeof steps)[number] | null>((left, step) => !left || step.x < left.x ? step : left, null);
+  const opens = (rect: ViewportRect) => { const whole = Math.max(fit.w / rect.width, fit.h / rect.height) <= 1.75 * unit; return whole ? fit : readableViewBoxAt(fit, rect, first?.y ?? fit.y, 1.3 * unit); };
+  const inside = useMemo(() => bpmnSvg(drawing, figures, PAGE_PALETTE, prefix), [drawing, figures, prefix]);
+  const told = figures ? [...figures.values()] : [];
+  return <GraphPanel heading="The model as it was drawn" title={title} fit={fit} opens={opens} steps={steps} whole="drawing" high={Math.round(Math.min(760, Math.max(340, fit.h / unit / 1.3 + 60)))}
+    legend={<div className="tree-legend bpmn-legend">
+      {told.some(({ figure }) => figure) && <span><i className="bpmn-legend-done">12</i> cases that do it</span>}
+      {told.some(({ wrong }) => wrong?.startsWith("−")) && <span><i className="bpmn-legend-left">−3</i> leave it out</span>}
+      {told.some(({ wrong }) => wrong?.endsWith("stop")) && <span><i className="bpmn-legend-left">3 stop</i> end after it, too early</span>}
+      {told.some(({ absent }) => absent) && <span><i className="bpmn-legend-absent" /> not in the log</span>}
+    </div>}>
+    <g className="bpmn-drawing" dangerouslySetInnerHTML={{ __html: inside }} />
+  </GraphPanel>;
+}
+
+const NOT_ASKED = "", ASKED = "\u0000asked";
+/** Which step of the log each of the model's steps is, to be changed. */
+function NamesTable({ own, names, disabled, onChange }: { own: OwnModel; names: readonly string[]; disabled: boolean; onChange: (own: OwnModel) => void }) {
+  const [several, setSeveral] = useState<ReadonlySet<string>>(new Set()), has = useMemo(() => new Set(names), [names]);
+  const choices = useMemo(() => new Map(own.steps.map(({ name }) => [name, stepsFor(name, names)])), [own.steps, names]);
+  return <div className="query-table-wrap"><table className="activity-table own-names" aria-label="Which step of the log each step of the model is">
+    <thead><tr><th>In the model</th><th>In the log</th></tr></thead>
+    <tbody>{own.steps.map(({ name, event }) => {
+      const to = own.match.get(name) ?? [], real = to.filter((step) => has.has(step)), asked = to.length > 0 && !real.length, more = several.has(name) && real.length > 0;
+      const choose = (at: number, value: string) => onChange(withStep(own, name, value === ASKED ? [name] : value === NOT_ASKED ? real.filter((_, index) => index !== at) : [...real.slice(0, at), value, ...real.slice(at + 1)]));
+      return <tr key={name}>
+        <td>{name}{event && <small> event</small>}</td>
+        <td><div className="own-names-to">
+          {(real.length ? more ? [...real, NOT_ASKED] : real : [asked ? ASKED : NOT_ASKED]).map((value, at) => <select key={at} className={own.unsure.has(name) ? "own-names-guess" : undefined} aria-label={at ? `Another step of the log for “${name}”` : `The step of the log for “${name}”`} value={value} disabled={disabled} onChange={(change) => choose(at, change.target.value)}>
+            {at ? <option value={NOT_ASKED}>no other</option> : <><option value={NOT_ASKED}>not in the log, no case is asked for it</option><option value={ASKED}>not in the log, count it as left out</option></>}
+            {choices.get(name)!.map((step) => <option key={step} value={step}>{step || "“ ”"}</option>)}
+          </select>)}
+          {own.unsure.has(name) && <small>a guess</small>}
+          {real.length > 0 && !more && <button type="button" className="link-button" disabled={disabled} title="Where the log has several steps for this one: any of them counts" onClick={() => setSeveral(new Set(several).add(name))}>or another</button>}
+        </div></td>
+      </tr>;
+    })}</tbody>
+  </table></div>;
+}
+
+function PoolChoice({ own, names, disabled, onChange }: { own: OwnModel; names: readonly string[]; disabled: boolean; onChange: (own: OwnModel) => void }) {
+  const pools = useMemo(() => own.bpmn ? drawnProcesses(own.bpmn) : [], [own.bpmn]);
+  if (pools.length < 2) return null;
+  return <label className="filters-field own-pool"><span>The drawing holds {count(pools.length)} processes. Check the log against</span><select value={own.process} disabled={disabled} onChange={(change) => onChange(withProcess(own, change.target.value, names))}>{pools.map(({ id, name, steps }) => <option key={id} value={id}>{name} ({count(steps)} {steps === 1 ? "step" : "steps"})</option>)}</select></label>;
+}
+
+/** Before the check: a model whose steps are hardly found in the log, whose names are chosen first. */
+export function OwnModelNames({ own, names, busy, onChange, onCheck, onClose }: { own: OwnModel; names: readonly string[]; busy: boolean; onChange: (own: OwnModel) => void; onCheck: () => void; onClose: () => void }) {
+  const { head } = matchWords(own, names), found = matchedSteps(own.match);
+  return <section className="panel conf-panel own-model" aria-label="The model's steps in the log">
+    <div className="panel-head"><h2>{head}</h2><span className="panel-meta">{own.name}</span></div>
+    <p>{found ? "The others have another name there, or the model is of another process." : "They have other names there, or the model is of another process."} Choose which step of the log each of them is. Your choices are kept for the next export.</p>
+    <PoolChoice own={own} names={names} disabled={busy} onChange={onChange} />
+    <NamesTable own={own} names={names} disabled={busy} onChange={onChange} />
+    <div className="query-actions"><button type="button" className="btn-open" disabled={busy || !found} onClick={onCheck}>{busy ? "Checking…" : "Check the cases"}</button><button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>Cancel</button></div>
+  </section>;
+}
+
+export interface OwnModelView { own: OwnModel; /** Parts of the drawing the check leaves out. */ left: readonly string[]; busy: boolean; error?: string | null; onChange: (own: OwnModel) => void; /** Checks again, with other names. */ onCheck: (own: OwnModel) => void; }
+
+const SHOWN = 14;
+/** Below what the cases do: the drawing with their figures, which step is which, and what only the log has. */
+export function OwnModelResult({ own, left, busy, error, onChange, onCheck, data, alignments, activities, check }: OwnModelView & { data: MineraExport; alignments: Alignments; activities: MineraExport["activities"]; check: ModelCheck }) {
+  const names = useMemo(() => data.activities.map(({ name }) => name), [data.activities]);
+  const [draft, setDraft] = useState(own), [of, setOf] = useState(own), [open, setOpen] = useState(false), [all, setAll] = useState(false);
+  if (of !== own) { setOf(own); setDraft(own); }
+  const drawing = useMemo(() => modelDrawing(own), [own.bpmn, own.process]);
+  const figures = useMemo(() => stepFigures(own, stepCases(own, alignments, activities, check), check.cases, names), [own, alignments, activities, check, names]);
+  const { head, lines } = matchWords(own, names), guess = guessWords(own), extra = useMemo(() => extraSteps(own, data.activities), [own, data.activities]), changed = draft.process !== own.process || !sameMatch(draft.match, own.match);
+  const cases = useMemo(() => new Map(data.activities.map((one) => [one.name, one.count])), [data.activities]);
+  const undrawn = useMemo(() => { const every_ = inNearlyEvery(data); return extra.filter((name) => every_.has(name) && own.uncounted.has(name)); }, [data, extra, own.uncounted]);
+  const some = extra.some((name) => own.uncounted.has(name)), every = extra.every((name) => own.uncounted.has(name));
+  return <>
+    {drawing && <BpmnPanel drawing={drawing} figures={figures} title={own.bpmn!.processes.length > 1 ? `${processName(own.bpmn!, own.process)} · ${own.name}` : own.name} />}
+    <section className="panel conf-panel own-model" aria-label="The model's steps in the log">
+      <div className="panel-head"><h2>{head}</h2><span className="panel-meta">{own.name}</span></div>
+      {lines.length > 0 && <p>{lines.join(" ")}</p>}
+      {guess && <p>{guess}</p>}
+      {left.length > 0 && <p>The check leaves out {left.map((name) => `“${name}”`).join(", ")}, which can begin at any time.</p>}
+      <PoolChoice own={draft} names={names} disabled={busy} onChange={setDraft} />
+      {open && <NamesTable own={draft} names={names} disabled={busy} onChange={setDraft} />}
+      {error && <p className="miner-card-error" role="alert">{error}</p>}
+      <div className="query-actions">
+        {changed && <button type="button" className="btn-open" disabled={busy || !matchedSteps(draft.match)} onClick={() => onCheck({ ...draft, chosen: new Set([...draft.chosen, ...draft.unsure]), unsure: new Set() })}>{busy ? "Checking…" : "Check again with these names"}</button>}
+        <button type="button" className="btn-ghost" aria-expanded={open} disabled={busy} onClick={() => { if (open) setDraft(own); setOpen(!open); }}>{open ? changed ? "Leave the names as they were" : "Hide the names" : "Show or change the names"}</button>
+      </div>
+      {extra.length > 0 && <div className="own-extra">
+        <h3>{extra.length === 1 ? "One step is only in the log" : `${count(extra.length)} steps are only in the log`}</h3>
+        <p>A case that does {extra.length === 1 ? "it" : "one of them"} differs from the model. Where a step says nothing about the process, take its tick away and it no longer counts.{undrawn.length > 0 && ` ${undrawn.map((name) => `“${name}”`).join(", ")} ${undrawn.length === 1 ? "stands" : "stand"} in nearly every case: the model does not draw ${undrawn.length === 1 ? "it" : "them"}, so ${undrawn.length === 1 ? "it does" : "they do"} not count.`}</p>
+        <div className="own-extra-steps">{(all ? extra : extra.slice(0, SHOWN)).map((name) => <label key={name}><input type="checkbox" checked={!own.uncounted.has(name)} onChange={() => { const next = new Set(own.uncounted); if (!next.delete(name)) next.add(name); onChange(withUncounted(own, next)); }} /> {name || "“ ”"} <small>{count(cases.get(name) ?? 0)}×</small></label>)}
+          {!all && extra.length > SHOWN && <button type="button" className="link-button" onClick={() => setAll(true)}>{count(extra.length - SHOWN)} more</button>}</div>
+        {extra.length > 1 && <div className="query-actions">{!every && <button type="button" className="btn-ghost" onClick={() => onChange(withUncounted(own, [...own.uncounted, ...extra]))}>Count none of them</button>}{some && <button type="button" className="btn-ghost" onClick={() => onChange(withUncounted(own, []))}>Count all of them</button>}</div>}
+      </div>}
+    </section>
+  </>;
+}

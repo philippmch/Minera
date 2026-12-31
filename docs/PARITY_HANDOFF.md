@@ -17502,6 +17502,53 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round RI, the hundred-eighty-fifth usability round: a company's own process drawing (BPMN) is held against the log by what its steps are called there, and shown as it was drawn with the cases on it
+(big logs/speed/memory line, on RH). Frontend only.
+
+Whoever has a drawing of the process from Camunda, Signavio or Visio wants to know which cases keep to it. Until now the answer was of no use: the drawing says "Bonität prüfen", the log "Bonität geprüft", and an event such as "Vertrag unterschrieben" was no step at all.
+
+| | before | now |
+|---|---|---|
+| A loan process drawn in BPMN against 3,778 loans | "No case does just what the model says": 100% do a step the model does not have, fitness below 0% | "68% of the cases do what the model says", 418 more still running and in order; 496 stop after the offer, 239 have a step the drawing does not know |
+| Names | have to be the same letter for letter | "Bonität prüfen" is "Bonität geprüft", "Rechnungseingang" is "Rechnung eingegangen", "Create purchase order" is "PO created"; every one can be changed, the uncertain ones are said |
+| Events of the drawing | passed over | steps, where the log records them |
+| A step the log does not record | missing in every case | not asked for, and said; or counted as left out, for who wants that |
+| A step only the log has | counts against each case | counts, unless its tick is taken away; one that stands in nearly every case does not count from the start |
+| The drawing | a Petri net | as its author drew it, with lanes, events and notes; below each step how many cases do it, above it how many leave it out or stop there. In the report too, cut into rows where it is wide |
+| After a filter, or with next month's export | choose the file again | "Check against kredit.bpmn", with the names chosen before |
+| An export that begins in the middle of cases (2,064 loans) | 266 cases "stop after “Darlehen ausgezahlt”" and do it "more often than the model allows" | 401 cases "begin in the middle of the model, as if begun before the log" |
+| A drawing without its start or end | refused | checked: what nothing leads to begins the process |
+
+What changed:
+- bpmn-file.ts (new): `readBpmn` reads processes, events, lanes, notes and places of a BPMN file. bpmn-picture.ts (new): `bpmnDrawing`, `bpmnSvg`, on a page and in print.
+- model-steps.ts (new): `sameStep` compares names by their words' stems, in any order, and words written together; `guessedSteps` gives each step of the log to one of the model, the surest first, the work before its outcome.
+- bpmn-for-log.ts (new): `bpmnForLog` writes the process anew with the log's names for `/api/check-model`: events become tasks, steps the log does not have are unnamed, several names for one step are any of them, what begins by an event is left out. `pnmlForLog` does the same with a net.
+- own-model.ts (new): the model with its names, `rememberModel` (the browser keeps the last one), `stepFigures`, the sentences. components/OwnModel.tsx (new): drawing, table of names, steps only in the log; asked for first where fewer than half of the steps are found.
+- model-check.ts: a kind "begin"; steps that do not count. usual-way.ts: the drawing in the report.
+- ModelExchangeWorkspace.tsx (Model files): shows the drawing, the Petri net is folded, and hands the file as it is to the check.
+- Conformance no longer says "Alignment activity field: Vorgang" of the log's own steps; the scores on a phone no longer stand on their line.
+
+Checked with the BPMN test files of 40 modelers (the public MIWG suite, 434 exports): 432 are read, 1,334 of 1,436 processes written anew are accepted by the server (nearly all the others have inclusive gateways without a partner), where 74 of the files themselves are refused. In Chrome on a loan process and its next export, desktop, phone and dark: names changed, a step set aside, a filter, a reload with the next file, the report, a net (PNML), a drawing of another process, a broken file. No C++ changed. The whole frontend test run: 17,003 of 17,003; after that a step in nearly every case no longer counts, and with LM-C322 merged the 15,979 tests that reach either change pass. Nine rules of this round switched off one at a time: a test fails for each, for three of them only after the tests were sharpened.
+
+Lessons:
+- A model and a log never use the same words. A check that takes them literally answers a question nobody asked.
+- The cheapest alignment is not the likeliest story: for a case with only its last two steps, "two steps too many" costs less than "six left out".
+- Drag, zoom and "out of view" of GraphPanel take the steps by their middle, not by their corner.
+
+Ideas for RJ, biggest first:
+- The drawing could show times too: how long cases wait before each step, and which of its choices ("Ab 400.000 €?") are kept to by the cases' amounts.
+- The drawing's lanes say who should do a step: held against who does it in the log.
+- Two exports with new ids each time: read on by the cases' other columns (order number, amount) where these tell them apart.
+- Inclusive gateways without a partner are still refused, with the gateway's id and not its name.
+- Token replay, footprints and decisions of a drawing use the log's names; "Simulate this model" still takes the drawing's own.
+- The folded expert forms, the pages under Reference API and "Complete … results" still speak of adapters, native responses and typed values; Relate logs and Event streams were not redone. "Simulate a log" is one of them.
+- Object-centric comparison: nothing is said of how kinds go together ("2.1 items a parcel, 1.4 before"), and it has no download; the page's question to an assistant does not know of it.
+- Keeping some objects with what belongs to them leaves customers and staff out of their events; more than some 500 ids at once are refused.
+- "Looking for what else stands out…" of an object-centric log takes about 5 s for 12,000 events; the kinds could be read on two helper threads.
+- "15% of the cases do a step more than once, most often “Video ident done”" stands in short below the cause that explains it.
+- Process models: "Miner › Inductive Miner › IM · log recursion" above the picture.
+- The smaller ones under "Ideas for RI" below stand.
+
 Round RH, the hundred-eighty-fourth usability round: two object-centric logs are compared in sentences, an order is looked up with everything that happened to it, and a part of a log is kept by ticking it
 (big logs/speed/memory line, on RG, with LM-C321 merged). Frontend only.
 

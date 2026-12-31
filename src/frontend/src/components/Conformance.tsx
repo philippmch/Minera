@@ -3,8 +3,10 @@ import { withInputHints } from "../input-file-hint";
 import { CaseLink } from "./CaseLink";
 import { PathSteps } from "./PathSteps";
 import { CheckedCases, type CheckedLog } from "./CheckedCases";
-import { modelCheck } from "../model-check";
+import { modelCheck, type ModelCheck } from "../model-check";
 import { keepCheck, keptCheck, pathsModelName, type CheckStep } from "../kept-checks";
+import { knownOf, modelForLog, modelToCheck, openOwnModel, rememberModel, tooFewFound, withUndrawn, type OwnModel } from "../own-model";
+import { OwnModelNames, OwnModelResult, type OwnModelView } from "./OwnModel";
 import { modelPaths } from "../model-paths";
 import { MainStepsOffer } from "./MainStepsOffer";
 import { alignProgressText, useAlignProgress, type AlignProgress } from "../align-progress";
@@ -197,7 +199,7 @@ export function Conformance({
   onRequestAlignment: (minerId: string, options?: AlignmentOptions, signal?: AbortSignal, progressId?: string) => Promise<AlignmentsResult>;
   onRequestDecisions?: (minerId: string, options?: DecisionMiningOptions) => Promise<DecisionsResult>;
   onCheckModel?: (file: File, sourceId?: string, activityKey?: string, inferLegacyBoundaries?: boolean) => Promise<ImportedModelCheck>;
-  initialModel?: {file:File;sourceId:string;activityKey?:string;inferLegacyBoundaries?:boolean;method?:string}|null;
+  initialModel?: {file:File;sourceId:string;activityKey?:string;inferLegacyBoundaries?:boolean;method?:string;/** Of a drawing with several pools. */process?:string}|null;
   onInitialModelConsumed?: (file:File) => void;
   /** Round RD: a tool leads here to one way of checking; without a model of one's own it is that of a model found in the log. */
   initialMethod?: string | null;
@@ -243,6 +245,9 @@ export function Conformance({
   /** Round QJ: what the loaded model is, where it was not uploaded: the log's main paths. */
   const [importedName, setImportedName] = useState<string | null>(kept?.importedName ?? null);
   const [importedFile, setImportedFile] = useState<string | null>(kept?.importedFile ?? null);
+  /** Round RI: a model whose steps were found in the log by their names; `asked`: one of which hardly any were, before it is checked. */
+  const [own, setOwn] = useState<OwnModel | null>(kept?.own ?? null), [asked, setAsked] = useState<OwnModel | null>(null);
+  const logNames = useMemo(() => data.activities.map(({ name }) => name), [data.activities]);
   const uploadSequence = useRef(0);
   const initialModelAttempt = useRef<File|null>(null);
   const saveDiagnostic = (kind: DiagnosticEntry["kind"], result: ModelEvaluation | PetriAnalysisResult, model: string) => {
@@ -266,6 +271,8 @@ export function Conformance({
     setImporting(false);
     setImportError(null);
     setPathsError(null);
+    setOwn(null);
+    setAsked(null);
     setMinerId(null);
     setStep("miner");
   }, [data]);
@@ -274,8 +281,8 @@ export function Conformance({
   const currentImported = importedAnalysisId === analysisId ? imported : null;
   // Round QJ: a check looked at stays while its cases are looked at on other pages.
   useEffect(() => {
-    if (startedOver.current === data) keepCheck(data, { step, minerId, methodId, imported: currentImported, importedName, importedFile, importedGeneration });
-  }, [data, step, minerId, methodId, currentImported, importedName, importedFile, importedGeneration]);
+    if (startedOver.current === data) keepCheck(data, { step, minerId, methodId, imported: currentImported, importedName, importedFile, importedGeneration, own: currentImported ? own : null });
+  }, [data, step, minerId, methodId, currentImported, importedName, importedFile, importedGeneration, own]);
   const miner = MINER_GROUPS.find((g) => g.id === minerId) ?? null;
   // Used in prose ("The … model isn't sound"), so lowercase for the upload.
   const minerName = isImported ? "imported" : miner?.name ?? "";
@@ -297,7 +304,7 @@ export function Conformance({
     chooseMethod("alignments");
   };
 
-  const uploadModel = async (file: File, sourceId?: string, activityKey?: string, inferLegacyBoundaries?: boolean, method?: string) => {
+  const uploadModel = async (file: File, sourceId?: string, activityKey?: string, inferLegacyBoundaries?: boolean, method?: string, model: OwnModel | null = null) => {
     if (!onCheckModel) return;
     const sequence = ++uploadSequence.current;
     const requestedAnalysis = analysisId;
@@ -311,7 +318,10 @@ export function Conformance({
       setImportedAnalysisId(requestedAnalysis);
       setImportedGeneration((current) => current + 1);
       setImportedName(pathsModelName(file.name));
-      setImportedFile(file.name);
+      setImportedFile(model?.name ?? file.name);
+      setOwn(model);
+      setAsked(null);
+      if (model) rememberModel(model);
       setMinerId(IMPORTED);
       chooseMethod(method ?? "alignments");
     } catch (cause) {
@@ -323,6 +333,23 @@ export function Conformance({
       if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) setImporting(false);
     }
   };
+
+  // Round RI: a model of the user's own is read here first, so that its steps are held against the log's by the names they have there.
+  const checkOwn = async (model: OwnModel, method?: string) => { const { file } = modelToCheck(model); await uploadModel(file, undefined, undefined, model.bpmn ? undefined : false, method, model); };
+  const openModel = async (file: File, before = knownOf(file.name), method?: string, otherwise: () => Promise<void> = () => uploadModel(file, undefined, undefined, undefined, method)) => {
+    if (pathsModelName(file.name)) return otherwise();
+    const sequence = ++uploadSequence.current, requestedAnalysis = analysisId;
+    setImporting(true);
+    setImportError(null);
+    setPathsError(null);
+    const read = await openOwnModel(file, logNames, before).catch(() => null), model = read && !before.uncounted && !tooFewFound(read, logNames) ? withUndrawn(read, data) : read;
+    if (sequence !== uploadSequence.current || requestedAnalysis !== analysisIdentity.current.id) return;
+    if (!model) return otherwise();
+    if (tooFewFound(model, logNames)) { setAsked(model); setImporting(false); setStep("miner"); return; }
+    await checkOwn(model, method);
+  };
+  // After a filter, or with the next export of the same process, the model checked last is one click away.
+  const again = useMemo(() => onCheckModel ? modelForLog(logNames) : null, [logNames, onCheckModel, own]);
 
   // Round QJ: who has no model to check against still has the way most cases take.
   const mainPaths = useMemo(() => onCheckModel ? modelPaths(data).find(({ label }) => label === "Main paths") ?? null : null, [data, onCheckModel]);
@@ -341,9 +368,11 @@ export function Conformance({
 
   useEffect(() => {
     if (!initialModel || initialModelAttempt.current === initialModel.file || !onCheckModel) return;
-    const {file,sourceId,activityKey,inferLegacyBoundaries,method} = initialModel;
+    const {file,sourceId,activityKey,inferLegacyBoundaries,method,process} = initialModel;
     initialModelAttempt.current = file;
-    void uploadModel(file,sourceId,activityKey,inferLegacyBoundaries,method).finally(()=>onInitialModelConsumed?.(file));
+    const asItIs = () => uploadModel(file,sourceId,activityKey,inferLegacyBoundaries,method);
+    // Held against another column than the steps, its names are that column's.
+    void (activityKey ? asItIs() : openModel(file,{...knownOf(file.name),...(process?{process}:{})},method,asItIs)).finally(()=>onInitialModelConsumed?.(file));
   },[initialModel,data]);
 
   // Round RD: the mined models come after a big log's overview, so this waits for them.
@@ -396,7 +425,7 @@ export function Conformance({
               className={step === "method" ? "trail-item active" : "trail-item"}
               onClick={() => setStep("method")}
             >
-              {isImported ? importedName ?? "Imported model" : miner?.name}
+              {isImported ? importedName ?? own?.name ?? "Imported model" : miner?.name}
             </button>
           </>
         )}
@@ -425,15 +454,17 @@ export function Conformance({
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     e.target.value = "";
-                    if (file) void uploadModel(file);
+                    if (file) void openModel(file);
                   }}
                 />
                 {importing && !mainPaths ? "Checking…" : "Check against your own model…"}
               </label>
-              {currentImported && <button type="button" className="btn-ghost" disabled={importing} onClick={() => checkWithAlignments(IMPORTED)}>Back to {importedName ? `the ${importedName.toLowerCase()}` : "your model"}</button>}
+              {again && !(currentImported && own?.name === again.name) && <button type="button" className="btn-ghost" disabled={importing} title="The model checked last, with the names chosen then" onClick={() => void openModel(new File([again.text], again.name), again)}>Check against {again.name}</button>}
+              {currentImported && <button type="button" className="btn-ghost" disabled={importing} onClick={() => checkWithAlignments(IMPORTED)}>Back to {importedName ? `the ${importedName.toLowerCase()}` : own?.name ?? "your model"}</button>}
             </div>
             {(pathsError ?? importError) && <p className="miner-card-error" role="alert">{pathsError ?? importError}</p>}
           </section>
+          {asked && <OwnModelNames own={asked} names={logNames} busy={importing} onChange={setAsked} onCheck={() => void checkOwn({ ...asked, chosen: new Set([...asked.chosen, ...asked.unsure]), unsure: new Set() })} onClose={() => setAsked(null)} />}
           <ModelComparison key={`comparison-${analysisId}-${importedGeneration}`} models={evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported))} onRequestEvaluation={onRequestEvaluation} onCheck={checkWithAlignments} initialRows={qualityRows} />
           <Advanced title="Other ways to check" hint="Pick a mined model, then token replay, alignments, footprints or decision mining" defaultOpen={!qualityRows && !mainPaths}>
           <div className="miner-cards">
@@ -507,7 +538,8 @@ export function Conformance({
             </section>
           ) : method.artifact === "alignments" ? (
             <Alignments
-              key={minerId}
+              key={isImported ? `${minerId}-${importedGeneration}` : minerId}
+              own={isImported && currentImported && own ? { own, left: modelToCheck(own).left, busy: importing, error: importError, onChange: (next) => { setOwn(next); rememberModel(next); }, onCheck: (next) => void checkOwn(next) } : undefined}
               data={viewData}
               minerId={minerId}
               minerName={minerName}
@@ -2199,6 +2231,7 @@ function Alignments({
   onRequestAlignment,
   alternatives,
   log,
+  own,
 }: {
   data: MineraExport;
   minerId: string;
@@ -2208,6 +2241,7 @@ function Alignments({
   /** Ways on when this model cannot be aligned (token replay; the Inductive Miner's model, always sound). */
   alternatives?: AlignmentAlternatives;
   log?: CheckedLog;
+  own?: OwnModelView;
 }) {
   const embedded = model.alignments;
   const [fetched, setFetched] = useState<AlignmentsResult | null>(embedded ?? null);
@@ -2335,7 +2369,7 @@ function Alignments({
       searchLonger={searchLonger}
       alternatives={alternatives} /></>;
   }
-  return <><AlignmentResultView data={data} alignments={fetched} searchLonger={searchLonger} log={log} />{settingsFor(false)}</>;
+  return <><AlignmentResultView data={data} alignments={fetched} searchLonger={searchLonger} log={log} own={own} fieldChosen={appliedOptions.activity_attribute !== undefined} />{settingsFor(false)}</>;
 }
 
 /** A fresh id for GET /api/align-progress; null where the browser cannot make one. */
@@ -2703,12 +2737,18 @@ export function AlignmentResultView({
   alignments,
   searchLonger,
   log,
+  own,
+  fieldChosen = false,
 }: {
   data: MineraExport;
   alignments: AlignmentsResult;
   searchLonger?: SearchLonger;
   /** The open log, where these are alignments of its cases. */
   log?: CheckedLog;
+  /** Round RI: the user's own model, drawn, with which step is which. */
+  own?: OwnModelView;
+  /** Another field than the log's steps was asked for. */
+  fieldChosen?: boolean;
 }) {
   const fittingShare =
     alignments.trace_count > 0
@@ -2727,7 +2767,8 @@ export function AlignmentResultView({
   const negativeScores = (alignments.fitness ?? 0) < 0 || alignments.variants.some((v) => v.fitness < 0);
 
   // Round QJ: what the cases do instead, told by the case; the scores come after it, how many fit first of them.
-  const check = useMemo(() => modelCheck(alignments, data.activities), [alignments, data.activities]);
+  const check = useMemo(() => modelCheck(alignments, data.activities, own?.own.uncounted), [alignments, data.activities, own?.own.uncounted]);
+  const [settled, setSettled] = useState<ModelCheck | null>(null);
   const loose = typeof alignments.precision === "number" && !alignments.precision_incomplete && alignments.precision < 0.5;
 
   const metrics: Gauge[] = [
@@ -2753,13 +2794,15 @@ export function AlignmentResultView({
   return (
     <div className="conformance reveal">
       {unaligned.length > 0 && <UnalignedNotice unaligned={unaligned} unalignedCases={unalignedCases} alignedCases={alignedCases} searchLonger={searchLonger} />}
-      {alignments.activity_attribute &&
+      {/* The log's own steps need no saying. */}
+      {(!log || fieldChosen) && alignments.activity_attribute &&
         alignments.activity_attribute !== "concept:name" && (
           <p className="conf-inline-note">
             Alignment activity field: <code>{alignments.activity_attribute}</code>
           </p>
         )}
-      <CheckedCases check={check} log={log} loose={loose} />
+      <CheckedCases check={check} log={log} loose={loose} onSettled={own && setSettled} />
+      {own && log && <OwnModelResult {...own} data={log.data} alignments={alignments} activities={data.activities} check={settled?.cases === check.cases && settled.through === check.through ? settled : check} />}
       <section className="conf-metrics">
         {metrics.map((metric) => <GaugeTile metric={metric} key={metric.label} />)}
       </section>

@@ -1,5 +1,6 @@
 // Round QJ: what Conformance was checking when its page was left, for coming back to it. Round QK: and for the report, which holds the same check.
 import type { ImportedModelCheck } from "./api";
+import type { OwnModel } from "./own-model";
 import type { MineraExport } from "./types";
 
 export type CheckStep = "miner" | "method" | "result";
@@ -11,6 +12,8 @@ export interface KeptCheck {
   /** The file it was read from. */
   importedFile: string | null;
   importedGeneration: number;
+  /** Round RI: which step of the log each of its steps is, where it was read here. */
+  own?: OwnModel | null;
 }
 const checksOf = new WeakMap<MineraExport, KeptCheck>();
 
