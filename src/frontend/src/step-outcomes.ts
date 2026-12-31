@@ -62,6 +62,28 @@ const onceOf = (entry: AttributeBreakdown): boolean => Boolean(entry.perCase) &&
 const holdsOutcome = (entry: AttributeBreakdown): boolean => entry.level === "event" && (!entry.perCase || onceOf(entry)) && !entry.dates && !entry.list && !entry.numeric && !entry.restates && entry.distinct > 1 && entry.distinct <= MOST_VALUES
   && (saysOutcome(entry.key) || verdicts(entry.values)) && !saysOpinion(entry.key) && !saysBilled(entry.key);
 
+/** Cases whose value changes from which on it is asked, and the part of the stretches with one value that are longer than a step. */
+const CHANGING_CASES = 20, STRETCHES = 0.9;
+/**
+ * Round LM-C342: whether a column stands for several steps at once. Of a laboratory's tests each row has the dates of all its steps and one status, so
+ * "24% of the times “Login” is done with ANALYSIS “Nitrate” its STATUS is “R”": nothing came of the login, the test is done again, as was told already.
+ */
+function standsForSeveral(traces: readonly Trace[], key: string): boolean {
+  let cases = 0, stretches = 0, long = 0;
+  for (const { events } of traces) {
+    let last: string | null = null, length = 0, own = 0, ownLong = 0;
+    const over = () => { if (last === null) return; own++; if (length > 1) ownLong++; };
+    for (const event of events) {
+      const text = cellAt(event, key) || null;
+      if (text === last) { length++; continue; }
+      over(); last = text; length = 1;
+    }
+    over();
+    if (own > 1) { cases++; stretches += own; long += ownLong; }
+  }
+  return cases >= CHANGING_CASES && long >= STRETCHES * stretches;
+}
+
 /** What an outcome may go with: each event's place among `rows`, -1 without a value. */
 interface Reason { /** Round PF: each number by itself, not in ranges. */ single?: true; entry: AttributeBreakdown | null; key: string; labels: readonly string[]; /** Whether it is the same for all of a case's steps. */ ofCase: boolean; at: (event: number, index: number) => number; }
 
@@ -130,7 +152,7 @@ interface Kept { item: Found; more: Found[]; /** Other values of the very same t
 export function* stepOutcomeSlices(traces: readonly Trace[], { names }: Pick<FlatCases, "names">, breakdowns: readonly AttributeBreakdown[], running?: ArrayLike<number>): Slices<StepOutcome[]> {
   const starts = caseStarts(traces), size = traces.length, events = starts[size], width = names.length;
   // Whether a step was in time comes first, then what is named so, then what only its values say.
-  const says = breakdowns.filter(holdsOutcome), said = says.sort((a, b) => Number(saysInTime(b.key)) - Number(saysInTime(a.key)) || Number(verdicts(b.values)) - Number(verdicts(a.values)) || b.events - a.events).slice(0, MOST_COLUMNS);
+  const says = breakdowns.filter((entry) => holdsOutcome(entry) && (entry.perCase || !standsForSeveral(traces, entry.key))), said = says.sort((a, b) => Number(saysInTime(b.key)) - Number(saysInTime(a.key)) || Number(verdicts(b.values)) - Number(verdicts(a.values)) || b.events - a.events).slice(0, MOST_COLUMNS);
   const steps = stepsOf(traces, starts), log = { traces, starts, steps, names }, told: StepOutcome[] = [];
   const asIs = (entry: AttributeBreakdown) => !entry.dates && !entry.list && entry.distinct > 1 && entry.key !== RESOURCE, telling = tellingColumns(breakdowns).filter(asIs);
   const columns = telling.filter((entry) => !said.includes(entry) && !cameOfCases(entry, size));

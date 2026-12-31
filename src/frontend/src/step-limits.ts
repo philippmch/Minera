@@ -17,7 +17,7 @@ import type { AttributeBreakdown } from "./attribute-breakdown";
 import { caseStarts, readColumns } from "./event-codes";
 import { eventInstants } from "./log-clock";
 import { cellAt } from "./lean-cases";
-import { logFactorial } from "./chance";
+import { beyondLuck, logFactorial } from "./chance";
 import { inChunks, sharedSlices, type Slices } from "./slices";
 import { numberList, numbersOf } from "./number-list";
 import { orderOf, placed, ranks } from "./sorted";
@@ -282,6 +282,12 @@ type Span = readonly [from: number, until: number];
 
 /** Numbers at which a jump is looked for, how sure it must be (in standard errors: every number and step is tried), and how wide. */
 const CUTS = 400, SURE = 6, JUMP = 0.1;
+/**
+ * Round LM-C342: how far from chance a jump must be where it is worked out exactly. A lender denies 17 of the 45 loans with a credit score
+ * under 640 and 38 of the other 565, which luck does once in ten million times; the errors, too rough a measure of so few cases, came to 5.2,
+ * and nothing said so. A share drawn by luck gets this far at one of all the numbers of a column once in some 50,000 times.
+ */
+const SURE_EXACTLY = 5, WORTH_COUNTING = 4;
 /** The part of the smaller side's cases that is next to the number, and how much of the jump there must be among those: a share that climbs all the way has none. */
 const NEXT_TO = 0.4, THERE_TOO = 0.7;
 /** How much less sure (squared) a rounder number near the best may be. */
@@ -387,8 +393,8 @@ function* jumpAmong(read: Read, order: Int32Array, asked: readonly number[], kno
   const surest: { step: number; at: number; sure: number }[] = [];
   for (let step = 0; step < width; step++) {
     let own: { step: number; at: number; sure: number } | null = null;
-    for (let at = 0; at < cuts.length; at++) { const sure = sureness(step, at); if (sure > (own?.sure ?? SURE)) own = { step, at, sure }; }
-    if (own) surest.push(own);
+    for (let at = 0; at < cuts.length; at++) { const sure = sureness(step, at); if (sure > (own?.sure ?? WORTH_COUNTING)) own = { step, at, sure }; }
+    if (own && (own.sure > SURE || beyondLuck(below[own.at * width + step], cuts[own.at], running[step] - below[own.at * width + step], cases - cuts[own.at], SURE_EXACTLY))) surest.push(own);
   }
   surest.sort((a, b) => b.sure - a.sure);
   const share = (step: number, low: number, high: number) => ((high < 0 ? 0 : below[high * width + step]) - (low < 0 ? 0 : below[low * width + step])) / ((high < 0 ? 0 : all[high]) - (low < 0 ? 0 : all[low]));

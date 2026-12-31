@@ -139,6 +139,8 @@ export function changeLogColumns(names: readonly string[], rows: readonly string
   const columnNamed = () => names.findIndex((name) => /^(?:column|attribute|parameter)(?:[ _-]?(?:name|title))?$/i.test(name.trim()));
   // Round LM-C111: its activity log names the new value alone ("New Value" beside "Column").
   if (valueAt >= 0 && fieldAt < 0) fieldAt = columnNamed();
+  // Round LM-C342: "key" ("status", "assignee") beside "oldValue" and "newValue" of SonarQube's changes: the two fields were the cases of 60 issues.
+  if (valueAt >= 0 && fieldAt < 0 && names.some((name) => OLD_VALUE.test(name.trim()))) fieldAt = names.findIndex((name) => /^(?:diffs?[ _.-]?)?key$/i.test(name.trim()));
   // Round LM-C69: "Column" and "Value" beside "Previous value" (monday.com's activity log).
   if (valueAt < 0 && names.some((name) => OLD_VALUE.test(name.trim()))) {
     valueAt = names.findIndex((name) => /^(?:current[ _-]?)?value$/i.test(name.trim()));

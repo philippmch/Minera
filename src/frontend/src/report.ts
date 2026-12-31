@@ -58,6 +58,7 @@ import { endsText, oneOwnerLog, type OwnerEnds } from "./owner-cases";
 import { causeCasesWords, causeParts, causeSentence, combinedHead, saysLongerPartOf, saysPartOf, withoutLongerParts, withoutPairs, withoutWaitParts, type Cause, type CombinedCause } from "./combined-causes";
 import { keepsOfKinds, kindWaysSentence, saidByWays, type KindWays } from "./kind-ways";
 import { originWords, type ValueOrigins } from "./value-origins";
+import { extraTimeWords, type ExtraTimes } from "./extra-time";
 import { lateCasesWords, lateOutcomeSentence, type LateOutcome } from "./late-outcomes";
 import { extraStepCases, skippedStepSentence, type SkippedStep } from "./skipped-steps";
 import { cameOutSentence, cameToNothing, saidAsStopped, saidOutcomeSentence, withoutNextOfCases, withoutNextOfPeople, type CameOut, type SaidOutcome } from "./said-outcomes";
@@ -273,6 +274,8 @@ export interface ReportFindings {
   /** Round LM-C326: the column whose values have steps of their own (kind-ways.ts), and what the values that make cases longer go with (value-origins.ts). */
   kindWays?: KindWays | null;
   origins?: ValueOrigins;
+  /** Round LM-C342: where the time goes that the cases with a value take longer (extra-time.ts). */
+  extraTimes?: ExtraTimes;
   farAhead?: readonly FarAhead[];
   /** Round LM-C282: the steps that wait for the day a case names, and what comes of a step done shortly before it. */
   itsDays?: readonly ItsDay[];
@@ -954,7 +957,7 @@ function summaryItems(found: ReportFindings): SummaryItem[] {
   const ownElse = ownWithCases ? ownStepsTold(f, ownFirst)[0] : ownNext ? undefined : ownSecond, elseLine = ownElse && ownElse.value !== ownFirst.value && !newlyLonger(ownElse.label) ? ownStandOutSentence(ownElse, Boolean(f.started), activityNames, duration) : null;
   if (elseLine) tellOwn(ownElse!, elseLine);
   if (value) { tell(amongFirst && !newlyLonger(value.label) ? { view: "log", kind: cancelled ? "slight" : opens ? "longer" : "here" } : null, [
-    "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${goesRound ? ` They ${roundsDeed(goesRound)}.` : value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${goesRound || f.oneWay ? "" : lostAt ? ` Most of that is the wait ${waitFor(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}${origin(value)}`,
+    "Cases with ", { b: value.label }, `${value.reached ? " that get to the end" : ""} take ${longerWord(value.median, value.othersMedian)}: typically ${duration(value.median)}, the others ${duration(value.othersMedian)}.${goesRound ? ` They ${roundsDeed(goesRound)}.` : value.within ? ` ${whereLongerWords(value.within, duration)}.` : ""}${goesRound || f.oneWay ? "" : lostAt ? ` Most of that is the wait ${waitFor(lostAt, activityNames)}: ${duration(lostAt.median)}, the others ${duration(lostAt.othersMedian)}.` : ""}${longStep ? ` Most of that is “${activityNames[longStep.step]}” itself: ${duration(longStep.reason.median)}, the others ${duration(longStep.reason.othersMedian)}.` : ""}${goesRound || f.oneWay || value.within || lostAt || longStep ? "" : extraTimeWords(f.extraTimes, value, activityNames, duration)}${origin(value)}`,
   ]); of(casesWithValue(value, total, stepAt(value.step))); }
   // Round LM-C255: whose days make them wait is said right with them, and not once more below.
   const daysTold: WeekFinding[] = [], daysOf = (item: WaitStandOut) => f.daysGroups?.find(({ label, step: at }) => label === item.label && at === (item.direction === "before" ? item.step : item.neighbour));
